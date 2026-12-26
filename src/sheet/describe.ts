@@ -84,6 +84,7 @@ import type {
   SearchData,
   SearchEnd,
   SearchStep,
+  TopologyVerdict,
   UnevaluableAt,
   UnevaluablePoint,
   UnresolvedDevice,
@@ -354,12 +355,16 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
 /** The word each verdict reads, in lower case as the item texts are, and `not-calculated` for a range end
  *  or a block that has no verdict, as the engine did not calculate it. Every reader takes a verdict's word
  *  from here. */
-export const VERDICT_WORDS: Readonly<Record<DesignVerdict | 'not-calculated', string>> = {
+export const VERDICT_WORDS: Readonly<
+  Record<DesignVerdict | TopologyVerdict | 'not-calculated', string>
+> = {
   compliant: 'compliant',
   borderline: 'borderline',
   'non-compliant': 'non-compliant',
   'no-operating-point': 'no operating point',
   undetermined: 'undetermined',
+  feasible: 'feasible',
+  infeasible: 'infeasible',
   'not-calculated': 'not calculated',
 };
 
@@ -1910,6 +1915,7 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'one-terminal':
     case 'pick':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
+    case 'no-current':
     case 'file':
       return (d.structure ?? []).flatMap(structureLines);
     case 'netlist':
@@ -2041,7 +2047,10 @@ function structureFix(f: StructureFinding): Line {
         : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
     case 'file':
       return t`Correct the entry in the sheet file, or remove it.`;
+    case 'no-current':
+      return t`Type ${nm('W')}.`;
     case 'left':
+      if (f.off) return t`Type its voltage.`;
       return f.names.length > 1 ? t`Give each of them a value.` : t`Give it a value.`;
     case 'many': {
       const [first] = f.statements ?? [];
@@ -2124,6 +2133,18 @@ export const meantSlope = (names: readonly string[]): Line[] =>
     ? [t`${nm('dgm')} of a transistor is the slope of gm along V_GS.`]
     : [];
 
+/** That some switches are off, each with its on-resistance where it is known. */
+const offClause = (off: NonNullable<StructureFinding['off']>): Line => {
+  const each = off.map(({ device, ohms }): Line => {
+    return ohms === undefined ? [nm(device)] : t`${nm(device)} (${quantityText(ohms, 'Ω')})`;
+  });
+  if (off.length > 1) return t`${andLines(each)} are off`;
+  const [{ device, ohms }] = off;
+  return ohms === undefined
+    ? t`${nm(device)} is off`
+    : t`${nm(device)} is off (${quantityText(ohms, 'Ω')})`;
+};
+
 /** One problem the structure gate found: what it is, then its fix. */
 function structureLines(p: StructureFinding): Line[] {
   const names = andLines(p.names.map((n) => [nameWritten(n, p.noMeaning)]));
@@ -2163,7 +2184,13 @@ function structureLines(p: StructureFinding): Line[] {
       }
       case 'file':
         return t`${p.message!}`;
+      case 'no-current': {
+        const [{ sheet, name, key = '' }] = p.statements!;
+        const quantity = key === 'gm' ? key : quantityWords(key).one;
+        return t`${nm(sheet + name)} carries no current, so ${nm(quantity)} can't set ${nm('W')}.`;
+      }
       case 'left':
+        if (p.off) return t`${offClause(p.off)}, so ${places} holds its charge.`;
         return upperFirst(t`${places} ${several ? 'are' : 'is'} left to set.`);
       case 'many':
         return several
@@ -2504,7 +2531,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
                   t`The table of ${d.by ? itemName(d.by) : subject} holds no column for ${nm(d.name)}.`,
                 ]
               : d.notFinite?.length
-                ? [readsNoNumber(given, d.notFinite, d.slopeEnd)]
+                ? [readsNoNumber(given, d.notFinite, d)]
                 : d.operation
                   ? [operationLine(given, d.operation)]
                   : []),
@@ -2641,7 +2668,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     case 'no-bias':
       return [head, t`The sheet gives no value for ${nm(d.name)}.`];
     case 'not-finite':
-      if (d.notFinite?.length) return [head, readsNoNumber(subject, d.notFinite, d.slopeEnd)];
+      if (d.notFinite?.length) return [head, readsNoNumber(subject, d.notFinite, d)];
       return [head, ...(d.operation ? [operationLine(subject, d.operation)] : [])];
   }
 }
@@ -2675,13 +2702,19 @@ export const wrongText = (
 };
 
 /** The names an expression reads that have no number themselves, with the end of the table that leaves a
- *  slope of gm without one. */
+ *  slope of gm without one, or the transistor that has no current. */
 const readsNoNumber = (
   subject: Line,
   names: readonly string[],
-  end: CannotEvaluateData['slopeEnd'],
+  { slopeEnd: end, noCurrent }: Pick<CannotEvaluateData, 'slopeEnd' | 'noCurrent'>,
 ): Line => {
   const read = t`${subject} reads ${andLines(names.map((n) => nameText(n)))}`;
+  if (noCurrent) {
+    const which = noCurrent.device ? t`this transistor` : partName('');
+    return noCurrent.isBelowTable
+      ? t`${read}, and ${which} is off at a ${quantityWords('vgs').one} below its table.`
+      : t`${read}, and ${which} carries no current.`;
+  }
   if (!end) return t`${read}, which ${names.length > 1 ? 'give' : 'gives'} no number.`;
   const vgs = quantityWords('vgs').one;
   const at = quantityText(end.vgs, 'V');
@@ -2872,12 +2905,17 @@ const checkedPart = (ref: Pick<ItemRef, 'path'> | undefined, device = OWN_DEVICE
   return partName([...(ref?.path ?? []), ...(own ? [] : [device])].join(PATH_SEP));
 };
 
+/** The transistor that a region check tests, by its name alone. */
+const idleName = (ref: ItemRef | undefined): Line =>
+  ref?.path.length ? [nm(ref.path.join(PATH_SEP))] : t`the transistor`;
+
 function failsText(d: FailsData, ref?: ItemRef): Line[] {
   // The check of a region requirement: its sides are the engine's, from the region, so the text
   // names the part it tests. A sheet's own check of the same name has no region here, and reads as
   // any other check does.
   if (d.region) {
     const part = checkedPart(ref);
+    if (d.needsLoadAt !== undefined) return [t`${idleName(ref)} carries no current.`];
     return [
       t`The region check of ${part} ${failsClause(d)}.`,
       t`The drain-source voltage of ${part} is ${quantityText(d.lhs, d.unit)}, and ${d.region === 'triode' ? 'the triode region' : 'saturation'} needs ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}.`,
@@ -3116,6 +3154,8 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
         const { takes, nodes = [], proved } = c.data.currentSource;
         return smallerGates(takes, nodes, proved?.source, ref);
       }
+      if (c.data.needsLoadAt !== undefined)
+        return t`Connect a load to ${nm(nodeVoltageName(c.data.needsLoadAt))}, or set the region of ${idleName(ref)} to triode.`;
       return c.data.regionByDefault ? defaultRegionFix(checkedPart(ref)) : undefined;
     case 'not-read':
       return notReadFix(c.data);
@@ -3351,6 +3391,8 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
     case 'no-sweep':
       return sweeps();
     case 'not-finite':
+      if (d.noCurrent?.isBelowTable)
+        return t`Load a table of ${partName(d.noCurrent.device)} that holds this ${quantityWords('vgs').one}.`;
       return d.operation && operationFix(subject, d.operation);
     default:
       return undefined;
@@ -3413,7 +3455,7 @@ const findingsOn = (blockers: readonly Blocker[]): StructureFinding[] => {
   return [
     ...together('mistake'),
     ...blockers.flatMap(({ why, at, names = [], netlist }): StructureFinding[] =>
-      why === 'unresolved' || why === 'one-way' || why === 'one-terminal'
+      why === 'unresolved' || why === 'no-current' || why === 'one-way' || why === 'one-terminal'
         ? [{ why, names, relations: [lineText(placeLine(at))], statements: [at], netlist }]
         : [],
     ),
@@ -3428,6 +3470,8 @@ const blockersClause = (blockers: readonly Blocker[]): Line =>
     findingsOn(blockers).map(({ why, names, statements, netlist }) => {
       if (why === 'unresolved') return t`nothing defines ${andLines(names.map((n) => [nm(n)]))}`;
       if (why === 'one-way' || why === 'one-terminal') return nodeClause(netlist!);
+      if (why === 'no-current')
+        return t`${placeLine(statements![0])} can't set the width without a current`;
       const isOne = statements?.length === 1;
       if (why === 'file')
         return t`${someOf(statements ?? [], partEntryLine)} ${isOne ? 'has a mistake' : 'have mistakes'}`;

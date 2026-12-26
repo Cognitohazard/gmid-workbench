@@ -1298,11 +1298,13 @@
         cornersBefore={cfg.cornersBefore}
         sweep={cfg.sheetSweep ?? ''}
         sweep2={cfg.sheetSweep2 ?? ''}
+        side={cfg.sheetSide}
         {bench}
         {styleVersion}
         onDesigns={(designs) => onChange({ designs })}
         onSweep={(s) => onChange({ sheetSweep: s })}
         onSweep2={(s) => onChange({ sheetSweep2: s })}
+        onSide={(sheetSide) => onChange({ sheetSide })}
         onDismissCornersBefore={() => onChange({ cornersBefore: undefined })}
         {onRemove}
         {open}

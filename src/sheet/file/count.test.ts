@@ -819,9 +819,10 @@ describe('a node that only one terminal names', () => {
 
 describe('a node whose currents all flow one way', () => {
   const SIZED = { L: 5e-7, W: 2e-6 };
+  const CONDUCTING = { L: 5e-7, id: 1e-5 };
   const both: Drawn[] = [
-    ['m1', 'x', 'g1', 'gnd', SIZED],
-    ['m2', 'x', 'g1', 'gnd', SIZED],
+    ['m1', 'x', 'g1', 'gnd', CONDUCTING],
+    ['m2', 'x', 'g1', 'gnd', CONDUCTING],
   ];
   const file = circuit({ g1: 0.6 }, both, []);
 

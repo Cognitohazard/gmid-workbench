@@ -28,8 +28,10 @@ The sheet panel starts with the verdict of the design. The five verdicts are com
 non-compliant, no operating point and undetermined, and `CLAUDE.md` defines each one. The engine can also
 check a sized design, which is a design with fixed sizes, at a different condition. Each point that is
 checked gives a verdict in the same words, and the verdict of the design follows
-the worst point. Under the verdict, four tabs divide
-the panel. The Design tab has the requirements and the equations beside the parts of the circuit, and each row has its result. The Sweep tab holds the margin chart and the
+the worst point. Two large tabs, [`This design` and `This topology`](#this-design-and-this-topology),
+stand above that verdict. `This design` is about the numbers that you typed, and `This topology` is about
+what the circuit can do with other numbers. Under the verdict, four smaller tabs divide
+`This design`. The Design tab has the requirements and the equations beside the parts of the circuit, and each row has its result. The Sweep tab holds the margin chart and the
 map. The Sensitivity tab shows how far each choice can move, and how the results move with it.
 The Details tab holds the values, the node voltages, the operating points and the notes.
 
@@ -351,17 +353,17 @@ The badge and the line under the head row follow the worst point that is checked
 each end of the operating range, and each condition that `Check at` selects. The first line that
 applies decides:
 
-| What the engine found | Badge | Line |
-| ---------------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
-| It is proved that no voltages and currents fit the values where the design is sized. | `⊘ no operating point` | the proof, in the words of the engine. A proof that ignores drain effects [says so](#the-simplified-circuit) |
-| A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
-| A value that follows from the others is outside its typed range. | `✗ non-compliant` | `Non-compliant at tt: ID of M1 = 20 µA needs ID of M5 = 40 µA, but its range ends at 10 µA.` |
-| The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
-| The circuit cannot hold a required voltage. | `✗ non-compliant` | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V` |
-| No operating point has every transistor in its region. | `✗ non-compliant` | `Non-compliant at tt: No V(out) meets V(out) = V(in) − V_GS of transistor M1.` The proof stands under `why` and names the transistor. |
-| A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
-| What fails misses by less than the table error. | `◐ borderline` | `Borderline at tt · ◐ Av 23.69 dB ± 0.44 dB / 23.75 dB −1 % · simulate M1 at L = 300 nm to find out` |
-| Every point passes. | `✓ compliant` | `Compliant at tt · tightest GBW +3 % · least headroom tail 32 mV` |
+| What the engine found                                                                | Badge                  | Line                                                                                                                                  |
+| ------------------------------------------------------------------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| It is proved that no voltages and currents fit the values where the design is sized. | `⊘ no operating point` | the proof, in the words of the engine. A proof that ignores drain effects [says so](#the-simplified-circuit)                          |
+| A critical requirement fails at a point.                                             | `✗ non-compliant`      | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V`                                                              |
+| A value that follows from the others is outside its typed range.                     | `✗ non-compliant`      | `Non-compliant at tt: ID of M1 = 20 µA needs ID of M5 = 40 µA, but its range ends at 10 µA.`                                          |
+| The sized design has no operating point at a corner.                                 | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V`                                                                          |
+| The circuit cannot hold a required voltage.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V`                                                            |
+| No operating point has every transistor in its region.                               | `✗ non-compliant`      | `Non-compliant at tt: No V(out) meets V(out) = V(in) − V_GS of transistor M1.` The proof stands under `why` and names the transistor. |
+| A corner has no answer, or was not calculated.                                       | `? undetermined`       | `Undetermined at CM_dc = 0.95 V`, then the reason                                                                                     |
+| What fails misses by less than the table error.                                      | `◐ borderline`         | `Borderline at tt · ◐ Av 23.69 dB ± 0.44 dB / 23.75 dB −1 % · simulate M1 at L = 300 nm to find out`                                  |
+| Every point passes.                                                                  | `✓ compliant`          | `Compliant at tt · tightest GBW +3 % · least headroom tail 32 mV`                                                                     |
 
 The badge, the first word of the line, the header of the netlist export and the header of the
 copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
@@ -444,16 +446,16 @@ A device whose sheet states no region has a check that its author did not write.
 decides the verdict, `why` says that saturation is the default and how the sheet changes it. The note
 of the check row says the same, also when the check passes.
 
-The badge beside the sheet title (`.vbadge`) has one form for one condition and for several, and it
-holds only the glyph and the word. It gets its look from `verdict.ts`. A design that is not sized at
+The badge in the tab `This design` (`.vbadge`, `VerdictBadge.svelte`) has one form for one condition and for
+several, and it holds only the glyph and the word. The badge in `This topology` is the same one. It gets its look from `verdict.ts`. A design that is not sized at
 the nominal condition, or that is checked only at another one, has a stamp after the badge
 (`[data-badge-stamp]`), for example `sized at tt, checked at ss · −40 °C`. The six looks differ in
 glyph, border and fill, so you can tell them apart without colour:
 
-- `.v-ok` shows ✓ for a compliant design or point.
+- `.v-ok` shows ✓ for a compliant design or point, and for a feasible topology.
 - `.v-near` shows ◐ on a `--near-tint` ground for a borderline design or point. The glyph is in the mono font,
   because the text font draws it at half its size (`.nearglyph`).
-- `.v-fail` shows ✗ for a non-compliant design or point.
+- `.v-fail` shows ✗ for a non-compliant design or point, and for an infeasible topology.
 - `.v-proved` shows ⊘ in a ring of ink. It marks a proof that the design has no operating point.
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
   open question and not a warning.
@@ -560,12 +562,13 @@ and it never repeats for each transistor. Where no table of the design gives one
 ### The sheet panel
 
 The head row holds the list of the sheets, the title, [the list of the designs](#the-designs-of-a-sheet),
-the verdict badge, the count of compliant corners, the Export menu and Close. The verdict line comes next, and the tabs follow it. These three stay
-at the top of the sheet's scroll box, so the verdict is in view in every tab, at every width and at
-any scroll. The warnings and the prompts for missing tables come under the tabs, above the content
-of each tab.
+the Export menu and Close. The large tabs [`This design` and `This topology`](#this-design-and-this-topology)
+come next, each with its verdict. The verdict line of the open one follows, and then the small tabs of
+`This design`. All of these stay at the top of the sheet's scroll box, so both verdicts are in view in every
+tab, at every width and at any scroll. The warnings and the prompts for missing tables come under them, above
+the content of each tab.
 
-Four tabs divide the rest of the panel:
+Four small tabs divide `This design`:
 
 - Design holds [the fields of the design](#the-design-tab-of-a-sheet-with-a-circuit), each with its
   result. The requirements come first, because a design starts from what it must meet.
@@ -577,6 +580,78 @@ Four tabs divide the rest of the panel:
 
 Each tab label shows the state of its tab after a dot, for example "Sweep · input CM" or
 "Details · 6 notes". So you can see what a hidden tab holds without opening it.
+
+### This design and This topology
+
+A design that misses its targets says nothing about its circuit, because other numbers could meet them. So the
+two questions have two large tabs, and each tab has its own verdict (`Sides.svelte`):
+
+- `This design` asks if the numbers that you typed meet the targets. It has the five verdicts of a design. The
+  count of compliant corners stands after the badge. It is not there while something is left to set, to correct
+  or to choose, because there is no design to count yet.
+- `This topology` asks if any numbers in the ranges of the choices do. Its verdict is `✓ feasible`,
+  `◐ borderline`, `✗ infeasible` or `? undetermined`, in [the same looks](#the-checks-and-the-verdict).
+  `✗ infeasible` needs a proof over all the numbers, so the panel does not show it yet.
+
+A click on a tab changes no number. Only the open one is on the page, so a value has one field at a time. The
+arrow keys go from one tab to the other. Each side keeps how far it was scrolled.
+
+**The tab that is open first.** A sheet opens on `This design` as long as a supply, a load or a target is left to
+set, or the sheet has no critical requirement yet, for example after an import of a netlist. It opens on
+`This topology` where only choices are open, because that is the side that asks about them. `This design` then says
+`3 open` in place of a verdict. The tab is chosen when the sheet opens. Typing never
+changes it, because the field that you type in would go away. Another design of the same sheet keeps the tab that
+is open, and so does a reload.
+
+**The content of `This topology`** (`Topology.svelte`) is two lists below `Check at`. `Targets` has each critical
+requirement, because an advisory one decides no verdict. `Choices` has each number that you choose. One that a
+name in the sheet gives to several transistors has one row, as in `L of in, inr`. The rows are in the order of the
+transistors in the Design tab. The fields are the ones of the Design tab, so a change in one place is there in the
+other. A gm/ID has no unit here either. `Undo` stands at the right end of the heading `Choices`, because a range has
+no field in the Design tab. The choices get more width than the targets, because each has two fields.
+
+- **The tick under `may change`** lets a choice take each value of its range. Every tick is on at first. Without its tick, the choice
+  keeps its number. The row then shows this number in one field, with `stays` behind it, and no range. The tick
+  is [stored in the design](sheet-format.md#the-entries-of-values).
+- **A tick that has to stay** gives the reason under its row on a click. A value on `find` has no number that could
+  stay. One choice has to change, because with none the question is that of `This design`.
+- **`now`** is the number of the open design. It is no field here, because it belongs to `This design`.
+- **A range without an end** is named after the verdict line, as in `· 1 range without an end: I_tail`. The name
+  leads to the empty field, which has the look of a field that is left to set. A current, a width, a ratio and a
+  resistance need both ends. The table ends a length and a gm/ID, so an empty end there says `table` in grey. The
+  supplies end a voltage, and an empty end there says `supply`.
+- **A range from a high value to a low one** has both fields in red, with the message under the row. The line counts it
+  as `1 to correct`, with the name of the row.
+
+**A name in the line** leads to its field on this side. It leads to `This design` where this side has no field for it,
+such as a supply.
+
+The warnings of the sheet stand on both sides, for example one about a transistor that is narrower than one finger of its
+table. The verdict of the topology rests on the open design, so what is doubtful there is doubtful here.
+
+**The line of `This topology`** (`TopologyLine.svelte`) says which design the verdict rests on. The first line that
+applies decides:
+
+| What is known                                                                                                        | Line                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| The open design meets every target, and each choice with a tick is in its range.                                     | `Feasible at tt · this design meets every target`                                          |
+| An earlier design did, and its numbers are still in the ranges. A choice without its tick has the same number in it. | `Feasible at tt · an earlier design with 14.1 µA and 80 µm² meets every target`            |
+| The sheet has no critical requirement, and the open design is compliant.                                             | `Feasible at tt · the sheet has no target`                                                 |
+| The open design is borderline.                                                                                       | `Borderline at tt · this design misses gain by less than the table error`                  |
+| Choices are open.                                                                                                    | `Undetermined at tt · 3 choices are open, and no values were tried`                        |
+| A choice is outside its range.                                                                                       | `Undetermined at tt · this design meets every target, but I_tail is outside its range`     |
+| The open design has no operating point.                                                                              | `Undetermined at tt · this design has no operating point, and other values were not tried` |
+| The open design misses a target.                                                                                     | `Undetermined at tt · this design misses gain, and other values were not tried`            |
+
+The line names each critical target that the line of `This design` counts as missed. The one that decides the verdict
+stands first. One design that misses is never a reason for `infeasible`.
+
+An earlier design counts after each change of a number, a range or a tick, as long as its own numbers are among the
+ones that the question allows. After a change of a target, a condition or a table it counts no more. The page keeps
+the last such design until it closes, and the design is in no file.
+
+On a phone, the two tabs share the width of the panel. The count of the corners then stands below the verdict line
+of `This design`.
 
 ### A sheet and its design
 
@@ -656,7 +731,7 @@ below the mark, over the views. It shows what differs between the two versions o
   below the other.
 - **No result stands in the panel**, because a version of a sheet is another way to calculate the same circuit. One
   line below the rows tells when the verdict changes, as in `With the newer version, bias loop is non-compliant:
-  A_v`. The two verdicts are those after the comparison with the table error, as on the screen, so a design can
+A_v`. The two verdicts are those after the comparison with the table error, as on the screen, so a design can
   also be borderline there. Until that is calculated, the line says `calculating bias loop`. The name of the
   requirement closes the panel and leads to its field. Where the newer version gives no answer, the line has the
   reason instead, as in `bias loop is undetermined: Av gives no number.`
@@ -664,7 +739,7 @@ below the mark, over the views. It shows what differs between the two versions o
   the design has as a number, or it can have no such part. A line above the buttons then names the number, as in
   `Update takes out L of M5 500 nm.`, and `Undo` brings it back.
 - **`Keep own version`** turns the mark into the grey `own version`. Its panel has one button, `Use the newer
-  version`. The blue mark returns when the sheet changes again.
+version`. The blue mark returns when the sheet changes again.
 
 The example has no mark, because it belongs to the sheet in the library. The rules about the versions are in
 `designs.ts` and `newerversion.ts`.
@@ -733,7 +808,7 @@ A field has one of three states, and one function decides it for every group (`s
 - An empty field that the design needs has a dashed blue edge. It is left to set.
 - `find` leaves the value to the tool. It stands on the sunk ground with no edge, and a typed number
   takes its place. A current, a ratio, a resistance or a capacitance also gets the fields `between …
-  and …`, which are left to set while they are empty. If something else sets the value, that
+and …`, which are left to set while they are empty. If something else sets the value, that
   stands under it, for example `V(out) sets it`. A supply, a reference and a load take no `find`, because
   the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
   says so.
@@ -742,7 +817,7 @@ A grey line under the row of a found value, or of a node, says that another valu
 because the tool takes only one of them:
 
 - It names the target, as `P1 sets it` does, for example `27.2 µA meets P1 too. Narrow the range to take
-  it.` The balance of the currents at a node reads `0.7 V meets KCL at node out too.`
+it.` The balance of the currents at a node reads `0.7 V meets KCL at node out too.`
 - It has no button. The two fields of the range stand in the same row, and the designer says there which
   value is meant. A row without these two fields, such as that of an inner node, has another advice, because
   a requirement decides there: `0.7 V meets KCL at node out too. Add a requirement on V(out) to take it.`
@@ -761,7 +836,7 @@ starts by itself, and these rules hold:
 
 - Under the field stands the requirement that sets the length, for example `Av sets it`. The name leads to
   its row. While the search runs, the line reads `6 tried · stop`, and after a stop `out of date · find
-  again`. After a reload it reads `found`, because the design holds the length and not its reason.
+again`. After a reload it reads `found`, because the design holds the length and not its reason.
 - A grey line under the row can say that a length between two of the table could pass too, for example
   `A length near 850 nm could pass too. Simulate it to find out.` Nothing is wrong there, so it has no
   warning colour. It has no button, because a simulator makes the table. Where a length of another
@@ -769,12 +844,12 @@ starts by itself, and these rules hold:
 - If no length passes, the line under the title names the requirements that conflict, or a length to
   simulate. Its `why` gives the lengths at which each of them passes, and what to change.
 - Where the search has no length to try, the line under the field reads `no lengths in the table`, `no
-  length in common`, `no length in your range` or `no length for tail in the table`. Its `why` says what to
+length in common`, `no length in your range` or `no length for tail in the table`. Its `why` says what to
   type or to simulate.
 - A length can be left out because the length of another transistor follows from it and is not in the
   table. The texts then say `the next length that was tried` and `at every length that was tried`. One more
   sentence gives the reason: `The search tried only lengths at which L of tail is in its table
-  too.`
+too.`
 - The numbers are grey until the length is found, with no mark of pass or fail.
 - `Undo` takes back what you typed, and passes over what the search found.
 - Two open lengths stay open. The line under the title counts them, and `why` says that the tool can find
@@ -834,12 +909,32 @@ hold:
   of a part has a mistake, it names the part, as in `waits for M1`. Without a
   table it says `not calculated, because transistor M3 has no table`. Where currents only leave a node,
   it says `not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it
-  there`.
+there`.
 - A number of the design has its address as its name, such as `M1.gm_id`. The Sensitivity tab and the Sweep
   tab say `gm/ID of M1`.
 - A sentence names a value that the tool found as its row does. If the row of an input shows V(in) and not
   the name `V_b` of the file, the sentence reads `V(out) = 0.4 V needs V(in) = 1.05 V, but its range ends at
-  0.5 V.` A copied result has no rows, so it keeps the name of the file.
+0.5 V.` A copied result has no rows, so it keeps the name of the file.
+
+**A switch and the node behind it say why there is no current.** [Switches](sheet-format.md#switches) gives
+the rules of the calculation. These rules hold on the screen:
+
+- In `Nodes`, the voltage of a node that no current flows into has the word `V(in), no current` beside it.
+  It is grey and stands where an input has its word. Its tooltip is `No current flows into V(out), so V(out)
+  = V(in).` A node behind a resistor without a current has the same word.
+- A transistor that has to be in saturation needs a load. Under its row stands in red `M1 carries no current.
+  Connect a load to V(out), or set the region of M1 to triode.` The line under the title reads
+  `Non-compliant at tt · M1 carries no current`.
+- A gm or a gm/ID that is typed for a transistor without a current is to correct. The message at the field is
+  `M1 carries no current, so gm can't set W. Type W.`
+- If a switch is off, the voltage of the node behind it is left to set. Its empty field stands under
+  `Outside the circuit`, with a grey line under the row, for example `M1 is off (1.6 TΩ), so V(out) holds its
+  charge. Type its voltage.` The line has no resistance where the gate voltage is below the table.
+- A switch that is off has a grey `off` under its row. The row of a block says `M1 is off`.
+- A warning stands under the tabs if leakage that the calculation leaves out can move a node by more than
+  1 mV: `M1 is off with V_GS below its table, so its leakage is left out. It is at most 483 pA from drain to
+  source and can move V(out) by up to 4.83 mV. The current into the body is not included. Load a table with V_GS
+  down to −600 mV.` Several switches that move one node have one warning together. It names three of them at most.
 
 **The capacitance of a node opens the list of its parts.** `C(mir)` has a dotted underline in an equation
 (`Equation.svelte`), and its list stands just below it (`SumList.svelte`). These rules hold:
@@ -854,7 +949,7 @@ hold:
   only its name and its value. The largest part stands first.
 - Where a table lacks a column, the sum shows the form that the tool uses instead. ≈ stands before the
   value of that part and before the total. The last line gives the reason, for example `≈ The table has
-  no Cdg. Cgd stands in its place.`
+no Cdg. Cgd stands in its place.`
 - ≈ also stands before the value of an equation that reads such a capacitance, so you see it before you
   open the list. A requirement on that equation, or on the capacitance itself, has the mark too. A value
   that only follows from the equation has none.
@@ -993,6 +1088,7 @@ boxes with a headroom stand out:
 - A transistor below V_DSAT is red, and red dots cover the voltage that is missing. With less headroom
   than the sheet requires, only its number is red.
 - A transistor without V_DSAT in its table is an open box with `V_DSAT not in table`.
+- A switch that is off is an open box with `off`. It is never red, because its voltage can have either sign.
 - A part with unknown currents, such as a part that is not supported and has three terminals, stands in no
   branch. A line under the picture names it.
 - Parts at a node whose voltage is not known are one hatched box, between the next two voltages that are known. A
@@ -1040,8 +1136,8 @@ the line under the title names the others:
 - `2 more operating points` opens a list under the line. The list is closed at first, because the verdict does not
   depend on it.
 - One or two sentences above the list say why the sheet shows this point, for example `The sheet shows the one with
-  every transistor in its stated region.` If each point misses something, they are `None of them meets every
-  requirement. The sheet shows the one that misses the least.`
+every transistor in its stated region.` If each point misses something, they are `None of them meets every
+requirement. The sheet shows the one that misses the least.`
 - The list has one row for each node whose voltage differs by more than 1 mV, with the largest difference first. The
   column `shown` stands first. A row `supply current` follows where that current differs by more than a factor
   of 10, as it does in a bias circuit that can stay off.
@@ -1066,7 +1162,7 @@ one of several that passes. The error of the tables is not compared for this, so
   shows the numbers there, with a missed requirement in red.
 - With several, it says `Undetermined at tt · 3 operating points, and another one is possible`, and the sheet shows
   none of them. The sentence above the list is `None of them meets every requirement.` or `Only the 1st meets every
-  requirement, and the circuit can leave it.` The point that passes then stands first in the list.
+requirement, and the circuit can leave it.` The point that passes then stands first in the list.
 - The reason opens from `why`. It names the voltages that were not tried.
 
 **A point that the circuit leaves.** At the balanced point of a latch, the smallest disturbance grows. The sheet still
@@ -1168,7 +1264,7 @@ the engine checks it with the tables and values of that corner.
 The chips of the operating range (`.sedge`) show the [design point](terms.md#design-point) and each
 end of the operating range. Each chip shows the verdict glyph, the verdict word, a dot and the name
 of the point. The count of compliant points includes the design point. It names only the borderline points
-and the points without an answer, for example `Complies at 7 of 9 corners · 1 borderline`, because the reader
+and the points without an answer, for example `complies at 7 of 9 corners · 1 borderline`, because the reader
 can subtract to find the number that fail. That count is a chip with a neutral outline (`.compb`) and no
 status colour, because the chips already show which points fail.
 
@@ -1314,7 +1410,7 @@ The fill between them shows how far the feasible part goes.
   has no marks and no key.
 - The length that you typed can lie between two of the table. The feasible part then takes it in, and it
   gets no dot. A grey line under the designs says `460 nm is not in the table, so your design is
-  estimated.` The other two designs have only lengths of the table.
+estimated.` The other two designs have only lengths of the table.
 - With one length, the rows of the map go along the length, on whichever side of the plot it stands.
 
 **Three marks name designs, and the table beside the map gives their values.** An open diamond is your
@@ -1676,24 +1772,24 @@ and then it gives the last accepted expression back.
 The message has a button for each clear correction, two at most. The app never corrects a line by
 itself, because only the designer knows what the line means. These are the messages:
 
-| Typed                | Message                                              | Buttons                    |
+| Typed               | Message                                          | Buttons                 |
 | ------------------- | ------------------------------------------------ | ----------------------- |
-| `2 gm`               | A \* is missing.                                     | `add it`                   |
-| `gmm`                | gmm is not defined.                                  | `use gm`                   |
-| `log(av0)`           | log has two meanings.                                | `use log10`, `use ln`      |
-| `10K`                | 10K has two meanings.                                | `use 10k`, `use 10`        |
-| `4k*T`               | 4k has two meanings.                                 | `use 4e3`, `use 4*k`       |
-| `1.5V`               | A number has no unit here.                           | `use 1.5`                  |
-| `gm*ro1 \|\| ro2`    | Put the parallel part in brackets.                   | `use gm*(ro1 \|\| ro2)`    |
-| `cgs \|\| cgd`       | Capacitors in parallel add.                          | `use cgs + cgd`            |
-| `gm \|\| gds`        | Conductances in parallel add.                        | `use gm + gds`             |
-| `ro \|\| gm`         | \|\| is for resistances only.                        | none                       |
-| `sqrt gm`            | Put what sqrt reads in brackets.                     | none                       |
-| `4kT`                | A \* is missing.                                     | `add it`                   |
-| `2,5*gm`             | A decimal has a point.                               | `use 2.5`                  |
-| `gm**2`              | A power is written ^.                                | `use gm^2`                 |
-| `3 % 2`              | % can't be used here.                                | none                       |
-| `ft`, without `cgg`  | ft needs the cgg column, which this table lacks.     | none                       |
+| `2 gm`              | A \* is missing.                                 | `add it`                |
+| `gmm`               | gmm is not defined.                              | `use gm`                |
+| `log(av0)`          | log has two meanings.                            | `use log10`, `use ln`   |
+| `10K`               | 10K has two meanings.                            | `use 10k`, `use 10`     |
+| `4k*T`              | 4k has two meanings.                             | `use 4e3`, `use 4*k`    |
+| `1.5V`              | A number has no unit here.                       | `use 1.5`               |
+| `gm*ro1 \|\| ro2`   | Put the parallel part in brackets.               | `use gm*(ro1 \|\| ro2)` |
+| `cgs \|\| cgd`      | Capacitors in parallel add.                      | `use cgs + cgd`         |
+| `gm \|\| gds`       | Conductances in parallel add.                    | `use gm + gds`          |
+| `ro \|\| gm`        | \|\| is for resistances only.                    | none                    |
+| `sqrt gm`           | Put what sqrt reads in brackets.                 | none                    |
+| `4kT`               | A \* is missing.                                 | `add it`                |
+| `2,5*gm`            | A decimal has a point.                           | `use 2.5`               |
+| `gm**2`             | A power is written ^.                            | `use gm^2`              |
+| `3 % 2`             | % can't be used here.                            | none                    |
+| `ft`, without `cgg` | ft needs the cgg column, which this table lacks. | none                    |
 
 The name on a button is the nearest name that the field can read (`meantName` in
 `src/expr/typing.ts`). A name that differs only in its case, `_` or `.` comes first, then one with a
@@ -1745,23 +1841,23 @@ the others opens the form of that part.
 In the list, each name has its value in the design at the right. Without a value, the place is hatched.
 The list offers `headroom` only on a requirement line. These messages occur only in a line of a sheet:
 
-| Typed                                               | Message                                         | Button                         |
-| --------------------------------------------------- | ----------------------------------------------- | ------------------------------ |
-| `2*M1.gmm`                                          | M1 has no gmm.                                  | `use M1.gm`                    |
-| `M1*2`                                              | M1 needs a quantity, such as M1.ro.             | none                           |
-| `2*10 pF`                                           | A unit stands only beside a single number.      | `use 2*10p`                    |
-| `M9.gm`, and there is no M9                         | M9 is not defined.                              | none, or the nearest name      |
-| `10 mega`                                           | 10 mega is not a number.                        | none                           |
-| `x = 2*x`                                           | x reads itself.                                 | none                           |
-| `a = b + 1` and `b = 2*a`                           | a and b read each other.                        | none                           |
-| `M8 = 3`                                            | M8 is a transistor.                             | none                           |
-| `M1.gm = 3`                                         | Type it in the row of M1.                       | none                           |
-| `V(out) = 1.5`                                      | Type the voltage at the node.                   | none                           |
-| `C(out) = 1p`                                       | The tool adds up the capacitance of a node.     | none                           |
-| `Rout = 2*x`, and Rout has an equation              | Rout is defined already.                        | none                           |
-| `CL = 10 pF`, and CL has a value                    | CL is 4.7 µF already.                           | `use 10 pF`                    |
-| `headroom <= 50 mV`                                 | Headroom needs a lower limit.                   | `use headroom >= 50 mV`        |
-| `M2.headroom >= 0.1`, and M2 is placed as M1        | M2 has the headroom of M1. Write M1.headroom.   | `use M1.headroom >= 0.1`       |
+| Typed                                        | Message                                       | Button                    |
+| -------------------------------------------- | --------------------------------------------- | ------------------------- |
+| `2*M1.gmm`                                   | M1 has no gmm.                                | `use M1.gm`               |
+| `M1*2`                                       | M1 needs a quantity, such as M1.ro.           | none                      |
+| `2*10 pF`                                    | A unit stands only beside a single number.    | `use 2*10p`               |
+| `M9.gm`, and there is no M9                  | M9 is not defined.                            | none, or the nearest name |
+| `10 mega`                                    | 10 mega is not a number.                      | none                      |
+| `x = 2*x`                                    | x reads itself.                               | none                      |
+| `a = b + 1` and `b = 2*a`                    | a and b read each other.                      | none                      |
+| `M8 = 3`                                     | M8 is a transistor.                           | none                      |
+| `M1.gm = 3`                                  | Type it in the row of M1.                     | none                      |
+| `V(out) = 1.5`                               | Type the voltage at the node.                 | none                      |
+| `C(out) = 1p`                                | The tool adds up the capacitance of a node.   | none                      |
+| `Rout = 2*x`, and Rout has an equation       | Rout is defined already.                      | none                      |
+| `CL = 10 pF`, and CL has a value             | CL is 4.7 µF already.                         | `use 10 pF`               |
+| `headroom <= 50 mV`                          | Headroom needs a lower limit.                 | `use headroom >= 50 mV`   |
+| `M2.headroom >= 0.1`, and M2 is placed as M1 | M2 has the headroom of M1. Write M1.headroom. | `use M1.headroom >= 0.1`  |
 
 **Equations that read each other have one message,** at the first of them. Each of them has the red
 field, and `to correct` counts them once. If the loop goes through a transistor, there is no message,
@@ -2036,7 +2132,7 @@ These rules hold:
 - While drain effects are ignored nowhere, the section is only the link `+ ignore drain effects`, because
   most sheets don't use it. The link covers the whole sheet, with V_DS held at V_GS.
 - Each place in which drain effects are ignored has one row, which reads as a sentence: `Drain effects
-  ignored in M5, V_DS held at V_GS`. The first list has the whole sheet, the blocks and the transistors. It
+ignored in M5, V_DS held at V_GS`. The first list has the whole sheet, the blocks and the transistors. It
   leaves out each place that has a row already, and a diode-connected transistor, because its V_DS is its
   V_GS in both circuits. `+ another` adds a row, and `remove` takes one away. The nearest row counts for a
   transistor.
@@ -2053,7 +2149,7 @@ These rules hold:
   without feedback. Such a row says `not determined` in place of the value, with the reason below it.
 - `how it was found` is closed at first. It opens the sentences about the search. They also say what the full
   circuit misses at these values, in the terms of the circuit, for example `1.04 times as much current enters
-  node src as leaves it.` No sentence repeats what the rows say.
+node src as leaves it.` No sentence repeats what the rows say.
 - Where the tool finds no value, the reason stands in place of the table. Where the sheet has nothing to
   search for, a grey sentence says so.
 - Sometimes the tool finds no design and no proof, but it proves that the circuit without drain effects has
@@ -2263,7 +2359,7 @@ focus is on the row of a model, its transistors light up in the drawing and its 
   transistor in place of the box, and a note says which order of the nodes it assumes. In a circuit of
   more than 30 transistors, each call of a circuit of the file is a box too, because the letters would
   get too small. A click on such a box shows its circuit in the same place, and a path such as `ldo › XA
-  ota` leads back. The box is blue while a transistor inside it has an open type, and it lights up with
+ota` leads back. The box is blue while a transistor inside it has an open type, and it lights up with
   the transistors inside it.
 - **Blue in the drawing** means left to answer, and nothing else. The names inside a blue box have the
   full blue. A box under the pointer has a pale fill, and a box with the focus has the ring of

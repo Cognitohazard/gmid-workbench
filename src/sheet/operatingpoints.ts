@@ -24,8 +24,9 @@ import {
   type Sum,
   type Term,
 } from './cut';
-import { polarityOf, type FlatDevice, type FlatElement } from './flat';
+import { polarityOf, voltagesJoined, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constPoly, rankOf, replaced, scale, type Poly } from './linear';
+import { isSwitch } from './lines';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './graph';
@@ -97,7 +98,7 @@ export interface CircuitPart {
   /** The values to find in it. */
   readonly values: ReadonlySet<string>;
   /** Its transistors, each with what its limits are read from (SizedTransistor). */
-  readonly devices: readonly (Pick<SizedTransistor, 'polarity' | 'table' | 'L' | 'bodyOnSource'> & {
+  readonly devices: readonly (Omit<SizedTransistor, 'isDiode' | 'gateOnSource' | 'bodyOnDrain'> & {
     readonly device: string;
     readonly on: DeviceNodes;
   })[];
@@ -240,11 +241,10 @@ export function openVoltages(
       const isIn = (device: FlatDevice): boolean =>
         of.some(({ devices }) => devices.has(nameOf(device)));
       const devices = circuit.flat.devices.filter(isIn).map((device) => {
-        const { table, L } = circuit.sizedOn(device);
+        const { table, W, L } = circuit.sizedOn(device);
         const { name, on } = device;
-        const bodyOnSource = on.b === on.s;
-        const polarity = polarityOf(device);
-        return { device: name, on, polarity, table: table!, L, bodyOnSource };
+        const size = { polarity: polarityOf(device), table: table!, W: W!, L };
+        return { device: name, on, ...size, bodyOnSource: on.b === on.s, ...switchOf(device) };
       });
       return { values, devices, nodes: new Set(of.flatMap(nodesOf)) };
     },
@@ -314,10 +314,11 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
   if (isBeyond) [lowest, highest] = [lowest - most, highest + most];
 
   const stated = lines.filter((line) => [...line.keys()].every((x) => x === '' || nodes.has(x)));
+  for (const { between } of voltagesJoined(flat))
+    stated.push(add(atomPoly(between[0]), atomPoly(between[1]), -1));
   for (const e of flat.elements) {
-    // A resistor in series with a capacitor carries no current, so its two ends are at one voltage.
-    if (e.element.kind !== 'V' && !(e.element.kind === 'R' && e.idle)) continue;
-    const value = e.element.kind === 'V' ? ohmsOrVolts(e) : 0;
+    if (e.element.kind !== 'V') continue;
+    const value = ohmsOrVolts(e);
     if (value === undefined) return undefined;
     stated.push(add(add(atomPoly(e.from), atomPoly(e.to), -1), constPoly(value), -1));
     // Such a source can hold a node beyond the other sources.
@@ -406,6 +407,10 @@ function rangeOf(
 }
 
 // --- the currents -----------------------------------------------------------------------------------
+
+/** The line of a switch that can be off (SizedTransistor.switch). */
+const switchOf = ({ line }: FlatDevice): Pick<SizedTransistor, 'switch'> =>
+  isSwitch(line) && line.switchIs !== 'on' ? { switch: line } : {};
 
 /** The nodes of the transistors in a sum. */
 const nodesOf = ({ devices }: CurrentSum): string[] =>
@@ -694,6 +699,7 @@ class TermList {
       gateOnSource: g === s,
       bodyOnSource: b === s,
       bodyOnDrain: b === d,
+      ...switchOf(device),
       limitsBy: this.#limitsBy,
     });
     this.#isKnown &&= limits !== undefined;

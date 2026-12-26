@@ -1,6 +1,7 @@
-// Whether a circuit leaves an operating point by itself, read from the conductances there. A small disturbance grows
-// where the determinant of the conductances is negative, whatever the capacitances are. A positive one shows
-// nothing, because a ring oscillator has a positive one too. Pure; zero DOM.
+// What the conductances at an operating point tell: whether the circuit leaves the point by itself, and how far a
+// small current moves its nodes. A small disturbance grows where the determinant of the conductances is negative,
+// whatever the capacitances are. A positive one shows nothing, because a ring oscillator has a positive one too.
+// Pure; zero DOM.
 
 import { Calculation } from '../sheet/calculate';
 import type { Circuit } from '../sheet/circuit';
@@ -11,14 +12,32 @@ import { solveAt, type SmallSignalCircuit, type Solved } from './solve';
 /** The most times that the effect of the errors is repeated (isAlwaysNegative). */
 const MOST_REPEATS = 100;
 
-/** The small-signal circuit of a sheet at the values that its searches found. Undefined where a conductance is not
- *  known. */
+/** The small-signal circuit of a sheet at the values that its searches found, without the transistors `without`
+ *  that count as open circuits. Undefined where a conductance is not known. */
 export function conductancesAt(
   circuit: Circuit,
   found: Readonly<Record<string, number>>,
+  without?: ReadonlySet<string>,
 ): SmallSignalCircuit | undefined {
-  const of = circuitOfSheet(new Calculation(circuit, { imposed: found }).run({}));
+  const of = circuitOfSheet(new Calculation(circuit, { imposed: found }).run({}), without);
   return 'kind' in of ? undefined : of;
+}
+
+/** By how much [V] a direct current [A] from one node to another one changes the voltage of each node, as magnitudes.
+ *  Undefined where nothing gives a node its voltage. */
+export function movedBy(
+  circuit: SmallSignalCircuit,
+  [from, to]: readonly [string, string],
+  amps: number,
+): ReadonlyMap<string, number> | undefined {
+  const solved = solveAt(circuit, 0);
+  const currents = new Map([
+    [from, [-amps, 0]],
+    [to, [amps, 0]],
+  ] as const);
+  const moved = 'kind' in solved ? solved : solved.voltages({ currents });
+  if ('kind' in moved) return undefined;
+  return new Map([...moved].map(([node, [by]]) => [node, Math.abs(by)]));
 }
 
 /** The solution at DC of a circuit whose conductances have a negative determinant, and undefined for every other

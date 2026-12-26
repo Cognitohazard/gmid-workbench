@@ -429,6 +429,7 @@ export function chooseGivers(
     ...lines.flatMap((l) => (l.isAsked ? [l.id] : [])),
   ]);
   const flows = new FlowSystem(laws, lines, ids, rankOf);
+  const turning = new Set(lines.flatMap((l) => (l.isEitherWay ? [l.id] : [])));
   /** The currents that Kirchhoff's current law gives first (chooseWithSearches). Once the width of such a
    *  transistor is known, its table gives the current too, and one more value has to balance the two. */
   const scaled = new Set(isWidthFirst ? lines.flatMap((l) => (l.isScaled ? [l.id] : [])) : []);
@@ -439,7 +440,7 @@ export function chooseGivers(
   /** What a search has to meet, as an equality. The size of a transistor goes to zero with its current,
    *  so two sizes are compared as a ratio. */
   const balanced = (x: Balance): Equality | undefined => {
-    if ('currents' in x) return balanceOf(x.currents);
+    if ('currents' in x) return balanceOf(x.currents, turning);
     if ('ratio' in x) return isOne(x.ratio, sums);
     const said = plainVoltage(x.width.form, ids);
     if (!said) return undefined;
@@ -812,10 +813,11 @@ const equalityOf = (x: Written, y: Written): Equality => ({
 /**
  * The balance of a node as a ratio of currents, which is one where they balance. A balance as a
  * difference is also met where no current flows. The currents of transistors that leave are never
- * negative, so these are below the line, and the others are above it.
+ * negative, so these are below the line, and the others are above it. The transistors `turning` can have
+ * a current of either sign, so they are above it too.
  */
-function balanceOf(row: Poly): Equality {
-  const isOfDevice = (id: string): boolean => id.startsWith('d:');
+function balanceOf(row: Poly, turning: ReadonlySet<string>): Equality {
+  const isOfDevice = (id: string): boolean => id.startsWith('d:') && !turning.has(id);
   const all = [...row];
   const sign = all.some(([id, c]) => isOfDevice(id) && c < 0) ? 1 : -1;
   const { binds, nameOf } = namer();

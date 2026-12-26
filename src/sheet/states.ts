@@ -222,6 +222,9 @@ export interface CannotEvaluateData {
     readonly device: string;
     readonly vgs: number;
   };
+  /** For a quantity in `notFinite` that a transistor does not have because it carries no current: the path of
+   *  the transistor, empty for the device of this sheet, and whether it is a switch that is off below its table. */
+  readonly noCurrent?: { readonly device: string; readonly isBelowTable: boolean };
   /** For an expression that gives no number though every name it reads has one: the operation
    *  inside it that gives none. */
   readonly operation?: NoNumber;
@@ -654,6 +657,8 @@ export interface FailsData {
   readonly region?: Region;
   /** The sheet states no region for the device, so `region` is the default one, saturation. */
   readonly regionByDefault?: true;
+  /** The transistor has no current, so it isn't saturated: the node where the circuit has no load for it. */
+  readonly needsLoadAt?: string;
   /** The check is that of the smallest width: its left side is the width of the device, its right
    *  side the smallest width of its table, in metres. */
   readonly minWidth?: true;
@@ -1027,6 +1032,10 @@ export function withoutSet(c: Cause): Cause {
 export type DesignVerdict =
   'no-operating-point' | 'non-compliant' | 'compliant' | 'borderline' | 'undetermined';
 
+/** The verdict of a topology: whether its circuit can meet the critical requirements with some values in the
+ *  ranges of its choices. Nothing proves yet that it can't, so no topology is infeasible yet. */
+export type TopologyVerdict = 'feasible' | 'borderline' | 'infeasible' | 'undetermined';
+
 /** The word of a point that is one of many trials, such as a sample of a sweep. Its misses are not compared
  *  with the error of the table, so none of them reads borderline there. A proof that misses by less than that
  *  error leaves the point open. */
@@ -1243,6 +1252,7 @@ export const failsCause = (r: {
   unit?: string;
   region?: Region;
   regionByDefault?: true;
+  needsLoadAt?: string;
   minWidth?: true;
   transistor?: string;
   currentSource?: SourceRead;
@@ -1254,6 +1264,7 @@ export const failsCause = (r: {
     ...(r.unit !== undefined ? { unit: r.unit } : {}),
     ...(r.region !== undefined ? { region: r.region } : {}),
     ...(r.regionByDefault ? { regionByDefault: true as const } : {}),
+    ...(r.needsLoadAt !== undefined ? { needsLoadAt: r.needsLoadAt } : {}),
     ...(r.minWidth ? { minWidth: true as const } : {}),
     ...(r.transistor !== undefined ? { transistor: r.transistor } : {}),
     ...(r.currentSource !== undefined ? { currentSource: r.currentSource } : {}),

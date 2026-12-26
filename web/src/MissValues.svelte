@@ -5,6 +5,7 @@
     checkLabelOf,
     checkMarginText,
     checkSideText,
+    PATH_SEP,
     VERDICT_WORDS,
     type MissedCheck,
   } from '@gmid/mostab-core';
@@ -32,10 +33,15 @@
   const { shownSheet } = $derived(words);
   const id = $derived(keyOf(miss.ref));
   const label = $derived(checkLabelOf(shownSheet, id));
+  const isWithoutLoad = $derived(miss.fails?.needsLoadAt !== undefined);
 </script>
 
-<CheckName {id} text={label} {words} {links} />
-{#if miss.fails}{words.limitedText(id, miss.fails.lhs, miss.at)}<ErrorMark
+<CheckName {id} text={isWithoutLoad ? miss.ref.path.join(PATH_SEP) : label} {words} {links} />
+{#if isWithoutLoad}carries no current{:else if miss.fails}{words.limitedText(
+    id,
+    miss.fails.lhs,
+    miss.at,
+  )}<ErrorMark
     mark={marks.lhs}
     about={label}
   />{` / ${checkSideText(shownSheet, id, miss.fails.rhs)}`}<ErrorMark

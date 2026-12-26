@@ -28,7 +28,7 @@ import {
   type Verdict,
   type WithheldOn,
 } from './states';
-import { verdictOf, verdictOver, type PointChecked } from './verdict';
+import { topologyVerdict, verdictOf, verdictOver, type PointChecked } from './verdict';
 import {
   CAUSE_NAMES,
   causeMessage,
@@ -370,6 +370,40 @@ group('the verdict over several points of one design', () => {
   it('gives no verdict where the engine calculated no point', () => {
     expect(verdictOver([], undefined)).toBeUndefined();
     expect(over(undefined, undefined)).toBeUndefined();
+  });
+});
+
+group('the verdict of a topology', () => {
+  const from = (...verdicts: readonly (DesignVerdict | undefined)[]) =>
+    topologyVerdict(verdicts.map((verdict) => ({ verdict, isInRanges: true })));
+
+  it('is feasible where one design in the ranges is compliant, whatever another one is', () => {
+    expect(from('compliant')).toBe('feasible');
+    expect(from('non-compliant', 'compliant')).toBe('feasible');
+  });
+
+  it('is borderline where the table can not tell a miss of the best design from a pass', () => {
+    expect(from('borderline', 'non-compliant')).toBe('borderline');
+    expect(from('borderline', 'compliant')).toBe('feasible');
+  });
+
+  it('is undetermined where no design meets it, because a miss says nothing about other values', () => {
+    for (const verdict of [
+      'non-compliant',
+      'no-operating-point',
+      'undetermined',
+      undefined,
+    ] as const)
+      expect(from(verdict)).toBe('undetermined');
+    expect(from()).toBe('undetermined');
+  });
+
+  it('does not count a design with a choice outside its range', () => {
+    const outside = { verdict: 'compliant', isInRanges: false } as const;
+    expect(topologyVerdict([outside])).toBe('undetermined');
+    expect(topologyVerdict([outside, { verdict: 'borderline', isInRanges: true }])).toBe(
+      'borderline',
+    );
   });
 });
 

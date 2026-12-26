@@ -145,7 +145,7 @@ test('corners: over several conditions the list names every corner the count cou
   const sp = await fiveT(page);
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   const count = sp.locator('[data-compliance]');
-  await expect(count).toHaveText(/^Complies at \d+ of 6 corners/);
+  await expect(count).toHaveText(/^complies at \d+ of 6 corners/);
   // Three at the condition shown, three under the other, each group named by its condition.
   await expect(sp.locator('.sedge')).toHaveCount(6);
   await expect(sp.locator('[data-corners-at]')).toHaveCount(1);
@@ -200,13 +200,13 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   const sp = await fiveT(page);
   // With a relaxed offset target every corner complies.
   await typeValue(sp, 'offset', '30m');
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 3 of 3 corners');
+  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 3 of 3 corners');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   // At the upper end of this common-mode range, the input pair carries more current than the tail
   // transistor at every voltage that the tail node can take.
   await typeValue(sp, 'Highest V(vinp)', '1.7');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'Complies at 2 of 3 corners · 1 undetermined',
+    'complies at 2 of 3 corners · 1 undetermined',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   const lead = sp.locator('[data-verdict-sentence] .slead');
@@ -250,7 +250,7 @@ test('over several conditions the line names the first corner with no answer, an
   await typeValue(sp, 'Highest V(vinp)', '1.7');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'Complies at 4 of 6 corners · 2 undetermined',
+    'complies at 4 of 6 corners · 2 undetermined',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
@@ -433,7 +433,7 @@ test('a design checked at another condition is compliant only where both conditi
   await expect(sp.locator('[data-badge-stamp]')).toHaveText(
     'sized at tt, checked at ss · −40\u00a0°C',
   );
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 6 of 6 corners');
+  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 6 of 6 corners');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   // The line names the tightest of the Requirements group, the offset, though a physical limit
   // (the common mode, +9 %) is nearer its own. The value names the point that it is read at.

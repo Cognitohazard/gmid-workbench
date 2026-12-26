@@ -49,7 +49,7 @@ test('a transistor out of saturation at an end of the range takes the line under
     /^\s*Non-compliant at tt\s+✗ saturation of tail [\d.]+\u00a0mV \/ [\d.]+\u00a0mV −\d+\u00a0mV at CM_dc\s=\s700\u00a0mV\s/,
   );
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 2 of 3 corners');
+  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 2 of 3 corners');
   // The chip of that corner gives the same values.
   await expect(sp.locator('.sedge[data-range-end="CM_dc=lo"]')).toContainText(
     /non-compliant\s+·\s+CM_dc\s=\s700\u00a0mV\s+·\s+saturation of tail\s+[\d.]+\u00a0mV \/ [\d.]+\u00a0mV −\d+\u00a0mV/,

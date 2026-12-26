@@ -9,10 +9,16 @@ import {
   typedOutside,
   type ConditionKey,
   type DeviceTable,
-  type TypedOutside,
 } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
-import { countedOf, fileRows, noValueWords, type ShownValue } from './filerows';
+import {
+  countedOf,
+  fileRows,
+  heldNodes,
+  noValueWords,
+  type Known,
+  type ShownValue,
+} from './filerows';
 import { fileValues } from './filevalues';
 import { htmlPlain } from './labels';
 import { pairOf } from './pairs.fixtures';
@@ -64,9 +70,12 @@ const columns = namesOnTable(table);
 const paired = (sheet: FileSheet | sheetFile.Pair): sheetFile.Pair =>
   'design' in sheet ? sheet : pairOf(sheet);
 /** A sheet as it is opened, before the calculation. One with numbers in it gets a design that holds them. */
-export function opened(sheet: FileSheet | sheetFile.Pair, outside?: readonly TypedOutside[]) {
+export function opened(
+  sheet: FileSheet | sheetFile.Pair,
+  known: Pick<Known, 'outside' | 'held'> = {},
+) {
   const counted = countedOf(paired(sheet));
-  return { counted, rows: fileRows(counted, {}, { columnsOf: () => columns, outside }) };
+  return { counted, rows: fileRows(counted, {}, { columnsOf: () => columns, ...known }) };
 }
 /** A sheet after the calculation on a table: its rows, and what stands in them. */
 export function shown(file: FileSheet | sheetFile.Pair, on: DeviceTable = table) {
@@ -75,7 +84,10 @@ export function shown(file: FileSheet | sheetFile.Pair, on: DeviceTable = table)
   const options = { operatingPoint: true };
   const runs = runConditions(lines, device, [tt], () => device, undefined, options);
   const result = runs[0].result!;
-  const { counted, rows } = opened(file, typedOutside(lines, result));
+  const { counted, rows } = opened(file, {
+    outside: typedOutside(lines, result),
+    held: heldNodes(result),
+  });
   const values = fileValues({
     ...{ counted, rows, result, runs, key: tt },
     errors: { value: () => undefined, check: () => ({}) },

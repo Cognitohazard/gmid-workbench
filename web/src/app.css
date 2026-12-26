@@ -405,6 +405,39 @@ input[aria-invalid='true'] {
   font: var(--t-head);
   font-size: var(--head);
 }
+/* ---------- The line of a verdict. Its first word is the verdict, in the colour of the badge. */
+.slead {
+  margin: 0;
+  font-size: calc(1rem * var(--text-scale));
+  line-height: 1.4375;
+}
+.vw {
+  font-weight: 650;
+}
+.vw.ok {
+  color: var(--ok);
+}
+.vw.fail {
+  color: var(--fail);
+}
+.vw.near {
+  color: var(--near);
+}
+.vw.proved {
+  color: var(--ink);
+}
+.vw.calc {
+  color: var(--muted);
+}
+.vw.und,
+.vw.no {
+  color: var(--und);
+}
+/* While the numbers wait for a length. */
+.slead.swaiting {
+  font-style: italic;
+  color: var(--muted);
+}
 .sheet .glabel {
   font: var(--t-head);
   font-size: var(--head);
@@ -788,6 +821,12 @@ select.sel {
 }
 .g.no {
   color: var(--faint);
+}
+/* The line of a result that is older than the values on the screen. It keeps its words, and its marks are grey
+   too, so it stands after their colours. */
+.slead.old,
+.slead.old * {
+  color: var(--muted);
 }
 
 /* ---------- QA line: one line under the header for the active table */

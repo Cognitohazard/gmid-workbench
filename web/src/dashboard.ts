@@ -238,6 +238,9 @@ export interface Legend {
   mode: 'colorbar';
 }
 
+/** The two sides of a sheet: the design with its numbers, and what its circuit can do with other ones. */
+export type SheetSide = 'design' | 'topology';
+
 export interface Panel {
   id: string;
   xExpr: string; // X axis as an expression (the gm/ID view uses 'gm_id'); '' on a sheet panel
@@ -257,6 +260,7 @@ export interface Panel {
   // '' = nothing
   sheetSweep?: string;
   sheetSweep2?: string; // render === 'sheet': the second value that it varies, which gives a map
+  sheetSide?: SheetSide; // render === 'sheet': the side that is open; absent until the sheet is shown
   // render === 'sheet', on a bench stored before the bench held one corner selection: what this
   // panel ran then, so the panel can say what it runs now where the two differ, until the user
   // dismisses it. Bench state, never written into `sheet`.
@@ -687,6 +691,9 @@ export function sanitizeDashboard(
       ...(designs ? { designs } : {}),
       ...(sheetSweep ? { sheetSweep } : {}),
       ...(sheetSweep2 ? { sheetSweep2 } : {}),
+      ...(render === 'sheet' && (pp.sheetSide === 'design' || pp.sheetSide === 'topology')
+        ? { sheetSide: pp.sheetSide }
+        : {}),
       ...(cornersBefore ? { cornersBefore } : {}),
       ...(pp.auto === true ? { auto: true } : {}),
     };

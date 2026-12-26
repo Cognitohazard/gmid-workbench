@@ -134,9 +134,15 @@ describe('a transistor', () => {
     ['triode where the sheet asks for no region', { vdsat: 1.1 }, ['M1', 'triode, 200 mV inside']],
     ['only its name where the sheet asks for no region', { vdsat: 0.2 }, ['M1']],
     ['that the table has no V_DSAT', {}, ['M1', 'V_DSAT not in table']],
+    ['that a switch is off', { isOff: true }, ['M1', 'off']],
   ])('says %s', (_, saturation, words) => {
     const [box] = one(picture([transistor('M1', [0, 0], [0.9, 0], saturation)]), 700).boxes;
     expect(wordsIn(box).join(' ')).toBe(words.join(' '));
+  });
+
+  it('is not red where a switch that is off has the higher voltage at its source', () => {
+    const [box] = one(picture([transistor('M1', [0, 0], [0.4, 0.6], { isOff: true })])).boxes;
+    expect([box.isFail, box.text.isFail, box.filled]).toEqual([false, false, undefined]);
   });
 
   it('hatches its number where the calculation has none', () => {
