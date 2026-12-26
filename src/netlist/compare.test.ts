@@ -293,6 +293,44 @@ describe('one change in the netlist of the two-stage OTA', () => {
     ]);
   });
 
+  /** What the comparison finds where the netlist of a library sheet has one transistor twice as wide. */
+  const doubled = (file: string, ...parts: readonly string[]) => {
+    const own = load(file);
+    const text = subcircuit(own, 'vinp vinn out vdd');
+    expect(counts(compare(own, text))).toEqual({});
+    return parts.map((part) => {
+      const wide = text.replace(
+        new RegExp(`(?<=^M${part} .* W=)[\\d.]+`, 'm'),
+        (w) => `${2 * Number(w)}`,
+      );
+      return compare(own, wide).sizeDifferences.map((d) => [d.relation, d.of, d.part]);
+    });
+  };
+
+  it('a cascode of twice the width of its partner, and none for one that has no partner', () => {
+    const [n, p] = ['casc_nr', 'casc_pr'].map((part) => [['pair', 'W', part]]);
+    const parts = ['casc_n', 'casc_nr', 'casc_p', 'casc_pr', 'cbn'];
+    expect(doubled('otas/gain-boosted-cascode-ota.json', ...parts)).toEqual([n, n, p, p, []]);
+  });
+
+  it('a doubled transistor of a mirror, also where the file gives the other widths of it as a name', () => {
+    const own = load('multistage/fd-two-stage-ota.json');
+    const text = subcircuit(own, 'vinp vinn outp outn vdd')
+      .replace(/(?<=^Mld2.* W=)\S+/gm, '{wload}')
+      .replace(/(?<=^Mtail .* m=)1/m, '2');
+    const found = compare(own, text).sizeDifferences.map((d) => [d.part, d.reference, d.ratio]);
+    expect(found).toEqual([['tail', 'bias.ref', { sheet: 1, netlist: 2 }]]);
+  });
+
+  it('a mirror with a resistor at a source, whose two transistors only share a gate node', () => {
+    const found = [['pair', 'W', 'out']];
+    expect(doubled('mirrors-bias/degenerated-current-mirror.json', 'ref', 'out')).toEqual([
+      found,
+      found,
+    ]);
+    expect(doubled('mirrors-bias/widlar-current-source.json', 'out')).toEqual([found]);
+  });
+
   it('a layout grid step, which is no difference', () => {
     expect(isSameCircuit(change(['tail 0 nmos W=0.68977u', 'tail 0 nmos W=0.69u']))).toBe(true);
   });

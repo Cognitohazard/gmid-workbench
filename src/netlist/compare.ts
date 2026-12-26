@@ -19,7 +19,15 @@
 //
 // Where the transistors fit in more than one way, only what holds in each of them is reported.
 
-import { grouped, isMirror, isSupply } from '@gmid/circuit-drawing';
+import {
+  grouped,
+  isMirror,
+  isSameRatio,
+  isSupply,
+  matchesOf,
+  railsIn,
+  type Part,
+} from '@gmid/circuit-drawing';
 import {
   copiesOf,
   type NetlistDevice,
@@ -112,8 +120,8 @@ export interface NodeGroup {
 
 /** Two transistors that the sheet relates by size, where the netlist does not keep the relation. */
 export interface SizeDifference {
-  /** `mirror`: the same gate and source node. `pair`: a shared gate or source node, and equal W and L
-   *  in the sheet. */
+  /** `mirror`: the same gate and source node, or cascodes on a mirror. `pair`: equal W and L in the sheet, with
+   *  a shared gate or source node or in the two halves of a differential circuit. */
   readonly relation: 'mirror' | 'pair';
   /** What differs. For `fingers`, the two have fingers of different width. */
   readonly of: 'W' | 'L' | 'fingers';
@@ -546,6 +554,8 @@ function homesOf(landings: Landings, names: Setup['names']): Map<string, string>
   return homes;
 }
 
+/** A component that a sheet can have. */
+const isElementKind = (kind: string): kind is NetlistElement['kind'] => /^[RCLVI]$/.test(kind);
 const isPassive = (kind: string): boolean => kind === 'R' || kind === 'C';
 /** The components that a testbench adds around a circuit: sources of every kind, and linear loads. */
 const isTestbenchKind = (kind: string): boolean => 'RCLVIEFGHB'.includes(kind);
@@ -716,7 +726,6 @@ function read(setup: Setup, match: Assignment): Reading {
   }
   const differs = (c: Component): boolean =>
     (!setup.top || inside.has(c)) && (!isPassive(c.kind) || passives);
-  const isElement = (c: Component): boolean => 'RCLVI'.includes(c.kind);
   const extra: ExtraComponent[] = [
     ...[...open]
       .filter((c) => !explained.has(c.names[0]))
@@ -726,12 +735,12 @@ function read(setup: Setup, match: Assignment): Reading {
         difference: c.nodes.some((w) => !setup.outside(w, homes.get(w))),
       })),
     ...rest
-      .filter((c) => isElement(c) || !differs(c))
+      .filter((c) => isElementKind(c.kind) || !differs(c))
       .map((c) => ({ side: 'netlist' as const, part: c.names[0], difference: differs(c) })),
   ];
   const onlyNetlist = [
     ...loose.map((d) => d.names[0]).filter((x) => !explained.has(x)),
-    ...rest.filter((c) => !isElement(c) && differs(c)).map((c) => c.names[0]),
+    ...rest.filter((c) => !isElementKind(c.kind) && differs(c)).map((c) => c.names[0]),
   ];
 
   const sizes = sizesOf(setup, match);
@@ -749,16 +758,41 @@ interface Relation {
   b: number;
 }
 
-function relationsOf(devices: readonly Device[]): Relation[] {
-  return devices.flatMap((x, a) =>
+/**
+ * The relations between the sizes of a sheet. A mirror has one gate node and one source node. Two equal
+ * transistors on one gate node or on one source node are a pair, for example a mirror with a resistor at each
+ * source. The rest comes from the matches of the whole circuit: the two halves of a differential circuit, and
+ * the cascodes on a mirror. Two transistors have one relation, the first of these.
+ */
+function relationsOf({ devices, components }: Side, ports: readonly string[]): Relation[] {
+  const ratio = (x: Device, y: Device): number | undefined =>
+    same(x.L, y.L) ? over(y.W, x.W)?.n : undefined;
+  const beside = devices.flatMap((x, a) =>
     devices.slice(a + 1).flatMap((y, k): Relation[] => {
       const b = a + 1 + k;
       if (isMirror(x, y)) return [{ kind: 'mirror', a, b }];
       if (x.polarity !== y.polarity) return [];
       const shared = x.nodes.g === y.nodes.g || x.nodes.s === y.nodes.s;
-      return shared && same(x.W, y.W) && same(x.L, y.L) ? [{ kind: 'pair', a, b }] : [];
+      return shared && isSameRatio(ratio(x, y), 1) ? [{ kind: 'pair', a, b }] : [];
     }),
   );
+  const elements = components.flatMap(({ names, kind, nodes: [a, b], value }) =>
+    isElementKind(kind)
+      ? [{ part: { name: names[0], kind, between: [a, b] as const }, value }]
+      : [],
+  );
+  const parts: Part[] = [
+    ...devices.map(({ names, polarity, nodes }) => ({ name: names[0], kind: polarity, ...nodes })),
+    ...elements.map(({ part }) => part),
+  ];
+  const matches = matchesOf(parts, railsIn({ parts, ports }), (a, b) => {
+    const [x, y] = [devices[a], devices[b]];
+    if (x && y) return ratio(x, y);
+    const [p, q] = [a, b].map((i) => elements[i - devices.length].value);
+    return same(p, q) ? 1 : undefined;
+  });
+  const known = new Set(beside.map(({ a, b }) => `${a} ${b}`));
+  return [...beside, ...matches.filter(({ a, b }) => !known.has(`${a} ${b}`))];
 }
 
 /**
@@ -766,7 +800,8 @@ function relationsOf(devices: readonly Device[]): Relation[] {
  * others, form a group. The scale of a transistor is its size in the netlist over its size in the
  * sheet. Where all scales of a group are equal, every ratio is kept. Otherwise each transistor whose
  * scale differs from that of the most others is one difference, so one wrong width in a mirror of
- * four is reported once and not three times.
+ * four is reported once and not three times. A size that the netlist gives as a name compares only with
+ * the sizes of that name.
  */
 function sizesOf(
   setup: Setup,
@@ -815,41 +850,42 @@ function sizesOf(
   for (const group of groups)
     for (const of of ['L', 'W', 'fingers'] as const) {
       const scale = new Map(group.map((i) => [i, scales[of](i)]));
-      const sized = group.filter((i) => scale.get(i));
       const agree = (i: number, j: number): boolean =>
         same(scale.get(i), scale.get(j), RATIO_TOL + 1e-9);
-      const votes = (i: number): number => sized.filter((j) => agree(j, i)).length;
-      const [head] = [...sized].sort(
-        (i, j) => votes(j) - votes(i) || Number(diode(j)) - Number(diode(i)) || i - j,
-      );
-      for (const i of sized) {
-        // A finger as wide as a wrong width is that same difference again.
-        const told = sizeDifferences.some((x) => x.part === sheet.devices[i].names[0]);
-        if (agree(i, head) || (of === 'fingers' && told)) continue;
-        const [r] = near
-          .get(i)!
-          .filter((x) => scale.get(other(x, i)) && !agree(i, other(x, i)))
-          .sort((x, y) => {
-            const rank = (z: Relation): number => {
-              const j = other(z, i);
-              return (agree(j, head) ? 0 : 2) + (diode(j) ? 0 : 1);
-            };
-            return rank(x) - rank(y);
+      const written = group.filter((i) => scale.get(i));
+      // Two names in a file may stand for one size, so only the scales of one unit compare.
+      for (const sized of grouped(written, (i) => scale.get(i)!.unit).values()) {
+        const votes = (i: number): number => sized.filter((j) => agree(j, i)).length;
+        const [head] = [...sized].sort(
+          (i, j) => votes(j) - votes(i) || Number(diode(j)) - Number(diode(i)) || i - j,
+        );
+        for (const i of sized) {
+          // A finger as wide as a wrong width is that same difference again.
+          const told = sizeDifferences.some((x) => x.part === sheet.devices[i].names[0]);
+          if (agree(i, head) || (of === 'fingers' && told)) continue;
+          const [r] = near
+            .get(i)!
+            .filter((x) => sized.includes(other(x, i)) && !agree(i, other(x, i)))
+            .sort((x, y) => {
+              const rank = (z: Relation): number => {
+                const j = other(z, i);
+                return (agree(j, head) ? 0 : 2) + (diode(j) ? 0 : 1);
+              };
+              return rank(x) - rank(y);
+            });
+          if (!r) continue;
+          const j = other(r, i);
+          const inNetlist = over(scale.get(i), scale.get(j))!;
+          const [x, y] = [sheet.devices[i], sheet.devices[j]];
+          const inSheet = of === 'fingers' ? 1 : over(x[of], y[of])!.n;
+          sizeDifferences.push({
+            relation: r.kind,
+            of,
+            part: x.names[0],
+            reference: y.names[0],
+            ratio: { sheet: inSheet, netlist: inSheet * inNetlist.n },
           });
-        if (!r) continue;
-        const j = other(r, i);
-        const inNetlist = over(scale.get(i), scale.get(j))!;
-        // Two sizes that the file gives as different texts may still be equal.
-        if (inNetlist.unit) continue;
-        const [x, y] = [sheet.devices[i], sheet.devices[j]];
-        const inSheet = of === 'fingers' ? 1 : over(x[of], y[of])!.n;
-        sizeDifferences.push({
-          relation: r.kind,
-          of,
-          part: x.names[0],
-          reference: y.names[0],
-          ratio: { sheet: inSheet, netlist: inSheet * inNetlist.n },
-        });
+        }
       }
     }
 
@@ -1133,7 +1169,10 @@ export function compareNetlist(
     netlist,
     ports,
     names,
-    relations: relationsOf(sheet.devices),
+    relations: relationsOf(
+      sheet,
+      ports.map((p) => p.wire),
+    ),
     top,
     outside: (w, node) =>
       top
