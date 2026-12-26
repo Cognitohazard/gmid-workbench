@@ -1305,10 +1305,13 @@ function placesIn(
         of: [`d:${at.path}`, ...[g, s, d, b].map(nodeId)],
       })),
     ),
-    ...flat.elements.map((e) => ({
-      says: e.element.kind,
-      of: [componentId(e), nodeId(e.from), nodeId(e.to)],
-    })),
+    // A capacitor carries no direct current, so it says nothing about where a voltage is found first.
+    ...flat.elements
+      .filter((e) => e.element.kind !== 'C')
+      .map((e) => ({
+        says: e.element.kind,
+        of: [componentId(e), nodeId(e.from), nodeId(e.to)],
+      })),
     ...statements.flatMap(({ id, reads, form, at }) => {
       const says = `${at?.list} ${at?.key ?? ''}`;
       const terms = form ? [...form].flatMap(([key, c]) => factorsOf(key).map((f) => [f, c])) : [];

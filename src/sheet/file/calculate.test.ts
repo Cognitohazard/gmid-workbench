@@ -37,7 +37,15 @@ import {
   withoutMirrorBias,
 } from './circuits.fixtures';
 import { BOTH_WAYS } from './form';
-import type { FileChoice, FileParam, FileSheet, FileSized, FileSpec, FileTransistor } from './form';
+import type {
+  FileChoice,
+  FileElement,
+  FileParam,
+  FileSheet,
+  FileSized,
+  FileSpec,
+  FileTransistor,
+} from './form';
 import { readSheet, readText } from './read';
 
 const calculated = (file: FileSheet, t: DeviceTable = table): SheetResult =>
@@ -76,6 +84,24 @@ describe('the searches of a circuit', () => {
     (path, doc) => {
       const { graph } = treeOf(readSheet(converted(path, doc)).lines!);
       expect(graph.searched.filter((set) => set.length > 1)).toEqual([]);
+    },
+  );
+
+  it.each(['b', 'br'])(
+    'are the same with and without a capacitor, with 10 MΩ at node %s',
+    (node) => {
+      const path = 'otas/telescopic-cascode-ota';
+      const file = converted(path, libraryEntries().find((e) => e.path === path)!.doc);
+      const load = file.elements!.filter(({ kind }) => kind === 'C');
+      expect(load).toHaveLength(1);
+      const voltages = (elements: FileSheet['elements']) => {
+        const leak: FileElement = { name: 'Rx', kind: 'R', between: [node, 'gnd'], value: 1e7 };
+        const { values } = calculated({ ...file, elements: [...elements!, leak] });
+        return ['a', 'ar', 'b', 'br', 'tail'].map((n) => values[`V(${n})`]);
+      };
+      const found = voltages([]);
+      expect(found.filter(Number.isFinite)).toHaveLength(5);
+      expect(voltages(load)).toEqual(found);
     },
   );
 });
