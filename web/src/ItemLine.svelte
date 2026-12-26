@@ -7,6 +7,8 @@
     readonly labelOf: (part: Segment) => string | undefined;
     /** Shows the row or the card of an item, where the panel has one. */
     readonly openItem: (item: ItemRef) => (() => void) | undefined;
+    /** The same for a check by its tree key. */
+    readonly openCheck: (id: string) => (() => void) | undefined;
   }
 </script>
 

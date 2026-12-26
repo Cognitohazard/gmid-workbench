@@ -57,6 +57,7 @@ import type { FileHost } from './fileHost.svelte';
 import { checkAt as checkAtPoint, type FileValues } from './filevalues';
 import { escapeHtml } from './labels';
 import type { SheetTables } from './sheetTables.svelte';
+import { pointWord } from './verdict';
 import { andWords, capital } from './words';
 
 /** Every condition a run evaluates: those asked about, and the one the design is sized at,
@@ -441,8 +442,18 @@ export function resultWords(o: {
     return reasonOf(e.verdict, e.items).map(({ line }) => line);
   };
 
+  /** One point's verdict, with why in a sentence. */
+  const pointText = (r: ConditionRun, pt: CompliancePoint): string => {
+    const [why] = pointLines(r, pt);
+    return `${capital(pointWord(pt))}.${why ? ` ${lineText(why)}` : ''}`;
+  };
+
   return {
-    checkAs,
+    pointText,
+    /** The sheet that the names are from. */
+    get shownSheet() {
+      return shownSheet;
+    },
     checkAt,
     limitedText,
     markLine,
@@ -456,7 +467,6 @@ export function resultWords(o: {
     endName,
     pointName,
     pointLines,
-    linesFor,
     worstAt,
     headroomAt,
     checkIdText,
@@ -483,9 +493,6 @@ export function resultWords(o: {
     },
     get endNames() {
       return endNames;
-    },
-    get sizedRun() {
-      return sizedRun;
     },
     get sizedDesign() {
       return sizedDesign;

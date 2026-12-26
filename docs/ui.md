@@ -367,7 +367,7 @@ The badge, the first word of the line, the header of the netlist export and the 
 copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
 corner, so its header says that it fails.
 
-The line gives the verdict as values (`.sverdict` in `SheetPanel.svelte`). It starts with the verdict
+The line gives the verdict as values (`.sverdict` in `VerdictLine.svelte`). It starts with the verdict
 word and the condition where the engine checked the design. Then it gives one or two values, each
 after a dot. Each name in the line opens its row.
 
@@ -1177,7 +1177,7 @@ in `src/corners/describe.ts`, so the panel and a script give the same words. Whe
 corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
 `SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
 there are unknown. The chips, the count and the corner table all read the verdict of the point
-(`verdictOf` in `SheetPanel.svelte`).
+(`shownAs` in `verdict.ts`).
 
 A corner without a verdict shows the mark `—` and says what it waits for. For example, when a voltage
 of the sheet is classed `assumed`, the design point is undetermined and each corner of the operating
@@ -1416,8 +1416,7 @@ the sheet, and the charts are held there. The point then lies on the curve, beca
 the table. The charts of a diode-connected transistor are held at its V_GS, because its drain is there. The
 name of the table stands beside the list, with its one condition, and with its finger width where the
 device has several. The device that the header selects stays as it is, because a change of it would change
-the sheets. The line under the title of the sheet stands above the charts too (`verdictLine` in
-`SheetPanel.svelte`), so you see what a change does to the requirements.
+the sheets. The line under the title of the sheet stands above the charts too (`VerdictLine.svelte`), so you see what a change does to the requirements.
 
 **Only a choice has a field** (`transistorview.ts`). Each other value is sunk. When you point at it, it
 names what sets it, for example `V(net1) and V(tail) set it.` A click on it leads there in the sheet. The
