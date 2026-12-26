@@ -377,19 +377,18 @@
       ? `border-top: ${l.width}px ${l.dash ? 'dashed' : 'solid'} ${l.color}`
       : 'border-top: 2px solid var(--ink)';
 
-  // The contiguous span of the swept param where the design is feasible (the feasibility window)
-  // — or, on a held sweep, where the sized design complies at its own operating point.
+  // The contiguous spans of the swept param where the design is compliant, or, on a held sweep, where the
+  // sized design is.
   // The core pins each window's edges between samples and names the checks that close them
   // (SheetSweep.windows), which the panel's sweeps always ask for.
   const sweepWindows = $derived.by((): readonly SweepWindow[] | null => {
     if (!swept || swept.x.length === 0) return null;
-    // A sweep that carries no pinned windows still says where its samples pass, to the spacing:
-    // where the sample's verdict is feasible, or compliant for a sized design.
+    // A sweep that carries no pinned windows still says where its samples pass, to the spacing.
     return (
       swept.windows ??
       sampledWindows(
         swept.x,
-        swept.verdicts.map((v) => v === 'feasible' || v === 'compliant'),
+        swept.verdicts.map((v) => v === 'compliant'),
       )
     );
   });

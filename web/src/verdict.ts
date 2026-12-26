@@ -6,19 +6,15 @@ import {
   type CheckStatus,
   type Compared,
   type DesignVerdict,
-  type SizedVerdict,
 } from '@gmid/mostab-core';
-
-/** A design verdict or a sized-design verdict. */
-export type AnyVerdict = DesignVerdict | SizedVerdict;
 
 /** What stands in the place of a verdict: a verdict that is still compared with the error of the table reads
  *  as calculating, because it can change. */
-export type ShownVerdict = AnyVerdict | 'calculating' | 'not-calculated';
+export type ShownVerdict = DesignVerdict | 'calculating' | 'not-calculated';
 
 /** What a verdict shows. */
 export const shownAs = (
-  v: (Compared & { readonly verdict: AnyVerdict }) | null | undefined,
+  v: (Compared & { readonly verdict: DesignVerdict }) | null | undefined,
 ): ShownVerdict => (!v ? 'not-calculated' : v.notCompared ? 'calculating' : v.verdict);
 
 /** The word of a verdict. */
@@ -43,13 +39,10 @@ export function checkMark(status: CheckStatus, isWithin: boolean): CheckMark {
   return status === 'fail' ? 'borderline' : status === 'pass' ? 'amber' : status;
 }
 
-/** The five looks. A sized-design verdict shares the look of the design verdict it stands beside:
- *  compliant with feasible, no operating point with infeasible (both are proved). */
-export const LOOK: Readonly<Record<AnyVerdict, VerdictLook>> = {
-  feasible: { cls: 'v-ok', glyph: '✓' },
+/** The five looks. */
+export const LOOK: Readonly<Record<DesignVerdict, VerdictLook>> = {
   compliant: { cls: 'v-ok', glyph: '✓' },
   'non-compliant': { cls: 'v-fail', glyph: '✗' },
-  infeasible: { cls: 'v-proved', glyph: '⊘' },
   'no-operating-point': { cls: 'v-proved', glyph: '⊘' },
   borderline: { cls: 'v-near', glyph: NEAR_MISS },
   undetermined: { cls: 'v-open', glyph: '?' },
@@ -65,11 +58,12 @@ export const lookOf = (v: ShownVerdict | null | undefined): { cls: string; glyph
 const WORD_CLASS: Readonly<Record<string, string>> = {
   'v-ok': 'ok',
   'v-fail': 'fail',
-  'v-proved': 'fail',
+  'v-proved': 'proved',
   'v-near': 'near',
   'v-open': 'und',
   'v-none': 'no',
 };
 
-/** The status colour of a verdict as a word or as a glyph in a text: one of the classes of a status glyph. */
+/** The status colour of a verdict as a word or as a glyph in a text: one of the classes of a status glyph. A
+ *  proof has no colour, so its word is in ink. */
 export const wordClass = (v: ShownVerdict | undefined): string => WORD_CLASS[lookOf(v).cls];

@@ -248,7 +248,7 @@ test('device conditions: two tables claiming one condition are an ambiguity a sh
   await openSettings(page, 'stored');
   await storedRows(page).nth(1).locator('[data-delete-table]').click();
   await closeSettings(page);
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/);
 
   expect(errors).toEqual([]);
 });
@@ -418,7 +418,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   const sp = page.locator('.grid .panel').last();
 
   // One condition: today's verdict, now saying which condition it belongs to.
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/);
   await expect(sp.locator('.scond')).toHaveText('at tt');
 
   // Every condition: no bare verdict — the header states the aggregate over the set, and each
@@ -541,7 +541,7 @@ test('sheet panel: the badge, the line, the netlist export and the copied result
   await addSheet(page, 'NMOS cascode (gain-boosted output)');
   const sp = page.locator('.grid .panel').last();
   // This cascode complies where it is sized, and misses its gain target at ss.
-  await expect(sp.locator('[data-feasibility]')).toHaveText('✓ feasible');
+  await expect(sp.locator('[data-feasibility]')).toHaveText('✓ compliant');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ compliant');
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
@@ -570,8 +570,8 @@ const FOLLOWER = {
   elements: [{ name: 'I1', kind: 'I', between: ['x', 'gnd'], value: 1e-5 }],
 };
 
-// Only these sizes were checked, so a corner where they have no operating point makes the sheet
-// non-compliant. Infeasible is the word for a proof that no sizes work.
+// The design has an operating point where it is sized, so a corner where it has none makes it
+// non-compliant.
 test('sheet panel: a corner with no operating point makes the sheet non-compliant, and the line names it', async ({
   page,
 }) => {
@@ -670,7 +670,7 @@ test('sheet panel: the worker is sent the tables a job evaluates, and what the r
   await addSheet(page, 'NMOS cascode (gain-boosted output)');
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.scond')).toHaveText('at tt');
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/);
 
   // One condition asked: the worker gets that condition's table, and the job carries the other one
   // without its values, which is what projection reads of it.
@@ -746,7 +746,7 @@ test('sheet panel: nominal mode refuses to substitute a condition nobody designa
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'not-calculated');
   await sp.locator('.snomctl button', { hasText: 'designate tt' }).click();
   await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/);
 
   expect(errors).toEqual([]);
 });
@@ -764,7 +764,7 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
 
   await addSheet(page, 'NMOS cascode (gain-boosted output)');
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/);
 
   // A sheet of an earlier version can name one table by its stored id. The id of this table begins with
   // the word that marks a device, so the start of the text does not tell the two apart.
@@ -926,7 +926,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await pickSweep(sp, 'gm_id');
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(caption).toContainText('with the design re-sized at tt for each value');
-  await expect(sp.locator('.feas')).toContainText('The sheet is feasible for gm/ID');
+  await expect(sp.locator('.feas')).toContainText('The design is compliant for gm/ID');
 
   // Several conditions: still one chart, at the condition picked beside the sweep — the one the
   // design is sized at until another is picked. No curve per condition, no condition legend.
@@ -991,7 +991,7 @@ test('solver settings: a changed setting is shown, marked on the panel, kept acr
   await loadDemo(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/);
   await expect(sp.locator('[data-solver-nondefault]')).toHaveCount(0);
 
   // The page lists every setting with its default; nothing is changed or stored yet.

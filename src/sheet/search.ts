@@ -52,6 +52,7 @@ import { Report, stoppedBy, valueText, type Failed, type Solving, unknownBlock }
 import { type Origin, undeterminedBy, type StructureGates } from './gate';
 import type { ProofDirection, ProofReason } from './proof';
 import {
+  isInRegions,
   noSolutionCause,
   type Cause,
   type NoPointDirection,
@@ -366,8 +367,11 @@ function proofOf(
 ): ProofDirection | undefined {
   const proof = proofOfSearch(ctx, u, how, data);
   const known = data.stage === 'physical' && ctx.noneFromSizes.get(u.id)?.direction;
-  if (!known || proof?.shown) return proof;
-  if (!known.shown && proof?.reason.kind === 'table-error') return proof;
+  if (!known) return proof;
+  // Where known sizes give no solution, there is none with a transistor outside its region either.
+  const isWeaker = known.shown && proof?.shown && isInRegions({ ...data, direction: proof });
+  if (proof?.shown && !isWeaker) return proof;
+  if (!known.shown && proof?.shown === false && proof.reason.kind === 'table-error') return proof;
   const currentSource = heldBySource(ctx, u, data.relation.law);
   const bySource = currentSource ? { currentSource } : {};
   if (known.shown) return { ...known, ...bySource };
@@ -436,7 +440,7 @@ function proofOnTable(
   const currentSource = heldBySource(ctx, u, data.relation.law);
   const bySource = currentSource ? { currentSource } : {};
   if (ctx.run.options.cornerCheck) return not(freeNodeOf(ctx, u) ?? { kind: 'circuit' });
-  const { why, parts } = partsIn(ctx, u, nest, nest?.range.range);
+  const { why, parts } = partsIn(ctx, u, nest, true);
   if (why) return not(why);
   // How far the inner node of a pair has to go beyond a source is not read, so nothing compares it with the
   // error of the tables.
@@ -444,16 +448,19 @@ function proofOnTable(
   const open = parts.filter((p) => p.roots !== 0);
   if (open.length) return not(reasonOf(open));
   const [way, ...others] = new Set(parts.map((p) => p.way));
-  const outside = parts.flatMap(({ at, outside: device }) =>
-    device === undefined ? [] : [{ device, at }],
+  const outside = parts.flatMap(({ at, outside: device, conducts }) =>
+    device === undefined ? [] : [{ device, at, ...(conducts ? { conducts } : {}) }],
   );
+  const inner = parts.find((p) => p.innerOutside !== undefined)?.innerOutside;
   const past = new Map(parts.flatMap(({ past: p }) => (p ? [[p.device, p] as const] : [])));
   return aboutFull(ctx, {
     shown: true,
     ...(way && !others.length ? { way: way > 0 ? 'rising' : 'falling' } : {}),
     ...(outside.length ? { outside } : {}),
     ...(past.size ? { past: [...past.values()] } : {}),
-    ...(nest ? { nested: { inner: nest.p.name } } : {}),
+    ...(nest
+      ? { nested: { inner: nest.p.name, ...(inner === undefined ? {} : { outside: inner }) } }
+      : {}),
     ...bySource,
   });
 }
@@ -512,7 +519,7 @@ function closestBetween(
   relation: RelationData,
   { lo, hi }: SearchedEnds,
 ): Probe | undefined {
-  const { parts } = partsIn(ctx, u, nest, nest?.range.range);
+  const { parts } = partsIn(ctx, u, nest, true);
   if (parts[0].way && parts.every(({ way }) => way === parts[0].way)) return undefined;
   const { probe } = searcher(ctx, u, { also: [], ...(nest ? { nest } : {}) });
   const missOf = (g = Infinity): number =>
@@ -740,21 +747,27 @@ function reasonOf(open: readonly Part[]): ProofReason {
   return { ...why, asked: rangeOf(asked) };
 }
 
-/** What is shown of the roots of the search of `u`, read once for each search. With `nest`, the inner value
- *  of a pair, `u` is the outer one. Its relation waits on the inner value, so only a transistor outside its
- *  region shows that a part holds no root. With `inner`, the range of the inner value, the parts follow it as
- *  `u` moves, and the first one that shows nothing stands for all. */
-function partsIn(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range): PartsRead {
+/** What is shown of the roots of the search of `u`, read once for each search and once for its proof. With
+ *  `nest`, the inner value of a pair, `u` is the outer one. Its relation waits on the inner value, so only a
+ *  transistor outside its region shows that a part holds no root. In a proof, the parts follow the inner value
+ *  over its range as `u` moves, and the first one that shows nothing stands for all. */
+function partsIn(ctx: SolveContext, u: Unknown, nest?: Unknown, isProof = false): PartsRead {
   const known = ctx.parts.get(u.id);
-  if (known && known.isPair === !!inner) return known;
-  const read = readParts(ctx, u, nest, inner);
+  if (known?.isProof === isProof) return known;
+  const read = readParts(ctx, u, nest, isProof);
   ctx.parts.set(u.id, read);
   return read;
 }
 
 /** Reads what is shown of the roots of the search of `u` over the range that the wiring allows (partsIn). */
-function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range): PartsRead {
+function readParts(
+  ctx: SolveContext,
+  u: Unknown,
+  nest: Unknown | undefined,
+  isProof: boolean,
+): PartsRead {
   const before = knownBefore(ctx, u, nest);
+  const inner = isProof ? nest?.range.range : undefined;
   const asked: PartsAsked = {
     pass: anyPass(ctx),
     of: u.id,
@@ -762,8 +775,8 @@ function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range)
     ...(nest && inner ? { inner: { of: nest.id, within: inner } } : {}),
   };
   const why = freeNodeOf(ctx, u) ?? (nest && freeNodeOf(ctx, nest)) ?? before.why;
-  const parts = rootParts(asked, u.range.range, !!inner);
-  return { known: before.known, parts, isPair: !!inner, ...(why ? { why } : {}) };
+  const parts = rootParts(asked, u.range.range, inner ? 'one' : isProof ? 'proof' : 'search');
+  return { known: before.known, parts, isProof, ...(why ? { why } : {}) };
 }
 
 /** The node that lets the voltage `u` pass an end of the range that its wiring gives, if there is one: the
@@ -1074,6 +1087,13 @@ function searchPhysical(ctx: SolveContext, u: Unknown, range: Range, how: How): 
   }
   for (const at of runsOf(parts, ({ outside }) => outside !== undefined)) {
     if (found.ok && found.x <= at[1]) break;
+    const next = over(at);
+    if (next.ok) return next;
+  }
+  if (found.ok || nest) return found;
+  // Two roots in one such stretch leave no sign change between its ends. The parts of a proof hold one each.
+  for (const { at, roots } of partsIn(ctx, u, nest, true).parts) {
+    if (roots !== 1) continue;
     const next = over(at);
     if (next.ok) return next;
   }

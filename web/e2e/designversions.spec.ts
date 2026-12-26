@@ -142,7 +142,7 @@ test('a design has one verdict on the screen, with the newer version and beside 
   await expect(verdict).toHaveText('◐ borderline');
 
   await pick('kept');
-  await expect(verdict).toHaveText('✓ feasible');
+  await expect(verdict).toHaveText('✓ compliant');
   await mark.click();
   const change = panel.locator('[data-verdict-change]');
   await expect(change).toHaveText(
@@ -155,7 +155,7 @@ test('a design has one verdict on the screen, with the newer version and beside 
   const compare = shown(page).locator('[data-compare-panel]');
   await compare.locator('.qtrigger').click();
   await compare.getByRole('option', { name: 'before the last change' }).click();
-  await expect(compare.locator('[data-verdicts]')).toHaveText(/feasible\s*borderline/);
+  await expect(compare.locator('[data-verdicts]')).toHaveText(/compliant\s*borderline/);
   const gain = compare.locator('[data-result]', { hasText: 'Av' });
   await expect(gain.locator('.g')).toHaveText(['!', '◐']);
 });

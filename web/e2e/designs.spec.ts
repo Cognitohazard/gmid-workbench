@@ -38,7 +38,7 @@ test('each design of a sheet keeps its numbers and its undo, and a reload brings
   await pick('+ design');
   await expect(trigger).toHaveText(/^design 2/);
   await expect(field('gm/ID of M1')).toHaveValue('');
-  await expect(verdictLine).not.toContainText('Feasible');
+  await expect(verdictLine).not.toContainText('Compliant');
   await expect(button(page, 'Undo')).toHaveAttribute('aria-disabled', 'true');
   await type('gm/ID of M1', '20');
 
@@ -51,7 +51,7 @@ test('each design of a sheet keeps its numbers and its undo, and a reload brings
   await expect(lines.nth(2)).toHaveText('+ design');
   await lines.nth(0).click();
   await expect(field('gm/ID of M1')).toHaveValue('15');
-  await expect(verdict(page)).toHaveAttribute('data-verdict', 'feasible');
+  await expect(verdict(page)).toHaveAttribute('data-verdict', 'compliant');
 
   // `Undo` belongs to the open design, and it never opens another one.
   await button(page, 'Undo').click();
@@ -79,7 +79,7 @@ test('a changed connection stays in the open design, and the others keep their v
   await button(page, 'Keep').click();
   // An expression belongs to the sheet.
   await type('gm/ID of M3', 'M1.gm_id');
-  await expect(verdict(page)).toHaveAttribute('data-verdict', /feasible|non-compliant/);
+  await expect(verdict(page)).toHaveAttribute('data-verdict', /^(non-)?compliant$/);
   await pick('kept');
   await expect(trigger).toHaveText(/^kept \d\d:\d\d/);
   await expect(field('gm/ID of M3')).toHaveValue('8');

@@ -66,17 +66,19 @@ import type {
   SeveralPointsData,
   FailsData,
   HeldVoltage,
-  SizedVerdict,
   Item,
   ItemRef,
   Law,
   LimitData,
+  MarginError,
   NotDeterminedData,
   NotReadData,
-  NodeBeyond,
+  BeyondData,
+  ImpossibleData,
+  NegativeData,
   OutsideRangeData,
-  TypedValue,
   OutsideTableData,
+  NoSolutionData,
   NoSolutionRead,
   SampleStop,
   SearchData,
@@ -88,7 +90,15 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { heldIn, isFingerProblem, isWithinTableError, pointerTo, rootsFirst } from './states';
+import {
+  ALMOST_NONE,
+  heldIn,
+  isFingerProblem,
+  isInRegions,
+  isWithinTableError,
+  pointerTo,
+  rootsFirst,
+} from './states';
 import { endEntryNotWellFormed, isProof } from './verdict';
 import { incompleteOn } from './states';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
@@ -335,24 +345,19 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'did-not-settle': 'did not settle',
   limit: 'did not settle',
   'outside-range': 'outside its range',
+  impossible: 'not possible',
   fails: 'fails',
 };
 
-/** The word each verdict reads, in lower case as the item texts are: every design verdict, every
- *  verdict at a checked point, and `not-calculated` for a range end or a block that has no verdict, as
- *  the engine did not calculate it. A design and a checked point share the words `non-compliant` and
- *  `undetermined`. Every reader takes a verdict's word from here, and the words still open are
- *  changed here alone. */
-export const VERDICT_WORDS: Readonly<
-  Record<DesignVerdict | SizedVerdict | 'not-calculated', string>
-> = {
-  feasible: 'feasible',
-  'non-compliant': 'non-compliant',
-  infeasible: 'infeasible',
-  borderline: 'borderline',
-  undetermined: 'undetermined',
+/** The word each verdict reads, in lower case as the item texts are, and `not-calculated` for a range end
+ *  or a block that has no verdict, as the engine did not calculate it. Every reader takes a verdict's word
+ *  from here. */
+export const VERDICT_WORDS: Readonly<Record<DesignVerdict | 'not-calculated', string>> = {
   compliant: 'compliant',
+  borderline: 'borderline',
+  'non-compliant': 'non-compliant',
   'no-operating-point': 'no operating point',
+  undetermined: 'undetermined',
   'not-calculated': 'not calculated',
 };
 
@@ -497,7 +502,7 @@ const notSupported = (parts: readonly ItemRef[]): Line =>
 
 /** The parts that keep a design from a verdict, for the line that starts with the word of the verdict:
  *  "not supported: Q1, Q2, XA". Undefined where the verdict rests on no part. */
-export function notSupportedLine(v: Verdict<string>): Line | undefined {
+export function notSupportedLine(v: Verdict): Line | undefined {
   const parts = v.failed.filter((f) => f.kind === 'part');
   return parts.length
     ? partNames(parts).reduce<Line>(
@@ -623,27 +628,46 @@ const pastTableLines = (p?: Extract<ProofDirection, { shown: true }>): Line[] =>
       : t`${past} V_SB = ${at}, the body effect only adds to the V_GS that ${part} needs for its gm/ID.`;
   });
 
+/** A part of a range. A part narrower than a thousandth of the range reads as one value, which is the end
+ *  that it touches. The data keep the true numbers. */
+const partOfRange = (
+  [lo, hi]: readonly [number, number],
+  [from, to]: readonly [number, number],
+  unit: string | undefined,
+): Line =>
+  hi - lo > ALMOST_NONE * (to - from)
+    ? t`${spanText(lo, hi, unit)}`
+    : t`at ${quantityText(hi === to ? hi : lo, unit)}`;
+
 /** Why a relation has no root in the range searched: the parts where a transistor is outside its region,
  *  and what the left side minus the right side does in the others. */
-function noRootLines(
-  d: SearchData & NoSolutionRead,
-  p?: Extract<ProofDirection, { shown: true }>,
-): Line[] {
+function noRootLines(d: NoSolutionData, p?: Extract<ProofDirection, { shown: true }>): Line[] {
   const U = unknownName(d);
+  const { inner = '', outside: byInner } = p?.nested ?? {};
+  const ofInner =
+    byInner === undefined
+      ? []
+      : [
+          t`At some values of ${nm(inner)}, ${partName(byInner)} is outside its region, and they are left out.`,
+        ];
+  const none = isInRegions(d)
+    ? t`no solution has every transistor in its region`
+    : t`no solution exists`;
   const outside = p?.outside ?? [];
   const [from, to] = d.range.wiring?.range ?? d.searched;
   const left = outside.reduce((rest, { at }) => rest - (at[1] - at[0]), to - from);
   if (outside.length)
     return [
+      ...ofInner,
       ...outside.map(
         ({ device, at }) =>
-          t`With ${U} ${spanText(at[0], at[1], d.unit)}, ${partName(device)} is outside its region.`,
+          t`With ${U} ${partOfRange(at, [from, to], d.unit)}, ${partName(device)} is outside its region.`,
       ),
       left <= 1e-9 * (to - from)
-        ? t`That is the whole range, so no solution exists.`
-        : t`In the rest of the range, the difference is never zero, so no solution exists.`,
+        ? t`That is the whole range, so ${none}.`
+        : t`In the rest of the range, the difference is never zero, so ${none}.`,
     ];
-  return [t`The difference is never zero in this range, so no solution exists.`];
+  return [...ofInner, t`The difference is never zero in this range, so ${none}.`];
 }
 
 /** Whether the search stepped end `k` in from the range by more than a thousandth of the range: a
@@ -716,11 +740,13 @@ type LineLaw = Extract<Law, { kind: 'line' }>;
 const ownVoltage = ({ kind, part }: VoltageLaw): Line =>
   kind === 'gate' ? t`V_GS of transistor ${nm(part)}` : t`the voltage across ${nm(part)}`;
 
-/** The two sides of a line, with a number in the unit of the other side. */
+/** The two sides of a line. A side that is only a number has the unit of the other side, and it is written as
+ *  the numbers of the sentence around it are. */
 const lineSides = ({ left, right, unit }: LineLaw): Line[] =>
-  [left, right].map((side) => [
-    ex(unit && Number.isFinite(Number(side)) ? quantityText(Number(side), unit) : side),
-  ]);
+  [left, right].map((side) => {
+    if (!side.trim() || !Number.isFinite(Number(side))) return [ex(side)];
+    return t`${unit ? quantityText(Number(side), unit) : side.trim()}`;
+  });
 
 /** What a law says, solved for `unknown` where that is one of its nodes. */
 export function lawLine(law: Exclude<Law, CurrentLaw>, unknown = ''): Line {
@@ -822,9 +848,7 @@ function missText(b: NonNullable<OtherValue['breaks']>): Line {
  *  that it misses, and with the line or the law that gives it. It is one sentence, because the line of the
  *  verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA." */
 function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
-  if (d.typed) return [contradictionText(d.typed, d, ref)];
-  if (d.node) return beyondText(d, d.node, ref);
-  const { value, unit, end, limit, law, proved = NaN } = d;
+  const { value, unit, end, limit, law, proved = NaN, tableError } = d;
   const name = ref?.name ?? '';
   const isLow = end === 'min';
   // A line that only sets another quantity to the choice says nothing about its value.
@@ -842,17 +866,23 @@ function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
       ? t`${nm(name, ref)} = ${number}`
       : t`${nm(name, ref)} ${by ? 'of' : 'must be'} ${size}`;
   const inside = ref?.path.length ? t` in block ${blockSegment(ref.path)}` : t``;
-  const range = t`its range ${isLow ? 'starts' : 'ends'} at ${quantityText(limit, unit)}`;
-  return [t`${by ? t`${by} needs ` : t``}${is}${inside}, but ${range}.`];
+  // The designer typed this end, so a digit of it that is left out would read as another number.
+  const range = t`its range ${isLow ? 'starts' : 'ends'} at ${quantityText(limit, unit, 4)}`;
+  const isNear = isWithinTableError({ kind: 'outside-range', data: d });
+  const margin = -Math.abs((value ?? proved) - limit);
+  return [
+    t`${by ? t`${by} needs ` : t``}${is}${inside}, but ${range}.`,
+    ...(tableError && isNear ? [withinLine({ margin, limit, unit, tableError })] : []),
+  ];
 }
+
+/** What a value is that the circuit cannot take. */
+const impossibleText = (d: ImpossibleData, ref?: ItemRef): Line[] =>
+  d.why === 'negative' ? [contradictionText(d, ref)] : beyondText(d, ref);
 
 /** That the voltage of a node lies where the circuit cannot take it, and what gives the node that voltage:
  *  "V(mir) = −3.4 mV, but node mir can take only 0 V to 1.01 V." */
-function beyondText(
-  { limit, tableError }: OutsideRangeData,
-  node: NodeBeyond,
-  ref?: ItemRef,
-): Line[] {
+function beyondText({ node, limit, tableError }: BeyondData, ref?: ItemRef): Line[] {
   const { volts, from } = node;
   const miss = quantityText(Math.abs(volts - limit), 'V', 2);
   return [
@@ -876,14 +906,10 @@ function canTakeLine({ node, volts, least, most }: NodeInRange, name: Line): Lin
 /** That the typed values give a transistor a negative current or a negative V_DS: "M1.id = 20 µA and
  *  I_tail = 10 µA contradict each other, because M2 would need −10 µA." They have four digits, because two of
  *  them can differ by little. */
-function contradictionText(
-  typed: readonly TypedValue[],
-  { proved = NaN, unit }: OutsideRangeData,
-  ref?: ItemRef,
-): Line {
+function contradictionText({ typed, value, unit }: NegativeData, ref?: ItemRef): Line {
   const values = typed.map((x) => t`${nm(x.name)} = ${quantityText(x.value, x.unit, 4)}`);
   const part = t`${transistorOf(ref)}`;
-  const needs = t`${unit === 'V' ? 'a V_DS of ' : ''}${quantityText(proved, unit)}`;
+  const needs = t`${unit === 'V' ? 'a V_DS of ' : ''}${quantityText(value, unit)}`;
   return values.length > 1
     ? t`${andLines(values)} contradict each other, because ${part} would need ${needs}.`
     : t`${values[0]} is not possible, because ${part} would need ${needs}.`;
@@ -1294,7 +1320,7 @@ const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
 /** That no operating point was found, that no input gives the voltage that a circuit has to hold, or that nothing
  *  chooses one of several operating points, for the line that starts with the word of the verdict. Undefined
  *  where the verdict rests on something else too, and where its word says all of it (VERDICT_WORDS). */
-export function noPointLine(v: Verdict<string>): Line | undefined {
+export function noPointLine(v: Verdict): Line | undefined {
   const causes = v.failed.map(({ cause }) => cause);
   const several = causes.find((c) => c.kind === 'several-points');
   if (several) return severalPointsClause(several.data);
@@ -1386,7 +1412,7 @@ const severalPointsText = (d: SeveralPointsData): Line[] => {
   if (!d.untried) return [t`The circuit has ${severalPointsClause(d)}.`];
   const found =
     d.points === 1
-      ? t`one operating point, and ${d.isLeft ? 'the circuit can leave it' : 'it does not meet every requirement'}`
+      ? t`one operating point, and ${d.isLeft ? 'the circuit can leave it' : 'it misses a requirement or a typed range'}`
       : !isOtherNeeded(d)
         ? severalPointsClause(d)
         : d.isLeft
@@ -2772,14 +2798,18 @@ const REQUIRES: Record<CheckOp, string> = {
  *  repeat the value the line before gives. */
 function marginLine(d: FailsData): Line[] {
   const { tableError } = d;
-  if (tableError && isBorderline(d)) {
-    const { margin, error } = withinTexts({ ...d, limit: d.rhs, error: tableError });
-    const isPart = tableError.gaps?.some((g) => g.why === 'no-result');
-    return [
-      t`The margin is ${margin}, and its table error is ${isPart ? 'at least ' : ''}${error}.`,
-    ];
-  }
+  if (tableError && isBorderline(d)) return [withinLine({ ...d, limit: d.rhs, tableError })];
   return Math.abs(d.rhs) > 0 ? [t`The margin is ${checkMarginText(d)}.`] : [];
+}
+
+/** A margin that is smaller than its table error, and that error. */
+function withinLine({
+  tableError,
+  ...of
+}: Omit<Parameters<typeof withinTexts>[0], 'error'> & { readonly tableError: MarginError }): Line {
+  const { margin, error } = withinTexts({ ...of, error: tableError });
+  const isPart = tableError.gaps?.some((g) => g.why === 'no-result');
+  return t`The margin is ${margin}, and its table error is ${isPart ? 'at least ' : ''}${error}.`;
 }
 
 /** Whether a requirement that fails misses by less than the error of the table. */
@@ -2991,6 +3021,8 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
       return limitText(c.data, ref);
     case 'outside-range':
       return outsideRangeText(c.data, ref);
+    case 'impossible':
+      return impossibleText(c.data, ref);
     case 'fails':
       return failsText(c.data, ref);
   }
@@ -3043,14 +3075,16 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     case 'not-supported':
       return undefined;
     // The designer chooses between the range and the statement that gives the value.
-    case 'outside-range': {
-      const { typed, node, tableError } = c.data;
-      if (tableError) return hintOf(tableError.source);
-      if (node) return smallerGates(node.takes, [node.from], node.source, ref);
-      return (
-        typed &&
-        t`Change one of ${typed.length > 2 ? 'them' : 'the two'}, or swap the drain and the source of ${transistorOf(ref)}.`
-      );
+    case 'outside-range':
+      return isWithinTableError(c) ? hintOf(c.data.tableError?.source) : undefined;
+    case 'impossible': {
+      const d = c.data;
+      if (d.why === 'negative')
+        return t`Change one of ${d.typed.length > 2 ? 'them' : 'the two'}, or swap the drain and the source of ${transistorOf(ref)}.`;
+      const { node, tableError } = d;
+      return tableError
+        ? hintOf(tableError.source)
+        : smallerGates(node.takes, [node.from], node.source, ref);
     }
     // The designer chooses which requirement or decision to change. A region requirement that the
     // sheet does not state is the engine's default, so its fix says where the sheet states one.
@@ -3431,9 +3465,11 @@ export function withheldClause(r: WithheldOn): Line {
       return t`the engine reached its calculation limit`;
       return t`the statement on ${n} is false`;
     case 'outside-range':
+      return t`${n} is outside its range`;
+    case 'impossible':
       return r.kind === 'device'
         ? t`typed values contradict each other at ${n}`
-        : t`${n} is outside its range`;
+        : t`the circuit cannot take this ${n}`;
     case 'fails':
       return t`${n} fails`;
   }
@@ -3454,11 +3490,12 @@ export const pointedAt = (r: ItemRef, design: readonly Item[] = []): Item | unde
 
 /** The clause every text that says the design point gives no design to run on is written with:
  *  a range end not calculated or not run, a checked condition not run, and the condition issue. Given
- *  the run of the design point, it says what its verdict shows: that it has no design only where that
- *  is proved, else that it is undetermined. */
+ *  the run of the design point, it says what its verdict shows: that it has no operating point only where
+ *  that is proved, else that it is undetermined. */
 export const noDesignClause = (design?: DesignRun): Line => {
-  const v = design ? (design.designPoint?.verdict ?? 'undetermined') : 'infeasible';
-  if (v === 'infeasible' || v === 'no-operating-point') return t`the design point has no design`;
+  if (!design) return t`the design point has no design`;
+  const v = design.designPoint?.verdict ?? 'undetermined';
+  if (v === 'no-operating-point') return t`the design has no operating point`;
   if (v === 'undetermined' || v === 'borderline') return t`the design point is ${VERDICT_WORDS[v]}`;
   // A verdict decided without every value (a requirement that fails decides it): name none.
   return t`the design point has values the engine could not calculate`;
@@ -3684,7 +3721,7 @@ function ofSimplified({ name, segments, fix }: FindingText): FindingText {
 }
 
 /** What a reader has to know of a verdict that rests on the simplified circuit alone. */
-export const simplifiedHint = (v: Verdict<string>): readonly Line[] =>
+export const simplifiedHint = (v: Verdict): readonly Line[] =>
   v.circuit
     ? [t`Drain effects are ignored here.`, t`With them, the tool found no design and no proof.`]
     : [];
@@ -3719,8 +3756,8 @@ export const parentSaysWhy = (
   f: ItemRef & { readonly cause: Cause },
   within: readonly string[] = [],
 ): boolean =>
-  f.cause.kind === 'outside-range'
-    ? !within.length && !!f.cause.data.typed
+  f.cause.kind === 'impossible'
+    ? !within.length && f.cause.data.why === 'negative'
     : f.cause.kind === 'fails'
       ? !within.length && !!f.cause.data.currentSource
       : f.kind === 'sheet' &&
@@ -3785,11 +3822,21 @@ const ownClause = (f: FailedAt): Line =>
         ? t`${lowerFirst([{ kind: 'text', text: WITH_IGNORED }])}, ${withheldClause(pointerTo(f))}`
         : (balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
 
-/** What misses by less than the error of the table: a requirement, or a value that no search found. */
-export const withinErrorClause = (f: FailedAt): Line =>
-  f.cause.kind === 'fails'
-    ? t`${itemName(f)} ${failsClause(f.cause.data)}`
-    : t`${withheldClause(pointerTo(f))}, but the error of the table allows one`;
+/** What misses by less than the error of the table: a requirement, a value with a range, the voltage of a
+ *  node, or a value that no search found. */
+export function withinErrorClause(f: FailedAt): Line {
+  const by = 'by less than the error of the table';
+  switch (f.cause.kind) {
+    case 'fails':
+      return t`${itemName(f)} ${failsClause(f.cause.data)}`;
+    case 'outside-range':
+      return t`${itemName(f)} misses its range ${by}`;
+    case 'impossible':
+      return t`${itemName(f)} misses what the circuit can take ${by}`;
+    default:
+      return t`${withheldClause(pointerTo(f))}, but the error of the table allows one`;
+  }
+}
 
 /** The failed items that say why a sample has no design (SampleStop), the cause of the others first. */
 const stopRoots = (s: SampleStop): SampleStop['failed'] => rootsFirst(s.failed);
@@ -3834,7 +3881,7 @@ export function gapGroups<
  *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
  *  itself, and leave each failed item to that item's own text. */
 export function verdictText(
-  v: Verdict<string>,
+  v: Verdict,
   within: readonly string[] = [],
   { lead = true }: { lead?: boolean } = {},
 ): readonly Line[] {
@@ -3931,10 +3978,7 @@ const saidTogether = (f: ItemRef & { readonly cause: Cause }): boolean =>
 /** Everything a verdict rests on, in full, for a reader that names the verdict itself: what the run
  *  imposed or could not size, then the text of each other failed item with its detail and its fix.
  *  `items` are the items of the run, or of the range end, that the verdict is about. */
-export const verdictReason = (
-  v: Verdict<string>,
-  items: readonly Item[] | undefined,
-): readonly Line[] =>
+export const verdictReason = (v: Verdict, items: readonly Item[] | undefined): readonly Line[] =>
   distinctLines([
     ...verdictText(v, [], { lead: false }),
     ...v.failed
@@ -3948,7 +3992,7 @@ export const verdictReason = (
  *  text gives more, and `fix` that a fix is part of the text. Empty where the verdict names no
  *  item. */
 export function verdictBrief(
-  v: Verdict<string>,
+  v: Verdict,
   items: readonly Item[] | undefined,
   chars: number,
 ): { text: string; fix: boolean; cut: boolean } {
@@ -3976,7 +4020,7 @@ export function verdictBrief(
 }
 
 /** A failed item of a verdict as the item it is, for its own text. */
-export const failedItem = (f: Verdict<string>['failed'][number]): Item => ({
+export const failedItem = (f: Verdict['failed'][number]): Item => ({
   kind: f.kind,
   path: f.path,
   name: f.name,

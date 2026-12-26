@@ -44,7 +44,7 @@ async function openExport(page: Page): Promise<Locator> {
   const panel = panelOf(page);
   await expect(panel.locator('[data-feasibility]')).toHaveAttribute(
     'data-verdict',
-    /^(feasible|non-compliant)$/,
+    /^(compliant|non-compliant)$/,
   );
   await panel.locator('.sexpmenu summary').click();
   await panel.locator('[data-spice-open]').click();

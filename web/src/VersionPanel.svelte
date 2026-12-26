@@ -3,7 +3,7 @@
   // that it has now, and those of the other version. A line below them says how the verdict changes with the
   // other version. The buttons that take or decline it stand at the end.
   import type { Snippet } from 'svelte';
-  import { VERDICT_WORDS, type ConditionRun } from '@gmid/mostab-core';
+  import { verdictClause, type ConditionRun, type DesignVerdict } from '@gmid/mostab-core';
   import { calculatedDesign, missedIn, whyNot } from './designresults';
   import Differences from './Differences.svelte';
   import type { Bench } from './families';
@@ -74,6 +74,11 @@
   const why = $derived(
     other.design && !open && !missed.length ? whyNot(other.design, bench.primary) : undefined,
   );
+  /** How the verdict reads with the other version, up to its reason. */
+  const changeWith = (v: DesignVerdict): string => {
+    const { verb, word } = verdictClause(v);
+    return `With ${version}, ${subject} ${verb} ${word}`;
+  };
   /** The field of a requirement in the present sheet, which the name leads to. */
   const fieldOf = (nameHtml: string): string | undefined =>
     rows.requirements.find((row) => row.nameHtml === nameHtml)?.field.id;
@@ -97,9 +102,9 @@
   {:else if next && next !== 'not-calculated' && verdict !== 'not-calculated' && next !== verdict}
     <p data-verdict-change>
       <span class="g {wordClass(next)}" aria-hidden="true">{LOOK[next].glyph}</span>
-      With {version}, {subject} is {VERDICT_WORDS[next]}{#if open}: {countText(
-          open,
-        )}{:else if why}{why.at === undefined ? '' : ` at ${why.at}`}: {why.text}{/if}{#each missed as { nameHtml }, i (nameHtml)}{@const field =
+      {changeWith(next)}{#if open}: {countText(open)}{:else if why}{why.at === undefined
+          ? ''
+          : ` at ${why.at}`}: {why.text}{/if}{#each missed as { nameHtml }, i (nameHtml)}{@const field =
           fieldOf(nameHtml)}{i ? ', ' : ': '}{#if field}<button
             type="button"
             class="link"

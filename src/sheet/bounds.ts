@@ -26,7 +26,7 @@ import { ELEMENT_UNITS } from './types';
 const ANY: Range = [-Infinity, Infinity];
 
 /** The quantities of a transistor that are never negative. The reader leaves out that a current may flow
- *  both ways, and no sheet with a line left out is infeasible. */
+ *  both ways, and nothing is proved of a sheet with a line left out. */
 const NEVER_NEGATIVE: ReadonlySet<string> = new Set(['id', 'gm']);
 
 /** The voltages of a transistor. A line reads one with the sign that it has in the table, and no table is

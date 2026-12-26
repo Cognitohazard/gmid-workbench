@@ -171,7 +171,7 @@ describe('the header of a sized netlist', () => {
     };
     const header = (d: LinedSheet): string => sizedNetlist(d, runSheet(d, table)).verdict;
     expect(header(doc)).toBe('non-compliant');
-    expect(header(soft)).toBe('feasible');
+    expect(header(soft)).toBe('compliant');
     // An equation reads a name no entry declares, and every requirement holds.
     expect(header(ghost)).toBe('undetermined');
   });

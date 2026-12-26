@@ -293,14 +293,14 @@ describe('spec application', () => {
 
   // The false friend, pinned on the sheet that carries it. The sampling switch's `vn_target` is
   // an INTEGRATED kT/C target in volts; typing 20 nV/sqrt(Hz) must not be read as a 20 nV total
-  // noise target. The verdict stays `closed` — the sheet is feasible at its own defaults — and
+  // noise target. The verdict stays `closed` — the sheet is compliant at its own defaults — and
   // the ignored field says why the number was not used.
   it('refuses a name match whose unit is a different quantity', () => {
     const c = pick('stages/sampling-switch.json', { vn_target: 2e-8 });
     expect(c.specApplied).toEqual([]);
     expect(c.specIgnored[0].reason).toContain('is in V, not V/sqrt(Hz)');
     expect(c.verdict).toBe('closed');
-    expect(c.sheetVerdict).toBe('feasible');
+    expect(c.sheetVerdict).toBe('compliant');
   });
 
   // The remaining refusals have no example in the library today, which is the argument FOR
@@ -330,7 +330,7 @@ describe('spec application', () => {
 });
 
 describe('the search', () => {
-  // The five-transistor OTA is INFEASIBLE at its shipped defaults on the demo device, binding
+  // The five-transistor OTA is NON-COMPLIANT at its shipped defaults on the demo device, binding
   // `offset-spec` at -143%: three sigmas of the Pelgrom offset of the input pair and the mirror
   // load, plus the systematic offset, come out at 24.26 mV against a 10 mV target. `vos_target` is
   // the only relaxing field here, and this spec asks 40 mV. Every other field of the spec is at or
@@ -402,10 +402,10 @@ describe('the search', () => {
     // The knob values above are a SEARCH OUTCOME: where this search lands on this sheet, pinned
     // so a change to either is noticed. They are not derived by hand and say nothing on their
     // own about the design, which is why the re-evaluation below is the check that they describe
-    // a feasible one.
+    // a compliant one.
 
     const hand = runSheet(withParams(sheet('otas/five-transistor-ota.json'), c.knobs), table);
-    expect(hand.verdict?.verdict).toBe('feasible');
+    expect(hand.verdict?.verdict).toBe('compliant');
     expect(bindingCheck(hand)).toBeUndefined();
   });
 
@@ -567,7 +567,7 @@ describe('the search', () => {
   // The search moves the knobs at the design point alone, and its last step asks the design that it
   // found at the range ends, so a closed candidate passes at each of them.
   it('asks the design that it found at the range ends, and names the end of the worst margin', () => {
-    // It needs k >= 4.5 and starts at 2, so it is infeasible until the scan raises k. Its worst
+    // It needs k >= 4.5 and starts at 2, so it has no operating point until the scan raises k. Its worst
     // margin at the design point grows with k to the top of the slider, where the range end, which
     // caps k at `lowest`, leaves the least room.
     const doc = (lowest?: number): LinedSheet =>
@@ -755,7 +755,7 @@ describe('the search', () => {
 
   // A second repair golden, on a sheet with held cascode nodes. The folded-cascode OTA misses its
   // offset target at its defaults on this table; the search closes it, and the point it reports
-  // is feasible when evaluated by itself, across its common-mode range.
+  // is compliant when evaluated by itself, across its common-mode range.
   it('repairs the folded-cascode OTA, and the point it reports stands alone', () => {
     const f = 'otas/folded-cascode-ota.json';
     const c = pick(f, ownTargets(f));
@@ -763,7 +763,7 @@ describe('the search', () => {
     expect(Object.keys(c.knobs)).toContain(nameAt('in.gm_id'));
     const doc = markTargets(sheet(f), c.specApplied);
     const hand = runSheet(withParams(doc, c.knobs), table);
-    expect(hand.verdict?.verdict).toBe('feasible');
+    expect(hand.verdict?.verdict).toBe('compliant');
     expect(hand.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
   });
 
@@ -886,7 +886,7 @@ describe('the search', () => {
     }
   });
 
-  // The distinct third verdict. This sheet is infeasible with NO failing check anywhere: its solve
+  // The distinct third verdict. This sheet has no operating point with NO failing check anywhere: its solve
   // cannot bracket, so nothing settles and the one check it has passes at wherever the solve
   // stopped. A search here would descend on a margin that was never the problem and report
   // progress, so it does not run at all — and the outcome must not borrow the language of a
@@ -983,7 +983,7 @@ describe('a critical and an advisory target', () => {
 
     const advisory = pick(OTA, FAST, undefined, { GBW_target: false });
     expect(advisory.verdict).toBe('closed');
-    expect(advisory.sheetVerdict).toBe('feasible');
+    expect(advisory.sheetVerdict).toBe('compliant');
     // GBW follows the current here, so the design that need not reach it takes far less.
     expect(advisory.I_q!).toBeLessThan(critical.I_q! / 5);
     const typed = advisory.missed!.filter((m) => m.name);
@@ -995,7 +995,7 @@ describe('a critical and an advisory target', () => {
     // The same point, evaluated on its own with the marks on its sheet, has the same verdict.
     const doc = markTargets(sheet(OTA), advisory.specApplied, { GBW_target: false });
     const hand = runSheet(withParams(doc, { ...FAST, ...advisory.knobs }), table);
-    expect(hand.verdict?.verdict).toBe('feasible');
+    expect(hand.verdict?.verdict).toBe('compliant');
     expect(hand.values.fu).toBe(miss.value);
   });
 
@@ -1017,7 +1017,7 @@ describe('a critical and an advisory target', () => {
     const spec = { GBW_target: 5e6, vos_target: 0.01 };
     const c = pick(pair, spec);
     expect(c.verdict).toBe('closed');
-    expect(c.sheetVerdict).toBe('feasible');
+    expect(c.sheetVerdict).toBe('compliant');
     const [first, ...rest] = c.missed!;
     expect(first).toMatchObject({ id: 'linrange-spec', target: 0.25 });
     expect(first.value).toBeLessThan(0.25);
@@ -1074,7 +1074,7 @@ describe('the current back-off', () => {
     // of it. The tail is a mirror output, and on this model it delivers
     // (VA + V_tail)/(VA + vgs of its diode reference) of what the reference is programmed to,
     // so the limit sits at 0.75 over that fraction, about 0.815. The six probes from the
-    // sliders' floor (0.6, 0.8, 0.9, 0.85, 0.825, 0.8125) leave 0.825 as the last feasible one.
+    // sliders' floor (0.6, 0.8, 0.9, 0.85, 0.825, 0.8125) leave 0.825 as the last compliant one.
     const at = runSheet(withParams(doc, c.knobs), table);
     const delivered = at.values.tail__id / c.knobs.I1;
     const VA = va(0.5e-6);
@@ -1211,8 +1211,8 @@ describe('over the whole searchable set', () => {
     expect(silent.map((c) => c.path)).toEqual([]);
     expect([...new Set(all.map((c) => c.verdict))].sort()).toEqual(['closed', 'did-not-close']);
     // The engine's verdict never contradicts how the search went: a search closes exactly when
-    // the point it stopped on is feasible.
-    for (const c of all) expect(c.sheetVerdict === 'feasible').toBe(c.verdict === 'closed');
+    // the point it stopped on is compliant.
+    for (const c of all) expect(c.sheetVerdict === 'compliant').toBe(c.verdict === 'closed');
   });
 
   // The partition against the REAL library rather than synthetic rows: the sheets held out of
@@ -1303,29 +1303,37 @@ describe('reading the results', () => {
         ]);
   });
 
-  // The margin order reads the verdicts in their order: feasible, non-compliant, infeasible,
-  // undetermined. Only the first two are ordered by margin; a proved-infeasible or undetermined
+  // The margin order reads the verdicts in their order: compliant, non-compliant, no operating point,
+  // undetermined. Only the first two are ordered by margin; one with no operating point or an undetermined
   // row has no margin that speaks for it and never mixes into one, so its group reads by title.
   it('groups by the engine verdict under the margin key, and orders by margin only where one speaks', () => {
     const m = (marginPct: number) => ({ worstMargin: { id: 'r', marginPct } });
     const cs = [
       candidate('und b', { verdict: 'did-not-close', sheetVerdict: 'undetermined', ...m(0.9) }),
-      candidate('inf z', { verdict: 'did-not-close', sheetVerdict: 'infeasible', ...m(0.8) }),
+      candidate('inf z', {
+        verdict: 'did-not-close',
+        sheetVerdict: 'no-operating-point',
+        ...m(0.8),
+      }),
       candidate('nc tight', {
         verdict: 'did-not-close',
         sheetVerdict: 'non-compliant',
         ...m(-0.5),
       }),
-      candidate('ok tight', { sheetVerdict: 'feasible', ...m(0.01) }),
+      candidate('ok tight', { sheetVerdict: 'compliant', ...m(0.01) }),
       candidate('not searched', { verdict: 'could-not-be-searched' }),
-      candidate('inf a', { verdict: 'did-not-close', sheetVerdict: 'infeasible', ...m(-0.9) }),
+      candidate('inf a', {
+        verdict: 'did-not-close',
+        sheetVerdict: 'no-operating-point',
+        ...m(-0.9),
+      }),
       candidate('nc near', {
         verdict: 'did-not-close',
         sheetVerdict: 'non-compliant',
         bindingCheck: { id: 'r', marginPct: -0.02 },
         ...m(-0.02),
       }),
-      candidate('ok roomy', { sheetVerdict: 'feasible', ...m(0.4) }),
+      candidate('ok roomy', { sheetVerdict: 'compliant', ...m(0.4) }),
       candidate('und a', { verdict: 'did-not-close', sheetVerdict: 'undetermined', ...m(0.1) }),
     ];
     for (const order of [cs, [...cs].reverse()])

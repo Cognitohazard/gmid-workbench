@@ -55,7 +55,7 @@ describe('a node that is held at an expression', () => {
     ['a sum with such a value', 'V_ref + dV', [typed('V_ref', 0.2), typed('dV', '2*0.35')]],
   ])('limits the nodes beside it as the number does, for %s', (_, out, params) => {
     const res = run(widlar(out, params));
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(ends(res)![0]).toBe(0);
     expect(ends(res)![1]).toBeCloseTo(0.9, 12);
     expect(res.values['V(src)']).toBeCloseTo(number.values['V(src)'], 9);
@@ -105,9 +105,9 @@ describe('a node that is held at an expression', () => {
     // The current into `src` alone lifts the node above `out`, by 0.1 mV and by 10 mV.
     const above = (by: number, params: FileParam[]) =>
       run(widlar('V_out', params, (V_out + by) / 1e4), coarse).verdict?.verdict;
-    expect(above(1e-4, [typed('V_out', V_out)])).toBe('infeasible');
+    expect(above(1e-4, [typed('V_out', V_out)])).toBe('no-operating-point');
     expect(above(1e-4, byTable)).toBe('borderline');
-    expect(above(1e-2, byTable)).toBe('infeasible');
+    expect(above(1e-2, byTable)).toBe('no-operating-point');
   });
 });
 

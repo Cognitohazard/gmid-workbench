@@ -1,7 +1,7 @@
 // The corner selection: which conditions and which axes of the operating range a bench asks about, and
 // the one function that turns it into the list of corners.
 //
-// One selection serves every operation on a bench — the corner run, the sweep, the feasibility map
+// One selection serves every operation on a bench — the corner run, the sweep, the map of two choices
 // and the sensitivity view — so they cannot disagree about which points are corners. A corner is a
 // condition the primary device holds, taken alone or at one point of the sheet's operating range.
 // The design is sized at the base condition, which is always evaluated, because every held corner

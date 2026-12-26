@@ -1,9 +1,10 @@
-// The step after the evaluation that compares each requirement that fails with the error of the table.
+// The step after the evaluation that compares each miss of a design with the error of the table: a requirement
+// that fails, and a value that is found outside its range.
 //
-// A requirement compares two numbers of the design. The only thing that can be wrong in them is the read of the
-// tables between their stored points. Where a requirement misses by less than that can move its margin, the
-// tables cannot tell a miss from a pass, and the verdict is borderline (isWithinTableError). A proof that no
-// design exists is compared where it is made (proofmargin.ts), so this step reads requirements alone.
+// A miss compares two numbers of the design. The only thing that can be wrong in them is the read of the tables
+// between their stored points. Where they miss by less than that can move them, the tables cannot tell a miss from
+// a pass, and the verdict is borderline (isWithinTableError). A proof is compared where it is made
+// (proofmargin.ts), so this step reads numbers alone.
 //
 // The sizes stay, so the question is whether these widths pass in a simulator. A design whose verdict cannot
 // change costs nothing. Pure; zero DOM.
@@ -12,7 +13,15 @@ import type { HeldDesign } from './held';
 import { blockLists, endVerdict, runVerdict } from './items';
 import type { LinedSheet } from './lines';
 import type { Item, MarginError } from './states';
-import { checkKey, errorsAt, failsOf, type PointRun, type PointTableErrors } from './tableerror';
+import {
+  checkKey,
+  errorsAt,
+  failsOf,
+  rangeMissOf,
+  type PointRun,
+  type PointTableErrors,
+} from './tableerror';
+import type { TableError } from './tableshift';
 import type { SheetResult } from './types';
 
 /** The table errors at one point of a result: its design point, or the range end `end`. */
@@ -25,8 +34,8 @@ export function errorsOfDesign(hold: () => HeldDesign): ErrorsOfPoint {
 }
 
 /**
- * A result with the miss of each requirement that decides a verdict compared with the error of its margin, and
- * with the verdicts that this leaves. `errorsOf` is asked only at a point whose verdict can change
+ * A result with each miss that decides a verdict compared with its error, and with the verdicts that this
+ * leaves. `errorsOf` is asked only at a point whose verdict can change
  * (Compared.notCompared). Where it gives no errors, the verdict of that point stays open. `held` says that the
  * design was sized elsewhere, as in a corner check.
  */
@@ -56,7 +65,7 @@ export function comparedWithTable(
     const { items, ...point } = of;
     if (!items) return { ...e, ...point };
     const blocks = blockLists(sheet, items, e.blocks, { held: true });
-    const verdict = endVerdict(items, sheet);
+    const verdict = endVerdict(items);
     return { ...e, ...point, items, ...(blocks ? { blocks } : {}), verdict };
   });
   if (!own && !rangeEnds?.some((e, i) => e !== res.rangeEnds![i])) return res;
@@ -70,27 +79,32 @@ export function comparedWithTable(
     items,
     ...(blocks ? { blocks } : {}),
     ...(rangeEnds ? { rangeEnds } : {}),
-    ...runVerdict(sheet, items, { ends: rangeEnds, simplified: res.simplified?.items, held }),
+    ...runVerdict(items, { ends: rangeEnds, simplified: res.simplified?.items, held }),
   };
 }
 
 /** What the errors of the tables change at a point. */
 interface Compared extends Pick<PointTableErrors, 'leavesPoint'> {
-  /** Its items, where a requirement fails. */
+  /** Its items, where one of them misses. */
   readonly items?: Item[];
 }
 
-/** The items of a point with the error of the margin on each requirement that fails. */
-function withMargins(items: readonly Item[], { checks, source }: PointTableErrors): Item[] {
-  const first = items.find((i) => failsOf(i)?.hard);
+/** The items of a point with its error on each miss. */
+function withMargins(items: readonly Item[], { checks, ranges, source }: PointTableErrors): Item[] {
+  const first = items.find((i) => failsOf(i)?.hard || rangeMissOf(i));
+  const errorOf = (i: Item, error: TableError = NOT_KNOWN): MarginError =>
+    i === first && source ? { ...error, source } : error;
   return items.map((i): Item => {
-    const data = failsOf(i);
-    if (!data) return i;
-    const margin = checks[checkKey(i)]?.margin ?? NOT_KNOWN;
-    const tableError = i === first && source ? { ...margin, source } : margin;
-    return { ...i, status: 'failed', cause: { kind: 'fails', data: { ...data, tableError } } };
+    const [fails, range] = [failsOf(i), rangeMissOf(i)];
+    if (fails) {
+      const tableError = errorOf(i, checks[checkKey(i)]?.margin);
+      return { ...i, status: 'failed', cause: { kind: 'fails', data: { ...fails, tableError } } };
+    }
+    if (!range) return i;
+    const data = { ...range, tableError: errorOf(i, ranges[checkKey(i)]) };
+    return { ...i, status: 'failed', cause: { kind: 'outside-range', data } };
   });
 }
 
-/** Where the held design gives no margin, nothing is known of its error, and the number decides. */
+/** Where the held design gives no number, nothing is known of its error, and the miss decides. */
 const NOT_KNOWN: MarginError = { error: 0, gaps: [{ why: 'no-answer' }] };

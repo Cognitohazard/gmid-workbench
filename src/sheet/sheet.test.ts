@@ -203,7 +203,7 @@ describe('evaluateSheet — spec-first givens', () => {
     const res = evaluated(doc, dev);
 
     expect(res.checks[0].status).toBe('amber'); // set by its own givens, not failed
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 
   it('names the missing column when a sheet gives a quantity the table cannot compute', () => {
@@ -274,7 +274,7 @@ describe('evaluateSheet — checks', () => {
   });
 
   it('gives a passing == check a non-negative margin so the zero line is the real boundary', () => {
-    // The feasibility chart and the margin column read margin >= 0 as passing; an '==' check that
+    // The margin chart and the margin column read margin >= 0 as passing; an '==' check that
     // holds within tolPct must sit at/above zero, not below it (it once always did, being |Δ|).
     const within = stage({
       params: [
@@ -377,7 +377,7 @@ describe('evaluateSheet — closing a bias loop', () => {
 
   it('solves the param until it agrees with what it names', () => {
     const res = evaluated(loop(), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     // The landed value equals the value it solves for — that IS the contract — to the search's
     // own tolerance: SOLVE_TOL_REL of the 0.55 V range, stretched by the relation's slope of about 1.
     expect(Math.abs(res.values.vstar_est - res.values.vstar_actual)).toBeLessThanOrEqual(
@@ -502,7 +502,7 @@ describe('evaluateSheet — closing a bias loop', () => {
     // solve that lands says nothing more.
     for (const k of [0.6, 0.95, 0.999]) {
       const res = evaluated(geometric(k), dev);
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.verdict?.verdict).toBe('compliant');
       expect(res.values.x).toBeCloseTo(1, 6);
       expect(searchSaid(res)).toEqual([]);
     }
@@ -536,7 +536,7 @@ describe('evaluateSheet — closing a bias loop', () => {
   });
 
   it('does not let sibling solves starve each other', () => {
-    // Feasibility must not depend on document order: eight siblings that each solve alone all
+    // The verdict must not depend on document order: eight siblings that each solve alone all
     // solve together.
     const res = evaluated(
       {
@@ -549,7 +549,7 @@ describe('evaluateSheet — closing a bias loop', () => {
     );
     expect(res.blocks).toHaveLength(8);
     expect(res.blocks?.every((c) => c.verdict?.verdict === 'compliant')).toBe(true);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 
   it('puts no cap on how many values a sheet searches for', () => {
@@ -579,7 +579,7 @@ describe('evaluateSheet — closing a bias loop', () => {
       ),
     );
     const res = evaluateSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(Math.abs(res.values.c_est - (4 / 3) * 1e-15)).toBeLessThanOrEqual(SOLVE_TOL_REL * 1e-14);
   });
 });
@@ -624,12 +624,12 @@ describe('evaluateSheet — degrades instead of throwing', () => {
     const res = evaluated(doc); // no table
     expect(m1Of(res).sizing?.ok).toBe(false);
     expect(res.warnings.some((w) => w.severity === 'error')).toBe(true); // unsolved sizing ⇒ error
-    expect(res.verdict?.verdict).toBe('undetermined'); // never vacuously feasible without a successful size
+    expect(res.verdict?.verdict).toBe('undetermined'); // never vacuously compliant without a successful size
     expect(res.checks[0].status).toBe('pass'); // gm_id is a param, resolvable without a device
   });
 });
 
-describe('a sheet is never feasible by default', () => {
+describe('a sheet is never compliant by default', () => {
   it('a non-finite given expression leaves the sheet undetermined even when a param-only physical check passes', () => {
     const doc = stage(
       { checks: [{ id: 'param-inv', kind: 'critical', lhs: 'gm_id', op: '<=', rhs: 20 }] }, // 12 <= 20 would pass
@@ -662,10 +662,10 @@ describe('a sheet is never feasible by default', () => {
       dev,
     );
     expect(soft.checks[0].status).toBe('fail');
-    expect(soft.verdict?.verdict).toBe('feasible'); // advisory checks never block
+    expect(soft.verdict?.verdict).toBe('compliant'); // advisory checks never block
   });
 
-  it('runSheet folds a validation error (non-finite param) into feasibility', () => {
+  it('runSheet folds a validation error (non-finite param) into the verdict', () => {
     const { params, ...rest } = linesOfFile(stage({ transistors: [] }));
     const res = runSheet({ ...rest, params: [{ ...params[0], value: Number.NaN }] }, dev);
     expect(res.warnings.some((w) => w.rule === 'sheet-param')).toBe(true);
@@ -810,7 +810,7 @@ describe.skipIf(!existsSync(skyTable('nfet_01v8')) || !existsSync(skyTable('pfet
       // The load mirror on the pfet table, which is exported signed (tools/verify/README.md).
       const doc = linesOnTables(wholeFile('otas/five-transistor-ota'), { ldr: 'pfet', ld: 'pfet' });
       const res = runSheet(doc, nfet, (id) => (id === 'pfet' ? pfet : undefined));
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.verdict?.verdict).toBe('compliant');
       expect(new Set(noiseSourcesIn(res).map((d) => d.source))).toEqual(new Set(['measured']));
       const v = res.values;
       expect(v.vn_in).toBeGreaterThan(23.3e-9);
@@ -928,7 +928,7 @@ describe('pass-through columns reach the sheet scope', () => {
     expect(noted(res, 'sheet-undeclared')).toEqual([]);
     expect(res.values.U).toBeCloseTo(atSizing(res), 12);
     expect(res.values.U_scaled / res.values.U).toBeCloseTo(m1Of(res).sizing!.W / extra.meta.W!, 12);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     // The sizing says which of its numbers are read at w0, so a reader need not know the table.
     expect(m1Of(res).sizing?.passthrough).toEqual(['ueff']);
   });
@@ -949,7 +949,7 @@ describe('pass-through columns reach the sheet scope', () => {
     );
     expect(res.values.U_twice).toBe(2 * res.values.cs__M1__ueff);
     expect(res.checks[0].status).toBe('pass');
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 
   it('a transistor in a block provides a column of the device that the design names', () => {
@@ -995,7 +995,7 @@ describe('pass-through columns reach the sheet scope', () => {
     // The sizing lists each column under the name that it is read by.
     expect([...(m1Of(res).sizing?.passthrough ?? [])].sort()).toEqual(['mob', 'table__k', 'ueff']);
     // An advisory note, not a failure: the sheet still means what it says.
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 });
 
@@ -1204,7 +1204,7 @@ describe('fail-closed hardening', () => {
     const res = evaluated(doc);
     expect(res.checks[0].margin).toBe(0);
     expect(res.checks[0].status).toBe('amber');
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 
   it('an equation that computes non-finite from resolved inputs is an error, unless only an advisory requirement reads it', () => {
@@ -1223,7 +1223,7 @@ describe('fail-closed hardening', () => {
     const g = { id: 'g', lhs: 'bad', op: '>=', rhs: '0' } as const;
     expect(read(doc([]))).toEqual(['error', 'undetermined']);
     expect(read(doc([{ ...g, kind: 'critical' }]))).toEqual(['error', 'undetermined']);
-    expect(read(doc([{ ...g, kind: 'advisory' }]))).toEqual(['warning', 'feasible']);
+    expect(read(doc([{ ...g, kind: 'advisory' }]))).toEqual(['warning', 'compliant']);
     // One critical requirement that reads it is enough to make it decide.
     expect(
       read(
@@ -1241,7 +1241,7 @@ describe('fail-closed hardening', () => {
     const named = { kind: 'R', name: 'bad', value: 1, between: ['a', 'gnd'] } as FileElement;
     expect(read({ ...advised, ports: ['a'], imposed: { a: 1 }, elements: [named] })).toEqual([
       'warning',
-      'feasible',
+      'compliant',
     ]);
   });
 
@@ -1873,7 +1873,7 @@ describe('a device is sized only on a table that carries what its givens use', (
     it('the same sheet runs on a table that carries the sweep', () => {
       const res = ran(composed(), bothSwept);
       expect(errorsOf(res)).toEqual([]);
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.verdict?.verdict).toBe('compliant');
       expect(res.blocks?.map((b) => m1Of(b).sizing?.bias)).toEqual([
         { vds: 0.6, vsb: 0.3 },
         { vds: 0.6, vsb: 0 },
@@ -1883,7 +1883,7 @@ describe('a device is sized only on a table that carries what its givens use', (
     it('a sheet that does not use the missing sweep still runs on that table', () => {
       const res = ran(composed({ params: tail(0) }), vdsSwept);
       expect(res.warnings.filter((w) => w.rule === 'sheet-givens')).toEqual([]);
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.verdict?.verdict).toBe('compliant');
     });
 
     it('at a range end that asks for the missing sweep, the sized design has no answer', () => {
@@ -1944,7 +1944,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       // The other way round, the sheet's table would refuse it and the pair's own answers.
       const carried = runSheet(onItsOwn(composed()), vdsSwept, resolveTo(bothSwept));
       expect(errorsOf(carried)).toEqual([]);
-      expect(carried.verdict?.verdict).toBe('feasible');
+      expect(carried.verdict?.verdict).toBe('compliant');
     });
 
     it('gives no answer at a range end with a refused device, whatever else failed there', () => {
@@ -2016,7 +2016,7 @@ describe('composition semantics (ratified)', () => {
   it('a LATER sibling may reference an EARLIER sibling provide (document order)', () => {
     const doc = holding([a, b]);
     const res = ran(doc, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.b__M1__id).toBeCloseTo(res.values.a__M1__id / 2, 12);
     // the ratified direction produces no validator noise
     expect(validated(doc).some((w) => w.rule === 'sheet-block-param')).toBe(false);
@@ -2025,7 +2025,7 @@ describe('composition semantics (ratified)', () => {
   it('a block can read a block that the file lists after it', () => {
     const doc = holding([b, a]);
     const res = evaluated(doc, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.a__M1__id).toBeCloseTo(20e-6, 12);
     expect(res.values.b__M1__id).toBeCloseTo(10e-6, 12);
     expect(validated(doc).filter((w) => w.rule === 'sheet-block-param')).toEqual([]);
@@ -2038,7 +2038,7 @@ describe('composition semantics (ratified)', () => {
       blocks: [{ name: 'c', ref: 'leaf', params: { I_bias: 'M1.W * 1e-3' } }],
     };
     const res = evaluated(doc, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.c__M1__id).toBeCloseTo(res.values.M1__W * 1e-3, 15);
   });
 
@@ -2107,7 +2107,7 @@ describe('a composed child read back from its tree', () => {
   it('settles a nest that re-asks its children the same questions, every level verified', () => {
     const res = evaluated(nest(4), dev);
     expect(res.solve).toEqual({ kind: 'settled' });
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
     let blocks = res.blocks;
     for (let k = 0; k < 3; k++) {
@@ -2299,7 +2299,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
   // inside the final bracket, so 4 digits is what a volt-scale range honestly guarantees.
   it('inverts an increasing relation to the root, from no starting guess at all', () => {
     const res = evaluated(mk('2*x + 1'), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.x).toBeCloseTo(2, 4);
   });
 
@@ -2313,7 +2313,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     // root. Scaling by the left side rejected every relation whose left side IS the residual (it vanishes at
     // the root).
     const res = evaluated(mk('2*x + x^3 - 7', ['y - goal', 0]), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.x).toBeCloseTo(2, 4);
   });
 
@@ -2322,7 +2322,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     // while the width shrinks); a symmetric node whose answer is 0 V is not exotic. The goal of 0
     // puts the root at x = 0, deliberately off the first midpoint.
     const res = evaluated(mk('2*x + x^3', ['y', 'goal'], [-10, 9.5], 0), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.x).toBeCloseTo(0, 4);
   });
 
@@ -2337,13 +2337,13 @@ describe('a value to find — a one-unknown search inside the stated range', () 
   });
 
   it('fails closed when the range does not straddle the target', () => {
-    // Without the cube the relation is solved by algebra, which proves that no x is in the range.
+    // Without the cube the relation is solved by algebra, which gives the x outside the range.
     const res = evaluated(mk('x^3 + x + 20'), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(searchSaid(res)).toEqual([
       expect.stringMatching(/^The tool found no x that meets y = goal\. It is closest at x = 0, /),
     ]);
-    expect(evaluated(mk('x + 20'), dev).verdict?.verdict).toBe('infeasible');
+    expect(evaluated(mk('x + 20'), dev).verdict?.verdict).toBe('non-compliant');
   });
 
   it('refuses a JUMP: the bracket closes but nothing in it produces the target', () => {
@@ -2362,7 +2362,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     // nearest point that evaluates and searches what is left: sqrt(x - 1) = 0.5 at x = 1.25.
     const res = evaluated(mk('sqrt(x - 1)', ['y', 0.5]), dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.x).toBeCloseTo(1.25, 4);
   });
 
@@ -2404,7 +2404,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     const file = pair({ b: 43, a: 'goal' });
     expect(validated(file).filter((w) => w.severity === 'error')).toEqual([]);
     const res = evaluated(file, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.x).toBeCloseTo(2, 4);
     expect(res.values.z).toBeCloseTo(3, 4);
     expect(res.values.b).toBeCloseTo(43, 4);
@@ -2424,7 +2424,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = evaluateSheet(doc, dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     const x = 1.02 / 0.9999;
     expect(Math.abs(res.values.x - x)).toBeLessThanOrEqual(1e-5);
     expect(Math.abs(res.values.y - (2 + 0.01 * x))).toBeLessThanOrEqual(1e-5);
@@ -2455,7 +2455,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     // the outer search brackets it. Each relation holds to its tolerance, 1e-6 of its 2 kV range.
     const res = evaluated(rotating(false), dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     const det = (1 - C) ** 2 + S ** 2;
     const [x, y] = [(1 - C - S) / det, (1 - C + S) / det];
     const tol = SOLVE_TOL_REL * 2000;
@@ -2510,7 +2510,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
   it("solves a relation of a block inside its parent's when the child does not read the parent", () => {
     // A = 0.8 is fixed, so Q = 0.4 whatever P is, and P = 1 - Q = 0.6: a triangular pair.
     const res = evaluated(nested('A0'), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.c__Q).toBeCloseTo(0.4, 4);
     expect(res.values.P).toBeCloseTo(0.6, 4);
   });
@@ -2523,7 +2523,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     expect(validated(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = evaluated(doc, dev);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.P).toBeCloseTo(2 / 3, 5);
     expect(res.values.c__Q).toBeCloseTo(1 / 3, 5);
   });
@@ -2533,7 +2533,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     const file = nested('P');
     const A0: FileParam = { name: 'A0', owner: 'spec', value: 0.8, operatingRange: { max: 0.9 } };
     const res = ran({ ...file, params: [file.params![0], A0] }, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.P).toBeCloseTo(2 / 3, 5);
     expect(res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict, e.solved.P])).toEqual([
       ['A0=lo', 'compliant', expect.closeTo(2 / 3, 5)],
@@ -2570,7 +2570,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     });
     const res = evaluateSheet(doc, dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.x).toBeCloseTo(4, 5);
     expect(res.values.e).toBeCloseTo(8, 5);
   });
@@ -2601,7 +2601,7 @@ describe('values to find — what the search guarantees', () => {
     // close on it, the search in far fewer probes. Both answers sit within the final bracket of
     // SOLVE_TOL_REL x the 4-wide range around the same root.
     const res = evaluated(one('x^3 + x', 3, -1, 3), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     const ref = bisect((x) => x ** 3 + x - 3, -1, 3, SOLVE_TOL_REL * 4);
     expect(Math.abs(res.values.x - ref)).toBeLessThanOrEqual(2 * SOLVE_TOL_REL * 4);
     // The closed form (Cardano) agrees with both.
@@ -2638,7 +2638,7 @@ describe('values to find — what the search guarantees', () => {
       const T = (2e-3 + r) * 1.1 * (1 + k * 1.3e-16);
       const res = evaluated(one('(2e-3 + x)*1.1', T, 1e-15, 1e-3), dev);
       expect([k, searchSaid(res)]).toEqual([k, []]);
-      expect([k, res.verdict?.verdict]).toEqual([k, 'feasible']);
+      expect([k, res.verdict?.verdict]).toEqual([k, 'compliant']);
     }
   });
 
@@ -2677,7 +2677,7 @@ describe('values to find — what the search guarantees', () => {
     });
     const res = evaluated(file, dev);
     expect(searchSaid(res)).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     const a = (0.5 + 0.035 * 0.3) / (1 - 0.035 * 0.01);
     expect(Math.abs(res.values.a - a)).toBeLessThanOrEqual(SOLVE_TOL_REL);
     expect(Math.abs(res.values.b - (0.3 + 0.01 * a))).toBeLessThanOrEqual(SOLVE_TOL_REL);
@@ -2692,7 +2692,7 @@ describe('values to find — what the search guarantees', () => {
     });
     const res = evaluated(file, dev);
     expect(searchSaid(res)).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     const a = (0.05 + 0.45 * k - 0.5 * k * k) / (1 - k * k);
     expect(Math.abs(res.values.a - a)).toBeLessThanOrEqual(2 * SOLVE_TOL_REL);
     expect(Math.abs(res.values.b - (0.95 + k * (a - 0.5)))).toBeLessThanOrEqual(2 * SOLVE_TOL_REL);
@@ -2781,7 +2781,7 @@ describe('values to find — what the search guarantees', () => {
         );
         const label = order.map(([name]) => name).join('');
         expect([label, searchSaid(r)]).toEqual([label, []]);
-        expect([label, r.verdict?.verdict]).toEqual([label, 'feasible']);
+        expect([label, r.verdict?.verdict]).toEqual([label, 'compliant']);
         for (const [name, min, max] of order)
           expect([
             label,
@@ -2803,7 +2803,7 @@ describe('values to find — what the search guarantees', () => {
     ]) {
       const res = evaluated(searching(params, { a: '2*b - 1.5', b: '0.8 + 0.1*a' }), dev);
       expect(searchSaid(res)).toEqual([]);
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.verdict?.verdict).toBe('compliant');
       expect(Math.abs(res.values.a - 0.125)).toBeLessThan(1e-5);
       expect(Math.abs(res.values.b - 0.8125)).toBeLessThan(1e-5);
     }
@@ -2820,7 +2820,7 @@ describe('values to find — what the search guarantees', () => {
       }),
       dev,
     );
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     const items = (res.items ?? []).filter((i) => i.kind === 'search');
     expect(items).toHaveLength(2);
     for (const i of items)
@@ -3089,7 +3089,7 @@ describe('a solve reads only a child whose own solve landed', () => {
     );
     const res = evaluated(file, dev);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(Math.abs(res.values.P - 0.8)).toBeLessThanOrEqual(SOLVE_TOL_REL);
   });
 
@@ -3153,7 +3153,7 @@ describe('a solve reads only a child whose own solve landed', () => {
     );
     const res = evaluated(file, dev);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.P).toBeCloseTo(0.2, 5);
     expect(res.values.c__Q).toBeCloseTo(0.9, 5);
   });
@@ -3201,7 +3201,7 @@ describe('givens region — the region a device must operate in', () => {
     expect(r?.lhsValue).toBe(0.6);
     expect(r?.rhsValue).toBe(res.values.M1__vdsat);
     expect(r?.margin).toBeCloseTo(0.6 - res.values.M1__vdsat, 12);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     // Only the transistor's own check list carries it; the sheet has none.
     expect(res.checks).toEqual([]);
   });
@@ -3253,7 +3253,7 @@ describe('givens region — the region a device must operate in', () => {
     const r = region(res);
     expect(r).toMatchObject({ op: '<=', text: 'abs(vds) <= vdsat', status: 'pass' });
     expect(r?.margin).toBeCloseTo(res.values.M1__vdsat - 0.05, 12);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     // The same switch asked to sit in saturation fails.
     expect(region(ran(device('saturation', 0.05, 4), dev))?.status).toBe('fail');
   });
@@ -3306,7 +3306,7 @@ describe('givens region — the region a device must operate in', () => {
       expect(region(omitted), String(vds)).toEqual({ ...region(stated), byDefault: true });
       expect(omitted.verdict?.verdict, String(vds)).toBe(stated.verdict?.verdict);
     }
-    expect(ran(device(undefined, 0.6), dev).verdict?.verdict).toBe('feasible');
+    expect(ran(device(undefined, 0.6), dev).verdict?.verdict).toBe('compliant');
     expect(ran(device(undefined, 0.1), dev).verdict?.verdict).toBe('non-compliant');
   });
 
@@ -3337,14 +3337,14 @@ describe('givens region — the region a device must operate in', () => {
       ],
       fix: 'Load a table that holds a column for vdsat, or set region of transistor M1 to none.',
     });
-    expect(ran(device('none', 0.6), table).verdict?.verdict).toBe('feasible');
+    expect(ran(device('none', 0.6), table).verdict?.verdict).toBe('compliant');
   });
 
   it('adds no check where the sheet states that it requires no region', () => {
     for (const vds of [0.6, 0.1]) {
       const res = ran(device('none', vds), dev);
       expect(region(res), String(vds)).toBeUndefined();
-      expect(res.verdict?.verdict, String(vds)).toBe('feasible');
+      expect(res.verdict?.verdict, String(vds)).toBe('compliant');
     }
     const swept = device('none', 0.6, 12, {}, SWEPT);
     expect(sweepSheet(linesOfFile(swept), 'V_d', dev, 3).checks).toEqual([]);
@@ -3367,7 +3367,7 @@ describe('givens region — the region a device must operate in', () => {
       const res = ran(doc, dev);
       expect(m1Of(res).sizing?.ok).toBe(true);
       expect(region(res)).toBeUndefined();
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.verdict?.verdict).toBe('compliant');
       expect(sweepSheet(linesOfFile(doc), 'L', dev, 3).checks).toEqual([]);
     }
   });
@@ -3460,7 +3460,7 @@ describe('givens region — the region a device must operate in', () => {
   });
 });
 
-describe('operating range — the sized design asked at each range end, apart from feasibility', () => {
+describe('operating range — the sized design asked at each range end', () => {
   // The idiom of a common-mode input: x is an internal value that the relation sets, y = 2x + x^3/100 + 1
   // the output, T the typed specification, and its operating range the two ends to check. The cube keeps
   // the relation a search.
@@ -3487,7 +3487,7 @@ describe('operating range — the sized design asked at each range end, apart fr
 
   it('searches again at each range end and reports where it landed', () => {
     const res = ran(mk(), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.x).toBeCloseTo(2, 4);
     expect(res.rangeEnds?.map((e) => e.name)).toEqual(['goal=lo', 'goal=hi']);
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
@@ -3608,7 +3608,7 @@ describe('operating range — the sized design asked at each range end, apart fr
   it("a composed child's range ends are ignored, and validation says so", () => {
     // The low end of the block would have no answer.
     const res = ran(around('amp', { ...mk({ ends: unreached }), provides: ['y'] }), dev);
-    expect(res.verdict?.verdict).toBe('feasible'); // the child's base run is feasible; its range ends never ran
+    expect(res.verdict?.verdict).toBe('compliant'); // the child's base run is compliant; its range ends never ran
     expect(res.blocks?.[0].verdict?.verdict).toBe('compliant');
     expect(res.warnings.some((w) => /not evaluated in composition/.test(w.message))).toBe(true);
   });
@@ -3618,9 +3618,9 @@ describe('operating range — the sized design asked at each range end, apart fr
     const sw = sweepSheet(lines, 'x_floor', dev, 3, undefined, { range: 'checked' }); // samples 0, 0.8, 1.6
     // Base x = 2 clears every floor swept. At 1.6 the low end (x = 1) falls below it, so that sample
     // is non-compliant, and its check is named with the end.
-    expect(sw.verdicts).toEqual(['feasible', 'feasible', 'non-compliant']);
+    expect(sw.verdicts).toEqual(['compliant', 'compliant', 'non-compliant']);
     expect(sw.failing).toEqual([[], [], ['goal=lo@node-floor']]);
-    // Without the ends each sample is the design point alone, in the words of one point.
+    // Without the ends each sample is the design point alone.
     expect(sweepSheet(lines, 'x_floor', dev, 3).verdicts).toEqual(Array(3).fill('compliant'));
     expect(sw.complete).toEqual([true, true, true]);
     const alone = evaluated(mk({ floor: 1.6 }), dev);
@@ -3696,7 +3696,7 @@ describe('tightestRequirement — what a design that holds says of its specifica
 
   it('names the tightest requirement of the sheet, past tighter limits and advice', () => {
     const res = evaluated(doc(0.1), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(limitingCheck(res)?.id).toBe('M1.region');
     expect(tightestRequirement(res)?.id).toBe('spec-b');
   });
@@ -3705,7 +3705,7 @@ describe('tightestRequirement — what a design that holds says of its specifica
     // A reader that names only the sheet's own requirements can then tell that it must name none:
     // calling spec-b the tightest here would be a wrong claim.
     const res = evaluated(doc(0.9), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(tightestRequirement(res)?.id).toBe('c.child-spec');
   });
 });
@@ -3728,9 +3728,9 @@ describe('limitingCheck — the check closest to breaking', () => {
       },
     );
 
-  it('names the tightest hard check on a FEASIBLE tree, where nothing is failing', () => {
+  it('names the tightest hard check on a COMPLIANT tree, where nothing is failing', () => {
     const res = evaluated(doc(0.99, 0.5));
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(bindingCheck(res)).toBeUndefined(); // no check to blame — nothing failed
     // Path-keyed exactly as bindingCheck would name it.
     expect(limitingCheck(res)?.id).toBe('c.tightest');
@@ -3756,7 +3756,7 @@ describe('limitingCheck — the check closest to breaking', () => {
         { id: 'tight', kind: 'critical', lhs: 'a', op: '>=', rhs: 0.49 },
       ],
     });
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.rangeEnds![0].checks.find((r) => r.id === 'range')!.margin).toBe(0);
     // Asked of the range end's own run. The base run is a different question with its own
     // answer: there `range` (1 vs 0.5, 100%) is tighter than `tight` (1 vs 0.49, 104%).
@@ -4357,7 +4357,7 @@ describe('solving a length for a width', () => {
     const lo = bias(0.45);
     const hi = bias(0.55);
     for (const r of [lo, hi]) {
-      expect(r.verdict?.verdict).toBe('feasible');
+      expect(r.verdict?.verdict).toBe('compliant');
       expect(r.solve).toEqual({ kind: 'settled' });
       expect(Math.abs(r.values.M1__W / 0.5e-6 - 1)).toBeLessThan(1e-4);
       expect(r.values.M1__L).toBe(r.values.L_d);

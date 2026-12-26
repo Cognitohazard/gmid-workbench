@@ -85,18 +85,18 @@ describe.each<[string, () => DeviceTable]>([
       expect(expectStandard(full).at(-1)).toMatch(
         /he difference is never zero(?: in this range)?, so no solution exists\.$/,
       );
-      expect(r.verdict?.verdict).toBe('infeasible');
+      expect(r.verdict?.verdict).toBe('no-operating-point');
     },
   );
 });
 
 describe('a full circuit proved to have no solution', () => {
-  it('reads infeasible, and says that the difference is never zero', () => {
+  it('reads no operating point, and says that the difference is never zero', () => {
     // With the gate higher there is a solution, and the search finds it.
     const found = runSheet(follower(0.6), table);
     expect(found.items?.find((i) => i.kind === 'search' && i.name === 'V(out)')?.status).toBe('ok');
     const r = runSheet(follower(0.2), table);
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
     const c = searchCause(r.items, 'V(out)');
     expect(c).toMatchObject({
       kind: 'no-solution',
@@ -111,29 +111,69 @@ describe('a full circuit proved to have no solution', () => {
   });
 
   it('leaves out the part of the range where a transistor is outside its region', () => {
-    // On the realistic device, the follower has no size near the top end, where its drain is at its
-    // source. It is out of saturation there, so no design that satisfies the sheet has V(out) there.
-    const r = runSheet(follower(0.2), ekvTable());
-    expect(r.verdict?.verdict).toBe('infeasible');
+    // On the realistic device, a follower has no size at the top end, where its drain is at its source. It is out
+    // of saturation there, so no design that satisfies the sheet has V(out) there. The width of this follower
+    // comes from a table, so its currents alone show nothing with the error of the table.
+    const L = 5e-7;
+    const doc = linesOfFile({
+      formatVersion: 3,
+      title: 'A follower as wide as another transistor',
+      imposed: { vdd: 0.9, in: 0.2, vb: 0.7 },
+      transistors: [
+        { ...wired('M1', 'n', 'vdd in out gnd'), L, W: 'M3.W', id: 2e-5 },
+        { ...wired('M2', 'n', 'out vb gnd gnd'), L },
+        { ...wired('M3', 'n', 'r r gnd gnd'), L, gm_id: 10 },
+      ],
+      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'r'], value: 2e-5 }],
+    });
+    const r = runSheet(doc, ekvTable());
+    expect(r.verdict?.verdict).toBe('non-compliant');
     const c = searchCause(r.items, 'V(out)');
+    const at = [expect.closeTo(0.8864, 4), 0.9];
     expect(c).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { shown: true, outside: [{ device: 'M1', at: [0.84375, 0.9] }] } },
+      data: { direction: { shown: true, outside: [{ device: 'M1', at }] } },
     });
     const lines = expectStandard(c);
     expect(lines).toContain(
-      'With V(out) from 0.844 V to 0.9 V, transistor M1 is outside its region.',
+      'With V(out) from 0.886 V to 0.9 V, transistor M1 is outside its region.',
     );
     expect(lines).toContain(
-      'In the rest of the range, the difference is never zero, so no solution exists.',
+      'In the rest of the range, the difference is never zero, so no solution has every transistor in its region.',
     );
-    // A follower that may be in any region has no such part. Its width is known, so the currents alone show
-    // that no V(out) is left.
-    const free = runSheet(follower(0.2, {}, { region: 'none' }), ekvTable());
-    expect(free.verdict?.verdict).toBe('infeasible');
-    const { data } = searchCause(free.items, 'V(out)');
-    expect(data).toMatchObject({ direction: { shown: true } });
-    expect(data).not.toHaveProperty('direction.outside');
+    // Where the width is typed, the currents alone show that no V(out) is left in any region.
+    for (const region of ['saturation', 'none']) {
+      const typed = runSheet(follower(0.2, {}, { region }), ekvTable());
+      expect(typed.verdict?.verdict).toBe('no-operating-point');
+      const { data } = searchCause(typed.items, 'V(out)');
+      expect(data).toMatchObject({ direction: { shown: true } });
+      expect(data).not.toHaveProperty('direction.outside');
+    }
+  });
+
+  it('finds the operating point of a cascode whose input transistor is outside saturation', () => {
+    // The gm/ID of M2 is the largest, 5.3 /V, where V(x) is about 0.09 V. Below this gm/ID, two values of V(x) give it.
+    const cascode = (gm_id: number) => {
+      const L = 5e-7;
+      const doc = linesOfFile({
+        formatVersion: 3,
+        title: 'A cascode',
+        imposed: { vdd: 0.9, in: 1.1, vc: 0.9 },
+        transistors: [
+          { ...wired('M1', 'n', 'x in gnd gnd'), L, W: 5e-6 },
+          { ...wired('M2', 'n', 'out vc x gnd'), L, gm_id },
+        ],
+        elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 1.6e3 }],
+      });
+      return runSheet(doc, ekvTable());
+    };
+    const { verdict, values } = cascode(5.2);
+    expect(verdict).toMatchObject({
+      verdict: 'non-compliant',
+      failed: [{ path: ['M1'], name: 'region' }],
+    });
+    expect(values['V(x)']).toBeCloseTo(0.0724, 4);
+    expect(cascode(5.4).verdict!.verdict).toBe('no-operating-point');
   });
 
   it('reads a body bias of zero where the body is on the source', () => {
@@ -257,7 +297,7 @@ describe('a search that proves nothing', () => {
     });
     // With known sizes, the currents of the whole circuit show it.
     const sized = inBlock({ W: 1e-5 });
-    expect(sized.verdict?.verdict).toBe('infeasible');
+    expect(sized.verdict?.verdict).toBe('no-operating-point');
     expect(causeOf(sized)).toMatchObject({
       kind: 'no-solution',
       data: { direction: { shown: true } },
@@ -266,7 +306,7 @@ describe('a search that proves nothing', () => {
 
   it('proves nothing on a sheet that does not determine one design', () => {
     const items = runSheet(follower(0.2), table).items ?? [];
-    expect(verdictOf(items).verdict).toBe('infeasible');
+    expect(verdictOf(items).verdict).toBe('no-operating-point');
     const notDetermined: Item = {
       kind: 'sheet',
       path: [],
@@ -379,7 +419,7 @@ describe('the sentences of a proof', () => {
     const r = runSheet(follower(0.2, { simplifications: ['no-channel-length-modulation'] }), table);
     const c = searchCause(r.items, 'V(out)');
     expect(c).toMatchObject({ kind: 'no-solution', data: { direction: { fullCircuit: true } } });
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
   });
 
   it('proves nothing on a sheet that does not determine one design', () => {
@@ -409,7 +449,7 @@ describe('a proof that rests on another value found first', () => {
       kind: 'no-solution',
       data: { direction: { shown: true, way: 'falling' } },
     });
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
     expectStandard(c);
   });
 
@@ -465,7 +505,8 @@ describe('a pair of node voltages found by a search inside a search', () => {
     ['two members that move it opposite ways', 'V(a)^2 - 0.1*V(b)^2', -3],
   ])('proves that there is none, with %s', (_, left, right) => {
     const r = runSheet(twoNodes({ [left]: right, '2*V(b) + V(b)^2': '0.24 + 0.08*V(a)^2' }), table);
-    expect(r.verdict?.verdict).toBe('infeasible');
+    // The circuit can still have a solution with M3 or M4 outside its region.
+    expect(r.verdict?.verdict).toBe('non-compliant');
     const c = searchCause(r.items, 'V(b)');
     expect(c).toMatchObject({
       kind: 'no-solution',
@@ -541,7 +582,7 @@ describe('a node voltage that follows from another one', () => {
   ] as const)(
     'is proved to have no value where the root is 1 V beyond the range, at %s',
     (right, other) => {
-      expect(near(10000, right, other).verdict?.verdict).toBe('infeasible');
+      expect(near(10000, right, other).verdict?.verdict).toBe('no-operating-point');
     },
   );
 
@@ -551,7 +592,7 @@ describe('a node voltage that follows from another one', () => {
       // V(a) + V(b) is at most 1.8 V, below 3 V, whatever V(b) is.
       const r = runSheet(twoNodes({ 'V(a) + V(b)': 3, [left]: 0.5 }), table);
       expect(searchCause(r.items, 'V(a)').kind).toBe('no-solution');
-      expect(r.verdict?.verdict).toBe('infeasible');
+      expect(r.verdict?.verdict).toBe('no-operating-point');
     },
   );
 });

@@ -13,7 +13,7 @@
 //     library.tier*.test.ts files; the exemplar goldens live here. The shared table,
 //     loaders, and closed-form helpers live in library.fixtures.ts.
 //
-// Feasibility at default params is intentionally NOT part of the generic contract:
+// A compliant design at default params is intentionally NOT part of the generic contract:
 // defaults are tuned for realistic PDK data, and the demo device's current density
 // (hence sized W and Pelgrom area) differs from real tables.
 
@@ -713,7 +713,7 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
     // gate, so the device sits at vgs(10) = 0.610063 V, read along the vds = vgs diagonal.
     const doc = sheet(`${CHILD}.json`);
     const res = runSheet(doc, table);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.ref__id).toBe(20e-6);
     expect(relErr(res.values.ref__gm, 10 * 20e-6)).toBeLessThan(1e-9);
     expect(relErr(res.values.ref__vgs, VGS_GMID10_L05)).toBeLessThan(1e-3);
@@ -753,7 +753,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const { doc, res } = alone('nmos-cascode-bias');
     const base = vgsAtGmId(16);
     const top = vgsAtGmId(18) + BODY_FACTOR * base;
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(relErr(res.values.base__vgs, base)).toBeLessThan(1e-3);
     expect(block(res, 'casc').bias!.vsb).toBe(res.values.base__vgs);
     expect(relErr(res.values.casc__vgs, top)).toBeLessThan(1e-3);
@@ -784,7 +784,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const { doc, res } = alone('pmos-cascode-bias');
     const base = vgsAtGmId(18, 0.28e-6);
     const bottom = vgsAtGmId(16, 0.28e-6) + BODY_FACTOR * base;
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(block(res, 'casc').bias!.vsb).toBe(Math.abs(res.values.base__vgs));
     expect(relErr(1.8 - res.values.V_c, base + bottom)).toBeLessThan(1e-3);
     expect(res.values.casc__id).toBe(5e-6);
@@ -805,12 +805,12 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     expect(deep.values.V_c).toBeLessThan(0);
     expect(deep.checks.find((c) => c.id === 'stack-fits')!.status).toBe('fail');
     // The ideal current source would need less than 0 V across it, which proves that no design exists.
-    expect(deep.verdict?.verdict).toBe('infeasible');
+    expect(deep.verdict?.verdict).toBe('no-operating-point');
   });
 
   it('the PMOS bias reference alone is a diode at its programmed current, one drop below the supply', () => {
     const { doc, res } = alone('pmos-bias-reference');
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.ref__id).toBe(20e-6);
     expect(relErr(res.values.ref__gm, 10 * 20e-6)).toBeLessThan(1e-9);
     expect(relErr(res.values.V_b, 1.8 - VGS_GMID10_L05)).toBeLessThan(1e-3);
@@ -830,7 +830,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
 
   it('the PMOS bias diode alone carries the current it is handed, from a source outside the circuit', () => {
     const { doc, res } = alone('pmos-bias-diode');
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.ref__id).toBe(20e-6);
     expect(relErr(res.values.V_b, 1.8 - VGS_GMID10_L05)).toBeLessThan(1e-3);
     expect(doc.testbench).toEqual((doc.elements ?? []).map((e) => e.name));
@@ -850,7 +850,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
       table,
     );
     const VA = VA_PER_L * 0.5e-6;
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.out__W).toBe(2 * ref.values.ref__W);
     expect(
       relErr(res.values.out__id, (2 * 20e-6 * (VA + 0.9)) / (VA + ref.values.ref__vgs)),
@@ -998,8 +998,8 @@ describe('exemplar goldens: CS amp, current-source load', () => {
     expect(relErr(res.values.cgg_in, cggOf(sizingOf('in')?.W ?? NaN, 0.5e-6))).toBeLessThan(1e-9);
   });
 
-  it('is feasible at defaults on the demo device', () => {
-    expect(res.verdict?.verdict).toBe('feasible');
+  it('is compliant at defaults on the demo device', () => {
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 });
 
@@ -1747,6 +1747,6 @@ describe('what the wiring check reports on the library at its shipped defaults',
     expect(relErr(res.values.V_x, VGS_GMID10_L05)).toBeLessThan(1e-3);
     expect(res.nodes!.state).toBe('checked-clean');
     expect(relErr(res.nodes!.levels.x.level, res.values.V_x)).toBeLessThan(1e-9);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 });

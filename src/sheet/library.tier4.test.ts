@@ -488,11 +488,11 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     expect(bindingCheck(res)?.id).toBe('systematic-offset');
     // With the second stage at the mirror's diode drop the two sides sit at one set of levels and
     // carry one current, and the check passes. The second stage then has a lower gm, so fu is 4.94 MHz,
-    // under the target of 5 MHz. With a target of 4.9 MHz the design is feasible.
+    // under the target of 5 MHz. With a target of 4.9 MHz the design is compliant.
     const matched = runSheet(withNumbers(doc, { 's2.gm_id': 8, GBW_target: 4.9e6 }), table);
     expect(matched.values.vos_sys).toBeLessThan(v.vos_sys / 100);
     expect(statusOf(matched, 'systematic-offset')).toBe('pass');
-    expect(matched.verdict?.verdict).toBe('feasible');
+    expect(matched.verdict?.verdict).toBe('compliant');
   });
 
   it('bandwidth and slew follow what the first stage delivers; the RHP zero is the second stage’s', () => {
@@ -563,7 +563,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     expect(relErr(v.tail_headroom, v['V(tail)'] - v.tail__vdsat)).toBeLessThan(1e-12);
     expect(regionOf(res, 'tail').status).toBe('pass');
     // A common mode of 0.75 V leaves the tail node about 0.15 V, under the tail device's 0.235 V.
-    // The declaration is a physical check, so the sheet is no longer feasible.
+    // The declaration is a physical check, so the sheet is no longer compliant.
     const low = runSheet(withParams(doc, { CM_dc: 0.75 }), table);
     expect(low.values.tail_headroom).toBeLessThan(0);
     expect(regionOf(low, 'tail').status).toBe('fail');
@@ -1043,12 +1043,12 @@ describe('tier4 goldens: Class-AB output stage (Monticelli)', () => {
     expect(doc.equations.find((r) => r.name === 'vgs_sum')!.expr).toBe('mn__vgs + abs(mp__vgs)');
     expect(doc.checks.map((c) => c.id)).toEqual(['swing-spec']);
     expect(res.checks.map((c) => c.id)).toEqual(['swing-spec']);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     // Moving the gate drives moves the reported sum, by 2 × (vgs(7) − vgs(8)) = 78 mV here, and
     // nothing fails over it.
     const harder = runSheet(withParams(doc, { gm_id_n: 7, gm_id_p: 7 }), table);
     expect(harder.values.vgs_sum).toBeGreaterThan(res.values.vgs_sum + 0.07);
-    expect(harder.verdict?.verdict).toBe('feasible');
+    expect(harder.verdict?.verdict).toBe('compliant');
   });
 
   it('output resistance is the two devices in parallel — they conduct together at quiescent', () => {
@@ -1568,7 +1568,7 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
     expect(regionOf(res, 'tail').status).toBe('pass');
     expect(regionOf(res, 'tail').lhsValue).toBe(v['V(tail)']);
     // A common mode of 0.75 V leaves the tail node (0.75 − 0.567023)/1.2 = 0.152 V, under the
-    // tail device's 0.235 V. The declaration is physical, so the sheet is no longer feasible.
+    // tail device's 0.235 V. The declaration is physical, so the sheet is no longer compliant.
     const low = runSheet(withParams(doc, { CM_dc: 0.75 }), table);
     expect(low.values.tail_headroom).toBeLessThan(0);
     expect(regionOf(low, 'tail').status).toBe('fail');

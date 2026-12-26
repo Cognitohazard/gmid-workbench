@@ -236,7 +236,7 @@ describe('drain effects ignored in some transistors', () => {
       ),
     });
 
-  it('is infeasible where the full circuit stops at a search, or at a transistor outside its table', () => {
+  it('has no operating point where the full circuit stops at a search, or at a transistor outside its table', () => {
     const bias = libraryFile('beta-multiplier-bias');
     const params = bias.params!.map((p) => (p.name === 'VDD' ? { ...p, value: 0.7 } : p));
     const { r, plain } = both({ ...bias, params });
@@ -244,7 +244,7 @@ describe('drain effects ignored in some transistors', () => {
       verdict: 'undetermined',
       failed: [{ name: 'V(src)', cause: { kind: 'no-crossing' } }],
     });
-    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     expect(lineText(verdictReason(r.verdict!, r.items)[0]).replaceAll('\u00a0', ' ')).toBe(
       'With drain effects ignored, V(dm2) = 20.9 mV, but node dm2 can take only 0.109 V to 0.7 V.',
     );
@@ -254,11 +254,11 @@ describe('drain effects ignored in some transistors', () => {
         ? { ...i, kind: 'device', path: ['m2'], cause: { kind: 'outside-table', data } }
         : i,
     );
-    const { verdict } = runVerdict(undefined, items, { simplified: r.simplified!.items });
-    expect(verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    const { verdict } = runVerdict(items, { simplified: r.simplified!.items });
+    expect(verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
   });
 
-  it('is infeasible where only this circuit is proved to have no operating point', () => {
+  it('has no operating point where only this circuit is proved to have no operating point', () => {
     // The pair needs more than its input voltage. Its table ends at a V_DS of 0 V, and no region limits it.
     const file = ota({
       imposed: { vdd: 0.9, inp: 0.3, inn: 0.3, vb: 'find' },
@@ -266,7 +266,7 @@ describe('drain effects ignored in some transistors', () => {
     });
     const { r, plain } = both(file);
     expect(plain.verdict?.verdict).toBe('undetermined');
-    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     const lines = verdictReason(r.verdict!, r.items);
     expect(lineText(lines[0])).toBe(
       'With drain effects ignored, no V(tail) meets V(tail) = V(inp) − V_GS of transistor M1.',
@@ -280,7 +280,7 @@ describe('drain effects ignored in some transistors', () => {
     expect(both({ ...file, equations } as FileSheet).r.verdict?.verdict).toBe('undetermined');
   });
 
-  it('is infeasible where a node of this circuit alone is outside the range that it can take', () => {
+  it('has no operating point where a node of this circuit alone is outside the range that it can take', () => {
     // With its body on its source, the pair gives V(tail) here without a search. The full circuit searches for
     // it, and finds nothing in the part of its range where V_DS is above 0 V.
     const on = (t: { name: string }) => (['M1', 'M2'].includes(t.name) ? { b: 'tail' } : {});
@@ -291,7 +291,7 @@ describe('drain effects ignored in some transistors', () => {
       }),
     );
     expect(plain.verdict?.verdict).toBe('undetermined');
-    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     const lines = verdictReason(r.verdict!, r.items);
     expect(lineText(lines[0]).replaceAll('\u00a0', ' ')).toBe(
       'With drain effects ignored, V(tail) = −16.5 mV, but node tail can take only 0 V to 0.279 V.',

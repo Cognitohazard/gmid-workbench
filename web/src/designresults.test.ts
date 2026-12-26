@@ -80,7 +80,7 @@ describe('the results of two designs', () => {
 
   it('stand at the worst point of each design, with the difference in percent of the first', () => {
     const kept = designOf(withParam('gm_id_in', { value: 15 }));
-    expect([kept.verdict, now.verdict]).toEqual(['feasible', 'feasible']);
+    expect([kept.verdict, now.verdict]).toEqual(['compliant', 'compliant']);
     expect(resultRows(kept, now, true).map(inLine)).toMatchInlineSnapshot(`
       [
         "A0 ≥ 15 | pass 24.95 at V(out) = 700 mV | pass 19.88 at V(out) = 700 mV | −20 %",
@@ -199,6 +199,17 @@ describe('the results of two designs', () => {
       text: 'The left side of gain gives no number.',
     });
     expect([missedIn(now), whyNot(now, device)]).toEqual([[], undefined]);
+
+    // At this width, the gm/ID of M1 is about 12 /V. No requirement fails.
+    const [m1, m2] = transistors;
+    const outside = designOf({
+      ...withParam('gm_id_in', { value: 'find', range: { min: 6, max: 8 } }),
+      transistors: [{ ...m1, W: 1.5e-6 }, m2],
+    });
+    expect([outside.verdict, missedIn(outside)]).toEqual(['non-compliant', []]);
+    expect(whyNot(outside, device)?.text).toMatch(
+      /needs gm_id_in = 12\s\S+, but its range ends at 8\s\S+\.$/,
+    );
 
     // A miss within the error of the table at one point is not the reason of a point without an answer.
     const several = open.runs.flatMap((run) => [

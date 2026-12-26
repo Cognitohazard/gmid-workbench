@@ -304,7 +304,7 @@ test('a value outside the new tables is one to correct; a missing polarity leave
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(sp.locator('[data-feasibility]').first()).not.toHaveAttribute(
     'data-verdict',
-    /^(feasible|non-compliant|infeasible)$/,
+    /^(compliant|non-compliant|no-operating-point)$/,
   );
 
   // Typing a length the tables hold clears the mark on that field.
@@ -680,7 +680,7 @@ test('the transistors of a sheet file move to the other process and back', async
   await loadSheetFile(page, FILE_OTA);
   const { line, row, field } = inPanel(page);
   const width = (id: string) => row(id).locator('.value.W .number');
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   const before = [
     await width('transistors.0').innerText(),
     await width('transistors.2').innerText(),
@@ -692,7 +692,7 @@ test('the transistors of a sheet file move to the other process and back', async
   );
   await expect(banner(page)).toContainText("Typed lengths and bias voltages fit demo_b's tables.");
   // The devices of demo_b carry half the current, so each width is another one.
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   for (const [i, id] of ['transistors.0', 'transistors.2'].entries())
     await expect(width(id)).not.toHaveText(before[i]);
   await expect(field('gm/ID of M3')).toHaveValue('8');
@@ -747,7 +747,7 @@ test('the lengths and the transistors of a sheet file that the other process has
   await load(page, ...A, 'proc-c-nmos');
   await loadSheetFile(page, FILE_OTA);
   const { line, field, type } = inPanel(page);
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
 
   await process(page, 'demo_c').click();
   await expect(banner(page)).toContainText('demo_c has no PMOS, so M3 and M4 have no table');

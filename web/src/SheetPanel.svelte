@@ -25,6 +25,10 @@
     setByText,
     simulateClause,
     simulateHint,
+    type DesignVerdict,
+    isMeasured,
+    isProofOfKnown,
+    isWithinTableError,
     sourceOfMiss,
     stopOf,
     PREFERRED,
@@ -134,14 +138,13 @@
   import Remarks from './Remarks.svelte';
   import { EMPTY_SHEET, type CornersBefore } from './dashboard';
   import { escapeHtml, markNames, mathText } from './labels';
-  import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
+  import { CONTROL_HELP, SOLVER_HELP, NO_POINT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import {
     lookOf,
     NEAR_MISS,
     shownAs,
     wordClass,
     wordOf,
-    type AnyVerdict,
     type CheckMark,
     type ShownVerdict,
   } from './verdict';
@@ -233,7 +236,7 @@
     /** What came with a sheet from a netlist. */
     imported?: Imported;
     sweep?: string;
-    /** The second (×) sweep param: with `sweep` set too, the panel draws a 2-D feasibility map. */
+    /** The second (×) sweep param: with `sweep` set too, the panel draws the map of the two. */
     sweep2?: string;
     /** What this panel ran on a bench stored before the bench held one corner selection, until
      *  the user dismisses the note that compares it with what the panel runs now. */
@@ -343,15 +346,13 @@
       unchosenTypes.some((m) => m.blocks.includes(location))
     );
   };
-  /** Whether known values alone prove that no design exists. No search can then succeed, so what one says to
-   *  change would not help. */
+  /** Whether known values alone prove what the verdict says (isProofOfKnown). No search can then succeed, so
+   *  what one says to change would not help. */
   const provedByKnown = $derived.by(
     () =>
-      shownVerdict?.verdict === 'infeasible' &&
-      shownVerdict.failed.some(
-        ({ cause: c }) =>
-          c.kind === 'outside-range' || (c.kind === 'fails' && !!c.data.currentSource?.proved),
-      ),
+      shownVerdict !== undefined &&
+      shownVerdict.verdict !== 'undetermined' &&
+      shownVerdict.failed.some(({ cause }) => isProofOfKnown(cause)),
   );
   /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
    *  at a field or the mark ≈ of a value tells it, or it says how much waits on a finding. */
@@ -775,7 +776,7 @@
   );
   /** The verdict as the panel reads it under the load prompt: the blocks the prompt names are
    *  said there once, so their own sentences are not repeated here. */
-  const promptedVerdict = <V extends Verdict<AnyVerdict> | undefined>(v: V): V =>
+  const promptedVerdict = <V extends Verdict | undefined>(v: V): V =>
     v && (missingDevices.length || missingTypes.length || unchosenTypes.length)
       ? ({
           ...v,
@@ -897,7 +898,7 @@
     );
   };
   /** A verdict without the failed items whose reason a field gives. */
-  const untoldAtField = <V extends AnyVerdict>(v: Verdict<V> | undefined): Verdict<V> | undefined =>
+  const untoldAtField = (v: Verdict | undefined): Verdict | undefined =>
     v && { ...v, failed: v.failed.filter((f) => f.end !== undefined || !saidAtField(f)) };
 
   // ── The verdict on screen, as the core gives it: one word over every point that is checked
@@ -1006,7 +1007,7 @@
   const toldInFull = (f: ItemRef & { cause: Cause; end?: string }): boolean =>
     f.end === undefined && (!f.path.length || parentSaysWhy(f));
   const reasonOf = (
-    v: Verdict<AnyVerdict> | undefined,
+    v: Verdict | undefined,
     items: readonly Item[] | undefined,
     ends: readonly RangeEndReport[] = [],
     said: (f: ItemRef) => boolean = () => false,
@@ -1293,11 +1294,9 @@
   // never as a pass and never as a failure.
   /** Whether a verdict passes, fails, misses by less than the table error or gives no answer, and the colour
    *  of a corner row. */
-  const VERDICT_CLASS: Record<AnyVerdict | 'not-calculated', 'ok' | 'no' | 'near' | 'skip'> = {
-    feasible: 'ok',
+  const VERDICT_CLASS: Record<DesignVerdict | 'not-calculated', 'ok' | 'no' | 'near' | 'skip'> = {
     compliant: 'ok',
     'non-compliant': 'no',
-    infeasible: 'no',
     'no-operating-point': 'no',
     borderline: 'near',
     undetermined: 'skip',
@@ -1305,7 +1304,7 @@
   };
   type Point = Pick<CompliancePoint, 'verdict'>;
   /** What the numbers of a point say. A miss counts as one before it is compared with its table error. */
-  const verdictOf = (pt: Point | undefined): AnyVerdict | 'not-calculated' =>
+  const verdictOf = (pt: Point | undefined): DesignVerdict | 'not-calculated' =>
     pt?.verdict?.verdict ?? 'not-calculated';
   const classOf = (pt: Point): string => VERDICT_CLASS[verdictOf(pt)];
   const passes = (pt: Point): boolean => classOf(pt) === 'ok';
@@ -1350,14 +1349,12 @@
   /** How many corners comply, and how many have no answer. The rest fail. */
   const complianceText = $derived.by(() => {
     const c = agg.checkedPoints;
-    const rest = [
-      c.borderline ? `${c.borderline} ${VERDICT_WORDS.borderline}` : '',
-      c.undetermined ? `${c.undetermined} ${VERDICT_WORDS.undetermined}` : '',
-      c.notCalculated ? `${c.notCalculated} ${VERDICT_WORDS['not-calculated']}` : '',
-    ].filter(Boolean);
+    const rest = (['borderline', 'undetermined', 'not-calculated'] as const).flatMap((word) =>
+      c[word] ? [`${c[word]} ${VERDICT_WORDS[word]}`] : [],
+    );
     // Where no corner was decided, the count says so rather than read as none complying.
     const head =
-      c.undetermined + c.notCalculated < c.total
+      c.undetermined + c['not-calculated'] < c.total
         ? `Complies at ${c.compliant} of ${c.total} corners`
         : `0 of ${c.total} corners decided`;
     return [head, ...rest].join(' · ');
@@ -1458,18 +1455,17 @@
         : `no table of ${devicesOf(absent.filter((i) => !closed.includes(i)))} there`;
     return [{ kind: 'text', text }];
   };
-  /** The first corner where the sized design has no operating point. The line names it where no
-   *  requirement fails with a value. Where the circuit has to hold a voltage, `text` gives it. */
+  /** The first point where it is proved that the design has no operating point, or none with a voltage that the
+   *  sheet requires, which `text` then gives. The line names it where no requirement fails with a value. */
   const noPointAt = $derived.by(
-    (): { where: string; text?: Line; lines: readonly Line[] } | undefined => {
+    (): { at: ErrorPoint; text?: Line; lines: readonly Line[] } | undefined => {
       for (const r of runs)
-        for (const pt of r.points)
-          if (fails(pt) && stopOf(pt.verdict))
-            return {
-              where: several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? ''),
-              text: noPointLine(pt.verdict!),
-              lines: pointLines(r, pt),
-            };
+        for (const pt of r.points) {
+          if (!fails(pt) || !stopOf(pt.verdict)) continue;
+          const text = noPointLine(pt.verdict!);
+          if (text || verdictOf(pt) === 'no-operating-point')
+            return { at: { key: r.key, rangeEnd: pt.rangeEnd }, text, lines: pointLines(r, pt) };
+        }
       return undefined;
     },
   );
@@ -1488,16 +1484,16 @@
   /** Whether `Find how far each can go` has a value to change. It changes only a value with a name. */
   const canFindReach = $derived(!!rows?.outside.some((row) => row.param !== undefined));
   /** The first point that is borderline because no search finds a result, although the table error allows one.
-   *  A borderline requirement has a design, so the line gives its values instead. */
+   *  Any other borderline point has a design, so the line gives its values instead. */
   const nearProof = $derived.by((): { text: Line; lines: readonly Line[] } | undefined => {
     if (sheetVerdict !== 'borderline' || byValues) return undefined;
     const allows = ', but the table error allows one';
     for (const r of runs)
       for (const pt of r.points) {
-        if (!isNear(pt)) continue;
+        if (!isNear(pt) || !stopOf(pt.verdict)) continue;
         const lines = pointLines(r, pt);
         const where = several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? '');
-        const none = pt.verdict?.failed.find((f) => f.cause.kind !== 'fails');
+        const none = pt.verdict?.failed.find((f) => !isMeasured(f.cause));
         const isSized = r.design === 'sized' && pt.rangeEnd === undefined;
         const text: Line =
           (isSized && noPointLine(pt.verdict!)) ||
@@ -1539,7 +1535,7 @@
     const count = (of: (r: ConditionRun) => boolean): string =>
       ` at ${runs.filter(of).length} of ${runs.length} conditions`;
     if (openPoints.length) return ` at ${openPoints[0].where}`;
-    if (several && sheetVerdict === 'feasible') return count((r) => r.points.every(passes));
+    if (several && sheetVerdict === 'compliant') return count((r) => r.points.every(passes));
     if (several && sheetVerdict === 'non-compliant') return count((r) => r.points.some(fails));
     if (several && sheetVerdict === 'borderline') return count((r) => r.points.some(isNear));
     const at = agg.base ?? homeRun?.key ?? baseKey ?? keys[0];
@@ -1828,12 +1824,14 @@
         ? undefined
         : endName(rangeEnd);
   /** Whether the line gives the values: what decides the verdict is a check that has a number. Every
-   *  other verdict keeps its reason in words. */
-  const byValues = $derived(
-    sheetVerdict === 'feasible' ||
-      ((sheetVerdict === 'non-compliant' || sheetVerdict === 'borderline') &&
-        missed[0]?.critical === true),
-  );
+   *  other verdict keeps its reason in words, such as a value outside its typed range. */
+  const byValues = $derived.by(() => {
+    if (sheetVerdict === 'compliant') return true;
+    const [miss] = missed;
+    if (!miss?.critical || !miss.fails) return false;
+    const isNearMiss = isWithinTableError({ kind: 'fails', data: miss.fails });
+    return sheetVerdict === 'borderline' || (sheetVerdict === 'non-compliant' && !isNearMiss);
+  });
   /** Whether a check that is missed has a row on this sheet. The line names the first one, and its
    *  count leads to the others, so no reason repeats them. */
   const saidByLine = (f: ItemRef): boolean => {
@@ -1932,7 +1930,10 @@
       };
     // The values to correct take the place of the reason in the line.
     const isNamed = toCorrect.length > 0 || !!noPoint || noValueFor.length > 0;
-    const [lead, rest] = isNamed ? [[], reasonLines] : splitLead(reasonLines);
+    // The line itself says what to simulate.
+    const told = nearHint && `${capital(nearHint.text)}.`;
+    const reasons = reasonLines.filter((l) => lineText(l) !== told);
+    const [lead, rest] = isNamed ? [[], reasons] : splitLead(reasons);
     return { lead: marked(lead, home, '0'), rest: marked(rest, home, '1') };
   });
   /** What a corner chip with no reasons under it takes from the table error: the digits of its margin. */
@@ -1992,7 +1993,7 @@
     };
   };
 
-  // ── Feasibility sweep: vary one slider parameter across its range and chart every check's
+  // ── Sweep: vary one slider parameter across its range and chart every check's
   // relative margin. Only finitely-bounded params can be swept (the sweep walks [min,max]).
   const sweepEnds = $derived(sheetFile.sweepEnds(pair.design));
   /** The ends of a sweep of a value: its range, or those that its file keeps for a sweep. A choice without
@@ -2158,12 +2159,13 @@
     if (evaluator.busy('run'))
       return refused('The sheet is being evaluated; the netlist is written once it is done.');
     if (!result || isUnanswered) return refused('The sheet was not evaluated at this condition.');
-    const none = stopOf(own) && noPointLine(own!);
-    if (none && own!.verdict === 'non-compliant') return refused(`${capital(lineText(none))}.`);
     if (own?.verdict === 'no-operating-point')
-      return refused(
-        `The design ${holding ? `has ${VERDICT_WORDS[own.verdict]} here` : `is ${VERDICT_WORDS.infeasible}`}.`,
-      );
+      return refused(`The design has ${VERDICT_WORDS[own.verdict]}${holding ? ' here' : ''}.`);
+    if (own?.verdict === 'non-compliant' && stopOf(own)) {
+      const none = noPointLine(own);
+      const why = `The design is ${VERDICT_WORDS[own.verdict]}, and not every value was found.`;
+      return refused(none ? `${capital(lineText(none))}.` : why);
+    }
     if (!own || own.verdict === 'undetermined')
       return refused(`The design is ${VERDICT_WORDS.undetermined}.`);
     if (own.verdict === 'borderline' && stopOf(own))
@@ -2619,7 +2621,7 @@
               ><span class="g fail" aria-hidden="true">{CHIP.fail}</span>
               {#if noPointAt.text}{@render line(noPointAt.text)}{:else}{VERDICT_WORDS[
                   'no-operating-point'
-                ]}{/if} at {noPointAt.where}</span
+                ]}{/if}{atPoint(noPointAt.at)}</span
             >{@render pointsTail()}{:else if nearProof}<span class="lv">{@render word()}</span>
             <span class="lv" data-near-proof
               ><span class="g near" aria-hidden="true">{CHIP.borderline}</span>
@@ -2629,7 +2631,9 @@
             {#each lead as l, k (k)}<span class="lv" data-open-reason>{@render line(l)}</span
               >{/each}{:else}{@render word()}{#if toCorrect.length}{@render corrections()}{:else if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
-                >{/each}{:else}.{/if}{/if}
+                >{/each}{:else}.{/if}{#if nearHint}<span class="sl" data-near-hint
+                >{@render toSimulate(capital(nearHint.text), 'Simulate')}.</span
+              >{/if}{/if}
           {@render outdated()}
         </p>
         {#if points.several && isPointsOpen}
@@ -2664,7 +2668,9 @@
         <!-- Everything past the lead — the search steps, a run that did not complete — is one
            click away, so the verdict stays a few lines and the controls follow it. -->
         <!-- A proof is complete, although the run is not. -->
-        {@const partial = v === 'infeasible' ? undefined : partialRun}
+        {@const isProved =
+          v === 'no-operating-point' || (v === 'non-compliant' && stopOf(shownVerdict) !== null)}
+        {@const partial = isProved ? undefined : partialRun}
         {@const reasons = rest.filter((l) => lineText(l) !== SEPARATED_TEXT)}
         {#if rest.length}
           <details class="swhy srest" data-why>
@@ -2687,7 +2693,7 @@
           </details>
         {/if}
       {/snippet}
-      {#if v && v !== 'feasible'}
+      {#if v && v !== 'compliant'}
         <div class="sreason" data-verdict-reason>{@render leadLine()}</div>
       {:else}
         {@render leadLine()}
@@ -2772,13 +2778,15 @@
     aria-hidden="true">{within ? CHIP.borderline : CHIP.fail}</span
   >{/snippet}
 <!-- What settles a borderline verdict. The design is simulated from its netlist. -->
+{#snippet toSimulate(text: string, verb: string)}
+  {#if nearHint?.isDesign}{verb}
+    <button type="button" class="iref lab" onclick={(e) => openSpice(e.currentTarget)}
+      >the design</button
+    > to find out{:else}{text}{/if}
+{/snippet}
 {#snippet hint()}
   {#if nearHint}<span class="lv" data-near-hint
-      >{#if nearHint.isDesign}simulate <button
-          type="button"
-          class="iref lab"
-          onclick={(e) => openSpice(e.currentTarget)}>the design</button
-        > to find out{:else}{nearHint.text}{/if}</span
+      >{@render toSimulate(nearHint.text, 'simulate')}</span
     >{/if}
 {/snippet}
 {#snippet lineValues()}
@@ -3371,8 +3379,8 @@
             aria-busy={badgeVerdict === 'calculating' || (!answeredRun && evaluator.busy('run'))}
             title={waiting
               ? undefined
-              : sheetVerdict === 'infeasible'
-                ? VERDICT_TITLE.infeasible
+              : sheetVerdict === 'no-operating-point'
+                ? NO_POINT_TITLE
                 : CONTROL_HELP.feasBadge}
             data-feasibility
             data-verdict={isUpdating ? 'updating' : badgeVerdict}
@@ -3946,7 +3954,7 @@
   .wireb.ok {
     color: var(--ok);
   }
-  /* A wiring finding never decides feasibility, so it is never the failure red. */
+  /* A wiring finding never decides a verdict, so it is never the failure red. */
   .wireb.warn {
     color: var(--near);
   }
@@ -4069,7 +4077,7 @@
     }
   }
 
-  /* ---------- The verdict sentence: first, at 16/23, the verdict word in its status colour */
+  /* ---------- The verdict sentence: first, at 16/23, the verdict word in the colour of the badge */
   .sverdict {
     margin: var(--s-1) 0 var(--s-1);
   }
@@ -4112,6 +4120,9 @@
   }
   .vw.near {
     color: var(--near);
+  }
+  .vw.proved {
+    color: var(--ink);
   }
   .vw.calc {
     color: var(--muted);

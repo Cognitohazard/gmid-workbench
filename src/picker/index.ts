@@ -54,7 +54,6 @@ import {
 } from '../sheet';
 import type {
   DesignVerdict,
-  SheetVerdict,
   DeviceResolver,
   NamedMargin,
   RangeEndReport,
@@ -237,16 +236,16 @@ export interface MissedTarget extends Placed {
 /**
  * What happened to one candidate, in three states that must never be conflated:
  *
- * - `closed` — a feasible design was found (at the sheet's defaults, or by the search): it meets
+ * - `closed` — a compliant design was found (at the sheet's defaults, or by the search): it meets
  *   every critical requirement at its design point and at every end of its operating range.
- * - `did-not-close` — no feasible point was reached inside the budget or the round cap, although
+ * - `did-not-close` — no compliant point was reached inside the budget or the round cap, although
  *   there was a failing check to search against or a design that passes at its design point and not
  *   at every range end. This is a statement about the SEARCH, never about the design. It INCLUDES the case where the budget admitted no search round at all —
  *   which is not an edge case: on a real PDK table one evaluation of a solved OTA costs
  *   ~180 ms, so a wall-clock budget can expire before a knob is scanned, and that is expected
  *   to be a common outcome there. `cause` always leads with what stopped the search, and any
  *   margin it quotes is labelled as belonging to the last point reached.
- * - `could-not-be-searched` — the search never got traction: the sheet is infeasible for a
+ * - `could-not-be-searched` — the search never got traction: the design is not compliant for a
  *   reason that is not a failing check (a solve that could not bracket, a structural error), so
  *   there is no margin to descend on. Reporting this as "did not close within N
  *   evaluations" would be the misleading half of an honest-sounding message.
@@ -261,10 +260,9 @@ export interface PickerCandidate {
   /** The library group (`otas`, `stages`, `multistage`) — the leading path segment. */
   group: string;
   verdict: PickerVerdict;
-  /** The engine's own verdict on the sheet at the reported point: feasible, non-compliant,
-   *  infeasible (proved) or undetermined. `verdict` says how the search went; this says what the
-   *  design it stopped on is, in the engine's four words, so a surface never has to infer one
-   *  from the other. Absent when the sheet was refused before any point could be reported (a
+  /** The engine's own verdict on the design at the reported point, never borderline (trialVerdict).
+   *  `verdict` says how the search went; this says what the design it stopped on is, so a surface
+   *  never has to infer one from the other. Absent when the sheet was refused before any point could be reported (a
    *  validation error, or a device the table cannot answer for). */
   sheetVerdict?: DesignVerdict;
   /** Knob values the search MOVED, by param name — the sheet's own defaults are not
@@ -286,7 +284,7 @@ export interface PickerCandidate {
    *  defined whether or not anything fails, so a closed candidate still says how much room it has. */
   worstMargin?: NamedMargin & Placed;
   /** The worst FAILING hard check of the reported design over those same points. Undefined on a
-   *  closed candidate, and also on an infeasible one whose failure is not a check — which is why
+   *  closed candidate, and also on one whose failure is not a check — which is why
    *  `cause` exists. */
   bindingCheck?: NamedMargin & Placed;
   /** Why this candidate is not closed, in sentences, always present when it is not. It carries
@@ -316,7 +314,7 @@ export interface PickerCandidate {
   /** Full sheet evaluations charged to this candidate, where each range end is one. Two of them are
    *  charged and never gated, so the count can exceed `budget.evalBudget`: the screening evaluation,
    *  because a candidate the picker never evaluated has nothing to say, and the check of the range
-   *  ends, because a design that was not checked there is not known to be feasible. */
+   *  ends, because a design that was not checked there is not known to be compliant. */
   evals: number;
   /** Wall-clock spent, from the injected clock. Reads 0 when no clock was supplied. */
   elapsedMs: number;
@@ -449,7 +447,7 @@ function afford(m: Meter, n: number): boolean {
 
 /**
  * The search's objective: the WORST hard-check relative margin anywhere in the tree. Bigger is
- * better; feasible points land at or above zero.
+ * better; compliant points land at or above zero.
  *
  * Descending on the currently-binding check alone is what makes a multi-check search chase its own
  * tail, so the objective is the minimum over every hard check the evaluation could measure.
@@ -465,8 +463,8 @@ function afford(m: Meter, n: number): boolean {
  * where nothing evaluates; without the band it climbs the wrong way — a margin read off a
  * bracket-end probe is not smaller than a real design's worst margin, so a bare score lets the
  * search trade a design it has for one that does not exist, and then report the phantom's
- * numbers. Nothing else distinguishes the two: `beats` compares feasibility first, and neither
- * kind of point is feasible.
+ * numbers. Nothing else distinguishes the two: `beats` compares first whether a point closes, and neither
+ * kind of point does.
  */
 function scoreResult(res: SheetResult): number {
   const worst = limitingCheck(res);
@@ -475,11 +473,11 @@ function scoreResult(res: SheetResult): number {
   return isComplete(res) ? s : noDesign(s);
 }
 
-/** Whether an evaluation closes the sheet: it is feasible over every point that the document asks. */
-const closes = (res: SheetResult): boolean => res.verdict?.verdict === 'feasible';
+/** Whether an evaluation closes the sheet: the design is compliant over every point that the document asks. */
+const closes = (res: SheetResult): boolean => res.verdict?.verdict === 'compliant';
 
-/** Whether one sample of a sweep closes the sheet: its verdict is feasible. */
-const sampleCloses = (sw: SheetSweep, i: number): boolean => sw.verdicts[i] === 'feasible';
+/** Whether one sample of a sweep closes the sheet: its verdict is compliant. */
+const sampleCloses = (sw: SheetSweep, i: number): boolean => sw.verdicts[i] === 'compliant';
 
 /** One score demoted into the no-design band: ordered among its own kind, and below everything
  *  else. `clampMargin` bounds a real score to ±MARGIN_PCT_CAP, so this lands in
@@ -511,7 +509,7 @@ function scoreSample(sw: SheetSweep, i: number): number {
   return sw.complete[i] ? s : noDesign(s);
 }
 
-/** Whether `(feasible, score)` beats the incumbent, feasibility first. Strict, so the first
+/** Whether `(closes, score)` beats the incumbent, a point that closes first. Strict, so the first
  *  of equal samples wins and the scan's answer does not depend on iteration order. */
 function beats(f: boolean, s: number, bf: boolean, bs: number): boolean {
   if (f !== bf) return f;
@@ -528,7 +526,7 @@ const REASON_CHARS = 220;
 const FULL_REASON = 'Open the sheet for the full reason.';
 
 /**
- * Why a sheet has no feasible design, for a table cell: what ended the search, one cause, one fix.
+ * Why a sheet has no compliant design, for a table cell: what ended the search, one cause, one fix.
  * The end of the search comes first, because a margin at the point where a search was cut off
  * moves with the cut: one sheet at one spec read from -42 % to -166 % as the limit changed. The
  * cause is the failing requirement with the worst margin, at a point that the text names: a range end
@@ -848,7 +846,7 @@ function knobsOf(doc: Sheet): Knob[] {
 type Knob = SheetVar & { min: number; max: number };
 
 // ---------------------------------------------------------------------------------------
-// Stage 1 — repair an infeasible sheet
+// Stage 1 — repair a sheet that is not compliant
 // ---------------------------------------------------------------------------------------
 
 /**
@@ -912,15 +910,14 @@ function rankKnobs(
   return { ranked, evals };
 }
 
-/** The best sample of one knob scan: feasibility first, then the objective, first-wins on
+/** The best sample of one knob scan: one that closes first, then the objective, first-wins on
  *  ties. Returns `undefined` for an empty sweep (a knob the sweep refused). */
-function bestSample(sw: SheetSweep): { x: number; feasible: boolean; score: number } | undefined {
-  let best: { x: number; feasible: boolean; score: number } | undefined;
+function bestSample(sw: SheetSweep): { x: number; closes: boolean; score: number } | undefined {
+  let best: { x: number; closes: boolean; score: number } | undefined;
   for (let i = 0; i < sw.x.length; i++) {
     const f = sampleCloses(sw, i);
     const s = scoreSample(sw, i);
-    if (!best || beats(f, s, best.feasible, best.score))
-      best = { x: sw.x[i], feasible: f, score: s };
+    if (!best || beats(f, s, best.closes, best.score)) best = { x: sw.x[i], closes: f, score: s };
   }
   return best;
 }
@@ -959,7 +956,7 @@ const limitStop = (meter: Meter): Stopped => ({
  * The scan rather than a step is the load-bearing choice. A derivative says which way to lean;
  * it does not say how far, and several of the library's knobs are flat for a factor of five
  * before they bite. One sweep is seven evaluations and returns the whole 1-D landscape —
- * feasibility included — so it is strictly more information than a short probe for the same
+ * the verdicts included — so it is strictly more information than a short probe for the same
  * cost, and it is immune to the plateaus that make the derivative pick nothing.
  *
  * A knob that was scanned without improving is not re-scanned until the point moves: the
@@ -1025,7 +1022,7 @@ function repair(
       if (rank.ranked) candidates = [rank.ranked[0]];
     }
 
-    let move: { name: string; x: number; feasible: boolean; score: number } | undefined;
+    let move: { name: string; x: number; closes: boolean; score: number } | undefined;
     for (const k of candidates) {
       if (!afford(meter, PICKER_SCAN_POINTS)) break;
       const sw = sweepSheet(doc, k.name, table, PICKER_SCAN_POINTS, resolveDevice, {
@@ -1039,12 +1036,12 @@ function repair(
       // circle. The two scores are computed by different readings of the same objective, so
       // this guards the float-noise case rather than a real preference.
       if (b && b.x === k.value) continue;
-      if (b && (!move || beats(b.feasible, b.score, move.feasible, move.score))) {
+      if (b && (!move || beats(b.closes, b.score, move.closes, move.score))) {
         move = { name: k.name, ...b };
       }
     }
 
-    if (!move || !beats(move.feasible, move.score, closes(res), score)) {
+    if (!move || !beats(move.closes, move.score, closes(res), score)) {
       if (meter.exhausted) return starved();
       continue; // this knob had nothing; the next round takes the next one down the ranking
     }
@@ -1100,8 +1097,8 @@ function repair(
  * ratios survive the whole bisection exactly.
  *
  * A point that fails with no failing check to name — the signature of a design constraint whose
- * bracket no longer straddles its target — STOPS the bisection with the last feasible point kept. It
- * is not an error: the sheet was feasible where we left it, and a search that cannot see past a
+ * bracket no longer straddles its target — STOPS the bisection with the last compliant point kept. It
+ * is not an error: the design was compliant where we left it, and a search that cannot see past a
  * bracket miss should say less, not throw.
  */
 function leastCurrent(
@@ -1399,8 +1396,7 @@ export function pickTopology(
     });
   }
 
-  // The search sizes a design at each point, so the verdict is that of a design.
-  const said = refused.length ? undefined : (res.verdict as SheetVerdict | undefined)?.verdict;
+  const said = refused.length ? undefined : res.verdict?.verdict;
   const sheetVerdict = said && trialVerdict(said);
   const [worst, binding] = refused.length
     ? []
@@ -1446,7 +1442,7 @@ export type PickerSortKey = 'margin' | 'current';
 /**
  * Whether `worstMargin` speaks for this candidate, or is a comfortable-looking number on a
  * design that cannot close. The field covers the checks that COULD be evaluated at the reported
- * point, so on a sheet made infeasible by something no check measures — a solve that could not
+ * point, so on a design stopped by something no check measures — a solve that could not
  * bracket — it reads as a pass on a point that cannot be built. That class is exactly the one
  * with no binding check.
  *
@@ -1484,9 +1480,9 @@ export interface PickerRanking {
  * all that the designer asked for. A missed target of the sheet's own moves nothing, because the
  * designer did not ask for it.
  *
- * Candidates that did not close sit below feasible ones whatever the key: what failed and why is
+ * Candidates that did not close sit below compliant ones whatever the key: what failed and why is
  * worth reading, but it is not a ranking against designs that closed. Under the margin key the
- * rest are grouped by the engine's verdict — non-compliant, then infeasible, then undetermined —
+ * rest are grouped by the engine's verdict — non-compliant, then no operating point, then undetermined —
  * and only the non-compliant group is ordered by margin (see verdictGroup). Ties — and two candidates that
  * both LACK the key — break by title, so the table never reshuffles rows the sort has no opinion
  * about, and the comparator stays transitive when only one side lacks the key (the subtraction is
@@ -1500,9 +1496,9 @@ export interface PickerRanking {
  * either; such a candidate has no value for this key and sorts last, like a sheet with no I_q.
  */
 /**
- * The group a candidate's verdict puts it in, in reading order: 0 feasible (the search closed),
- * 1 feasible with an advisory target of the spec that is missed or not calculated, 2 non-compliant,
- * 3 infeasible (proved), 4 undetermined or never evaluated. A search that did
+ * The group a candidate's verdict puts it in, in reading order: 0 compliant (the search closed),
+ * 1 compliant with an advisory target of the spec that is missed or not calculated, 2 non-compliant,
+ * 3 no operating point, 4 undetermined or never evaluated. A search that did
  * not close and carries no engine verdict reads as non-compliant only when the engine gave none
  * because none was asked of it (a synthetic candidate); a sheet that could not be searched has
  * no point to judge, and groups with the undetermined.
@@ -1510,7 +1506,7 @@ export interface PickerRanking {
 function verdictGroup(c: PickerCandidate): number {
   if (c.verdict === 'closed')
     return [...(c.missed ?? []), ...(c.notCalculated ?? [])].some((t) => t.name) ? 1 : 0;
-  if (c.sheetVerdict === 'infeasible') return 3;
+  if (c.sheetVerdict === 'no-operating-point') return 3;
   if (c.sheetVerdict === 'undetermined' || c.verdict === 'could-not-be-searched') return 4;
   return 2;
 }
@@ -1531,10 +1527,10 @@ export function rankCandidates(
     const ga = verdictGroup(a);
     const gb = verdictGroup(b);
     if (sortKey === 'margin') {
-      // Grouped by the engine's verdict first, in the order the verdicts are read: feasible,
-      // non-compliant, infeasible, undetermined. Only the first two have a margin to sort by;
-      // an infeasible or undetermined row has none that speaks for it, so it never mixes into a
-      // margin order and its group reads by title.
+      // Grouped by the engine's verdict first, in the order the verdicts are read: compliant,
+      // non-compliant, no operating point, undetermined. Only the first two have a margin to sort by.
+      // The others have none that speaks for them, so they never mix into a margin order, and
+      // their group reads by title.
       if (ga !== gb) return ga - gb;
       if (ga >= 3) return byTitle(a, b);
     } else if (ga !== gb && Math.min(ga, gb) < 2) {

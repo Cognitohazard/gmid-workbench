@@ -243,19 +243,21 @@ export const missedIn = (design: Design): readonly RequirementRow[] =>
     return row.kind?.isCritical !== false && 'status' in cell && cell.status === status;
   });
 
-/** Why a design has no answer or no operating point, in one sentence. It is the reason of the first point that
- *  decides the verdict. `at` names that point, where it is not the one that the design is sized at. Undefined
- *  where each point has its answer. */
+/** Why a design has its verdict where no missed requirement says it (missedIn), in one sentence. It is the reason
+ *  of the first point that decides the verdict. `at` names that point, where it is not the one that the design is
+ *  sized at. Undefined for a compliant design, and for a non-compliant one that misses a requirement. */
 export function whyNot(
-  { counted, runs }: Design,
+  design: Design,
   primary: CharacterizedDevice | undefined,
 ): { readonly at?: string; readonly text: string } | undefined {
+  const { counted, runs } = design;
+  const isMissed = missedIn(design).length > 0;
   const sized = runs.find((r) => r.design === 'sized');
   const nameOf = pointNames({ counted }, runs, primary);
   const deciding = aggregateConditionRuns(runs).verdict?.decidedBy ?? [];
   for (const run of runs)
     for (const [index, { verdict, rangeEnd }] of run.points.entries()) {
-      if (verdict?.verdict === 'non-compliant') continue;
+      if (isMissed && verdict?.verdict === 'non-compliant') continue;
       if (!deciding.some((d) => sameCondition(d.key, run.key) && d.rangeEnd === rangeEnd)) continue;
       const [line] = pointReason({
         ...{ run, index, base: sized?.result, device: primary, doc: counted.lines },

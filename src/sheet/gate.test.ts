@@ -120,7 +120,7 @@ describe('the structure gate', () => {
       { name: 'bb', expr: 'b*2' },
     ]);
     const on = runSheet(doc, carrying);
-    expect(on.verdict?.verdict).toBe('feasible');
+    expect(on.verdict?.verdict).toBe('compliant');
     expect(Number.isFinite(on.values.x2)).toBe(true);
     expect(on.structure).toBeUndefined();
     // On a table without the column the name resolves to nothing.

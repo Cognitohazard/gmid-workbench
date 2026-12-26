@@ -46,7 +46,7 @@ test('the line names the other operating points, and says that the circuit leave
   page,
 }) => {
   const { line, panel, row } = await open(page, latch(), [tableOf()]);
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   await expect(line.locator('[data-leaves-point]')).toHaveText(LEAVES);
   await expect(line.locator('[data-least-headroom]')).toHaveCount(0);
   const others = line.locator('[data-operating-points]');
@@ -84,7 +84,7 @@ test('where nothing chooses a point, the line says what does', async ({ page }) 
 test('a requirement chooses the point, and the circuit stays there', async ({ page }) => {
   const chosen = [{ id: 'a', label: 'V(a)', kind: 'critical', lhs: 'V(a)', op: '>=', rhs: '1' }];
   const { line } = await open(page, latch('none', chosen), [tableOf()]);
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   await expect(line).toContainText('2 more operating points: V(');
   await expect(line).not.toContainText(LEAVES);
 });
@@ -92,7 +92,7 @@ test('a requirement chooses the point, and the circuit stays there', async ({ pa
 test('each condition has its own points', async ({ page }) => {
   const { line, panel, design } = await open(page, latch(), [tableOf(), tableOf(slow)]);
   await design.getByRole('button', { name: /^all conditions/ }).click();
-  await expect(line).toContainText('Feasible at 2 of 2 conditions');
+  await expect(line).toContainText('Compliant at 2 of 2 conditions');
   await expect(line).toContainText(/2 more: V\(a\) = .* at tt/);
   await line.locator('[data-operating-points] [aria-expanded]').click();
   await expect(panel.locator('[data-operating-points-list]')).toContainText('At tt, KCL holds');

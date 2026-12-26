@@ -25,7 +25,7 @@ import {
 export type Values = Readonly<Record<string, number>>;
 
 /** What a search is asked for, which says when a point passes. A `design` passes only where its verdict
- *  is feasible or compliant. A `length` is a value for the sheet and has no verdict. So an equality does
+ *  is compliant. A `length` is a value for the sheet and has no verdict. So an equality does
  *  not limit it, and a mistake that no requirement reads does not stop the search. */
 export type Searched = 'design' | 'length';
 

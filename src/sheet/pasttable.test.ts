@@ -68,15 +68,15 @@ describe('a V_SB above the table during a search', () => {
   it('leaves no design where the gate is lower than any V_GS that the transistor needs', () => {
     const cut = cutTable(table, 'vsb', (v) => v <= 0.4 + 1e-9);
     const res = run(onResistor(0.2), cut);
-    expect(res.verdict?.verdict).toBe('infeasible');
+    expect(res.verdict?.verdict).toBe('no-operating-point');
     const lines = linesOf(res);
     expect(lines).toContain(
       'Above V_SB = 0.4 V, the body effect only adds to the V_GS that transistor M1 needs for its gm/ID.',
     );
     expect(lines.flatMap(standardProblems)).toEqual([]);
     // The table that goes further shows the same, and a higher gate gives a design.
-    expect(run(onResistor(0.2)).verdict?.verdict).toBe('infeasible');
-    expect(run(onResistor(0.8), cut).verdict?.verdict).toBe('feasible');
+    expect(run(onResistor(0.2)).verdict?.verdict).toBe('no-operating-point');
+    expect(run(onResistor(0.8), cut).verdict?.verdict).toBe('compliant');
   });
 
   it('says so of a p-channel transistor, whose table has negative voltages', () => {
@@ -92,7 +92,7 @@ describe('a V_SB above the table during a search', () => {
       table,
       cut,
     );
-    expect(res.verdict?.verdict).toBe('infeasible');
+    expect(res.verdict?.verdict).toBe('no-operating-point');
     const lines = linesOf(res);
     expect(lines).toContain(
       'Above V_SB = 0.4 V, the body effect only adds to the V_GS that transistor M1 needs for its gm/ID.',
@@ -109,9 +109,9 @@ describe('a V_GS below the table during a search', () => {
 
   it('leaves no design where the transistor needs more than twice its last current', () => {
     const res = run(followers(LOW, 2.5 * least));
-    expect(res.verdict?.verdict).toBe('infeasible');
+    expect(res.verdict?.verdict).toBe('no-operating-point');
     // With a higher gate, the same transistors pass this current.
-    expect(run(followers(0.6, 2.5 * least)).verdict?.verdict).toBe('feasible');
+    expect(run(followers(0.6, 2.5 * least)).verdict?.verdict).toBe('compliant');
   });
 
   it('says the same of p-channel followers with their gates near the supply', () => {
@@ -126,7 +126,7 @@ describe('a V_GS below the table during a search', () => {
         ],
       }),
     );
-    expect(res.verdict?.verdict).toBe('infeasible');
+    expect(res.verdict?.verdict).toBe('no-operating-point');
     const lines = linesOf(res);
     expect(lines).toContain(
       'Above V_GS = 0 V, the current only falls, so transistor M1 has at most twice its current there.',
@@ -138,7 +138,7 @@ describe('a V_GS below the table during a search', () => {
     expect(run(followers(LOW, 1.5 * least)).verdict?.verdict).toBe('undetermined');
     const id = columnOf(table.grid, 'id')!;
     const leak = (3 * least * (table.meta.W as number)) / W;
-    expect(run(followers(LOW, 20 * least)).verdict?.verdict).toBe('infeasible');
+    expect(run(followers(LOW, 20 * least)).verdict?.verdict).toBe('no-operating-point');
     const leaking = withColumns(table, { id: id.map((i) => (i ? i + leak : 0)) });
     expect(run(followers(LOW, 20 * least), leaking).verdict?.verdict).toBe('undetermined');
   });
@@ -147,7 +147,7 @@ describe('a V_GS below the table during a search', () => {
     const ota = wholeFile('otas/five-transistor-ota');
     const params = ota.params!.map((p) => (p.name === 'CM_dc' ? { ...p, value: 0.27 } : p));
     const res = run(linesOfFile({ ...ota, params }));
-    expect(res.verdict?.verdict).toBe('infeasible');
+    expect(res.verdict?.verdict).toBe('no-operating-point');
     const lines = linesOf(res);
     expect(lines[0]).toMatch(/^No V\(tail\) balances the currents of in, inr, ld and ldr\.$/);
     expect(lines).toContain(

@@ -47,7 +47,7 @@ import {
 import type {
   BindingNamer,
   CheckResult,
-  SizedVerdict,
+  DesignVerdict,
   LinedSheet,
   SheetBlockReport,
   RangeEndReport,
@@ -129,8 +129,7 @@ const key = (corner: string, temp = 27): ConditionKey => ({ corner, temp });
  *  `base` is the run that sized the design. */
 const why = (run: ConditionRun, index = 0, base?: ConditionRun): string[] =>
   pointReason({ run, index, base: base?.result }).lines.map(lineText);
-/** The verdict beside each point: a design verdict at the centre of the condition the design is
- *  sized at, a sized-design verdict everywhere else. */
+/** The verdict beside each point. */
 const verdicts = (points: readonly CompliancePoint[]): (string | undefined)[] =>
   points.map((p) => p.verdict?.verdict);
 
@@ -139,11 +138,11 @@ const checked = (
   counts: Partial<Omit<ConditionAggregate['checkedPoints'], 'total'>>,
 ): ConditionAggregate['checkedPoints'] => ({
   compliant: 0,
-  nonCompliant: 0,
-  noOperatingPoint: 0,
+  'non-compliant': 0,
+  'no-operating-point': 0,
   borderline: 0,
   undetermined: 0,
-  notCalculated: 0,
+  'not-calculated': 0,
   ...counts,
   total: Object.values(counts).reduce((sum, n) => sum + n, 0),
 });
@@ -1239,7 +1238,7 @@ describe('runCondition', () => {
   });
 
   it('answers at the base first, even when the base is not one of the conditions asked about', () => {
-    // Feasibility is the base condition's verdict, so its run is part of every answer: asked
+    // The design is sized at the base condition, so its run is part of every answer: asked
     // about ss alone with tt as the base, the set is tt (sized) and then ss (held).
     const device = twoCorners();
     const doc = gainDoc(0);
@@ -1891,7 +1890,7 @@ const hardCheck = (marginPct: number, id = 'r'): CheckResult => ({
 });
 
 /** Whether a point is complete. Only a complete point carries the items of its requirements. */
-const complete = (verdict: SizedVerdict, error?: string): boolean =>
+const complete = (verdict: DesignVerdict, error?: string): boolean =>
   error === undefined && verdict !== 'undetermined';
 /** The requirement items of a complete point, one per check outcome: ok where it holds, failed
  *  with "fails" where it does not — the two a margin is read from. */
@@ -1916,7 +1915,7 @@ const requirementItems = (
 /** One range end's report: measured (a check at `marginPct`), or — given an `error` — not. */
 const end = (
   name: string,
-  verdict: SizedVerdict,
+  verdict: DesignVerdict,
   marginPct = 0.5,
   error?: string,
 ): RangeEndReport => ({
@@ -1939,7 +1938,7 @@ const end = (
 const ran = (
   corner: string,
   design: 'sized' | 'checked',
-  centre: SizedVerdict,
+  centre: DesignVerdict,
   marginPct = 0.5,
   ends: RangeEndReport[] = [],
   centreError?: string,
@@ -1997,20 +1996,23 @@ describe('aggregateConditionRuns — the verdict of the sheet', () => {
         ran('tt', 'sized', 'compliant', 0.4),
         ran('ss', 'checked', 'compliant', 0.3),
       ]).verdict,
-    ).toEqual({ verdict: 'feasible', decidedBy: [] });
+    ).toEqual({ verdict: 'compliant', decidedBy: [] });
     expect(
       aggregateConditionRuns([ran('tt', 'sized', 'non-compliant', -0.1)]).verdict?.verdict,
     ).toBe('non-compliant');
   });
 
-  it('is infeasible only where the engine proved it at the condition that the design is sized at', () => {
+  it('has no operating point only where the design has none at its own design point', () => {
     const none = (corner: string, design: 'sized' | 'checked'): ConditionRun =>
       ran(corner, design, 'no-operating-point');
     const sized = aggregateConditionRuns([
       none('tt', 'sized'),
       ran('ss', 'checked', 'non-compliant', -0.3),
     ]);
-    expect(sized.verdict).toEqual({ verdict: 'infeasible', decidedBy: [{ key: key('tt') }] });
+    expect(sized.verdict).toEqual({
+      verdict: 'no-operating-point',
+      decidedBy: [{ key: key('tt') }],
+    });
     const held = aggregateConditionRuns([
       ran('tt', 'sized', 'compliant'),
       none('ss', 'checked'),
@@ -2045,7 +2047,7 @@ describe('aggregateConditionRuns — the count of checked points', () => {
       refusedAt('ff', undefined, 3),
     ]);
     expect(agg.checkedPoints).toEqual(
-      checked({ compliant: 4, nonCompliant: 1, undetermined: 1, notCalculated: 3 }),
+      checked({ compliant: 4, 'non-compliant': 1, undetermined: 1, 'not-calculated': 3 }),
     );
   });
 
@@ -2055,7 +2057,9 @@ describe('aggregateConditionRuns — the count of checked points', () => {
       refusedAt('ss', 'undetermined'),
       refusedAt('ff'),
     ]);
-    expect(agg.checkedPoints).toEqual(checked({ compliant: 1, undetermined: 1, notCalculated: 1 }));
+    expect(agg.checkedPoints).toEqual(
+      checked({ compliant: 1, undetermined: 1, 'not-calculated': 1 }),
+    );
   });
 
   it('denominates in unique conditions, not in runs handed over', () => {
@@ -2812,15 +2816,19 @@ describe('the verdict of a point beside its completeness', () => {
     ]);
     expect(agg.verdict).toEqual({
       verdict: 'non-compliant',
-      decidedBy: [{ key: tt, rangeEnd: 'hi' }, { key: key('ss') }],
+      decidedBy: [
+        { key: tt, rangeEnd: 'hi' },
+        { key: key('ss') },
+        { key: key('ss'), rangeEnd: 'lo' },
+      ],
     });
     expect(agg.checkedPoints).toEqual({
       compliant: 2,
-      nonCompliant: 2,
-      noOperatingPoint: 1,
+      'non-compliant': 2,
+      'no-operating-point': 1,
       borderline: 0,
       undetermined: 1,
-      notCalculated: 3,
+      'not-calculated': 3,
       total: 9,
     });
   });

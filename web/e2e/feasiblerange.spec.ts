@@ -124,7 +124,7 @@ test('a feasible range stands between the requirements that set it, and the desi
     await expect(verdict).toHaveAttribute('data-verdict', 'borderline');
     await type(field, String(end));
     await expect(corners).toHaveText('Complies at 3 of 3 corners');
-    await expect(verdict).toHaveAttribute('data-verdict', 'feasible');
+    await expect(verdict).toHaveAttribute('data-verdict', 'compliant');
   }
   expect(errors).toEqual([]);
 });

@@ -45,7 +45,7 @@ describe('a target that is crossed twice inside a typed range', () => {
     ],
   ])('finds two values that depend on each other, written as %s', (_, file) => {
     const res = run(file);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.A).toBeCloseTo(4, 4);
     expect(res.values.B).toBeCloseTo(2, 4);
   });
@@ -93,7 +93,7 @@ describe('a target that is crossed twice inside a typed range', () => {
     const at = (target: number): SheetResult =>
       run(searching([sought('A', 10, 90)], { R: target }, { equations: [R] }));
     const res = at(100);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.A).toBeCloseTo(100 / 3, 3);
     expect(others(res)).toEqual([]);
     // A resistance of -60 needs A = 300, beyond the range.
@@ -160,7 +160,7 @@ describe('the typed range of a quantity of a transistor', () => {
     [{ min: 5, max: 12 }, 8],
   ])('holds the values that the designer accepts: %j', (range, found) => {
     const res = twice(range);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.g).toBeCloseTo(found, 4);
   });
 
@@ -171,7 +171,7 @@ describe('the typed range of a quantity of a transistor', () => {
     [{ min: 50, max: 60 }, /needs g = 16\s\/V, but its range starts at 50\s\/V\.$/],
   ])('of a gm/ID goes on across the table where %j holds no solution', (range, text) => {
     const res = twice(range);
-    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(res.values.g).toBeCloseTo(16, 4);
     expect(reason(res)[0]).toMatch(text);
   });
@@ -182,7 +182,7 @@ describe('the typed range of a quantity of a transistor', () => {
     [{ min: 3e-6, max: 5e-6 }, /needs L1 = 600\snm, but its range starts at 3\s.m\.$/],
   ])('of a length goes on across the table where %j holds no solution', (range, text) => {
     const res = run(amplifier('L1', 'm', range, { required: { 'L1*L1': 3.6e-13 } }));
-    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(res.values.L1).toBeCloseTo(6e-7, 12);
     expect(reason(res)[0]).toMatch(text);
   });
@@ -200,7 +200,7 @@ describe('the typed range of a quantity of a transistor', () => {
     ).values;
     for (const range of [{}, { max: 4e-6 }, { min: 1e-6, max: 4e-6 }]) {
       const res = ending(range);
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.verdict?.verdict).toBe('compliant');
       expect(res.values.L1).toBe(2e-6);
     }
   });
@@ -244,7 +244,7 @@ describe('the typed range of a gm/ID that the width and the current of its trans
     'takes no search where %j holds it',
     (range) => {
       const res = run(file(range));
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.verdict?.verdict).toBe('compliant');
       expect(res.values).toEqual(free.values);
       expect(Object.keys(res.solved ?? {})).toEqual(['V(out)']);
     },
@@ -254,7 +254,7 @@ describe('the typed range of a gm/ID that the width and the current of its trans
     'shows the value outside %j',
     (range) => {
       const res = run(file(range));
-      expect(res.verdict?.verdict).toBe('undetermined');
+      expect(res.verdict?.verdict).toBe('non-compliant');
       expect(res.values.g / g).toBeCloseTo(1, 2);
       expect(reason(res)[0]).toMatch(/^Av = 8 needs g = 20\s\/V, but its range (starts|ends) at/);
     },
@@ -292,7 +292,7 @@ describe('a gain that a stage has at two gm/IDs', () => {
 
   it('shows one of them outside a range that holds neither', () => {
     const res = stage({ min: 11.5, max: 12.5 });
-    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(Math.abs(res.values.g - 15.6)).toBeLessThan(0.2);
     expect(reason(res)[0]).toMatch(/, but its range ends at 12\.5\s\/V\.$/);
   });
@@ -428,7 +428,7 @@ describe('the typed range of a node voltage', () => {
     [0.3, 0.5, false],
     [0.8, 1.5, true],
   ])('in a block from %s to %s V reads as on the top sheet', (min, max, isFound) => {
-    const verdict = isFound ? 'feasible' : 'undetermined';
+    const verdict = isFound ? 'compliant' : 'non-compliant';
     const top = run({ ...kid(min, max), ports: undefined, imposed: { vdd: 1.8, in: 'V_b' } });
     const inside = run({
       formatVersion: 3,
@@ -447,7 +447,6 @@ describe('the typed range of a node voltage', () => {
       isFound
         ? []
         : [
-            'V_b in block a is outside its range.',
             'V(out) = 0.4\u00a0V needs V_b = 1.05\u00a0V in block a, but its range ends at 0.5\u00a0V.',
           ],
     );

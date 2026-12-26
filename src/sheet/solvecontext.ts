@@ -160,8 +160,8 @@ export interface PartsRead {
   readonly parts: readonly Part[];
   /** Where each value that was searched before can be (knownBefore). */
   readonly known: ReadonlyMap<string, Span>;
-  /** The parts follow the inner value of a pair. */
-  readonly isPair: boolean;
+  /** The parts are for a proof, and not for where to search. */
+  readonly isProof: boolean;
   /** Why the parts are no proof, whatever they show. */
   readonly why?: ProofReason;
 }

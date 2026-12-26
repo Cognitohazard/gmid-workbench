@@ -104,7 +104,7 @@ const CALLS: Record<string, () => unknown> = {
   runCaveats: () => core.runCaveats(res),
   sameStructure: () => core.sameStructure(structuredClone(doc), doc),
   structureOrigin: () => core.structureOrigin(doc),
-  withVerdict: () => core.withVerdict(res.items, doc),
+  withVerdict: () => core.withVerdict(res.items),
 };
 
 describe('the public functions that take a sheet', () => {

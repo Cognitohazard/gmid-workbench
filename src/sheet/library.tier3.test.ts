@@ -519,7 +519,7 @@ describe('tier-3 goldens: degenerated differential pair', () => {
     // the device's own output conductance equals the 3 µS load and the gain is 7.5 against a
     // target of 10. The linear range needs the tail to deliver about 20 µA into the two resistors,
     // which takes a reference programmed a little above that.
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict])).toEqual([
       ['CM_dc=lo', 'compliant'],
       ['CM_dc=hi', 'compliant'],
@@ -1244,7 +1244,7 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     // The defaults are chosen so that it does. With the pair carrying what the tail delivers
     // rather than the programmed current, the pair, the output mirror and the folding sources
     // need their 1 µm: with all of them at 0.5 µm the gain and the offset both miss.
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict])).toEqual([
       ['CM_dc=lo', 'compliant'],
       ['CM_dc=hi', 'compliant'],
@@ -1653,7 +1653,7 @@ const itIsAMirrorOta = (
       expect([name, relErr(c.rhsValue!, vdsatDemo(gate, L)) < 1e-2]).toEqual([name, true]);
     }
     expect(doc.checks.map((c) => c.id).filter((id) => /-saturated$/.test(id))).toEqual([]);
-    // Each one trips when its own device is squeezed, and takes feasibility with it. Under
+    // Each one trips when its own device is squeezed, and the design is then non-compliant. Under
     // a 1.4 V supply, an output 0.2 V above ground squeezes the NMOS output device and one 0.2 V
     // below the supply the PMOS output device beside it.
     const failing = (over: Record<string, number>): string[] => {
