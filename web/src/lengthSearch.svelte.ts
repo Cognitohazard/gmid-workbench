@@ -41,8 +41,6 @@ export interface LengthSearchOpts {
   readonly sheet: () => LinedSheet;
   /** Undefined while nothing can be evaluated. */
   readonly question: () => FindQuestion | undefined;
-  /** While true no search starts, for example while a slider is dragged. */
-  readonly paused: () => boolean;
   /** Keep what was found with the sheet. */
   readonly store: (result: FindResult) => void;
   readonly failed: (kind: 'find', error: string) => void;
@@ -125,7 +123,7 @@ export function lengthSearch(o: LengthSearchOpts): LengthSearchHost {
   });
   $effect(() => {
     const q = question;
-    if (!q || state !== 'finding' || o.paused()) {
+    if (!q || state !== 'finding') {
       tried = 0;
       untrack(() => o.evaluator.cancel('find'));
       return;

@@ -94,8 +94,6 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'An operating axis: the design is asked at both of its ends. Untick it to keep the parameter at its design value at every corner — two of four axes give 4 corners in place of 16.',
   sweepRange:
     'Also check each design along the sweep at every corner of the operating range the selection counts. Off by default: it multiplies the evaluations by one plus the number of corners. With it off, the chart says those quantities stay at their design values.',
-  rangeEditor:
-    'The operating range: each axis is a parameter the design must work across, with its low and high end kept as you type them (a number or an expression over the sheet). Every combination of the axis ends is a corner, in the order the axes read each other; a named end sets several parameters at once.',
   cornerDesign:
     'One design, asked about at every condition. “sized here” is the run that chose the widths — the nominal condition, or the only one asked about. “sized at tt” (or wherever it was sized) is that same hardware at another condition: its widths, lengths, currents and gate biases fixed, only the operating point re-settled. A corner is never allowed to re-size the design, because only one chip gets built.',
   compliance: `The engine sizes the design once. It then keeps the widths, lengths, currents and gate voltages, and checks that design at each corner. A corner is one condition with either the design values or one combination of the ends of the operating range. A ${VERDICT_WORDS.compliant} corner meets every critical requirement and every physical limit. A ${VERDICT_WORDS['non-compliant']} corner fails at least one, whatever else is unknown there, or has ${VERDICT_WORDS['no-operating-point']}, or can't hold a required voltage. At a ${VERDICT_WORDS.borderline} corner the worst miss is smaller than the error of the table, so the table can't tell. At an ${VERDICT_WORDS.undetermined} corner the engine has no answer, for example because a search found no solution. A corner that is ${VERDICT_WORDS['not-calculated']} was not run, for example because no table is loaded at its condition. The worst check is read only at corners where the engine calculated every value.`,
@@ -103,10 +101,6 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'Every quantity the device’s table gives at the point where it was sized, for the whole device at its width: currents, small-signal conductances, capacitances, the derived figures of merit and the noise densities. Shown for the design where it is sized; a condition that checks the design elsewhere reads its devices at other points.',
   deliveredCurrent:
     'The current delivered into the circuit at each node with an imposed voltage, by the source that imposes it: the sum of every device and source current that meets the node, with its sign turned. Positive where current leaves the source, as at a supply; negative where it returns, as at ground. An output with an imposed voltage and one device on it is listed too: the sheet does not say which imposed voltages are supplies, so the currents are listed, not added up. An imposed node where currents both arrive and leave is not listed.',
-  wireLevels:
-    'The voltage of every node the wiring check reached, and how it was found: an imposed voltage, or the gate, drain and body voltages of the devices it was reached through, starting from ground or from an imposed voltage. A node that neither of them reaches is listed as not determined.',
-  searchRange:
-    'Where the engine looked for this solved value, and why there: the range its node can take, between the nodes on either side of it; the lengths or the gm/ID that the device’s table holds; for a voltage that no node limits, 0 V to the largest V_DS in the tables; or the range you gave. Your range is searched first where you gave one; a value found outside it is marked.',
   sweepPlot:
     'What the sweep draws. “margins” draws every check’s margin against the swept value. A named result (one of the sheet’s equations, a value it solves for, or a value one of its blocks provides) is drawn against it. The curve has a gap where the result has no value. The sentences under the chart give the reason. A result that the reason does not touch keeps its value there.',
   wiringState: `This checks that the run's voltages close around every loop and its currents balance at every node. “wiring clean” has nothing to report, and the findings behind “3 wiring findings” are listed below. “wiring not checked” means the run had no sized design to check.`,
@@ -137,71 +131,24 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   mapRoom:
     'How far both choices can move at the same time before a requirement fails. A length counts up to the last one in the table that passes.',
   mapSmallest: 'The design with the smallest gate area that was found on the map.',
-  simplification:
-    'Declare a simplification on the whole sheet: drain effects ignored. Each transistor it covers that is not diode-connected is read with its drain held at its own gate voltage, or at the drain voltage typed, which removes channel-length modulation and DIBL. One typed voltage holds both channel types, so on a sheet with both a block’s own declaration often suits better. The sheet is then also solved on that simplified circuit, and the full circuit’s searches start from the values found there; the design is still solved on the full circuit, and the simplified circuit is reported apart, below the checks. A declaration on a block covers that block and the blocks below it, and the nearest declaration wins.',
-  blockSimplification:
-    'Declare a simplification on this block: it covers the block and the blocks below it, and is nearer than the sheet’s. The typed form holds each covered drain at the voltage typed, in the sign its table keeps, so it belongs on a block of one channel type. Left to inherit, the block is covered by the declaration above it, if any.',
-  blockDevice:
-    'Size this block against a specific loaded device — load the other table first (Load tables in the header; loaded tables accumulate, and the Viewer row’s Device select lists every device), then pick it here (e.g. the PMOS table for a mirror load). Left unset, a block inherits its parent’s device: the active device for a block on the sheet itself, the enclosing block’s for one nested inside another. A block inside a referenced sheet belongs to that sheet and cannot be rebound here — detach the reference to make it local.',
-  // design-sheet vocabulary (check kinds, statuses, composition, bias, param roles)
-  checkKind: `A box with a tick marks a critical requirement. If it fails, the design is ${VERDICT_WORDS['non-compliant']}, or ${VERDICT_WORDS.borderline} where it fails by less than the error of the table. Without the tick the requirement is advisory. A missed one is named beside the verdict and never decides it. A physical limit has no box, because it always decides.`,
+  // the design sheet
   withinTableError:
     'The check holds, but its margin is smaller than the estimated table error of the margin. The table is too coarse at this point to decide the check.',
-  amber:
-    'The check holds but by less than the near-miss margin (5\u00a0% unless the solver settings say otherwise) — a near-miss worth a look. A spec set by its own givens snaps to amber instead of coin-flipping pass/fail on rounding.',
-  checkNa: `A side of this check has no number, so the check is ${VERDICT_WORDS['not-calculated']}. It never counts as a pass. A critical requirement with no number leaves the verdict ${VERDICT_WORDS.undetermined}, unless a different one fails. An advisory requirement with no number decides nothing.`,
-  provide:
-    'The values of a block that the sheet around it can read. Its equations write them with the name of the block, such as bias.gm.',
   copyResults:
     'Copy every calculated value of this sheet and of its blocks as text, with one name and its number on each line. Comment lines (#) above them carry the verdict and the condition it was asked at, and everything the numbers rest on that the sheet did not state: noise estimated or read by a lesser form, a corner or temperature filled in, a bias left at its default, an assumed input, a coordinate read at the edge of the table, and every warning.',
-  refBlock:
-    'This block is included by reference from the sheet library — its internals live on the referenced sheet and track its edits (unless the document also embeds a pinned copy, which then wins). Param overrides still apply; detach to make a local editable copy.',
-  detachRef:
-    'Replace the reference with an embedded copy of the resolved sheet. Locally editable from then on, but edits to the library sheet no longer flow in.',
   exportDesign:
     'Download one file with this design and its sheet, also those of its blocks. The file opens the same design on another computer.',
   exportSheet:
     'Download the circuit, the equations and the ties without your numbers. The file opens as an empty design.',
-  restoreAccept:
-    'Evaluate the sheet as this build could restore it, without the pieces it could not read. That makes the restored sheet your document: the stored one is replaced, as by any edit. Export the stored copy first to keep it.',
-  restoreHeld:
-    'The stored sheet could not be restored whole, so its evaluated numbers are not offered for copying or flattening while the stored copy is kept. Edit the sheet to make the restored copy your document.',
-  exportStored:
-    'Download the sheet exactly as it was stored, including the pieces this build could not read.',
   netlistCompare:
     'Compare the circuit of this sheet with the netlist of a schematic. It finds each transistor by its type and connections, and lists every place where the two differ. A schematic can hold older sizes, so only the ratios of mirrors and matched pairs count. It says nothing about whether an equation is right.',
   exportSpice:
     'Write the design as a netlist for ngspice, HSPICE or Spectre from the run on screen: every sized transistor with its width and length on the sheet’s nodes, the resistors, capacitors and sources as drawn, and a source for each node voltage the sheet holds and each port. Written only for a design the engine found, with its verdict in the header; a simulator confirms it.',
-  exportFlat:
-    'Download a flattened copy: every referenced block inlined. Self-contained and frozen — later edits to the library sheets it referenced no longer change it.',
   userSheets:
     'The sheets that you loaded from a file. They stay in this browser after a reload, and the menu of a new sheet lists them. A block can use one of them as user/<name>. A sheet that can’t be read stays as it was stored, with the reason.',
-  givensBias:
-    'The operating point (vds/vsb, signed) this block is sized at. gds shifts ~4–5× across vds, so each device states its own; body bias (vsb) defaults to 0. Edit to override. Clearing the body bias reverts it to 0; the drain bias cannot be left empty.',
-  givensAssumed:
-    'A coordinate marked ? was not declared by this block — the engine filled it in. That is right for a common-source device or a rail-referenced mirror, and wrong for a differential pair, cascode or source follower, where the source floats above the bulk. Declare vsb in the givens if this device is one of those.',
-  givensBeyond: `This bias lies beyond the device's table, so the device is not sized. Everything that reads the device is ${VERDICT_WORDS['not-calculated']}. Set a value the table holds, or load a table that reaches it.`,
-  beyondTable: `The design asks this device for a point its table does not hold, so the device is not sized. Everything that reads it is ${VERDICT_WORDS['not-calculated']}, and the verdict is ${VERDICT_WORDS.undetermined}, not ${VERDICT_WORDS['non-compliant']}. The numbers show what was asked and what the table holds.`,
-  givensNeeds:
-    'This block must state this bias but hasn’t, so sizing fails closed. A drain bias (vds) has no default on any table: every sized device states one, or declares a diode connection. A body bias (vsb) left out means 0, and the table was not taken there. Set a value here; the table has to sweep that bias, or have been taken at exactly that value.',
-  lengthChoice:
-    'Who sets this length. typed = you type it. shortest or longest = the app finds the length nearest that end at which every critical requirement passes, and finds it again after each edit.',
   foundLength:
     'This length is found from the requirements of the sheet, so it takes no typing. To type it, choose “typed” in the list beside it.',
-  solvedParam:
-    'The tool finds this value, so you cannot type it or sweep it. It stands for a result of the sheet, for example in a bias loop. Where that result does not depend on this value, the tool calculates it. Otherwise it searches between the minimum and the maximum until the two agree.',
-  constrainedParam:
-    'The tool finds this value, so you cannot type it or sweep it. At this value the constraint of the parameter holds. For example, the tail voltage puts the input common mode at CM_dc. Where the constraint gives the value directly, the tool calculates it. Otherwise it searches between the minimum and the maximum first. For a node voltage, it then searches the rest of the range that the node can take. To move this value, change the other side of the constraint.',
-  constraintNotMet:
-    'The engine found no value for this parameter, so none is shown. The lines under the verdict say why, and what to change.',
   operatingRange: `Each chip checks this fixed design at one corner of the operating range. A ${VERDICT_WORDS.compliant} corner meets every critical requirement and every physical limit. A ${VERDICT_WORDS['non-compliant']} corner fails one, and the chip names it. At a ${VERDICT_WORDS.borderline} corner the miss is smaller than the error of the table. At an ${VERDICT_WORDS.undetermined} corner the engine has no answer, and a corner that is ${VERDICT_WORDS['not-calculated']} was not run. The chip says why.`,
-  paramRole:
-    'spec = the requirement (supply, load, targets) an adopter retargets freely; choice = the author’s decisions (gm/ID, L, bias current) tuned to meet it.',
-  foundGroup:
-    'Nobody types these values. The tool finds each one, for example the voltage of the tail node. Where a search found the value, the line under it gives the range that was searched.',
-  exampleSpec:
-    'The specification this sheet opens with — supply, load and the targets it is checked against. Each target is a plausible number for a circuit of this class, chosen so the example evaluates; it is not a requirement of the circuit or of any application. Replace every one with your design’s own before reading a verdict as yours.',
-  worstAt: `This is where the requirement comes closest to failing, or fails worst, over every corner measured. Only corners where the engine calculated every value are read.`,
   sweepAt:
     'The condition the chart is drawn at. At the sizing condition, the design is re-sized for each value of the choice. At another condition, the design is sized at the sizing condition for each value of the choice and then checked here unchanged — widths, lengths, currents and gate biases fixed — so the curves are that design’s margins here.',
   solverSettings:
@@ -211,7 +158,6 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   solverNonDefault:
     'At least one solver setting differs from its default, so these numbers can differ from the same sheet evaluated with the defaults. Settings (the ⚙ in the header), under Solver, lists which.',
   custom: 'Type any expression over the device quantities and constants (e.g. gm/(2*pi*cgg)).',
-  bind: 'Enter exactly two of gm/ID, f_T, gm/g_ds, I_D, gm, W; everything else — including the geometry — is solved at this L.',
   bindPoint:
     'Where on the curve the device sits, which is your choice. Each of these is width-independent, so any ONE of them pins the operating point (and the other two follow) without saying how big the device is. Enter the spec you actually have: f_T for a speed target, gm/g_ds for a gain target, gm/ID to work the efficiency axis directly. If the target is out of reach at this L, the lengths that do reach it are listed.',
   bindSize:

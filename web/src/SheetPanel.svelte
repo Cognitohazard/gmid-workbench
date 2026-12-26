@@ -9,10 +9,8 @@
     aggregateConditionRuns,
     sameCondition,
     conditionKeyId,
-    conditionLabelIn,
     conditionPartText,
     CONDITION_SEP,
-    conditionTextIn,
     sweepable as isSweepable,
     engineSolved,
     hasDesign,
@@ -32,7 +30,6 @@
     simulateHint,
     sourceOfMiss,
     stopOf,
-    withFound,
     PREFERRED,
     type FindWords,
     gateArea,
@@ -40,13 +37,10 @@
     treeCheckResults,
     rangeEndNames,
     rangePoints,
-    selectionRun,
-    selectedRange,
     namingRangeEnds,
     pointCheck,
     pointReason,
     conditionVerdict,
-    withTableErrors,
     headroomOfRuns,
     missedChecks,
     namedResults,
@@ -142,7 +136,7 @@
   } from '@gmid/mostab-core';
   import { APPROX, markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
-  import { tick, untrack, type ComponentProps } from 'svelte';
+  import { tick, type ComponentProps } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import {
     bindingModelName,
@@ -185,6 +179,7 @@
     type ShownVerdict,
   } from './verdict';
   import ChoiceTable from './ChoiceTable.svelte';
+  import { calculationHost } from './calculationHost.svelte';
   import { choiceHost } from './choiceHost.svelte';
   import DecisionsView from './DecisionsView.svelte';
   import ChoiceMap from './ChoiceMap.svelte';
@@ -214,11 +209,8 @@
   import type { LoadedSheet, SheetReport } from './opensheet';
   import { exampleOf, sheetMenu } from './sheetlib.svelte';
   import { copyText, saveJson } from './export';
-  import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
-  import { rangeQueue } from './rangeQueue.svelte';
-  import type { JobKind, JobResults } from './sheetjobs';
+  import type { Answered } from './sheetEvaluator.svelte';
   import {
-    errorHost,
     type CheckMarks,
     type ErrorMark as Mark,
     type ErrorPoint,
@@ -242,7 +234,6 @@
   import { ignoredIn, placesToCover } from './simplifications';
   import type { OpenSheet } from './Compare.svelte';
   import KeepAndCompare from './KeepAndCompare.svelte';
-  import { lengthSearch } from './lengthSearch.svelte';
   import { outsideText } from './correct';
 
   let {
@@ -324,15 +315,21 @@
 
   const menu = $derived(sheetMenu());
 
-  // Every evaluation — the verdict, the sweeps, the sensitivities — runs in this panel's
-  // evaluation worker, never on the page's thread: a large sheet takes seconds per run. Each
-  // answer is stored in a $state.raw below (results are plain data, so they are not wrapped in
-  // reactive proxies), and the last answer stays on screen beside the busy indicator until the
-  // next one arrives.
-  const evaluator = new SheetEvaluator();
-  $effect(() => () => evaluator.dispose());
-  // The solver settings every job here runs under (the header's solver page). They are part of
-  // each job, so a changed setting is a new job and everything on the panel is evaluated again.
+  const calculation = calculationHost({
+    bench: () => bench,
+    files: host,
+    pointName: (key, rangeEnd) => worstAt(key, rangeEnd),
+  });
+  const { evaluator, background, ask, failed, answered, search, errors, outsideRanges } =
+    calculation;
+  const { shownParam, condLabel, condText } = calculation;
+  const { waiting, stoppedLines, sheetSlot, shownSheet, rrCut } = $derived(calculation);
+  const { conditions, nominalKey, asked, keys, baseKey, multi, single, holding } =
+    $derived(calculation);
+  const { runs, firstRun, several, homeRun, refRun, refKey, result, shownPoint } =
+    $derived(calculation);
+  const { lastAnswer: runsAnswer, answeredRun, decidedRun, undecided } = $derived(calculation);
+
   const solver = $derived(solverSettings());
   /** The settings that differ from their defaults — the header marks the panel while any does. */
   const solverChanged = $derived(changedSolverSettings());
@@ -345,111 +342,6 @@
       ),
     ].join('\n'),
   );
-  /** The jobs that this panel asks for itself. The other jobs are asked for, and their failures said,
-   *  by the table errors (errorHost). */
-  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice'>;
-  /** What each kind of job gives, as the subject of a sentence. */
-  const JOB_WORDS: Record<PanelJob, string> = {
-    run: 'The evaluation of this sheet',
-    sweep: 'The sweep',
-    map: 'The map',
-    place: 'The design at a place on the map',
-    sens: 'The calculation of the changes for 1\u00a0%',
-    searched: 'The preparation of the range of each choice',
-    feasible: 'The search for the values that a choice can have',
-    worksover: 'The search for how far a value from outside the circuit can go',
-    props: 'The readout of the device properties',
-    find: 'The search for a length',
-  };
-  /** The jobs that stopped before they gave an answer, each as the sentences of its line in the
-   *  error banner. An entry stays until a job of its kind answers, or is no longer asked for. */
-  let jobErrors = $state.raw<Partial<Record<PanelJob, string>>>({});
-  const failed = (kind: PanelJob, e: string): void => {
-    jobErrors = {
-      ...untrack(() => jobErrors),
-      [kind]: `${JOB_WORDS[kind]} stopped on an error in the app: “${e}”. Change a value or reload the page to run it again.`,
-    };
-  };
-  const stoppedLines = $derived(Object.values(jobErrors));
-  const answered = (kind: PanelJob): void =>
-    untrack(() => {
-      if (!(kind in jobErrors)) return;
-      const { [kind]: _over, ...rest } = jobErrors;
-      jobErrors = rest;
-    });
-  /** While a slider is dragged, each step is a new sheet, so what takes longer than one evaluation
-   *  waits for the last one. The drag ends where the pointer is let go (svelte:window): a slider that
-   *  is back at its first value gives no change event. */
-  let dragging = $state(false);
-
-  // ── The length that the sheet leaves open to the search. A search reads the sheet as it is written, and
-  // every other evaluation on this panel reads it with the length that belongs to it now (search.doc).
-  /** The sheet as the search reads it. A length that the designer has just left to the tool has no number
-   *  in a sheet file, so it keeps the one from before that change until the search has ended. */
-  const askedSheet = $derived.by((): LinedSheet => {
-    const before = host.before?.design;
-    const open = openLength(cfg);
-    if (!before || !open || open.found) return cfg;
-    const was = sheetFile.heldAt(before, addressOf(open.name)).value;
-    if (typeof was !== 'number') return cfg;
-    return { ...cfg, params: cfg.params.map((p) => (p === open ? { ...p, value: was } : p)) };
-  });
-  const search = lengthSearch({
-    evaluator,
-    sheet: () => askedSheet,
-    question: () => {
-      if (!primary) return undefined;
-      const run = selectionRun(primary, askedSheet, selection);
-      return run.keys.length
-        ? { doc: run.doc, keys: run.keys, base: run.base, settings: solver, bench, primary }
-        : undefined;
-    },
-    paused: () => dragging,
-    store: ({ length, for: inputs }) => {
-      const values = length?.value === undefined ? {} : { [length.name]: length.value };
-      host.keepFound({ for: inputs, values });
-    },
-    failed: (kind, e) => failed(kind, e),
-    answered: (kind) => answered(kind),
-  });
-  /** The numbers on screen are not the design's: a length is being found, or the design at the length
-   *  just found is being calculated. They are then grey, with no mark of pass or fail and no verdict. */
-  const waiting = $derived(
-    search.state === 'finding' || (search.state === 'found' && evaluator.busy('run')),
-  );
-
-  /** Used by every evaluation below: request `job` and pass its answer to `answer`, with the
-   *  request it answers — what each site reads to tell whether the answer still belongs on screen.
-   *  `about` is what the request is about beyond its job (see SheetEvaluator.request). When there is
-   *  no job (nothing to evaluate), withdraw the request and clear the answer. */
-  function ask<K extends PanelJob, A = undefined>(
-    kind: K,
-    job: JobOf<K> | undefined,
-    answer: (r: { result: JobResults[K]; answered: Answered<K, A> } | null) => void,
-    about?: A,
-  ): void {
-    if (!job || !primary) {
-      evaluator.cancel(kind);
-      answered(kind);
-      answer(null);
-      return;
-    }
-    evaluator.request(
-      job,
-      { bench, primary, about },
-      (result, from) => {
-        answered(kind);
-        answer({ result, answered: from });
-      },
-      (e) => failed(kind, e),
-    );
-  }
-
-  /** Which sheet this panel holds: a new number each time a sheet is picked into it, while an edit
-   *  keeps it. A verdict belongs on screen only while it answers this sheet, so picking another
-   *  sheet does not show the previous one's verdict while the new one is evaluated — however the
-   *  two are titled. */
-  let sheetSlot = $state(0);
 
   /** Validation and evaluation diagnostics as one list — walked twice below (warnings, then the
    *  informational range-end notes), so the concatenation is built once. */
@@ -596,33 +488,7 @@
       : [],
   );
 
-  /** The sheet as every text on the panel reads it. Each length that is left to the tool is at the value
-   *  that the panel shows for it. */
-  const shownSheet = $derived(withFound(search.doc));
-  /** The sheet that every question is asked of: with the lengths that belong to it now, and with its
-   *  whole operating range. */
-  const sheet = $derived(search.doc);
-  /** A param as every evaluation reads it: a length given to the search is at the value the panel
-   *  shows for it, and at no number where none was found. */
-  const shownParam = (name: string): SheetVar | undefined =>
-    shownSheet.params.find((p) => p.name === name);
-  /** The resolved tree with its operating range cut to the bench's corner selection, the sheet
-   *  the sweep and the map read. */
-  const rrCut = $derived(selectedRange(shownSheet, bench.corners));
-
-  // ── Conditions. Corners do not add a third question to this panel: it still answers whether
-  // the design is FEASIBLE where it is sized and whether that one design COMPLIES everywhere it
-  // is promised to work — each answer stamped with the condition it belongs to. Every run fixes ONE
-  // (corner, temperature) key and projects the primary and every named child to it, because a
-  // verdict assembled from a tt input pair and an ss tail describes a chip that does not exist.
   const primary = $derived(bench.primary);
-  /** A condition as the panel names it: the primary device's table there says which of its
-   *  corner and temperature its file declared, and a filled-in one is marked. condLabel is the key
-   *  attributes and stored selections compare (`ss@-40`); condText is what a reader reads. */
-  const condLabel = (key: ConditionKey): string => conditionLabelIn(primary, key);
-  const condText = (key: ConditionKey): string => conditionTextIn(primary, key);
-  /** Every condition the primary device holds, in load order. */
-  const conditions = $derived<readonly ConditionKey[]>(primary?.keys ?? []);
   /** The id of the corner reason line: one per panel, so two panels never share it. */
   const panelUid = $props.id();
   const cornerWhyId = `corner-why-${panelUid}`;
@@ -633,29 +499,9 @@
       ? `${primary.device} has one condition, ${condText(conditions[0])}`
       : undefined,
   );
-  const nominalKey = $derived(primary?.nominal);
   /** The bench's corner selection: which conditions, operating axes and named range ends every
    *  panel asks about, and where the design is sized. Bench state, never written into the sheet. */
   const selection = $derived(bench.corners);
-  /** The corner run the selection asks for (core selectionRun): the sheet with its range cut to
-   *  the selection, the conditions named, and the base the design is sized at. A named condition
-   *  that is no longer loaded stays in the list: it is answered as its own not-evaluated row,
-   *  where pruning it would silently narrow the question. */
-  const asked = $derived(primary ? selectionRun<LinedSheet>(primary, sheet, selection) : undefined);
-  const keys = $derived<readonly ConditionKey[]>(asked?.keys ?? []);
-  /** Where the design is sized. */
-  const baseKey = $derived(asked?.base);
-  /** The sheet as every evaluation reads it: its operating range cut to the selection. */
-  const cut = $derived(asked?.doc ?? sheet);
-  /** Several conditions asked about: one design, sized at the base, held at the rest. */
-  const multi = $derived(keys.length > 1);
-  /** The one condition asked about, when there is one. */
-  const single = $derived(keys.length === 1 ? keys[0] : undefined);
-  /** One condition asked about, with the design sized at another and held there — the same
-   *  two-condition question several conditions are, with one of them asked. */
-  const holding = $derived(
-    single !== undefined && baseKey !== undefined && !sameCondition(single, baseKey),
-  );
   /** What this panel ran before the bench held one selection, as the conditions it asked about
    *  and the one it sized at — undefined where that run was nothing, or cannot be told — and what
    *  it runs now. A stored bench whose runs change says so beside the selection (cornersChange). */
@@ -720,79 +566,7 @@
     if (keys.length) return null;
     return primary ? 'undesignated' : 'no-device';
   });
-  // ONE run per condition, through the core's single transition: it preflights the devices,
-  // refuses before the engine ever sees a missing or ambiguous table, and only calls a run
-  // evaluated when it stands. The sheet is resolved and validated once for the set.
-  //
-  // One DESIGN across a set. A single condition is its own question: the design is sized there,
-  // whichever condition it is, and every one-condition tool below works on it. Several
-  // conditions are asked about one design — sized at the nominal condition and held at every
-  // other, same widths, lengths, currents and gate biases, operating point re-settled — and the
-  // nominal condition's run comes back first even when it was not asked for: the design is
-  // sized there, so its home is always on the page, and feasibility is its verdict.
-  //
-  // The answer is kept with the request it answers, and shown while that request was about the
-  // sheet in this panel now: the same sheet slot, and the same title — a slot is minted where a
-  // sheet is picked here, and the title still catches a sheet replaced from outside the panel. So
-  // picking another sheet does not show the previous one's verdict while the new one is
-  // evaluated, while an edit keeps the last verdict on screen until the next arrives.
-  /** Everything the run reads. It is a new object when any of it changes, so an answer that was asked
-   *  about this object is about the inputs as they are now. */
-  const asking = $derived({
-    slot: sheetSlot,
-    doc: cut,
-    keys,
-    base: baseKey,
-    settings: solver,
-    primary,
-    tables: bench.revision,
-  });
-  let runsAnswer = $state.raw<{
-    runs: ConditionRun[];
-    answered: Answered<'run', typeof asking>;
-  } | null>(null);
-  $effect(() => {
-    const base = baseKey;
-    ask(
-      'run',
-      keys.length
-        ? { kind: 'run', doc: cut, keys: [...keys], ...(base ? { base } : {}), settings: solver }
-        : undefined,
-      (r) => {
-        runsAnswer = r && { runs: r.result, answered: r.answered };
-      },
-      asking,
-    );
-  });
-  const calculatedRuns = $derived(
-    primary &&
-      runsAnswer &&
-      runsAnswer.answered.about.slot === sheetSlot &&
-      runsAnswer.answered.job.doc.title === cfg.title
-      ? runsAnswer.runs
-      : [],
-  );
-  /** The same with each requirement that fails compared with its table error, as far as the errors are known.
-   *  Until then the verdict of a point says that it can change (Compared.notCompared). */
-  const runs = $derived(
-    withTableErrors(
-      rrCut,
-      calculatedRuns,
-      ({ key }) =>
-        (_, end) =>
-          errors.forVerdict(calculatedRuns, { key, ...(end ? { rangeEnd: end } : {}) }),
-    ),
-  );
-  /** Whether the last answer is of the sheet when values were left to set, and all of them are set now. */
-  const wasOpen = $derived(
-    !!rows &&
-      !openEntries(rows) &&
-      runs.some((r) =>
-        r.result?.verdict?.failed.some(({ cause }) => cause.kind === 'not-determined'),
-      ),
-  );
-  /** Nothing to show yet: the first verdict for this sheet is still being evaluated. */
-  const firstRun = $derived((runs.length === 0 || wasOpen) && evaluator.busy('run'));
+
   /** What the worker is doing beside the verdict. A new verdict needs no line of its own, because the
    *  badge says that it is being calculated. */
   const busyText = $derived.by(() => {
@@ -807,53 +581,14 @@
   /** The operating points that the line under the title speaks of, and whether their list is open. */
   const points = $derived(pointsShown(waiting ? [] : runs));
   let isPointsOpen = $state(false);
-  /** Whether that run is about several conditions: several are asked about, or one is and the design
-   *  is sized at another. */
-  const several = $derived(runs.length > 1);
-  /** The run where the design is sized, else the first. */
-  const homeRun = $derived(runs.find((r) => r.design === 'sized') ?? runs[0]);
 
-  // The run whose numbers the detail below belongs to: the one that SIZED the design — the
-  // run feasibility is read from, evaluated or not, so its diagnostics are the ones on screen
-  // when it did not complete. Only a set with nowhere to size (several conditions, none
-  // nominal) has no such run, and then the first row stands in. In multi-condition mode the
-  // detail is explicitly stamped with it, so no number on screen is unattributed. Holding the
-  // nominal design at one condition asks about THAT condition, so its corner check is the detail.
-  const refRun = $derived.by((): ConditionRun | undefined =>
-    holding && single ? runs.find((r) => sameCondition(r.key, single)) : homeRun,
-  );
-  const refKey = $derived(refRun?.key);
-
-  // ── What is calculated after the result is on the screen, in a second worker, and only for a result
-  // of the inputs as they are now.
-  const background = new SheetEvaluator('job');
-  $effect(() => () => background.dispose());
-  const answeredRun = $derived(
-    primary && calculatedRuns.length && runsAnswer?.answered.about === asking
-      ? { bench, primary, job: runsAnswer.answered.job, runs: calculatedRuns }
-      : undefined,
-  );
   // The values that a conversion moved are known once the converted sheet has a design.
   $effect(() => {
     if (report && !report.moved && answeredRun && result && !result.structure)
       onReport({ ...report, moved: sheetFile.movedValues(file, report, result) });
   });
   const conversion = $derived(report && !report.isClosed ? conversionLine(report) : undefined);
-  const after = {
-    evaluator: background,
-    question: () => answeredRun,
-    first: () => refKey,
-    paused: () => dragging || waiting,
-  };
 
-  // The table errors: how far each number can be off because of the spacing of the table points. An old
-  // mark never stands beside a new number.
-  const errors = errorHost({
-    ...after,
-    pointName: (key, rangeEnd) => worstAt(key, rangeEnd),
-  });
-  /** The point whose numbers the detail shows. */
-  const shownPoint = $derived<ErrorPoint | undefined>(refKey && { key: refKey });
   /** A check as its marks name and write it. */
   const checkAs = (id: string): Marked => {
     const c = cfg.checks.find((q) => q.id === id);
@@ -922,8 +657,7 @@
    *  heading says when it is only not known yet. */
   const errorState = $derived.by(() => {
     const none = { all: '', here: '' } as const;
-    const stale =
-      runs.length > 0 && runsAnswer?.answered.about !== asking && (sizedDesign || isComparing);
+    const stale = runs.length > 0 && !answeredRun && (sizedDesign || isComparing);
     if (stale) return { all: 'calculating', here: 'calculating' } as const;
     if (errors.state === 'none' || !shownPoint) return none;
     const why =
@@ -1075,9 +809,6 @@
           ),
         } as V)
       : v;
-  /** The reference run's numbers. Absent when a condition was refused before the engine ran —
-   *  and then NOTHING fabricates one: the panel shows what it could not evaluate instead. */
-  const result = $derived<SheetResult | undefined>(refRun?.result);
   /** The sized devices of the reference run, with where each one's noise figures come from. */
   const noiseDevices = $derived(result ? noiseSourcesIn(result) : []);
   /** Where the sized devices' thermal-noise figures come from, in one line — each device's source
@@ -1403,7 +1134,7 @@
   const waitingText = $derived(
     search.state === 'found'
       ? `Calculating the design at ${wanted.length}.`
-      : `${dragging ? 'Release the slider to find' : 'Finding'} ${wanted.length}. The numbers below are at ${wanted.earlier}.`,
+      : `Finding ${wanted.length}. The numbers below are at ${wanted.earlier}.`,
   );
   /** The sentence after the verdict where the designer stopped the search. */
   const outdatedText = $derived(
@@ -2122,13 +1853,6 @@
       selection.base !== undefined,
   );
 
-  // The picker deliberately does NOT preview feasibility. A verdict at a sheet's shipped
-  // defaults says nothing about whether that topology can meet YOUR spec — the defaults are
-  // someone else's operating point — so a ✓/✗ there reads as a recommendation while
-  // carrying no information about the design in front of you. Answering it honestly means
-  // searching each sheet's choice space against the entered spec, which is a different
-  // feature (see the topology picker in the roadmap), not a decoration on a dropdown.
-
   // ── The line under the title, for a design with a decided verdict: values, and no sentence.
   /** Every requirement and advisory target that is missed, the one to name first at the front. */
   const missed = $derived(missedChecks(runs));
@@ -2265,13 +1989,6 @@
   const cornerMarks = (m: MissedCheck): CheckMarks => ({ within: withinAt(m.at, keyOf(m.ref)) });
 
   // ── The Sensitivity tab: how the design moves with each choice, and how far each choice can go.
-  /** A point with an undetermined verdict gives no design to step around: a change taken there would
-   *  describe values the engine did not determine. The same holds where a search has no result and the table
-   *  error alone allows one. */
-  const undecided = $derived.by(() => {
-    const v = waiting ? undefined : refRun?.points[0].verdict;
-    return v?.verdict === 'undetermined' || (v?.verdict === 'borderline' && stopOf(v) !== null);
-  });
   /** The check that the line under the title names first, and where it is read: what the design misses,
    *  or its tightest requirement. */
   const firstCheck = $derived.by((): { id: string; at: ErrorPoint } | undefined => {
@@ -2299,28 +2016,18 @@
       return { id: k, name, title: [name, ...place(first ? at?.rangeEnd : undefined)].join(' · ') };
     });
   });
-  /** The answered run of a design whose verdict is decided, so that a requirement can end a range. */
-  const decidedRun = () => (result && !waiting && !undecided ? answeredRun : undefined);
-  /** How far each value from outside the circuit can go. */
-  const outsideRanges = rangeQueue({
-    kind: 'worksover',
-    background,
-    question: decidedRun,
-    failed: (kind, e) => failed(kind, e),
-    answered: (kind) => answered(kind),
-  });
   const choices = choiceHost({
     evaluator,
     background,
-    question: decidedRun,
+    question: () => decidedRun,
     check: () => (firstCheck ? changeColumns[0].id : undefined),
     sheet: () => sheetSlot,
     open: () => tab === 'sensitivity',
     needsRows: () =>
       tab === 'design' && host.canvas.view === 'voltages' && host.canvas.transistor !== undefined,
     needsSearched: () => tab === 'sweep' || viewer?.isShown(id) === true,
-    failed: (kind, e) => failed(kind, e),
-    answered: (kind) => answered(kind),
+    failed,
+    answered,
   });
   /** The rows of the choices. In a sheet that validation refuses, two can have one name, and they share
    *  a row. */
@@ -2525,12 +2232,12 @@
   });
   const map = mapHost({
     question: () => (result && !waiting && !unmapped ? answeredRun : undefined),
-    inputs: () => asking,
+    inputs: () => calculation.inputs,
     axes: () => (twoD ? [active, active2] : undefined),
     sheet: () => cfg,
     write: typeValues,
-    failed: (kind, e) => failed(kind, e),
-    answered: (kind) => answered(kind),
+    failed,
+    answered,
   });
   /** What colours the map: the gate area, or a named result of the sheet. */
   let mapColour = $state('');
@@ -2848,9 +2555,6 @@
     styleVersion: () => styleVersion,
   });
 
-  // Immutable edits: every change emits a fresh doc so the parent's Object.assign + persist
-  // path (identical to every other panel) carries it. Sheet-switch deep-copies so a panel
-  // never aliases the shared menu literals.
   // Which long texts are open: each item keeps its own state, keyed by what it belongs to. A
   // newly picked sheet starts with every one closed.
   const opened = new SvelteSet<string>();
@@ -2858,15 +2562,6 @@
     if (opened.has(key)) opened.delete(key);
     else opened.add(key);
   }
-  // The values the sheet was opened with, so a value changed in this session shows as changed
-  // until the sheet is saved (exported) or another is picked. Taken from the first document the
-  // panel shows, and again whenever a sheet is picked.
-  let openedWith = $state<ReadonlyMap<string, number> | null>(null);
-  const valuesOf = (d: LinedSheet): ReadonlyMap<string, number> =>
-    new Map(d.params.map((p) => [p.name, p.value]));
-  $effect(() => {
-    if (openedWith === null) openedWith = valuesOf(untrack(() => cfg));
-  });
   /** Types numbers in place of values of the sheet, and gives what puts back the ones before. */
   function typeValues(values: Readonly<Record<string, number>>): () => void {
     return host.setValues(values);
@@ -2893,9 +2588,8 @@
       open.onNew(picked);
       return;
     }
-    sheetSlot += 1;
+    calculation.changeSheet();
     opened.clear();
-    openedWith = null;
     onSheet(picked);
   }
 
@@ -3329,8 +3023,6 @@
   });
 </script>
 
-<svelte:window onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} />
-
 {#if viewer}
   <InViewer
     {id}
@@ -3353,7 +3045,7 @@
      the keyboard focus. -->
 {#snippet searchButton()}
   {@const isStopped = search.state === 'stopped'}
-  {#if isStopped || (search.state === 'finding' && !dragging)}&nbsp;· <button
+  {#if isStopped || search.state === 'finding'}&nbsp;· <button
       type="button"
       class="lact"
       data-find-stop={isStopped ? undefined : ''}
@@ -5089,32 +4781,6 @@
     display: none;
   }
 
-  /* ---------- The Design tab: two columns from 64 rem, one at a time below it */
-  .scols {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--s-3);
-    align-items: start;
-  }
-  .sdesign,
-  .sresult {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s-1);
-    min-width: 0;
-  }
-  /* Each column lays out its fields, blocks and tables from its own width, so nothing in it is
-     cut when the two columns stand side by side. */
-  .sdesign,
-  .sresult {
-    container-type: inline-size;
-  }
-  /* A column is the only scroll box for what it holds: its tables and groups never shrink into
-     a box of their own. */
-  .sdesign > *,
-  .sresult > * {
-    flex-shrink: 0;
-  }
   /* The block at the top of the sheet: the head row, the verdict sentence and the tabs. */
   .stop {
     position: sticky;
@@ -5124,35 +4790,6 @@
     flex-direction: column;
     gap: var(--s-1);
     background: var(--bg);
-  }
-  .sside {
-    align-self: flex-start;
-  }
-  @container (min-width: 64rem) {
-    .sside {
-      display: none;
-    }
-    .scols {
-      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    }
-    /* The result stays in view while the design column scrolls. A result taller than the
-       sheet's box scrolls in its own column. */
-    .sresult {
-      position: sticky;
-      top: var(--stop-h);
-      max-height: calc(var(--sheet-h) - var(--stop-h));
-      overflow-y: auto;
-      padding-left: var(--s-3);
-      border-left: 1px solid var(--rule);
-      background: var(--bg);
-    }
-  }
-  .sbindrow {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-    margin-top: var(--s-1);
   }
   .vbadge,
   .compb,
@@ -5172,10 +4809,6 @@
     color: var(--muted);
     white-space: nowrap;
   }
-  .simposedat {
-    font-size: var(--head);
-    color: var(--muted);
-  }
   /* The count of corners can be longer than a narrow panel is wide, so it wraps. */
   .compb {
     height: auto;
@@ -5186,19 +4819,14 @@
     font-size: var(--head);
     color: var(--muted);
   }
-  .wireb.ok,
-  .sedge.ok {
+  .wireb.ok {
     color: var(--ok);
-  }
-  .sedge.no {
-    color: var(--fail);
   }
   /* A wiring finding never decides feasibility, so it is never the failure red. */
   .wireb.warn {
     color: var(--near);
   }
   /* A point that was not run, or that could not be answered: neither status colour. */
-  .sedge.skip,
   .wireb.skip {
     color: var(--faint);
     border-style: dashed;
@@ -5245,14 +4873,12 @@
     font-size: var(--head);
     color: var(--muted);
   }
-  .sassume,
   .snoise {
     font-size: var(--head);
     color: var(--muted);
   }
 
   /* ---------- Buttons of the panel: the shared button, at row size */
-  .detach,
   .sexp button {
     font: var(--t-row);
     font-size: var(--row);
@@ -5266,17 +4892,11 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  .detach {
-    height: var(--h-field);
-    padding: 0 var(--s-2);
-  }
-  .detach:hover,
   .sexp button:hover {
     border-color: var(--field-edge);
   }
   .sexp button:disabled,
-  .sexp button:global([aria-disabled='true']),
-  .saxis button:global([aria-disabled='true']) {
+  .sexp button:global([aria-disabled='true']) {
     color: var(--faint);
     background: var(--sunk);
     border-color: var(--rule);
@@ -5372,38 +4992,6 @@
   .lv .g.fail {
     width: auto;
   }
-  .spick {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: 0.4ch;
-    white-space: pre;
-    font: var(--t-value);
-    color: var(--muted);
-  }
-  /* A candidate device: its name, in the value face, clicked to bind. */
-  .spickb {
-    padding: 0;
-    border: 0;
-    background: none;
-    font: var(--t-value);
-    font-size: inherit;
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-  }
-  .spickb:hover {
-    text-decoration-thickness: 2px;
-  }
-  .sload {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: var(--s-2);
-    row-gap: var(--s-1);
-    margin-bottom: var(--s-1);
-  }
   .sl + .sl::before {
     content: ' ';
   }
@@ -5447,8 +5035,7 @@
   }
   .sreason :global(code),
   .simposed :global(code),
-  .sedge :global(code),
-  .sblock :global(code) {
+  .sedge :global(code) {
     font-family: var(--mono);
     font-size: 0.95em;
   }
@@ -5480,10 +5067,6 @@
     to {
       background: transparent;
     }
-  }
-  /* Kept free for the edit controls that sit after the verdict line. */
-  .sslot:empty {
-    display: none;
   }
   .swarns {
     font-size: var(--row);
@@ -5545,24 +5128,9 @@
     gap: var(--s-1);
     color: var(--muted);
   }
-  .srange summary,
-  .sop summary,
-  .swires summary {
+  .sop summary {
     cursor: pointer;
     color: var(--muted);
-  }
-  .saxis {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-    margin: var(--s-1) 0;
-  }
-  .saxis input {
-    width: 7rem;
-  }
-  .serr {
-    color: var(--fail);
   }
   /* What a stored bench ran before its panels shared one selection, and what it runs now. */
   .smigrated {
@@ -5655,106 +5223,8 @@
     line-height: 1.3;
     color: var(--faint);
   }
-  .sdetail {
-    font-style: italic;
-  }
 
-  /* ---------- Inputs: four columns of fields, each label left and its box right */
-  .svars {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--s-1) var(--s-5);
-    /* The reasons of a length take a whole row, and the fields after them fill the row before. */
-    grid-auto-flow: row dense;
-  }
-  @container (max-width: 40rem) {
-    .svars {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  /* In a grid of several columns each field puts its name on a line above its box, so a row of
-     fields reads the same whatever the length of each name. In one column the name stands left of
-     its box. */
-  .svars > :global(.lwhy) {
-    grid-column: 1 / -1;
-  }
-  .svars .vn {
-    flex-basis: 100%;
-  }
-  @container (max-width: 30rem) {
-    .svars {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .svars .vn {
-      flex-basis: auto;
-    }
-  }
-  .sfield {
-    min-width: 0;
-  }
-  .svar {
-    display: flex;
-    flex-wrap: wrap;
-    width: 100%;
-    align-items: center;
-    gap: var(--s-1);
-  }
-  /* The name and its unit wrap rather than being cut: a long unit (V/sqrt(Hz)) takes a second
-     line. */
-  .vn {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    line-height: 1.3;
-  }
-  .vn i {
-    font-style: normal;
-    margin-left: var(--s-1);
-    white-space: nowrap;
-  }
-  /* The field look is the shared .fld; here only the panel's text scale. */
-  .svar :global(.num) {
-    flex: none;
-    width: 6.5rem;
-    font-size: var(--row);
-  }
-  /* What is wrong with a typed value, with its correction, in the full width of the row. */
-  .scorrect {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-    margin: var(--s-1) 0;
-    white-space: normal;
-  }
-  .svar :global(.num.solved) {
-    cursor: default;
-  }
-  /* A selector a table sets is a reading, not a field: no edge, a sunken fill. */
-  .svar :global(.num.fromtable) {
-    border-color: transparent;
-    background: var(--sunk);
-    cursor: default;
-  }
-  /* A length and the list that says who sets it stand on one line. */
-  .svar:has(.sprefer) :global(.num) {
-    flex: 1 1 4.25rem;
-    width: 4.25rem;
-    max-width: 6.5rem;
-  }
-  .svar .sprefer {
-    flex: none;
-    font-size: var(--head);
-    padding-inline: var(--s-1) 0;
-    height: var(--h-field);
-  }
-  /* A length before the last edit, while the one that belongs to it is not known. */
-  .svar.stale :global(.num) {
-    border: 1px dashed var(--field-edge);
-  }
-  .svar.none :global(.num) {
-    font-style: italic;
-  }
+  /* ---------- What stands under a length that the search finds */
   .sfound {
     display: block;
     white-space: normal;
@@ -5774,333 +5244,18 @@
   .lact:hover {
     text-decoration: underline;
   }
-  .rsets {
-    white-space: pre-wrap;
-  }
 
   /* ---------- Numbers that wait for a length: grey, with no mark of pass or fail */
   .swaiting {
     font-style: italic;
     color: var(--muted);
   }
-  .waiting .srules :is(td, .rsworst, .within) {
-    color: var(--muted);
-  }
-  .waiting .srules :is(.g, .bar i) {
-    visibility: hidden;
-  }
-  .waiting .srules tr.hl {
-    background: none;
-  }
-  .waiting :is(.susebind, .scurr, .sstatus) {
+  .waiting .sstatus {
     color: var(--muted);
   }
 
-  /* The slider is not a field: no box around it. */
-  .svar .sld {
-    flex: 0 1 3.5rem;
-    width: 3.5rem;
-    min-width: 0;
-    height: auto;
-    padding: 0;
-    border: 0;
-    background: none;
-  }
-  .ssearch,
-  .ssweep,
-  .ssel {
-    display: block;
-  }
-  .ssel {
-    white-space: normal;
-  }
-  .pnote {
-    display: block;
-    font-size: var(--note);
-    line-height: 1.3;
-    color: var(--faint);
-  }
-  .ssearch.outside {
-    color: var(--near);
-  }
-
-  /* ---------- Composed blocks: a grid of one-line rows; a row opens to its detail */
-  .suses {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0 var(--s-5);
-  }
-  @container (max-width: 60rem) {
-    .suses {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @container (max-width: 30rem) {
-    .suses {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  /* A row never spills into its neighbour: what does not fit wraps inside it. Its controls draw
-     their focus ring inside their own edge, so the clip never cuts it. */
-  .suse :focus-visible {
-    outline-offset: -2px;
-  }
-  .suse {
-    display: flex;
-    flex-direction: column;
-    border-bottom: 1px solid var(--rule);
-    min-width: 0;
-    overflow: hidden;
-  }
-  .suseh {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 var(--s-2);
-    min-height: var(--h-button);
-    min-width: 0;
-  }
-  .btoggle {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-1);
-    flex: none;
-  }
-  .bname {
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .bdev {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--s-1);
-    min-width: 0;
-    max-width: 100%;
-    flex: 0 1 auto;
-  }
-  .dsl {
-    display: none;
-  }
-  /* The device name is read whole: the box takes the width of the device chosen and, when that
-     does not fit beside the block's name, drops to a line of its own. A name longer than the
-     whole row is held to it; the full name is then in the box's tooltip and its open list. (A
-     browser without field-sizing sizes the box to the longest name, held to the row.) */
-  .bdev .dsel {
-    flex: 0 0 auto;
-    min-width: 0;
-    max-width: 100%;
-    field-sizing: content;
-    font: var(--t-value);
-    font-size: var(--head);
-    height: var(--h-field);
-    border-color: transparent;
-    background: transparent;
-    color: var(--muted);
-  }
-  .bdev .dsel:hover,
-  .bdev .dsel:focus-visible {
-    border-color: var(--field-edge);
-  }
-  .bval {
-    margin-left: auto;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .bmarks {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: var(--s-1);
-    align-items: center;
-    min-width: 0;
-    max-width: 100%;
-  }
-  /* The simplification: the sheet's control after the verdict line, a block's in its row. A mark
-     of the simplified circuit is dotted in its own hue, never a status colour. */
-  .ssimpl {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-  }
-  .simpl {
-    display: inline-flex;
-    flex-wrap: wrap;
-    max-width: 100%;
-    align-items: center;
-    gap: var(--s-1);
-    padding: 1px 2px 1px var(--s-2);
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-  }
-  /* On a narrow sheet the select gives way rather than run past the edge. */
-  .simpl .sel {
-    min-width: 0;
-    max-width: 100%;
-  }
-  .simpl .lab {
-    font-size: var(--note);
-    font-weight: 600;
-    color: var(--muted);
-  }
-  .mk {
-    display: inline-block;
-    padding: 0 var(--s-1);
-    border: 1px solid var(--rule);
-    border-radius: 3px;
-    font-size: var(--note);
-    line-height: 1.5;
-    color: var(--muted);
-  }
-  .ssimpl .mk {
-    margin: 2px 0;
-  }
-  .mk.sim,
-  .mk.own {
-    border: 1.5px dotted var(--sim);
-    color: var(--sim);
-  }
-  .mk.own {
-    background: var(--sim-tint);
-  }
-  .sgroup {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-    margin-top: var(--s-1);
-    padding: var(--s-1) var(--s-2);
-    border-left: 3px solid var(--und);
-    background: var(--und-tint);
-    font-size: var(--row);
-  }
-  .sdeclared {
-    margin-top: var(--s-1);
-  }
-  .bfree {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1);
-  }
-  /* Wide enough for its longest option, so no form of the label is cut; narrower than that only
-     where the panel itself is. */
-  .bsimpl {
-    width: auto;
-    max-width: 100%;
-    font-size: var(--note);
-  }
-  .bvds input {
-    width: auto;
-  }
-  .bmarks:empty,
-  .bfree:empty {
-    display: none;
-  }
-  .bdetail {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s-1);
-    padding: 0 0 var(--s-2) var(--s-5);
-  }
-  .btitle {
-    margin: 0;
-    color: var(--muted);
-  }
-  .bdetail .sudesc {
-    margin: 0;
-    font-size: var(--head);
-    line-height: 1.4;
-  }
-  .susebind {
-    font-family: var(--mono);
-    font-size: var(--head);
-    color: var(--muted);
-  }
-  .sbias {
-    font-family: var(--mono);
-    font-size: var(--head);
-    color: var(--faint);
-  }
-  .sblock {
-    color: var(--muted);
-  }
-  .sblock p {
-    margin: 0;
-  }
-  /* by-reference badge: the block's library id, as a chip that reads as provenance */
-  .refb {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-family: var(--mono);
-    font-size: var(--head);
-    color: var(--muted);
-    border: 1px solid var(--rule);
-    border-radius: var(--r-chip);
-    padding: 0 var(--s-2);
-    white-space: nowrap;
-  }
-  .refb.pinned {
-    color: var(--faint);
-  }
-  /* nested children: indented under a rail so the hierarchy is visible at a glance */
-  .skids {
-    display: flex;
-    flex-direction: column;
-    margin-top: var(--s-1);
-    padding-left: var(--s-3);
-    border-left: 1px solid var(--rule);
-  }
-  .prov {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--s-3);
-    font-size: var(--head);
-  }
-  .prov code {
-    color: var(--muted);
-  }
-  /* per-block operating-point editor: one compact field per live bias axis (vds/vsb). */
-  .sbiasctl {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-3);
-    font-size: var(--head);
-  }
-  .bx {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-1);
-    color: var(--muted);
-  }
-  .bx .u {
-    color: var(--faint);
-  }
-  .bx i {
-    color: var(--faint);
-    font-style: normal;
-  }
-  .bx.need i {
-    color: inherit;
-  }
-  .bx.ro code {
-    color: var(--muted);
-  }
-  /* a bias the givens MUST state but haven't — the fail-closed remedy, flagged for the eye. */
-  .bx.need {
-    color: var(--fail);
-  }
-  .bx.need .num {
-    border-color: var(--fail);
-  }
-
-  /* ---------- Operating point and wire voltages, folded */
-  .sop,
-  .swires {
+  /* ---------- Operating points, folded */
+  .sop {
     font-size: var(--head);
   }
   .sopgrid {
@@ -6115,18 +5270,6 @@
   }
   .sopv {
     font-family: var(--mono);
-  }
-  .swires td {
-    padding: 0 var(--s-2) 0 0;
-  }
-  .swires .wname,
-  .swires .wlevel {
-    font-family: var(--mono);
-    white-space: nowrap;
-  }
-  .swires .wfloat,
-  .swires .wnote {
-    color: var(--muted);
   }
 
   /* ---------- Values the sheet calculates */
@@ -6170,102 +5313,17 @@
     font-style: normal;
   }
 
-  /* ---------- Checks table (the shared .ct), and the corner table in the same rows */
-  .srules,
+  /* ---------- The corner table */
   .scorntab {
     font-size: var(--row);
   }
-  .srules td,
   .scorntab td {
     height: auto;
     min-height: var(--h-row);
     line-height: var(--h-row);
   }
-  .rid {
-    font-weight: 400;
-  }
-  .rmar.neg {
-    color: var(--fail);
-  }
-  .rmar.near,
-  .rsworst.near {
-    color: var(--near);
-  }
-  .srules tr:has(+ tr.rsubrow) > td {
-    border-bottom: 0;
-  }
-  .rsworst::before {
-    content: ' · ';
-  }
-  .rsworst.neg,
-  .rsub .neg {
-    color: var(--fail);
-  }
-  .srules tr.outdated :is(td, .neg) {
-    color: var(--muted);
-  }
   .within {
     color: var(--near);
-  }
-  .rnoterow :global(.terrwhy) {
-    padding: 0;
-  }
-  /* On a phone-width column the value and the margin of a check take a line of their own under
-     its name, and the box stays at the right end of the name. Nothing runs past the edge. */
-  @container (max-width: 28rem) {
-    .srules {
-      display: block;
-    }
-  }
-  /* A check's name opens its note, in a row of its own under it. */
-  .rnote,
-  .vn,
-  .btoggle {
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: 0;
-    padding: 0;
-    margin: 0;
-    text-align: left;
-    cursor: pointer;
-  }
-  .rnote:hover,
-  button.vn:hover,
-  .btoggle:hover .bname {
-    text-decoration: underline dotted var(--faint);
-  }
-  .rnoterow td {
-    padding: var(--s-1) 0 var(--s-2) var(--s-5);
-    white-space: normal;
-    line-height: 1.4;
-  }
-  /* The headroom or the width of each transistor, in the note of its row. */
-  .hlist {
-    border-collapse: collapse;
-    font-size: var(--head);
-  }
-  .hlist :is(th, td) {
-    padding: 0 var(--s-4) 0 0;
-    border: 0;
-    text-align: left;
-    font-weight: 400;
-    line-height: var(--h-row);
-    white-space: nowrap;
-  }
-  .hlist thead th,
-  .hlist .hat {
-    color: var(--muted);
-  }
-  .hlist tbody th {
-    font-weight: 600;
-  }
-  .hlist .neg {
-    color: var(--fail);
-  }
-  .rnoterow .snote {
-    margin: 0;
-    font-size: var(--head);
   }
   /* The rest of the evaluation, one click away. */
   .svalues > summary {
@@ -6292,28 +5350,6 @@
   .scorntab td {
     padding: 0 var(--s-3) 0 0;
     border-bottom: 1px solid var(--rule);
-  }
-  .vh {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .bar .b-ok {
-    background: var(--ok);
-  }
-  .bar .b-fail {
-    background: var(--fail);
-  }
-  .bar .b-near {
-    background: var(--near);
-  }
-  .bar .b-zero {
-    left: 50%;
-    width: 1px;
-    background: var(--ink);
   }
   .scorntab td {
     vertical-align: top;
@@ -6369,7 +5405,7 @@
      and corners, with its detail on a line of its own underneath, whole and wrapped:
      nothing is cut at the edge and nothing scrolls. Wide, it is the table as it is. */
   @container (max-width: 40rem) {
-    /* hidden as .vh hides, which a class cannot apply from inside a container query */
+    /* Hidden on the screen and still read by a screen reader. */
     .scorntab thead {
       position: absolute;
       width: 1px;
@@ -6559,22 +5595,13 @@
   }
 
   /* ---------- Errors, warnings and notes */
-  .perr,
   .pwarn,
   .pinfo {
     margin: 0;
     color: var(--ink);
     overflow-wrap: anywhere;
   }
-  .perr {
-    color: var(--fail);
-  }
   .pinfo {
     color: var(--muted);
-  }
-  .srestorebar {
-    display: flex;
-    gap: var(--s-2);
-    margin-top: var(--s-1);
   }
 </style>
