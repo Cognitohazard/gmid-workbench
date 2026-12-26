@@ -868,7 +868,7 @@ A script can change the limits of the calculation with the option `settings`. Th
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `solveTolRel` | 1e-6 | how close a search comes to its value, as a fraction |
+| `solveTolRel` | 1e-6 | how close a search comes to its value, and the two sides of its equation to each other, as a fraction |
 | `solveSweeps` | 20 | the most rounds for three or more values that depend on one another |
 | `solveEvaluations` | 10 000 | the most calculations for all searches of one run |
 | `inwardSteps` | 50 | the most halvings from an end that gives no number |

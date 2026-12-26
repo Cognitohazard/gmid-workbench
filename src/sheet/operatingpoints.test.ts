@@ -706,11 +706,11 @@ describe('a circuit without an operating point', () => {
       byPolarity: byName.byPolarity,
     });
     const result = evaluateSheet(linesOf(file), table, pick, options);
-    const { items, verdict, designPoint, values, solve } = result;
+    const { items, verdict, designPoint, values, solve, warnings } = result;
     const failed = items!.flatMap((i) => (i.status === 'failed' ? [i] : []));
     const line = noPointLine(verdict!);
     return {
-      ...{ values, solve, failed },
+      ...{ values, solve, failed, warnings },
       verdict: verdict!.verdict,
       point: designPoint!.verdict,
       names: failed.flatMap(({ cause, path, name }) =>
@@ -1025,12 +1025,9 @@ describe('a circuit without an operating point', () => {
           { name: 'Rbg', kind: 'R', between: ['b', 'gnd'], value: 'Rb' },
         ],
       };
-      const { verdict, texts } = run(file);
-      expect(verdict).toBe('undetermined');
-      expect(texts).toEqual([
-        'The currents do not balance at nodes c and g together, so these values are not a solution of ' +
-          'the circuit.',
-      ]);
+      const { verdict, values } = evaluateSheet(linesOf(file), n, byName);
+      expect(verdict!.verdict).toBe('feasible');
+      expect(values['V(c)']).toBeCloseTo((1.53285 * 1.56) / (0.66 + 1.56), 6);
     });
   });
 
@@ -1046,12 +1043,14 @@ describe('a circuit without an operating point', () => {
     expect(values['V(b)']).toBeCloseTo(0.9, 6);
     // Within the tolerance of the two voltages, the current of the switch changes by nA. The resistors carry pA,
     // so each node alone is as good as balanced at any voltage of the two.
-    const { warnings } = evaluateSheet(linesOf(file), n, byName, {
-      imposed: { 'V(b)': 0.6, 'V(c)': 0.6 + 1e-9 },
-    });
+    const { warnings, texts } = run(file, { imposed: { 'V(b)': 0.6, 'V(c)': 0.6 + 1e-9 } });
     expect(warnings.map(({ message }) => message)).toContainEqual(
       expect.stringContaining('the currents at nodes b, c together do not balance'),
     );
+    expect(texts).toEqual([
+      'The currents do not balance at nodes b and c together, so these values are not a solution of ' +
+        'the circuit.',
+    ]);
   });
 
   it('keeps each voltage that the sheet calculates without the one past an end of a table', () => {

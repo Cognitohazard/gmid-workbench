@@ -122,6 +122,7 @@ import {
   evaluate,
   failAll,
   failuresOf,
+  largestIn,
   namesIn,
   pairNames,
   readsSome,
@@ -1293,11 +1294,13 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  * the first probe to the last and the answer is a function of the range and the relation alone.
  *
  * Every way it can end is one of the three outcomes a solve reports:
- *  - a root reached: the bracket closed to the param's tolerance at its best point (tolAt), and the
+ *  - a root reached: the bracket closed to the param's tolerance at its best point (tolAt) and the
+ *    relation holds there to the same tolerance (Searcher.isMet), or the bracket closed to FINEST. The
  *    relation at the accepted point reads within its tolerance by the slope just outside the
  *    bracket (a jump fails this: beside a step the relation barely moves, so the slope there
  *    leaves no room for the step's height); or an end of the range reads within its tolerance of
- *    zero by the slope there, and is the root;
+ *    zero by the slope there, and is the root. Where that end was stepped in to and the relation
+ *    does not hold there, it is stepped in to again, to FINEST;
  *  - no solution found in the range: the relation does not change sign across what was searched
  *    and neither end is within its tolerance of zero (none, or an even number, of roots:
  *    `no-crossing`), jumps across the target (`step`), does not appear to depend on the param at
@@ -1318,8 +1321,13 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  */
 export function search(ctx: SolveContext, u: Unknown, how: How, s = searcher(ctx, u, how)): Found {
   const found = searchWith(ctx, s, how);
-  if (found.ok || !s.stoppedShort() || outOfBudget(found.failure)) return found;
-  return searchWith(ctx, searcher(ctx, u, how, true), how);
+  if (found.ok) {
+    if (found.bracket || s.isMet(found.pass)) return found;
+    // The root can lie between the point that was stepped in to and the edge of what evaluates.
+    return searchWith(ctx, searcher(ctx, u, how, { edge: FINEST }), how);
+  }
+  if (!s.stoppedShort() || outOfBudget(found.failure)) return found;
+  return searchWith(ctx, searcher(ctx, u, how, { toEdge: true }), how);
 }
 
 /** One run of a search (see search), with the halvings inward that `s` takes. */
@@ -1328,13 +1336,13 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
 
   const found = ends(s);
   if ('ok' in found) return found;
-  const { lo, hi, whole, stretch } = found;
+  const { lo, hi, stepped, stretch } = found;
   const gLo = lo.g as number;
   const gHi = hi.g as number;
   // Both ends must read the design for no crossing to be a finding about it: each the range's own
   // end (none stepped past a stretch that was not read), and neither with a device read beyond its
   // table or refused.
-  const endsRead = whole && [lo, hi].every((e) => !offTable(e.pass, u.path));
+  const endsRead = !stepped.length && [lo, hi].every((e) => !offTable(e.pass, u.path));
   ctx.searchedEnds.set(u.id, { u, lo, hi, alone: !also.length && !nest });
   // Stepping in from one end can come all the way back to the other: as far as halving can tell,
   // the relation evaluates at that end alone, which shows nothing about the rest of the range.
@@ -1359,7 +1367,8 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     const slope = s.slopeAt(end, other.x);
     if (slope === null) return null;
     if (end.g === 0) return landedOn(end, slope ?? 0, [end.x, end.x]);
-    return slope !== undefined && Math.abs(end.g as number) <= bandAt(end, slope, tol(end.x))
+    const near = (stepped.includes(end) ? s.edge : 1) * tol(end.x);
+    return slope !== undefined && Math.abs(end.g as number) <= bandAt(end, slope, near)
       ? landedOn(end, slope)
       : undefined;
   };
@@ -1419,7 +1428,7 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     const fa = a.g as number;
     const fb = b.g as number;
     const fc = c.g as number;
-    const tol1 = 2 * Number.EPSILON * Math.abs(b.x) + 0.5 * tol(b.x);
+    const tol1 = 2 * Number.EPSILON * Math.abs(b.x) + (s.isMet(b.pass) ? 0.5 : FINEST) * tol(b.x);
     const xm = 0.5 * (c.x - b.x);
     if (fb === 0) {
       // An exact root needs no tolerance argument; the slope is still read, for the relation to
@@ -1489,6 +1498,14 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
  *  a kink beside the root from a step (see acceptClosed). */
 const NARROW_STEPS = 4;
 
+/** How close a search comes to its value where the relation does not hold yet, as a part of its tolerance: 1e-13 of
+ *  the value. A slope that is read across less than this is mostly rounding. */
+const FINEST = 1e-7;
+
+/** How far a relation can be from its target beside a root that it does not hold at, as a multiple of what its slope
+ *  gives across the bracket. A step is many times further. */
+const CLOSED = 10;
+
 /** One search's probing, shared by its stages (see search): the unknown, its tolerance in its own
  *  terms, and the ways a probe is taken and a failure is said. */
 interface Searcher {
@@ -1498,6 +1515,11 @@ interface Searcher {
   parts: readonly number[];
   /** The unknown's tolerance at `x`, in its own units (tolAt). */
   tol(x: number): number;
+  /** Whether the relation holds to this tolerance too. What follows from the relation is only as exact as this. The
+   *  current of a transistor that is almost off, for example, can come from the few microvolts across a resistor. */
+  isMet(pass: Pass): boolean;
+  /** How close a halving inward comes to the edge of what evaluates, as a part of the tolerance. */
+  edge: number;
   /** The circuit calculated with the unknown at `x`; undefined when the budget ran out. */
   probe(x: number): Probe | undefined;
   /** How many probes the search has taken. */
@@ -1547,8 +1569,14 @@ function searcher(
   ctx: SolveContext,
   u: Unknown,
   { also, nest, inside }: How,
-  /** Take each halving inward to the edge, past any sign change. */
-  toEdge = false,
+  {
+    toEdge = false,
+    edge = 1,
+  }: {
+    /** Take each halving inward to the edge, past any sign change. */
+    readonly toEdge?: boolean;
+    readonly edge?: number;
+  } = {},
 ): Searcher {
   const { solveTolRel, inwardSteps, solveEvaluations } = ctx.settings;
   const tol = (x: number): number => tolAt(u, x, solveTolRel);
@@ -1625,6 +1653,11 @@ function searcher(
     u,
     parts: PARTS,
     tol,
+    isMet(pass) {
+      const { lhs = NaN, rhs = NaN } = relationSides(pass, u);
+      return Math.abs(lhs - rhs) <= solveTolRel * largestIn(pass, u);
+    },
+    edge,
     probe,
     probes: () => probes,
     stoppedShort: () => stopped,
@@ -1634,7 +1667,7 @@ function searcher(
       // what evaluates is then placed as finely as a root would be. `inwardSteps` only caps the
       // count. The halvings take turns because a root can lie toward either end of the range.
       const near = from.map((f) => ({ ...f }));
-      const open = (n: Inward): boolean => Math.abs(n.bad.x - n.at.x) > tol(n.at.x);
+      const open = (n: Inward): boolean => Math.abs(n.bad.x - n.at.x) > edge * tol(n.at.x);
       for (let k = 0; k < inwardSteps && near.some(open); k++)
         for (const n of near.filter(open)) {
           const m = probe((n.bad.x + n.at.x) / 2);
@@ -1709,7 +1742,9 @@ type Stretch = () => readonly [SearchEnd, SearchEnd];
  *  or a value found again at each point was not found there — so a search whose end moved has not
  *  read the range the circuit allows, and finding no crossing in what is left proves nothing about
  *  it. */
-function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Stretch } | Found {
+function ends(
+  s: Searcher,
+): { lo: Probe; hi: Probe; stepped: readonly Probe[]; stretch: Stretch } | Found {
   const { u } = s;
   let lo = s.probe(u.lo);
   if (!lo) return s.exhausted();
@@ -1762,7 +1797,7 @@ function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Str
   let read: ReturnType<Stretch> | undefined;
   const stretch = (): ReturnType<Stretch> =>
     (read ??= [s.endOf(lo, badLo && stepOf(badLo)), s.endOf(hi, badHi && stepOf(badHi))]);
-  return { lo, hi, whole: !badLo && !badHi, stretch };
+  return { lo, hi, stepped: [...(badLo ? [lo] : []), ...(badHi ? [hi] : [])], stretch };
 }
 
 /** A relation that singles out no value of its unknown across `lo`..`hi` (quoted as `range`), because it
@@ -1810,7 +1845,8 @@ function acceptClosed(
   c: Probe,
   narrow: boolean,
 ): Found | { a: Probe; b: Probe; c: Probe } {
-  const tol = s.tol(b.x);
+  // Where the relation does not hold at `b`, the bracket is far narrower than the tolerance.
+  const tol = s.isMet(b.pass) ? s.tol(b.x) : CLOSED * Math.abs(c.x - b.x);
   const fb = b.g as number;
   const fc = c.g as number;
   const across = Math.abs((fc - fb) / (c.x - b.x));
