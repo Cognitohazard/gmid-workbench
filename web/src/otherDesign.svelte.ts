@@ -93,7 +93,9 @@ export function otherDesign({ pair, primary, corners, bench }: OtherDesignOpts):
         )
       : [],
   );
-  const design = $derived(counted && calculatedDesign(counted, compared, primary(), errors));
+  const design = $derived(
+    counted && calculatedDesign(counted, compared, primary(), bench().isClosed, errors),
+  );
 
   return {
     get design() {
