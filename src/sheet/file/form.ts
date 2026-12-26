@@ -163,14 +163,9 @@ export interface FileBlock extends Described {
   placed?: string;
   /** Whether the block is left out where this sheet is itself a block. */
   testbench?: boolean;
-  device?: string;
   /** Each port of the block and the node it is joined to, or null for one that is left open. */
   ports?: Record<string, string | null>;
   params?: Record<string, Expression>;
-  /** The table of single transistors in the block, by the path to each: `ref`, or `X.ref` for one in its
-   *  block X. The path to a block gives the table of its transistors that name none, as `device` in the
-   *  entry of that block does. */
-  devices?: Record<string, string>;
   simplifications?: FileSimplification[];
 }
 
@@ -653,15 +648,24 @@ const SECOND_BLOCK = kind<
   note: TEXT,
 });
 
-const BLOCK = kind<Omit<FileBlock, 'placed' | 'ref'> & { ref: string }>('block', {
+/** A key that only an earlier file has on a block. `split` takes it out of such a file. */
+const IN_DESIGN: Single = {
+  takes: 'nothing',
+  is: () => false,
+  fix: () => 'Only a design names tables. Give each transistor of the block its table there.',
+};
+
+const BLOCK = kind<
+  Omit<FileBlock, 'placed' | 'ref'> & { ref: string; device?: never; devices?: never }
+>('block', {
   name: needed(PART),
   label: TEXT,
   ref: needed(TEXT),
   testbench: MARK,
-  device: NAME,
+  device: IN_DESIGN,
   ports: { names: PORT },
   params: { names: EXPRESSION },
-  devices: { names: NAME },
+  devices: IN_DESIGN,
   simplifications: SIMPLIFICATIONS,
   note: TEXT,
 });

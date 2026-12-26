@@ -47,8 +47,15 @@ import type { SheetDoc, SheetResult, SheetVar } from './types';
 import type { FileBlock, FileCheck, FileElement, FileParam, FileSheet } from './file';
 import { readSheet } from './file';
 import { wired } from './file/circuits.fixtures';
-import { linesOfFile, m1Of, oneTransistor, searching, sought } from './file/file.fixtures';
-import { notACircuit, REFS } from './library.fixtures';
+import {
+  linesOfFile,
+  m1Of,
+  oneTransistor,
+  searching,
+  sought,
+  linesOnTables,
+} from './file/file.fixtures';
+import { notACircuit } from './library.fixtures';
 import { olderForm } from './lines.fixtures';
 import { describe as describeItem, lineText, standardProblems } from './describe';
 
@@ -659,8 +666,7 @@ describe('evaluateSheet — closing a bias loop', () => {
       for (const range of [{}, { min: 0.05 }, { min: 0.6, max: 0.05 }, { min: 0.3, max: 0.3 }]) {
         const doc = solving({ name: 'vstar_est', value: 0.3, ...range, solveFor: 'vstar_actual' });
         const message =
-          'solved param "vstar_est" needs finite min < max — they are the range it is searched in, ' +
-          'not slider bounds';
+          'vstar_est has no range to search. Give it a range, with its minimum below its maximum.';
         expect(
           validateSheet(doc)
             .filter((w) => w.severity === 'error')
@@ -1156,10 +1162,11 @@ describe('thermal noise from the table when it carries it, and the result says w
       sheets: [{ name: 'stage', sheet: stage({ provides: ['M1.vnth_m'] }) }],
       blocks: [
         { name: 'a', ref: 'stage' },
-        { name: 'b', ref: 'stage', device: 'bare' },
+        { name: 'b', ref: 'stage' },
       ],
     };
-    const res = runSheet(linesOfFile(tree), measured, (id) => (id === 'bare' ? bare : undefined));
+    const lines = linesOnTables(tree, { 'b.M1': 'bare' });
+    const res = runSheet(lines, measured, (id) => (id === 'bare' ? bare : undefined));
     expect(noiseSourcesIn(res)).toEqual([
       { device: 'a.M1', source: 'measured', fallbacks: [] },
       { device: 'b.M1', source: 'estimated', fallbacks: derivedFallbacks(bare.grid) },
@@ -1199,7 +1206,7 @@ describe.skipIf(!existsSync(skyTable('nfet_01v8')) || !existsSync(skyTable('pfet
       doc.blocks = doc.blocks?.map((b) => (load_.has(b.name) ? { ...b, device: 'pfet' } : b));
       doc.params = doc.params.map((q) => (q.name === 'ld_sign' ? { ...q, value: -1 } : q));
       // The bias reference is a library sheet the 5T composes by reference.
-      const res = runSheet(doc, nfet, (id) => (id === 'pfet' ? pfet : undefined), REFS);
+      const res = runSheet(doc, nfet, (id) => (id === 'pfet' ? pfet : undefined));
       expect(res.verdict?.verdict).toBe('feasible');
       expect(new Set(noiseSourcesIn(res).map((d) => d.source))).toEqual(new Set(['measured']));
       const v = res.values;
@@ -1301,10 +1308,10 @@ describe('composition — blocks and the scalars they provide', () => {
     expect(gain.at(-1)!).toBeGreaterThan(gain[0]!); // gain improves with gm/ID
   });
 
-  it('a child sizes against the device its block names (resolver), or inherits the parent table', () => {
+  it('a transistor in a block sizes against the device that the design names, or on the table of the sheet', () => {
     const child = oneTransistor({ L: 0.5e-6, id: 20e-6, gm_id: 10, vds: 0.6 });
     const parent = (device?: string) =>
-      linesOfFile(around('k', child, {}, device ? { device } : {}));
+      linesOnTables(around('k', child), device ? { 'k.M1': device } : {});
     const wide = generateDemoDevice({ W: 40e-6, vds: { min: 0, max: 1.2, step: 0.3 } });
     const resolve = (id: string) => (id === 'wide' ? wide : undefined);
     expect(runSheet(parent('wide'), dev, resolve).blocks![0].verdict?.verdict).toBe('compliant'); // resolved
@@ -1319,7 +1326,7 @@ describe('composition — blocks and the scalars they provide', () => {
         (w) =>
           w.severity === 'error' &&
           w.message ===
-            'Block k is not calculated, because no table of missing is loaded. Load a table of missing.',
+            'block "k": Transistor M1 is not calculated, because no table of missing is loaded. Load a table of missing.',
       ),
     ).toBe(true);
 
@@ -1329,22 +1336,10 @@ describe('composition — blocks and the scalars they provide', () => {
     });
     const said = runSheet(parent('missing'), dev, named).warnings.map((w) => w.message);
     expect(said).toContain(
-      'Block k is not calculated, because no table of the missing device is loaded. ' +
+      'block "k": Transistor M1 is not calculated, because no table of the missing device is loaded. ' +
         'Load a table of the missing device.',
     );
     expect(said.some((m) => m.includes('of missing'))).toBe(false);
-  });
-
-  it('a named-but-unresolved device fails even a child without a transistor closed (not vacuously feasible)', () => {
-    // The regression this guards: without the unresolved-device branch, a child with no transistor
-    // is vacuously feasible, so the parent reads feasible while its child's named device silently does
-    // not exist. A transistor in the child would fail on the sizing regardless.
-    const bare: FileSheet = { formatVersion: 3, title: 'k0' };
-    const parent = around('k', bare, {}, { device: 'missing' });
-    const res = runSheet(linesOfFile(parent), dev, () => undefined);
-    expect(res.blocks![0].verdict?.verdict).toBe('undetermined');
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.warnings.some((w) => /no table of missing is loaded/.test(w.message))).toBe(true);
   });
 
   it('fails closed on a broken param override (no silent fallback to the child default)', () => {
@@ -1427,12 +1422,11 @@ describe('pass-through columns reach the sheet scope', () => {
     expect(res.verdict?.verdict).toBe('feasible');
   });
 
-  it('a child bound to a named device provides that device’s column', () => {
+  it('a transistor in a block provides a column of the device that the design names', () => {
     // The parent has no table of its own: the column can only have come from the bound one.
-    const parent = around('cs', sized({ provides: ['M1.ueff'] }), {}, { device: 'extra' });
-    const res = runSheet(linesOfFile(parent), undefined, (id) =>
-      id === 'extra' ? extra : undefined,
-    );
+    const parent = around('cs', sized({ provides: ['M1.ueff'] }));
+    const lines = linesOnTables(parent, { 'cs.M1': 'extra' });
+    const res = runSheet(lines, undefined, (id) => (id === 'extra' ? extra : undefined));
     expect(m1Of(res.blocks![0]).sizing?.ok).toBe(true);
     expect(res.values.cs__M1__ueff).toBeCloseTo(
       ueffAt({ l: 0.5e-6, vds: 0.6, vgs: m1Of(res.blocks![0]).sizing!.vgs }),
@@ -2741,17 +2735,14 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(full.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
     });
 
-    it('holds a block to the table that block is bound to', () => {
-      const onItsOwn = (doc: FileSheet): FileSheet => ({
-        ...doc,
-        blocks: doc.blocks!.map((b) => (b.name === 'pair' ? { ...b, device: 'own' } : b)),
-      });
+    it('holds a transistor in a block to the table that the design names', () => {
+      const onItsOwn = (file: FileSheet) => linesOnTables(file, { 'pair.M1': 'own' });
       const resolveTo =
         (t: DeviceTable) =>
         (id: string): DeviceTable | undefined =>
           id === 'own' ? t : undefined;
       // The sheet's table has the body-bias sweep; the pair's own table does not.
-      const lacking = runSheet(linesOfFile(onItsOwn(composed())), bothSwept, resolveTo(vdsSwept));
+      const lacking = runSheet(onItsOwn(composed()), bothSwept, resolveTo(vdsSwept));
       expect(lacking.blocks?.map((b) => m1Of(b).sizing?.ok)).toEqual([false, true]);
       expect(m1Of(lacking.blocks![0]).sizing?.unswept).toEqual(['vsb']);
       expect(errorsOf(lacking)).toEqual([ofM1(lacking.blocks![0])?.replace('M1', 'pair.M1')]);
@@ -2775,7 +2766,7 @@ describe('a device is sized only on a table that carries what its givens use', (
           'The sheet asks for a source-body voltage of 0.3\u00a0V.',
         ]);
       // The other way round, the sheet's table would refuse it and the pair's own answers.
-      const carried = runSheet(linesOfFile(onItsOwn(composed())), vdsSwept, resolveTo(bothSwept));
+      const carried = runSheet(onItsOwn(composed()), vdsSwept, resolveTo(bothSwept));
       expect(errorsOf(carried)).toEqual([]);
       expect(carried.verdict?.verdict).toBe('feasible');
     });
@@ -3114,28 +3105,6 @@ describe('a composed child read back from its tree', () => {
       expect(blocks![0].solve).toEqual({ kind: 'settled' });
       blocks = blocks![0].blocks;
     }
-  });
-});
-
-describe('duplicate check ids', () => {
-  it('are a validation error — results are keyed by id, so one would shadow the other', () => {
-    // Two checks named "same": indexTreeResults Map.set-collapses them, the sweep charts one
-    // curve where two exist, and bindingCheck can name the WRONG worst check.
-    const file: FileSheet = {
-      formatVersion: 3,
-      title: 'dup',
-      params: [{ name: 'a', owner: 'spec', value: 1 }],
-      checks: [
-        { id: 'same', kind: 'critical', lhs: 'a', op: '>=', rhs: 100 },
-        { id: 'same', kind: 'critical', lhs: 'a', op: '>=', rhs: 1 },
-      ],
-    };
-    expect(
-      validated(file).some(
-        (w) => w.severity === 'error' && /duplicate check id "same"/.test(w.message),
-      ),
-    ).toBe(true);
-    expect(ran(file).verdict?.verdict).toBe('undetermined');
   });
 });
 
@@ -3680,7 +3649,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
       const constraint = { designConstraint: { lhs: 'y', rhs: 'T' } };
       const refused = (doc: SheetDoc, by: RegExp) =>
         validateSheet(doc).some((w) => w.severity === 'error' && by.test(w.message));
-      expect(refused(constrained(constraint, {}), /the range it is searched in/)).toBe(true);
+      expect(refused(constrained(constraint, {}), /has no range to search/)).toBe(true);
       const both = constrained({ ...constraint, solveFor: 'y' });
       expect(refused(both, /keep one relation/)).toBe(true);
     });
@@ -5334,13 +5303,9 @@ describe('sheetSensitivities — which choice moves which margin', () => {
   });
 
   it('refuses to differentiate a doc that does not validate', () => {
-    const s = slopes({
-      ...linear(),
-      checks: [
-        { id: 'r', kind: 'critical', lhs: '2*a', op: '>=', rhs: '1' },
-        { id: 'r', kind: 'critical', lhs: '2*a', op: '>=', rhs: '2' }, // duplicate id
-      ],
-    });
+    // A sheet file with two checks of one name is refused before this.
+    const sheet = linesOfFile(linear());
+    const s = sheetSensitivities({ ...sheet, checks: [...sheet.checks, ...sheet.checks] });
     expect(s[0].error).toMatch(/does not validate/);
     expect(s[0].checks).toEqual([]);
   });

@@ -68,11 +68,12 @@ export const withNames = (expr: string, to: (name: string) => string): string =>
     return whole(by) || expr.trim() === name ? by : `(${by})`;
   });
 
-/** Whether an expression reads the value `name` itself, and not a quantity of a part or a node. */
-export function reads(expr: string, name: string): boolean {
+/** Whether an expression reads the value `name` itself, and not a quantity of a part. With another `kind`, it
+ *  is whether the expression reads the node or a quantity of the part. */
+export function reads(expr: string, name: string, kind: NameKind = 'value'): boolean {
   let isRead = false;
   withReads(expr, (read, of) => {
-    isRead ||= of === 'value' && read === name;
+    isRead ||= of === kind && read === name;
     return read;
   });
   return isRead;
@@ -103,6 +104,18 @@ export function nodeRead(expr: string): { letter: 'V' | 'C'; node: string } | un
 export function nodeOfVoltage(expr: string): string | undefined {
   const read = nodeRead(expr);
   return read?.letter === 'V' ? read.node : undefined;
+}
+
+/** An expression with what `to` gives for the voltage of each node in it. One that it gives nothing for
+ *  stays. */
+export function withVoltages(expr: string, to: (node: string) => string | undefined): string {
+  const only = nodeOfVoltage(expr);
+  if (only !== undefined) return to(only) ?? expr;
+  return expr.replace(READ, (text, read?: string, node?: string) => {
+    const by = node && read!.startsWith('V') ? to(node) : undefined;
+    // The bracket behind the node is no part of the text that is replaced.
+    return by === undefined ? text : `(${by}`;
+  });
 }
 
 /** The voltage of one node, or the mean voltage of two. */

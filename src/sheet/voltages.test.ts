@@ -5,14 +5,14 @@ import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
 import { scaleQuantities } from '../demo';
 import { runSheet } from './index';
-import { REFS, block, relErr, sheet, table } from './library.fixtures';
+import { block, relErr, table } from './library.fixtures';
+import { wholeOlder } from './file/older.fixtures';
 import { olderForm } from './lines.fixtures';
-import { resolvedSheet } from './resolve';
 import type { SheetDoc } from './types';
 
 /** A library sheet with other expressions for the params of its block `name`. */
 const withPassed = (file: string, name: string, params: Record<string, string>): SheetDoc => {
-  const doc = resolvedSheet(sheet(file), REFS).doc;
+  const doc = wholeOlder(file);
   return olderForm({
     ...doc,
     blocks: doc.blocks?.map((b) =>
@@ -34,7 +34,7 @@ describe('the voltages of a transistor are differences of node voltages', () => 
       { ...table, id: { device: table.id.device, condition: tt } },
       { ...weak, id: { device: table.id.device, condition: ss } },
     ]);
-    const typed = sheet('stages/cs-amp-resistive-load.json');
+    const typed = wholeOlder('stages/cs-amp-resistive-load');
     // The same voltage on the node itself leaves the one that is typed for the transistor to compare.
     const value = 1.8 - (2 * Math.PI * 10e6 * 2e-12 * 1.25 * 50e3) / 12;
     const imposed: SheetDoc = {
@@ -43,7 +43,7 @@ describe('the voltages of a transistor are differences of node voltages', () => 
       levels: { ...typed.levels, out: 'V_o' },
     };
     for (const doc of [typed, imposed])
-      for (const run of runConditions(doc, device, [tt, ss], () => undefined, REFS, tt)) {
+      for (const run of runConditions(doc, device, [tt, ss], () => undefined, undefined, tt)) {
         if (run.state !== 'evaluated') throw new Error(JSON.stringify(run));
         const { nodes, sizing, values, warnings } = run.result;
         const level = nodes!.levels.out.level!;
@@ -54,8 +54,8 @@ describe('the voltages of a transistor are differences of node voltages', () => 
   });
 
   it('sizes a transistor at its nodes, and names both numbers where a typed voltage differs', () => {
-    const file = 'stages/cmos-inverter-amp.json';
-    const sized = runSheet(sheet(file), table, undefined, REFS);
+    const file = 'stages/cmos-inverter-amp';
+    const sized = runSheet(wholeOlder(file), table);
     const off = runSheet(withPassed(file, 'n', { vds_d: 'V_out + 0.1' }), table);
     expect(block(off, 'n').bias).toEqual(block(sized, 'n').bias);
     expect(off.values).toEqual(sized.values);
@@ -72,7 +72,7 @@ describe('the voltages of a transistor are differences of node voltages', () => 
   });
 
   it('says that the sizes are of different circuits only where a sizing gives a V_GS its nodes do not have', () => {
-    const inverter = resolvedSheet(sheet('stages/cmos-inverter-amp.json'), REFS).doc;
+    const inverter = wholeOlder('stages/cmos-inverter-amp');
     const doc: SheetDoc = { ...inverter, levels: { ...inverter.levels, in: '0.65' } };
     const said = runSheet(doc, table)
       .warnings.map((w) => w.message)
@@ -86,7 +86,7 @@ describe('the voltages of a transistor are differences of node voltages', () => 
   it('names the nodes to change where the voltage between them is outside the table', () => {
     // Block p types its gate-source voltage from the one of transistor n. Its nodes are 1.3 V apart,
     // so another typed value does not move the transistor.
-    const inverter = resolvedSheet(sheet('stages/cmos-inverter-amp.json'), REFS).doc;
+    const inverter = wholeOlder('stages/cmos-inverter-amp');
     const doc: SheetDoc = { ...inverter, levels: { ...inverter.levels, in: '0.5' } };
     const [error] = runSheet(doc, table).warnings.filter((w) => w.severity === 'error');
     expect(error.message).toMatch(/^Transistor p asks for a gate-source voltage of 1\.3\sV\./);
@@ -96,7 +96,7 @@ describe('the voltages of a transistor are differences of node voltages', () => 
   });
 
   it('sizes a transistor at the body voltage of its nodes where the sheet types none, with nothing to compare', () => {
-    const doc = resolvedSheet(sheet('stages/source-degenerated-cs-amp.json'), REFS).doc;
+    const doc = wholeOlder('stages/source-degenerated-cs-amp');
     const { vsb: _, ...givens } = doc.givens!;
     const [typed, left] = [doc, { ...doc, givens }].map((d) => runSheet(olderForm(d), table));
     expect(typed.sizing!.bias!.vsb).toBeGreaterThan(0.01);
@@ -106,7 +106,7 @@ describe('the voltages of a transistor are differences of node voltages', () => 
   });
 
   it('finds a node that is stated twice where the value that the tool solves cancels', () => {
-    const doc = resolvedSheet(sheet('mirrors-bias/degenerated-current-mirror.json'), REFS).doc;
+    const doc = wholeOlder('mirrors-bias/degenerated-current-mirror');
     // The mirror misses its current error on this device, so the target is wider here. The verdict
     // then rests on the node only.
     const params = doc.params!.map((p) => (p.name === 'err_target' ? { ...p, value: 0.1 } : p));
@@ -118,8 +118,8 @@ describe('the voltages of a transistor are differences of node voltages', () => 
   });
 
   it('answers where a typed voltage that no node needs gives no number, and says that it is not checked', () => {
-    const file = 'stages/cmos-inverter-amp.json';
-    const sized = runSheet(sheet(file), table, undefined, REFS);
+    const file = 'stages/cmos-inverter-amp';
+    const sized = runSheet(wholeOlder(file), table);
     const left = 'The wiring check leaves out transistor n, because its vds gives no number.';
     for (const [vds_d, said] of [
       ['nosuch', [`${left} The sheet does not define nosuch.`]],
@@ -136,7 +136,7 @@ describe('the voltages of a transistor are differences of node voltages', () => 
   });
 
   it('asks for the drain voltage where the sheet types none, before anything that waits on the transistor', () => {
-    const doc = resolvedSheet(sheet('mirrors-bias/widlar-current-source.json'), REFS).doc;
+    const doc = wholeOlder('mirrors-bias/widlar-current-source');
     const { vds: _, ...givens } = doc.givens!;
     const errors = runSheet(olderForm({ ...doc, givens }), table).warnings.filter(
       (w) => w.severity === 'error',

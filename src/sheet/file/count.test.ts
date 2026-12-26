@@ -10,13 +10,12 @@ import {
   type StatementPlace,
 } from '../count';
 import { structureMessage } from '../describe';
-import { libraryEntries, REFS } from '../library.fixtures';
-import { converted, ota as circuitOta, wired } from './circuits.fixtures';
-import { convertSheet } from './convert';
+import { wholeFile } from '../library.fixtures';
+import { ota as circuitOta, wired } from './circuits.fixtures';
 import { example } from './file.fixtures';
 import { FIND, type FileSheet } from './form';
-import { sheetFromNetlist } from './fromnetlist';
-import { LDO } from './fromnetlist.fixtures';
+import { filled } from './pair';
+import { ldoPair } from './fromnetlist.fixtures';
 import { pathOf, readSheet } from './read';
 
 interface Counted {
@@ -76,9 +75,8 @@ const withKeys = <T extends FileSheet>(file: T, list: Entries, name: string, key
 /** A file with the sheet of its bias block, which comes from the library. */
 function withBias(file: FileSheet): FileSheet {
   const name = 'mirrors-bias/nmos-bias-reference';
-  const { doc } = REFS.get(name) as { doc: unknown };
   const sheets = file.sheets?.map((copy) => ({ ...copy, sheet: withBias(copy.sheet) })) ?? [];
-  return { ...file, sheets: [...sheets, { name, sheet: convertSheet(doc, { path: name }).file! }] };
+  return { ...file, sheets: [...sheets, { name, sheet: wholeFile(name) }] };
 }
 const ota = withBias(example('five-transistor-ota'));
 
@@ -132,11 +130,11 @@ describe('a statement that is missing', () => {
   });
 
   it('is each empty field of a circuit from a netlist', () => {
-    const { file } = sheetFromNetlist(LDO);
+    const file = filled(ldoPair());
     const gmIds = ['M0', 'M1', 'M3', 'M7', 'MP'].map((name) => `transistors/${name}/gm_id`);
     expect(countOf(file)).toEqual({
       ...RIGHT,
-      left: [...gmIds, 'params/R1/value', 'params/R2/value'],
+      left: [...gmIds, 'elements/R1/value', 'elements/R2/value'],
     });
   });
 
@@ -148,10 +146,10 @@ describe('a statement that is missing', () => {
 
 describe('a statement that is one too many', () => {
   it('is what the design must reach, where Kirchhoff already gives it', () => {
-    const netlist = sheetFromNetlist(LDO).file!;
+    const netlist = filled(ldoPair());
     const full = {
       ...netlist,
-      params: netlist.params!.map((p) => ({ value: 1e5, ...p })),
+      elements: netlist.elements!.map((e) => ({ value: 1e5, ...e })),
       transistors: netlist.transistors!.map((t) => ('W' in t ? t : { ...t, gm_id: 12 })),
     } as FileSheet;
     expect(countOf(full)).toEqual(RIGHT);
@@ -160,9 +158,10 @@ describe('a statement that is one too many', () => {
     expect(tooMany).toHaveLength(1);
     expect(tooMany[0][0]).toBe('required/V(VOUT)');
     // The tool can find one of the resistors instead. The voltages give it without a search.
-    expect(tooMany[0]).toEqual(expect.arrayContaining(['params/R1/value', 'params/R2/value']));
+    expect(tooMany[0]).toEqual(expect.arrayContaining(['elements/R1/value', 'elements/R2/value']));
     expect(countStatements(readSheet(file).lines!).tooMany[0].balances).toContain('VFB');
-    expect(countOf(withKeys(file, 'params', 'R1', { value: FIND }))).toEqual(RIGHT);
+    const found = { ...file, params: [{ name: 'R_f', owner: 'choice', value: FIND }] } as FileSheet;
+    expect(countOf(withKeys(found, 'elements', 'R1', { value: 'R_f' }))).toEqual(RIGHT);
   });
 
   it('is a third quantity of a transistor, with the others that can go', () => {
@@ -185,9 +184,9 @@ describe('a statement that is one too many', () => {
 
   it('is a size before the mean of two outputs that one loop holds', () => {
     const path = 'multistage/fd-telescopic-ota';
-    const { doc } = REFS.get(path) as { doc: unknown };
-    const { file } = convertSheet(doc, { path, library: REFS });
-    const [conflict] = countOf(withKeys(file!, 'transistors', 'cascn', { W: 1e-5 })).tooMany;
+    const [conflict] = countOf(
+      withKeys(wholeFile(path), 'transistors', 'cascn', { W: 1e-5 }),
+    ).tooMany;
     const mean = conflict.indexOf('required/(V(outn) + V(outp))/2');
     expect(mean).toBeGreaterThan(conflict.indexOf('transistors/load/L'));
   });
@@ -284,8 +283,7 @@ describe('a choice that the tool finds', () => {
 
   /** Each value to find of a library sheet that needs a range, where no value has one. */
   const needsRange = (path: string, required: object = {}, found: readonly string[] = []) => {
-    const { doc } = libraryEntries().find((e) => e.path === path)!;
-    const file = converted(path, doc);
+    const file = wholeFile(path);
     const params = file.params!.map((x) => {
       const value = found.includes(x.name) ? FIND : x.value;
       return value === FIND ? { ...x, value, range: undefined } : x;
@@ -609,8 +607,7 @@ describe('a value that the tool finds', () => {
 
   it('is set by the nearest statement, and each statement sets only one value', () => {
     const path = 'otas/gain-boosted-cascode-ota';
-    const { doc } = REFS.get(path) as { doc: unknown };
-    const { feedback, ...file } = convertSheet(doc, { path, library: REFS }).file!;
+    const { feedback, ...file } = wholeFile(path);
     // The boosting amplifiers hold the sources of the cascodes.
     const gates = Object.fromEntries(Object.values(feedback!).map((gate) => [gate, FIND]));
     expect(foundIn({ ...file, imposed: { ...file.imposed, ...gates } })).toMatchObject({
@@ -666,10 +663,10 @@ describe('a value that the tool finds', () => {
   });
 
   it('is a resistor of the divider and not the reference of an LDO', () => {
-    const netlist = sheetFromNetlist(LDO).file!;
+    const netlist = filled(ldoPair());
     const file = {
       ...netlist,
-      params: netlist.params!.map((p) => ({ value: 1e5, ...p })),
+      elements: netlist.elements!.map((e) => ({ value: 1e5, ...e })),
       transistors: netlist.transistors!.map((t) => ('W' in t ? t : { ...t, gm_id: 12 })),
       required: { 'V(VOUT)': 1.5 },
     } as FileSheet;

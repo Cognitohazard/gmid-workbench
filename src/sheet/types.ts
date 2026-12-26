@@ -349,9 +349,6 @@ export function unitOfSides(
   return undefined;
 }
 
-/** The quoted names of `ps`, joined for a message: `"a"`, `"a" and "b"`, `"a", "b" and "c"`. */
-const quotedNames = (ps: readonly SheetVar[]): string => andList(ps.map((p) => `"${p.name}"`));
-
 /** Whether the params a constraint problem names lack a decision or carry two: a param with
  *  more than one of a design constraint, a solveFor and a hold carries two. */
 export function declarationWhy(
@@ -383,21 +380,16 @@ export function constraintIssue(
       const o = open(p);
       return o.ok ? [] : [{ p, ...(o.why ? { why: o.why } : {}) }];
     });
-  /** The params of `need` refused for their missing range: `kind` names them, `purpose` says what
-   *  the range is for. */
-  const needsRange = (
-    need: readonly { p: SheetVar; why?: string }[],
-    kind: 'solved' | 'hold',
-    purpose: [string, string],
-  ) => {
+  /** The params of `need` refused for their missing range. */
+  const needsRange = (need: readonly { p: SheetVar; why?: string }[]) => {
     const many = need.length > 1;
     const ps = need.map((n) => n.p);
     return rangeIssue(
       ps,
-      `${kind} ${many ? 'params' : 'param'} ${quotedNames(ps)} ${many ? 'need' : 'needs'} finite ` +
-        `min < max — ${many ? purpose[1] : purpose[0]}` +
+      `${andList(ps.map((p) => p.name))} ${many ? 'have' : 'has'} no range to search. ` +
+        `Give ${many ? 'each of them' : 'it'} a range, with its minimum below its maximum.` +
         need
-          .flatMap((n) => (n.why ? [`; no range can be read for "${n.p.name}" — ${n.why}`] : []))
+          .flatMap((n) => (n.why ? [` No range is known for ${n.p.name}: ${n.why}.`] : []))
           .join(''),
     );
   };
@@ -426,11 +418,7 @@ export function constraintIssue(
         `it; keep one relation`,
     );
   const unranged = rangeless(params.filter((p) => torn(p) || constrained(p)));
-  if (unranged.length)
-    return needsRange(unranged, 'solved', [
-      'they are the range it is searched in, not slider bounds',
-      'they are the range each is searched in, not slider bounds',
-    ]);
+  if (unranged.length) return needsRange(unranged);
   const held = params.filter(holds);
   const twice = held.find((p) => p.designConstraint !== undefined || torn(p));
   if (twice)
@@ -440,11 +428,7 @@ export function constraintIssue(
         `takes one of the three`,
     );
   const loose = rangeless(held);
-  if (loose.length)
-    return needsRange(loose, 'hold', [
-      'the range it is re-solved in during a corner check',
-      'the range each is re-solved in during a corner check',
-    ]);
+  if (loose.length) return needsRange(loose);
   const shapeless = held.find((p) => additiveCoefficient(p.hold, p.name) === undefined);
   if (shapeless)
     return issue(
@@ -1083,15 +1067,25 @@ export const nameAt = (address: string): string =>
     })
     .replaceAll('.', PROVIDE_SEP);
 
+/** Whether a value has its name from `nameAt`, and not from the designer. */
+export const isMadeName = (name: string): boolean => name.startsWith(PROVIDE_SEP);
+
 /** The address that a name of `nameAt` stands for, and any other name as it is. */
 export const addressOf = (name: string): string =>
-  name.startsWith(PROVIDE_SEP)
+  isMadeName(name)
     ? name
         .slice(PROVIDE_SEP.length)
         .replace(/___([0-9a-f]{4})|__/g, (_, code?: string) =>
           code === undefined ? '.' : String.fromCharCode(parseInt(code, 16)),
         )
     : name;
+
+/** The name that a value of a sheet has in the calculation. `at` is that name, or the address of the value in
+ *  a design, such as `M1.gm_id`. What the sheet does not have stays as it is. */
+export const nameIn = (
+  { params }: { readonly params: readonly { readonly name: string }[] },
+  at: string,
+): string => [at, nameAt(at)].find((name) => params.some((p) => p.name === name)) ?? at;
 
 /** A name in an expression, and not the exponent of a number. */
 const NAME = /(?<![\w.])[A-Za-z_]\w*/g;
@@ -1295,6 +1289,10 @@ export type CornerKey = readonly { param: string; end: 'lo' | 'hi'; value?: numb
 /** Separator between one axis's end and the next in a corner's name (`VDD=lo,CM_dc=hi`). */
 export const CORNER_SEP = ',';
 
+/** The name of one end of an axis, such as `VDD=lo`. */
+export const axisEndName = ({ param, end }: { param: string; end: 'lo' | 'hi' }): string =>
+  `${addressOf(param)}=${end}`;
+
 /** Where a finding about the operating axes is located: it is about every corner they span. */
 export const AXES_LOCATION = 'operatingAxes';
 
@@ -1355,7 +1353,7 @@ export function axisOrder(doc: Pick<SheetDoc, 'operatingAxes'>): {
 /**
  * Every point the operating range claims, in the one order every reader uses: the corners of the
  * axes first, 2^n of them with the first axis slowest, then the named range ends in document order.
- * A corner is named by the end of each axis it is at (`VDD=lo,CM_dc=hi`); a named end by its name.
+ * A corner is named by the end of each axis it is at (`VDD=lo,V(out)=hi`); a named end by its name.
  */
 export function rangePoints(doc: Pick<SheetDoc, 'operatingAxes' | 'operatingRange'>): RangePoint[] {
   const axes = axesOf(doc);
@@ -1369,7 +1367,7 @@ export function rangePoints(doc: Pick<SheetDoc, 'operatingAxes' | 'operatingRang
       }));
       const endOf = new Map(corner.map((c) => [c.param, c.end]));
       corners.push({
-        name: corner.map((c) => `${c.param}=${c.end}`).join(CORNER_SEP),
+        name: corner.map(axisEndName).join(CORNER_SEP),
         set: Object.fromEntries(
           order.map((a) => [a.param, endOf.get(a.param) === 'hi' ? a.hi : a.lo]),
         ),
@@ -1837,9 +1835,9 @@ export function rangeEndNames(
   const names = new Map<string, string>();
   const quantity = (param: string, expr: string, resolved: number | undefined): string => {
     const value = valueOf(expr, resolved);
-    return value === undefined
-      ? `${param}${UNIT_SPACE}=${UNIT_SPACE}${expr}`
-      : `${param}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(value, params.get(param)?.unit)}`;
+    const is =
+      value === undefined ? withAddresses(expr) : formatQuantity(value, params.get(param)?.unit);
+    return `${addressOf(param)}${UNIT_SPACE}=${UNIT_SPACE}${is}`;
   };
   // A corner is placed by its axes: the end of each axis it takes, in axis order. Its values name
   // it; where a value is not known, or two corners would read the same (an axis whose two ends
@@ -1855,7 +1853,9 @@ export function rangeEndNames(
     const known = c.corner.every(
       ({ param }) => valueOf(c.set[param], report?.set[param]) !== undefined,
     );
-    const which = c.corner.map((k) => `${k.end === 'lo' ? 'low' : 'high'} ${k.param}`).join(', ');
+    const which = c.corner
+      .map((k) => `${k.end === 'lo' ? 'low' : 'high'} ${addressOf(k.param)}`)
+      .join(', ');
     cornerNames.push({ name: c.name, values: quantities.join(', '), which, known });
   }
   for (const c of cornerNames) {
@@ -1881,7 +1881,7 @@ export function rangeEndNames(
             : undefined;
     const quantities = fixed[i].map(({ param, expr, value }) => quantity(param, expr, value));
     const which = end
-      ? `the ${end} end of the claimed ${first.param} range`
+      ? `the ${end} end of the claimed ${addressOf(first.param)} range`
       : `range end ${e.name}`;
     names.set(e.name, [...quantities, which].join(', '));
   });

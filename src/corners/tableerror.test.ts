@@ -25,11 +25,11 @@ import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { sizeDevice } from '../device';
 import { interpolate, shiftedGrid, type ShiftBy } from '../read';
 import { fixTable } from '../series';
-import { treeCheckResults, withParams, type SheetDoc } from '../sheet';
+import { treeCheckResults, type SheetDoc } from '../sheet';
 import type { FileSheet } from '../sheet/file';
-import { apart, converted, settings } from '../sheet/file/circuits.fixtures';
+import { apart, settings } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
-import { loadLibrary, notACircuit, REFS, sheet } from '../sheet/library.fixtures';
+import { loadLibrary, notACircuit, sheet, withNumbers } from '../sheet/library.fixtures';
 import type { LinedSheet } from '../sheet/lines';
 import { olderForm } from '../sheet/lines.fixtures';
 import type { DeviceTable } from '../types';
@@ -263,12 +263,9 @@ describe('a case with no estimate', () => {
   });
 
   it('is named where only one of the voltages is found on a shifted table', () => {
-    const lines = linesOfFile(
-      converted('otas/folded-cascode-ota', sheet('otas/folded-cascode-ota.json')),
-    );
     // On one shifted table, V(vbp) is then found and the other five voltages are not.
-    const short = withParams(lines, { L_cbn: 2e-7 });
-    const [{ gaps, checks }] = tableErrors(short, deviceOn(coarse), TT, none, REFS, TT);
+    const short = withNumbers(sheet('otas/folded-cascode-ota.json'), { L_cbn: 2e-7 });
+    const [{ gaps, checks }] = tableErrors(short, deviceOn(coarse), TT, none, undefined, TT);
     expect(gaps).toEqual([expect.objectContaining({ why: 'no-result' })]);
     expect(Object.keys(checks).length).toBeGreaterThan(0);
   });
@@ -521,9 +518,9 @@ describe('a library sheet', () => {
     ['multistage/rail-to-rail-input-stage', 'n_b__gds'],
     ['multistage/two-stage-miller-ota', 'out_share'],
   ])('has the errors of a design that is solved exactly: %s, %s', (path, name) => {
-    const lines = linesOfFile(converted(path, sheet(`${path}.json`)));
+    const lines = sheet(`${path}.json`);
     const [now, exact] = [{}, { settings }].map((options) => {
-      const [point] = tableErrors(lines, deviceOn(coarse), TT, none, REFS, TT, options);
+      const [point] = tableErrors(lines, deviceOn(coarse), TT, none, undefined, TT, options);
       return point.values[name].error;
     });
     expect(exact).toBeGreaterThan(0);
@@ -533,12 +530,12 @@ describe('a library sheet', () => {
   it('has the numbers of its corner check under its errors, and one entry for each point', () => {
     const { doc } = loadLibrary().find((s) => s.file === 'otas/differential-pair-tail.json')!;
     const dev = deviceOn(coarse, relabelled(coarse, 'ss'));
-    const runs = runConditions(doc, dev, [TT, SS], none, REFS, TT);
-    const errors = tableErrors(doc, dev, SS, none, REFS, TT, { runs });
+    const runs = runConditions(doc, dev, [TT, SS], none, undefined, TT);
+    const errors = tableErrors(doc, dev, SS, none, undefined, TT, { runs });
     expect(errors.map((p) => p.rangeEnd)).toEqual(runs[1].points.map((p) => p.rangeEnd));
     expect(errors.length).toBeGreaterThan(1);
     const only = (points: 'centre' | 'ends'): PointTableErrors[] =>
-      tableErrors(doc, dev, SS, none, REFS, TT, { runs, points });
+      tableErrors(doc, dev, SS, none, undefined, TT, { runs, points });
     expect([...only('centre'), ...only('ends')]).toEqual(errors);
     for (const p of errors) {
       expect(p.gaps.filter((g) => g.why === 'no-design' || g.why === 'no-answer')).toEqual([]);

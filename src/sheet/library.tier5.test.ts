@@ -17,10 +17,12 @@
 import { describe, it, expect } from 'vitest';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
 import { runSheet, withParams } from './index';
-import type { SheetDoc, SheetResult } from './types';
 import {
   table,
   relErr,
+  block,
+  regionOf,
+  regionsIn,
   VA_PER_L,
   BODY_FACTOR,
   vnthM,
@@ -28,6 +30,7 @@ import {
   cggOf,
   vthDemo,
   sheet as libSheet,
+  withNumbers,
 } from './library.fixtures';
 
 const loadSheet = (file: string) => libSheet(`applications/${file}`);
@@ -92,9 +95,9 @@ describe('tier5 goldens: Track & hold budget', () => {
   });
 
   it('reads the switch at its width and at the gate drive that the supply leaves', () => {
-    expect(res.sizing?.ok).toBe(true);
-    expect(relErr(res.values.W, 5e-6)).toBeLessThan(1e-9);
-    expect(res.values.vgs).toBeCloseTo(1.2 - 0.1, 9);
+    expect(block(res, 'sw').ok).toBe(true);
+    expect(relErr(res.values.sw__W, 5e-6)).toBeLessThan(1e-9);
+    expect(res.values.sw__vgs).toBeCloseTo(1.2 - 0.1, 9);
   });
 
   it('charge injection is half the channel charge cgg*(vgs - vth) dumped onto C_s', () => {
@@ -108,7 +111,7 @@ describe('tier5 goldens: Track & hold budget', () => {
 
   it('reads the same charge-injection step as the sampling-switch sheet for the same switch', () => {
     const sw = runSheet(
-      withParams(libSheet('stages/sampling-switch.json'), { W_sw: 5e-6, VDD: 1.2, V_in: 0.1 }),
+      withNumbers(libSheet('stages/sampling-switch.json'), { 'sw.W': 5e-6, VDD: 1.2, V_in: 0.1 }),
       table,
     );
     expect(relErr(sw.values.dv_inj, res.values.dV_qinj)).toBeLessThan(1e-12);
@@ -126,9 +129,9 @@ describe('tier5 goldens: Gm-C filter pole', () => {
   const vn_int = Math.sqrt(vnth_m ** 2 * (1e7 - 1 + 8e6 * Math.log(1e7 / 1)));
 
   it('pins gm from the cutoff spec and V* from the inversion choice', () => {
-    expect(res.sizing?.ok).toBe(true);
-    expect(relErr(res.values.gm, gm)).toBeLessThan(1e-9);
-    expect(relErr(res.values.gm_id, 12)).toBeLessThan(1e-9);
+    expect(block(res, 'in').ok).toBe(true);
+    expect(relErr(res.values.in__gm, gm)).toBeLessThan(1e-9);
+    expect(relErr(res.values.in__gm_id, 12)).toBeLessThan(1e-9);
   });
 
   it('integrates the thermal floor plus the 1/f tail over the band', () => {
@@ -156,10 +159,10 @@ describe('tier5 goldens: LDO (pass device + error amp)', () => {
   const A_loop = 1000 * 10 * (VA_PER_L * 0.5e-6 + 0.2);
 
   it('sizes the pass device at max load with the dropout as its vds', () => {
-    expect(res.sizing?.ok).toBe(true);
-    expect(res.sizing?.bias?.vds).toBe(0.2);
+    expect(block(res, 'pass').ok).toBe(true);
+    expect(block(res, 'pass').bias?.vds).toBe(0.2);
     expect(relErr(res.values.gm_pass, gm_pass)).toBeLessThan(1e-9);
-    expect(relErr(res.values.gm_id, 10)).toBeLessThan(1e-9);
+    expect(relErr(res.values.pass__gm_id, 10)).toBeLessThan(1e-9);
   });
 
   it('load regulation and DC loop gain follow the demo intrinsic gain', () => {
@@ -175,7 +178,7 @@ describe('tier5 goldens: StrongARM comparator', () => {
   it('integration time and regeneration constant are pure algebra', () => {
     expect(relErr(res.values.t_int, (2e-14 * 0.2) / 2e-5)).toBeLessThan(1e-9);
     expect(relErr(res.values.tau_reg, 2e-14 / 1e-3)).toBeLessThan(1e-9);
-    expect(relErr(res.values.gm_id, 12)).toBeLessThan(1e-9);
+    expect(relErr(res.values.in__gm_id, 12)).toBeLessThan(1e-9);
   });
 
   it('integration-phase noise is the kT/C thermal floor, body effect counted', () => {
@@ -188,7 +191,7 @@ describe('tier5 goldens: StrongARM comparator', () => {
         Math.sqrt((2 * PHYS.k * PHYS.T * GAMMA_DEFAULT * (1 + BODY_FACTOR)) / 2e-14),
       ),
     ).toBeLessThan(1e-3);
-    const { svth_m, gm } = res.values;
+    const { in__svth_m: svth_m, in__gm: gm } = res.values;
     expect(relErr(res.values.sigma_n, Math.sqrt((svth_m * gm) / (2 * 2e-14)))).toBeLessThan(1e-12);
   });
 });
@@ -198,13 +201,13 @@ describe('tier5 goldens: Preamp + latch comparator', () => {
   // Defaults: I_pre 60 uA at gm/ID 19.5, L 0.7 um, R_L 22 kohm, C_p 50 fF, VDD 1.8 V. The outputs
   // sit one resistor drop below the supply, at 0.48 V, and the pair has what is left above its tail.
   const gm = 6e-5 * 19.5;
-  const ro = (VA_PER_L * 0.7e-6 + (1.8 - 6e-5 * 2.2e4) - res.values.V_tail) / 6e-5;
+  const ro = (VA_PER_L * 0.7e-6 + (1.8 - 6e-5 * 2.2e4) - res.values['V(tail)']) / 6e-5;
   const Rout = 1 / (1 / 2.2e4 + 1 / ro);
 
   it('sizes the preamp and reports gm and gm/ID exactly', () => {
-    expect(res.sizing?.ok).toBe(true);
-    expect(relErr(res.values.gm, gm)).toBeLessThan(1e-9);
-    expect(relErr(res.values.gm_id, 19.5)).toBeLessThan(1e-9);
+    expect(block(res, 'in').ok).toBe(true);
+    expect(relErr(res.values.in__gm, gm)).toBeLessThan(1e-9);
+    expect(relErr(res.values.in__gm_id, 19.5)).toBeLessThan(1e-9);
   });
 
   it('gain and recovery delay both track the same output resistance', () => {
@@ -218,55 +221,55 @@ describe('tier5 goldens: Preamp + latch comparator', () => {
 // device, the preamplifier and the comparator and amplifier input devices, triode for the sampling
 // switch. The engine holds each to it with a physical check of its own, `region`, comparing the
 // drain-source voltage of the device against its saturation voltage.
-describe('tier5: the regions the application devices declare', () => {
-  /** The region each device of a sheet declares, keyed by block name ('' for the sheet's own). */
-  const declared = (doc: SheetDoc): Record<string, string> => {
-    const out: Record<string, string> = {};
-    if (doc.givens?.region) out[''] = doc.givens.region;
-    for (const b of doc.blocks ?? []) if (b.doc?.givens?.region) out[b.name] = b.doc.givens.region;
-    return out;
-  };
-  const regionOf = (r: SheetResult, device: string) =>
-    (device ? r.blocks!.find((u) => u.name === device)!.checks : r.checks).find(
-      (c) => c.id === 'region',
-    )!;
-
-  // Per sheet: the declaring device, its region, the drain-source voltage it compares, written from
+describe('tier5: the regions the application devices are held to', () => {
+  // Per sheet: the devices that are held to a region, that region, the drain-source voltage it compares, written from
   // the circuit, and the status at the defaults on this table.
   type Values = Record<string, number>;
   const CASES: Record<
     string,
-    [string, 'saturation' | 'triode', (v: Values) => number, 'pass' | 'fail']
+    [string[], 'saturation' | 'triode', (v: Values) => number, 'pass' | 'fail']
   > = {
-    'gm-c-filter-pole.json': ['', 'saturation', (v) => v.CM_dc - v.V_tail, 'pass'],
-    'ldo-pass-device-error-amp.json': ['', 'saturation', (v) => v.V_dropout, 'fail'],
-    'preamp-latch-comparator.json': ['', 'saturation', (v) => v.V_out - v.V_tail, 'pass'],
-    'sc-settling-to-ota-spec.json': ['in', 'saturation', (v) => v.V_out_dc, 'pass'],
-    'strongarm-comparator.json': ['', 'saturation', (v) => v.VDD - v.dV_int - v.V_tail, 'pass'],
-    'track-and-hold-budget.json': ['', 'triode', (v) => v.vds_test, 'pass'],
+    'gm-c-filter-pole.json': [['in', 'in_b'], 'saturation', (v) => v.CM_dc - v['V(tail)'], 'pass'],
+    'ldo-pass-device-error-amp.json': [['pass'], 'saturation', (v) => v.V_dropout, 'fail'],
+    'preamp-latch-comparator.json': [
+      ['in', 'in_b'],
+      'saturation',
+      (v) => v.V_out - v['V(tail)'],
+      'pass',
+    ],
+    'sc-settling-to-ota-spec.json': [['in'], 'saturation', (v) => v.V_out_dc, 'pass'],
+    'strongarm-comparator.json': [
+      ['in', 'in_b'],
+      'saturation',
+      (v) => v.VDD - v.dV_int - v['V(tail)'],
+      'pass',
+    ],
+    'track-and-hold-budget.json': [['sw'], 'triode', (v) => v.vds_test, 'pass'],
   };
 
   it.each(Object.keys(CASES))('%s', (file) => {
-    const [device, region, vds, status] = CASES[file];
+    const [devices, region, vds, status] = CASES[file];
     const doc = loadSheet(file);
-    expect(declared(doc)).toEqual({ [device]: region });
+    expect(regionsIn(doc)).toEqual(Object.fromEntries(devices.map((d) => [d, region])));
     const res = runSheet(doc, table);
-    const check = regionOf(res, device);
-    expect([check.kind, check.op, check.status]).toEqual([
-      'physical',
-      region === 'triode' ? '<=' : '>=',
-      status,
-    ]);
-    expect(check.lhsValue).toBeCloseTo(vds(res.values), 9);
+    for (const device of devices) {
+      const check = regionOf(res, device);
+      expect([check.kind, check.op, check.status]).toEqual([
+        'physical',
+        region === 'triode' ? '<=' : '>=',
+        status,
+      ]);
+      expect(check.lhsValue).toBeCloseTo(vds(res.values), 9);
+    }
   });
 
   it('the LDO pass device is held in saturation at the dropout voltage, which this table cannot do', () => {
-    // The dropout spec is the pass device's drain-source voltage, so the region it declares is the
+    // The dropout spec is the pass device's drain-source voltage, so its region is the
     // dropout requirement itself: 0.2 V against its saturation voltage, 2·UT plus the overdrive of
     // gm/ID 10 in the demo model, 0.235 V. On this table that fails, so the sheet is infeasible at
     // its defaults here; a quarter volt of dropout clears it.
     const res = runSheet(loadSheet('ldo-pass-device-error-amp.json'), table);
-    const check = res.checks.find((c) => c.id === 'region')!;
+    const check = regionOf(res, 'pass');
     const vdsat = 2 * UT + (VGS_GMID10_L05 - (0.4 + 0.02 * Math.log(0.5 / 0.18 + 1)));
     expect(relErr(check.rhsValue, vdsat)).toBeLessThan(1e-3);
     expect(check.status).toBe('fail');
@@ -276,7 +279,7 @@ describe('tier5: the regions the application devices declare', () => {
       withParams(loadSheet('ldo-pass-device-error-amp.json'), { V_dropout: 0.25 }),
       table,
     );
-    expect(wider.checks.find((c) => c.id === 'region')!.status).toBe('pass');
+    expect(regionOf(wider, 'pass').status).toBe('pass');
   });
 
   it('the track-and-hold switch is held in triode, where its on-resistance figure applies', () => {
@@ -284,7 +287,7 @@ describe('tier5: the regions the application devices declare', () => {
     // the device no longer behaves as a resistor and the sheet fails.
     const doc = loadSheet('track-and-hold-budget.json');
     const res = runSheet(withParams(doc, { vds_test: 0.9 }), table);
-    expect(res.checks.find((c) => c.id === 'region')!.status).toBe('fail');
+    expect(regionOf(res, 'sw').status).toBe('fail');
     expect(res.verdict?.verdict).toBe('non-compliant');
   });
 });

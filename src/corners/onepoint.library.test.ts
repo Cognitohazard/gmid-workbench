@@ -7,13 +7,12 @@ import { describe, expect, it } from 'vitest';
 import { Calculation } from '../sheet/calculate';
 import { openCircuit, type Circuit } from '../sheet/circuit';
 import { channelLookup } from '../sheet/eval';
-import { REFS, loadLibrary } from '../sheet/library.fixtures';
-import { linesOf, type LinedSheet } from '../sheet/lines';
+import { loadLibrary } from '../sheet/library.fixtures';
+import type { LinedSheet } from '../sheet/lines';
 import { onePointOf } from '../sheet/lines.fixtures';
 import { bindDeclaredPolarity } from '../sheet/polarity';
-import { resolveSheetRefs } from '../sheet/resolve';
 import { rootParts } from '../sheet/stretches';
-import { solvedValuesIn, withParams, type SheetDoc, type SheetResult } from '../sheet/types';
+import { solvedValuesIn, withParams, type SheetResult } from '../sheet/types';
 import { SLOW, TYPICAL, deviceOf, devices } from './conditions.fixtures';
 import { circuitOf } from '../sheet/held';
 import { heldAt } from './held';
@@ -52,26 +51,27 @@ function atDesign(circuit: Circuit, result: SheetResult, sheet: LinedSheet): str
   return 'shown';
 }
 
-function rowsOf(doc: SheetDoc): Record<string, string> {
+function rowsOf(doc: LinedSheet): Record<string, string> {
   const primary = devices[doc.polarity === 'p' ? 'p' : 'n'];
-  const runs = runConditions(doc, primary, [TYPICAL, SLOW], deviceOf, REFS, TYPICAL);
+  const runs = runConditions(doc, primary, [TYPICAL, SLOW], deviceOf, undefined, TYPICAL);
   const rows: Record<string, string> = {};
   for (const key of [TYPICAL, SLOW]) {
-    const { run, sized, design } = heldAt(doc, primary, key, deviceOf, REFS, TYPICAL, { runs });
+    const { run, sized, design } = heldAt(doc, primary, key, deviceOf, undefined, TYPICAL, {
+      runs,
+    });
     if (!design) return { design: 'no design' };
     if (key === TYPICAL) {
-      const written = linesOf(resolveSheetRefs(doc, REFS).doc);
       const resolve = projectingResolver(deviceOf, key);
       const circuit = openCircuit({
         ...bindDeclaredPolarity(
-          written,
+          doc,
           'n',
           channelLookup(resolve, valuesOf(tableAt(primary, key, undefined))),
         ),
         table: valuesOf(tableAt(primary, key, undefined)),
         resolveDevice: resolve,
       });
-      rows.design = atDesign(circuit, sized.result!, written);
+      rows.design = atDesign(circuit, sized.result!, doc);
     } else rows.ss = atFixedSizes(circuitOf(design));
     for (const end of run.result?.rangeEnds ?? [])
       rows[key === TYPICAL ? end.name : `${end.name}, ss`] = atFixedSizes(
@@ -84,13 +84,17 @@ function rowsOf(doc: SheetDoc): Record<string, string> {
 /** Each design point where a search isn't shown to have one root, with the first reason. At each of
  *  them, part of the range asks a transistor for values beyond its table. */
 const NOT_AT_DESIGN = {
-  'applications/strongarm-comparator': 'V_tail: table-reach',
-  'mirrors-bias/cascode-current-mirror': 'k_x: table-reach',
-  'multistage/two-stage-cascode-comp-ota': 'V_casco: table-reach',
-  'otas/current-mirror-ota': 'out_share: table-reach',
-  'otas/folded-cascode-ota': 'V_fold_r: table-reach',
-  'otas/telescopic-cascode-ota': 'V_ar: table-reach',
-  'stages/source-follower': 'vgs_est: table-reach',
+  'applications/strongarm-comparator': 'V(tail): table-reach',
+  'mirrors-bias/beta-multiplier-bias': 'V(src): table-reach',
+  'mirrors-bias/cascode-current-mirror': 'V(x): table-reach',
+  'mirrors-bias/wide-swing-cascode-mirror': 'V(nref): table-reach',
+  'multistage/two-stage-cascode-comp-ota': 'V(xo): table-reach',
+  'otas/degenerated-differential-pair': 'V(tail): table-reach',
+  'otas/folded-cascode-ota': 'V(cr): table-reach',
+  'otas/gain-boosted-cascode-ota': 'V(br): table-reach',
+  'otas/telescopic-cascode-ota': 'V(br): table-reach',
+  'stages/cs-amp-resistive-load': 'V(out): table-reach',
+  'stages/source-follower': 'V(out): table-reach',
 };
 
 describe('at most one operating point, over the library', () => {

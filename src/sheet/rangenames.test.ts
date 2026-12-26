@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { linesOfFile } from './file/file.fixtures';
-import { REFS, sheet, table } from './library.fixtures';
+import { sheet, table } from './library.fixtures';
 import { olderForm } from './lines.fixtures';
 import { namingRangeEnds, rangeEndNames, runSheet, type SheetDoc } from './index';
 
@@ -117,7 +117,7 @@ describe('rangeEndNames', () => {
 
   it('names a library sheet’s ends from its run, and says where an end a message quotes is', () => {
     const five = sheet('otas/five-transistor-ota.json');
-    const res = runSheet(five, table, undefined, REFS);
+    const res = runSheet(five, table);
     const names = rangeEndNames(five, res.rangeEnds);
     expect(names.get('CM_dc=lo')).toMatch(/^CM_dc\u00a0=\u00a0[^,]+\u00a0V$/);
     expect(names.get('CM_dc=hi')).toMatch(/^CM_dc\u00a0=\u00a0[^,]+\u00a0V$/);

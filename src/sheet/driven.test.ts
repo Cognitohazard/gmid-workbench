@@ -6,11 +6,11 @@ import { runSheet } from './index';
 import { openCircuit, type Circuit } from './circuit';
 import { oneWayOf } from './driven';
 import { evaluateSheet } from './eval';
-import { REFS, sheet, table } from './library.fixtures';
+import { wholeOlder } from './file/older.fixtures';
+import { table } from './library.fixtures';
 import { signedMirrorDemo } from '../demo';
 import { heldDocument, olderForm, onePointOf } from './lines.fixtures';
 import { linesOf } from './lines';
-import { resolveSheetRefs } from './resolve';
 import type { SheetDoc, SheetVar } from './types';
 
 /** A transistor with its current and width, or its current and gate voltage. */
@@ -76,9 +76,8 @@ function held(doc: SheetDoc, at: SheetDoc = doc): Circuit {
     byPolarity: (q: 'n' | 'p') => [q],
   });
   const primary = doc.polarity === 'p' ? pTable : table;
-  const full = resolveSheetRefs(doc, REFS).doc;
-  const base = evaluateSheet(full, primary, devices);
-  const { doc: fixed } = heldDocument(resolveSheetRefs(at, REFS).doc, base);
+  const base = evaluateSheet(doc, primary, devices);
+  const { doc: fixed } = heldDocument(at, base);
   return openCircuit({ doc: linesOf(fixed), table: primary, resolveDevice: devices });
 }
 
@@ -154,13 +153,13 @@ describe('a sheet with fixed sizes', () => {
 
   it('says nothing about a ratio of two voltages, or about one of two values that move together', () => {
     // The output node is a multiple of a gate voltage that the table gives.
-    const mirror = held(sheet('mirrors-bias/cascode-current-mirror.json'));
+    const mirror = held(wholeOlder('mirrors-bias/cascode-current-mirror.json'));
     expect(oneWayOf(mirror, 'p:k_x').across).toEqual({
       shown: false,
       reason: { kind: 'open', nodes: ['x'] },
     });
     expect(onePointOf(mirror).shown).toBe(true);
-    const ota = held(sheet('multistage/fd-telescopic-ota.json'));
+    const ota = held(wholeOlder('multistage/fd-telescopic-ota.json'));
     expect(oneWayOf(ota, 'p:V_s')).toMatchObject({
       earlier: ['p:V_a'],
       across: { shown: false, reason: { kind: 'open', nodes: [] } },

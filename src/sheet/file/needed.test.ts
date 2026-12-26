@@ -5,9 +5,9 @@ import { signedMirrorDemo } from '../../demo';
 import { countStatements } from '../count';
 import { lineText, verdictReason } from '../describe';
 import { evaluateLines } from '../eval';
-import { libraryEntries, table } from '../library.fixtures';
+import { table, wholeFile } from '../library.fixtures';
 import type { SheetResult } from '../types';
-import { converted, ota } from './circuits.fixtures';
+import { ota } from './circuits.fixtures';
 import { amplifier, linesOfFile } from './file.fixtures';
 import type { FileSheet } from './form';
 
@@ -98,12 +98,15 @@ describe('a gm that a transistor has to give', () => {
   it('leaves the gm/ID to a search where the line of the transistor states the gm too', () => {
     // The feedback factor reads the gate capacitance, so the stated gm follows the gm/ID.
     const path = 'applications/sc-settling-to-ota-spec';
-    const sheet = converted(path, libraryEntries().find((e) => e.path === path)!.doc);
-    const params = sheet.params!.map((q) => (q.name === 'gm_id_in' ? find(q.name, 'S/A') : q));
+    const sheet = wholeFile(path);
     const typed = run(sheet).values;
-    const required = { ...sheet.required, 'in.gm': typed.in__gm };
-    const { values, verdict } = run({ ...sheet, params, required } as FileSheet);
-    expect(values.gm_id_in / typed.gm_id_in).toBeCloseTo(1, 2);
+    const { values, verdict } = run({
+      ...sheet,
+      params: [...sheet.params!, find('g', 'S/A')],
+      transistors: sheet.transistors!.map((t) => (t.name === 'in' ? { ...t, gm_id: 'g' } : t)),
+      required: { ...sheet.required, 'in.gm': typed.in__gm },
+    } as FileSheet);
+    expect(values.g / typed.in__gm_id).toBeCloseTo(1, 2);
     expect(verdict!.verdict).toBe('feasible');
   });
 

@@ -9,7 +9,7 @@ import { namespaceUnit } from '../../namespace';
 import { asciiMinus, displayConversion, parseDisplay, spellUnit } from '../../units';
 import { FINGER } from '../lines';
 import { ELEMENT_UNITS, isConstantName, type CheckOp } from '../types';
-import type { FileChoice, FileElement, FileParam } from './form';
+import type { FileElement, FileParam } from './form';
 import { nodeRead } from './names';
 import { rescaled, rounded } from './scale';
 
@@ -79,21 +79,6 @@ export function freeName(wanted: string, taken: ReadonlySet<string>): string {
   let name = wanted;
   for (let i = 2; taken.has(name) || isConstantName(name); i++) name = `${wanted}_${i}`;
   return name;
-}
-
-/** The entry that keeps a number typed in `field`, or the mark `find`. Without `value` it is empty. */
-export function namedValue(
-  { name, owner, unit, displayUnit }: Field,
-  value: FileChoice['value'],
-  taken: ReadonlySet<string>,
-): FileParam {
-  return {
-    name: freeName(name, taken),
-    owner,
-    ...(value === undefined ? {} : { value }),
-    ...(unit === undefined ? {} : { unit }),
-    ...(displayUnit === undefined ? {} : { displayUnit }),
-  };
 }
 
 // ---------------------------------------------------------------------------------------------

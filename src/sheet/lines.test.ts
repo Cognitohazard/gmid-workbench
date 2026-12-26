@@ -13,7 +13,8 @@ import { devicePropertySensitivities, evaluateSheet, runSheet, sweepSheet } from
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import { inSheetNames, olderForm, writtenOf } from './lines.fixtures';
 import { linesOf, membersOf, isLine, ownLine, replaceTyped, type LinedSheet } from './lines';
-import { REFS, loadLibrary, sheet, table } from './library.fixtures';
+import { REFS, olderLibrary, wholeOlder } from './file/older.fixtures';
+import { table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
 import { sameStructure } from './types';
 import type { SheetBlock, SheetDoc, SheetGivens, SheetVar } from './types';
@@ -222,14 +223,14 @@ describe('a block that stays a sheet of its own', () => {
 });
 
 describe('the lines of the library', () => {
-  const resolved = loadLibrary().map(({ file, doc }) => ({
+  const resolved = olderLibrary().map(({ file, doc }) => ({
     file,
     doc: resolvedSheet(doc, REFS).doc,
   }));
 
   it('reads every embedded sheet of one transistor as a line', () => {
     let lines = 0;
-    for (const { file, doc } of loadLibrary()) {
+    for (const { file, doc } of olderLibrary()) {
       const form = linesOf(doc);
       const small = (doc.blocks ?? []).filter((b) => b.doc?.givens).map((b) => b.name);
       const named = form.transistors.filter((t) => t.name !== '').map((t) => t.name);
@@ -268,11 +269,11 @@ describe('the lines of the library', () => {
 
 describe('a line with two placements', () => {
   it('is one transistor of the pair, and the shared node carries the current of both', () => {
-    const doc = sheet('otas/differential-pair-tail.json');
-    const pair = line(linesOf(resolvedSheet(doc, REFS).doc), 'in');
+    const doc = wholeOlder('otas/differential-pair-tail');
+    const pair = line(linesOf(resolvedSheet(doc).doc), 'in');
     expect(pair.nodes).toHaveLength(2);
     expect(pair.states.id?.expr).toBe('tail__id/2');
-    const res = runSheet(doc, table, undefined, REFS);
+    const res = runSheet(doc, table);
     expect(res.values.in__id).toBeCloseTo((res.values.tail__id as number) / 2, 15);
     const atTail = (of: typeof res) => of.nodes?.balance?.find((b) => b.wire === 'tail');
     expect(atTail(res)?.branches.map((b) => b.terminal)).toEqual(['in[0].s', 'in[1].s', 'tail.d']);
@@ -286,7 +287,7 @@ describe('a line with two placements', () => {
         b.name === 'in' ? { ...b, params: { ...b.params, I_half: 'tail__id' } } : b,
       ),
     };
-    const off = runSheet(twice, table, undefined, REFS);
+    const off = runSheet(twice, table);
     expect(off.values.in__id).toBe(res.values.in__id);
     expect(off.warnings.map((w) => w.message)).toContainEqual(
       expect.stringMatching(
@@ -298,7 +299,7 @@ describe('a line with two placements', () => {
 
 describe('a line that has no small sheet', () => {
   const at = (path: string) => {
-    const lines = linesOf(resolvedSheet(sheet(path), REFS).doc);
+    const lines = linesOf(wholeOlder(path));
     return [lines, inSheetNames(lines)] as const;
   };
   const [ota, inNames] = at('otas/five-transistor-ota.json');
@@ -352,7 +353,7 @@ describe('a line that has no small sheet', () => {
 
 describe('a PMOS line whose voltages take the sign of the table', () => {
   it('reads its drain voltage at that sign, whatever the sheet types', () => {
-    const doc = sheet('multistage/class-ab-output-monticelli.json');
+    const doc = wholeOlder('multistage/class-ab-output-monticelli');
     const pmos = signedMirrorDemo(table);
     const at = (typed: number) => {
       const signed: SheetDoc = {
@@ -363,7 +364,7 @@ describe('a PMOS line whose voltages take the sign of the table', () => {
       const mp = line(linesOf(signed), 'mp');
       expect(mp).toMatchObject({ polarity: 'p', device: 'p' });
       expect(mp.states.vds?.expr).toBe('p_sign*(VDD - V_out)');
-      return runSheet(signed, table, (id) => (id === 'p' ? pmos : undefined), REFS);
+      return runSheet(signed, table, (id) => (id === 'p' ? pmos : undefined));
     };
     const res = at(1);
     expect(res.values.p_sign).toBe(-1);
@@ -376,14 +377,14 @@ describe('a PMOS line whose voltages take the sign of the table', () => {
 
 describe('a line in a block that is included by reference', () => {
   it('is sized in the sheet it is written in, and reports below that block', () => {
-    const doc = sheet('otas/telescopic-cascode-ota.json');
-    const form = linesOf(resolvedSheet(doc, REFS).doc);
+    const doc = wholeOlder('otas/telescopic-cascode-ota');
+    const form = linesOf(resolvedSheet(doc).doc);
     const bias = membersOf(form).find((m) => m.name === 'cbn');
     if (!bias || isLine(bias) || !bias.doc) throw new Error('cbn is a block with a sheet');
     expect(bias.ref).toBe('mirrors-bias/nmos-cascode-bias');
     expect(membersOf(bias.doc).map((m) => [m.name, isLine(m)])).toEqual([['base', true]]);
 
-    const res = runSheet(doc, table, undefined, REFS);
+    const res = runSheet(doc, table);
     const report = res.blocks?.find((b) => b.name === 'cbn');
     const base = report?.blocks?.find((b) => b.name === 'base');
     expect(base?.sizing?.ok).toBe(true);

@@ -2,6 +2,7 @@
 // is sized at one condition and checked at the other. The slow one has less current at each voltage.
 
 import { scaleQuantities, signedMirrorDemo } from '../demo';
+import { makeGrid } from '../grid';
 import { table } from '../sheet/library.fixtures';
 import type { ConditionKey, DeviceTable } from '../types';
 import { groupDevices, type DeviceLookup } from './index';
@@ -21,3 +22,19 @@ export const deviceOf: DeviceLookup = Object.assign((name: string) => devices[na
   byPolarity: (q: 'n' | 'p') => [q],
   nameOf: (x: string) => x,
 });
+
+/** The same device with its threshold moved by `dv`: everything the table held at a gate voltage
+ *  is now found `dv` higher. The vgs axis is shifted and the vth column with it — a process
+ *  condition that changes nothing else. */
+export function shiftedThreshold(t: DeviceTable, dv: number): DeviceTable {
+  const axisNames = new Set(t.grid.axes.map((a) => a.name));
+  const axes = t.grid.axes.map((a) =>
+    a.name === 'vgs' ? { name: a.name, values: a.values.map((v) => v + dv) } : a,
+  );
+  const quantities = new Map(
+    [...t.grid.quantities]
+      .filter(([k]) => !axisNames.has(k))
+      .map(([k, c]) => [k, k === 'vth' ? c.map((v) => v + dv) : c] as const),
+  );
+  return { ...t, grid: makeGrid(axes, quantities) };
+}

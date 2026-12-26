@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { boundsOf } from './bounds';
 import { readSheet, type FileSheet } from './file';
 import { evaluateLines } from './eval';
-import { converted, ota, settings, sizesOf, wired } from './file/circuits.fixtures';
-import { libraryEntries, table } from './library.fixtures';
+import { ota, settings, sizesOf, wired } from './file/circuits.fixtures';
+import { LIBRARY, table, wholeFile } from './library.fixtures';
 
 const all = (file: FileSheet) => boundsOf(readSheet(file).lines!, 1e-14);
 const bounds = (file: FileSheet) => all(file).of;
@@ -148,10 +148,10 @@ describe('an empty value', () => {
   });
 
   // Filling in what is missing can give the finished design back, so no bound can rule it out.
-  it.each(libraryEntries().filter(({ path }) => /five-tr|miller|folded/.test(path)))(
-    'never rules out the design that it was taken from: $path',
-    ({ path, doc }) => {
-      const file = converted(path, doc);
+  it.each([...LIBRARY.keys()].filter((path) => /five-tr|miller|folded/.test(path)))(
+    'never rules out the design that it was taken from: %s',
+    (path) => {
+      const file = wholeFile(path);
       const res = evaluateLines(readSheet(file).lines!, table, undefined, {
         settings,
         rangePoint: 'none',
@@ -185,8 +185,8 @@ describe('an empty value', () => {
 });
 
 describe('a contradiction of the typed values', () => {
-  it.each(libraryEntries())('is in no sheet of the library: $path', ({ path, doc }) => {
-    expect(all(converted(path, doc)).contradiction).toBeUndefined();
+  it.each([...LIBRARY.keys()])('is in no sheet of the library: %s', (path) => {
+    expect(all(wholeFile(path)).contradiction).toBeUndefined();
   });
 
   it('names each typed value once, where one of them gives several currents', () => {

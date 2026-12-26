@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { differencesOf, versionOf, type Difference } from './compare';
 import { amplifier, damage, example, numbersFrom } from './file.fixtures';
 import type { FileSheet } from './form';
-import { readSheet, readText } from './read';
+import { readSheet } from './read';
 import { writeSheet } from './write';
 
 /** The differences of two sheets as lines, after a check that the versions agree with the list. */
@@ -82,7 +82,7 @@ describe('two sheets with the same version', () => {
 
   it('is the sheet that was written and read again', () => {
     const sheet = example('two-stage-ota');
-    expect(between(sheet, readText(writeSheet(sheet)).file!)).toEqual([]);
+    expect(between(sheet, readSheet(JSON.parse(writeSheet(sheet))).file!)).toEqual([]);
   });
 
   // The version is stored in the files of designers. If this one changes, each of them holds a version

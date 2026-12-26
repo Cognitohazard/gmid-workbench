@@ -45,7 +45,7 @@ import {
   type LineStructureOptions,
   type SheetTree,
 } from './structure';
-import { PATH_SEP } from './types';
+import { PATH_SEP, isMadeName } from './types';
 import { nodeId } from './voltages';
 
 export type { StatementPlace } from './relations';
@@ -155,16 +155,23 @@ function countOf(
   const marked = all.open.filter(({ p }) => p.open !== 'empty');
   const isTop = marked.some(({ lv }) => !lv.parent);
   const lengths = new Set(isTop ? [...setBy(sheet, 'L').keys()].map((name) => `p:${name}`) : []);
-  // Where a statement gives one of two values, the length is the one to pick, because the search from the
-  // requirements finds a length.
-  const lengthsFirst = (a: Relation, b: Relation): number =>
-    Number(lengths.has(b.reads[0])) - Number(lengths.has(a.reads[0]));
-  const finds = all.finds().sort(lengthsFirst);
-  const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...unread, ...finds];
-  const given = [...stated, ...givenByParts(all, stated)];
+  // The search from the requirements finds a length and no other value. So a length counts as set first, and
+  // another value counts only after the usual statements that the lines of transistors lack.
+  const finds = all.finds();
+  const isLength = (r: Relation): boolean => lengths.has(r.reads[0]);
+  const others = finds.filter((r) => !isLength(r));
+  const typed = [
+    ...said.filter((r) => !out.has(r)),
+    ...all.known,
+    ...unread,
+    ...finds.filter(isLength),
+  ];
+  const stated = [...typed, ...others];
+  const given = [...typed, ...givenByParts(all, stated)];
   const { under } = decomposeGraph(graphOf(given));
-  const places = under.length ? placesToSet(all, new Set(under)) : [];
-  const relations = [...given, ...places];
+  const { onLines, elsewhere } = placesToSet(all, new Set(under));
+  const places = [...onLines, ...elsewhere];
+  const relations = [...given, ...onLines, ...others, ...elsewhere];
   const settled = settledIn(relations);
   for (const r of said) if (settled.isOver(r)) conflicts.push(settled.wayFrom(r));
 
@@ -504,7 +511,12 @@ function tooManyOf(
   last: StatementPlace | undefined,
 ): TooMany | undefined {
   const { tree, nodes } = all;
-  const statements = relations.flatMap((r) => r.at ?? []);
+  // A number of a design and the field that it stands in are one statement, and the field stands for it.
+  const places = relations.flatMap((r) => r.at ?? []);
+  const wordsOf = (at: StatementPlace): string => lineText(placeLine(at));
+  const inFields = places.filter(({ name, key = '' }) => ![name, key].some(isMadeName));
+  const fields = new Set(inFields.map(wordsOf));
+  const statements = places.filter((at) => inFields.includes(at) || !fields.has(wordsOf(at)));
   if (!statements.length) return undefined;
   /** Whether the line of a transistor states more than the two quantities that most have. */
   const isFull = ({ sheet, name }: StatementPlace): boolean => {
@@ -638,9 +650,12 @@ const BRANCH: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
  * Each place where a statement can stand that sets something in `under`, the usual ones first. A designer
  * gives each transistor its length and one more statement, mostly its gm/ID. Then come the open values,
  * the voltages that come from outside, the currents, the other node voltages, and the rest of what a
- * transistor can state.
+ * transistor can state. `onLines` has the usual ones of the transistors.
  */
-function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
+function placesToSet(
+  all: Relations,
+  under: ReadonlySet<string>,
+): Readonly<Record<'onLines' | 'elsewhere', readonly Relation[]>> {
   const out = new Map<string, Relation>();
   const add = (reads: string[], at: StatementPlace): void => {
     const id = `+:${at.sheet}${at.list}/${at.name}/${at.key}`;
@@ -670,6 +685,7 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
     const ids = usual.map((q) => `d:${lv.path}${q}`);
     addQuantity(lv, line.name, usual[under.has(ids[0]) ? 0 : 1], ids);
   }
+  const onLines = [...out.values()];
   for (const { id, p, lv } of all.open) add([id], placeOfValue(lv, p));
 
   const addNodes = (kind: NodeKind, isIn = (_wire: string): boolean => true): void => {
@@ -696,7 +712,7 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
   addNodes('balanced');
   // In a circuit, only the nodes give a drain voltage.
   for (const q of [...(all.nodes.size ? [] : ['vds']), 'gm_id', 'W']) addEach(q);
-  return [...out.values()];
+  return { onLines, elsewhere: [...out.values()].slice(onLines.length) };
 }
 
 // ---------------------------------------------------------------------------------------------

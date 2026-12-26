@@ -1,7 +1,7 @@
 // The netlist of an LDO and its test bench, as a schematic editor writes it, and the sheet from it.
 
-import type { FileSheet } from './form';
 import { sheetFromNetlist } from './fromnetlist';
+import type { Pair } from './pair';
 
 export const LDO = `** sch_path: ldo_bench.sch
 **.subckt ldo_bench
@@ -39,8 +39,9 @@ XR2 VFB GND GND sky130_fd_pr__res_high_po_0p35 L=195 mult=1 m=1
 .GLOBAL GND
 .end`;
 
-/** The sheet from this netlist. The gm/ID of five transistors and two resistances are left to set. */
-export const ldoSheet = (): FileSheet => (sheetFromNetlist(LDO) as { file: FileSheet }).file;
+/** The sheet and the design from this netlist. The gm/ID of five transistors and two resistances are left to
+ *  set. */
+export const ldoPair = (): Pair => sheetFromNetlist(LDO).pair!;
 
 /** A five-transistor OTA with its bias diode, and the voltages of its two inputs. */
 export const otaNetlist = (vinp = '1.1', vinn = '1.1'): string => `5T OTA

@@ -40,6 +40,7 @@ import { treeOf, type NameMeaning, type SheetTree } from './structure';
 import {
   MAX_BLOCK_DEPTH,
   childPath,
+  isMadeName,
   splitProvide,
   type SheetDoc,
   type UnitsNotChecked,
@@ -142,8 +143,15 @@ function unitReader(tree: UnitTree): UnitReader {
   const unitOfName = (name: string, path: string, post: boolean): UnitRead | undefined => {
     const m = tree.meaning(name, path, post);
     switch (m.kind) {
-      case 'param':
-        return statedUnit(name, m.at.params.find((p) => p.name === m.name)?.unit);
+      case 'param': {
+        const param = m.at.params.find((p) => p.name === m.name);
+        // A number of a design that has no name in the sheet, such as a limit, takes the unit of the other
+        // side where it states none.
+        const isTyped = param?.unit === undefined && isMadeName(name);
+        return isTyped && typeof param?.value === 'number'
+          ? read(String(param.value), path).unit
+          : statedUnit(name, param?.unit);
+      }
       case 'equation':
         return unitOfEquation(m);
       case 'device':

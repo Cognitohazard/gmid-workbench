@@ -11,12 +11,15 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  block,
+  designOf,
+  wholeFile,
+  LIBRARY,
   libraryEntries,
   loadLibrary,
   sheet,
   table,
   va,
-  REFS,
   VGS_GMID10_L05,
 } from '../sheet/library.fixtures';
 import { linesOfFile, oneTransistor, searching, sought } from '../sheet/file/file.fixtures';
@@ -25,15 +28,13 @@ import { generateDemoDevice, withoutColumns } from '../demo';
 import {
   runSheet,
   bindingCheck,
-  resolvedSheet,
   sheetFile,
-  validateSheet,
   withParams,
   type LinedSheet,
-  type SheetDoc,
   type SheetRefEntry,
   type SheetVar,
 } from '../sheet';
+import { nameAt } from '../sheet/types';
 import type { DeviceResolver } from '../sheet/eval';
 import type { DeviceTable } from '../types';
 import {
@@ -41,6 +42,7 @@ import {
   marginSpeaksFor,
   NOT_SEARCHABLE,
   pickTopology,
+  pickedDesign,
   rankCandidates,
   requirementOf,
   searchable,
@@ -58,7 +60,9 @@ const valuesOnly = (over: Partial<sheetFile.FileSheet>): LinedSheet =>
 // The searchable set, read through the core's own curation predicate rather than restated here:
 // the amplifier and buffer classes, minus the composable leaf with no supply branch and the
 // sampling switch (a passive element between two nodes, with no quiescent current to report).
-const SEARCHABLE: SheetRefEntry[] = libraryEntries().filter((e) => searchable(e.path));
+const SEARCHABLE = libraryEntries()
+  .filter((e) => searchable(e.path))
+  .map(({ path }) => ({ path, doc: sheet(`${path}.json`) }));
 
 /** One library sheet through the picker, by its on-disk `group/file.json` path, budgeted by
  *  evaluations only. The candidate reports the library id — the same path without the
@@ -71,10 +75,12 @@ const pick = (
   on: DeviceTable = table,
 ) =>
   pickTopology(spec, { path: file.replace(/\.json$/, ''), doc: sheet(file) }, on, undefined, {
-    refs: REFS,
     ...(critical === undefined ? {} : { critical }),
     ...(evalBudget === undefined ? {} : { evalBudget }),
   });
+
+/** A sheet that one evaluation takes a few milliseconds for. */
+const CS = 'stages/cascode-cs-amp.json';
 
 /** The fields of the vocabulary that are targets. */
 const TARGETS = SPEC_FIELDS.filter((f) => 'critical' in f).map((f) => f.name);
@@ -160,9 +166,7 @@ describe('the requirement of a target', () => {
     for (const { path, doc } of SEARCHABLE)
       for (const name of TARGETS) {
         if (!doc.params.some((p) => p.name === name)) continue;
-        const own = doc.checks.filter(
-          (c) => c.kind !== 'physical' && [c.lhs, c.rhs].some((e) => e.trim() === name),
-        );
+        const own = doc.checks.filter((c) => [c.lhs, c.rhs].some((e) => e.trim() === name));
         expect(own, `${path} ${name}`).toHaveLength(1);
         expect(requirementOf(doc, name)).toBe(own[0]);
         rows += 1;
@@ -170,7 +174,7 @@ describe('the requirement of a target', () => {
     expect(rows).toBeGreaterThan(SEARCHABLE.length);
   });
 
-  it('is not a physical limit that reads the name, and a condition has none', () => {
+  it('is not there for a condition, such as the supply or an end of the common-mode range', () => {
     const ota = sheet('otas/five-transistor-ota.json');
     for (const name of ['VDD', 'CL', 'CM_lo', 'CM_hi']) {
       expect(ota.params.some((p) => p.name === name)).toBe(true);
@@ -179,18 +183,23 @@ describe('the requirement of a target', () => {
   });
 
   // A target that the spec does not give is advisory. A critical requirement of a searchable sheet
-  // that is not a target still rejects a design, so each one is named here with its reason.
+  // that is not a target is a limit of the circuit and still rejects a design, so each one is named
+  // here.
   it('is the only critical requirement of a sheet, save the rules it names', () => {
-    const rules: string[] = [];
-    for (const { path, doc } of SEARCHABLE) {
-      const walk = (d: SheetDoc, at: string): void => {
-        rules.push(...d.checks.filter((c) => c.kind === 'spec').map((c) => `${at} ${c.id}`));
-        for (const b of d.blocks ?? []) if (b.doc) walk(b.doc, `${at}/${b.name}`);
-      };
-      walk(markTargets(resolvedSheet(doc, REFS).doc, []), path);
-    }
-    // A loop gain that comes back up to 1 makes the phase margin at the first crossing untrue.
-    expect(rules).toEqual(['multistage/two-stage-cascode-comp-ota loop-gain-peak']);
+    const rules = new Set<string>();
+    const walk = (d: LinedSheet): void => {
+      for (const c of d.checks) if (c.kind === 'spec') rules.add(c.id);
+      for (const b of d.blocks) if (b.doc) walk(b.doc);
+    };
+    for (const { doc } of SEARCHABLE) walk(markTargets(doc, []));
+    expect([...rules].sort()).toEqual([
+      'branch-headroom', // The supply holds the voltages stacked in one branch.
+      'fold-current', // The folding branch carries more current than the input transistor takes.
+      'loop-gain-peak', // A loop gain that comes back up to 1 makes the phase margin untrue.
+      'no-dead-zone', // The ranges of the two input pairs meet.
+      'stack-fits',
+      'stacked-headroom',
+    ]);
   });
 
   it('is not a requirement that reads only conditions, which stays as the sheet states it', () => {
@@ -215,7 +224,7 @@ describe('the requirement of a target', () => {
 
   it('takes the mark of the designer over the kind in the sheet', () => {
     const ota = sheet('otas/five-transistor-ota.json');
-    const kinds = (d: SheetDoc) => Object.fromEntries(d.checks.map((c) => [c.id, c.kind]));
+    const kinds = (d: LinedSheet) => Object.fromEntries(d.checks.map((c) => [c.id, c.kind]));
     const before = kinds(ota);
     expect(before['noise-spec']).toBe('advisory');
     expect(before['gbw-spec']).toBe('spec');
@@ -226,8 +235,8 @@ describe('the requirement of a target', () => {
       vn_target: true,
       Av_target: false,
     });
-    // The targets that are not among the fields are advisory, whatever their mark, and the physical
-    // limits keep their kind.
+    // The targets that are not among the fields are advisory, whatever their mark, and what is no
+    // target keeps its kind.
     expect(kinds(marked)).toEqual({
       ...before,
       'gbw-spec': 'advisory',
@@ -237,9 +246,45 @@ describe('the requirement of a target', () => {
       'offset-spec': 'advisory',
       'pm-spec': 'advisory',
     });
-    expect(Object.values(before)).toContain('physical');
+    const follower = sheet('multistage/flipped-voltage-follower.json');
+    expect(kinds(markTargets(follower, []))['branch-headroom']).toBe('spec');
     // The library sheet is shared, so it is not changed.
     expect(kinds(ota)).toEqual(before);
+  });
+});
+
+describe('the design that a result opens as', () => {
+  const PATH = 'otas/five-transistor-ota';
+  const circuit = LIBRARY.get(PATH)!;
+  const example = designOf(PATH);
+  const spec = { GBW_target: 2e7, Av_target: 40, A_max: 1 } as PickerSpec;
+  const specApplied = ['GBW_target', 'Av_target'] as PickerCandidate['specApplied'];
+  const opened = (knobs: Record<string, number>, critical?: CriticalTargets) =>
+    pickedDesign({ sheet: circuit, design: example }, { knobs, specApplied }, spec, critical);
+
+  it('has the values of the spec and those that were found, at their places', () => {
+    const design = opened({ [nameAt('in.gm_id')]: 12, L_ld: 8e-7 });
+    const { range, note } = example.values!['in.gm_id'] as { range: object; note: string };
+    expect(design.values).toEqual({
+      ...example.values,
+      GBW_target: 2e7,
+      Av_target: 40,
+      'in.gm_id': { value: 12, range, note },
+      L_ld: { value: 8e-7, range: { min: 1.8e-7, max: 2e-6 } },
+    });
+  });
+
+  it('has each target as the search read it', () => {
+    const design = opened({}, { GBW_target: false });
+    const kinds = (doc: LinedSheet) => doc.checks.map((c) => [c.id, c.kind]);
+    const { lines, findings } = sheetFile.readSheet(circuit, design);
+    expect(findings).toEqual([]);
+    expect(kinds(lines!)).toEqual(
+      kinds(markTargets(sheet(`${PATH}.json`), specApplied, { GBW_target: false })),
+    );
+    // The sheet already says that the noise is advisory.
+    expect(design.requirements).not.toHaveProperty('noise-spec');
+    expect(design.requirements).toHaveProperty('input-sat-margin', 0.1);
   });
 });
 
@@ -282,8 +327,7 @@ describe('spec application', () => {
     }),
   });
   const ignoredReason = (param: SheetVar): string =>
-    pickTopology({ CL: 1e-12 }, minimal(param), table, undefined, { refs: REFS }).specIgnored[0]
-      .reason;
+    pickTopology({ CL: 1e-12 }, minimal(param), table, undefined).specIgnored[0].reason;
 
   it('refuses a spec name a sheet declares as an implementation choice', () => {
     const doc = valuesOnly({ params: [{ name: 'CL', owner: 'choice', value: 2e-12, unit: 'F' }] });
@@ -319,7 +363,7 @@ describe('spec application', () => {
       { path: 'otas/five-transistor-ota', doc: sheet('otas/five-transistor-ota.json') },
       table,
       undefined,
-      { refs: REFS, evalBudget: 1 },
+      { evalBudget: 1 },
     );
     expect(c.specIgnored.map((m) => m.name)).toEqual(['nonsense']);
     expect(c.specIgnored[0].reason).toContain('not one of the spec fields');
@@ -327,8 +371,6 @@ describe('spec application', () => {
 });
 
 describe('the search', () => {
-  const CS = 'stages/cascode-cs-amp.json';
-
   // The five-transistor OTA is INFEASIBLE at its shipped defaults on the demo device, binding
   // `offset-spec` at -143%: three sigmas of the Pelgrom offset of the input pair and the mirror
   // load, plus the systematic offset, come out at 24.26 mV against a 10 mV target. `vos_target` is
@@ -363,8 +405,6 @@ describe('the search', () => {
     const low = runSheet(
       withParams(sheet('otas/five-transistor-ota.json'), { ...RELAXED, ...c.knobs }),
       table,
-      undefined,
-      REFS,
     ).rangeEnds?.find((e) => e.name === 'CM_dc=lo');
     const gbw = low?.checks.find((k) => k.id === 'gbw-spec')?.lhsValue;
     expect(gbw).toBeGreaterThanOrEqual(5e6);
@@ -394,10 +434,10 @@ describe('the search', () => {
     });
     expect(c.verdict).toBe('closed');
     expect(c.specCoverage).toEqual({ consumed: 9, supplied: 9 });
-    expect(Object.keys(c.knobs)).toEqual(['I_tail', 'gm_id_in', 'L_in', 'L_ld']);
+    expect(Object.keys(c.knobs)).toEqual(['I_tail', 'L_in', 'L_ld', nameAt('in.gm_id')]);
     expect(c.knobs.I_tail).toBeCloseTo(1.184375e-5, 12);
-    expect(c.knobs.gm_id_in).toBe(18);
-    expect(c.knobs.L_in).toBeCloseTo(1.69667e-6, 11);
+    expect(c.knobs[nameAt('in.gm_id')]).toBe(18);
+    expect(c.knobs.L_in).toBeCloseTo(2e-6, 12);
     expect(c.knobs.L_ld).toBeCloseTo(2e-6, 12);
     expect(c.atRangeFloor).toEqual([]);
     // The knob values above are a SEARCH OUTCOME: where this search lands on this sheet, pinned
@@ -405,12 +445,7 @@ describe('the search', () => {
     // own about the design, which is why the re-evaluation below is the check that they describe
     // a feasible one.
 
-    const hand = runSheet(
-      withParams(sheet('otas/five-transistor-ota.json'), c.knobs),
-      table,
-      undefined,
-      REFS,
-    );
+    const hand = runSheet(withParams(sheet('otas/five-transistor-ota.json'), c.knobs), table);
     expect(hand.verdict?.verdict).toBe('feasible');
     expect(bindingCheck(hand)).toBeUndefined();
   });
@@ -474,7 +509,7 @@ describe('the search', () => {
         { path: 'stages/cascode-cs-amp', doc: sheet(CS) },
         table,
         undefined,
-        { refs: REFS, msBudget: 10, now: () => (t += 4) },
+        { msBudget: 10, now: () => (t += 4) },
       );
     };
     const c = run();
@@ -510,7 +545,7 @@ describe('the search', () => {
       { path: 'otas/five-transistor-ota', doc: sheet(f) },
       table,
       undefined,
-      { refs: REFS, msBudget: 60, now: () => (t += 20) },
+      { msBudget: 60, now: () => (t += 20) },
     );
     expect(withClock.verdict).toBe('did-not-close');
     expect(withClock.budgetExhausted).toBe(true);
@@ -547,7 +582,7 @@ describe('the search', () => {
       expect(c.worstMargin?.id).toBe('offset-spec');
       expect(c.cause).toContain(`evaluations. ${at}, offset fails: `);
       expect(c.cause).toMatch(/^The search stopped at its limit of \d+ evaluations\. /);
-      const hand = runSheet(withParams(sheet(f), c.knobs), table, undefined, REFS);
+      const hand = runSheet(withParams(sheet(f), c.knobs), table);
       expect(bindingCheck(hand)?.id).toBe(c.worstMargin?.id);
       expect(bindingCheck(hand)?.marginPct).toBeCloseTo(c.worstMargin?.marginPct ?? NaN, 9);
     }
@@ -725,35 +760,35 @@ describe('the search', () => {
   it('still refuses a sheet whose operating range does not validate', () => {
     // The search leaves the range out until its last step, but a sheet with a structurally broken
     // range is a broken sheet: it must not come back closed because the search set that part aside.
-    const doc = olderForm({
+    const doc = linesOfFile({
+      formatVersion: 3,
       title: 'broken-range',
-      polarity: 'n',
-      params: [{ name: 'k', value: 5, min: 1, max: 9, role: 'choice' }],
-      equations: [],
-      checks: [{ id: 'floor', kind: 'spec', lhs: 'k', op: '>=', rhs: '1' }],
-      operatingRange: [{ name: 'bad@name', set: { k: '2' } }],
-    } as SheetDoc);
+      params: [
+        { name: 'k', owner: 'choice', value: 5, range: { min: 1, max: 9 } },
+        { name: 'T_op', owner: 'spec', value: 2, operatingRange: { min: 'nothing', max: 3 } },
+      ],
+      checks: [{ id: 'floor', kind: 'critical', lhs: 'k', op: '>=', rhs: 1 }],
+    });
     const c = pickTopology({}, { path: 'synthetic/broken-range', doc }, table);
     expect(c.verdict).not.toBe('closed');
-    expect(c.cause).toContain('bad@name');
+    expect(c.verdict).toBe('could-not-be-searched');
+    expect(c.cause).toContain('nothing');
   });
 
-  // On a library sheet: with a gain target of 19, the current-mirror OTA meets every critical spec
-  // where it is sized on the demo device, and its upper range end cannot be answered there (the tail
-  // node finds no landing). That end does not show that the design fails, and it does not show that
+  // On a library sheet: with a looser offset target, the five-transistor OTA meets every critical spec
+  // where it is sized on the demo device. The upper end of its range is asked at 1.6 V, and the tail
+  // node has no answer there. That end does not show that the design fails, and it does not show that
   // it passes, so the row stays open and says where.
   it('does not close a sheet that has no answer at a range end, and names the end', () => {
-    const f = 'otas/current-mirror-ota.json';
-    const asked = { Av_target: 19 };
-    const own = runSheet(withParams(sheet(f), asked), table, undefined, REFS);
+    const f = 'otas/five-transistor-ota.json';
+    const asked = { vos_target: 0.04, CM_hi: 1.6 };
+    const own = runSheet(withParams(sheet(f), asked), table);
     expect(own.designPoint?.verdict).toBe('compliant');
     expect(own.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'undetermined']);
     const c = pick(f, { ...ownTargets(f), ...asked });
     expect(c).toMatchObject({ verdict: 'did-not-close', sheetVerdict: 'undetermined', knobs: {} });
     expect(c.bindingCheck).toBeUndefined();
-    expect(c.cause).toMatch(
-      /^At CM_dc\u00a0=\u00a01\.35\u00a0V, the design is undetermined\. No value of V_tail /,
-    );
+    expect(c.cause).toMatch(/^At CM_dc\u00a0=\u00a01\.6\u00a0V, the design is undetermined\. /);
     // A current says nothing of an end with no answer, so none is tried.
     expect(c.evals).toBe(4);
     expect(c.budgetExhausted).toBe(false);
@@ -766,9 +801,9 @@ describe('the search', () => {
     const f = 'otas/folded-cascode-ota.json';
     const c = pick(f, ownTargets(f));
     expect(c.verdict).toBe('closed');
-    expect(Object.keys(c.knobs)).toContain('gm_id_in');
+    expect(Object.keys(c.knobs)).toContain(nameAt('in.gm_id'));
     const doc = markTargets(sheet(f), c.specApplied);
-    const hand = runSheet(withParams(doc, c.knobs), table, undefined, REFS);
+    const hand = runSheet(withParams(doc, c.knobs), table);
     expect(hand.verdict?.verdict).toBe('feasible');
     expect(hand.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
   });
@@ -853,8 +888,6 @@ describe('the search', () => {
         }),
       },
       table,
-      undefined,
-      { refs: REFS },
     );
     expect(c.verdict).toBe('could-not-be-searched');
     expect(c.cause).toBe(
@@ -875,22 +908,20 @@ describe('the search', () => {
   });
 
   // A cell has room for one cause and one fix. A supply too low for the sheets gives the longest
-  // reasons: a transistor outside its table, and stacks of blocks that do not fit.
+  // reasons: no voltage is left across a current source of a block.
   it('keeps each reason to one cause and one fix, and says where to read the rest', () => {
     const at = (file: string) => pick(file, { VDD: 0.5 }, 60);
-    const outside = at('otas/five-transistor-ota.json');
-    expect(outside.cause).toBe(
-      'Transistor ld asks for a drain-source voltage of \u22120.4\u00a0V. ' +
-        'Change the voltage of node vdd or of node out, or load a table of transistor ld that ' +
-        'holds a drain-source voltage of \u22120.4\u00a0V. Open the sheet for the full reason.',
+    const single = at('otas/five-transistor-ota.json');
+    expect(single.bindingCheck?.id).toBe('bias.voltage across iref');
+    expect(single.cause).toMatch(
+      / voltage across iref of bias fails: it is \u2212110\.1\u00a0mV, and at least 0\u00a0V is required\. /,
     );
-    // A requirement of a block has the block's own label, and both of its sides.
     const stack = at('multistage/fd-telescopic-ota.json');
-    expect(stack.bindingCheck?.id).toBe('cbn.stack-fits');
+    expect(stack.bindingCheck?.id).toBe('cbn.voltage across icb');
     expect(stack.cause).toMatch(
-      / stack under the supply of cbn fails: it is 500\u00a0mV, and at least 1\.16\d*\u00a0V is required\. /,
+      / voltage across icb of cbn fails: it is \u2212695\.1\u00a0mV, and at least 0\u00a0V is required\. /,
     );
-    for (const c of [outside, stack, at('otas/folded-cascode-ota.json')]) {
+    for (const c of [single, stack, at('otas/folded-cascode-ota.json')]) {
       expect(c.cause!.length).toBeLessThan(280);
       expect(c.cause).toMatch(/ Open the sheet for the full reason\.$/);
     }
@@ -966,11 +997,10 @@ describe('the search', () => {
       { path: 'otas/five-transistor-ota', doc: sheet('otas/five-transistor-ota.json') },
       nmos,
       onlyNmos,
-      { refs: REFS },
     );
     expect(c.verdict).toBe('could-not-be-searched');
     expect(c.cause).toBe(
-      'No p-channel device is loaded, and blocks ldr and ld declare that type. Load a p-channel table.',
+      'No p-channel device is loaded, and transistors ldr and ld declare that type. Load a p-channel table.',
     );
     expect(c.evals).toBe(1);
   });
@@ -1005,7 +1035,7 @@ describe('a critical and an advisory target', () => {
 
     // The same point, evaluated on its own with the marks on its sheet, has the same verdict.
     const doc = markTargets(sheet(OTA), advisory.specApplied, { GBW_target: false });
-    const hand = runSheet(withParams(doc, { ...FAST, ...advisory.knobs }), table, undefined, REFS);
+    const hand = runSheet(withParams(doc, { ...FAST, ...advisory.knobs }), table);
     expect(hand.verdict?.verdict).toBe('feasible');
     expect(hand.values.GBW).toBe(miss.value);
   });
@@ -1036,7 +1066,7 @@ describe('a critical and an advisory target', () => {
 
     // At the same point, the sheet with its own kinds is non-compliant, and for that reason.
     const at = { ...spec, ...c.knobs };
-    const own = runSheet(withParams(sheet(pair), at), table, undefined, REFS);
+    const own = runSheet(withParams(sheet(pair), at), table);
     expect(own.verdict?.verdict).toBe('non-compliant');
     expect(bindingCheck(own)?.id).toBe('linrange-spec');
 
@@ -1048,10 +1078,11 @@ describe('a critical and an advisory target', () => {
     ]);
     expect(noisy.missed!.length).toBeGreaterThan(1);
 
-    // A physical limit still rejects.
-    const wall = pick(pair, { GBW_target: 3e6, CM_lo: 1.2 }, 1);
+    // A physical limit still rejects. At this supply, the current source of the bias would need less
+    // than 0 V across it.
+    const wall = pick(CS, { VDD: 0.9 }, 1);
     expect(wall.verdict).toBe('did-not-close');
-    expect(wall.bindingCheck?.id).toBe('cm-not-below');
+    expect(wall.bindingCheck?.id).toBe('cb.voltage across iref');
   });
 
   it('report an advisory target that gives no number', () => {
@@ -1081,10 +1112,10 @@ describe('the current back-off', () => {
     // (VA + V_tail)/(VA + vgs of its diode reference) of what the reference is programmed to,
     // so the limit sits at 0.75 over that fraction, about 0.815. The six probes from the
     // sliders' floor (0.6, 0.8, 0.9, 0.85, 0.825, 0.8125) leave 0.825 as the last feasible one.
-    const at = runSheet(withParams(doc, c.knobs), table, undefined, REFS);
+    const at = runSheet(withParams(doc, c.knobs), table);
     const delivered = at.values.tail__id / c.knobs.I1;
     const VA = va(0.5e-6);
-    expect(delivered).toBeCloseTo((VA + at.values.V_tail) / (VA + VGS_GMID10_L05), 3);
+    expect(delivered).toBeCloseTo((VA + at.values['V(tail)']) / (VA + VGS_GMID10_L05), 3);
     expect(0.75 / delivered).toBeGreaterThan(0.8125);
     expect(0.75 / delivered).toBeLessThanOrEqual(0.825);
     expect(c.knobs.I1).toBeCloseTo(0.825 * 2e-5, 12);
@@ -1093,10 +1124,12 @@ describe('the current back-off', () => {
     // The 1:3 survives the back-off as the circuit delivers it. Each mirror output misses its
     // share of the reference by its own drain voltage against the reference's diode drop — the
     // tail at the tail node, the load at the 0.9 V output — so what the load delivers over what
-    // the tail delivers is K2·(VA + 0.9)/(VA + V_tail), the reference's own drop cancelling.
-    const stages = at.values.ld2__id / at.values.tail__id;
-    expect(Math.abs(stages / ((3 * (VA + 0.9)) / (VA + at.values.V_tail)) - 1)).toBeLessThan(1e-6);
-    expect(c.I_q).toBeCloseTo(at.values.tail__id + at.values.ld2__id, 12); // both delivered
+    // the tail delivers is K2·(VA + 0.9)/(VA + V(tail)), the reference's own drop cancelling.
+    const stages = block(at, 'ld2.load').id / at.values.tail__id;
+    expect(Math.abs(stages / ((3 * (VA + 0.9)) / (VA + at.values['V(tail)'])) - 1)).toBeLessThan(
+      1e-6,
+    );
+    expect(c.I_q).toBeCloseTo(at.values.tail__id + block(at, 'ld2.load').id, 12); // both delivered
     expect(c.atRangeFloor).toEqual([]);
   });
 
@@ -1110,7 +1143,7 @@ describe('the current back-off', () => {
     expect(Object.keys(c.knobs)).toEqual(['I1']);
     expect(c.worstMargin?.id).toBe('gbw-spec');
     expect(c.missed?.map((m) => m.id)).toEqual(['systematic-offset']);
-    const at = runSheet(withParams(sheet(f), c.knobs), table, undefined, REFS).values;
+    const at = runSheet(withParams(sheet(f), c.knobs), table).values;
     expect(c.missed![0].value).toBe(at.vos_sys);
     expect(at.vos_sys).toBeGreaterThan(at.vos_sys_target);
     expect(at.GBW).toBeGreaterThanOrEqual(5e6);
@@ -1132,14 +1165,13 @@ describe('the current back-off', () => {
   it('stops at the smallest width of the table, and rejects a design that is narrower', () => {
     const f = 'stages/source-follower.json';
     const spec = { Av_target: 0.6 };
-    const W = runSheet(withParams(sheet(f), { ...spec, I_bias: 5e-6 }), table, undefined, REFS)
-      .sizing!.W;
+    const { W } = block(runSheet(withParams(sheet(f), { ...spec, I_bias: 5e-6 }), table), 'in');
     const c = pick(f, spec, undefined, undefined, {
       ...table,
       meta: { ...table.meta, minWidth: W },
     });
     expect(c.verdict).toBe('closed');
-    expect(c.worstMargin?.id).toBe('min-width');
+    expect(c.worstMargin?.id).toBe('in.min-width');
     expect(c.knobs.I_bias).toBeGreaterThanOrEqual(5e-6);
     expect(c.knobs.I_bias).toBeLessThan(5.2e-6);
     expect(c.atRangeFloor).toEqual([]);
@@ -1179,10 +1211,9 @@ describe('the current back-off', () => {
 describe('over the whole searchable set', () => {
   /** Every candidate for one spec. A caller drains its own list — there is no collect-all
    *  entry point — so the suite drains one the same way the app does. */
-  const pickAll = (spec: PickerSpec, sheets: readonly SheetRefEntry[], evalBudget?: number) =>
+  const pickAll = (spec: PickerSpec, sheets: typeof SEARCHABLE, evalBudget?: number) =>
     sheets.map((s) =>
       pickTopology(spec, s, table, undefined, {
-        refs: REFS,
         ...(evalBudget === undefined ? {} : { evalBudget }),
       }),
     );
@@ -1460,21 +1491,24 @@ describe('reading the results', () => {
 });
 
 describe('a sheet that does not validate as it will be searched', () => {
-  // The five-transistor OTA with a tolerance that is not a number on its gain check: validation
-  // raises an error on that requirement's entry and on nothing else. The picker refuses the sheet
-  // before any search, at every spec: the answer is that one entry cannot be read, never a search
-  // that could not close.
-  const doc0 = sheet('otas/five-transistor-ota.json');
-  const doc: SheetDoc = {
-    ...doc0,
-    checks: doc0.checks.map((c) => (c.id === 'gain-spec' ? { ...c, tolPct: -1 } : c)),
+  const five = 'otas/five-transistor-ota.json';
+  /** The five-transistor OTA with a mistake in its file, and what the reader says of the file. */
+  const mistaken = (change: (f: sheetFile.FileSheet) => sheetFile.FileSheet) => {
+    const { lines, findings } = sheetFile.readSheet(change(wholeFile(five.replace('.json', ''))));
+    return { findings, doc: lines! };
   };
+  const { doc: doc0 } = mistaken((f) => f);
+  // A tolerance below zero on the gain requirement: the reader raises an error on that entry and on
+  // nothing else. The picker refuses the sheet before any search, at every spec: the answer is that
+  // one entry cannot be read, never a search that could not close.
+  const { doc, findings } = mistaken((f) => ({
+    ...f,
+    checks: f.checks!.map((c) => (c.id === 'gain-spec' ? { ...c, tolPct: -1 } : c)),
+  }));
   const bad = (spec: PickerSpec) =>
-    pickTopology(spec, { path: 'synthetic/bad-tolerance', doc }, table, undefined, { refs: REFS });
+    pickTopology(spec, { path: 'synthetic/bad-tolerance', doc }, table, undefined);
   const plain = (spec: PickerSpec) =>
-    pickTopology(spec, { path: 'otas/five-transistor-ota', doc: doc0 }, table, undefined, {
-      refs: REFS,
-    });
+    pickTopology(spec, { path: 'otas/five-transistor-ota', doc: doc0 }, table, undefined);
   const relaxed: PickerSpec = {
     VDD: 1.8,
     CL: 2e-12,
@@ -1489,53 +1523,48 @@ describe('a sheet that does not validate as it will be searched', () => {
     // Without the error, the same sheet closes at both specs.
     expect(plain(relaxed).verdict).toBe('closed');
     expect(plain({}).verdict).toBe('closed');
-    const finding = validateSheet(doc).find((w) => w.severity === 'error');
-    expect(finding?.location).toBe('gain-spec');
+    const [finding, ...others] = findings;
+    expect(finding.location).toBe('gain-spec');
+    expect(others).toEqual([]);
     for (const spec of [relaxed, {}]) {
       const c = bad(spec);
       expect(c.verdict).toBe('could-not-be-searched');
-      expect(c.cause).toBe(finding?.message);
+      expect(c.cause).toBe(finding.message);
       // One screening evaluation and no search.
       expect(c.evals).toBe(1);
       expect(c.knobs).toEqual({});
       expect(c.bindingCheck).toBeUndefined();
-      expect(c.worstMargin).toBeUndefined();
+      expect(marginSpeaksFor(c)).toBe(false);
     }
   });
 
-  // The OTA with its load capacitance written as text: validation raises an error on that param's
-  // entry. The picker validates the sheet as it will be searched, with the spec applied.
-  const badLoad: SheetDoc = {
-    ...doc0,
-    params: doc0.params.map((p) =>
-      p.name === 'CL' ? { ...p, value: 'abc' as unknown as number } : p,
-    ),
-  };
-  const withBadLoad = (spec: PickerSpec) =>
-    pickTopology(spec, { path: 'synthetic/bad-load', doc: badLoad }, table, undefined, {
-      refs: REFS,
-    });
+  // The OTA with no value for its load capacitance. The picker reads the sheet as it will be
+  // searched, with the spec applied.
+  const { doc: openLoad } = mistaken((f) => ({
+    ...f,
+    params: f.params!.map((p) => (p.name === 'CL' ? { name: 'CL', owner: 'spec', unit: 'F' } : p)),
+  }));
+  const withOpenLoad = (spec: PickerSpec) =>
+    pickTopology(spec, { path: 'synthetic/open-load', doc: openLoad }, table, undefined);
 
-  it('searches a sheet whose only invalid entry the spec replaces, as if the entry were valid', () => {
-    // The relaxed spec supplies CL, so the sheet the search meets is valid: it closes as the
+  it('searches a sheet whose only missing value the spec gives, as if the sheet had it', () => {
+    // The relaxed spec gives CL, so the sheet that is searched is complete: it closes as the
     // shipped sheet does, with the same knobs and the same evaluations.
     expect(relaxed.CL).toBeDefined();
-    const c = withBadLoad(relaxed);
+    const c = withOpenLoad(relaxed);
     const ref = plain(relaxed);
     expect(c.verdict).toBe('closed');
     expect(c.cause).toBeUndefined();
     expect([c.knobs, c.evals, c.worstMargin]).toEqual([ref.knobs, ref.evals, ref.worstMargin]);
   });
 
-  it('refuses a sheet whose invalid entry the spec leaves in place, with no search', () => {
-    const finding = validateSheet(badLoad).find((w) => w.severity === 'error');
-    expect(finding?.message).toContain('"CL"');
-    const c = withBadLoad({});
+  it('refuses a sheet with a missing value that the spec does not give, with no search', () => {
+    const c = withOpenLoad({});
     expect(c.verdict).toBe('could-not-be-searched');
-    expect(c.cause).toBe(finding?.message);
+    expect(c.cause).toContain('CL is left to set. Give it a value.');
     expect(c.evals).toBe(1);
     expect(c.knobs).toEqual({});
     expect(c.bindingCheck).toBeUndefined();
-    expect(c.worstMargin).toBeUndefined();
+    expect(marginSpeaksFor(c)).toBe(false);
   });
 });

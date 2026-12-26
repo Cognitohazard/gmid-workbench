@@ -217,8 +217,8 @@ function declaredOn(doc: LinedSheet): SimplificationName[] {
  *  None applied; named only. */
 export function separatedBy(doc: LinedSheet, names: readonly string[]): SimplificationName[] {
   // Whatever the sheet declares: the full circuit's result reads the same with a declaration as
-  // without one. A sheet file can declare none.
-  if (names.length < 2 || doc.fromFile) return [];
+  // without one.
+  if (names.length < 2) return [];
   const own = (set: readonly string[]): string[] => set.filter((n) => sheetOf(n) === '');
   return SIMPLIFICATION_NAMES.filter((s) => {
     const sets = circuitGraph(doc, { assume: [s] }).searched.map(own);
@@ -1384,7 +1384,7 @@ function stageOf(u: Unknown): SearchData['stage'] {
 function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): SearchData {
   const unit = unitOfRelation(u.doc, u.lhs, u.rhs);
   const { tree } = ctx.run.circuit;
-  const law = lawIn(tree, u.path, u.p.name);
+  const law = lawIn(ctx.run.circuit, u.path, u.p.name);
   const { wires } = u.range;
   const level = tree.levels.get(u.path);
   return {

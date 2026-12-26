@@ -2,7 +2,7 @@
 // the evaluation's own records: the causes its searches wrote, its device's sizing, its equations
 // and the names it withheld, its checks, and its blocks' own lists under their names.
 
-import { checkUnit } from './labels';
+import { checkUnit, unitOfCheck } from './labels';
 import { DERIVED_FORMS, type FallbackNote } from '../derive';
 import { BASE_KEYS, SLOPES_OF_GM, TABLE_AFFIX } from '../namespace';
 import {
@@ -71,13 +71,7 @@ import {
 } from './lines';
 import { expressionSites } from './sites';
 import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } from './structure';
-import {
-  expressionProblem,
-  problemAt,
-  unitOfRelation,
-  unitsNotChecked,
-  type ExpressionProblem,
-} from './units';
+import { expressionProblem, problemAt, unitsNotChecked, type ExpressionProblem } from './units';
 import { widthsNotChecked } from './widths';
 import { fallbacksBehind } from './calculated';
 import { sidesOf } from './checks';
@@ -635,6 +629,8 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       const [lhs, rhs] = sidesOf(r);
       const added = engineCheck(r.id, line);
       const required = added === REGION_CHECK_ID ? regionRequirement(line) : undefined;
+      const own = checks.find((c) => c.id === r.id)?.unit;
+      const sides = { lhs, rhs, unit: r.transistor === undefined ? own : 'V' };
       out.push({
         kind: 'requirement',
         path: [],
@@ -656,13 +652,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
                   ...(r.transistor !== undefined ? { transistor: r.transistor } : {}),
                   ...(r.currentSource !== undefined ? { currentSource: r.currentSource } : {}),
                   ...(r.tableError !== undefined ? { tableError: r.tableError } : {}),
-                  unit:
-                    checkUnit(placeOf(at), {
-                      lhs,
-                      rhs,
-                      unit:
-                        r.transistor !== undefined ? 'V' : checks.find((c) => c.id === r.id)?.unit,
-                    }) ?? (isLine(at) ? undefined : unitOfRelation(at, lhs, rhs)),
+                  unit: isLine(at) ? checkUnit(placeOf(at), sides) : unitOfCheck(at, sides),
                 }),
         }),
       });
@@ -1109,8 +1099,9 @@ const resolveIn = (items: readonly Item[], path: string): Item[] =>
     i.status === 'withheld' &&
     (i.path.length === 0 ||
       (i.kind === 'sheet' && i.path.length === 1) ||
-      // An item of a block can wait on one of this sheet, such as a node voltage.
-      i.on.some((o) => o.frame === 'parent' || !o.path.length))
+      // An item of a block or of a transistor can wait on one outside it, such as a node voltage or
+      // another transistor.
+      i.on.some((o) => o.frame === 'parent' || o.path[0] !== i.path[0]))
       ? {
           ...i,
           on: distinct(
@@ -2110,7 +2101,13 @@ export function inSheetNames(sheet: LinedSheet, warnings: readonly QAWarning[]):
     if (member) parts.add(member.name);
     if (!isLine(at)) for (const { name } of at.unsupported ?? []) parts.add(name);
   }
-  return warnings.map((w) => ({ ...w, message: withDotsAt(w.message, (name) => parts.has(name)) }));
+  // What the reader of the file says can be about a name with two underscores in it.
+  const said = (sheet.leftOut ?? []).map((x) => x.message);
+  return warnings.map((w) =>
+    said.some((message) => w.message.includes(message))
+      ? w
+      : { ...w, message: withDotsAt(w.message, (name) => parts.has(name)) },
+  );
 }
 
 /**
@@ -2346,8 +2343,9 @@ const pointVerdict = (
   held ? endVerdict(items, sheet) : atPoint(verdictOf(items, unreadIn(sheet, items), simplified));
 
 /** The items of the block at `path` in a list, named within the block: the list's items under that
- *  path, the path taken off them and off what each withheld one waits on. The block's own sheet item
- *  waits on its parent, named as the parent names it, so its pointers are kept as they are. */
+ *  path, the path taken off them and off what each withheld one waits on. An item outside the block keeps
+ *  its name in the run's list, and the pointer says so. The block's own sheet item waits on its parent,
+ *  named as the parent names it, so its pointers are kept as they are. */
 function itemsWithin(items: readonly Item[], path: readonly string[]): Item[] {
   const inside = (r: { path: readonly string[] }): boolean =>
     r.path.length >= path.length && path.every((p, k) => r.path[k] === p);
@@ -2356,7 +2354,13 @@ function itemsWithin(items: readonly Item[], path: readonly string[]): Item[] {
     if (own.status !== 'withheld' || ownSheet(own)) return own;
     return {
       ...own,
-      on: own.on.map((o) => (inside(o) ? { ...o, path: o.path.slice(path.length) } : o)),
+      on: own.on.map((o): WithheldOn =>
+        inside(o)
+          ? { ...o, path: o.path.slice(path.length) }
+          : o.frame
+            ? o
+            : { ...o, frame: 'run' },
+      ),
     };
   });
 }

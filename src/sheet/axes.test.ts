@@ -9,9 +9,10 @@ import { generateDemoDevice } from '../demo';
 import { aggregateConditionRuns, groupDevices, runConditions, type ConditionKey } from '../corners';
 import { choiceMap } from '../find';
 import type { DeviceTable } from '../types';
-import { REFS, namedEnds, sheet, table } from './library.fixtures';
+import { sheet, table } from './library.fixtures';
 import { readSheet, type FileParam, type FileSheet } from './file';
 import { linesOfFile, sought } from './file/file.fixtures';
+import { namedEnds, wholeOlder } from './file/older.fixtures';
 import type { LinedSheet } from './lines';
 import { olderForm } from './lines.fixtures';
 import { evaluateSheet, runSheet, sheetSensitivities, sweepSheet, validateSheet } from './index';
@@ -135,9 +136,9 @@ const axisErrors = (doc: SheetDoc | LinedSheet): string[] =>
 
 describe('operating axes — the corners of a claimed box, checked on the sized design', () => {
   it('one axis on CM_dc answers exactly as the two named ends it replaces', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
-    const axis = runSheet(doc, table, undefined, REFS);
-    const ends = runSheet(namedEnds(doc), table, undefined, REFS);
+    const doc = wholeOlder('otas/five-transistor-ota.json');
+    const axis = runSheet(doc, table);
+    const ends = runSheet(namedEnds(doc), table);
     expect(axis.rangeEnds?.map((e) => e.name)).toEqual(['CM_dc=lo', 'CM_dc=hi']);
     expect(axis.rangeEnds?.map((e) => e.corner)).toEqual([
       [{ param: 'CM_dc', end: 'lo', value: 1.0 }],
@@ -147,48 +148,51 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
   });
 
   it.each(MOVED)('%s: its CM_dc axis answers exactly as the named ends it replaces', (file) => {
-    const doc = sheet(file);
+    const doc = wholeOlder(file);
     expect(doc.operatingRange).toBeUndefined();
     expect(doc.operatingAxes?.map((a) => [a.param, a.lo, a.hi])).toEqual([
       ['CM_dc', 'CM_lo', 'CM_hi'],
     ]);
-    expect(doc.operatingAxes?.[0].note).toBeTruthy();
     for (const t of [table, ekv]) {
-      const axis = runSheet(doc, t, undefined, REFS);
-      const ends = runSheet(namedEnds(doc), t, undefined, REFS);
+      const axis = runSheet(doc, t);
+      const ends = runSheet(namedEnds(doc), t);
       expect(facts(axis)).toEqual(facts(ends));
     }
   });
 
   it('two axes give four corners, an end that reads another axis following it', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
-    doc.operatingAxes = [
-      { param: 'VDD', lo: '1.62', hi: '1.98' },
-      { param: 'CM_dc', lo: '1.0', hi: 'VDD - 0.45' },
-    ];
-    expect(rangePoints(doc).map((p) => p.name)).toEqual([
+    const across: Record<string, Ends> = {
+      VDD: { min: 1.62, max: 1.98 },
+      CM_dc: { min: 1, max: 'VDD - 0.45' },
+    };
+    const doc = sheet('otas/five-transistor-ota.json', (f) => ({
+      ...f,
+      params: f.params!.map((p) =>
+        p.name in across ? ({ ...p, operatingRange: across[p.name] } as FileParam) : p,
+      ),
+    }));
+    const { rangeEnds = [] } = runSheet(doc, table);
+    expect(rangeEnds.map((e) => e.name)).toEqual([
       'VDD=lo,CM_dc=lo',
       'VDD=lo,CM_dc=hi',
       'VDD=hi,CM_dc=lo',
       'VDD=hi,CM_dc=hi',
     ]);
-    const res = runSheet(doc, table, undefined, REFS);
-    expect(res.rangeEnds?.map((e) => e.corner?.map((c) => c.value))).toEqual([
-      [1.62, 1.0],
+    expect(rangeEnds.map((e) => e.corner?.map((c) => c.value))).toEqual([
+      [1.62, 1],
       [1.62, 1.62 - 0.45],
-      [1.98, 1.0],
+      [1.98, 1],
       [1.98, 1.98 - 0.45],
     ]);
-    expect(res.rangeEnds?.[1].set).toEqual({ VDD: 1.62, CM_dc: 1.62 - 0.45 });
-    expect(res.rangeEnds?.[1].set.CM_dc).toBeCloseTo(1.17, 12);
+    expect(rangeEnds[1].set).toEqual({ VDD: 1.62, CM_dc: 1.62 - 0.45 });
   });
 
   it('an end that reads a value the design computes is an error, and no corner runs', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
-    const base = runSheet(withoutRange(doc), table, undefined, REFS);
+    const doc = wholeOlder('otas/five-transistor-ota.json');
+    const base = runSheet(withoutRange(doc), table);
     doc.operatingAxes = [{ param: 'CM_dc', lo: 'CM_lo', hi: 'CM_in' }];
     expect(axisErrors(doc).length).toBeGreaterThan(0);
-    const res = runSheet(doc, table, undefined, REFS);
+    const res = runSheet(doc, table);
     expect(notRun(res)).toBe(true);
     expect(res.verdict?.verdict).toBe(base.verdict?.verdict);
   });
@@ -198,7 +202,9 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
       file({ V: { min: 'S + 2', max: 'V_hi' }, S: { min: 0, max: 'V - 4' } }),
     ).lines!;
     const errs = axisErrors(doc);
-    expect(errs.some((m) => m.includes('"V"') && m.includes('"S"'))).toBe(true);
+    expect(errs).toContainEqual(
+      expect.stringContaining('operating ranges of V and S read each other'),
+    );
     expect(notRun(runSheet(doc, dev))).toBe(true);
   });
 
@@ -211,15 +217,16 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
       }),
     ).lines!;
     const errs = axisErrors(doc);
-    expect(errs.some((m) => ['"V"', '"S"', '"x_floor"'].every((p) => m.includes(p)))).toBe(true);
+    expect(errs).toContainEqual(expect.stringMatching(/ranges of .*V.* read each other/));
+    for (const name of ['V', 'S', 'x_floor']) expect(errs.join()).toContain(name);
     expect(notRun(runSheet(doc, dev))).toBe(true);
   });
 
   it('an axis on a param the engine solves is an error', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
+    const doc = wholeOlder('otas/five-transistor-ota.json');
     doc.operatingAxes = [{ param: 'V_tail', lo: '0.3', hi: '0.5' }];
     expect(axisErrors(doc).some((m) => m.includes('V_tail'))).toBe(true);
-    expect(notRun(runSheet(doc, table, undefined, REFS))).toBe(true);
+    expect(notRun(runSheet(doc, table))).toBe(true);
   });
 
   it('a corner whose low end lies above its high end is undetermined; the others run', () => {
@@ -268,13 +275,13 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     // Every named end is evaluated as before: no corner appears, the order is the document's,
     // and the answer is the axis form's, end for end.
     for (const file of MOVED) {
-      const doc = namedEnds(sheet(file));
+      const doc = namedEnds(wholeOlder(file));
       expect(rangePoints(doc).map((p) => [p.name, p.corner])).toEqual([
         ['cm-lo', undefined],
         ['cm-hi', undefined],
       ]);
       for (const t of [table, ekv]) {
-        const res = runSheet(doc, t, undefined, REFS);
+        const res = runSheet(doc, t);
         expect(res.rangeEnds?.map((e) => e.name)).toEqual(['cm-lo', 'cm-hi']);
         expect(res.rangeEnds?.every((e) => e.corner === undefined)).toBe(true);
       }
@@ -335,14 +342,14 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
   });
 
   it('a design value outside its own axis is a warning, and every corner runs', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
+    const doc = wholeOlder('otas/five-transistor-ota.json');
     doc.operatingAxes = [{ param: 'CM_dc', lo: '1.2', hi: '1.35' }]; // CM_dc = 1.1 below it
     const found = validateSheet(doc).filter(
       (w) => w.location === AXES_LOCATION && w.severity !== 'info',
     );
     expect(found.map((w) => w.severity)).toEqual(['warning']);
     expect(found[0].message).toContain('CM_dc');
-    const res = runSheet(doc, table, undefined, REFS);
+    const res = runSheet(doc, table);
     expect(res.rangeEnds?.map((e) => e.name)).toEqual(['CM_dc=lo', 'CM_dc=hi']);
     expect(res.rangeEnds?.every((e) => e.verdict)).toBe(true);
   });
@@ -425,13 +432,13 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
   });
 
   it('every entry of a named end reads the design point, never an earlier entry', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
+    const doc = wholeOlder('otas/five-transistor-ota.json');
     const d: SheetDoc = {
       ...doc,
       operatingAxes: undefined,
       operatingRange: [{ name: 'low', set: { CM_dc: 'CM_lo', CM_hi: 'CM_dc' } }],
     };
-    const res = runSheet(d, table, undefined, REFS);
+    const res = runSheet(d, table);
     expect(res.rangeEnds?.[0].set.CM_dc).toBeCloseTo(1.0, 12);
     expect(res.rangeEnds?.[0].set.CM_hi).toBeCloseTo(1.1, 12); // the design CM_dc, not 1.0
   });
