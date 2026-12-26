@@ -1,10 +1,10 @@
 * single-device noise reference: pfet_01v8 at the 5T OTA's mirror-load bias point
 *
-* One device held at exactly the coordinates the sheet's ldr block (the diode side of the
+* One device held at exactly the coordinates the sheet's transistor ldr (the diode side of the
 * mirror load) was read at (see ota_op.cir): W 2.5751 um as m copies of the 1 um device,
 * L 0.5 um, vgs = vds = -1132.16 mV, vsb 0. There the sheet reports
 *
-*   id 9.1048 uA   gm 72.84 uS   ldr__vnth_m 15.10 nV/rtHz (the table's stored thermal noise)
+*   id 9.1048 uA   gm 72.84 uS   ldr.vnth_m 15.10 nV/rtHz (the table's stored thermal noise)
 *
 * No load and no topology: the drain sits on a voltage source and HO turns its current into
 * v(o) at 1 V/A, so the output noise is the drain noise current in A/rtHz and the gain from

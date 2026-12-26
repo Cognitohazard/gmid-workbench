@@ -20,11 +20,11 @@ Much of analog design can already be done with hand equations. They fall short o
 
 **Design across corners.** A design that is sized at the typical corner often fails at the slow corner and 125 °C. A change that fixes one corner can break another. Here, the designer selects the process corners, temperatures and supply voltages. The tool looks for one set of W and L that meets every spec at all of them. It also shows the worst corner of each spec. For example, the folded-cascode OTA has a gain-bandwidth product of 11.4 MHz at the typical corner. At the slow corner and 125 °C it has 9.3 MHz, which is still above the target of 8 MHz.
 
-**Reuse in a new process or a larger circuit.** The calculation behind a design often stays in a notebook, so a new process means a new start. Here, the sheet keeps the equations and the decisions of the designer. With the tables of the new process, the same sheet calculates the sizes again. A finished circuit, such as an OTA, can also be a block of a larger circuit. The repository has 45 example circuits, and each designer can build a library of their own.
+**Reuse in a new process or a larger circuit.** The calculation behind a design often stays in a notebook, so a new process means a new start. Here, the sheet keeps the equations, and a design keeps the numbers that the designer chose for it. With the tables of the new process, the same sheet and design give the new sizes. A finished circuit, such as an OTA, can also be a block of a larger circuit. The repository has 45 example circuits, and each designer can build a library of their own.
 
 The app also plots gm/ID charts, sizes a single transistor and searches a library for an amplifier that meets a spec. It shows how many millivolts each transistor has left before it leaves saturation. It exports the sized circuit as a netlist for ngspice, HSPICE or Spectre, for the final simulation. The app is one HTML file that needs no network, so data under a non-disclosure agreement stays on the designer's machine. A Node script gives the same results as the app.
 
-[docs/how-it-works.md](docs/how-it-works.md) explains how the tool calculates a design. [docs/sheet-format.md](docs/sheet-format.md) explains how to write a sheet.
+[docs/how-it-works.md](docs/how-it-works.md) explains how the tool calculates a design. [docs/sheet-format.md](docs/sheet-format.md) explains how to write a sheet and a design.
 
 ## Quick start
 
@@ -44,7 +44,7 @@ Open `web/dist/index.html` in a browser. The file also works on another machine,
 - Generate them from the sky130 or gf180mcu open PDK with `tools/gen_gmid.py` (see [Tables from an open PDK](#tables-from-an-open-pdk)).
 - Write an exporter for your own simulator from [docs/mostab-format.md](docs/mostab-format.md).
 
-**Then open a view.** The app has three views. **Viewer** sizes one transistor from two quantities that you type, and plots its table with the transistor on each chart. It also shows a transistor of an open sheet at the voltages of the design, and there you can move the transistor along its curve. **Sheets** opens a design sheet from your own SPICE netlist, from the library or from a file. **Picker** searches the library for a topology that meets a given specification.
+**Then open a view.** The app has three views. **Viewer** sizes one transistor from two quantities that you type, and plots its table with the transistor on each chart. It also shows a transistor of an open sheet at the voltages of the design, and there you can move the transistor along its curve. **Sheets** opens a circuit from your own SPICE netlist, from the library or from a file. A library sheet has the circuit, the equations and the requirements, and no numbers. Type your own, or press **Use the example's numbers**. The Export menu saves your design together with its sheet, or the sheet alone for someone else's design. **Picker** searches the library for a topology that meets a given specification.
 
 ## Loading data
 
@@ -80,7 +80,7 @@ The tables are large, and the script makes them again. The repository therefore 
 
 **A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as copies in parallel of the characterization width. The Viewer and the netlist export write W as m copies of W/m. Here, m is W divided by the characterization width, rounded to a whole number and at least 1. In the export, transistors that match, such as the two sides of a mirror, get copies of one width, as nearly as their widths allow. Copies of different widths would put the ratio of their currents off. To draw wider or narrower fingers, load [tables of each finger width](docs/mostab-format.md#several-finger-widths). A table can also state the smallest width that the process draws, in its `# min_width:` line. Then m is never so large that a copy is below that width, and a design with a narrower transistor is non-compliant. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
 
-**Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA of the library reads 24.3 nV/√Hz, as in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS has an effective γ of about 1.6 at a gm/ID of 12 and a length of 0.5 µm. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
+**Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA of the library, with the numbers of its example, reads 24.3 nV/√Hz, as in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS has an effective γ of about 1.6 at a gm/ID of 12 and a length of 0.5 µm. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
 
 ## Netlist export
 
@@ -139,10 +139,10 @@ npm run build      # writes dist/index.js, its type declarations, and dist/draw.
 
 Plain Node 20 or later can then import `dist/index.js`. Save the examples below as `example.mjs` in the repository root, and run `node example.mjs`. From another directory, import `dist/index.js` by its path. They read two tables, `nch_1v8__tt__27C.mostab.csv` and `pch_1v8__tt__27C.mostab.csv`, so use your own file names. The package entry, `@gmid/mostab-core`, is the TypeScript source for a bundler, and plain Node cannot load it. Build again after you change a file under `src/`.
 
-**Run a sheet on one table.** `runSheet` returns the verdict, the values and the checks. `sweepSheet` evaluates the sheet across the range of one choice, which shows where the design is feasible.
+**Run a design on one table.** A sheet holds the circuit, the equations and the requirements. A design holds the numbers for one sheet, in SI units. Each number stands under the name of a value, or under its place in the circuit, such as `M1.gm_id` or `V(out)`. `sheetFile.readSheet` puts the two together, and `findings` says what it could not read. `runSheet` returns the verdict, the values and the checks. `sheetFile.numberAt` reads one number of the result by its name in the sheet. `sweepSheet` evaluates the design across the range of one choice, which shows where it is feasible.
 
 ```js
-import { importMostab, runSheet, sweepSheet } from './dist/index.js';
+import { importMostab, runSheet, sheetFile, sweepSheet } from './dist/index.js';
 import { readFileSync } from 'node:fs';
 
 const res = importMostab(readFileSync('nch_1v8__tt__27C.mostab.csv', 'utf8'));
@@ -152,34 +152,48 @@ if (!res.ok) throw new Error(res.errors.map((e) => e.message).join('; '));
 const table = res.dataset.tables[0];
 
 const sheet = {
-  formatVersion: 2,
-  title: 'Single NMOS gm/ID sizing',
-  polarity: 'n',
+  formatVersion: 3,
+  title: 'Common-source stage',
   params: [
-    { name: 'GBW_target', value: 10e6, unit: 'Hz', role: 'spec' },
-    { name: 'CL', value: 2e-12, unit: 'F', role: 'spec' },
-    { name: 'gm_id', value: 12, min: 6, max: 18, unit: '1/V', role: 'choice' },
-    { name: 'L', value: 0.5e-6, unit: 'm', role: 'choice' },
-    { name: 'V_out', value: 0.9, unit: 'V', role: 'spec', class: 'independent' },
+    { name: 'GBW_target', owner: 'spec', unit: 'Hz' },
+    { name: 'CL', owner: 'spec', unit: 'F' },
   ],
-  givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', vds: 'V_out' },
-  // The nodes of the device, the node voltage that the sheet imposes, and the node left open for
-  // the circuit that drives the gate. A sheet that is not a circuit declares `nodes: 'none'`.
-  // The drain voltage and the imposed voltage read the same param, so the sheet states it once.
-  nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-  levels: { out: 'V_out' },
+  // The transistor with its nodes. Its gm is an equation, so the design does not type it.
+  transistors: [
+    { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', gm: '2*pi*GBW_target*CL' },
+  ],
+  // A source holds each of these nodes. The design gives the voltage at `out`, and the tool finds the
+  // one at `in`.
+  imposed: { out: null, in: 'find' },
+  // The node that a circuit around this one can connect to.
   ports: ['in'],
-  equations: [{ name: 'GBW', expr: 'gm/(2*pi*(cgg + CL))', unit: 'Hz' }],
-  checks: [{ id: 'inversion', kind: 'physical', lhs: 'gm_id', op: '<=', rhs: 'ceiling' }],
+  equations: [{ name: 'GBW', expr: 'M1.gm/(2*pi*(M1.cgg + CL))', unit: 'Hz' }],
+  checks: [{ id: 'headroom', kind: 'critical', lhs: 'M1.vstar', op: '>=' }],
 };
+const design = {
+  formatVersion: 3,
+  title: '10 MHz into 2 pF',
+  sheet: 'Common-source stage',
+  values: {
+    GBW_target: 10e6,
+    CL: 2e-12,
+    'M1.L': 0.5e-6,
+    'M1.gm_id': { value: 12, range: { min: 6, max: 18 } },
+    'V(out)': 0.9,
+  },
+  requirements: { headroom: 0.1 },
+};
+const { lines, findings } = sheetFile.readSheet(sheet, design);
+if (!lines) throw new Error(findings.map((f) => f.message).join('; '));
 
-const out = runSheet(sheet, table);
+const out = runSheet(lines, table);
 // The verdict over every point that is checked: feasible, borderline, non-compliant, infeasible or
 // undetermined, with the failed items that it rests on. `out.designPoint` is the design point alone.
-console.log(out.verdict.verdict, out.values.W, out.checks);
+console.log(out.verdict.verdict, sheetFile.numberAt(out, 'M1.W'), sheetFile.numberAt(out, 'GBW'));
 
-// The gm_id choice across its range [min, max].
-const sweep = sweepSheet(sheet, 'gm_id', table);
+// gm/ID of M1 across its range, and the values at which the design is feasible.
+const sweep = sweepSheet(lines, 'M1.gm_id', table);
+console.log(sweep.x.filter((_, i) => sweep.verdicts[i] === 'feasible'));
 ```
 
 **Read a table at a point.** `lookup` returns the quantities, the coordinate that it read on each axis, and a list of the axes that it clamped. The point must name each swept axis by the table's own lower-case name (`l`, `vgs`, `vds`, `vsb`), and `table.grid.axes` lists them. A key that names no axis, or a swept axis that is missing, gives a `LookupError`. A coordinate outside the table is read at the nearest edge, and the result reports it.
@@ -199,42 +213,42 @@ const op = lookupByGmId(atBias, 12, 0.5e-6);
 console.log(op.values.vgs, op.clamped);
 ```
 
-**Run a library sheet that includes other sheets.** A child by reference names a library path in its `ref`, so you pass an index of the library as the fourth argument. `sanitizeSheet` loads a sheet file the way the app does. It brings earlier key names up to date and lists in its third argument each piece that it could not keep. The resolver, the third argument, maps a block's `device` to a table. Its `byPolarity` lists the loaded devices of each channel type, so a PMOS block that names no device is bound to the one PMOS table. `flattenSheetDoc` writes a copy with every reference inline. `withOverrides` sets a param by its path, for example `bias.L_ref` for a param of the child `bias`, and never changes the child's own file.
+**Run a sheet of the library.** The folder `sheets/` has each sheet of the library, and beside it the design with the numbers of its example, such as `five-transistor-ota.example.json`. `sheetFile.openSheet` opens a sheet, a design, or a file that holds both, as the app does. It also converts a sheet of an earlier format, and `report` then says what it changed. Its second argument is the library. There it finds the sheet that the design names, and the sheet of each block.
+
+The third argument of `runSheet` gives the table of each device by its name. Its `byPolarity` lists the loaded devices of each channel type, so a PMOS transistor whose design names no table takes the one PMOS table.
 
 ```js
-import { buildSheetRefIndex, sanitizeSheet, sizedNetlist, spiceText, withOverrides } from './dist/index.js';
+import { sizedNetlist, spiceText } from './dist/index.js';
 import { readdirSync } from 'node:fs';
 
-const lost = []; // each piece of a sheet file that the loader could not keep
-const library = readdirSync('sheets').flatMap((group) =>
-  readdirSync(`sheets/${group}`).map((file) => ({
-    path: `${group}/${file.replace(/\.json$/, '')}`,
-    doc: sanitizeSheet(JSON.parse(readFileSync(`sheets/${group}/${file}`, 'utf8')), 0, lost),
-  })),
-);
-const refs = buildSheetRefIndex(library);
-const ota = library.find((e) => e.path === 'otas/five-transistor-ota').doc;
+const library = new Map();
+for (const group of readdirSync('sheets'))
+  for (const file of readdirSync(`sheets/${group}`))
+    library.set(
+      `${group}/${file.replace(/\.json$/, '')}`,
+      JSON.parse(readFileSync(`sheets/${group}/${file}`, 'utf8')),
+    );
+const example = library.get('otas/five-transistor-ota.example');
 
 const pres = importMostab(readFileSync('pch_1v8__tt__27C.mostab.csv', 'utf8'));
 if (!pres.ok) throw new Error(pres.errors.map((e) => e.message).join('; '));
-const pmos = pres.dataset.tables[0];
-const tables = [table, pmos];
+const tables = [table, pres.dataset.tables[0]];
 const byName = new Map(tables.map((t) => [t.id.device, t]));
 const resolve = Object.assign((key) => byName.get(key), {
   byPolarity: (p) => tables.filter((t) => t.meta.polarity?.device === p).map((t) => t.id.device),
 });
 
-const base = runSheet(ota, table, resolve, refs);
-console.log(base.verdict.verdict, base.values.vos);
-
 // The input pair and the mirror at three lengths: a longer device has less random offset.
 for (const L of [0.5e-6, 1e-6, 2e-6]) {
-  const r = runSheet(withOverrides(ota, { L_in: L, L_ld: L }, refs), table, resolve, refs);
-  console.log(L, r.verdict.verdict, r.values.vos);
+  const values = { ...example.values, L_in: L, L_ld: L };
+  const ota = sheetFile.openSheet({ ...example, values }, library);
+  const r = runSheet(ota.lines, table, resolve);
+  console.log(L, r.verdict.verdict, sheetFile.numberAt(r, 'vos'));
 }
 
 // The sized design as an ngspice netlist. { simulator: 'spectre' } writes it for Spectre, and 'hspice' for HSPICE.
-console.log(spiceText(sizedNetlist(ota, base)));
+const ota = sheetFile.openSheet(example, library);
+console.log(spiceText(sizedNetlist(ota.lines, runSheet(ota.lines, table, resolve))));
 ```
 
 **Read a SPICE netlist.** `readSpice` reads the SPICE that ngspice runs and xschem writes, and CDL as in [Schematic of a netlist](#schematic-of-a-netlist). `spiceCircuit` then opens one circuit of the file as a list of transistors, elements, nodes and sizes.
@@ -262,25 +276,25 @@ spiceCircuit(file, file.proposed, known);
 
 **Draw a circuit.** `circuitFromNetlist` reads one circuit of a netlist as a plain list of parts and ports. `drawCircuit` finds the places of the parts and the lines between them, and `svgOf` gives the schematic as an SVG picture. The [README of the drawing](drawing/README.md) describes the parts, the places and the lines. To draw a netlist without a script of your own, use the command in [Schematic of a netlist](#schematic-of-a-netlist).
 
-**Compare a sheet with a netlist.** `compareNetlist` matches the transistors of a sheet with those of a circuit by channel type and connections. It takes the sheet, the circuit of the evaluated sheet and the circuit of the netlist. This example uses `sheet` and `table` of the first example, `sizedNetlist` of the library example and `amp` of the reader example:
+**Compare a sheet with a netlist.** `compareNetlist` matches the transistors of a sheet with those of a circuit by channel type and connections. It takes the sheet as `readSheet` gives it, the circuit of the evaluated design and the circuit of the netlist. This example uses `lines`, `out` and `table` of the first example, `sizedNetlist` of the library example and `amp` of the reader example:
 
 ```js
 import { compareNetlist, comparisonOutcome, differenceTexts, lineText } from './dist/index.js';
 
-const net = sizedNetlist(sheet, runSheet(sheet, table));
+const net = sizedNetlist(lines, out);
 // The table of each device, by name, so that another device in the netlist shows as a difference.
-const compared = compareNetlist(sheet, net, amp, { table: () => table.id.device });
+const compared = compareNetlist(lines, net, amp, { table: () => table.id.device });
 console.log(comparisonOutcome(compared, 'amp.spice').text);
-for (const d of differenceTexts(compared, sheet)) console.log(lineText(d.head)); // one sentence each
+for (const d of differenceTexts(compared, lines)) console.log(lineText(d.head)); // one sentence each
 ```
 
 Each difference also has `row`, with three short cells for what differs, the sheet and the netlist. An example is `gate of ld`, `node mir` and `node ib`.
 
-For a sheet that includes others by reference, pass `resolvedSheet(sheet, refs).doc` in place of `sheet`. The fourth argument of `compareNetlist` takes the parts and the ports that you pair yourself: `{ parts: [['tail', 'XM1']], ports: [['vinp', 'plus']] }`. A node of the netlist is given by its key, which is its name in lower case.
+The fourth argument of `compareNetlist` takes the parts and the ports that you pair yourself: `{ parts: [['tail', 'XM1']], ports: [['vinp', 'plus']] }`. A node of the netlist is given by its key, which is its name in lower case.
 
 The comparison also compares each device by name. `table` gives the name of the table that a transistor of the sheet is sized on, and the netlist gives the name of the model. Two transistors of sky130 or gf180mcu are told apart by their names. When the names of another process differ, the pair is in `deviceTypes` without `same`, because a foundry can give one device several names. You answer it with `{ devices: [['nch_lvt', 'nch_lvt_mac', true]] }`. `fingerDifferences` lists the transistors whose finger width in the netlist is more than 20 % off that of the sheet. A transistor with the same number of fingers has only another `W`, so it is not in this list.
 
-In a script, a block's `device` is any key that your resolver knows. The app reads only the forms that it writes. A sheet that you open in the app must use those forms. [Naming a block's device](docs/sheet-format.md#naming-a-blocks-device) describes them. A formatted value joins a number to its unit with a no-break space (U+00A0), and the JavaScript regex class `\s` matches it.
+In a script, a name in the `tables` of a design is any key that your resolver knows. A design that you open in the app names each table as the app writes it. [The tables of a design](docs/sheet-format.md#the-tables-of-a-design) describes these names. A formatted value joins a number to its unit with a no-break space (U+00A0), and the JavaScript regex class `\s` matches it.
 
 [docs/sheet-format.md](docs/sheet-format.md) specifies the sheet format. [docs/sheet-format-updates.md](docs/sheet-format-updates.md) tells you how to update a sheet or a script that was written for an earlier format.
 

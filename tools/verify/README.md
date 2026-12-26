@@ -29,20 +29,18 @@ fetched into `.pdk/`:
     python3 tools/verify/reverify.py
 
 Each step takes an optional list of name fragments to work on fewer sheets (with one, `reverify.py`
-prints its lines and leaves `results.json` and `report.md` as they were). Everything the steps
-write goes under `tools/verify/generated/`, which is derived from the sheets and is not committed:
+prints its lines and leaves `results.json` and `report.md` as they were). In the first step,
+`--set` changes a number of the example design by its address, such as `--set in.gm_id=12`.
+Everything the steps write goes under `tools/verify/generated/`, which is derived from the sheets and is not committed:
 
 - `netlists/<group>__<sheet>.json`: the **sized netlist** of each sheet, from `sizedNetlist` in
-  `src/sheet/spice.ts`. The sheet is evaluated at its defaults on the sky130 tt 27 °C tables, every
-  block whose sheet states polarity p on the pfet table and every other on the nfet table, every
-  param declared `"convention": "axis-sign"` set to −1 (the pfet table is exported signed). The
-  JSON lists every sized device (block path, polarity, W, L, the four wires of each placement, the
-  operating point it was sized at, the quantities it exposes), every element with its value, every
-  held level, the top sheet's ports with the level its wiring derives, every wire with the level
-  the wiring check reports, the top sheet's params, its equations and solved params by name and
-  value, and the wiring check's state, residuals and current sums. Wires are named as the wiring
-  check names them: a child that wires itself joins its parent through its port map, and every
-  other wire of it is spelt `block__wire`.
+  `src/sheet/spice.ts`. The sheet is evaluated with its example design on the sky130 tt 27 °C
+  tables, each transistor on the nfet or the pfet table by its type. The JSON lists every transistor
+  (its address such as `bias.ref`, its type, W, L, its four nodes, the operating point it was sized at
+  and its quantities) and every component with its value. It also lists the nodes that `imposed` or
+  `feedback` holds, the ports, and every node with its voltage. The last parts are the values of
+  `params`, the equations, and the current that each source supplies. A port of a block has the name of
+  the node it joins, and any other node inside a block is spelt `block__node`.
 - `decks/<group>__<sheet>.cir` and `.json`: the ngspice deck, and how each wire was driven.
 - `decks/<group>__<sheet>.log`, `results.json`, `report.md`: ngspice's output, every comparison,
   and one table per sheet.
@@ -59,11 +57,12 @@ package beyond the standard library):
   included. Each is the characterization device of its table (`W=1 nf=1`, microns as the model
   takes them) at the sized length, with `m` equal to the sized width in microns: the tables' own
   per-µm scaling, which keeps the comparison about the sheet's arithmetic (the reference decks'
-  findings below say what a single wide finger does instead). A device whose sheet states
-  polarity p is a `sky130_fd_pr__pfet_01v8`.
+  findings below say what a single wide finger does instead). A transistor of type `p` is a
+  `sky130_fd_pr__pfet_01v8`.
 - **Elements** are written as the sheet draws them: `between: [from, to]` is SPICE's `n+ n-` for
   an `I` (current from→to inside the source), a `V` (V(from) − V(to) = value), an `R` and a `C`.
-- **What the sheet leaves to the outside.** `gnd` is node 0. A supply wire (`vdd`, `vsup`) is an
+- **What the sheet leaves to the outside.** A wire is held if `imposed` gives its voltage, or if a loop
+  outside the sheet holds it (`feedback`). `gnd` is node 0. A supply wire (`vdd`, `vsup`) is an
   ideal source at its held level, else the level the wiring derives, else the sheet's `VDD`, else
   1.8 V. An input wire (`in`, `vin`, `vinp`/`vinn`) is an ideal source at the sheet's level. The
   signal of a pair is a difference, split evenly between the two inputs.
@@ -76,7 +75,9 @@ package beyond the standard library):
   current only a parent carries (a lone drain or diode on it), is kept at its level by a **current
   hold**: an ideal integrator that injects whatever current that takes. Both loops cross unity near
   10 µHz, so they are open for the `.ac` and `.noise` analyses. The current a hold injects is
-  compared with what the sheet's wiring check says an ideal source supplies there.
+  compared with what the sheet's wiring check says an ideal source supplies there. Where the loop
+  of a sheet drives another gate, such as `vbp`, that gate stays at the sheet's voltage. The current
+  that the hold injects is then the error that the loop would correct, and the sheet has 0 A there.
 - **Partly pinned.** A wire only gates touch that the sheet holds or leaves as a port, other than
   an input, has no generator on the sheet: it is an ideal source at the sheet's own level, and the
   sheet is reported as partly pinned on that wire. So is a port kept by a current hold, other than
@@ -96,7 +97,7 @@ Three sheets also get a **diagnostic variant**, a second deck in which a partly 
 replaced by the loop the application closes around it, to say what level the circuit needs where
 the sheet pins it: both fully differential OTAs with an ideal common-mode loop on `vbp` holding
 the mean of their outputs (`[cmfb]`), and the gain-boosted OTA with ideal booster amplifiers, of
-the gain the sheet reads (`boost__av0`), driving the cascode gates from the nodes the sheet holds
+the gain the sheet reads (`boost.av0`), driving the cascode gates from the nodes the sheet holds
 (`[boosters]`).
 
 ### What is compared, and how close counts as agreeing
@@ -122,7 +123,7 @@ Why these bands:
   1.8 %, where a pinned gate magnifies a small error. 5 % admits that, and nothing a wiring or
   sizing mistake would produce.
 - **Voltages, 10 mV.** The tolerance the sheet's own wiring check closes loops to (the
-  loop-closure tolerance in "What the check reports" of docs/sheet-format.md): the resolution its
+  setting `closureTol` in "Solver settings" of docs/sheet-format.md): the resolution its
   bias plans are written to. The largest difference in the last run is 1.5 mV, at the same pinned
   gate. Every other voltage is within 0.3 mV.
 - **Gain and output resistance, 10 %.** Each rests on output conductances, a derivative that a table
@@ -138,22 +139,22 @@ Why these bands:
 
 ### What the last run established
 
-ngspice-42; models of sky130A as built by open_pdks `97d0844`, and tables made from the build
-`c6d73a35`; tt corner, 27 °C; every sheet at its defaults (no range end, no other corner). All 45
-library sheets produced a deck and converged. 449 of the 451 figures compared are within their band,
-and 44 sheets have every figure within band. Half of the figures compared as a ratio agree within
-0.01 %, and nine in ten agree within 0.4 %.
+ngspice-42; models of sky130A as built by open_pdks `c6d73a35`, and tables made from the same build
+with ngspice-47; tt corner, 27 °C; every sheet with its example design (no range end, no other
+corner). All 45 library sheets produced a deck and converged. 458 of the 460 figures compared are
+within their band, and 44 sheets have every figure within band. Half of the figures compared as a
+ratio agree within 0.01 %, and nine in ten agree within 0.3 %.
 
 The switched-capacitor settling sheet draws its input device and three capacitors. Its feedback
 factor `beta` reads the gate capacitance of that device. A deck of the device alone holds it at the
-sheet's defaults: L = 0.5 µm, W = 87.51 µm, gm/ID 12 and 0.9 V of drain voltage. Its simulated gm is
-5.404 mS, against 5.405 mS on the sheet. Its gate capacitance is 274.9 fF on the sheet and in
+sizes of the example design: L = 0.5 µm, W = 87.51 µm, gm/ID 12 and 0.9 V of drain voltage. Its
+simulated gm is 5.404 mS, against 5.405 mS on the sheet. Its gate capacitance is 274.9 fF on the sheet and in
 simulation, where it is the gate current at 100 kHz over 2π times the frequency and the voltage. So
-the solved `beta` of 0.18018 holds for the simulated device. The sheet's settling figures are not
-simulated.
+the `beta` of 0.18018 that the tool finds holds for the simulated device. The sheet's settling
+figures are not simulated.
 
 The hand-written reference decks below hold the five-transistor OTA at half-micron sizes, smaller
-than its defaults. The deck generated at those sizes agrees with them to 0.06 % (tail current 18.065
+than in its example design. The deck generated at those sizes agrees with them to 0.06 % (tail current 18.065
 µA, offset 4.762 mV against their 4.765, gain 53.61, unity-gain frequency 8.32 MHz, thermal noise
 28.46 nV/√Hz; those decks round the widths to five figures), which is the check that the generator
 writes the circuit those decks were written for.
@@ -168,17 +169,17 @@ writes the circuit those decks were written for.
 | `applications/track-and-hold-budget` | 2/2 | ck | — | — |
 | `mirrors-bias/beta-multiplier-bias` | 8/8 | — | — | — |
 | `mirrors-bias/cascode-current-mirror` | 10/10 | — | — | — |
-| `mirrors-bias/degenerated-current-mirror` | 7/7 | — | — | — |
-| `mirrors-bias/matched-mirror-bank` | 4/4 | — | — | — |
-| `mirrors-bias/nmos-bias-reference` | 2/2 | — | — | — |
-| `mirrors-bias/nmos-cascode-bias` | 4/4 | — | — | — |
+| `mirrors-bias/degenerated-current-mirror` | 8/8 | — | — | — |
+| `mirrors-bias/matched-mirror-bank` | 5/5 | — | — | — |
+| `mirrors-bias/nmos-bias-reference` | 3/3 | — | — | — |
+| `mirrors-bias/nmos-cascode-bias` | 5/5 | — | — | — |
 | `mirrors-bias/nmos-mirror-output` | 2/2 | vb | — | — |
-| `mirrors-bias/pmos-bias-diode` | 2/2 | vb | — | — |
-| `mirrors-bias/pmos-bias-reference` | 2/2 | — | — | — |
-| `mirrors-bias/pmos-cascode-bias` | 4/4 | — | — | — |
-| `mirrors-bias/simple-mirror` | 5/5 | — | — | — |
+| `mirrors-bias/pmos-bias-diode` | 3/3 | — | — | — |
+| `mirrors-bias/pmos-bias-reference` | 3/3 | — | — | — |
+| `mirrors-bias/pmos-cascode-bias` | 5/5 | — | — | — |
+| `mirrors-bias/simple-mirror` | 6/6 | — | — | — |
 | `mirrors-bias/wide-swing-cascode-mirror` | 12/12 | — | — | — |
-| `mirrors-bias/widlar-current-source` | 6/6 | — | — | — |
+| `mirrors-bias/widlar-current-source` | 7/7 | — | — | — |
 | `multistage/class-ab-output-monticelli` | 5/5 | gn, gp | — | — |
 | `multistage/fd-telescopic-ota` | 28/28 | vbp | — | — |
 | `multistage/fd-two-stage-ota` | 23/23 | vbp | — | — |
@@ -240,8 +241,8 @@ Within band but worth knowing:
   fully differential OTAs, the gain-boosted OTA's cascode gates and booster input, the class-AB
   stage's two output gates, the cascode-compensated OTA's cascode gate `vcas`, the common-gate
   stage's gate `vg`, the regulator's pass gate `vg`, the settling sheet's input gate `x`, the clock
-  `ck` of the two sampling-switch sheets, and `vb` on three building blocks whose parents supply it
-  (the PMOS bias diode, the NMOS mirror output, the second-stage current-source load).
+  `ck` of the two sampling-switch sheets, and `vb` on two building blocks whose parents supply it
+  (the NMOS mirror output and the second-stage current-source load).
 
 ## Reference decks
 
@@ -274,8 +275,8 @@ warnings; that is expected with these models.
   depart from the copies.
 - `ota_op.cir` / `ota_ac.cir` / `ota_noise.cir` — the five-transistor OTA of
   `sheets/otas/five-transistor-ota.json` at half-micron sizes: gm/ID 12 for the input pair and
-  8 for the load, and 0.5 µm for every length. The sheet's own defaults are larger devices,
-  because its offset target needs them. The circuit is an ideal 20 µA into a
+  8 for the load, and 0.5 µm for every length. The example design has larger devices, because its
+  offset target needs them. The circuit is an ideal 20 µA into a
   diode-connected bias reference, the tail device on that reference's gate, the input
   pair, and a PMOS mirror load (diode side and output side), with CL = 2 pF and
   VDD = 1.8 V. The three decks share one circuit and differ only in the analysis:
@@ -288,21 +289,21 @@ warnings; that is expected with these models.
 ### How the OTA decks follow the sheet
 
 The decks carry numbers copied from one evaluation of the sheet, so they have to be
-re-derived when the tables change. Evaluate the sheet at `gm_id_in` 12, `gm_id_ld` 8 and
-`L_in` and `L_ld` 0.5 µm with `runSheet` ("Scripting the core" in the repository README
-shows how) on the `sky130_fd_pr__nfet_01v8` tt 27 °C table, with the `ldr` and `ld`
-blocks read from the `sky130_fd_pr__pfet_01v8` tt 27 °C table (give both blocks a
-`device` key and pass a resolver that maps it to that table) and the `ld_sign` parameter
-set to −1, because that table is exported signed. Then copy from the result's values:
+re-derived when the tables change. This evaluates the sheet at the sizes of the decks:
 
-- `bias__W`, `in__W`, `ldr__W` (in µm) to the `m=` of XMB/XMT, XM1/XM2 and XM3/XM4 in
-  all three OTA decks, with `CM_dc` on VCM, `V_out_dc` on VREF and `I_tail` on IB. The
-  sheet draws the pair as two blocks, `in` (XM2, drain on the output) and `inr` (XM1,
-  drain on the load's diode node); `inr` copies the width of `in`, so one number serves
-  both;
-- `in__W` to the `m=` of `cs_n_noise.cir`, with `in__vgs`, `V_out_dc − V_tail` and
-  `V_tail` on its VG, VD and VB (VB is negative: the body sits below the source);
-- `ldr__W` to the `m=` of `cs_p_noise.cir`, with `ldr__vgs` on both its VG and VD;
+    npx vite-node tools/verify/export_netlists.ts five-transistor \
+        --set in.gm_id=12 --set gm_id_ld=8 --set L_in=5e-7 --set L_ld=5e-7
+
+It writes `generated/netlists/otas__five-transistor-ota.json`. Copy from its `devices`, by their
+`path`:
+
+- `W` of `bias.ref`, `in` and `ldr` (in µm) to the `m=` of XMB/XMT, XM1/XM2 and XM3/XM4 in
+  all three OTA decks, with `CM_dc` on VCM, `V_out_dc` on VREF and `I_tail` on IB. The pair is
+  `in` (XM2, drain on the output) and `inr` (XM1, drain on the load's diode node). `inr` copies
+  the width of `in`, so one number serves both;
+- `W` of `in` to the `m=` of `cs_n_noise.cir`, with its `vgs`, `vds` and `vsb` on VG, VD and
+  VB (VB is negative: the body sits below the source);
+- `W` of `ldr` to the `m=` of `cs_p_noise.cir`, with its `vgs` on both its VG and VD;
 - the values each deck quotes in its header comment.
 
 Two choices in the OTA decks go beyond what the sheet states:
@@ -330,37 +331,37 @@ The sheet here is evaluated at the sizes of the decks. It draws the OTA at rest,
 puts the decks in: the output held at `V_out_dc`, the non-inverting input at `CM_dc`, and the
 inverting input below it by the offset that takes. The two pair devices are one width. The mirror's current error `mir_err` splits the tail current between
 them. The output-side device carries `(1 + mir_err)/2` of it, and the diode-side device the rest.
-The sheet solves `mir_err` from Kirchhoff's current law at the output. The systematic offset
+The tool finds `mir_err` from Kirchhoff's current law at the output. The systematic offset
 `vos_sys` is the difference of the two devices' gate-source voltages. So every row below is compared
 directly, in one state, with nothing forced:
 
 | Quantity                                           | Sheet              | Simulated          | Difference      |
 | -------------------------------------------------- | ------------------ | ------------------ | --------------- |
-| Tail current (`tail__id`, also `I_q`)              | 18.065 µA          | 18.065 µA          | 0.00 %          |
+| Tail current (`tail.id`, also `I_q`)               | 18.065 µA          | 18.065 µA          | 0.00 %          |
 | … as a share of the programmed 20 µA               | 90.3 %             | 90.3 %             |                 |
-| Tail node (`V_tail`)                               | 267.54 mV          | 267.54 mV          | 0.00 mV         |
+| Tail node (`V(tail)`)                              | 267.54 mV          | 267.54 mV          | 0.00 mV         |
 | Bias reference VGS, shared with the tail           | 810.53 mV          | 810.54 mV          | +0.01 mV        |
 | Bias reference gm/ID / tail gm/ID                  | 10.00 / 9.92       | 10.00 / 9.93       | 0.0 %           |
 | Mirror current error (`mir_err`)                   | −0.800 %           | −0.801 %           | −0.001 points   |
 | … in amperes (`I_mir_err`), the pair's imbalance   | −144.5 nA          | −144.7 nA          | +0.1 %          |
-| Pair current, output side (`in__id`), also `ld`'s  | 8.960 µA           | 8.960 µA           | 0.00 %          |
-| Pair current, diode side (`inr__id`), also `ldr`'s | 9.105 µA           | 9.105 µA           | 0.00 %          |
+| Pair current, output side (`in.id`), also `ld`'s   | 8.960 µA           | 8.960 µA           | 0.00 %          |
+| Pair current, diode side (`inr.id`), also `ldr`'s  | 9.105 µA           | 9.105 µA           | 0.00 %          |
 | Pair VGS, output side / diode side                 | 827.70 / 832.46 mV | 827.70 / 832.47 mV | 0.00 / 0.00 mV  |
 | Input offset that holds `V_out_dc` (`vos_sys`)     | 4.761 mV           | 4.765 mV           | +0.1 %          |
 | Pair gm, output side / diode side                  | 107.52 / 107.07 µS | 107.46 / 107.03 µS | −0.1 % / 0.0 %  |
 | Pair gm/ID, output side / diode side               | 12.00 / 11.76      | 11.99 / 11.76      | 0.0 % / 0.0 %   |
 | Load mirror's current gain (`Ai`)                  | 0.9519             | 0.9519             | 0.0 %           |
 | Pair transconductance into the output (`gm_pair`)  | 104.72 µS          | 104.67 µS          | 0.0 %           |
-| Load VGS, both sides (`ldr__vgs`)                  | −1132.16 mV        | −1132.17 mV        | −0.01 mV        |
+| Load VGS, both sides (`ldr.vgs`)                   | −1132.16 mV        | −1132.17 mV        | −0.01 mV        |
 | Load gm/ID, diode side / output side               | 8.00 / 8.01        | 8.00 / 8.01        | 0.0 %           |
-| Output gds, pair / load (`in__gds`, `ld__gds`)     | 1.3130 / 0.6702 µS | 1.3117 / 0.6703 µS | −0.1 % / 0.0 %  |
+| Output gds, pair / load (`in.gds`, `ld.gds`)       | 1.3130 / 0.6702 µS | 1.3117 / 0.6703 µS | −0.1 % / 0.0 %  |
 | Low-frequency gain (`Av`)                          | 53.66              | 53.61              | −0.1 %          |
 | Output pole (`p_out`), the −3 dB frequency         | 155.31 kHz         | 155.22 kHz         | −0.1 %          |
 | Unity-gain frequency (`GBW`)                       | 8.334 MHz          | 8.319 MHz          | −0.2 %          |
 | Phase margin (`PM`)                                | 90.76°             | 90.70°             | −0.1°           |
 | Input-referred thermal noise density (`vn_in`)     | 28.43 nV/√Hz       | 28.46 nV/√Hz       | +0.1 %          |
 
-Slew rate was not simulated; the sheet computes it as `tail__id/CL`, so it follows the
+Slew rate was not simulated; the sheet computes it as `tail.id/CL`, so it follows the
 tail current. The sheet puts the mirror pole `p_mir` at 777.2 MHz and its zero `z_mir` at
 twice that. The decks do not measure them by themselves. They measure only the phase that the
 loop loses at the unity-gain frequency, which includes them.
