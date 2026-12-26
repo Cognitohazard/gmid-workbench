@@ -7,10 +7,7 @@
     addressOf,
     sameCondition,
     conditionKeyId,
-    conditionPartText,
-    CONDITION_SEP,
     sweepable as isSweepable,
-    engineSolved,
     limitName,
     limitPlace,
     lengthText,
@@ -21,10 +18,7 @@
     stopOf,
     conditionWords,
     treeCheckResults,
-    rangePoints,
     namingRangeEnds,
-    pointCheck,
-    conditionVerdict,
     namedResults,
     RANGE_END_SEP,
     DEFAULT_SETTINGS,
@@ -35,7 +29,6 @@
     noiseSourcesIn,
     runCaveats,
     devicesIn,
-    deviceName,
     noPointLine,
     VERDICT_WORDS,
     PATH_SEP,
@@ -47,7 +40,6 @@
     DEVICE_NAMES,
     simplifiedHint,
     checkLabelOf,
-    checkMarginText,
     paramLabelOf,
     paramLabel,
     lineText,
@@ -55,38 +47,31 @@
     sizedNetlist,
     spiceNameClashes,
     sheetFile,
-    lowerFirst,
     type Limit,
     type LinedSheet,
     type SheetVar,
     type SweepEnds,
     type SolveRange,
-    type RangeEndReport,
     type QAWarning,
     type CheckResult,
-    type SheetResult,
     type ConditionKey,
-    type CornerSelection,
-    type ConditionRun,
-    type MissedCheck,
-    type CompliancePoint,
     type ItemRef,
     type Line,
-    type NamedMargin,
     type CharacterizedDevice,
     type NetlistDevice,
     type SizedNetlist,
   } from '@gmid/mostab-core';
   import { tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { markedNoiseLabel } from './approx';
+  import { noiseLine } from './approx';
   import { calculationHost } from './calculationHost.svelte';
-  import CheckName from './CheckName.svelte';
   import { choiceHost } from './choiceHost.svelte';
   import ChoiceMap from './ChoiceMap.svelte';
   import type { OpenSheet } from './Compare.svelte';
   import { conversionLine } from './conversion';
   import ConversionNote from './ConversionNote.svelte';
+  import CornerControl from './CornerControl.svelte';
+  import Corners from './Corners.svelte';
   import { outsideText } from './correct';
   import type { CornersBefore } from './dashboard';
   import { closedIn } from './designresults';
@@ -100,11 +85,7 @@
     type DesignList,
   } from './designs';
   import Details from './Details.svelte';
-  import { disabledWhy } from './disabled';
-  import { valueText } from './eng';
-  import type { CheckMarks, ErrorMark as Mark, ErrorPoint } from './errorHost.svelte';
-  import ErrorMark from './ErrorMark.svelte';
-  import ErrorReason from './ErrorReason.svelte';
+  import type { ErrorPoint } from './errorHost.svelte';
   import { gapText, typeset } from './errortext';
   import {
     bindingModelName,
@@ -116,7 +97,6 @@
   } from './families';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import { MARKS } from './filerows';
   import { fileValues, NO_VALUES } from './filevalues';
   import { CONTROL_HELP, SOLVER_HELP, NOT_YET } from './help';
   import InViewer from './InViewer.svelte';
@@ -127,7 +107,6 @@
   import MapControls from './MapControls.svelte';
   import { mapHost } from './mapHost.svelte';
   import { comparedText } from './mapwords';
-  import MissValues from './MissValues.svelte';
   import { NetlistCompare } from './netlistcompare.svelte';
   import type { Imported } from './netlistimport.svelte';
   import { exportTable, type ExportTable } from './netlistrows';
@@ -135,21 +114,17 @@
   import Remarks from './Remarks.svelte';
   import {
     runSet,
-    marksIn,
     itemAt,
     distinct,
     toldInFull,
-    unnamedEnd,
     itemKey,
-    SAME_WIDTH,
     keyOf,
     inLine,
     resultWords,
-    type MarkedLine,
   } from './resultWords.svelte';
   import Sensitivity, { type FirstCheck } from './Sensitivity.svelte';
   import SheetHead, { type OpenSheets } from './SheetHead.svelte';
-  import { sheetTables, partWords } from './sheetTables.svelte';
+  import { sheetTables } from './sheetTables.svelte';
   import type { SheetViewer } from './sheetviewer.svelte';
   import { ignoredIn, placesToCover } from './simplifications';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
@@ -157,18 +132,7 @@
   import Sweep from './Sweep.svelte';
   import { sweepHost } from './sweepHost.svelte';
   import { arrowStep } from './tabkeys';
-  import {
-    lookOf,
-    shownAs,
-    wordOf,
-    passes,
-    isNear,
-    noAnswer,
-    misses,
-    pointWord,
-    type ShownVerdict,
-  } from './verdict';
-  import VerdictGlyph from './VerdictGlyph.svelte';
+  import { wordOf } from './verdict';
   import VerdictLine from './VerdictLine.svelte';
   import { verdictWords } from './verdictWords.svelte';
   import Why from './Why.svelte';
@@ -255,10 +219,9 @@
     pointName: (key, rangeEnd) => words.worstAt(key, rangeEnd),
   });
   const { evaluator, search, errors, outsideRanges } = calculation;
-  const { shownParam, condLabel, condText } = calculation;
+  const { condLabel, condText } = calculation;
   const { waiting, stoppedLines, shownSheet, rrCut } = $derived(calculation);
-  const { conditions, nominalKey, asked, keys, baseKey, multi, single, holding } =
-    $derived(calculation);
+  const { conditions, nominalKey, keys, baseKey, multi, single, holding } = $derived(calculation);
   const { runs, firstRun, several, homeRun, refRun, refKey, result, shownPoint } =
     $derived(calculation);
   const { answeredRun, undecided } = $derived(calculation);
@@ -277,13 +240,12 @@
     tables,
     values: () => values,
   });
-  const { markLine, withinAt, saidAtField, untoldAtField, labelOf, reasonOf } = words;
-  const { ofWidth, endName, pointLines, pointText, worstAt, headroomAt, checkIdText } = words;
-  const { missMarks, missAt, rangeEndLines } = words;
-  const { findWords, unfound, endNames, sizedDesign, missed } = $derived(words);
+  const { saidAtField, untoldAtField, labelOf, reasonOf, sizedWords, unitOf } = words;
+  const { endName, pointLines, worstAt, headroomAt, checkIdText } = words;
+  const { findWords, endNames, sizedDesign, missed } = $derived(words);
 
   const verdict = verdictWords({ bench: () => bench, files: host, calculation, tables, words });
-  const { reasonLines, openPoints, verdictPlace, outdatedText, isUpdating } = $derived(verdict);
+  const { openPoints, verdictPlace, outdatedText, isUpdating } = $derived(verdict);
 
   const solver = $derived(solverSettings());
   /** The settings that differ from their defaults — the header marks the panel while any does. */
@@ -441,17 +403,6 @@
   const primary = $derived(bench.primary);
   /** The id of the corner reason line: one per panel, so two panels never share it. */
   const panelUid = $props.id();
-  const cornerWhyId = `corner-why-${panelUid}`;
-  /** Why the corner choices beyond the sizing condition cannot be used: the device is loaded at
-   *  one condition only. Undefined when there are more. */
-  const oneCondition = $derived(
-    conditions.length === 1 && primary
-      ? `${primary.device} has one condition, ${condText(conditions[0])}`
-      : undefined,
-  );
-  /** The bench's corner selection: which conditions, operating axes and named range ends every
-   *  panel asks about, and where the design is sized. Bench state, never written into the sheet. */
-  const selection = $derived(bench.corners);
   /** What this panel ran before the bench held one selection, as the conditions it asked about
    *  and the one it sized at — undefined where that run was nothing, or cannot be told — and what
    *  it runs now. A stored bench whose runs change says so beside the selection (cornersChange). */
@@ -568,37 +519,7 @@
   }
   /** The sized devices of the reference run, with where each one's noise figures come from. */
   const noiseDevices = $derived(result ? noiseSourcesIn(result) : []);
-  /** Where the sized devices' thermal-noise figures come from, in one line — each device's source
-   *  and the figures its table made fall back (markedNoiseLabel): the label alone when every device
-   *  agrees, else each label with the devices that carry it. Empty with nothing sized. */
-  const noiseLine = (sized: ReturnType<typeof noiseSourcesIn>): string => {
-    const devices = sized.map((d) => ({
-      device: d.device,
-      label: markedNoiseLabel(d.source, d.fallbacks),
-    }));
-    const labels = devices.map((d) => d.label).filter((l, i, all) => all.indexOf(l) === i);
-    if (labels.length <= 1) return labels.join('');
-    const carrying = (label: string): string =>
-      devices
-        .filter((d) => d.label === label)
-        .map((d) => d.device)
-        .join(', ');
-    return labels.map((label) => `${label} (${carrying(label)})`).join(' · ');
-  };
   const noiseText = $derived(noiseLine(noiseDevices));
-  /** A condition row's own noise line where it differs from the detail's: a corner table without
-   *  `sth` or `gmb` reads its noise figures — and the noise checks — by the estimate or the
-   *  no-gmb form there, which the line above the detail does not say. The fallbacks in full are
-   *  in the row's tooltip. */
-  const rowNoiseNotes = (r: ConditionRun): string[] => {
-    const sized = r.result ? noiseSourcesIn(r.result) : [];
-    const line = noiseLine(sized);
-    if (!line || line === noiseText) return [];
-    return [
-      `≈ noise at ${condText(r.key)}: ${line}`,
-      ...fallbackSentences(sized.flatMap((d) => d.fallbacks)),
-    ];
-  };
   /** The pass-through columns the sized devices read, each once: numbers at the characterization
    *  width rather than the sized one, which the line beside the noise line names. */
   const unscaled = $derived(
@@ -640,10 +561,6 @@
         : 'The tool searches for no value in this sheet, so it calculates no simplified circuit.',
     };
   });
-  /** Whether the fields say all of why the design point on the screen is undetermined. */
-  const pointSaidAtField = $derived(
-    !!result?.designPoint?.failed.length && result.designPoint.failed.every(saidAtField),
-  );
   const OP_SYM: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
   /** The limit of the check of the smallest width, as its relation names it. */
   const SMALLEST_WIDTH_WORDS = 'smallest width of the table';
@@ -767,242 +684,6 @@
       cls: 'warn',
     };
   });
-  /** Whether the sheet claims an operating range at all — read from the doc, so the range
-   *  column is there even when no condition could be evaluated. */
-  const hasRange = $derived(rangePoints(rrCut).length > 0);
-  /** The one reason that every point of a condition gives where the engine ran none of them. */
-  const sharedReason = (r: ConditionRun): Line | undefined => {
-    if (r.result) return undefined;
-    const whys = r.points.map((pt) => pointLines(r, pt)[0]);
-    const [first] = whys;
-    return first && whys.every((l) => l && lineText(l) === lineText(first)) ? first : undefined;
-  };
-
-  /** Whose hardware the row measured: the run that sized the design, or that design checked at
-   *  another condition, named by where it was sized. */
-  const sizedWords = (r: ConditionRun): string =>
-    r.design === 'sized' || !baseKey ? 'sized here' : `sized at ${condText(baseKey)}`;
-  /** A checked point can have a verdict where some of its numbers are missing. It has its sizes too. */
-  const designCell = (r: ConditionRun): string =>
-    r.state === 'evaluated' || (r.design === 'checked' && !noAnswer(r.points[0]))
-      ? sizedWords(r)
-      : '';
-  /** A condition's verdict: the worst of its own points (conditionVerdict). */
-  const rowVerdict = (r: ConditionRun): ShownVerdict => shownAs(conditionVerdict(r));
-  /** How many of the row's corners comply — the design point and each range end, the same
-   *  corners the count beside the selection holds: the count before "corners comply", or '' where the row has
-   *  no range ends. */
-  const rowCornerCount = (r: ConditionRun): string =>
-    r.points.length < 2 ? '' : `${r.points.filter(passes).length} of ${r.points.length}`;
-  /** The range cell's tooltip: each range end of the row, named, with its answer. */
-  const rangeTitle = (r: ConditionRun): string =>
-    r.points
-      .slice(1)
-      .map((pt) => `${endName(pt.rangeEnd ?? '')}: ${pointText(r, pt)}`)
-      .join('\n');
-  const runClass = (r: ConditionRun): string => {
-    const v = conditionVerdict(r);
-    return v?.notCompared ? '' : lookOf(v?.verdict).row;
-  };
-  /** A condition as the corner table writes it: its corner, then its temperature. */
-  const condCell = (key: ConditionKey): string => {
-    const parts = Object.entries(key).map(([k, v]) => conditionPartText(k, v));
-    return parts.length ? parts.join(CONDITION_SEP) : condText(key);
-  };
-  /** What a row reports: the check that binds at the design point, where its margin was read
-   *  there (pointCheck), and the range end that fails worst, else the one that misses worst within its table
-   *  error, else the first with no verdict that passes. An end that fails on a width alone repeats the design point, so the row leaves it out. */
-  const rowPoints = (r: ConditionRun) => {
-    const ends = r.points
-      .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
-      .filter(({ pt, at }) => pt.rangeEnd !== undefined && !passes(pt) && !(at && ofWidth(at.id)));
-    const failing = ends
-      .filter((e) => misses(e.pt) && e.at)
-      .sort(
-        (x, y) => Number(isNear(x.pt)) - Number(isNear(y.pt)) || x.at!.marginPct - y.at!.marginPct,
-      );
-    return { centre: pointCheck(r, 0), end: failing[0] ?? ends[0] };
-  };
-  /** Whether a row's own point has no margin to report, so that the row gives the reason. */
-  const unread = (r: ConditionRun): boolean => !passes(r.points[0]) && !pointCheck(r, 0);
-  /** That no operating point of a circuit with fixed sizes was found at a condition. */
-  const noPointIn = ({ points: [{ verdict }] }: ConditionRun): Line | undefined =>
-    verdict && noPointLine(verdict);
-  /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
-   *  read gives its reason here, and any other gives its margins. The rest of the reason is one
-   *  click away (runDetail). */
-  const runSummary = (r: ConditionRun): { text: string; within?: CheckMarks['within'] }[] => {
-    if (unread(r)) {
-      const why = noPointIn(r) ?? pointLines(r, r.points[0])[0];
-      return why ? [{ text: lineText(why) }] : [];
-    }
-    const { centre, end } = rowPoints(r);
-    /** A check with its margin, and the table error of that margin where it is the larger. */
-    const margin = (c: NamedMargin, rangeEnd?: string, lead = '') => {
-      if (r.design !== 'sized' && ofWidth(c.id))
-        return { text: `${lead}${checkIdText(c.id)}${SAME_WIDTH}` };
-      const within = withinAt({ key: r.key, rangeEnd }, c.id);
-      return {
-        text: `${lead}${checkIdText(c.id)} ${within?.margin ?? checkMarginText(c)}`,
-        within,
-      };
-    };
-    const lead = end ? `${endName(end.pt.rangeEnd ?? '')}: ` : '';
-    return [
-      ...(!end
-        ? []
-        : end.at && misses(end.pt)
-          ? [margin(end.at, end.pt.rangeEnd, lead)]
-          : [{ text: `${lead}${pointWord(end.pt)}` }]),
-      ...(centre ? [margin(centre, undefined, end ? 'with its design values: ' : '')] : []),
-      ...pointCounts(r),
-    ];
-  };
-  /** How many operating points the circuit has at a condition, where it has several. */
-  const pointCounts = ({ result }: ConditionRun): { text: string }[] => {
-    const n = result?.operatingPoints?.points.length;
-    return n ? [{ text: `${n} operating points` }] : [];
-  };
-  /** The note a run that held the design carries for each device whose current it held as an
-   *  ideal source (RangeEndReport / ConditionRun `assumedSource`): that device's givens name
-   *  neither a width nor a current, so the current is held by assumption, not by anything the
-   *  sheet authors. */
-  const assumedSourceNotes = (paths: readonly string[] | undefined): string[] =>
-    paths?.length
-      ? [
-          `≈ the current of ${paths.map(deviceName).join(', ')} is taken as an ideal source: ` +
-            `${paths.length === 1 ? 'its sizing inputs name' : 'their sizing inputs name'} neither a width nor ` +
-            `a current, so nothing on the sheet says where the current comes from — state one ` +
-            `to model the real source`,
-        ]
-      : [];
-  /** A row's notes. On a held row: that its figures rest on a gate at its design-point value — the
-   *  warning a range-end chip carries in its tooltip, here on the row of the condition it was held
-   *  at — and on a current held as an ideal source. On any row: where its noise figures come from,
-   *  when that is not what the noise line above the detail says (rowNoiseNotes). */
-  const rowNotes = (r: ConditionRun): string[] =>
-    r.design === 'checked'
-      ? [
-          ...(r.result?.warnings ?? [])
-            .filter((w) => w.rule === 'sheet-ideal-bias')
-            .map((w) => `≈ ${w.message}`),
-          ...assumedSourceNotes(r.state === 'evaluated' ? r.assumedSource : undefined),
-          ...rowNoiseNotes(r),
-        ]
-      : rowNoiseNotes(r);
-  /** The rest of a row's reason, behind its "why": the detail and the fix of the condition's own
-   *  reason, or the whole reason of the range end that the row names with no margin. */
-  const runDetail = (r: ConditionRun): readonly Line[] => {
-    if (unread(r)) return pointLines(r, r.points[0]).slice(noPointIn(r) ? 0 : 1);
-    const { end } = rowPoints(r);
-    return end && !end.at ? pointLines(r, end.pt) : [];
-  };
-
-  // ── The corner selection control. It edits the bench's one selection (bench.setCorners), so
-  // every panel, the sweep, the map and the sensitivity view read the same corners. A condition
-  // the selection names that is no longer loaded stays listed and selectable: it is answered as
-  // not evaluated, never dropped from the question.
-  const namedList = $derived<readonly ConditionKey[]>(
-    selection.conditions === 'all' ? [] : selection.conditions,
-  );
-  const conditionOptions = $derived.by(() => {
-    const out = conditions.map((key) => ({ key, absent: false }));
-    for (const key of namedList)
-      if (!conditions.some((k) => sameCondition(k, key))) out.push({ key, absent: true });
-    return out.map((o) => ({ ...o, on: namedList.some((k) => sameCondition(k, o.key)) }));
-  });
-  const setSelection = (patch: Partial<CornerSelection>): void => {
-    const next = { ...selection, ...patch };
-    if ('base' in patch && patch.base === undefined) delete (next as { base?: ConditionKey }).base;
-    bench.setCorners(next);
-  };
-  const conditionMode = $derived(
-    selection.conditions === 'all' ? 'all' : selection.conditions.length ? 'chosen' : 'base',
-  );
-  /** The three answers to "check at", in the order the control shows them. */
-  const CONDITION_MODES = ['base', 'chosen', 'all'] as const;
-  function setConditionMode(mode: string): void {
-    if (mode === 'all') setSelection({ conditions: 'all' });
-    else if (mode === 'base') setSelection({ conditions: [] });
-    else {
-      // Choosing starts from the condition the design is sized at, or the first held one when no
-      // condition is the nominal, so the list is never empty and the choice holds.
-      const first = baseKey ?? conditions[0];
-      setSelection({ conditions: first ? [first] : [] });
-    }
-  }
-  const toggleCondition = (key: ConditionKey): void =>
-    setSelection({
-      conditions: namedList.some((k) => sameCondition(k, key))
-        ? namedList.filter((k) => !sameCondition(k, key))
-        : [...namedList, key],
-    });
-  /** The operating axes of this sheet. The selection has the ones that the designer left out, so an
-   *  axis added later counts until it is left out in its turn. */
-  const sheetAxes = $derived((shownSheet.operatingAxes ?? []).map((a) => a.param));
-  /** The head of the corner table's range column: the operating axes it reads. */
-  const cornerAxesWords = $derived(sheetAxes.map(addressOf).join(', '));
-  const cornerAxesHead = $derived(cornerAxesWords ? `${cornerAxesWords} corners` : 'Range ends');
-  const toggleOut = (list: readonly string[], name: string): string[] =>
-    list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
-  /** This sheet's axes that the selection leaves out, said beside the count. */
-  const leftOut = $derived(
-    sheetAxes
-      .map(addressOf)
-      .filter((a) => selection.excludeAxes.includes(a))
-      .map((a) => `${a} stays at its design value`),
-  );
-  /** A param with its value at a point: `VDD = 1.62 V`. */
-  const paramAt = (name: string, v: number): string =>
-    `${addressOf(name)}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(v, cfg.params.find((q) => q.name === name)?.unit)}`;
-  /** The design point as the corners list names it: with the value each operating axis took in
-   *  the run on screen. */
-  const designPointName = (values: Record<string, number>): string =>
-    [
-      'design point',
-      ...sheetAxes.flatMap((a) => (Number.isFinite(values[a]) ? [paramAt(a, values[a])] : [])),
-    ].join(', ');
-  /** The verdict a corner chip reads. */
-  const cornerVerdict = (pt: CompliancePoint | undefined): ShownVerdict =>
-    waiting ? 'not-calculated' : shownAs(pt?.verdict);
-  /** An operating axis's ends and its design value (`VDD at 1.62 V, 1.8 V (design) and 1.98 V`):
-   *  an end typed as a number or as a param the engine does not solve reads that value; any other
-   *  end is quoted as typed. */
-  const axisEndsText = (param: string): string => {
-    const a = (shownSheet.operatingAxes ?? []).find((x) => x.param === param);
-    if (!a) return addressOf(param);
-    const unit = cfg.params.find((p) => p.name === param)?.unit;
-    const at = (expr: string): string => {
-      const text = String(expr).trim();
-      const n = text === '' ? NaN : Number(text);
-      const p = shownParam(text);
-      const v = Number.isFinite(n) ? n : p && !engineSolved(p) ? p.value : NaN;
-      return Number.isFinite(v) ? formatQuantity(v, unit) : text;
-    };
-    // The design value is a corner too, the one between the ends: named so the values beside the
-    // count are the corners it counts.
-    const own = shownParam(param);
-    const design = result?.values[param] ?? (own && !engineSolved(own) ? own.value : NaN);
-    const mid = Number.isFinite(design) ? `, ${formatQuantity(design, unit)} (design)` : '';
-    return `${addressOf(param)} at ${at(a.lo)}${mid} and ${at(a.hi)}`;
-  };
-  /** How many corners the selection asks about on this sheet (cornersOf, through the run). */
-  const cornerCount = $derived(asked?.corners.length ?? 0);
-  // The control appears once there is a choice to make, and stays visible whenever the selection
-  // is not the default one: a saved selection the user cannot see is a setting they cannot undo.
-  const showCornerCtl = $derived(
-    conditions.length > 1 ||
-      sheetAxes.length > 0 ||
-      conditionMode !== 'base' ||
-      selection.base !== undefined,
-  );
-  const endMiss = (e: RangeEndReport): MissedCheck | undefined =>
-    missAt(
-      refRun,
-      refRun?.points.find((pt) => pt.rangeEnd === e.name),
-    );
-  /** What a corner chip with no reasons under it takes from the table error: the digits of its margin. */
-  const cornerMarks = (m: MissedCheck): CheckMarks => ({ within: withinAt(m.at, keyOf(m.ref)) });
 
   // ── The Sensitivity tab: how the design moves with each choice, and how far each choice can go.
   /** The check that the line under the title names first, and where it is read: what the design misses,
@@ -1077,10 +758,6 @@
     const p = sweepable.find((x) => x.name === active);
     return p && endsOf(p);
   });
-  /** The unit a value of this sheet is calculated in, by its name. */
-  const unitOf = (name: string): string | undefined =>
-    (cfg.equations.find((q) => q.name === name) ?? cfg.params.find((q) => q.name === name))?.unit ??
-    rows.reader.unitOf(name);
 
   // ── The map of two choices: a second (×) param maps where every requirement passes when the two move
   // together. It checks exactly what the verdict checks, and it is calculated when the designer asks.
@@ -1307,12 +984,6 @@
     inSheet('data-file-undo', '')?.focus({ preventScroll: true });
   }
 
-  /** A param's value as prose reads it: in its display unit where it has one, with its unit. */
-  const paramValueText = (name: string, v: number, trailing = false): string => {
-    const p = cfg.params.find((q) => q.name === name);
-    return valueText(v, unitOf(name), p?.displayUnit, trailing);
-  };
-
   // ── What the engine computed beside the verdict: each device's operating point, the current
   // delivered at each imposed wire, the voltage of each wire, and where each solved value was searched.
   /** The current the source holding each imposed wire delivers, in the run shown (NodesReport
@@ -1325,92 +996,11 @@
   );
   const searchOf = (name: string): SolveRange | undefined =>
     result?.ranges?.find((r) => r.param === name);
-
-  // Every figure is kept, so the same value at sibling corners reads to the same figures.
-  const rangeEndSolved = (e: RangeEndReport): { name: string; text: string; mark?: Mark }[] =>
-    Object.entries(e.solved).map(([name, v]) => {
-      const p = cfg.params.find((q) => q.name === name);
-      return {
-        name,
-        text: `${paramLabelOf(cfg, name)} ${paramValueText(name, v, true)}`,
-        mark: errors.value(`end:${e.name}.${name}`, endPoint(e), name, v, {
-          what: `the ${escapeHtml(paramLabelOf(cfg, name))} at ${escapeHtml(endName(e.name))}`,
-          unit: unitOf(name),
-          display: p?.displayUnit,
-        }),
-      };
-    });
-  /** A range end of the condition on the screen, as a point. */
-  const endPoint = (e: RangeEndReport): ErrorPoint | undefined =>
-    refKey && { key: refKey, rangeEnd: e.name };
-  /** The reason line of a range end, with the marks of the values it quotes. */
-  const endLine = (e: RangeEndReport, l: Line): MarkedLine =>
-    markLine(l, endPoint(e), `end:${e.name}`);
-  /** The notes of the axes that each corner sits on. */
-  const rangeEndNote = $derived.by(() => {
-    const axisNote = new Map((cfg.operatingAxes ?? []).map((a) => [a.param, a.note]));
-    return new Map(
-      rangePoints(cfg).map((pt) => [
-        pt.name,
-        pt.corner
-          .map((c) => axisNote.get(c.param))
-          .filter(Boolean)
-          .join(' · ') || undefined,
-      ]),
-    );
-  });
-  /** The run's own non-info diagnostics — a device read beyond its table is not sized there, and
-   *  the chip must show why the point has no answer. */
-  const rangeEndWarns = (e: RangeEndReport): QAWarning[] =>
-    e.warnings.filter((w) => w.severity !== 'info');
-  /** A diagnostic's mark: ≈ for a gate at its design-point value, which makes the figures
-   *  approximate, and ! for any other warning. */
-  const warnMark = (w: QAWarning): string => (w.rule === 'sheet-ideal-bias' ? '≈' : '!');
-  /** A range-end chip's mark: ! when the run carries a warning, else ≈ when its figures are
-   *  approximate (an ideal bias, or a current held as an ideal source), else none. */
-  const rangeEndMark = (e: RangeEndReport): string => {
-    const warns = rangeEndWarns(e);
-    if (warns.some((w) => warnMark(w) === '!')) return '!';
-    return warns.length || e.assumedSource?.length ? '≈' : '';
-  };
-  // The tooltip carries WHICH point was checked (the resolved overrides), the authored note,
-  // any run diagnostics, and — whenever the sized design does not comply there — the full detail, because
-  // the chip clamps long solver messages with an ellipsis. The concept-level help lives on the
-  // group label.
-  const rangeEndTitle = (e: RangeEndReport, lines: readonly Line[]): string => {
-    const warns = rangeEndWarns(e)
-      .map((w) => `${warnMark(w)} ${namingRangeEnds(w.message, endNames)}`)
-      .join('\n');
-    // The name the sheet gives the end comes first: it is how a warning or an export refers to it.
-    const at = e.corner
-      ? `corner at ${endName(e.name)}`
-      : `range end "${e.name}": ${endName(e.name)}`;
-    return [
-      at,
-      rangeEndNote.get(e.name),
-      warns,
-      ...assumedSourceNotes(e.assumedSource),
-      lines.map(lineText).join(' '),
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-  };
   /** One label for a range end's aggregate sweep curve, shared by the legend and the chart
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the sized design's tightest margin at that range end. */
   const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
     r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(shownSheet, r.id);
-  /** The table roles, stated on the checks and corner tables' elements. A narrow panel lays those
-   *  tables out as blocks and flex rows, and a browser that then drops the elements' own table
-   *  semantics keeps these. They are written as expressions, not literals, because the
-   *  accessibility lint reads a literal role equal to the element's own as redundant. */
-  const ROLE = {
-    table: 'table',
-    rowgroup: 'rowgroup',
-    row: 'row',
-    columnheader: 'columnheader',
-    cell: 'cell',
-  } as const;
 
   // ── The tabs. The verdict sentence stays above them, so the answer is on the screen in every
   // tab.
@@ -1607,169 +1197,6 @@
   <Why text="The estimate does not cover {what}." about="is there no table error of {what}" />
 {/snippet}
 
-<!-- What a corner chip gives of its miss. The design's own point gives the values of a width that is
-     too small, and every other corner only its name. -->
-{#snippet cornerMiss(m: MissedCheck, marks: CheckMarks, own: boolean)}
-  {@const id = keyOf(m.ref)}
-  {#if !own && ofWidth(id)}<CheckName
-      {id}
-      text={checkLabelOf(shownSheet, id)}
-      {words}
-      {links}
-    />{SAME_WIDTH}{:else}<MissValues miss={m} {marks} {words} {links} />{/if}
-{/snippet}
-<!-- What follows a margin that is smaller than its table error. -->
-{#snippet withinNote(within: CheckMarks['within'], id = '')}
-  {#if within}<span class="within" data-within-error={id}
-      >, within its table error of {within.error}</span
-    >{/if}
-{/snippet}
-
-<!-- The verdict of each corner. -->
-{#snippet cornerChips(res: SheetResult)}
-  {#if res.rangeEnds?.length}
-    <!-- The design point's entry reads the same point the compliance count reads. -->
-    {@const dpt = refRun?.points[0]}
-    {@const dv = cornerVerdict(dpt)}
-    {@const dlook = lookOf(dv)}
-    {@const dline =
-      !dpt || waiting || unfound || passes(dpt)
-        ? undefined
-        : (reasonLines[0]?.line ?? (pointSaidAtField ? undefined : pointLines(refRun!, dpt)[0]))}
-    {@const dmiss = missAt(refRun, dpt)}
-    <!-- An advisory target never decides a corner's verdict, but one that is missed there is
-     said beside it, with the mark of a miss, so "compliant" never hides it. -->
-    <!-- Every corner chip reads one way: its verdict, then a "·" before the next segment. -->
-    {#snippet advisoryFails(at: CompliancePoint['verdict'])}
-      {@const n = waiting || at?.verdict === 'undetermined' ? 0 : (at?.missed?.length ?? 0)}
-      {#if n}<span class="advf" data-advisory-fails={n}
-          ><span class="g fail">{MARKS.fail[1]}</span>
-          {n}
-          {n === 1 ? 'target missed' : 'targets missed'}</span
-        >
-        ·{/if}
-    {/snippet}
-    <div class="sedges">
-      <span class="glabel" title={CONTROL_HELP.operatingRange}
-        >corners{#if runs.length > 1 && refKey}&nbsp;at {condText(refKey)}{/if}</span
-      >
-      <!-- The design point is a corner too: the compliance count includes it, so the list
-       does. -->
-      <span class="sedge" data-design-point data-verdict={dv}>
-        <span class="vbadge {dlook.cls}"
-          ><VerdictGlyph verdict={dv} />
-          {wordOf(dv)}</span
-        >
-        ·
-        {@render advisoryFails(dpt?.verdict)}
-        {designPointName(res.values)}
-        {#if missingDevices.length || missingTypes.length}<i data-load-short
-            >· {partWords([...missingDevices, ...missingTypes].flatMap((m) => m.blocks))}</i
-          >{:else if dmiss && dline}<i
-            >· {@render cornerMiss(dmiss, cornerMarks(dmiss), refRun?.design === 'sized')}</i
-          >{:else if dline}<i>· <ItemLine line={dline} {links} /></i>{/if}
-      </span>
-      {#each res.rangeEnds as e (e.name)}
-        {@const lines = waiting ? [] : rangeEndLines(e)}
-        {@const solved = rangeEndSolved(e)}
-        {@const v = waiting ? undefined : e.verdict?.verdict}
-        {@const miss = waiting ? undefined : endMiss(e)}
-        {@const word = waiting ? undefined : shownAs(e.verdict)}
-        {@const look = lookOf(word)}
-        <span
-          class="sedge"
-          title={rangeEndTitle(e, lines)}
-          data-range-end={e.name}
-          data-corner={e.corner && e.name}
-          data-verdict={word ?? 'not-calculated'}
-        >
-          <!-- An end not calculated says so once, in its sentence; its tag keeps the mark. -->
-          <span class="vbadge {look.cls}"
-            ><VerdictGlyph verdict={word} />{v || !lines.length
-              ? ` ${wordOf(word ?? 'not-calculated')}`
-              : ''}</span
-          >
-          ·
-          {@render advisoryFails(e.verdict)}
-          {endName(e.name)}{#if !waiting && rangeEndMark(e)}&nbsp;{rangeEndMark(e)}{/if}
-          {#if v === 'compliant'}{#each solved as s (s.name)}<i
-                >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
-              >{/each}{:else if miss}<i
-              >· {@render cornerMiss(miss, missMarks(miss, `end:${e.name}`), false)}</i
-            >{:else if lines.length}<i
-              >· <ItemLine
-                line={v ? endLine(e, lines[0]) : unnamedEnd(lowerFirst(lines[0]), e.name)}
-                {links}
-              /></i
-            >{/if}
-        </span>
-      {/each}
-    </div>
-    {#each res.rangeEnds as e (e.name)}
-      {@const v = waiting ? undefined : e.verdict?.verdict}
-      {#if v === 'compliant'}
-        {#each rangeEndSolved(e) as s (s.name)}<ErrorReason mark={s.mark} />{/each}
-      {:else if v && endMiss(e)}
-        {@const marks = missMarks(endMiss(e)!, `end:${e.name}`)}
-        <ErrorReason mark={marks.lhs} /><ErrorReason mark={marks.rhs} />
-      {:else if v}
-        {#each rangeEndLines(e).slice(0, 1) as l, i (i)}
-          {#each marksIn(endLine(e, l)) as mark, k (k)}<ErrorReason {mark} />{/each}
-        {/each}
-      {/if}
-    {/each}
-    <!-- Over several conditions the count takes every condition's corners, so the list names
-     them all: each other condition's, grouped under it, in the words of its own run. -->
-    {#if runs.length > 1}
-      {#each runs.filter((r) => !refKey || !sameCondition(r.key, refKey)) as r (conditionKeyId(r.key))}
-        {@const shared = sharedReason(r)}
-        <div class="sedges" data-corners-at={condLabel(r.key)}>
-          <span class="glabel">at {condText(r.key)}</span>
-          {#if shared}<span class="sshared" data-shared-reason
-              ><ItemLine line={shared} {links} /></span
-            >{/if}
-          {#each r.points as pt (pt.rangeEnd ?? '')}
-            {@const w = cornerVerdict(pt)}
-            {@const [why] = waiting ? [] : pointLines(r, pt)}
-            {@const miss = missAt(r, pt)}
-            {@const lk = lookOf(w)}
-            <span
-              class="sedge"
-              data-design-point={pt.rangeEnd === undefined ? '' : undefined}
-              data-range-end={pt.rangeEnd}
-              data-verdict={w}
-            >
-              <span class="vbadge {lk.cls}"><VerdictGlyph verdict={w} /> {wordOf(w)}</span>
-              ·
-              {@render advisoryFails(pt.verdict)}
-              {pt.rangeEnd !== undefined
-                ? endName(pt.rangeEnd)
-                : designPointName(r.result?.values ?? {})}
-              {#if why && miss}<i
-                  >· {@render cornerMiss(
-                    miss,
-                    cornerMarks(miss),
-                    r.design === 'sized' && pt.rangeEnd === undefined,
-                  )}</i
-                >{:else if why && !shared}<i>· <ItemLine line={why} {links} /></i>{/if}
-            </span>
-          {/each}
-        </div>
-      {/each}
-    {/if}
-  {/if}
-{/snippet}
-
-<!-- Of several conditions, the one that the numbers are of. -->
-{#snippet shownCondition()}
-  {#if (multi || holding) && result && refKey}
-    <p class="scap sstamp">
-      The rows above have the numbers at <b>{condText(refKey)}</b>{#if holding && agg.base}, with
-        the hardware sized at <b>{condText(agg.base)}</b>{/if}.
-    </p>
-  {/if}
-{/snippet}
-
 <!-- What stands after `Undo` in the bar over the rows of a sheet file. -->
 {#snippet keepAndCompare()}
   <KeepAndCompare
@@ -1784,13 +1211,13 @@
   />
 {/snippet}
 
+{#snippet cornerControl()}<CornerControl {calculation} {bench} />{/snippet}
+
 <!-- What stands below the equations of a sheet file: each point that is checked, and what the result
      rests on. -->
 {#snippet belowEquations()}
   <div class="belowequations" class:old={isUpdating || isUnanswered}>
-    {@render conditionTable()}
-    {@render shownCondition()}
-    {#if result}{@render cornerChips(result)}{/if}
+    <Corners {calculation} files={host} {tables} {words} {verdict} {links} />
     {@render restsOn()}
   </div>
 {/snippet}
@@ -1802,72 +1229,6 @@
       >{/if}
   {:else}
     {@render errorLine(of === 'requirements' ? 'all' : 'here')}
-  {/if}
-{/snippet}
-
-{#snippet conditionTable()}
-  <!-- Every selected condition, each with its own two answers and its own label. The aggregate
-   in the verdict sentence is a fold of exactly these rows, and never replaces them. Holding the
-   nominal design at one condition is two of them: where it was sized, and in a corner check. -->
-  {#if multi || holding}
-    <div class="gh" data-corner-head>
-      Corners{#if agg.base}
-        <span class="x">· the design sized at {condText(agg.base)}, checked at each condition</span
-        >{/if}
-    </div>
-    <div class="sscroll">
-      <table class="scorntab" role={ROLE.table}>
-        <thead role={ROLE.rowgroup}>
-          <tr role={ROLE.row}>
-            <th role={ROLE.columnheader}>Condition</th>
-            <th role={ROLE.columnheader}>Sized</th>
-            <th role={ROLE.columnheader}>Verdict</th>
-            {#if hasRange}<th role={ROLE.columnheader} data-range-head>{cornerAxesHead}</th>{/if}
-            <th role={ROLE.columnheader}>Detail</th>
-          </tr>
-        </thead>
-        <tbody role={ROLE.rowgroup}>
-          {#each runs as r (conditionKeyId(r.key))}
-            {@const detail = waiting ? [] : runDetail(r)}
-            {@const summary = waiting ? [] : runSummary(r)}
-            {@const notes = waiting ? [] : rowNotes(r)}
-            {@const count = waiting ? '' : rowCornerCount(r)}
-            {@const cls = waiting ? '' : runClass(r)}
-            {@const verdict = waiting ? 'not-calculated' : rowVerdict(r)}
-            <tr
-              role={ROLE.row}
-              class="st-{cls}"
-              class:hl={cls === 'no'}
-              data-corner-row={condLabel(r.key)}
-            >
-              <td role={ROLE.cell} class="ccond">{condCell(r.key)}</td>
-              <td role={ROLE.cell} class="cdes" title={CONTROL_HELP.cornerDesign}
-                >{designCell(r)}</td
-              >
-              <td role={ROLE.cell} class="ccl"><VerdictGlyph {verdict} /> {wordOf(verdict)}</td>
-              {#if hasRange}<td role={ROLE.cell} class="ccv" title={rangeTitle(r)}
-                  >{#if count}<VerdictGlyph {verdict} />
-                    {count}
-                    {#if cornerAxesWords}<span class="caxes">{`${cornerAxesWords} `}</span
-                      >{/if}corners comply{/if}</td
-                >{/if}
-              <td role={ROLE.cell} class="ccd"
-                >{#if notes.length}≈&nbsp;{/if}{#each summary as s, k (k)}{k
-                    ? ' · '
-                    : ''}{s.text}{@render withinNote(
-                    s.within,
-                  )}{/each}{#if detail.length || notes.length}
-                  <details class="swhy cwhy">
-                    <summary>why</summary>
-                    {#each detail as l, k (k)}<p><ItemLine line={l} {links} /></p>{/each}
-                    {#each notes as d, k (k)}<p>{d}</p>{/each}
-                  </details>{/if}</td
-              >
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
   {/if}
 {/snippet}
 
@@ -1928,91 +1289,6 @@
         .join(' · ')}{#if sizedDesign}{` · ${ERROR_UNKNOWN}`}{@render notCovered(
           'these currents',
         )}{/if}
-    </div>
-  {/if}
-{/snippet}
-
-{#snippet cornerControl()}
-  <!-- Shown also when there is no choice to make, so the control never vanishes: with one
-       condition loaded, the choices that need more are disabled and say why. -->
-  {#if showCornerCtl || conditions.length === 1}
-    <div class="scorners" data-corners={cornerCount}>
-      <span class="glabel" title={CONTROL_HELP.cornerSelection}>Check at</span>
-      <span
-        class="seg"
-        role="group"
-        aria-label="Check at"
-        title={CONTROL_HELP.cornerSelection}
-        data-corner-conditions={conditionMode}
-      >
-        {#each CONDITION_MODES as m (m)}
-          <button
-            type="button"
-            data-mode={m}
-            aria-pressed={conditionMode === m}
-            use:disabledWhy={oneCondition && m !== 'base'
-              ? { reason: oneCondition, by: cornerWhyId }
-              : null}
-            onclick={() => setConditionMode(m)}
-            >{m === 'base'
-              ? 'sizing condition'
-              : m === 'chosen'
-                ? 'chosen'
-                : `all conditions (${conditions.length})`}</button
-          >
-        {/each}
-      </span>
-      {#if oneCondition}<span class="why-disabled" id={cornerWhyId} data-corner-why
-          >{oneCondition}</span
-        >{/if}
-      {#if conditionMode === 'chosen'}
-        {#each conditionOptions as c (conditionKeyId(c.key))}
-          <label class="ckey" class:absent={c.absent} data-corner-condition={condLabel(c.key)}>
-            <input
-              type="checkbox"
-              checked={c.on}
-              onchange={() => toggleCondition(c.key)}
-            />{condText(c.key)}{#if c.absent}<i>not loaded</i>{/if}
-          </label>
-        {/each}
-      {/if}
-      <label class="ckey" title={CONTROL_HELP.cornerBase}>
-        sized at
-        <select
-          data-corner-base
-          value={selection.base ? conditionKeyId(selection.base) : ''}
-          onchange={(e) => {
-            const id = (e.currentTarget as HTMLSelectElement).value;
-            setSelection({ base: conditions.find((k) => conditionKeyId(k) === id) });
-          }}
-        >
-          <option value="">nominal{nominalKey ? ` (${condText(nominalKey)})` : ''}</option>
-          {#each conditions as k (conditionKeyId(k))}
-            <option value={conditionKeyId(k)}>{condText(k)}</option>
-          {/each}
-          {#if selection.base && !conditions.some((k) => sameCondition(k, selection.base!))}
-            <option value={conditionKeyId(selection.base)}
-              >{condText(selection.base)} (not loaded)</option
-            >
-          {/if}
-        </select>
-      </label>
-      {#each sheetAxes as param (param)}
-        {@const a = addressOf(param)}
-        <label class="ckey" data-corner-axis={a} title={CONTROL_HELP.cornerAxes}>
-          <input
-            type="checkbox"
-            checked={!selection.excludeAxes.includes(a)}
-            onchange={() => setSelection({ excludeAxes: toggleOut(selection.excludeAxes, a) })}
-          />{axisEndsText(param)}
-        </label>
-      {/each}
-      <span class="scount" data-corner-count
-        >{cornerCount} {cornerCount === 1 ? 'corner' : 'corners'}</span
-      >
-      {#if leftOut.length}
-        <span class="scount" data-corner-left-out>{leftOut.join('; ')}</span>
-      {/if}
     </div>
   {/if}
 {/snippet}
@@ -2448,10 +1724,6 @@
     color: var(--muted);
     white-space: nowrap;
   }
-  .sshared {
-    font-size: var(--head);
-    color: var(--muted);
-  }
   .wireb.ok {
     color: var(--ok);
   }
@@ -2491,17 +1763,6 @@
     font-size: var(--head);
     color: var(--muted);
   }
-  /* The verdicts of a result that is older than the values on the screen. They keep their words. */
-  .old .ccl,
-  .old .ccv {
-    color: var(--muted);
-  }
-  .old .vbadge {
-    background: none;
-    border: 1px solid var(--rule);
-    box-shadow: none;
-    color: var(--muted);
-  }
   .simposed {
     margin-top: var(--s-1);
     color: var(--muted);
@@ -2509,8 +1770,7 @@
   .simposed p {
     margin: 0;
   }
-  .simposed :global(code),
-  .sedge :global(code) {
+  .simposed :global(code) {
     font-family: var(--mono);
     font-size: 0.95em;
   }
@@ -2534,32 +1794,6 @@
   .swarnlist {
     min-width: 0;
   }
-
-  /* ---------- Check at, and the tools beside it */
-  .scorners .seg button {
-    font-size: var(--row);
-  }
-  .ckey {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-1);
-  }
-  .ckey select {
-    font: var(--t-row);
-    font-size: var(--row);
-    height: var(--h-field);
-  }
-  .ckey.absent {
-    color: var(--faint);
-  }
-  .ckey i {
-    font-style: normal;
-    color: var(--muted);
-  }
-  .scount {
-    font-size: var(--head);
-    color: var(--muted);
-  }
   /* What a stored bench ran before its panels shared one selection, and what it runs now. */
   .smigrated {
     margin: 0;
@@ -2574,9 +1808,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--s-1);
-  }
-  .sstamp {
-    color: var(--muted);
   }
 
   /* ---------- A long text on one line until opened */
@@ -2621,158 +1852,6 @@
   }
   .waiting .sstatus {
     color: var(--muted);
-  }
-
-  /* ---------- The corner table */
-  .scorntab {
-    font-size: var(--row);
-  }
-  .scorntab td {
-    height: auto;
-    min-height: var(--h-row);
-    line-height: var(--h-row);
-  }
-  .scorntab th {
-    font: var(--t-head);
-    font-size: var(--head);
-    color: var(--muted);
-    text-align: left;
-    padding: var(--s-1) var(--s-3) var(--s-0) 0;
-    border-bottom: 1px solid var(--ink);
-    white-space: nowrap;
-  }
-  .scorntab td {
-    padding: 0 var(--s-3) 0 0;
-    border-bottom: 1px solid var(--rule);
-  }
-  .scorntab td {
-    vertical-align: top;
-  }
-  .scorntab .cdes {
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .scorntab .ccond {
-    font-family: var(--mono);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  /* The detail is the run's own words, often long: one line, whole in the row's tooltip. */
-  .scorntab .ccd {
-    color: var(--muted);
-    width: 100%;
-    max-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .scorntab .ccl,
-  .scorntab .ccv {
-    white-space: nowrap;
-  }
-  /* The axes the corners are on: the column head names them wide; narrow, where the head is
-     hidden, the row names them itself. */
-  .scorntab .caxes {
-    display: none;
-  }
-  .scorntab tr.st-ok .ccl {
-    color: var(--ok);
-  }
-  .scorntab tr.hl {
-    background: var(--fail-tint);
-  }
-  .scorntab tr.st-near .ccl {
-    color: var(--near);
-  }
-  .scorntab tr.st-no .ccl {
-    color: var(--fail);
-  }
-  .scorntab tr.st-skip {
-    color: var(--muted);
-  }
-  /* A table wider than a narrow panel scrolls in its own box, not the whole panel. */
-  .sscroll {
-    overflow-x: auto;
-    min-width: 0;
-  }
-  /* The corner table reads the width of the result column, as the checks table does. Where its
-     columns do not fit side by side, each row lays out as a line of condition, design, verdict
-     and corners, with its detail on a line of its own underneath, whole and wrapped:
-     nothing is cut at the edge and nothing scrolls. Wide, it is the table as it is. */
-  @container (max-width: 40rem) {
-    /* Hidden on the screen and still read by a screen reader. */
-    .scorntab thead {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-    .scorntab,
-    .scorntab tbody {
-      display: block;
-    }
-    .scorntab tr {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      column-gap: var(--s-3);
-      padding: var(--s-1) 0;
-      border-bottom: 1px solid var(--rule);
-    }
-    .scorntab td {
-      border-bottom: 0;
-      padding: 0;
-    }
-    /* The axes make the count longer; it wraps inside the line rather than run past the panel. */
-    .scorntab .ccv {
-      white-space: normal;
-    }
-    .scorntab .caxes {
-      display: inline;
-    }
-    /* An empty cell (a condition not sized) takes no place and no gap in the line. */
-    .scorntab td:empty {
-      display: none;
-    }
-    .scorntab .ccd {
-      flex-basis: 100%;
-      width: auto;
-      max-width: none;
-      overflow: visible;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-  }
-  .scorntab {
-    border-collapse: collapse;
-    width: 100%;
-  }
-
-  /* ---------- Range ends of the operating range */
-  .sedges {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-    margin-top: var(--s-2);
-  }
-  /* An advisory target missed at a corner, in the colour that its row in the checks table has. */
-  .advf {
-    color: var(--fail);
-  }
-  /* A corner chip holds its reason in full: it wraps, and is never cut. */
-  .sedge {
-    display: inline-block;
-    font-size: var(--head);
-    padding: 0 var(--s-2);
-    border-radius: var(--r-chip);
-    border: 1px solid currentColor;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-  }
-  .sedge i {
-    font-style: normal;
   }
   .sdelivered {
     font-size: calc(0.76rem * var(--text-scale));

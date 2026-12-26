@@ -448,7 +448,20 @@ export function resultWords(o: {
     return `${capital(pointWord(pt))}.${why ? ` ${lineText(why)}` : ''}`;
   };
 
+  /** Whose hardware the row measured: the run that sized the design, or that design checked at
+   *  another condition, named by where it was sized. */
+  const sizedWords = (r: ConditionRun): string =>
+    r.design === 'sized' || !baseKey ? 'sized here' : `sized at ${condText(baseKey)}`;
+  /** The unit a value of this sheet is calculated in, by its name. */
+  const unitOf = (name: string): string | undefined =>
+    (
+      files.counted.lines.equations.find((q) => q.name === name) ??
+      files.counted.lines.params.find((q) => q.name === name)
+    )?.unit ?? files.rows.reader.unitOf(name);
+
   return {
+    sizedWords,
+    unitOf,
     pointText,
     /** The sheet that the names are from. */
     get shownSheet() {

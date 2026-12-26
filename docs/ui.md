@@ -329,7 +329,7 @@ corner. These rules hold:
 Every other text that gives the margin of a saturation check also gives it in millivolts
 (`checkMarginText` in `src/sheet/quantity.ts`). The margin chart keeps percent, because its curves share
 one axis. A corner names what fails there. Where nothing but a width fails, it reads `smallest width of
-cbp, the same at every corner` (`cornerMiss` in `SheetPanel.svelte`).
+cbp, the same at every corner` (`cornerMiss` in `Corners.svelte`).
 
 The designer marks each requirement as critical or advisory with the box at the right end of its row,
 under the heading `critical`. With a tick, a miss makes the design non-compliant. Without the tick,
@@ -1175,7 +1175,7 @@ check fails, the reason has the form of the line under the title, for example
 `slew rate 9.04 V/µs / 50 V/µs −82 %`. For every other corner, it is the first line of `pointReason`
 in `src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
 corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
-`SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
+`Corners.svelte`). A corner where a requirement fails is non-compliant, although other values
 there are unknown. The chips, the count and the corner table all read the verdict of the point
 (`shownAs` in `verdict.ts`).
 
@@ -1186,14 +1186,14 @@ that needs a fix stands out.
 
 An advisory requirement never changes the verdict of a corner. If one fails at a corner, the chip
 says so after its verdict, as in `✓ compliant · ✗ 1 target missed` (`advisoryFails` in
-`SheetPanel.svelte`). Those words are in the `--fail` colour, as the margin in its row is. When the
+`Corners.svelte`). Those words are in the `--fail` colour, as the margin in its row is. When the
 panel checks several corners, the checks table gives the worst margin of each check across them. A
 requirement that fails at any corner then shows the ✗, and its worst margin is red.
 
 The corner table (`.scorntab`) has one row for each condition. It scrolls sideways in its own box
 (`.sscroll`). In a narrow panel, each row puts its detail on a second line. The column heads hide
 there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (`.caxes`). Each
-table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
+table declares its ARIA roles (`ROLE` in `Corners.svelte`), so a screen reader still reads a
 restyled table as a table.
 
 The verdict of a condition has its own cell, so the detail never repeats the verdict word. It is the
