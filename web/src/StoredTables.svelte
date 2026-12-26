@@ -11,6 +11,7 @@
     countText,
     itemText,
     keptBytes,
+    rowName,
     sizeText,
     tablesOf,
     type TableGroup,
@@ -181,7 +182,7 @@
           data-stored={t.stored ? 'stored' : 'session'}
           data-condition={t.condition}
         >
-          <span class="name v" title={t.fileName ?? t.key}>{t.condition}</span>
+          <span class="name v" title={t.fileName ?? t.key}>{rowName(t, d.tables)}</span>
           <span class="count"
             ><span data-stored-size>{itemText(t, g.kind)}</span>{#if t.stored}<span class="wide"
                 >{SEP}<span data-stored-date>{stamp(t.importedAt)}</span></span

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { countText, itemText, keptBytes, sizeText, tableGroups, type TableItem } from './tablelist';
+import {
+  countText,
+  itemText,
+  keptBytes,
+  rowName,
+  sizeText,
+  tableGroups,
+  type TableItem,
+} from './tablelist';
 
 const item = (key: string, more: Partial<TableItem> = {}): TableItem => ({
   key,
@@ -47,6 +55,19 @@ describe('the list of the device tables', () => {
   it('says of a table outside a folder that it is not kept', () => {
     expect(itemText(pmos[1], 'browser')).toBe('this session only');
     expect(itemText(pmos[1], 'folder')).toBe('4.6\u00a0MB');
+  });
+
+  it('names the files of two tables at one condition', () => {
+    const [a, b, ss] = [
+      item('a', { fileName: 'old.csv' }),
+      item('b', { fileName: 'new.csv' }),
+      item('ss', { condition: 'ss', fileName: 'ss.csv' }),
+    ];
+    expect([a, b, ss].map((t) => rowName(t, [a, b, ss]))).toEqual([
+      'tt · old.csv',
+      'tt · new.csv',
+      'ss',
+    ]);
   });
 
   it('gives a size with two digits', () => {

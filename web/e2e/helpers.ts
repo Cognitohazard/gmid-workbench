@@ -352,7 +352,9 @@ export async function overlayTable(page: Page, device: string, condition?: strin
 
 /** The tables Settings > Stored data lists, one row each, loaded or stored. */
 export const storedRows = (page: Page, device = '') =>
-  page.locator(`dialog[data-settings] [data-stored-row][data-device*="${device}"]`);
+  page.locator(
+    `dialog[data-settings] [data-stored-row]${device ? `[data-device*="${device}"]` : ''}`,
+  );
 
 /** Take one table off the bench (and delete its stored copy) from Settings > Stored data: the
  *  device's table, or its table at one condition (the label the header's chips show). */

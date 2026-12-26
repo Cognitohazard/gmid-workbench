@@ -121,7 +121,7 @@ test('disabled controls: a second condition frees the corner choices, and their 
   expect(new Set(ids).size).toBe(2);
 
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-ss.mostab.csv');
-  await page.locator('[data-import-screen="new"] [data-import-confirm]').click();
+  await confirmImport(page);
   await expect(sp.locator('[data-corner-why]')).toHaveCount(0);
   await expect(all).not.toHaveAttribute('aria-disabled', 'true');
   await expect(all).not.toHaveAttribute('aria-describedby');

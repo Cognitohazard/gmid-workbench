@@ -84,6 +84,11 @@ export function countText(tables: readonly TableItem[], kind: TableGroup['kind']
     ...(kind === 'folder' ? [] : only),
   ].join(' · ');
 }
+/** The name of the row of `t` among `tables`: its condition. Two tables at one condition also show their files. */
+export function rowName(t: TableItem, tables: readonly TableItem[]): string {
+  const isOnly = tables.filter((o) => o.condition === t.condition).length === 1;
+  return isOnly || !t.fileName ? t.condition : `${t.condition} · ${t.fileName}`;
+}
 /** What the row of one table says in the place of its size. */
 export const itemText = (t: TableItem, kind: TableGroup['kind']): string =>
   t.stored || kind === 'folder' ? sizeText(t.bytes) : SESSION;
