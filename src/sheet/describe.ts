@@ -96,6 +96,7 @@ import {
   isFingerProblem,
   isInRegions,
   isWithinTableError,
+  isMeasured,
   pointerTo,
   rootsFirst,
 } from './states';
@@ -1317,6 +1318,18 @@ const separatingLines = (names: readonly string[]): Line[] =>
 const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
   separatingLines(undeclared(d.simplifications, d.declared, ref));
 
+const ALLOWS_ONE = t`, but the table error allows one`;
+
+/** That no search has a result, although the table error allows one, for the line that starts with the word of a
+ *  borderline verdict (stopOf). `where` names a point beside the one where the design is sized. */
+export function nearProofLine(v: Verdict, where?: string): Line {
+  if (where !== undefined) return t`no operating point found at ${where}${ALLOWS_ONE}`;
+  const none = v.failed.find((f) => !isMeasured(f.cause));
+  return (
+    noPointLine(v) ?? t`no ${none ? nm(none.name, pointerTo(none)) : 'design'} found${ALLOWS_ONE}`
+  );
+}
+
 /** That no operating point was found, that no input gives the voltage that a circuit has to hold, or that nothing
  *  chooses one of several operating points, for the line that starts with the word of the verdict. Undefined
  *  where the verdict rests on something else too, and where its word says all of it (VERDICT_WORDS). */
@@ -1331,7 +1344,7 @@ export function noPointLine(v: Verdict): Line | undefined {
   const held = causes.every((c) => heldIn(c).length) ? heldIn(point) : [];
   const isShown = isProof(point);
   const [one] = held;
-  const but = isWithinTableError(point) ? t`, but the table error allows one` : [];
+  const but = isWithinTableError(point) ? ALLOWS_ONE : [];
   if (!one) return isShown ? undefined : t`no operating point found${but}`;
   if (held.length > 1 || !one.by)
     return t`no operating point ${isShown ? '' : 'found '}with ${heldText(held, '=')}${but}`;
@@ -3518,9 +3531,9 @@ export function designReason(on: readonly WithheldOn[], design: DesignRun): Line
     : undefined;
 }
 
-/** A line as the clause after "At the design point,": its first word in lower case where it opens
+/** A line as a clause after a name or "At the design point,": its first word in lower case where it opens
  *  with plain text; a name keeps its case. */
-const lowerFirst = (l: Line): Line => {
+export const lowerFirst = (l: Line): Line => {
   const [first, ...rest] = l;
   if (first?.kind !== 'text' || !first.text) return l;
   return [

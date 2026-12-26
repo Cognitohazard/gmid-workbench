@@ -24,7 +24,6 @@
     setByText,
     simulateClause,
     simulateHint,
-    isMeasured,
     isProofOfKnown,
     isWithinTableError,
     sourceOfMiss,
@@ -72,6 +71,8 @@
     type Line,
     type NamedMargin,
     noPointLine,
+    nearProofLine,
+    lowerFirst,
     type Segment,
     type Verdict,
     SEPARATED_TEXT,
@@ -982,13 +983,6 @@
       ...l.slice(k + 1),
     ];
   };
-  /** A line set inside a chip after a name: its opening word in lower case where it opens with
-   *  plain text ("range end … is not calculated"); a name keeps its case. */
-  const lowerLead = (l: Line): Line => {
-    const [first, ...rest] = l;
-    if (first?.kind !== 'text' || !first.text) return l;
-    return [{ ...first, text: first.text.charAt(0).toLowerCase() + first.text.slice(1) }, ...rest];
-  };
   /** The values the run imposed instead of solving, each in the core's words. */
   const imposedLines = $derived(
     distinct(
@@ -1278,28 +1272,13 @@
    *  Any other borderline point has a design, so the line gives its values instead. */
   const nearProof = $derived.by((): { text: Line; lines: readonly Line[] } | undefined => {
     if (sheetVerdict !== 'borderline' || byValues) return undefined;
-    const allows = ', but the table error allows one';
     for (const r of runs)
       for (const pt of r.points) {
         if (!isNear(pt) || !stopOf(pt.verdict)) continue;
         const lines = pointLines(r, pt);
         const where = several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? '');
-        const none = pt.verdict?.failed.find((f) => !isMeasured(f.cause));
         const isSized = r.design === 'sized' && pt.rangeEnd === undefined;
-        const text: Line =
-          (isSized && noPointLine(pt.verdict!)) ||
-          (isSized && none
-            ? [
-                { kind: 'text', text: 'no ' },
-                { kind: 'name', text: none.name, ref: none },
-                { kind: 'text', text: ` found${allows}` },
-              ]
-            : [
-                {
-                  kind: 'text',
-                  text: `${VERDICT_WORDS['no-operating-point']} found at ${where}${allows}`,
-                },
-              ]);
+        const text = nearProofLine(pt.verdict!, isSized ? undefined : where);
         return { text, lines };
       }
     return undefined;
@@ -2751,7 +2730,7 @@
               >· {@render cornerMiss(miss, missMarks(miss, `end:${e.name}`), false)}</i
             >{:else if lines.length}<i
               >· {@render line(
-                v ? endLine(e, lines[0]) : unnamedEnd(lowerLead(lines[0]), e.name),
+                v ? endLine(e, lines[0]) : unnamedEnd(lowerFirst(lines[0]), e.name),
               )}</i
             >{/if}
         </span>

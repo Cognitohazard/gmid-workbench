@@ -5,7 +5,13 @@ import { generateDemoDevice, signedMirrorDemo, withColumns, withoutColumns } fro
 import { generateEkvDevice } from '../demo/ekv';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { openCircuit, withSearches, type Circuit } from './circuit';
-import { describe as textOf, lineText, noPointLine, textOf as reasonOf } from './describe';
+import {
+  describe as textOf,
+  lineText,
+  nearProofLine,
+  noPointLine,
+  textOf as reasonOf,
+} from './describe';
 import { evaluateSheet, type EvaluateOptions } from './eval';
 import { runSheet } from './index';
 import { blockLists, runVerdict } from './items';
@@ -718,6 +724,7 @@ describe('a circuit without an operating point', () => {
       ),
       texts: failed.map((item) => plain(textOf(item).lines.join(' '))),
       line: line && plain(lineText(line)),
+      stopped: verdict!,
     };
   };
   /** Transistors in series that carry 1 mA from an ideal source. They are far too small for it, at any voltage. */
@@ -785,7 +792,7 @@ describe('a circuit without an operating point', () => {
   });
 
   it('is borderline, where the error of the tables between two stored lengths allows a solution', () => {
-    const { verdict, texts, line } = run(pair(4e-4, 4.2e-7));
+    const { verdict, texts, line, stopped } = run(pair(4e-4, 4.2e-7));
     expect(verdict).toBe('borderline');
     expect(texts[0]).toBe(
       `KCL has no solution for V(x) and V(out) together. ${TRIED} ` +
@@ -793,6 +800,10 @@ describe('a circuit without an operating point', () => {
         'M0 and M1 have an L of 420 nm, between the stored 180 nm and 500 nm.',
     );
     expect(line).toBe('no operating point found, but the table error allows one');
+    expect(plain(lineText(nearProofLine(stopped)))).toBe(line);
+    expect(plain(lineText(nearProofLine(stopped, 'ss, 125 °C')))).toBe(
+      'no operating point found at ss, 125 °C, but the table error allows one',
+    );
     expect(run(pair(3e-3, 4.2e-7)).verdict).toBe('no-operating-point');
   });
 
