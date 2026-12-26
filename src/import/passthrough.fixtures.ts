@@ -6,6 +6,7 @@
 // tests, and is not exported from the barrel.
 
 import { generateDemoDevice, toMostabCsv, withColumns } from '../demo';
+import { axisColumn } from '../grid';
 import { importMostab } from './index';
 import type { DeviceTable } from '../types';
 
@@ -26,9 +27,7 @@ export function demoCsvWith(
     lengths: [0.18e-6, 0.5e-6, 1e-6],
     vds: { min: 0.3, max: 1.2, step: 0.3 },
   });
-  // Every axis is also a full-length column, so a point's coordinates are one index across them.
-  const q = t.grid.quantities;
-  const [l, vds, vgs] = (['l', 'vds', 'vgs'] as const).map((a) => q.get(a) as Float64Array);
+  const [l, vds, vgs] = ['l', 'vds', 'vgs'].map((a) => axisColumn(t.grid, a)!);
   const columns = Object.fromEntries(
     Object.entries(extra).map(([name, f]) => [
       name,

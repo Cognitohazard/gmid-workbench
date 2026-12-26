@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { importMostab } from './index';
 import { passthroughKeys } from '../namespace';
 import { demoCsvWith, importOne, ueffAt } from './passthrough.fixtures';
+import { columnOf } from '../read';
 
 const SAMPLE = `# mostab: 0.1
 # device: nch_lvt
@@ -124,15 +125,14 @@ describe('importMostab', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const t = r.dataset.tables[0];
-    const q = t.grid.quantities;
 
     // Value columns folded to magnitude (positive).
     for (const key of ['id', 'gm', 'gds', 'cgg', 'vth']) {
-      const col = q.get(key)!;
+      const col = columnOf(t.grid, key)!;
       expect([...col].every((x) => x > 0)).toBe(true);
     }
     // The cross-cap cgd is left signed (NOT folded).
-    expect([...q.get('cgd')!].every((x) => x < 0)).toBe(true);
+    expect([...columnOf(t.grid, 'cgd')!].every((x) => x < 0)).toBe(true);
 
     // The vgs sweep axis is untouched: still negative and ascending.
     const vgs = t.grid.axes.find((a) => a.name === 'vgs')!;
@@ -151,7 +151,7 @@ describe('importMostab', () => {
     if (!r.ok) return;
     const t = r.dataset.tables[0];
     // Not folded: id stays signed (negative).
-    expect([...t.grid.quantities.get('id')!].every((x) => x < 0)).toBe(true);
+    expect([...columnOf(t.grid, 'id')!].every((x) => x < 0)).toBe(true);
     expect(t.meta.polarity).toBeUndefined();
     // QA carries the sign warnings the declared case suppressed.
     const rules = new Set(r.dataset.warnings.map((w) => w.rule));
@@ -177,19 +177,18 @@ L,VGS,ID,GM,CDD,CDB,CSS,CSB,CBB,CBD,CAPBD,CAPBS,QG,UEFF
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const t = r.dataset.tables[0];
-    const q = t.grid.quantities;
     // cdd and css are self-capacitances, cdb and csb cross terms: four columns, four keys. (cdd
     // and css used to be read as cdb and csb, so a file carrying both pairs was refused.)
-    expect(q.get('cdd')?.[0]).toBe(4e-15);
-    expect(q.get('cdb')?.[0]).toBe(1e-16);
-    expect(q.get('css')?.[0]).toBe(5e-15);
-    expect(q.get('csb')?.[0]).toBe(2e-16);
-    expect(q.get('cbb')?.[0]).toBe(6e-15);
+    expect(columnOf(t.grid, 'cdd')?.[0]).toBe(4e-15);
+    expect(columnOf(t.grid, 'cdb')?.[0]).toBe(1e-16);
+    expect(columnOf(t.grid, 'css')?.[0]).toBe(5e-15);
+    expect(columnOf(t.grid, 'csb')?.[0]).toBe(2e-16);
+    expect(columnOf(t.grid, 'cbb')?.[0]).toBe(6e-15);
     // cbd is the body–drain transcapacitance; the junction capacitance is cjd (capbd in BSIM4).
-    expect(q.get('cbd')?.[0]).toBe(3e-16);
-    expect(q.get('cjd')?.[0]).toBe(7e-16);
-    expect(q.get('cjs')?.[0]).toBe(8e-16);
-    expect(q.get('qg')?.[2]).toBe(3e-15);
+    expect(columnOf(t.grid, 'cbd')?.[0]).toBe(3e-16);
+    expect(columnOf(t.grid, 'cjd')?.[0]).toBe(7e-16);
+    expect(columnOf(t.grid, 'cjs')?.[0]).toBe(8e-16);
+    expect(columnOf(t.grid, 'qg')?.[2]).toBe(3e-15);
     // Only the unnamed column passes through, and the import says so — once, as information.
     expect([...(t.passthrough ?? [])]).toEqual(['ueff']);
     const notes = r.dataset.warnings.filter((w) => w.rule === 'passthrough-columns');
@@ -229,13 +228,13 @@ L,VGS,ID,GM,CDD,CDB,CSS,CSB,CBB,CBD,CAPBD,CAPBS,QG,UEFF
     const r = importMostab(`# device: pch_wide\n# polarity: p\n${WIDE_PMOS}`);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    const q = r.dataset.tables[0].grid.quantities;
+    const { grid } = r.dataset.tables[0];
     // A self-capacitance and a junction capacitance are magnitudes: folded.
-    expect([...q.get('cdd')!].every((x) => x > 0)).toBe(true);
-    expect([...q.get('cjd')!].every((x) => x > 0)).toBe(true);
+    expect([...columnOf(grid, 'cdd')!].every((x) => x > 0)).toBe(true);
+    expect([...columnOf(grid, 'cjd')!].every((x) => x > 0)).toBe(true);
     // A transcapacitance and a terminal charge carry their sign as information: kept.
-    expect([...q.get('cbd')!].every((x) => x < 0)).toBe(true);
-    expect([...q.get('qg')!].every((x) => x < 0)).toBe(true);
+    expect([...columnOf(grid, 'cbd')!].every((x) => x < 0)).toBe(true);
+    expect([...columnOf(grid, 'qg')!].every((x) => x < 0)).toBe(true);
     expect(r.dataset.warnings.some((w) => w.rule === 'cap-sign')).toBe(false);
   });
 

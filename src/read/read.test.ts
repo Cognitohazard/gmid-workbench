@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { diodeGrid, dropBesideGaps, fineGrid, interpolate, sliceGrid, storedReads } from './index';
+import {
+  columnOf,
+  diodeGrid,
+  dropBesideGaps,
+  fineGrid,
+  interpolate,
+  quantitiesOf,
+  sliceGrid,
+  storedReads,
+} from './index';
 import { fallbackMessage, noiseLabel, tableFallbacks } from '../derive';
 import { generateDemoDevice, signedMirrorDemo, withoutColumns } from '../demo';
 import { makeGrid } from '../grid';
@@ -24,7 +33,7 @@ const between = generateDemoDevice({
 /** The table with `edit` applied to a copy of its `key` column. */
 function edited(t: DeviceTable, key: string, edit: (col: Float64Array) => void): DeviceTable {
   const quantities = new Map(t.grid.quantities);
-  const col = Float64Array.from(quantities.get(key)!);
+  const col = Float64Array.from(columnOf(t.grid, key)!);
   edit(col);
   quantities.set(key, col);
   return { ...t, grid: makeGrid([...t.grid.axes], quantities) };
@@ -43,8 +52,8 @@ describe('interpolate', () => {
     const at = { l: 5e-7, vds: values(coarse.grid, 'vds')[4], vsb: 0.3, vgs: 0.6 };
     const read = interpolate(coarse.grid, { ...at, vsb: values(coarse.grid, 'vsb')[1] });
     const k = indexAt(coarse.grid, at);
-    for (const [key, col] of coarse.grid.quantities)
-      expect([key, read[key]]).toEqual([key, col[k]]);
+    for (const key of quantitiesOf(coarse.grid))
+      expect([key, read[key]]).toEqual([key, columnOf(coarse.grid, key)![k]]);
   });
 
   it('reads a coordinate past an axis at its end, and a missing axis at its first point', () => {
@@ -67,10 +76,10 @@ describe('interpolate', () => {
     const k = indexAt(between.grid, at);
     const read = interpolate(coarse.grid, at);
     const ends = [0, 0.3].map((vsb) => interpolate(coarse.grid, { ...at, vsb }).id);
-    const device = between.grid.quantities.get('id')![k];
+    const device = columnOf(between.grid, 'id')![k];
     expect(Math.abs((ends[0] + ends[1]) / 2 / device - 1)).toBeGreaterThan(0.03);
     for (const key of ['id', 'gm', 'gds', 'cgg']) {
-      const want = between.grid.quantities.get(key)![k];
+      const want = columnOf(between.grid, key)![k];
       expect(Math.abs(read[key] / want - 1), key).toBeLessThan(3e-3);
     }
   });
@@ -123,7 +132,7 @@ describe('slices', () => {
     });
     expect(once.axes.map((a) => a.name)).toEqual(['vgs']);
     expect(once.quantities.has('vds')).toBe(false);
-    for (const [key, col] of once.quantities) expect(turns.quantities.get(key)).toEqual(col);
+    for (const [key, col] of once.quantities) expect(columnOf(turns, key)).toEqual(col);
     const vgs = 0.537;
     expect(interpolate(once, { vgs }).id).toBe(interpolate(coarse.grid, { ...at, vgs }).id);
   });
@@ -140,7 +149,7 @@ describe('slices', () => {
   it('run straight between neighbouring points of fineGrid', () => {
     const f = fineGrid(sliceGrid(coarse.grid, { l: 5e-7, vds: 0.62, vgs: 0.6 }));
     const vsb = values(f, 'vsb');
-    const gds = f.quantities.get('gds')!;
+    const gds = columnOf(f, 'gds')!;
     for (let i = 0; i + 1 < vsb.length; i++) {
       const mid = interpolate(coarse.grid, {
         l: 5e-7,
@@ -192,7 +201,7 @@ describe('diodeGrid', () => {
     values(line, 'vgs').forEach((vgs, k) => {
       const alone = interpolate(other, { ...at, vgs });
       for (const key of ['id', 'gm', 'gds'])
-        expect(line.quantities.get(key)![k], `${key} ${vgs}`).toBe(alone[key]);
+        expect(columnOf(line, key)![k], `${key} ${vgs}`).toBe(alone[key]);
     });
   });
 });

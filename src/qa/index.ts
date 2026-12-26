@@ -19,8 +19,8 @@ import {
   conditionText,
 } from '../corners';
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
-import { flatIndex, interp1, strides } from '../grid';
-import { gdsAtZero } from '../read';
+import { flatIndex, interp1, numbersOf, strides, valueAt, type Column } from '../grid';
+import { columnOf, gdsAtZero } from '../read';
 import { UNIT_SPACE, andList, formatQuantity, withMinus } from '../units';
 import { tableLines } from '../netlist/tablelines';
 import { HEADER_NAMES, unreadHeader, type ReadField } from '../parse';
@@ -162,6 +162,10 @@ const VOLTAGE_KEYS: readonly string[] = BASE_QUANTITIES.filter((q) => q.unit ===
 // --- grid helpers ------------------------------------------------------------
 
 /** Index of a named axis in the grid, or -1 if absent. */
+/** The columns of a grid as numbers. The checks read each one several times. */
+const columnsOf = (grid: Grid): ReadonlyMap<string, Float64Array> =>
+  new Map([...grid.quantities].map(([key, col]) => [key, numbersOf(col)]));
+
 function axisIndex(grid: Grid, name: string): number {
   return grid.axes.findIndex((a) => a.name === name);
 }
@@ -303,7 +307,7 @@ function fullDrive(grid: Grid): { at: number; where: string } | undefined {
 export function validate(table: DeviceTable): QAWarning[] {
   const out: QAWarning[] = [];
   const grid = table.grid;
-  const q = grid.quantities;
+  const q = columnsOf(grid);
 
   const vgsAxisI = axisIndex(grid, 'vgs');
   const vgsAxis = vgsAxisI >= 0 ? grid.axes[vgsAxisI] : undefined;
@@ -807,7 +811,8 @@ export function validate(table: DeviceTable): QAWarning[] {
   // columns and metadata only: a fallback where the table lacks a column the definition reads.
   const scalars = metaScalars(table.meta);
   const opPath = (n: string): boolean =>
-    (BASE_KEYS.has(n) && q.has(n)) || Object.prototype.hasOwnProperty.call(scalars, n);
+    (BASE_KEYS.has(n) && (q.has(n) || axisIndex(grid, n) >= 0)) ||
+    Object.prototype.hasOwnProperty.call(scalars, n);
   for (const def of DERIVED_QUANTITIES) {
     if (!q.has(def.key) || BASE_KEYS.has(def.key)) continue;
     const form = derivedForm(def.key, opPath)?.compiled.src ?? def.expr;
@@ -903,7 +908,7 @@ function gdsAtZeroFindings({ grid }: DeviceTable): QAWarning[] {
   const id = grid.quantities.get('id')!;
   const step = strides(grid.shape);
   const wrong = fit.misfits.filter(
-    (at) => Math.abs(id[at]) <= NO_CURRENT * Math.abs(id[at + fit.toNext]),
+    (at) => Math.abs(valueAt(id, at)) <= NO_CURRENT * Math.abs(valueAt(id, at + fit.toNext)),
   );
   if (!wrong.length) return [];
   const first = grid.axes.flatMap(({ name, values }, d) => {
@@ -935,8 +940,8 @@ function gdsAtZeroFindings({ grid }: DeviceTable): QAWarning[] {
 function gmIdDent(table: DeviceTable): QAWarning[] {
   const { grid, meta } = table;
   const { W } = meta;
-  const gm = grid.quantities.get('gm');
-  const id = grid.quantities.get('id');
+  const gm = columnOf(grid, 'gm');
+  const id = columnOf(grid, 'id');
   const li = axisIndex(grid, 'l');
   const gi = axisIndex(grid, 'vgs');
   if (!gm || !id || gi < 0) return [];
@@ -1038,16 +1043,15 @@ const ZERO_JUDGED_ELSEWHERE: ReadonlySet<string> = new Set(['id', 'sth', 'sfl', 
  * ZERO_JUDGED_ELSEWHERE are left out.
  */
 function zeroColumns(table: DeviceTable): QAWarning[] {
-  const q = table.grid.quantities;
+  const q = columnsOf(table.grid);
   const id = q.get('id');
   if (!id) return [];
   const conducting: number[] = [];
   for (let i = 0; i < id.length; i++) if (id[i] !== 0) conducting.push(i);
   if (!conducting.length) return [];
-  const axes = new Set(table.grid.axes.map((a) => a.name));
   const out: QAWarning[] = [];
   for (const [key, col] of q) {
-    if (!BASE_KEYS.has(key) || axes.has(key) || ZERO_JUDGED_ELSEWHERE.has(key)) continue;
+    if (!BASE_KEYS.has(key) || ZERO_JUDGED_ELSEWHERE.has(key)) continue;
     if (!conducting.every((i) => col[i] === 0)) continue;
     const readers: string[] = [];
     const infinite: string[] = [];
@@ -1357,7 +1361,7 @@ function smallestWidth(table: DeviceTable): QAWarning[] {
  */
 function idSign(table: DeviceTable): QAWarning[] {
   if (table.meta.polarity) return [];
-  const id = table.grid.quantities.get('id');
+  const id = columnOf(table.grid, 'id');
   if (!id) return [];
   let neg = 0;
   let nonzero = 0;
@@ -1485,15 +1489,7 @@ function validateFinger(
     }
   }
 
-  // Non-axis columns only: the grid materializes every axis as a column too, and an axis
-  // difference is the check above's finding, not a second one about quantities.
-  const columns = byFact(conditions, (t) => {
-    const axes = new Set(t.grid.axes.map((a) => a.name));
-    return [...t.grid.quantities.keys()]
-      .filter((k) => !axes.has(k))
-      .sort()
-      .join(', ');
-  });
+  const columns = byFact(conditions, (t) => [...t.grid.quantities.keys()].sort().join(', '));
   if (columns.size > 1) {
     // A missing column is not always a gap: a quantity with a lesser form (the γ-model noise
     // without sth or gmb) is read by it at that condition instead, and says so on its noise line.
@@ -1619,16 +1615,12 @@ export function canonicalizeTable(table: DeviceTable): DeviceTable {
   const grid = table.grid;
 
   // Magnitude for currents/conductances, the self- and junction capacitances, and
-  // non-axis voltages. Axis-name columns are skipped so the materialized axis
-  // column keeps matching its (untouched) axis.
+  // non-axis voltages.
   const magKeys = new Set<string>([...MAGNITUDE_KEYS, ...VOLTAGE_KEYS]);
-  const axisNames = new Set(grid.axes.map((ax) => ax.name));
 
-  const nextQ = new Map<string, Float64Array>();
-  for (const [key, col] of grid.quantities) {
-    if (magKeys.has(key) && !axisNames.has(key)) nextQ.set(key, absCopy(col));
-    else nextQ.set(key, col);
-  }
+  const nextQ = new Map<string, Column>();
+  for (const [key, col] of grid.quantities)
+    nextQ.set(key, magKeys.has(key) ? numbersOf(col).map(Math.abs) : col);
 
   const nextGrid: Grid = {
     axes: grid.axes,
@@ -1649,10 +1641,4 @@ export function canonicalizeTable(table: DeviceTable): DeviceTable {
     meta: nextMeta,
     passthrough: table.passthrough,
   };
-}
-
-function absCopy(src: Float64Array): Float64Array {
-  const out = new Float64Array(src.length);
-  for (let i = 0; i < src.length; i++) out[i] = Math.abs(src[i]);
-  return out;
 }

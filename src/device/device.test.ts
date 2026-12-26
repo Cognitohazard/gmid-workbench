@@ -29,6 +29,7 @@ import { compileExpr, evalColumn, fallbackMessage } from '../derive';
 import { validate } from '../qa';
 import { ExprError } from '../types';
 import { demoCsvWith, importOne, ueffAt, withUeff } from '../import/passthrough.fixtures';
+import { columnOf } from '../read';
 
 /** A known operating point: forward-lookup the demo at (L, vgs) to get a self-consistent (gm, id, gm/id). */
 function knownPoint(table: DeviceTable, L: number, vgs: number) {
@@ -896,8 +897,8 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
     // asked for, silently. Everything downstream re-derives ft from gm and cgg, so the
     // inverse must too.
     const quantities = new Map(table.grid.quantities);
-    const cgg = quantities.get('cgg') as Float64Array;
-    const gmCol = quantities.get('gm') as Float64Array;
+    const cgg = columnOf(table.grid, 'cgg')!;
+    const gmCol = columnOf(table.grid, 'gm')!;
     const bogus = new Float64Array(gmCol.length);
     for (let i = 0; i < bogus.length; i++) bogus[i] = gmCol[i] / (2 * Math.PI * 0.7 * cgg[i]);
     quantities.set('ft', bogus);

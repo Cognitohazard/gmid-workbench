@@ -15,6 +15,7 @@ import type { LinedSheet } from './lines';
 import { libraryEntries } from './library.fixtures';
 import type { Item } from './states';
 import { cutTable } from './stretches.fixtures';
+import { columnOf } from '../read';
 import type { SheetResult } from './types';
 
 const table = ekvTable();
@@ -135,7 +136,7 @@ describe('a V_GS below the table during a search', () => {
 
   it('proves nothing within twice the last current, or where a leakage current can be in it', () => {
     expect(run(followers(LOW, 1.5 * least)).verdict?.verdict).toBe('undetermined');
-    const id = table.grid.quantities.get('id')!;
+    const id = columnOf(table.grid, 'id')!;
     const leak = (3 * least * (table.meta.W as number)) / W;
     expect(run(followers(LOW, 20 * least)).verdict?.verdict).toBe('infeasible');
     const leaking = withColumns(table, { id: id.map((i) => (i ? i + leak : 0)) });

@@ -2,6 +2,9 @@
 // Pure and deterministic. Zero DOM imports.
 
 import type { Axis, Grid } from '../types';
+import { lengthOf, type Column } from './column';
+
+export * from './column';
 
 /** Row-major flat index into a column over `shape`. */
 export function flatIndex(shape: readonly number[], idx: readonly number[]): number {
@@ -31,10 +34,16 @@ function gridSize(shape: readonly number[]): number {
 }
 
 /**
- * Materialize an axis as a full-length column broadcast over the grid, row-major.
- * The value at sample i is the axis coordinate of i along this axis.
+ * The coordinate along the axis `name` at every point of the grid, in row-major order, and undefined
+ * for a name that is no axis. It is made on each call.
  */
-function materializeAxis(axis: Axis, shape: readonly number[], dim: number): Float64Array {
+export function axisColumn(
+  grid: Pick<Grid, 'axes' | 'shape'>,
+  name: string,
+): Float64Array | undefined {
+  const { axes, shape } = grid;
+  const dim = axes.findIndex((a) => a.name === name);
+  if (dim < 0) return undefined;
   const total = gridSize(shape);
   const col = new Float64Array(total);
   if (total === 0) return col;
@@ -48,7 +57,7 @@ function materializeAxis(axis: Axis, shape: readonly number[], dim: number): Flo
   let i = 0;
   for (let o = 0; o < repeats; o++) {
     for (let a = 0; a < len; a++) {
-      const v = axis.values[a];
+      const v = axes[dim].values[a];
       for (let s = 0; s < stride; s++) col[i++] = v;
     }
   }
@@ -56,38 +65,22 @@ function materializeAxis(axis: Axis, shape: readonly number[], dim: number): Flo
 }
 
 /**
- * Build a frozen dense grid. Validates every provided column length equals
- * prod(shape), then materializes each axis as a same-named full-length column
- * (so axes are queryable elementwise alongside the quantities).
+ * Build a frozen dense grid. Validates every provided column length equals prod(shape). A column
+ * named like an axis is left out, because the axis gives it (axisColumn).
  */
-export function makeGrid(axes: Axis[], quantities: Map<string, Float64Array>): Grid {
+export function makeGrid(axes: Axis[], quantities: ReadonlyMap<string, Column>): Grid {
   const frozenAxes: readonly Axis[] = Object.freeze(axes.map((a) => Object.freeze({ ...a })));
   const shape: readonly number[] = Object.freeze(frozenAxes.map((a) => a.values.length));
   const total = gridSize(shape);
-
-  const merged = new Map<string, Float64Array>();
-
-  // Validate provided quantity columns.
-  for (const [key, col] of quantities) {
-    if (col.length !== total) {
+  const own = [...quantities].filter(([key]) => !axes.some((a) => a.name === key));
+  for (const [key, col] of own) {
+    if (lengthOf(col) !== total) {
       throw new Error(
-        `grid: column "${key}" length ${col.length} !== product of axis lengths ${total}`,
+        `grid: column "${key}" length ${lengthOf(col)} !== product of axis lengths ${total}`,
       );
     }
-    merged.set(key, col);
   }
-
-  // Materialize axes as columns (axis columns win over any same-named input).
-  for (let d = 0; d < frozenAxes.length; d++) {
-    merged.set(frozenAxes[d].name, materializeAxis(frozenAxes[d], shape, d));
-  }
-
-  const grid: Grid = {
-    axes: frozenAxes,
-    shape,
-    quantities: merged,
-  };
-  return Object.freeze(grid);
+  return Object.freeze({ axes: frozenAxes, shape, quantities: new Map(own) });
 }
 
 /**

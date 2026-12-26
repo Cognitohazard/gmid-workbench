@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { makeGrid } from '../grid';
+import { makeGrid, numbersOf } from '../grid';
 import { lookup } from '../lookup';
 import { carriedBlockWiring, carriedConvention, carriedDocWiring, nodesProblems } from './nodes';
 import { sanitizeSheet } from './load';
@@ -108,11 +108,11 @@ function negateAxis(dev: DeviceTable, name: string): DeviceTable {
   const n = shape[dim];
   const quantities = new Map<string, Float64Array>();
   for (const [k, col] of dev.grid.quantities) {
-    if (dev.grid.axes.some((a) => a.name === k)) continue;
-    const out = new Float64Array(col.length);
-    for (let flat = 0; flat < col.length; flat++) {
+    const from = numbersOf(col);
+    const out = new Float64Array(from.length);
+    for (let flat = 0; flat < from.length; flat++) {
       const i = Math.floor(flat / stride) % n;
-      out[flat] = col[flat + (n - 1 - 2 * i) * stride];
+      out[flat] = from[flat + (n - 1 - 2 * i) * stride];
     }
     quantities.set(k, out);
   }
@@ -2477,7 +2477,7 @@ describe('every checked point of the library searches a range holding the root i
         quantities: new Map(
           [...libraryTable.grid.quantities].map(([k, col]) => [
             k,
-            k === 'id' || k === 'gm' ? Float64Array.from(col, (v) => v * 0.8) : col,
+            k === 'id' || k === 'gm' ? numbersOf(col).map((v) => v * 0.8) : col,
           ]),
         ),
       },

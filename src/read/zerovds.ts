@@ -7,7 +7,7 @@
 // slopes of gm keep the ratio to gm that they have at the next stored point.
 
 import { UT } from '../constants';
-import { strides } from '../grid';
+import { lengthOf, strides, valueAt } from '../grid';
 import { parabolaThrough, towardsInversion } from './slopes';
 import type { Grid } from '../types';
 
@@ -77,12 +77,14 @@ function fitOf(grid: Grid): GdsAtZero | undefined {
   const [least, most] = [(UT * (1 - Math.exp(-v / UT))) / 2, v * 1.1];
   let points = 0;
   const misfits: number[] = [];
-  gds.forEach((g, at) => {
-    if (!isZero(at) || id[at + toNext] === 0) return;
+  for (let at = 0; at < lengthOf(gds); at++) {
+    if (!isZero(at)) continue;
+    const current = Math.abs(valueAt(id, at + toNext));
+    if (current === 0) continue;
     points++;
-    const followed = Math.abs(id[at + toNext]) / g;
+    const followed = current / valueAt(gds, at);
     if (!(followed >= least && followed <= most)) misfits.push(at);
-  });
+  }
   return { next, toNext, points, misfits };
 }
 
@@ -109,7 +111,7 @@ export function ratiosAtZero(grid: Grid): RatioAtZero {
     // neighbours, or the last three at an end of the sweep.
     const k = Math.floor(at / stepVgs) % vgs.length;
     const mid = Math.min(Math.max(k, 1), vgs.length - 2);
-    const y = (i: number): number => Math.log(gds[at + (i - k) * stepVgs]);
+    const y = (i: number): number => Math.log(valueAt(gds, at + (i - k) * stepVgs));
     const { slope, second } = parabolaThrough(
       [y(mid - 1), y(mid), y(mid + 1)],
       vgs[mid] - vgs[mid - 1],
@@ -117,7 +119,10 @@ export function ratiosAtZero(grid: Grid): RatioAtZero {
     );
     // gm is a magnitude, so the slope is along the magnitude of vgs.
     const first = next - k * stepVgs;
-    const way = towardsInversion(id[first], id[first + (vgs.length - 1) * stepVgs]);
+    const way = towardsInversion(
+      valueAt(id, first),
+      valueAt(id, first + (vgs.length - 1) * stepVgs),
+    );
     return way * (slope + second * (vgs[k] - vgs[mid]));
   };
 }

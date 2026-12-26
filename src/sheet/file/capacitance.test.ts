@@ -22,6 +22,7 @@ import { apart, converted, wired } from './circuits.fixtures';
 import { nodesOf } from './entries';
 import type { FileSheet, FileSized } from './form';
 import { readSheet } from './read';
+import { numbersOf } from '../../grid';
 
 const charged = withShares(TO_GATE);
 const allCharged = withShares(ALL_SHARES);
@@ -33,7 +34,7 @@ const slow: DeviceTable = {
     quantities: new Map(
       [...charged.grid.quantities].map(([name, column]) => [
         name,
-        ['id', 'gm', 'gds', 'gmb'].includes(name) ? column.map((x) => 0.8 * x) : column,
+        ['id', 'gm', 'gds', 'gmb'].includes(name) ? numbersOf(column).map((x) => 0.8 * x) : column,
       ]),
     ),
   },

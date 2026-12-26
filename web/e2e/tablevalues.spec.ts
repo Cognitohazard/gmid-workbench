@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { importMostab } from '../../src/index';
+import { columnOf, importMostab, tableContentHash } from '../../src/index';
 import {
   generateDemoDevice,
   scaleQuantities,
@@ -256,7 +256,10 @@ test('table values: a store that an earlier build wrote opens with every table, 
       meta: JSON.parse(JSON.stringify(table.meta)) as typeof table.meta,
       axes: table.grid.axes.map((a) => ({ name: a.name, values: [...a.values] })),
       shape: [...table.grid.shape],
-      columns: [...table.grid.quantities].map(([k, v]): [string, number[]] => [k, [...v]]),
+      // It stored the coordinates of every point as columns too.
+      columns: [...table.grid.quantities.keys(), ...table.grid.axes.map((a) => a.name)].map(
+        (k): [string, number[]] => [k, [...columnOf(table.grid, k)!]],
+      ),
       passthrough: [...(table.passthrough ?? [])],
     },
   );
@@ -265,7 +268,12 @@ test('table values: a store that an earlier build wrote opens with every table, 
   await page.goto('/');
   await expect(conditionChips(page)).toHaveCount(2);
   await storedBoth(page, 2);
-  expect((await stored(page)).tables.some((key) => key.startsWith('old-'))).toBe(false);
+  // Each is under the name that this build gives to the same file.
+  const names = ['tt', 'ss'].map((corner) =>
+    tableContentHash({ ...table, id: { ...table.id, condition: { corner, temp: 27 } } }),
+  );
+  const keys = (await stored(page)).tables;
+  expect(keys.map((key) => key.split('#').at(-1)).sort()).toEqual(names.sort());
   await expect(page.locator('.grid .panel .cell[role=figure]').first()).toBeVisible();
 
   // The next start reads the entries, and the values of the one table that the charts show.

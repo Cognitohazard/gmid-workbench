@@ -5,6 +5,7 @@ import { generateEkvDevice } from '../demo/ekv';
 import { makeGrid } from '../grid';
 import { UNIT_SPACE } from '../units';
 import type { Axis, DeviceTable, Grid, TableMeta } from '../types';
+import { columnOf } from '../read';
 
 // --- builders ----------------------------------------------------------------
 
@@ -209,7 +210,7 @@ describe('validate: gm/ID dent', () => {
   type Point = Record<'l' | 'vds' | 'vsb' | 'vgs' | 'id' | 'gm', number>;
   /** `t` with the id and gm that `change` gives at each point. */
   const changed = (t: DeviceTable, change: (p: Point) => { id?: number; gm?: number }) => {
-    const col = (k: string) => t.grid.quantities.get(k) ?? new Float64Array(0);
+    const col = (k: string) => columnOf(t.grid, k) ?? new Float64Array(0);
     const [l, vds, vsb, vgs, id, gm] = ['l', 'vds', 'vsb', 'vgs', 'id', 'gm'].map(col);
     const nextId = id.slice();
     const nextGm = gm.slice();
@@ -267,9 +268,9 @@ describe('validate: gm/ID dent', () => {
 
   it('changes no value of the table', () => {
     const t = dented(0.05);
-    const before = ['id', 'gm'].map((k) => t.grid.quantities.get(k)?.slice());
+    const before = ['id', 'gm'].map((k) => columnOf(t.grid, k)?.slice());
     validate(t);
-    expect(['id', 'gm'].map((k) => t.grid.quantities.get(k))).toEqual(before);
+    expect(['id', 'gm'].map((k) => columnOf(t.grid, k))).toEqual(before);
   });
 
   it('reads the middle drain voltage with the source at the body', () => {
@@ -539,7 +540,7 @@ describe('validate: gds along vds', () => {
       ...table,
       grid: makeGrid(
         [...table.grid.axes],
-        new Map(table.grid.quantities).set('gds', table.grid.quantities.get('gds')!.map(gds)),
+        new Map(table.grid.quantities).set('gds', columnOf(table.grid, 'gds')!.map(gds)),
       ),
     });
 
@@ -1060,8 +1061,8 @@ describe('validate: deepened sign / noise / gamma checks', () => {
     expect(validate(dev).filter((x) => x.rule === 'noise-factor')).toEqual([]);
     // Where gm collapses and the channel noise does not — the low-vds triode corner of real data —
     // γ runs far out of any band, and that is the device, not the unit: those points are not read.
-    const vds = dev.grid.quantities.get('vds') as Float64Array;
-    const sth = dev.grid.quantities.get('sth') as Float64Array;
+    const vds = columnOf(dev.grid, 'vds') as Float64Array;
+    const sth = columnOf(dev.grid, 'sth') as Float64Array;
     const triode = new Map(dev.grid.quantities);
     triode.set(
       'sth',
@@ -1188,11 +1189,11 @@ describe('canonicalizeTable', () => {
     expect(Array.from(c.grid.axes[0].values)).toEqual([-0.6, -0.4, -0.2]);
 
     // Signed columns -> magnitude, in row order aligned to the (signed) axis.
-    expect(Array.from(c.grid.quantities.get('id')!)).toEqual([3e-3, 2e-3, 1e-3]);
-    expect(Array.from(c.grid.quantities.get('gm')!).every((x) => x > 0)).toBe(true);
-    expect(Array.from(c.grid.quantities.get('gds')!).every((x) => x > 0)).toBe(true);
-    expect(Array.from(c.grid.quantities.get('cgg')!).every((x) => x > 0)).toBe(true);
-    expect(Array.from(c.grid.quantities.get('vth')!).every((x) => x > 0)).toBe(true);
+    expect(Array.from(columnOf(c.grid, 'id')!)).toEqual([3e-3, 2e-3, 1e-3]);
+    expect(Array.from(columnOf(c.grid, 'gm')!).every((x) => x > 0)).toBe(true);
+    expect(Array.from(columnOf(c.grid, 'gds')!).every((x) => x > 0)).toBe(true);
+    expect(Array.from(columnOf(c.grid, 'cgg')!).every((x) => x > 0)).toBe(true);
+    expect(Array.from(columnOf(c.grid, 'vth')!).every((x) => x > 0)).toBe(true);
 
     // Polarity recorded; signedInput cleared after folding.
     expect(c.meta.polarity).toEqual({ device: 'p', signedInput: false });
@@ -1210,9 +1211,9 @@ describe('canonicalizeTable', () => {
       { polarity: { device: 'p', signedInput: true } },
     );
     const c = canonicalizeTable(t);
-    expect(Array.from(c.grid.quantities.get('cgg')!).every((x) => x > 0)).toBe(true);
+    expect(Array.from(columnOf(c.grid, 'cgg')!).every((x) => x > 0)).toBe(true);
     // cgd is NOT abs-ed: its sign carries ∂Qg/∂Vd information that a fold would destroy.
-    expect(Array.from(c.grid.quantities.get('cgd')!)).toEqual([-1e-16, -1e-16, -1e-16]);
+    expect(Array.from(columnOf(c.grid, 'cgd')!)).toEqual([-1e-16, -1e-16, -1e-16]);
   });
 
   it('does not mutate the source table', () => {
@@ -1223,7 +1224,7 @@ describe('canonicalizeTable', () => {
       { polarity: { device: 'p', signedInput: true } },
     );
     canonicalizeTable(t);
-    expect(Array.from(t.grid.quantities.get('id')!)).toEqual([-3e-3, -2e-3]);
+    expect(Array.from(columnOf(t.grid, 'id')!)).toEqual([-3e-3, -2e-3]);
     expect(Array.from(t.grid.axes[0].values)).toEqual([-0.4, -0.2]);
   });
 });

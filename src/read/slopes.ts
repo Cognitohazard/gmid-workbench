@@ -4,7 +4,7 @@
 // its second slope there. SLOPES_OF_GM turns them into the slopes of gm.
 
 import { SLOPES_OF_GM } from '../namespace';
-import { strides } from '../grid';
+import { strides, valueAt } from '../grid';
 import type { Grid, GridHeader } from '../types';
 
 /** How far the point on each side is meant to be [V]. A table holds about six digits, so points much
@@ -107,19 +107,28 @@ export function slopesAt(grid: Grid): SlopeAt {
   const sides = sidesOf(vgs);
   const id = grid.quantities.get('id')!;
   const gm = grid.quantities.get('gm')!;
+  // One line of vgs, kept from one call to the next: where it starts, gm per ampere at each point,
+  // and which way vgs goes toward strong inversion.
+  let line = -1;
+  const q = new Float64Array(vgs.length);
+  let way = 1;
   return (key, at) => {
     const k = Math.floor(at / step) % vgs.length;
     const s = sides[k];
     if (!s) return NaN;
-    const q = (i: number): number => gm[at + (i - k) * step] / id[at + (i - k) * step];
+    const first = at - k * step;
+    if (first !== line) {
+      line = first;
+      for (let i = 0; i < q.length; i++)
+        q[i] = valueAt(gm, first + i * step) / valueAt(id, first + i * step);
+      // gm is a magnitude, so its slope is along the magnitude of vgs.
+      way = towardsInversion(valueAt(id, first), valueAt(id, first + (vgs.length - 1) * step));
+    }
     const { slope, second } = parabolaThrough(
-      [q(s.below), q(k), q(s.above)],
+      [q[s.below], q[k], q[s.above]],
       vgs[k] - vgs[s.below],
       vgs[s.above] - vgs[k],
     );
-    // gm is a magnitude, so its slope is along the magnitude of vgs.
-    const first = at - k * step;
-    const way = towardsInversion(id[first], id[first + (vgs.length - 1) * step]);
-    return SLOPES_OF_GM.get(key)!(q(k), way * slope, second);
+    return SLOPES_OF_GM.get(key)!(q[k], way * slope, second);
   };
 }

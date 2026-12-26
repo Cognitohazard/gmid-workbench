@@ -9,6 +9,7 @@ import { generateDemoDevice, scaleQuantities, withColumns, withoutColumns } from
 import { importMostab } from '../import';
 import { PHYS, GAMMA_DEFAULT } from '../constants';
 import { ueffAt, withUeff } from '../import/passthrough.fixtures';
+import { columnOf } from '../read';
 
 /** Build a single-L (l, vgs) DeviceTable from explicit gm/id columns so a slice's
  *  gm/id-vs-vgs curve can be made deliberately degenerate (all id==0) or folded
@@ -31,7 +32,7 @@ function makeFixedLTable(L: number, vgs: number[], gm: number[], id: number[]): 
 
 /** Read the stored column value at the (li, vi) lattice node of a 2-D (l,vgs) grid. */
 function nodeValue(table: DeviceTable, key: string, li: number, vi: number): number {
-  const col = table.grid.quantities.get(key);
+  const col = columnOf(table.grid, key);
   if (!col) throw new Error(`missing column ${key}`);
   const nVgs = table.grid.shape[1];
   return col[li * nVgs + vi];
@@ -607,24 +608,22 @@ describe('beyondHeld', () => {
   // The second of the three lengths has twice the gm of the others at each voltage.
   const t = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
   const [short, long] = t.grid.axes[0].values;
-  const perLength = t.grid.quantities.get('gm')!.length / t.grid.axes[0].values.length;
+  const perLength = columnOf(t.grid, 'gm')!.length / t.grid.axes[0].values.length;
   const uneven: DeviceTable = {
     ...t,
     grid: makeGrid(
       [...t.grid.axes],
       new Map(t.grid.quantities).set(
         'gm',
-        t.grid.quantities
-          .get('gm')!
-          .map((gm, i) => (Math.floor(i / perLength) === 1 ? 2 * gm : gm)),
+        columnOf(t.grid, 'gm')!.map((gm, i) => (Math.floor(i / perLength) === 1 ? 2 * gm : gm)),
       ),
     ),
   };
   const ends = (L: number): readonly [number, number] => beyondHeld(uneven, 'gm_id', L, 1e3)!;
 
   it('gives the ends over every voltage at one length', () => {
-    const gm = uneven.grid.quantities.get('gm')!;
-    const id = uneven.grid.quantities.get('id')!;
+    const gm = columnOf(uneven.grid, 'gm')!;
+    const id = columnOf(uneven.grid, 'id')!;
     const all = [...gm.map((x, i) => x / id[i])].slice(0, perLength).filter(Number.isFinite);
     expect(ends(short)).toEqual([Math.min(...all), Math.max(...all)]);
     expect(ends(long)[1]).toBeCloseTo(2 * ends(short)[1], 1);

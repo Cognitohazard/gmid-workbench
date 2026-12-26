@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, it, expect } from 'vitest';
 import { mostabHeaderKeys, parseMostabCsv } from './index';
 import type { Dataset } from '../types';
+import { columnOf } from '../read';
 
 // 2 lengths x 3 vgs = 6 rows. Columns: L, VGS, ID, GM, GDS, CGG, plus an unknown
 // passthrough column "foo". Row-major over (l slowest, vgs fastest).
@@ -47,12 +48,12 @@ describe('parseMostabCsv', () => {
     expect([...t.grid.axes[1].values]).toEqual([0.3, 0.5, 0.7]);
 
     // a quantity value: id at (l=60e-9 idx1, vgs=0.5 idx1) -> flat 1*3+1 = 4 -> 5.0e-6
-    const id = t.grid.quantities.get('id')!;
+    const id = columnOf(t.grid, 'id')!;
     expect(id).toBeInstanceOf(Float64Array);
     expect(id).toHaveLength(6);
     expect(id[4]).toBeCloseTo(5.0e-6, 18);
     // gm at flat 0 (l idx0, vgs idx0)
-    expect(t.grid.quantities.get('gm')![0]).toBeCloseTo(1.0e-5, 18);
+    expect(columnOf(t.grid, 'gm')![0]).toBeCloseTo(1.0e-5, 18);
     // gds and cgg present
     expect(t.grid.quantities.has('gds')).toBe(true);
     expect(t.grid.quantities.has('cgg')).toBe(true);
@@ -67,7 +68,7 @@ describe('parseMostabCsv', () => {
     expect(t.passthrough).toBeDefined();
     expect(t.passthrough!.has('foo')).toBe(true);
     expect(t.grid.quantities.has('foo')).toBe(true);
-    expect(t.grid.quantities.get('foo')![5]).toBe(16);
+    expect(columnOf(t.grid, 'foo')![5]).toBe(16);
 
     // axis columns are NOT passthrough; canonical id is not passthrough
     expect(t.passthrough!.has('l')).toBe(false);
@@ -219,7 +220,7 @@ L,VGS,ID,GM
 `;
     const ds = expectOk(parseMostabCsv(csv));
     expect(ds.tables[0].grid.shape).toEqual([1, 2]);
-    expect(ds.tables[0].grid.quantities.get('id')![1]).toBeCloseTo(2e-6, 18);
+    expect(columnOf(ds.tables[0].grid, 'id')![1]).toBeCloseTo(2e-6, 18);
   });
 
   it('auto-detects a tab delimiter', () => {
@@ -250,8 +251,8 @@ L,VGS,ID,GM
     const ds = expectOk(parseMostabCsv(csv));
     const q = ds.tables[0].grid.quantities;
     expect([...q.keys()].every((k) => typeof k === 'string')).toBe(true);
-    expect(Array.from(q.get('constructor') ?? [])).toEqual([1, 2]);
-    expect(Array.from(q.get('tostring') ?? [])).toEqual([3, 4]);
+    expect([...columnOf(ds.tables[0].grid, 'constructor')!]).toEqual([1, 2]);
+    expect([...columnOf(ds.tables[0].grid, 'tostring')!]).toEqual([3, 4]);
     expect(mostabHeaderKeys(csv)).toEqual(['l', 'vgs', 'id', 'gm', 'constructor', 'tostring']);
   });
 
@@ -267,9 +268,9 @@ L,VGS,ID,GM
     expect([...t.grid.axes[0].values]).toEqual([3e-8, 6e-8]);
     expect([...t.grid.axes[1].values]).toEqual([0.3, 0.5]);
     // id at (l=3e-8 idx0, vgs=0.5 idx1) -> flat 1 -> 1
-    expect(t.grid.quantities.get('id')![1]).toBe(1);
+    expect(columnOf(t.grid, 'id')![1]).toBe(1);
     // id at (l=6e-8 idx1, vgs=0.3 idx0) -> flat 2 -> 8
-    expect(t.grid.quantities.get('id')![2]).toBe(8);
+    expect(columnOf(t.grid, 'id')![2]).toBe(8);
   });
 
   it('decodes Uint8Array input as UTF-8', () => {
