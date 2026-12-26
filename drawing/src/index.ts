@@ -18,13 +18,17 @@ export { SHAPES, transformOf, type Shape } from './shapes';
 export { svgOf } from './svg';
 export type { BoxShape, PlacedPart } from './symbols';
 
-/** How a circuit is drawn, where designers have different habits. Each of these is on unless it is `false`. */
+/** How a circuit is drawn, where designers have different habits. */
 export interface Style {
   /** The matched transistors on the two sides of a differential pair stand around its axis, also in an
-   *  amplifier with one output. */
+   *  amplifier with one output. On unless it is `false`. */
   readonly symmetry?: boolean;
-  /** One straight line joins the gates of a node in one row, through the symbols between them. */
+  /** One straight line joins the gates of a node in one row, through the symbols between them. On unless it is
+   *  `false`. */
   readonly gateLines?: boolean;
+  /** A small arc takes a line over each line that it crosses and does not join. Off unless it is `true`, because
+   *  a dot marks each connection. */
+  readonly lineJumps?: boolean;
 }
 
 export interface Drawing extends Routed {
@@ -52,8 +56,9 @@ const AGAIN = 3;
 const WIDER = 3;
 /** What a line pays for what a reader sees less well. The order of the columns is chosen before the sides of
  *  the gates, so it pays nothing for a gate that can still turn. The parts stand where few lines cross. Once
- *  they have their places, a line crosses others rather than a name, because a jump shows that they do not
- *  join. Only then is it known which ends stay loose, so a line pays only then for passing right after one. */
+ *  they have their places, a line crosses others rather than a name, because two lines that cross are still
+ *  easy to read. Only then is it known which ends stay loose, so a line pays only then for passing right after
+ *  one. */
 const PRICE = {
   order: { crossing: 12, name: 6, loose: 0, behind: 0 },
   sides: { crossing: 12, name: 6, loose: 0, behind: 20 },

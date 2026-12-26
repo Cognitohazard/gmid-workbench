@@ -65,8 +65,11 @@ const area = ({ x1, x2, y1, y2 }: Area): string =>
 function partOf(p: PlacedPart): string {
   const { part, x, y, side, turned, through, shape } = p;
   const name = ('label' in part && part.label) || part.name;
+  // A page shows a title while the pointer is on the part.
+  const all = 'parallel' in part && part.parallel ? [part.name, ...part.parallel] : [];
+  const title = all.length ? `<title>${escaped(all.join(', '))}</title>` : '';
   const group = (inside: string): string =>
-    `<g data-part="${escaped(part.name)}">${area(areaOf(p))}${inside}</g>`;
+    `<g data-part="${escaped(part.name)}">${title}${area(areaOf(p))}${inside}</g>`;
   if (shape) {
     const { w, h, pins } = shape;
     const line = ('terminals' in part ? part : part.box)?.text;
@@ -129,6 +132,7 @@ export function svgOf(d: Drawing, { step = 10, page = false }: PictureOptions = 
   for (const { x, y } of d.crossings) over.set(y, [...(over.get(y) ?? []), x]);
   const pathOf = ({ x1, y1, x2, y2 }: Line): string => {
     if (y1 !== y2) return `M${x1} ${y1}V${y2}`;
+    if (!d.style?.lineJumps) return `M${x1} ${y1}H${x2}`;
     const jumps = (over.get(y1) ?? []).filter((x) => x > x1 && x < x2).sort((a, b) => a - b);
     const arcs = jumps.map((x) => `H${x - JUMP}a${JUMP} ${JUMP} 0 0 1 ${2 * JUMP} 0`);
     return `M${x1} ${y1}${arcs.join('')}H${x2}`;

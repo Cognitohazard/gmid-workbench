@@ -34,6 +34,8 @@ export interface DrawnPart extends SeriesPart {
   readonly label?: string;
   readonly value?: string;
   readonly room?: number;
+  /** The names of the equal parts in parallel that it stands for too. */
+  readonly parallel?: readonly string[];
 }
 
 /** Parts under one another. */
@@ -261,6 +263,7 @@ const currentPart = (p: Part): DrawnPart => {
     ...('label' in p ? { label: p.label } : {}),
     ...('value' in p ? { value: p.value, room: widthOf(p.value ?? '', 'small') } : {}),
     ...('room' in p ? { room: roomFor(p.room ?? 0) } : {}),
+    ...('parallel' in p ? { parallel: p.parallel } : {}),
   };
   if ('between' in p || 'terminals' in p) {
     const [upper, lower] = terminalsIn(p).map(([, node]) => node);

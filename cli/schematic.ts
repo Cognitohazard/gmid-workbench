@@ -49,11 +49,14 @@ export function schematicOf(
     unused.delete(model.toLowerCase());
     return { ...spiceModelFacts(model), kind: 'mos', polarity };
   };
-  const plain = circuitFromNetlist(text, {
-    ...(name === undefined ? {} : { circuit: name }),
-    facts,
-    ...(sizes ? { sizes } : {}),
-  });
+  const read = (together: boolean): PlainNetlist =>
+    circuitFromNetlist(text, {
+      ...(name === undefined ? {} : { circuit: name }),
+      facts,
+      ...(sizes ? { sizes } : {}),
+      together,
+    });
+  const plain = read(true);
   const { circuit, circuits, untyped, notes, unread } = plain;
   const report = {
     ...(circuit === undefined ? {} : { circuit }),
@@ -73,7 +76,8 @@ export function schematicOf(
   if (missing !== undefined) return { report: { ...report, faults: [] }, problem: missing };
 
   const drawing = drawCircuit(plain, {}, style);
-  const faults = faultsOf(drawing, plain);
+  // Each part of the netlist by itself, so the check also finds a part that a symbol does not count.
+  const faults = faultsOf(drawing, read(false));
   return {
     svg: svgOf(drawing, { page: true }),
     report: { ...report, faults },

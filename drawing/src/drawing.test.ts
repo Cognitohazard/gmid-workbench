@@ -467,6 +467,19 @@ describe('the check that reads a drawing', () => {
     expect(faultsOf(drawCircuit(right), wrong)).not.toEqual([]);
   });
 
+  it('counts each of the equal parts that one symbol stands for', () => {
+    const R1 = 'R out gnd';
+    const M1 = 'p out in vdd vdd';
+    const ports = ['vdd', 'in', 'out'];
+    const [one, all] = [circuitOf({ M1, R1 }, ports), circuitOf({ M1, M2: M1, R1 }, ports)];
+    const withM2 = one.parts.map((p) =>
+      p.name === 'M1' ? ({ ...p, parallel: ['M2'] } as Part) : p,
+    );
+    expect(faultsOf(drawCircuit({ ...one, parts: withM2 }), all)).toEqual([]);
+    expect(faultsOf(drawCircuit(one), all)).not.toEqual([]);
+    expect(faultsOf(drawCircuit({ ...one, parts: withM2 }), one)).not.toEqual([]);
+  });
+
   it('takes a line through a symbol at the height of its gate for the line of that gate', () => {
     const parts = { M1: 'n x b gnd gnd', M2: 'n y b gnd gnd', M3: 'n b b gnd gnd' };
     const circuit = circuitOf(parts, ['x', 'y', 'b']);

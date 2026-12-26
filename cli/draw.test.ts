@@ -29,7 +29,16 @@ describe('the command that draws a netlist', () => {
 
   it('writes the picture and prints the report', () => {
     const { status, stdout, stderr } = draw(
-      ...['amp.sp', 'amp.svg', '--nmos', 'modn', '--no-symmetry', '--no-gate-lines', '--sizes'],
+      ...[
+        'amp.sp',
+        'amp.svg',
+        '--nmos',
+        'modn',
+        '--no-symmetry',
+        '--no-gate-lines',
+        '--line-jumps',
+        '--sizes',
+      ],
     );
     expect([status, stderr]).toEqual([0, '']);
     expect(JSON.parse(stdout)).toMatchObject({ circuit: 'amp', untyped: [], faults: [] });
