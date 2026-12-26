@@ -223,8 +223,6 @@ function regionCheck(
   });
   if (region !== 'saturation' && region !== 'triode')
     return na(`region "${String(region)}" is neither saturation nor triode`);
-  if (line.diode === true)
-    return na('a diode connection ties vds to vgs, so it declares no region');
   if (!sizing?.ok) return na('the device was not sized');
   if (point?.vds === undefined || !Number.isFinite(point.vds))
     return na('the drain-source voltage the givens state is not known');

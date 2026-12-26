@@ -3416,25 +3416,39 @@ describe('givens region — the region a device must operate in', () => {
     expect(region(end)?.status).toBe('fail');
   });
 
-  it('validation refuses another word, and a region beside a diode connection', () => {
-    const errors = (doc: FileSheet): string[] =>
-      validated(doc)
-        .filter((w) => w.severity === 'error')
-        .map((w) => w.message);
+  it('is saturation, triode or none, also for a diode-connected transistor', () => {
+    const isValid = (doc: FileSheet): boolean =>
+      !validated(doc).some((w) => w.severity === 'error');
     for (const which of ['saturation', 'triode', 'none', undefined])
-      expect(errors(device(which, 0.6))).toEqual([]);
+      expect(isValid(device(which, 0.6))).toBe(true);
     expect(readSheet(device('linear', 0.6)).findings.map((f) => f.message)).toEqual([
       'region of transistor M1 is linear. It takes saturation, triode or none.',
     ]);
     const diode = (states: object) =>
       oneTransistor({ L: 0.5e-6, id: 10e-6, gm_id: 12, diode: true, ...states });
-    expect(errors(diode({ region: 'saturation' }))).toEqual([
-      expect.stringMatching(/a region is stated, and the gate is on the drain/),
-    ]);
-    // Evaluated anyway, the region reads na — a hard check that cannot be read — never a pass.
-    expect(region(evaluated(diode({ region: 'saturation' }), dev))?.status).toBe('na');
-    // `none` asks for nothing, so it is allowed where the question does not arise.
-    expect(errors(diode({ region: 'none' }))).toEqual([]);
+    const statusOf = (states: object) => {
+      expect(isValid(diode(states))).toBe(true);
+      return region(evaluated(diode(states), dev))?.status;
+    };
+    // Its drain is at its gate voltage, which is above VDSAT.
+    expect(statusOf({ region: 'saturation' })).toBe('pass');
+    expect(statusOf({ region: 'triode' })).toBe('fail');
+    expect(statusOf({ region: 'none' })).toBeUndefined();
+    expect(statusOf({})).toBeUndefined();
+    const inCircuit = evaluated(
+      {
+        formatVersion: 3,
+        title: 'a diode and its resistor',
+        imposed: { vdd: 1.5 },
+        transistors: [
+          { ...wired('M1', 'n', 'x x gnd gnd'), L: 0.5e-6, W: 1e-5, region: 'saturation' },
+        ],
+        elements: [{ kind: 'R', name: 'R1', value: 1e4, between: ['vdd', 'x'] }],
+      },
+      dev,
+    );
+    expect(inCircuit.verdict?.verdict).toBe('compliant');
+    expect(region(inCircuit)?.lhsValue).toBeCloseTo(inCircuit.values['V(x)'], 9);
   });
 
   /** A requirement that a sheet writes itself, under the name of the engine's check. */

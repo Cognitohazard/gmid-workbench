@@ -310,7 +310,7 @@ The tool adds one critical requirement to each transistor. It compares `abs(vds)
 | `triode` | `abs(vds) <= vdsat` |
 | `none` | no requirement |
 
-The id of the requirement is `region`, and the result names it with the transistor, as in `M1.region`. A diode-connected transistor has no such requirement. If the table has no `vdsat`, the requirement gives no answer.
+The id of the requirement is `region`, and the result names it with the transistor, as in `M1.region`. A diode-connected transistor has this requirement only if you write its region. If the table has no `vdsat`, the requirement gives no answer.
 
 A search for a node voltage also uses the region. If two voltages balance the currents, the tool takes the one at which each transistor is in its region.
 

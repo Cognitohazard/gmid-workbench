@@ -1660,13 +1660,6 @@ function fieldLines(
   }
   if (f.problem === 'empty-range') return [t`The range of ${nm(where)} holds no value.`];
   if (entry === 'simplification') return declarationLines(where, f);
-  if (f.problem === 'diode') {
-    const device = deviceAt(where);
-    return [
-      t`${device} is diode-connected, so it declares no region.`,
-      t`Its drain is at its gate voltage.`,
-    ];
-  }
   if (f.problem === 'reserved' && entry === 'param')
     return [
       t`The word ${nm(where)} is a logical operator in an expression, so no value can have it as its name.`,
@@ -1766,7 +1759,6 @@ function fieldLine(
       return t`Block ${n} refers to the sheet ${v}, and the library holds no sheet of that name.`;
     case 'not-typed':
     case 'triode':
-    case 'diode':
     case 'reserved':
     case 'empty-range':
       return undefined;
@@ -3164,7 +3156,6 @@ function notReadFix(d: NotReadData): Line | undefined {
   // The line that says why an expression is refused says what to write.
   if (!d.entry || !f || f.refused) return undefined;
   const n = nm(where);
-  if (f.problem === 'diode') return t`Remove the region.`;
   if (f.problem === 'no-sheet')
     return t`Change the reference of block ${n} to a sheet that the library holds.`;
   if (f.problem === 'empty-range')

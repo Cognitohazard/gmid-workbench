@@ -286,8 +286,8 @@ export interface EntryAbout {
 /** What is wrong with one field: a name that two entries have; not a number; a name that is not the
  *  entry it must name; an expression that does not parse; an operator not known; an expression that
  *  reads a value that is not typed; a simplification that would read a device declared in triode at
- *  its own gate voltage; a region on a device that is diode-connected; a name that belongs to a check
- *  the engine adds; a range that holds no value; a sheet that is not there. */
+ *  its own gate voltage; a name that belongs to a check the engine adds; a range that holds no value; a
+ *  sheet that is not there. */
 export type EntryProblem =
   | 'duplicate'
   | 'not-a-number'
@@ -296,7 +296,6 @@ export type EntryProblem =
   | 'operator'
   | 'not-typed'
   | 'triode'
-  | 'diode'
   | 'reserved'
   | 'empty-range'
   | 'no-sheet';
