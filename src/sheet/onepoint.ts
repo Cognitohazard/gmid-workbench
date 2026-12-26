@@ -9,7 +9,7 @@
 // both be operating points. This needs no value of a slope and no solution of the circuit.
 //
 // The engine reads a table by straight lines between neighbouring points, so the points decide which
-// way the current moves (tablecheck.ts). A diode reads its table along V_DS = V_GS on the same lines,
+// way the current moves (currentturns.ts). A diode reads its table along V_DS = V_GS on the same lines,
 // so its current rises there too. Pure; zero DOM.
 
 import type { DeviceTable, Grid } from '../types';
@@ -21,15 +21,12 @@ import {
   type Slope,
   type SlopeName,
 } from './balances';
-import type { FlatDevice, FlatElement } from './flat';
-import { axesOf, signsOf } from './forms';
+import { movesOneWay, type Range } from './currentspan';
+import { polarityOf, type FlatDevice, type FlatElement } from './flat';
 import { add, constPoly, factorsOf, mul, type Poly } from './linear';
 import { unionFind } from './nodes';
 import { decomposeGraph } from './graph';
-import { idAcrossBox, type CurrentReason, type TableCheckRecord } from './tablecheck';
 import { GROUND, type DeviceNodes } from './types';
-
-type Range = readonly [number, number];
 
 /** A circuit with fixed sizes: each transistor has a length and a width, each resistor a positive value
  *  and each source its value. Only the length is read. A width scales the current of its transistor, so
@@ -46,7 +43,7 @@ export interface SizedCircuit extends DrivenCircuit {
   readonly ohmsOrVolts: (component: FlatElement) => number | undefined;
   /** The voltages that a node can have here, ground included: equal ends where its voltage is known, and
    *  undefined where nothing bounds it. The answer holds inside these voltages. */
-  readonly reach: (node: string) => Range | undefined;
+  readonly reach: (node: string) => readonly [number, number] | undefined;
 }
 
 /** Why a circuit isn't shown to have at most one operating point. */
@@ -64,26 +61,14 @@ export type OnePointReason =
   | { readonly kind: 'both-signs'; readonly nodes: readonly string[] }
   /** These nodes depend on one another and give more products than MOST_PRODUCTS. */
   | { readonly kind: 'too-many'; readonly nodes: readonly string[] }
-  /** The current of a transistor doesn't move as the rule needs, at this length. */
-  | { readonly kind: 'table'; readonly L: number; readonly why: CurrentReason | WrongWay };
-
-/** What the table of a transistor shows at its length. */
-export type LengthCheck = TableCheckRecord & { readonly L: number };
-
-/** The current stays level along an axis of the table, or moves the other way on all of it. */
-export interface WrongWay {
-  readonly kind: 'wrong-way';
-  readonly device: string;
-  readonly axis: string;
-}
+  /** The table doesn't show that the current of this transistor moves as the rule needs, at this length. */
+  | { readonly kind: 'table'; readonly device: string; readonly L: number };
 
 /** The answer. Where it is shown, the circuit has at most one operating point at which every voltage is
  *  inside `reach` and inside the tables, and no transistor conducts backward. It doesn't cover two points
- *  that both hold the same transistor at exactly V_DS = 0, because its gate has no effect there. `checks`
- *  has what the tables show for it. */
+ *  that both hold the same transistor at exactly V_DS = 0, because its gate has no effect there. */
 export type OnePoint =
-  | { readonly shown: true; readonly checks: readonly LengthCheck[] }
-  | { readonly shown: false; readonly reason: OnePointReason };
+  { readonly shown: true } | { readonly shown: false; readonly reason: OnePointReason };
 
 /** The most products that a determinant is expanded into. The largest one in the library has about 1,500.
  *  A circuit that passes this limit is refused in less than a second. */
@@ -137,14 +122,10 @@ export function atMostOnePoint(circuit: SizedCircuit): OnePoint {
       }
   }
 
-  const checks: LengthCheck[] = [];
-  for (const { device } of read.values()) {
-    const { L } = sizedOn(device);
-    const found = currentMoves(circuit, device);
-    if ('why' in found) return not({ kind: 'table', L, why: found.why });
-    checks.push(...found.checks.map((c) => ({ ...c, L })));
-  }
-  return { shown: true, checks };
+  for (const [name, { device }] of read)
+    if (!movesAsNeeded(circuit, device))
+      return not({ kind: 'table', device: name, L: sizedOn(device).L });
+  return { shown: true };
 }
 
 /** The slopes that the current of a table has: it does not move along an axis that the table lacks. */
@@ -155,9 +136,8 @@ const slopesIn = ({ grid }: DeviceTable): ReadonlySet<SlopeName> =>
     ...(isSwept(grid, 'vsb') ? (['gmb'] as const) : []),
   ]);
 
-const axisOf = (grid: Grid, name: string): Float64Array | undefined =>
-  grid.axes.find((a) => a.name === name)?.values;
-const isSwept = (grid: Grid, name: string): boolean => (axisOf(grid, name)?.length ?? 0) > 1;
+const isSwept = (grid: Grid, name: string): boolean =>
+  grid.axes.some((a) => a.name === name && a.values.length > 1);
 
 /** The determinant of `rows` over the unknowns `over`, as a sum of products, or undefined past
  *  MOST_PRODUCTS. It is expanded along the rows, and each smaller determinant is kept. */
@@ -241,82 +221,15 @@ function withoutCurrent(
   return forward ? out : undefined;
 }
 
-// The current of a table -------------------------------------------------------------------------
-
-type Moves =
-  { readonly checks: readonly TableCheckRecord[] } | { readonly why: CurrentReason | WrongWay };
-
-/** The range of a node above itself. */
-const ZERO: Range = [0, 0];
-
-/** What the whole table of a transistor shows at one length, by channel type and length. */
-const WHOLE = new WeakMap<DeviceTable, Map<string, Moves>>();
-
-/** Whether the current of a transistor rises with V_GS and V_DS and falls with V_SB, in the part
- *  of its table that the circuit can reach. That part holds fewer points than the whole table. The
- *  answer for the whole table is kept, because it holds for every circuit. */
-function currentMoves({ sizedOn, reach }: SizedCircuit, device: FlatDevice): Moves {
-  const { on } = device;
-  const { table, L } = sizedOn(device) as { table: DeviceTable; L: number };
-  const { polarity } = device.line;
-  const signs = signsOf(polarity, axesOf(table));
-  if (typeof signs === 'string')
-    return { why: { kind: 'wrong-way', device: device.name, axis: 'vgs' } };
-  // Whether the current must rise along each axis, as the table states it. For an n-channel transistor
-  // it rises with the voltage of the gate, the drain and the body above the source.
-  const n = polarity === 'p' ? -1 : 1;
-  const rises = { vgs: n * signs.m > 0, vds: n * signs.m > 0, vsb: n * signs.k > 0 };
-
-  let isWhole = true;
-  const box: Partial<Record<keyof typeof rises, Range>> = {};
-  for (const [axis, w, sign] of [
-    ['vgs', on.g, signs.m],
-    ['vds', on.d, signs.m],
-    ['vsb', on.b, signs.k],
-  ] as const) {
-    if (!isSwept(table.grid, axis)) continue;
-    const values = axisOf(table.grid, axis)!;
-    let [lo, hi] = [values[0], values[values.length - 1]];
-    // No transistor conducts backward.
-    if (axis === 'vds') [lo, hi] = rises.vds ? [Math.max(lo, 0), hi] : [lo, Math.min(hi, 0)];
-    const [v, s] = w === on.s ? [ZERO, ZERO] : [reach(w), reach(on.s)];
-    const ends = v && s ? [sign * (v[0] - s[1]), sign * (v[1] - s[0])] : [lo, hi];
-    const part = [Math.max(lo, Math.min(...ends)), Math.min(hi, Math.max(...ends))] as const;
-    // Where the table holds none of these voltages, there is nothing to narrow it to.
-    const narrow = part[0] <= part[1] && (part[0] > lo || part[1] < hi);
-    box[axis] = narrow ? part : [lo, hi];
-    if (narrow) isWhole = false;
-  }
-
-  let kept = WHOLE.get(table);
-  if (!kept) WHOLE.set(table, (kept = new Map()));
-  const key = `${polarity ?? 'n'} ${L}`;
-  const whole = kept.get(key);
-  if (whole && (isWhole || 'checks' in whole)) return named(whole, device.name);
-  const found = movesIn(device.name, table, L, box, rises);
-  if (isWhole) kept.set(key, found);
-  return found;
-}
-
-/** An answer that is kept for a table, for the transistor `device`. */
-const named = (found: Moves, device: string): Moves =>
-  'checks' in found
-    ? { checks: found.checks.map((c) => ({ ...c, device })) }
-    : { why: { ...found.why, device } };
-
-/** Whether the current moves the way that `rises` gives along each axis, in one part of a table. */
-function movesIn(
-  device: string,
-  table: DeviceTable,
-  L: number,
-  { vgs, ...bias }: Partial<Record<'vgs' | 'vds' | 'vsb', Range>>,
-  rises: Readonly<Record<string, boolean>>,
-): Moves {
-  if (!vgs) return { why: { kind: 'wrong-way', device, axis: 'vgs' } };
-  const found = idAcrossBox({ device, table, L, bias, vgs });
-  if (!found.shown) return { why: found.reason };
-  for (const [axis, { way, strict }] of Object.entries(found.ways))
-    if (!strict || way !== (rises[axis] ? 'rising' : 'falling'))
-      return { why: { kind: 'wrong-way', device, axis } };
-  return { checks: found.checks };
+/** Whether the current of a transistor moves as the rule needs, in the part of its table that the circuit can
+ *  reach. */
+function movesAsNeeded({ sizedOn, reach }: SizedCircuit, device: FlatDevice): boolean {
+  const { table, L } = sizedOn(device);
+  const { d, g, s, b } = device.on;
+  const [vd, vg, vs, vb] = [d, g, s, b].map((w): Range => {
+    const [low, high] = reach(w) ?? [-Infinity, Infinity];
+    return { low, high };
+  });
+  const joined = { gateOnSource: g === s, bodyOnSource: b === s };
+  return movesOneWay({ polarity: polarityOf(device), table: table!, L, ...joined }, vd, vg, vs, vb);
 }

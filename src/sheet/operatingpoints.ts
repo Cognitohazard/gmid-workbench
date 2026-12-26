@@ -24,7 +24,7 @@ import {
   type Sum,
   type Term,
 } from './cut';
-import type { FlatDevice, FlatElement } from './flat';
+import { polarityOf, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constPoly, rankOf, replaced, scale, type Poly } from './linear';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
@@ -406,8 +406,6 @@ function rangeOf(
 }
 
 // --- the currents -----------------------------------------------------------------------------------
-
-const polarityOf = ({ line }: FlatDevice): 'n' | 'p' => (line.polarity === 'p' ? 'p' : 'n');
 
 /** The nodes of the transistors in a sum. */
 const nodesOf = ({ devices }: CurrentSum): string[] =>
