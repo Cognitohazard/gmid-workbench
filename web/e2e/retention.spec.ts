@@ -101,7 +101,7 @@ test('retention: a session-only import is never stored and is gone after a reloa
   await page.screenshot({ path: 'e2e/__screens__/retention.png' });
 
   // IndexedDB holds exactly that table, and the registry names nothing of the session-only one.
-  await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(1);
+  await expect.poll(() => storedKeys(page)).toHaveLength(1);
   expect((await storedKeys(page))[0]).toContain('nmos_demo');
   expect(await page.evaluate(() => localStorage.getItem('gmid.tables'))).not.toContain('nch_lvt');
 
@@ -142,12 +142,12 @@ test('retention: the default is a setting, and Stored data switches a table eith
   // Session only → stored: the table is written, and the list shows it.
   await keep.check();
   await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'stored');
-  await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(1);
+  await expect.poll(() => storedKeys(page)).toHaveLength(1);
 
   // Stored → session only: the stored copy is deleted.
   await keep.uncheck();
   await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'session');
-  await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(0);
+  await expect.poll(() => storedKeys(page)).toHaveLength(0);
   await page.reload();
   await expect(page.locator('.welcome')).toBeVisible();
 
@@ -157,7 +157,7 @@ test('retention: the default is a setting, and Stored data switches a table eith
   await openSettings(page, 'stored');
   await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'stored');
   await closeSettings(page);
-  await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(1);
+  await expect.poll(() => storedKeys(page)).toHaveLength(1);
   await newTables(page, 'session');
   // The browser only reports a change when the selection changes, so the same file is
   // re-selected from an empty one.
@@ -166,7 +166,7 @@ test('retention: the default is a setting, and Stored data switches a table eith
   await expect(deviceOptions(page)).toHaveCount(1);
   await openSettings(page, 'stored');
   await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'session');
-  await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(0);
+  await expect.poll(() => storedKeys(page)).toHaveLength(0);
 
   expect(errors).toEqual([]);
 });

@@ -19,10 +19,7 @@ import {
 async function fiveT(page: Page) {
   await addSheet(page, '5T OTA');
   const sp = page.locator('.grid .panel').last();
-  // The tables have many points, so the first result can take some seconds.
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant', {
-    timeout: 20_000,
-  });
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   return sp;
 }
 
@@ -71,7 +68,7 @@ test('sensitivity: the results by choice and by device property name no two rows
   await loadDemoPair(page);
   const sp = await fiveT(page);
   await sheetTab(sp, 'sensitivity');
-  await sp.locator('[data-all-results] > summary').click({ timeout: 60_000 });
+  await sp.locator('[data-all-results] > summary').click();
 
   // The results by choice name their rows in words, and no two alike: the sheet's own C_gg,in and the
   // input block's C_gg read apart.
@@ -87,7 +84,7 @@ test('sensitivity: the results by choice and by device property name no two rows
   // column by its symbol. The toggle shows the scripting names.
   await sp.locator('[data-device-properties] > summary').click();
   const props = sp.locator('[data-properties-view]');
-  await expect(props).toBeVisible({ timeout: 60_000 });
+  await expect(props).toBeVisible();
   // Two groups, and no two rows alike within a group.
   await expect(props.locator('tr[data-group="results"]')).toHaveText('results');
   await expect(props.locator('tr[data-group="checks"]')).toHaveText('requirements and checks');
@@ -236,8 +233,6 @@ test('a corner that gives no answer decides the verdict, and the line names it a
 test('over several conditions the line names the first corner with no answer, and the rest under why', async ({
   page,
 }) => {
-  // The whole test takes about 21 s alone, so the usual limit of 30 s is short on a busy machine.
-  test.setTimeout(60_000);
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
@@ -253,11 +248,8 @@ test('over several conditions the line names the first corner with no answer, an
   await typeValue(sp, 'offset', '30m');
   await typeValue(sp, 'Highest V(vinp)', '1.7');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
-  // The six points of two conditions took 4.4 s in a run of this test alone. A busy machine
-  // needs longer.
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'Complies at 4 of 6 corners · 2 undetermined',
-    { timeout: 20_000 },
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
@@ -281,9 +273,9 @@ test('device properties: at 400 px the table scrolls inside its own box and the 
   await loadDemoPair(page);
   const sp = await fiveT(page);
   await sheetTab(sp, 'sensitivity');
-  await sp.locator('[data-device-properties] > summary').click({ timeout: 60_000 });
+  await sp.locator('[data-device-properties] > summary').click();
   const props = sp.locator('[data-properties-view]');
-  await expect(props).toBeVisible({ timeout: 60_000 });
+  await expect(props).toBeVisible();
   const box = props.locator('.stable');
   const wide = await box.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
   expect(wide.scroll).toBeGreaterThan(wide.client); // wider than its box: it scrolls there
@@ -452,10 +444,7 @@ test('a design checked at another condition is feasible only where both conditio
     'offset',
   );
   // One corner without an answer at either condition leaves the sheet undetermined.
-  // The six points took 3.2 s in a run of this test alone, and a busy machine needs longer.
   await typeValue(sp, 'Highest V(vinp)', '1.7');
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined', {
-    timeout: 20_000,
-  });
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(lead).toContainText(/^\s*Undetermined at tt, CM_dc\u00a0=\u00a01\.7\u00a0V/);
 });

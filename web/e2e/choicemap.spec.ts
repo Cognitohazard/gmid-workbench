@@ -153,7 +153,6 @@ const LENGTHS = ['180\u00a0nm', '500\u00a0nm', '1\u00a0µm', '2\u00a0µm'];
 test('a map of two lengths has a dot at each crossing that passes, and writes only lengths of the table', async ({
   page,
 }) => {
-  test.slow();
   const { sp, map } = await otaMap(page, 'L_in', 'L_ld');
   await expect(map.locator('[data-map-clear]')).toHaveCount(1);
   await expect(map.locator('[data-map-key]')).toHaveText('at lengths in the table');
@@ -214,7 +213,6 @@ test('a typed length between two of the table has its place on the map, and no d
 test('a map with one length has a line along each, and names the same designs with its sides swapped', async ({
   page,
 }) => {
-  test.slow();
   const { sp, map } = await otaMap(page, 'in.gm_id', 'L_ld');
   const cells = async (kind: string) =>
     (await design(map, kind).locator('td').allInnerTexts()).slice(0, 4);
@@ -233,7 +231,6 @@ test('a map with one length has a line along each, and names the same designs wi
 test('a map without a length has no marks, because every value there is calculated', async ({
   page,
 }) => {
-  test.slow();
   const { map } = await otaMap(page, 'in.gm_id', 'I_tail');
   await expect(map.locator('[data-map-clear]')).toHaveCount(1);
   await expect(map.locator('[data-map-line], [data-map-dot], [data-map-key]')).toHaveCount(0);
@@ -318,9 +315,7 @@ test('Stop keeps the rows that are finished', async ({ page }) => {
   await button.click();
   await expect(button).toHaveText('Stop');
   await expect(sp.locator('[data-sheet-tab="sweep"]')).toContainText('running');
-  await expect(sp.locator('[data-map-rows]')).toHaveText(/^[1-9]\d* of \d+ rows$/, {
-    timeout: 60_000,
-  });
+  await expect(sp.locator('[data-map-rows]')).toHaveText(/^[1-9]\d* of \d+ rows$/);
   await button.click();
   await expect(button).toHaveText('Draw map');
   // What is not calculated is hatched, and no design is named before each row is known.

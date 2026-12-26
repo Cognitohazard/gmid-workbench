@@ -534,7 +534,6 @@ test('sheet panel: the badge, the line, the netlist export and the copied result
   page,
   context,
 }) => {
-  test.slow();
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
@@ -544,9 +543,7 @@ test('sheet panel: the badge, the line, the netlist export and the copied result
   // This cascode complies where it is sized, and misses its gain target at ss.
   await expect(sp.locator('[data-feasibility]')).toHaveText('✓ feasible');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
-  await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ compliant', {
-    timeout: 60_000,
-  });
+  await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ compliant');
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
   const places = await verdictPlaces(page, sp);
   expect(places).toMatchObject({
@@ -598,7 +595,6 @@ test('sheet panel: a corner with no operating point makes the sheet non-complian
 test('sheet panel: the row of a transistor marks no fault for a requirement of the whole circuit', async ({
   page,
 }) => {
-  test.slow();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
@@ -616,11 +612,9 @@ test('sheet panel: the row of a transistor marks no fault for a requirement of t
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C', {
-    timeout: 60_000,
-  });
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C');
   const row = sp.locator('[data-corner-row="ss@-40"] .ccl');
-  await expect(row).toHaveText('✗ non-compliant', { timeout: 60_000 });
+  await expect(row).toHaveText('✗ non-compliant');
   // The offset of the amplifier fails, and the input pair itself is sized without a fault.
   await expect(outcome(requirement(sp, 'offset'))).toHaveAccessibleName('not met');
   await expect(sp.locator('[data-row="transistors.0"] [role="alert"]')).toHaveCount(0);
@@ -883,9 +877,6 @@ test('registry: a version-1 bench with a legacy pdk key restores, re-keys, and k
 test('picker: the search names its condition and goes stale when the bench moves under it', async ({
   page,
 }) => {
-  // One click here evaluates library sheets on the main thread; the run is stopped early, but
-  // the first sheet still has to land.
-  test.setTimeout(120_000);
   const errors: string[] = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -902,7 +893,7 @@ test('picker: the search names its condition and goes stale when the bench moves
   // the run is stopped as soon as the table has something in it.
   await setPickerBound(page, 'evalBudget', '1');
   await pk.locator('.pbtn').click();
-  await expect(pk.locator('tr.row').first()).toBeVisible({ timeout: 60_000 });
+  await expect(pk.locator('tr.row').first()).toBeVisible();
   await pk.locator('.pbtn').click(); // stop
   await expect(pk.locator('[data-progress]')).toContainText('stopped');
   await expect(pk.locator('[data-stale]')).toHaveCount(0);
@@ -947,7 +938,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await expect(sp.locator('.skey')).not.toContainText('ss · −40 °C');
   // Picked at the other condition, the nominal design is checked unchanged at ss.
   await sp.locator('[data-sweep-at]').selectOption({ label: 'ss · −40 °C, sized at tt' });
-  await expect(caption).toHaveAttribute('data-sweep-design', 'checked', { timeout: 30_000 });
+  await expect(caption).toHaveAttribute('data-sweep-design', 'checked');
   await expect(caption).toContainText(
     'margin at ss · −40 °C for the hardware sized at tt, built once and kept as gm/ID changes',
   );
@@ -964,13 +955,13 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss · −40 °C' });
   await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
   await sheetTab(sp, 'sweep');
-  await expect(caption).toHaveAttribute('data-sweep-design', 'sized', { timeout: 30_000 });
+  await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(caption).toContainText('with the design re-sized at ss · −40 °C for each value');
   await sheetTab(sp, 'design');
   await sp.locator('[data-corner-base]').selectOption({ index: 0 });
   await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C');
   await sheetTab(sp, 'sweep');
-  await expect(caption).toHaveAttribute('data-sweep-design', 'checked', { timeout: 30_000 });
+  await expect(caption).toHaveAttribute('data-sweep-design', 'checked');
   await expect(caption).toContainText('margin at ss · −40 °C for the hardware sized at tt');
 
   // The selection is bench state: it survives a reload.
@@ -983,13 +974,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C');
 
   await sheetTab(sp2, 'sweep');
-  await expect(sp2.locator('[data-sweep-caption]')).toHaveAttribute(
-    'data-sweep-design',
-    'checked',
-    {
-      timeout: 30_000,
-    },
-  );
+  await expect(sp2.locator('[data-sweep-caption]')).toHaveAttribute('data-sweep-design', 'checked');
   await sp2.locator('.pchart').scrollIntoViewIfNeeded();
   await sp2.screenshot({ path: `${SCREENS}/sweep-held.png` });
   expect(errors).toEqual([]);
@@ -1164,28 +1149,26 @@ test('bench: a stored table that cannot be restored is named, kept, and deletabl
   // The delete is a store transaction that completes after the line disappears; a reload that
   // races it would find the record still there, so wait for the store itself.
   await expect
-    .poll(
-      () =>
-        page.evaluate(
-          () =>
-            new Promise<boolean>((resolve) => {
-              const req = indexedDB.open('gmid');
-              req.onsuccess = () => {
-                const db = req.result;
-                const get = db.transaction('tables').objectStore('tables').get('broken-key');
-                get.onsuccess = () => {
-                  db.close();
-                  resolve(get.result === undefined);
-                };
-                get.onerror = () => {
-                  db.close();
-                  resolve(false);
-                };
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<boolean>((resolve) => {
+            const req = indexedDB.open('gmid');
+            req.onsuccess = () => {
+              const db = req.result;
+              const get = db.transaction('tables').objectStore('tables').get('broken-key');
+              get.onsuccess = () => {
+                db.close();
+                resolve(get.result === undefined);
               };
-              req.onerror = () => resolve(false);
-            }),
-        ),
-      { timeout: 15_000 },
+              get.onerror = () => {
+                db.close();
+                resolve(false);
+              };
+            };
+            req.onerror = () => resolve(false);
+          }),
+      ),
     )
     .toBe(true);
   await page.reload();

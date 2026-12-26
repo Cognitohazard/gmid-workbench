@@ -139,15 +139,13 @@ test('a sheet that names no device follows the active device each time that it c
 });
 
 test('the results of the Picker say so when the active device has changed', async ({ page }) => {
-  // The first sheet is searched on the page and needs about 5 s here.
-  test.setTimeout(120_000);
   await page.goto('/');
   await load(page, 'proc-a-nmos', 'proc-b-nmos');
   await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
   await setPickerBound(page, 'evalBudget', '1');
   await pk.locator('.pbtn').click();
-  await expect(pk.locator('tr.row').first()).toBeVisible({ timeout: 60_000 });
+  await expect(pk.locator('tr.row').first()).toBeVisible();
   await pk.locator('.pbtn').click(); // stop
   await expect(pk.locator('[data-progress]')).toContainText('stopped');
   await expect(pk.locator('[data-stale]')).toHaveCount(0);
@@ -547,7 +545,7 @@ test('a transistor on a device of a third process stays, and its sheet warns', a
     sp
       .getByText(/the sheet's device is of process demo_b, so the design mixes two processes/)
       .first(),
-  ).toBeVisible({ timeout: 20_000 });
+  ).toBeVisible();
 });
 
 test('a corner the new process names differently is matched by the pick, remembered', async ({
