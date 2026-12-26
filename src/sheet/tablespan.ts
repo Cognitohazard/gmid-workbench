@@ -12,9 +12,9 @@
 
 import { derivedForm, metaScalars, tableHolds } from '../derive';
 import { strides } from '../grid';
-import { strongFirst } from '../lookup';
+import { endsInWeakInversion, strongFirst } from '../lookup';
 import { BASE_KEYS, PER_WIDTH_KEYS } from '../namespace';
-import { diodeGrid, dropBesideGaps, fineGrid, sliceGrid } from '../read';
+import { columnOf, diodeGrid, dropBesideGaps, fineGrid, sliceGrid } from '../read';
 import type { DeviceTable, Grid } from '../types';
 import {
   NoSpan,
@@ -229,8 +229,8 @@ interface Curve {
 }
 
 function curveFor({ by, device, table }: Transistor, grid: Grid): Curve {
-  const id = grid.quantities.get('id');
-  const gm = grid.quantities.get('gm');
+  const id = columnOf(grid, 'id');
+  const gm = columnOf(grid, 'gm');
   const { W } = table.meta;
   if (!id || !gm || !W) return refuse({ kind: 'table-shape', device, axis: 'id' });
   switch (by.quantity) {
@@ -417,39 +417,6 @@ function gateVoltage(t: Transistor, grid: Grid, bias: readonly Side[]): Span {
   return found[0] <= found[1] ? { value: found, slope } : beyond();
 }
 
-/** Whether each curve of a table still falls as fast as in weak inversion at the end of the sweep of V_GS
- *  where the current is smallest: its gm/ID there is at least half of its peak. Where it is not, the current
- *  there can be a leakage current, which does not fall with V_GS. */
-function endsInWeakInversion({ grid }: DeviceTable): boolean {
-  let is = WEAK_ENDS.get(grid);
-  if (is === undefined) WEAK_ENDS.set(grid, (is = readWeakEnds(grid)));
-  return is;
-}
-const WEAK_ENDS = new WeakMap<Grid, boolean>();
-
-function readWeakEnds(grid: Grid): boolean {
-  const [id, gm] = ['id', 'gm'].map((q) => grid.quantities.get(q));
-  const d = grid.axes.findIndex((a) => a.name === 'vgs');
-  if (!id || !gm || d < 0) return false;
-  const n = grid.axes[d].values.length;
-  const step = strides(grid.shape)[d];
-  for (let i = 0; i < id.length; i++) {
-    if (Math.floor(i / step) % n) continue;
-    const gmId = (k: number): number => gm[i + k * step] / id[i + k * step];
-    let peak = -Infinity;
-    let isEmpty = true;
-    for (let k = 0; k < n; k++) {
-      const x = gmId(k);
-      if (x > peak && x < Infinity) peak = x;
-      if (x === x) isEmpty = false;
-    }
-    // A curve at V_DS = 0 has no gm/ID.
-    if (isEmpty) continue;
-    if (!(gmId(strongFirst(grid) ? n - 1 : 0) >= peak / 2)) return false;
-  }
-  return true;
-}
-
 /**
  * That a transistor goes past an end of its table where its value at the end still says something. Past the
  * end of V_GS where the current is smallest, that is of its current. Past the last V_SB, it is of the V_GS of
@@ -589,7 +556,7 @@ export function tableSpans(t: Transistor): TableSpans {
   const reader = (wider?: Span): ((name: string) => Span) => {
     const known = new Map<string, Span>([['vgs', asked]]);
     const make = (name: string): Span => {
-      const column = grid.quantities.get(name);
+      const column = columnOf(grid, name);
       const form = column && BASE_KEYS.has(name) ? undefined : derivedForm(name, holds);
       if (form) return spanOfText(form.compiled.src, read);
       const one =

@@ -11,6 +11,7 @@ import { noNumberIn } from './nonumber';
 import type { DeviceTable } from '../types';
 import type { FileSheet } from './file';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
+import { type Column } from '../grid';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
 
@@ -123,7 +124,7 @@ describe('an equation and a check that read one quantity of a transistor with no
     );
     return ['twice', 'enough'].map((n) => r.items?.find((i) => i.name === n));
   };
-  const withQuantities = (change: (q: Map<string, Float64Array>) => void): DeviceTable => {
+  const withQuantities = (change: (q: Map<string, Column>) => void): DeviceTable => {
     const quantities = new Map(dev.grid.quantities);
     change(quantities);
     return { ...dev, grid: { ...dev.grid, quantities } };

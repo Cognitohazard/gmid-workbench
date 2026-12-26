@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { sizeDevice } from '../device';
-import { makeGrid } from '../grid';
+import { makeGrid, numbersOf } from '../grid';
 import { sliceGrid } from '../read';
 import type { DeviceTable } from '../types';
 import { UNIT_SPACE } from '../units';
@@ -43,12 +43,11 @@ function thresholds(raised: readonly (readonly [number, number])[]): DeviceTable
   const rows = vds.values.length * vsb.values.length;
   const quantities = new Map(
     [...wide.grid.quantities].flatMap(([name, column]) => {
-      if (wide.grid.axes.some((a) => a.name === name)) return [];
       const out = new Float64Array(raised.length * rows * kept);
       raised.forEach(([, by], l) => {
         for (let r = 0; r < rows; r++) {
           const from = r * vgs.values.length + first - Math.round(by / 0.01);
-          out.set(column.subarray(from, from + kept), (l * rows + r) * kept);
+          out.set(numbersOf(column, from, from + kept), (l * rows + r) * kept);
         }
       });
       return [[name, out] as const];
@@ -150,6 +149,34 @@ it('a proof stays where the shift takes most of the range of a node away', () =>
   const file = ota({ transistors, imposed: { vdd: 0.65, inp: 0.9, inn: 0.9, vb: 'find' } });
   const r = evaluateLines(readSheet(file).lines!, kinked, undefined, { rangePoint: 'none' });
   expect(r.verdict?.verdict).toBe('infeasible');
+});
+
+it('a proof with two transistors at two lengths between stored ones adds their errors', () => {
+  // The threshold goes up and down by 40 mV from one length to the next, so the two reads are off alike.
+  const lengths = [2e-7, 4e-7, 6e-7, 8e-7, 1e-6, 1.2e-6];
+  const uneven = thresholds(lengths.map((l, i) => [l, i % 2 ? 0.04 : 0]));
+  const source = (name: string, from: string, to: string, value: number) => ({
+    ...{ name, kind: 'I', between: [from, to], value },
+  });
+  // The source i2 needs node a above node b, and the larger gm/ID of M1 puts it below.
+  const at = (L1: number, L2: number, gm_id: number): string | undefined => {
+    const file = {
+      formatVersion: 3,
+      title: 'Two diodes',
+      imposed: { vdd: 1.2 },
+      transistors: [
+        { ...wired('M1', 'n', 'a a gnd gnd'), L: L1, gm_id },
+        { ...wired('M2', 'n', 'b b gnd gnd'), L: L2, gm_id: 8 },
+      ],
+      elements: [source('i1', 'vdd', 'a', 2e-5), source('i2', 'a', 'b', 1e-5)],
+    } as unknown as FileSheet;
+    const lines = readSheet(file).lines!;
+    return evaluateLines(lines, uneven, undefined, { rangePoint: 'none' }).verdict?.verdict;
+  };
+  expect(at(5e-7, 9e-7, 8.1)).toBe('borderline');
+  // The errors cancel where both have one length, and a larger miss is still a proof.
+  expect(at(5e-7, 5e-7, 8.1)).toBe('infeasible');
+  expect(at(5e-7, 9e-7, 14)).toBe('infeasible');
 });
 
 describe('a corner check', () => {
@@ -368,6 +395,18 @@ describe('what a proof has to hold with', () => {
     // No length gives more than half of it.
     expect(source(0.6, 0.6)).toMatchObject({ axis: 'l', reads: [{}, {}, {}] });
     expect(source(0.6, 0.6)?.simulate).toBeUndefined();
+  });
+
+  it('moves the transistors of one length at a time, and adds what they change', () => {
+    // The change of each transistor cancels that of the other one.
+    const by: Record<string, number> = { M1: 0.6, M2: -0.6 };
+    const again = ({ shift, devices = ['M1', 'M2'] }: TableShift): number =>
+      1 + (shift.axis === 'l' ? devices.reduce((sum, d) => sum + by[d], 0) : 0);
+    const two = (l: number) => [span(nmos, on), { ...span(nmos, { ...on, l }), device: 'M2' }];
+    expect(openBy(1, two(1.5e-6), again)).toMatchObject({
+      error: expect.closeTo(1.2) as number,
+    });
+    expect(openBy(1, two(on.l), again)).toBeUndefined();
   });
 
   it('names that length on a proof that holds too, and nothing on one at stored lengths', () => {

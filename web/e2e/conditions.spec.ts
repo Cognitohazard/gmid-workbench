@@ -53,7 +53,7 @@ interface Stored {
   extra: Record<string, unknown>;
 }
 
-/** Every stored table, read straight from IndexedDB. */
+/** What the browser holds of every stored table beside its values, read straight from IndexedDB. */
 const stored = (page: Page): Promise<Stored[]> =>
   page.evaluate(
     () =>
@@ -61,19 +61,19 @@ const stored = (page: Page): Promise<Stored[]> =>
         const req = indexedDB.open('gmid');
         req.onsuccess = () => {
           const db = req.result;
-          if (!db.objectStoreNames.contains('tables')) return (db.close(), resolve([]));
-          const store = db.transaction('tables').objectStore('tables');
+          if (!db.objectStoreNames.contains('entries')) return (db.close(), resolve([]));
+          const store = db.transaction('entries').objectStore('entries');
           const keys = store.getAllKeys();
           const vals = store.getAll();
           vals.onsuccess = () => {
             db.close();
             resolve(
               vals.result.map((r, i) => {
-                const t = r.table;
+                const t = r.entry.table;
                 return {
                   key: String(keys.result[i]),
                   device: t.id.device,
-                  condition: t.id.condition ?? { corner: t.id.corner, temp: t.id.temp },
+                  condition: t.id.condition,
                   temp: t.meta.temp,
                   filled: t.meta.filled ?? [],
                   unset: t.meta.unset ?? [],
@@ -237,25 +237,25 @@ test('import screen: a dimension removed while importing leaves the loaded table
   expect(errors).toEqual([]);
 });
 
-test('import screen: files chosen while it is open replace its rows, and import under their own names', async ({
+test('import screen: files chosen while it is open join its rows, and each table takes its own name and condition', async ({
   page,
 }) => {
   await page.goto('/');
   await choose(page, [{ name: 'first.csv', text: demoWith({ drop: ['device'] }) }]);
-  const screen = page.locator('[data-import-screen="new"]');
   await expect(row(page, 'first.csv')).toBeVisible();
-  await screen.locator('input[data-cell="corner"]').fill('ff');
+  await row(page, 'first.csv').locator('input[data-cell="corner"]').fill('ff');
 
   const later = readFileSync('e2e/fixtures/demo-ss-coarse.mostab.csv', 'utf8');
   await choose(page, [{ name: 'later.csv', text: later }]);
-  await expect(row(page, 'later.csv')).toBeVisible();
-  await expect(row(page, 'first.csv')).toHaveCount(0);
-  await expect(screen.locator('input[data-cell="corner"]')).toHaveValue('ss');
+  await expect(row(page, 'later.csv').locator('input[data-cell="corner"]')).toHaveValue('ss');
+  await expect(row(page, 'first.csv').locator('input[data-cell="corner"]')).toHaveValue('ff');
   await confirmImport(page);
 
-  const [table, ...others] = await storedN(page, 1);
-  expect(others).toEqual([]);
-  expect([table.device, table.condition.corner]).toEqual(['nmos_demo', 'ss']);
+  const tables = await storedN(page, 2);
+  expect(tables.map((t) => [t.device, t.condition.corner]).sort()).toEqual([
+    ['first', 'ff'],
+    ['nmos_demo', 'ss'],
+  ]);
 });
 
 test('import screen: cancelling a selection still says what it could not import', async ({
@@ -501,7 +501,7 @@ test('import screen: a stored table given another device takes its nominal desig
   expect(errors).toEqual([]);
 });
 
-test('import screen: rows are grouped by process, with their polarity and every QA finding', async ({
+test('import screen: rows are grouped by process, with their polarity, and a loaded table with every QA finding', async ({
   page,
 }) => {
   const errors = watchErrors(page);
@@ -540,19 +540,11 @@ test('import screen: rows are grouped by process, with their polarity and every 
     'The file has no id or gm column. A table needs the columns vgs, id and gm.',
   );
 
-  // Every QA finding is counted on its row and listed in place, none dropped.
-  const qa = row(page, 'raw.csv').locator('[data-qa-toggle]');
-  const count = Number((await qa.innerText()).match(/(\d+) warnings?/)![1]);
-  expect(count).toBeGreaterThan(0);
-  await qa.click();
-  await expect(qa).toHaveAttribute('aria-expanded', 'true');
-  const list = screen.locator('[data-qa-list="raw.csv"] li');
-  await expect(list).toHaveCount(count);
-  await expect(screen.locator('[data-qa-list="raw.csv"]')).toContainText('no-temp');
+  // The values of a new file are not read yet, so no row says that they are clean.
+  await expect(screen.locator('[data-qa]')).toHaveCount(0);
+  await expect(screen.locator('th', { hasText: 'QA' })).toHaveCount(0);
   await expect(screen.locator('[data-import-retention]')).toContainText('Stored in this browser');
   await screen.screenshot({ path: `${SCREENS}/import-screen-grouped.png` });
-  await qa.click();
-  await expect(screen.locator('[data-qa-list="raw.csv"]')).toHaveCount(0);
 
   // The row's error state: a blank device is refused on its row and nothing is applied.
   await row(page, 'a-tt.csv').locator('input[data-cell="device"]').fill(' ');
@@ -566,5 +558,20 @@ test('import screen: rows are grouped by process, with their polarity and every 
   await expect(screen).toBeVisible();
   await page.locator('[data-import-cancel]').click();
   await expect(page.getByText(/broken\.csv/)).toBeVisible();
+
+  // Every QA finding on a loaded table is counted on its row and listed in place, none dropped.
+  await choose(page, [{ name: 'raw.csv', text: demoWith({ drop: ['temp'] }) }]);
+  await confirmImport(page);
+  await openConditions(page);
+  const loaded = page.locator('[data-import-screen="stored"]');
+  const qa = loaded.locator('[data-qa-toggle]');
+  const count = Number((await qa.innerText()).match(/(\d+) warnings?/)![1]);
+  expect(count).toBeGreaterThan(0);
+  await qa.click();
+  await expect(qa).toHaveAttribute('aria-expanded', 'true');
+  await expect(loaded.locator('[data-qa-list] li')).toHaveCount(count);
+  await expect(loaded.locator('[data-qa-list]')).toContainText('no-temp');
+  await qa.click();
+  await expect(loaded.locator('[data-qa-list]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });

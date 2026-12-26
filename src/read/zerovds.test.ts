@@ -24,10 +24,7 @@ const table = stored(0.025);
 
 /** The grid with one of its columns changed. */
 const withColumn = (grid: Grid, key: string, change: (x: number, at: number) => number): Grid =>
-  makeGrid(
-    [...grid.axes],
-    new Map(grid.quantities).set(key, grid.quantities.get(key)!.map(change)),
-  );
+  makeGrid([...grid.axes], new Map(grid.quantities).set(key, columnOf(grid, key)!.map(change)));
 
 describe('a read below the first stored vds', () => {
   it.each([27, -40])('is close to the device at %d °C', (tempC) => {
@@ -49,8 +46,9 @@ describe('a read below the first stored vds', () => {
 
   it('has a current that rises with vds, for a step of any width', () => {
     for (const step of [0.05, 0.1, 0.2, 0.4]) {
-      const { axes, quantities, shape } = fineGrid(stored(step).grid);
-      const id = quantities.get('id')!;
+      const grid = fineGrid(stored(step).grid);
+      const { axes, shape } = grid;
+      const id = columnOf(grid, 'id')!;
       const perVds = shape[2] * shape[3];
       const falls = id.filter((x, at) => at >= perVds && x < id[at - perVds]);
       expect(axes[1].name).toBe('vds');

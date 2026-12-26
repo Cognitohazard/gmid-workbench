@@ -623,7 +623,8 @@ function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | unde
   if (!table || !W || W < 0 || !W0 || W0 < 0 || vgs === undefined) return undefined;
   const at = placed(line, table, input);
   if ('error' in at || at.outside.length || bindProblem(boundBy(input))) return undefined;
-  const keys = [...BASE_KEYS].filter((k) => at.table.grid.quantities.has(k));
+  const { axes, quantities: columns } = at.table.grid;
+  const keys = [...BASE_KEYS].filter((k) => columns.has(k) || axes.some((a) => a.name === k));
   const { values } = lookup(at.table, { l: at.L, vgs }, keys);
   const quantities: Record<string, number> = {};
   for (const k of keys) quantities[k] = values[k] * (PER_WIDTH_KEYS.has(k) ? W / W0 : 1);

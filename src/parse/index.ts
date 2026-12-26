@@ -12,40 +12,64 @@ import type {
   ImportError,
   ImportHints,
   ImportResult,
-  QAWarning,
   TableId,
   TableMeta,
+  TableStart,
 } from '../types';
 import { ALIASES, BASE_QUANTITIES, passthroughKeys } from '../namespace';
 import { makeGrid, strides } from '../grid';
 import { DEFAULT_DIMENSIONS, asDimensionValue, dimensionName } from '../condition';
 import { DEFAULT_TEMP_C } from '../constants';
 import { andList, formatQuantity } from '../units';
+import { linesOf, type Bytes, type Line } from './lines';
+
+export type { Bytes };
 
 // The canonical sweep-axis keys, in their conventional grid order
 // (first axis varies slowest in row-major storage).
 const AXIS_KEYS = ['l', 'vds', 'vsb', 'vgs'] as const;
 type AxisKey = (typeof AXIS_KEYS)[number];
-const AXIS_KEY_SET: ReadonlySet<string> = new Set(AXIS_KEYS);
 
-/** Strip a UTF-8 BOM if present. */
-function stripBom(s: string): string {
-  return s.charCodeAt(0) === 0xfeff ? s.slice(1) : s;
+/** The lines of a file that are neither empty nor a comment: the header row and the rows below it. Each comment goes
+ *  to `onComment`. */
+function* dataLines(
+  input: string | Bytes,
+  onComment: (text: string) => void = () => {},
+): Generator<Line> {
+  for (const line of linesOf(input)) {
+    const trimmed = line.isRow ? undefined : line.text.trim();
+    if (trimmed?.startsWith('#')) onComment(trimmed);
+    else if (trimmed !== '') yield line;
+  }
 }
 
-/** Decode input bytes/string as UTF-8 text and split into raw lines. */
-function toText(input: string | Uint8Array): string {
-  if (typeof input === 'string') return input;
-  return new TextDecoder('utf-8').decode(input);
-}
+/** A list of numbers that grows while a file is read, in blocks, so that it is never copied to grow. */
+class Numbers {
+  static readonly #BLOCK = 2 ** 14;
+  readonly #blocks: Float64Array[] = [];
+  #length = 0;
 
-/**
- * `s` in memory of its own. A long piece that is cut from a string keeps that whole string in
- * memory. A table keeps metadata and column names from its file, and without a copy they would keep
- * the whole text of the file.
- */
-function ownText(s: string): string {
-  return new TextDecoder().decode(new TextEncoder().encode(s));
+  push(v: number): void {
+    const at = this.#length++ % Numbers.#BLOCK;
+    if (at === 0) this.#blocks.push(new Float64Array(Numbers.#BLOCK));
+    this.#blocks[this.#blocks.length - 1][at] = v;
+  }
+
+  get length(): number {
+    return this.#length;
+  }
+
+  /** Moves them into one array: each to its place in `places`, or one after another without that. The
+   *  list is empty afterwards, so that no number stays in memory twice. */
+  take(places?: Float64Array): Float64Array {
+    const out = new Float64Array(this.#length);
+    let k = 0;
+    for (const block of this.#blocks.splice(0))
+      for (let i = 0; i < block.length && k < out.length; i++, k++)
+        out[places ? places[k] : k] = block[i];
+    this.#length = 0;
+    return out;
+  }
 }
 
 /** Detect the delimiter from a header line: prefer the one with the most occurrences. */
@@ -153,6 +177,14 @@ export function unreadHeader(meta: TableMeta, field: ReadField): [string, string
   return undefined;
 }
 
+/** The key and the value of a `# key: value` line, or nothing where a comment holds none. */
+export function headerIn(line: string): [key: string, value: string] | undefined {
+  const body = line.replace(/^#+/, '').trim();
+  const at = body.indexOf(':');
+  const value = body.slice(at + 1).trim();
+  return at < 0 || value === '' ? undefined : [body.slice(0, at).trim(), value];
+}
+
 /**
  * Parse a `# key: value` metadata comment line into the accumulator. A recognized header whose
  * value cannot be read — a number written with a unit or an engineering suffix (`# temp: 27C`,
@@ -161,13 +193,10 @@ export function unreadHeader(meta: TableMeta, field: ReadField): [string, string
  * exactly like a header the file never had.
  */
 function applyMetaLine(line: string, meta: ParsedMeta): void {
-  const body = line.replace(/^#+/, '').trim();
-  const idx = body.indexOf(':');
-  if (idx < 0) return;
-  const rawKey = body.slice(0, idx).trim();
+  const header = headerIn(line);
+  if (!header) return;
+  const [rawKey, value] = header;
   const key = rawKey.toLowerCase();
-  const value = body.slice(idx + 1).trim();
-  if (value === '') return;
   const unread = (): void => {
     (meta.extra ??= {})[rawKey] = value;
   };
@@ -264,7 +293,9 @@ function err(kind: string, message: string, location?: string): ImportError {
   return location === undefined ? { kind, message } : { kind, message, location };
 }
 
-function fail(...errors: ImportError[]): ImportResult {
+type Refused = Extract<ImportResult, { ok: false }>;
+
+function fail(...errors: ImportError[]): Refused {
   return { ok: false, errors };
 }
 
@@ -283,7 +314,8 @@ interface GridRows {
   readonly values: readonly (readonly number[])[];
   /** The grid point of each row, as its index in row-major order. */
   readonly points: readonly number[];
-  readonly lineOf: (row: number) => number;
+  /** The line of the file that each row is on. */
+  readonly lines: Float64Array;
 }
 
 /**
@@ -322,11 +354,11 @@ function gridDefect(g: GridRows): ImportError {
     const more = repeats.length - 1;
     return err(
       'duplicate-grid-point',
-      `Lines ${g.lineOf(a)} and ${g.lineOf(b)} are both at ${at(points[a])}. ` +
+      `Lines ${g.lines[a]} and ${g.lines[b]} are both at ${at(points[a])}. ` +
         (more ? `${more} more ${more === 1 ? 'line repeats' : 'lines repeat'} a point. ` : '') +
         'Keep one line for each point. If the file sweeps another quantity, such as the ' +
         'temperature, write one file for each of its values.',
-      `line ${g.lineOf(b)}`,
+      `line ${g.lines[b]}`,
     );
   }
   // Two close values are one value written two ways where no sweep holds both of them. A fine sweep
@@ -358,53 +390,79 @@ function gridDefect(g: GridRows): ImportError {
   );
 }
 
-/**
- * Parse a mostab-style CSV export into an ImportResult.
- *
- * - `#`-prefixed lines are `key: value` metadata.
- * - The first non-comment, non-blank line is the header row; the delimiter is
- *   auto-detected among `,`, `;`, tab.
- * - Headers are lower-cased/trimmed and mapped through ALIASES; unknown headers are
- *   carried through verbatim as passthrough columns.
- * - Axis columns among {l, vgs, vds, vsb} define a complete rectangular grid; every
- *   non-axis quantity is assembled row-major into a Float64Array.
- */
-/**
- * Canonical column keys of the header row alone (empty if no header is found).
- * Lets a caller report header-level defects (e.g. a missing required column)
- * even when full parsing fails earlier for an independent reason, so one defect
- * never masks another.
- */
-export function mostabHeaderKeys(text: string | Uint8Array): string[] {
-  // The header sits at the top of the file, after the metadata block — so decode a
-  // bounded prefix of a binary input and scan it line-by-line, never materializing
-  // every data row of a large export. Only when the prefix holds no complete data
-  // line (a pathological metadata block) does this fall back to the full decode.
-  const PREFIX_BYTES = 256 * 1024;
-  if (typeof text !== 'string' && text.length > PREFIX_BYTES) {
-    const head = stripBom(new TextDecoder().decode(text.subarray(0, PREFIX_BYTES)));
-    // Only complete lines: the cut may tear a line (or a UTF-8 sequence) at the end.
-    const complete = head.slice(0, Math.max(head.lastIndexOf('\n'), head.lastIndexOf('\r')) + 1);
-    const header = firstDataLine(complete);
-    if (header !== undefined) return headerKeys(header);
-  }
-  const header = firstDataLine(stripBom(toText(text)));
-  return header === undefined ? [] : headerKeys(header);
+/** The columns that a header row names. */
+export interface HeaderColumns {
+  readonly delimiter: string;
+  /** Each cell as it is written. */
+  readonly cells: readonly string[];
+  /** The key of the column that each cell names, and whether the file holds its values with the opposite sign. */
+  readonly columns: readonly { readonly key: string; readonly negate: boolean }[];
 }
 
-/** First non-empty, non-comment line, scanned lazily (no whole-input split). */
-function firstDataLine(s: string): string | undefined {
-  const lines = /[^\r\n]+/g;
-  for (let m = lines.exec(s); m !== null; m = lines.exec(s)) {
-    const t = m[0].trim();
-    if (t !== '' && !t.startsWith('#')) return m[0];
-  }
-  return undefined;
+/** The columns that `line` names as the header row of a file. */
+export function headerColumns(line: string): HeaderColumns {
+  const delimiter = detectDelimiter(line);
+  const cells = line.split(delimiter);
+  return { delimiter, cells, columns: cells.map(canonicalizeHeader) };
 }
 
-function headerKeys(header: string): string[] {
-  return header.split(detectDelimiter(header)).map((c) => canonicalizeHeader(c).key);
+/** The header row of a file. */
+interface HeaderRow extends HeaderColumns {
+  readonly ok: true;
+  /** The row as it is written. */
+  readonly line: string;
+  /** The key of each column. */
+  readonly keys: readonly string[];
+  /** The axes among them, in the order of AXIS_KEYS. */
+  readonly axes: readonly AxisKey[];
 }
+
+/** Reads the header row of a file, the first of its `lines`, or says why it names no table. */
+function readHeaderRow(lines: Iterator<Line>): HeaderRow | (Refused & Pick<HeaderRow, 'keys'>) {
+  const first = lines.next();
+  if (first.done) {
+    const none = 'The file has no header row, which names its columns. Add it.';
+    return { ...fail(err('empty', none)), keys: [] };
+  }
+  const line = first.value.text;
+  const { delimiter, cells, columns } = headerColumns(line);
+  // Two columns with one key: nothing says which one counts.
+  const keys = columns.map((c) => c.key);
+  const second = keys.findIndex((key, i) => keys.indexOf(key) < i);
+  if (second >= 0) {
+    const key = keys[second];
+    const [a, b] = [keys.indexOf(key), second].map((i) => cells[i].trim());
+    const twice =
+      a === b
+        ? `The header names the column ${a} two times. Remove or rename one of the two columns.`
+        : `The columns ${a} and ${b} are both read as ${key}. Remove or rename one of them.`;
+    return { ...fail(err('duplicate-column', twice)), keys };
+  }
+  const axes = AXIS_KEYS.filter((k) => keys.includes(k));
+  if (axes.length) return { ok: true, line, delimiter, cells, keys, columns, axes };
+  const none = 'The file has none of the columns l, vgs, vds and vsb.';
+  return { ...fail(err('no-axes', none)), keys };
+}
+
+/** What stands above the numbers of a file, and the rows of numbers. */
+function openFile(input: string | Bytes): {
+  readonly meta: ParsedMeta;
+  /** Each comment line that is read so far. One can stand among the rows too. */
+  readonly comments: readonly string[];
+  readonly header: ReturnType<typeof readHeaderRow>;
+  readonly rows: Generator<Line>;
+} {
+  const meta: ParsedMeta = {};
+  const comments: string[] = [];
+  const rows = dataLines(input, (line) => {
+    comments.push(line);
+    applyMetaLine(line, meta);
+  });
+  return { meta, comments, header: readHeaderRow(rows), rows };
+}
+
+const noData = (): Refused =>
+  fail(err('no-data', 'The file has a header row and no data below it.'));
 
 /** What a file's headers and the import's hints make of its condition. */
 type ResolvedCondition =
@@ -537,173 +595,11 @@ function resolveCondition(meta: ParsedMeta, hints: ImportHints | undefined): Res
   return { ok: true, condition, temp, filledIn, left };
 }
 
-export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): ImportResult {
-  const meta: ParsedMeta = {};
-  const decoded = stripBom(toText(text));
-  const rawLines = decoded.split(/\r\n|\r|\n/);
-
-  let headerLine: string | undefined;
-  const dataLines: string[] = [];
-
-  for (const line of rawLines) {
-    const trimmed = line.trim();
-    if (trimmed === '') continue;
-    if (trimmed.startsWith('#')) {
-      applyMetaLine(ownText(trimmed), meta);
-      continue;
-    }
-    if (headerLine === undefined) {
-      headerLine = ownText(line);
-      continue;
-    }
-    dataLines.push(line);
-  }
-
-  if (headerLine === undefined) {
-    return fail(err('empty', 'The file has no header row, which names its columns. Add it.'));
-  }
-
-  const delim = detectDelimiter(headerLine);
-  const rawHeaders = headerLine.split(delim);
-  const headers = rawHeaders.map(canonicalizeHeader);
-
-  // Detect duplicate canonical keys (ambiguous; cannot decide which column wins).
-  const seen = new Set<string>();
-  for (const [i, h] of headers.entries()) {
-    if (seen.has(h.key)) {
-      const first = headers.findIndex((g) => g.key === h.key);
-      const [a, b] = [first, i].map((k) => rawHeaders[k].trim());
-      return fail(
-        err(
-          'duplicate-column',
-          a === b
-            ? `The header names the column ${a} two times. Remove or rename one of the two columns.`
-            : `The columns ${a} and ${b} are both read as ${h.key}. Remove or rename one of them.`,
-        ),
-      );
-    }
-    seen.add(h.key);
-  }
-
-  // Which columns are axes, in canonical AXIS_KEYS order.
-  const presentAxisKeys: AxisKey[] = AXIS_KEYS.filter((k) => seen.has(k));
-  if (presentAxisKeys.length === 0) {
-    return fail(err('no-axes', 'The file has none of the columns l, vgs, vds and vsb.'));
-  }
-
-  const colIndexByKey = new Map<string, number>();
-  headers.forEach((h, i) => colIndexByKey.set(h.key, i));
-
-  // Non-axis quantity columns (canonical + passthrough), preserving header order.
-  const valueCols: { key: string; index: number }[] = [];
-  headers.forEach((h, i) => {
-    if (AXIS_KEY_SET.has(h.key)) return;
-    valueCols.push({ key: h.key, index: i });
-  });
-
-  // Parse data rows into numeric tuples.
-  const ncol = rawHeaders.length;
-  /** The line of the file that holds data row `r`, as a text editor counts it. */
-  const lineOf = (r: number): number => {
-    let k = -1; // the header is the first line that is not a comment
-    return 1 + rawLines.findIndex((l) => l.trim() !== '' && !l.trim().startsWith('#') && k++ === r);
-  };
-  const rows: number[][] = [];
-  for (let r = 0; r < dataLines.length; r++) {
-    const cells = dataLines[r].split(delim);
-    if (cells.length !== ncol) {
-      return fail(
-        err(
-          'ragged-row',
-          `Line ${lineOf(r)} has ${cells.length} ${cells.length === 1 ? 'cell' : 'cells'}, and the ` +
-            `header has ${ncol} columns. Correct that line.`,
-          `line ${lineOf(r)}`,
-        ),
-      );
-    }
-    const nums = new Array<number>(ncol);
-    for (let c = 0; c < ncol; c++) {
-      const cell = cells[c].trim();
-      const v = Number(cell);
-      // Reject blanks (Number('') === 0) and non-numeric cells so CSV corruption
-      // becomes a rejected import, not silent 0/NaN operating points.
-      if (cell === '' || !Number.isFinite(v)) {
-        return fail(
-          err(
-            'bad-cell',
-            `Line ${lineOf(r)} has ${cell === '' ? 'nothing' : `"${cell}"`} in the column ` +
-              `${rawHeaders[c].trim()}. Write a number there.`,
-            `line ${lineOf(r)}`,
-          ),
-        );
-      }
-      nums[c] = headers[c].negate ? -v : v;
-    }
-    rows.push(nums);
-  }
-
-  if (rows.length === 0) {
-    return fail(err('no-data', 'The file has a header row and no data below it.'));
-  }
-
-  // Build sorted-unique axis values.
-  const axisValues = new Map<AxisKey, number[]>();
-  for (const k of presentAxisKeys) {
-    const idx = colIndexByKey.get(k)!;
-    const uniq = new Set<number>();
-    for (const row of rows) uniq.add(row[idx]);
-    axisValues.set(
-      k,
-      [...uniq].sort((a, b) => a - b),
-    );
-  }
-
-  const shape = presentAxisKeys.map((k) => axisValues.get(k)!.length);
-  const total = shape.reduce((a, b) => a * b, 1);
-
-  // Index lookup per axis: value -> position.
-  const axisPos = presentAxisKeys.map((k) => {
-    const pos = new Map<number, number>();
-    axisValues.get(k)!.forEach((v, i) => pos.set(v, i));
-    return pos;
-  });
-
-  // Strides for row-major flat indexing (first axis slowest).
-  const st = strides(shape);
-  const axisCol = presentAxisKeys.map((k) => colIndexByKey.get(k)!);
-  /** The grid point a row is at, as its index in row-major order. */
-  const flatOf = (row: readonly number[]): number =>
-    axisCol.reduce((flat, c, d) => flat + axisPos[d].get(row[c])! * st[d], 0);
-
-  // The rows must form a complete rectangular grid, with one row at each point.
-  const points = rows.map(flatOf);
-  if (rows.length !== total || new Set(points).size !== total)
-    return fail(
-      gridDefect({
-        keys: presentAxisKeys,
-        names: axisCol.map((c) => rawHeaders[c].trim()),
-        turned: axisCol.map((c) => headers[c].negate),
-        values: presentAxisKeys.map((k) => axisValues.get(k)!),
-        points,
-        lineOf,
-      }),
-    );
-
-  // Allocate flat columns for every value quantity.
-  const quantities = new Map<string, Float64Array>();
-  for (const vc of valueCols) quantities.set(vc.key, new Float64Array(total));
-
-  rows.forEach((row, r) => {
-    for (const vc of valueCols) quantities.get(vc.key)![points[r]] = row[vc.index];
-  });
-
-  const axes: Axis[] = presentAxisKeys.map((k) => ({
-    name: k,
-    values: Float64Array.from(axisValues.get(k)!),
-  }));
-
-  const grid = makeGrid(axes, quantities);
-
+/** Who the table of a file is, from the comments of the file and the hints of the import. */
+function identityOf(
+  meta: ParsedMeta,
+  hints: ImportHints | undefined,
+): { readonly ok: true; readonly id: TableId; readonly meta: TableMeta } | Refused {
   // Resolve identity (hints > metadata > filename > default). A caller's hint declares a field
   // as surely as a header does; a name taken from the file name, or a default, is filled in, and
   // recorded as such (TableMeta.filled) so every reader can say it was assumed.
@@ -720,7 +616,6 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
   if (declaredTemp === undefined && !filledIn.includes('temp')) filledIn.push('temp');
 
   const id: TableId = { device, condition };
-  const warnings: QAWarning[] = [];
 
   const tableMeta: TableMeta = {};
   const mutMeta = tableMeta as { -readonly [K in keyof TableMeta]: TableMeta[K] };
@@ -742,15 +637,164 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
   if (filledIn.length) mutMeta.filled = filledIn;
   if (left.length) mutMeta.unset = left;
   if (meta.extra !== undefined) mutMeta.extra = meta.extra;
+  return { ok: true, id, meta: tableMeta };
+}
+
+/** What the start of a file gives: who its table is, or why the file is refused. */
+export type StartResult =
+  | { readonly ok: true; readonly table: TableStart }
+  | (Refused & {
+      /** The canonical keys of the columns that the header row names, axes included. */
+      readonly keys: readonly string[];
+      /** The input ends before the first data line, so the errors hold only for a whole file. */
+      readonly isCut: boolean;
+    });
+
+/**
+ * Who the table of a file is and which columns it has, from the comments and the header row at the start
+ * of the file. `input` can be a first part of the file. A comment below the first data line counts only in
+ * `parseMostabCsv`, so the table of the whole file can be another one.
+ */
+export function parseMostabStart(input: string | Bytes, hints?: ImportHints): StartResult {
+  const { meta, comments, header, rows } = openFile(input);
+  const isCut = rows.next().done === true;
+  const { keys } = header;
+  if (!header.ok) return { ...header, isCut };
+  if (isCut) return { ...noData(), keys, isCut };
+  const identity = identityOf(meta, hints);
+  if (!identity.ok) return { ...identity, keys, isCut };
+  const axes: readonly string[] = header.axes;
+  const grid = {
+    axes: axes.map((name) => ({ name })),
+    quantities: new Set(keys.filter((k) => !axes.includes(k))),
+  };
+  const lines = [...comments, header.line];
+  return { ok: true, table: { id: identity.id, meta: identity.meta, grid, lines } };
+}
+
+/** Reads the cells of a row in every form that a number can have, or says which line or cell to correct. */
+function readCells(
+  { text, number }: Line,
+  { delimiter, cells: names }: HeaderColumns,
+  row: Float64Array,
+): Refused | undefined {
+  const cells = text.split(delimiter);
+  if (cells.length !== names.length)
+    return fail(
+      err(
+        'ragged-row',
+        `Line ${number} has ${cells.length} ${cells.length === 1 ? 'cell' : 'cells'}, and the ` +
+          `header has ${names.length} columns. Correct that line.`,
+        `line ${number}`,
+      ),
+    );
+  for (const [c, written] of cells.entries()) {
+    const cell = written.trim();
+    row[c] = Number(cell);
+    // Reject blanks (Number('') === 0) and non-numeric cells so CSV corruption
+    // becomes a rejected import, not silent 0/NaN operating points.
+    if (cell === '' || !Number.isFinite(row[c]))
+      return fail(
+        err(
+          'bad-cell',
+          `Line ${number} has ${cell === '' ? 'nothing' : `"${cell}"`} in the column ` +
+            `${names[c].trim()}. Write a number there.`,
+          `line ${number}`,
+        ),
+      );
+  }
+  return undefined;
+}
+
+/**
+ * Parse a mostab-style CSV export into an ImportResult.
+ *
+ * - `#`-prefixed lines are `key: value` metadata.
+ * - The first non-comment, non-blank line is the header row; the delimiter is
+ *   auto-detected among `,`, `;`, tab.
+ * - Headers are lower-cased/trimmed and mapped through ALIASES; unknown headers are
+ *   carried through verbatim as passthrough columns.
+ * - Axis columns among {l, vgs, vds, vsb} define a complete rectangular grid; every
+ *   non-axis quantity is assembled row-major into a Float64Array.
+ */
+export function parseMostabCsv(input: string | Bytes, hints?: ImportHints): ImportResult {
+  const { meta, comments, header, rows: lines } = openFile(input);
+  if (!header.ok) return { ok: false, errors: header.errors };
+  const { delimiter, cells: rawHeaders, columns: headers, axes: presentAxisKeys } = header;
+
+  // Read the data rows, each column into its own list.
+  const ncol = rawHeaders.length;
+  const columns = headers.map(() => new Numbers());
+  /** The line of the file that holds each data row. */
+  const lineNumbers = new Numbers();
+  const row = new Float64Array(ncol);
+  const mark = delimiter.charCodeAt(0);
+  for (const line of lines) {
+    lineNumbers.push(line.number);
+    const refused = line.readNumbers(mark, row) ? undefined : readCells(line, header, row);
+    if (refused) return refused;
+    for (let c = 0; c < ncol; c++) columns[c].push(headers[c].negate ? -row[c] : row[c]);
+  }
+  const rows = lineNumbers.length;
+  if (rows === 0) return noData();
+
+  // Build sorted-unique axis values.
+  const axisCol = presentAxisKeys.map((k) => headers.findIndex((h) => h.key === k));
+  const coordinates = axisCol.map((c) => columns[c].take());
+  const axisValues = coordinates.map((x) => [...new Set(x)].sort((a, b) => a - b));
+
+  const shape = axisValues.map((values) => values.length);
+  const total = shape.reduce((a, b) => a * b, 1);
+
+  // The grid point each row is at, as its index in row-major order (first axis slowest).
+  const st = strides(shape);
+  const points = new Float64Array(rows);
+  for (const [d, x] of coordinates.entries()) {
+    const place = new Map(axisValues[d].map((v, i) => [v, i * st[d]]));
+    for (let r = 0; r < rows; r++) points[r] += place.get(x[r])!;
+  }
+
+  // The rows must form a complete rectangular grid, with one row at each point.
+  const isTaken = new Uint8Array(rows === total ? total : 0);
+  if (rows !== total || points.some((p) => isTaken[p]++ > 0))
+    return fail(
+      gridDefect({
+        keys: presentAxisKeys,
+        names: axisCol.map((c) => rawHeaders[c].trim()),
+        turned: axisCol.map((c) => headers[c].negate),
+        values: axisValues,
+        points: Array.from(points),
+        lines: lineNumbers.take(),
+      }),
+    );
+
+  // Every column that is no axis (canonical + passthrough), in header order, at the grid points.
+  const quantities = new Map<string, Float64Array>();
+  for (const [c, { key }] of headers.entries()) {
+    if (!axisCol.includes(c)) quantities.set(key, columns[c].take(points));
+  }
+
+  const axes: Axis[] = presentAxisKeys.map((k, d) => ({
+    name: k,
+    values: Float64Array.from(axisValues[d]),
+  }));
+
+  const grid = makeGrid(axes, quantities);
+
+  const identity = identityOf(meta, hints);
+  if (!identity.ok) return identity;
 
   // The pass-through set is the namespace's own reading of the grid, so the field and every reader
   // of `isPassthroughKey` agree on which columns are pass-through.
   const passthrough = passthroughKeys(grid);
-  const table: DeviceTable =
-    passthrough.length > 0
-      ? { id, grid, meta: tableMeta, passthrough: new Set(passthrough) }
-      : { id, grid, meta: tableMeta };
+  const table: DeviceTable = {
+    id: identity.id,
+    grid,
+    meta: identity.meta,
+    ...(passthrough.length > 0 ? { passthrough: new Set(passthrough) } : {}),
+    lines: [...comments, header.line],
+  };
 
-  const dataset: Dataset = { tables: [table], warnings };
+  const dataset: Dataset = { tables: [table], warnings: [] };
   return { ok: true, dataset };
 }

@@ -13,9 +13,10 @@ import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import type { FileSheet } from './file';
 import type { LinedSheet } from './lines';
-import type { Item } from './states';
+import type { Item, Verdict } from './states';
 import type { SheetBlockReport } from './types';
 import { onlyPoint, pointBeyond, sizedVoltages, type SizedVoltages } from './sizedvoltages';
+import { columnOf } from '../read';
 
 const n = ekvTable();
 const p = signedMirrorDemo(n);
@@ -122,11 +123,11 @@ describe('the operating points of a circuit with typed sizes', () => {
   it('are left to the searches where not every range could be tried', () => {
     // The current is the same at each V_DS, so each output voltage holds the balance of the two transistors.
     const demo = generateDemoDevice({ vds: { min: 0, max: 1.8, step: 0.05 } });
-    const { shape, quantities } = demo.grid;
+    const { shape } = demo.grid;
     const row = shape[2];
-    const flat = quantities
-      .get('id')!
-      .map((_, i, id) => id[i + (18 - (Math.floor(i / row) % shape[1])) * row]);
+    const flat = columnOf(demo.grid, 'id')!.map(
+      (_, i, id) => id[i + (18 - (Math.floor(i / row) % shape[1])) * row],
+    );
     const table = withoutColumns(withColumns(demo, { id: flat }), ['gds']);
     const tables = { n: table, p: signedMirrorDemo(table) };
     const byItsName = Object.assign((name: string) => tables[name as 'n' | 'p'], {
@@ -161,7 +162,10 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(required('V(out)', values['V(out)'] - 1e-3).designPoint!.verdict).toBe('compliant');
     const open = required('V(out)', 1);
     expect(open.designPoint!.verdict).toBe('undetermined');
-    expect(open.values['V(out)']).toBeUndefined();
+    // The numbers are those of the point that was found.
+    expect(open.values['V(out)']).toBe(values['V(out)']);
+    expect(open.values['M1__gm']).toBeDefined();
+    expect(open.nodes!.state).toBe('checked-clean');
     expect(lineText(noPointLine(open.designPoint!)!)).toBe('another operating point is possible');
     const [reason] = open.designPoint!.failed;
     expect(reasonOf(reason.cause, reason).body.map(lineText)).toEqual([
@@ -170,6 +174,89 @@ describe('the operating points of a circuit with typed sizes', () => {
     ]);
     // It changes nothing that this requirement reads.
     expect(required('V(in)', 1).designPoint!.verdict).toBe('non-compliant');
+  });
+
+  describe('of which another one can meet what the found one misses', () => {
+    const critical = (id: string, lhs: string, op: '<=' | '>=', rhs: number | string) => ({
+      ...{ id, kind: 'critical' as const, lhs, op, rhs },
+    });
+    // The required gm sets V(bias), so not every value of the other two voltages can be tried.
+    const pair: Partial<FileSheet> = {
+      imposed: { vdd: 1.2, in: 0.8, bias: 'find' },
+      transistors: [
+        sized('M1', 'n', 'out in tail gnd', 1e-5),
+        sized('M2', 'n', 'vdd in tail gnd', 1e-5),
+        sized('M3', 'n', 'tail bias gnd gnd', 1e-5),
+      ].map((m) => ({ ...m, region: 'none' as const })),
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 2e4 }],
+      required: { 'M3.gm': 2e-4 },
+    };
+    const run = (file: Partial<FileSheet>) => runSheet(linesOf(file), n, byName);
+    const failed = ({ verdict }: { readonly verdict?: Verdict<string> }): [string, string][] =>
+      verdict!.failed.map((f) => [f.name, f.cause.kind]);
+    const open = ['V(tail)', 'V(out)'].map((name) => [name, 'several-points']);
+
+    it('leave the verdict to what fails at every point', () => {
+      // The length of M9 is not a stored one, so its gm has an error.
+      const beside = sized('M9', 'n', 'vdd bias9 gnd gnd', 2e-6, 3.3e-7);
+      const both = {
+        ...pair,
+        imposed: { ...pair.imposed, bias9: 0.6 },
+        transistors: [...pair.transistors!, { ...beside, region: 'none' as const }],
+      };
+      const { values, verdict } = run(both);
+      expect(verdict!.verdict).toBe('feasible');
+      const out = critical('out', 'V(out)', '<=', 1);
+      const gm = (times: number) => critical('gm', 'M9.gm', '>=', values['M9__gm'] * times);
+      // Within the error of the table alone, and with the other one that is open.
+      expect(run({ ...both, checks: [gm(1.0002)] }).verdict!.verdict).toBe('borderline');
+      const within = run({ ...both, checks: [out, gm(1.0002)] });
+      expect(within.verdict!.verdict).toBe('undetermined');
+      expect(failed(within)).toEqual(open);
+      const clear = run({ ...both, checks: [out, gm(5)] });
+      expect(clear.verdict!.verdict).toBe('non-compliant');
+      expect(failed(clear)).toEqual([['gm', 'fails']]);
+      // Each requirement still has its numbers.
+      expect(clear.checks.map(({ id, status }) => [id, status])).toEqual([
+        ['out', 'fail'],
+        ['gm', 'fail'],
+      ]);
+      expect(clear.values['V(out)']).toBe(values['V(out)']);
+    });
+
+    it('leave a requirement open in the sheet of a block and in the sheet above it', () => {
+      const { bias, ...given } = pair.imposed!;
+      const { transistors, elements, required } = pair;
+      const out = [critical('out', 'V(out)', '<=', 1)];
+      const ports = { vdd: 'vdd', in: 'in', out: 'out' };
+      const cell = { ports: Object.keys(ports), transistors, imposed: { bias }, required };
+      const above = (sheet: object, over: object) => {
+        const block = { formatVersion: 3, title: 'inside', ...sheet };
+        return run({ sheets: [{ name: 'inside', sheet: block }], ...over } as Partial<FileSheet>);
+      };
+      const around = { imposed: given, elements, blocks: [{ name: 'a', ref: 'inside', ports }] };
+      for (const r of [
+        above(cell, { ...around, checks: out }),
+        above({ ...cell, checks: out }, around),
+      ]) {
+        expect(r.verdict!.verdict).toBe('undetermined');
+        expect(failed(r)).toEqual([open[1], open[0]]);
+        expect(r.values['V(out)']).toBeGreaterThan(1);
+        const a = r.blocks!.find((b) => b.name === 'a')!;
+        expect(a.verdict!.verdict).toBe('undetermined');
+        expect(failed(a)).toEqual([open[0]]);
+      }
+      // A block that only reads the voltage has none of the two in its own list.
+      const reader = {
+        params: [{ name: 'Vx', owner: 'spec', value: 1, unit: 'V' }],
+        checks: [critical('low', 'Vx', '<=', 1)],
+      };
+      const blocks = [{ name: 'r', ref: 'inside', params: { Vx: 'V(out)' } }];
+      const r = above(reader, { ...pair, blocks }).blocks!.find((b) => b.name === 'r')!;
+      expect(r.checks.map(({ status }) => status)).toEqual(['fail']);
+      expect(r.verdict!.verdict).toBe('undetermined');
+      expect(failed(r)).toEqual([['low', 'several-points']]);
+    });
   });
 
   it('are those inside the tables, where the limits past an end of a table leave others open', () => {

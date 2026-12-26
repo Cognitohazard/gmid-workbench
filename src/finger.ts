@@ -65,9 +65,9 @@ export function fingerWidthOf(table: Pick<AnyTable, 'meta'>): number | undefined
 export const FINGER_WIDTH = 'finger_width';
 
 /** The tables of one device that describe one finger width [m]. No `width` where they state none. */
-export interface FingerTables {
+export interface FingerTables<T = AnyTable> {
   readonly width?: number;
-  readonly tables: readonly AnyTable[];
+  readonly tables: readonly T[];
 }
 
 /**
@@ -75,7 +75,9 @@ export interface FingerTables {
  * `tables`. A table that states no width is no other one, so it joins the only width there is. Between
  * several widths, nothing says which one it is, so it stands apart.
  */
-export function byFinger(tables: readonly AnyTable[]): readonly FingerTables[] {
+export function byFinger<T extends Pick<AnyTable, 'meta'>>(
+  tables: readonly T[],
+): readonly FingerTables<T>[] {
   const widths: number[] = [];
   const of = tables.map((t) => {
     const width = fingerWidthOf(t);
@@ -87,7 +89,7 @@ export function byFinger(tables: readonly AnyTable[]): readonly FingerTables[] {
   if (widths.length <= 1) return tables.length ? [{ width: widths[0], tables }] : [];
   const groups = widths
     .sort((a, b) => a - b)
-    .map((width): FingerTables => ({ width, tables: tables.filter((_, i) => of[i] === width) }));
+    .map((width): FingerTables<T> => ({ width, tables: tables.filter((_, i) => of[i] === width) }));
   const blank = tables.filter((_, i) => of[i] === undefined);
   return blank.length ? [...groups, { tables: blank }] : groups;
 }

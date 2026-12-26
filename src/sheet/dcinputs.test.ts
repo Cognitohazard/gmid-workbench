@@ -26,6 +26,7 @@ import { blockPath, holdAsConstraint, holds, rangePoints } from './types';
 import { type SheetGivens, type SheetDoc, type SheetVar } from './types';
 import { olderLibrary, wholeOlder } from './file/older.fixtures';
 import { table, notACircuit } from './library.fixtures';
+import { columnOf } from '../read';
 
 /** A leaf that sizes one device with its drain bias taken from the param `vd`. */
 const leaf = (givens: Partial<SheetGivens> = {}, params: SheetVar[] = []): SheetDoc =>
@@ -389,7 +390,7 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
       ...leaf({ vds: 'c__foo' }),
       blocks: [{ name: 'c', doc: { ...leaf(), provides: ['foo'] }, params: { vd: 'vgs' } }],
     });
-    const gm = table.grid.quantities.get('gm') as Float64Array;
+    const gm = columnOf(table.grid, 'gm')!;
     expect(looped(doc, withColumns(table, { foo: gm }))).toEqual(['']);
   });
 

@@ -6,7 +6,7 @@
 // and fail is known exactly.
 
 import { describe, expect, it } from 'vitest';
-import { headerOf } from '../content';
+import { headerOf } from '../lookup';
 import { conditionLabelIn, groupDevices, runConditions, valuesOf } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
@@ -660,6 +660,32 @@ describe('no length', () => {
     const l = one(doc);
     expect(l.none?.why).toBe('no-answer');
     expect(foundLines(l, words(doc)).length).toBeGreaterThan(1);
+  });
+
+  it('says no answer where the circuit can have another operating point, and never that a requirement fails', () => {
+    const part = (name: string, nodes: string, L: number | string) => ({
+      ...{ ...wired(name, 'n', nodes), L, W: 1e-5, region: 'none' as const },
+    });
+    // The required gm sets V(bias), so not every value of the other two voltages can be tried.
+    const doc = linesOfFile({
+      formatVersion: 3,
+      title: 'pair',
+      imposed: { vdd: 1.2, in: 0.8, bias: 'find' },
+      params: [{ ...{ name: 'L_x', owner: 'choice', unit: 'm' }, value: 'find' }],
+      transistors: [
+        part('M1', 'out in tail gnd', 'L_x'),
+        part('M2', 'vdd in tail gnd', 'L_x'),
+        part('M3', 'tail bias gnd gnd', 1e-6),
+      ],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 2e4 }],
+      required: { 'M3.gm': 2e-4 },
+      checks: [{ id: 'out', kind: 'critical', lhs: 'V(out)', op: '<=', rhs: 1 }],
+    });
+    const [dev] = groupDevices([generateEkvDevice({ lengths: [0.5e-6, 1e-6] })]);
+    const { none } = find(doc, dev).lengths[0];
+    expect(none?.why === 'no-answer' && none.by.reason?.map(lineText)).toContain(
+      'Not every value of V(tail) and V(out) was tried. Another operating point is possible.',
+    );
   });
 
   it('names the stored lengths next to a range that holds none', () => {

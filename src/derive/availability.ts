@@ -3,7 +3,7 @@
 // never from a second list. Every sentence the viewer, the sizer and the import say about a
 // missing column is built here, so the app and a script say the same thing. Pure, DOM-free.
 
-import type { AnyTable } from '../types';
+import type { AnyTable, TableStart } from '../types';
 import { BASE_QUANTITIES } from '../namespace';
 import { givesQuantity } from '../read';
 import {
@@ -73,7 +73,7 @@ function fewestLacking(
  * form, and what it lacks. A derived quantity whose only computable form reads nothing (γ without
  * `sth`) counts as not computed, as plottableQuantities counts it.
  */
-export function quantityAvailability(table: AnyTable): Availability[] {
+export function quantityAvailability(table: TableStart): Availability[] {
   const known = AVAILABILITY.get(table);
   if (known) return known;
   const grid = table.grid;
@@ -108,7 +108,7 @@ export function quantityAvailability(table: AnyTable): Availability[] {
 }
 
 /** Each table's availability, worked out once: a table is not changed after import. */
-const AVAILABILITY = new WeakMap<AnyTable, Availability[]>();
+const AVAILABILITY = new WeakMap<TableStart, Availability[]>();
 
 /** What a table lacks, as a sentence names it: "a cgg column", "a # W: header", "cgg and cdd
  *  columns". */
@@ -176,7 +176,7 @@ export function expressionNeeds(table: AnyTable, expr: string): string | undefin
  * away: one sentence per missing input, naming the quantities that cannot be drawn or sized
  * without it. Inputs whose absence takes nothing away are not mentioned.
  */
-export function missingInputNotes(table: AnyTable): { missing: string; message: string }[] {
+export function missingInputNotes(table: TableStart): { missing: string; message: string }[] {
   const lost = new Map<string, string[]>();
   for (const a of quantityAvailability(table)) {
     if (a.available) continue;

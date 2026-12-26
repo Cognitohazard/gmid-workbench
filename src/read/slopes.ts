@@ -4,8 +4,8 @@
 // its second slope there. SLOPES_OF_GM turns them into the slopes of gm.
 
 import { SLOPES_OF_GM } from '../namespace';
-import { strides } from '../grid';
-import type { Grid, GridHeader } from '../types';
+import { strides, valueAt } from '../grid';
+import type { Grid, GridColumns, GridHeader } from '../types';
 
 /** How far the point on each side is meant to be [V]. A table holds about six digits, so points much
  *  closer than this show its rounding in the second slope. Points much further off miss the curve. */
@@ -42,15 +42,16 @@ const sidesOf = (vgs: Float64Array): readonly (Sides | undefined)[] =>
     return below === undefined || above === undefined ? undefined : { below, above };
   });
 
-/** The slopes of gm that a read of a stored grid gives beside its columns. */
-export function slopesGiven({ axes, quantities }: GridHeader): string[] {
-  const swept = axes.some((a) => a.name === 'vgs' && a.values.length > 2);
+/** The slopes of gm that a read of a stored grid gives beside its columns. An axis whose values are not
+ *  read yet counts as swept. */
+export function slopesGiven({ axes, quantities }: GridColumns): string[] {
+  const swept = axes.some((a) => a.name === 'vgs' && (a.values?.length ?? Infinity) > 2);
   if (!swept || !quantities.has('gm') || !quantities.has('id')) return [];
   return [...SLOPES_OF_GM.keys()].filter((key) => !quantities.has(key));
 }
 
 /** Whether the read calculates `key` on a stored grid, as a slope of gm. */
-export const isSlopeOf = (grid: GridHeader, key: string): boolean =>
+export const isSlopeOf = (grid: GridColumns, key: string): boolean =>
   SLOPES_OF_GM.has(key) && slopesGiven(grid).includes(key);
 
 /** The widest step of vgs [V] of a stored grid whose slopes of gm the read calculates, where it is too
@@ -107,19 +108,28 @@ export function slopesAt(grid: Grid): SlopeAt {
   const sides = sidesOf(vgs);
   const id = grid.quantities.get('id')!;
   const gm = grid.quantities.get('gm')!;
+  // One line of vgs, kept from one call to the next: where it starts, gm per ampere at each point,
+  // and which way vgs goes toward strong inversion.
+  let line = -1;
+  const q = new Float64Array(vgs.length);
+  let way = 1;
   return (key, at) => {
     const k = Math.floor(at / step) % vgs.length;
     const s = sides[k];
     if (!s) return NaN;
-    const q = (i: number): number => gm[at + (i - k) * step] / id[at + (i - k) * step];
+    const first = at - k * step;
+    if (first !== line) {
+      line = first;
+      for (let i = 0; i < q.length; i++)
+        q[i] = valueAt(gm, first + i * step) / valueAt(id, first + i * step);
+      // gm is a magnitude, so its slope is along the magnitude of vgs.
+      way = towardsInversion(valueAt(id, first), valueAt(id, first + (vgs.length - 1) * step));
+    }
     const { slope, second } = parabolaThrough(
-      [q(s.below), q(k), q(s.above)],
+      [q[s.below], q[k], q[s.above]],
       vgs[k] - vgs[s.below],
       vgs[s.above] - vgs[k],
     );
-    // gm is a magnitude, so its slope is along the magnitude of vgs.
-    const first = at - k * step;
-    const way = towardsInversion(id[first], id[first + (vgs.length - 1) * step]);
-    return SLOPES_OF_GM.get(key)!(q(k), way * slope, second);
+    return SLOPES_OF_GM.get(key)!(q[k], way * slope, second);
   };
 }

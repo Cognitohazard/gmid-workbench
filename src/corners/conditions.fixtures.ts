@@ -2,7 +2,7 @@
 // is sized at one condition and checked at the other. The slow one has less current at each voltage.
 
 import { scaleQuantities, signedMirrorDemo } from '../demo';
-import { makeGrid } from '../grid';
+import { makeGrid, numbersOf } from '../grid';
 import { table } from '../sheet/library.fixtures';
 import type { ConditionKey, DeviceTable } from '../types';
 import { groupDevices, type DeviceLookup } from './index';
@@ -34,7 +34,7 @@ export function shiftedThreshold(t: DeviceTable, dv: number): DeviceTable {
   const quantities = new Map(
     [...t.grid.quantities]
       .filter(([k]) => !axisNames.has(k))
-      .map(([k, c]) => [k, k === 'vth' ? c.map((v) => v + dv) : c] as const),
+      .map(([k, c]) => [k, k === 'vth' ? numbersOf(c).map((v) => v + dv) : c] as const),
   );
   return { ...t, grid: makeGrid(axes, quantities) };
 }

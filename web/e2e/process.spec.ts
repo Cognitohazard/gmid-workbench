@@ -9,6 +9,7 @@ import {
   selectTable,
   sheetTab,
   setPickerBound,
+  withoutFolders,
 } from './helpers';
 
 // The process switch in the header. Every table here is the synthetic demo device, declared under
@@ -324,6 +325,7 @@ test('a value outside the new tables is one to correct; a missing polarity leave
 test('transistors whose device is not loaded: the sheet asks for it, and runs again once it is loaded', async ({
   page,
 }) => {
+  await withoutFolders(page);
   await page.goto('/');
   await load(page, ...A, 'proc-c-nmos');
   const sp = await otaOnPmos(page);
@@ -342,9 +344,10 @@ test('transistors whose device is not loaded: the sheet asks for it, and runs ag
   await expect(verdict).not.toContainText('Define');
   expect(await sp.innerText()).not.toContain('family:');
 
-  // The name of the table opens the picker of the header. Loaded, the sheet runs again.
+  // The name of the table opens the menu of the header. Loaded, the sheet runs again.
   const chooser = page.waitForEvent('filechooser');
   await verdict.locator('[data-load-missing]').click();
+  await page.getByRole('menuitem', { name: 'Files' }).click();
   await (await chooser).setFiles(`${FIX}/proc-c-pmos.mostab.csv`);
   await confirmImport(page);
   await expect(sp.locator('[data-load-missing]')).toHaveCount(0);

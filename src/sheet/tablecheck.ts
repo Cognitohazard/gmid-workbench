@@ -11,7 +11,7 @@
 
 import type { DeviceTable, Grid } from '../types';
 import { strides } from '../grid';
-import { fineGrid, sliceGrid } from '../read';
+import { columnOf, fineGrid, sliceGrid } from '../read';
 import { BIAS_AXES } from './types';
 
 // --- results -------------------------------------------------------------------------------------
@@ -198,7 +198,7 @@ function idBox(
   const grid = fineGrid(sliceGrid(prep, { ...fixed, l: L }), { ...range, vgs });
   const extra = extraAxis(grid, moving);
   if (extra) return notShown({ kind: 'table-shape', device, axis: extra });
-  const id = grid.quantities.get('id');
+  const id = columnOf(grid, 'id');
   const vgsAxis = grid.axes.find((a) => a.name === 'vgs');
   if (!id || !vgsAxis) return notShown({ kind: 'table-shape', device, axis: id ? 'vgs' : 'id' });
   return { prepared: prep, grid, moving, range, vgs: vgsAxis.values, id };

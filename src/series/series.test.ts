@@ -18,6 +18,7 @@ import { lookup, lookupByGmId } from '../lookup';
 import { foldedDemo } from '../lookup/fold.fixtures';
 import { UT } from '../constants';
 import { andList, formatQuantity } from '../units';
+import { columnOf } from '../read';
 
 describe('familyCurves', () => {
   const dev = generateDemoDevice();
@@ -348,9 +349,9 @@ describe('familyCurvesXY (X as an expression, parametric in a sweep)', () => {
         expect(way * (line[j] - line[j - 1])).toBeGreaterThan(0);
     }
     // Only the curves that fold are named, and a chart with no family names none.
-    const gm = dev.grid.quantities.get('gm')!.slice();
+    const gm = columnOf(dev.grid, 'gm')!.slice();
     const perL = gm.length / lAxis.values.length;
-    gm.set(folded.grid.quantities.get('gm')!.subarray(0, 2 * perL));
+    gm.set(columnOf(folded.grid, 'gm')!.subarray(0, 2 * perL));
     expect(familyCurvesXY(withColumns(dev, { gm }), 'gm_id', 'id_w', 'vgs', 'l').warning).toMatch(
       /^At L = 180\u00a0nm and \S+\u00a0\S+, several VGS/,
     );
