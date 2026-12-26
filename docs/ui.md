@@ -358,6 +358,7 @@ applies decides:
 | A value that follows from the others is outside its typed range. | `✗ non-compliant` | `Non-compliant at tt: ID of M1 = 20 µA needs ID of M5 = 40 µA, but its range ends at 10 µA.` |
 | The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
 | The circuit cannot hold a required voltage. | `✗ non-compliant` | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V` |
+| No operating point has every transistor in its region. | `✗ non-compliant` | `Non-compliant at tt: No V(out) meets V(out) = V(in) − V_GS of transistor M1.` The proof stands under `why` and names the transistor. |
 | A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
 | What fails misses by less than the table error. | `◐ borderline` | `Borderline at tt · ◐ Av 23.69 dB ± 0.44 dB / 23.75 dB −1 % · simulate M1 at L = 300 nm to find out` |
 | Every point passes. | `✓ compliant` | `Compliant at tt · tightest GBW +3 % · least headroom tail 32 mV` |
