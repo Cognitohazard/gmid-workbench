@@ -780,7 +780,8 @@ function linesOfFile(
 
   const lines = sheetLines(file, isBlock);
   if (isBlock) return { lines, notYet, notInFile };
-  const whole = withCopies(lines);
+  // Before the count, which would plan the sheet by itself.
+  const whole = withSharedPlan(withCopies(lines));
   // Two blocks can have one sheet, and the finger widths of a loop have one fault.
   const told = new Set<string>();
   const { written } = at(file);
@@ -915,8 +916,7 @@ export function readSheet(raw: unknown): FileRead {
   const { findings } = checked;
   const { lines: own, notYet, notInFile } = linesOfFile(checked);
   const file = raw as unknown as FileSheet;
-  const lines = withLeftOut(own, [...findings, ...notYet]);
-  shareStructure(lines);
+  const lines = withSharedPlan(withLeftOut(own, [...findings, ...notYet]));
   return { file, lines, findings, notYet, notInFile };
 }
 
@@ -930,16 +930,18 @@ const FORGET = new FinalizationRegistry<string>((text) => {
 /** Notes which sheet that was read before states the same except for its typed values (sameStructure). What the
  *  tool searches for and in which order depends on none of them, and finding it can take longer than the
  *  calculation. So an edit of a number doesn't choose it again. */
-function shareStructure(lines: LinedSheet): void {
+function withSharedPlan(lines: LinedSheet): LinedSheet {
   const untyped = (p: LinedVar): LinedVar => (Number.isFinite(p.value) ? { ...p, value: 0 } : p);
   const text = JSON.stringify(lines, (key, x: unknown) =>
     // The values that a sheet sets in a block stand under the same key, as an object.
     key === 'params' && Array.isArray(x) ? (x as LinedVar[]).map(untyped) : x,
   );
   const first = READ.get(text)?.deref();
-  if (first) return sameStructure(lines, first);
-  READ.set(text, new WeakRef(lines));
-  FORGET.register(lines, text);
+  if (!first) {
+    READ.set(text, new WeakRef(lines));
+    FORGET.register(lines, text);
+  } else if (first !== lines) sameStructure(lines, first);
+  return lines;
 }
 
 const withLeftOut = (lines: LinedSheet, said: readonly NotYet[]): LinedSheet => {

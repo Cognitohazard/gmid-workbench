@@ -118,7 +118,7 @@ describe('a sheet that differs from another one in typed values', () => {
         ) as FileParam[],
       });
       if (file.params?.some((p) => typeof p.value === 'number'))
-        expect(structureOrigin(edited)).toBe(structureOrigin(first));
+        expect(treeOf(edited).graph).toBe(treeOf(first).graph);
       // A copy that no read has seen has no other sheet to share with.
       const alone = structuredClone(edited);
       const [a, b] = [edited, alone].map((x) =>
