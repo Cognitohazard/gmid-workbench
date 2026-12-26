@@ -20,6 +20,7 @@ import {
   unavailableText,
   widthHeaderText,
 } from './index';
+import { columnOf } from '../read';
 
 const demo = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.1 } });
 
@@ -109,7 +110,7 @@ describe('what a table can compute, and what it lacks', () => {
 
   it('counts a column stored under a derived name as what a chart of it draws', () => {
     const q = new Map(demo.grid.quantities);
-    q.set('ft', Float64Array.from(q.get('gm')!));
+    q.set('ft', columnOf(demo.grid, 'gm')!);
     q.delete('cgg');
     const t: DeviceTable = { ...demo, grid: { ...demo.grid, quantities: q } };
     expect(availabilityOf(t, 'ft')).toMatchObject({ available: true, form: 'ft', missing: [] });
@@ -191,7 +192,7 @@ describe('the viewer, on a table that lacks a column or gives no number', () => 
 
   it('counts the points it does not draw, and names the column that is zero there', () => {
     const q = new Map(demo.grid.quantities);
-    const gds = Float64Array.from(q.get('gds')!);
+    const gds = Float64Array.from(columnOf(demo.grid, 'gds')!);
     gds[0] = 0;
     q.set('gds', gds);
     const t: DeviceTable = { ...demo, grid: { ...demo.grid, quantities: q } };

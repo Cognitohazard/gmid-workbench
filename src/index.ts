@@ -6,7 +6,15 @@ export * from './constants';
 export * from './namespace';
 export * from './units';
 export * from './grid';
-export { diodeGrid, fineGrid, interpolate, quantitiesOf, sliceGrid, storedReads } from './read';
+export {
+  columnOf,
+  diodeGrid,
+  fineGrid,
+  interpolate,
+  quantitiesOf,
+  sliceGrid,
+  storedReads,
+} from './read';
 export type { DiodeFold, Shift, ShiftBy, SlopeEnd } from './read';
 export { axisRead, curveAt, type AxisRead } from './read/axis';
 export * from './parse';

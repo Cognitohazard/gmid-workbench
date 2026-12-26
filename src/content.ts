@@ -5,7 +5,7 @@
 
 import type { AnyTable, DeviceTable, TableHeader } from './types';
 import { conditionOf } from './condition';
-import { storedReads } from './read';
+import { columnOf, storedReads } from './read';
 import { DESCRIPTIVE_KEYS, isObject } from './sheet/types';
 
 /** A 32-bit FNV-1a hash, fed text and columns in order. */
@@ -104,8 +104,14 @@ export function tableContentHash(t: AnyTable): string {
   // that reading existed keeps its hash.
   const { filled: _filled, gateCapacitance: _gate, ...meta } = t.meta;
   const h = new ContentHash().text(`${identityOf(t)}${JSON.stringify(meta)}`);
-  for (const a of t.grid.axes) h.text(`${a.name}:${a.values.length}`).column(a.values);
-  for (const [k, col] of t.grid.quantities) h.text(`${k}:${col.length}`).column(col);
+  const { axes, quantities } = t.grid;
+  for (const a of axes) h.text(`${a.name}:${a.values.length}`).column(a.values);
+  // Each value of the file, and after them the coordinates of every point: a design that was saved with
+  // a hash finds its table by it.
+  for (const k of [...quantities.keys(), ...axes.map((a) => a.name)]) {
+    const values = columnOf(t.grid, k)!;
+    h.text(`${k}:${values.length}`).column(values);
+  }
   const out = h.toString();
   MEMO.set(t, out);
   return out;

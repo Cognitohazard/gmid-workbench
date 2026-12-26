@@ -20,7 +20,7 @@ import { generateDemoDevice, BODY_FACTOR } from '../demo';
 import { compileExpr } from '../derive';
 import { sizeDevice } from '../device';
 import { scalarScope } from '../expr';
-import { makeGrid } from '../grid';
+import { makeGrid, numbersOf } from '../grid';
 import { fixTable } from '../series';
 import type { DeviceTable } from '../types';
 import { outsideMessage } from './describe';
@@ -259,14 +259,13 @@ describe('the fixed-hardware transformation — decided on which givens are pres
  *  is now found `dv` higher. The vgs axis is shifted and the vth column with it — a process
  *  condition reduced to the one thing these tests need it to change. */
 function shiftedThreshold(t: DeviceTable, dv: number): DeviceTable {
-  const axisNames = new Set(t.grid.axes.map((a) => a.name));
   const axes = t.grid.axes.map((a) =>
     a.name === 'vgs' ? { name: a.name, values: a.values.map((v) => v + dv) } : a,
   );
   const quantities = new Map(
-    [...t.grid.quantities]
-      .filter(([k]) => !axisNames.has(k))
-      .map(([k, c]) => [k, k === 'vth' ? c.map((v) => v + dv) : c] as const),
+    [...t.grid.quantities].map(
+      ([k, c]) => [k, k === 'vth' ? numbersOf(c).map((v) => v + dv) : c] as const,
+    ),
   );
   return { ...t, grid: makeGrid(axes, quantities) };
 }

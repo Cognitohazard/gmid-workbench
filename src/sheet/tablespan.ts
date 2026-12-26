@@ -14,7 +14,7 @@ import { derivedForm, metaScalars, tableHolds } from '../derive';
 import { strides } from '../grid';
 import { strongFirst } from '../lookup';
 import { BASE_KEYS, PER_WIDTH_KEYS } from '../namespace';
-import { diodeGrid, dropBesideGaps, fineGrid, sliceGrid } from '../read';
+import { columnOf, diodeGrid, dropBesideGaps, fineGrid, sliceGrid } from '../read';
 import type { DeviceTable, Grid } from '../types';
 import {
   NoSpan,
@@ -229,8 +229,8 @@ interface Curve {
 }
 
 function curveFor({ by, device, table }: Transistor, grid: Grid): Curve {
-  const id = grid.quantities.get('id');
-  const gm = grid.quantities.get('gm');
+  const id = columnOf(grid, 'id');
+  const gm = columnOf(grid, 'gm');
   const { W } = table.meta;
   if (!id || !gm || !W) return refuse({ kind: 'table-shape', device, axis: 'id' });
   switch (by.quantity) {
@@ -428,7 +428,7 @@ function endsInWeakInversion({ grid }: DeviceTable): boolean {
 const WEAK_ENDS = new WeakMap<Grid, boolean>();
 
 function readWeakEnds(grid: Grid): boolean {
-  const [id, gm] = ['id', 'gm'].map((q) => grid.quantities.get(q));
+  const [id, gm] = ['id', 'gm'].map((q) => columnOf(grid, q));
   const d = grid.axes.findIndex((a) => a.name === 'vgs');
   if (!id || !gm || d < 0) return false;
   const n = grid.axes[d].values.length;
@@ -589,7 +589,7 @@ export function tableSpans(t: Transistor): TableSpans {
   const reader = (wider?: Span): ((name: string) => Span) => {
     const known = new Map<string, Span>([['vgs', asked]]);
     const make = (name: string): Span => {
-      const column = grid.quantities.get(name);
+      const column = columnOf(grid, name);
       const form = column && BASE_KEYS.has(name) ? undefined : derivedForm(name, holds);
       if (form) return spanOfText(form.compiled.src, read);
       const one =

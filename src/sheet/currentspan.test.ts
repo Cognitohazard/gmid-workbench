@@ -7,6 +7,7 @@ import { makeGrid } from '../grid';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
 import { currentLimits, dropLengths, type Range, type SizedTransistor } from './currentspan';
+import { columnOf } from '../read';
 import { numbersFrom } from './file/file.fixtures';
 
 const [L, W] = [5e-7, 1e-5];
@@ -24,7 +25,7 @@ function noisy(table: DeviceTable, share: number): DeviceTable {
   const next = numbersFrom(5);
   const { axes, quantities } = table.grid;
   const names = new Set(axes.map((a) => a.name));
-  const off = quantities.get('id')!.map((x) => x * (1 + share * (2 * next() - 1)));
+  const off = columnOf(table.grid, 'id')!.map((x) => x * (1 + share * (2 * next() - 1)));
   const columns = [...quantities].filter(([name]) => !names.has(name) && name !== 'gds');
   return { ...table, grid: makeGrid([...axes], new Map([...columns, ['id', off]])) };
 }
@@ -138,7 +139,7 @@ describe('the limits of a current', () => {
     );
     expect(none.low).toBeGreaterThan(none.high);
     // The current of this table falls with V_DS in saturation.
-    const [id, vds] = ['id', 'vds'].map((name) => n.grid.quantities.get(name)!);
+    const [id, vds] = ['id', 'vds'].map((name) => columnOf(n.grid, name)!);
     const table = withColumns(n, { id: id.map((i, k) => i * (2 - vds[k] / 1.8)) });
     const limits = currentLimits({ polarity: 'n', table, W, L, ...APART, onlyInTable: true })!;
     const to = (low: number, high = low): Range => ({ low, high });
@@ -210,7 +211,7 @@ describe('the limits of a current', () => {
     expect(inside(0.01)).toBeLessThan(2 * last);
     expect(most(n, to(-0.5, 0.01)) / last).toBeCloseTo(2, 9);
     expect(most(n, to(-0.5, 0.4)) / inside(0.4)).toBeCloseTo(1, 9);
-    const id = n.grid.quantities.get('id')!;
+    const id = columnOf(n.grid, 'id')!;
     const leaking = withColumns(n, { id: id.map((i) => (i ? i + (3 * last * n.meta.W!) / W : 0)) });
     expect(most(leaking, to(-0.5))).toBe(Infinity);
   });

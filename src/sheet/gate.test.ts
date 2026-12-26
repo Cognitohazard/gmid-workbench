@@ -17,6 +17,7 @@ import { heldDocument, heldShape, olderForm } from './lines.fixtures';
 import { resolvedSheet } from './resolve';
 import type { Item } from './states';
 import type { SheetDoc, SheetResult } from './types';
+import { columnOf } from '../read';
 
 const item = (res: SheetResult, name: string): Item | undefined =>
   res.items?.find((i) => i.name === name && !i.path.length);
@@ -123,7 +124,7 @@ describe('the structure gate', () => {
   });
 
   it('reads a pass-through column as a quantity of the device, where the table carries it', () => {
-    const id = table.grid.quantities.get('id') as Float64Array;
+    const id = columnOf(table.grid, 'id')!;
     const carrying: DeviceTable = {
       ...table,
       grid: {
@@ -154,7 +155,7 @@ describe('the structure gate', () => {
   it('reads a column under the name the sizing gives it, and no other', () => {
     // A column named like a constant is in scope only as table__<name>; any other column only
     // under its own name.
-    const id = table.grid.quantities.get('id') as Float64Array;
+    const id = columnOf(table.grid, 'id')!;
     const withK: DeviceTable = {
       ...table,
       grid: {
@@ -184,7 +185,7 @@ describe('the structure gate', () => {
   it('reads a column whose name the sheet already uses under its affixed name, as the sizing does', () => {
     // The sheet has a param called xcol, so the sizing puts the column of that name in scope as
     // table__xcol; the gate reads it there too, and under its own name the param.
-    const id = table.grid.quantities.get('id') as Float64Array;
+    const id = columnOf(table.grid, 'id')!;
     const carrying: DeviceTable = {
       ...table,
       grid: {

@@ -193,9 +193,35 @@ export function clearTables(): Promise<boolean> {
   return attempt((...stores) => Promise.all(stores.map((s) => req(s.clear()))));
 }
 
-/** A record as read back: the table (still unvalidated — see saneTable) and its import date
- *  when the record carries one. */
-function unwrap(raw: unknown): { table: DeviceTable; importedAt?: number } {
+/** A record as read back. */
+interface ReadRecord {
+  /** Still unvalidated (see saneTable). */
+  readonly table: DeviceTable;
+  readonly importedAt?: number;
+  /** The size of the axis columns that the record holds and `table` does not (dropAxisColumns). */
+  readonly axisBytes: number;
+}
+
+function unwrap(raw: unknown): ReadRecord {
+  const held = unwrapped(raw);
+  return { ...held, axisBytes: dropAxisColumns(held.table) };
+}
+
+/** Takes the coordinates of every point out of a table, and gives their size in bytes. Earlier builds
+ *  stored them as columns, and the axes give them. */
+function dropAxisColumns(t: AnyTable | undefined): number {
+  const columns = t?.grid?.quantities as Map<string, unknown> | Set<string> | undefined;
+  if (!(columns instanceof Map || columns instanceof Set) || !Array.isArray(t?.grid.axes)) return 0;
+  let bytes = 0;
+  for (const a of t.grid.axes) {
+    const column = columns instanceof Map ? columns.get(a?.name) : undefined;
+    if (ArrayBuffer.isView(column)) bytes += column.byteLength;
+    columns.delete(a?.name);
+  }
+  return bytes;
+}
+
+function unwrapped(raw: unknown): { table: DeviceTable; importedAt?: number } {
   // A bare table has a grid; a record written with its date holds the table under `table`.
   if (raw && typeof raw === 'object' && 'table' in raw && !('grid' in raw)) {
     const { table, importedAt } = raw as Partial<StoredRecord>;
@@ -226,6 +252,7 @@ export async function loadEntries(): Promise<{ key: string; entry?: TableEntry }
       const of = new Map(held.map((k, i) => [String(k), records[i] as StoredEntry]));
       return keys.map((k) => {
         const held = of.get(String(k));
+        dropAxisColumns(held?.entry?.table);
         return {
           key: String(k),
           entry: held?.v === 1 && saneEntry(held.entry) ? held.entry : undefined,
@@ -240,9 +267,7 @@ export async function loadEntries(): Promise<{ key: string; entry?: TableEntry }
 /** One stored table with its values, as its record holds it (still unvalidated — see saneTable), once
  *  every write asked for before has ended; undefined when there is none under the key. Throws when the
  *  store cannot be read. */
-export async function loadTable(
-  key: string,
-): Promise<{ table: DeviceTable; importedAt?: number } | undefined> {
+export async function loadTable(key: string): Promise<ReadRecord | undefined> {
   await writes;
   return txn('readonly', async (tables) => {
     const raw: unknown = await req(tables.get(key));
