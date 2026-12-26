@@ -78,6 +78,7 @@ import type {
   NegativeData,
   OutsideRangeData,
   OutsideTableData,
+  NoSolutionData,
   NoSolutionRead,
   SampleStop,
   SearchData,
@@ -89,7 +90,15 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { heldIn, isFingerProblem, isWithinTableError, pointerTo, rootsFirst } from './states';
+import {
+  ALMOST_NONE,
+  heldIn,
+  isFingerProblem,
+  isInRegions,
+  isWithinTableError,
+  pointerTo,
+  rootsFirst,
+} from './states';
 import { endEntryNotWellFormed, isProof } from './verdict';
 import { incompleteOn } from './states';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
@@ -619,27 +628,46 @@ const pastTableLines = (p?: Extract<ProofDirection, { shown: true }>): Line[] =>
       : t`${past} V_SB = ${at}, the body effect only adds to the V_GS that ${part} needs for its gm/ID.`;
   });
 
+/** A part of a range. A part narrower than a thousandth of the range reads as one value, which is the end
+ *  that it touches. The data keep the true numbers. */
+const partOfRange = (
+  [lo, hi]: readonly [number, number],
+  [from, to]: readonly [number, number],
+  unit: string | undefined,
+): Line =>
+  hi - lo > ALMOST_NONE * (to - from)
+    ? t`${spanText(lo, hi, unit)}`
+    : t`at ${quantityText(hi === to ? hi : lo, unit)}`;
+
 /** Why a relation has no root in the range searched: the parts where a transistor is outside its region,
  *  and what the left side minus the right side does in the others. */
-function noRootLines(
-  d: SearchData & NoSolutionRead,
-  p?: Extract<ProofDirection, { shown: true }>,
-): Line[] {
+function noRootLines(d: NoSolutionData, p?: Extract<ProofDirection, { shown: true }>): Line[] {
   const U = unknownName(d);
+  const { inner = '', outside: byInner } = p?.nested ?? {};
+  const ofInner =
+    byInner === undefined
+      ? []
+      : [
+          t`At some values of ${nm(inner)}, ${partName(byInner)} is outside its region, and they are left out.`,
+        ];
+  const none = isInRegions(d)
+    ? t`no solution has every transistor in its region`
+    : t`no solution exists`;
   const outside = p?.outside ?? [];
   const [from, to] = d.range.wiring?.range ?? d.searched;
   const left = outside.reduce((rest, { at }) => rest - (at[1] - at[0]), to - from);
   if (outside.length)
     return [
+      ...ofInner,
       ...outside.map(
         ({ device, at }) =>
-          t`With ${U} ${spanText(at[0], at[1], d.unit)}, ${partName(device)} is outside its region.`,
+          t`With ${U} ${partOfRange(at, [from, to], d.unit)}, ${partName(device)} is outside its region.`,
       ),
       left <= 1e-9 * (to - from)
-        ? t`That is the whole range, so no solution exists.`
-        : t`In the rest of the range, the difference is never zero, so no solution exists.`,
+        ? t`That is the whole range, so ${none}.`
+        : t`In the rest of the range, the difference is never zero, so ${none}.`,
     ];
-  return [t`The difference is never zero in this range, so no solution exists.`];
+  return [...ofInner, t`The difference is never zero in this range, so ${none}.`];
 }
 
 /** Whether the search stepped end `k` in from the range by more than a thousandth of the range: a

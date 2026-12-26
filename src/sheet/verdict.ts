@@ -14,6 +14,7 @@ import {
   type VerdictOver,
   decidesNothing,
   heldIn,
+  isInRegions,
   isFoundOutside,
   isImposed,
   isMeasured,
@@ -43,7 +44,7 @@ function failedItems(items: readonly Item[]): (ItemRef & { cause: Cause })[] {
  *  3. It is proved that no voltages and currents fit the values: no operating point.
  *  4. The circuit does not do what was asked, by more than the error of the table: non-compliant. A critical
  *     requirement fails, a value lies outside the range that the designer typed for it, or it is proved that
- *     the circuit cannot give a value that the sheet requires.
+ *     the circuit cannot give a value that the sheet requires, or not with each transistor in its region.
  *  5. Every item is ok: compliant.
  *  6. Every failed item misses by less than the error of the table (isWithinTableError), and nothing else is
  *     withheld than what waits for them: borderline.
@@ -175,13 +176,14 @@ function provedOf(failed: Failed, sheet: Failed): Failed {
   return isDetermined ? failed.filter((f) => isProof(f.cause)) : [];
 }
 
-/** Whether a proof holds only with a value that the sheet requires. The circuit can have an operating point
- *  without it. */
-const isOfRequired = (f: { cause: Cause }): boolean => heldIn(f.cause).length > 0;
+/** Whether a proof holds only with a value that the sheet requires, or only with each transistor in its region. The
+ *  circuit can have an operating point without that. */
+const isOfAsked = ({ cause: c }: { cause: Cause }): boolean =>
+  heldIn(c).length > 0 || (c.kind === 'no-solution' && isInRegions(c.data));
 
 /** Rule 3, for the proofs of one circuit. */
 const noPointBy = (proved: Failed): Verdict | undefined => {
-  const none = proved.filter((f) => !isOfRequired(f));
+  const none = proved.filter((f) => !isOfAsked(f));
   return none.length ? { verdict: 'no-operating-point', failed: none } : undefined;
 };
 
@@ -195,7 +197,7 @@ const isNotCompared = (c: Cause): boolean =>
 
 /** Rule 4. */
 const missesRule: VerdictRule = (_items, failed) => {
-  const ofRequired = new Set(provedOf(failed, failed).filter(isOfRequired));
+  const ofRequired = new Set(provedOf(failed, failed).filter(isOfAsked));
   const isLimit = (c: Cause): boolean => c.kind === 'outside-range' && !isContradicted(failed);
   const misses = failed.filter(
     (f) =>

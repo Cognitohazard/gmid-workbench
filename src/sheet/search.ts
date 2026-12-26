@@ -578,16 +578,19 @@ function proofOnTable(
   const open = parts.filter((p) => p.roots !== 0);
   if (open.length) return not(reasonOf(open));
   const [way, ...others] = new Set(parts.map((p) => p.way));
-  const outside = parts.flatMap(({ at, outside: device }) =>
-    device === undefined ? [] : [{ device, at }],
+  const outside = parts.flatMap(({ at, outside: device, conducts }) =>
+    device === undefined ? [] : [{ device, at, ...(conducts ? { conducts } : {}) }],
   );
+  const inner = parts.find((p) => p.innerOutside !== undefined)?.innerOutside;
   const past = new Map(parts.flatMap(({ past: p }) => (p ? [[p.device, p] as const] : [])));
   return aboutFull(ctx, {
     shown: true,
     ...(way && !others.length ? { way: way > 0 ? 'rising' : 'falling' } : {}),
     ...(outside.length ? { outside } : {}),
     ...(past.size ? { past: [...past.values()] } : {}),
-    ...(nest ? { nested: { inner: nest.p.name } } : {}),
+    ...(nest
+      ? { nested: { inner: nest.p.name, ...(inner === undefined ? {} : { outside: inner }) } }
+      : {}),
     ...bySource,
     checks: [],
   });

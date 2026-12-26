@@ -443,6 +443,19 @@ export const heldIn = (c: Cause): readonly HeldVoltage[] =>
     ? c.data.held
     : [];
 
+/** Whether a proof leaves out voltages where a transistor would only be outside its region. The circuit can have an
+ *  operating point there. The last thousandth of a range is no such part: the transistor has no V_DS there. */
+export const isInRegions = ({ searched, range, direction }: NoSolutionData): boolean => {
+  if (!direction?.shown) return false;
+  const [from, to] = range.wiring?.range ?? searched;
+  return (
+    direction.nested?.outside !== undefined ||
+    !!direction.outside?.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from))
+  );
+};
+/** The part of a range that reads as its end. */
+export const ALMOST_NONE = 1e-3;
+
 /** Node voltages of a circuit with fixed sizes that depend on one another, and for which no values together satisfy
  *  Kirchhoff's current law. Every value in `range` was tried. */
 export interface NoPointData {

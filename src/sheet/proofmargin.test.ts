@@ -138,7 +138,7 @@ it('a proof keeps the region of a transistor that its relation does not read', (
     V_out_dc: 0.9,
   });
   const r = runSheet(doc, toSupply);
-  expect(r.verdict?.verdict).toBe('no-operating-point');
+  expect(r.verdict?.verdict).toBe('non-compliant');
   const item = r.items?.find((i) => i.kind === 'search' && i.name === 'V(tail)');
   expect(item?.status === 'failed' && item.cause).toMatchObject({
     kind: 'no-solution',

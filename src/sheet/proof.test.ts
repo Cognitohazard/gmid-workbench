@@ -111,21 +111,21 @@ describe('a full circuit proved to have no solution', () => {
   });
 
   it('leaves out the part of the range where a transistor is outside its region', () => {
-    // On the realistic device, the follower has no size near the top end, where its drain is at its
+    // On the realistic device, the follower has no size at the top end, where its drain is at its
     // source. It is out of saturation there, so no design that satisfies the sheet has V(out) there.
     const r = runSheet(follower(0.2), ekvTable());
-    expect(r.verdict?.verdict).toBe('no-operating-point');
+    expect(r.verdict?.verdict).toBe('non-compliant');
     const c = searchCause(r.items, 'V(out)');
     expect(c).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { shown: true, outside: [{ device: 'M1', at: [0.84375, 0.9] }] } },
+      data: { direction: { shown: true, outside: [{ device: 'M1', at: [0.8982421875, 0.9] }] } },
     });
     const lines = expectStandard(c);
     expect(lines).toContain(
-      'With V(out) from 0.844 V to 0.9 V, transistor M1 is outside its region.',
+      'With V(out) from 0.898 V to 0.9 V, transistor M1 is outside its region.',
     );
     expect(lines).toContain(
-      'In the rest of the range, the difference is never zero, so no solution exists.',
+      'In the rest of the range, the difference is never zero, so no solution has every transistor in its region.',
     );
     // A follower that may be in any region has no such part. Its width is known, so the currents alone show
     // that no V(out) is left.
@@ -465,7 +465,8 @@ describe('a pair of node voltages found by a search inside a search', () => {
     ['two members that move it opposite ways', 'V(a)^2 - 0.1*V(b)^2', -3],
   ])('proves that there is none, with %s', (_, left, right) => {
     const r = runSheet(twoNodes({ [left]: right, '2*V(b) + V(b)^2': '0.24 + 0.08*V(a)^2' }), table);
-    expect(r.verdict?.verdict).toBe('no-operating-point');
+    // The circuit can still have a solution with M3 or M4 outside its region.
+    expect(r.verdict?.verdict).toBe('non-compliant');
     const c = searchCause(r.items, 'V(b)');
     expect(c).toMatchObject({
       kind: 'no-solution',
