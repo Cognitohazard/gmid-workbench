@@ -629,6 +629,71 @@ test('design sheet: the page answers during a sweep, and another sweep replaces 
   expect(errors).toEqual([]);
 });
 
+test('design sheet: a verdict of earlier values says that it is being updated', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemoPair(page);
+  await addSheet(page, '5T OTA');
+  const sp = lastPanel(page);
+  const badge = verdictOf(sp);
+  await expect(badge).toHaveAttribute('data-verdict', 'non-compliant', { timeout: 20_000 });
+  await expect(badge).toHaveAttribute('aria-busy', 'false');
+  const count = await sp.locator('[data-compliance]').textContent();
+  const line = await sp.locator('.slead').textContent();
+  const width = (await badge.boundingBox())!.width;
+
+  await holdCalculations(page);
+  await typeValue(sp, 'gm/ID of in', '18');
+  await expect(badge).toHaveText('updating…');
+  await expect(badge).toHaveAttribute('data-verdict', 'updating');
+  await expect(badge).toHaveAttribute('aria-busy', 'true');
+  expect((await badge.boundingBox())!.width).toBeCloseTo(width, 0);
+  // The count and the line keep their words, and no colour of a verdict is left.
+  await expect(sp.locator('[data-compliance]')).toHaveText(count!);
+  await expect(sp.locator('.slead')).toHaveText(line!);
+  const grey = await badge.evaluate((e) => getComputedStyle(e).color);
+  await expect(sp.locator('.slead .vw')).toHaveCSS('color', grey);
+  await expect(sp.locator('[data-busy]')).toHaveCount(0);
+
+  await page.evaluate(() => (window as unknown as { goOn: () => void }).goOn());
+  await expect(badge).toHaveText(/^[✓✗◐?] /, { timeout: 20_000 });
+  await expect(badge).toHaveAttribute('aria-busy', 'false');
+});
+
+test('design sheet: a calculation that stops on an error does not bring the last verdict back', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    // Once the page says so, each calculation of the sheet stops its worker.
+    const Real = window.Worker;
+    let isBroken = false;
+    Object.assign(window, { breakRuns: () => (isBroken = true) });
+    window.Worker = class extends Real {
+      postMessage(m: unknown, ...rest: unknown[]): void {
+        if (isBroken && (m as { job?: { kind?: string } }).job?.kind === 'run')
+          setTimeout(() =>
+            this.dispatchEvent(new ErrorEvent('error', { message: 'out of memory' })),
+          );
+        else (super.postMessage as (...a: unknown[]) => void)(m, ...rest);
+      }
+    };
+  });
+  await page.goto('/');
+  await loadDemo(page);
+  await addSheet(page);
+  const sp = lastPanel(page);
+  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'non-compliant');
+  await page.evaluate(() => (window as unknown as { breakRuns: () => void }).breakRuns());
+  await typeValue(sp, 'gm/ID of M1', '14');
+  await expect(sp.locator('.banner.err[data-stopped]')).toContainText(
+    'The evaluation of this sheet stopped on an error in the app',
+  );
+  await expect(verdictOf(sp)).toHaveText('— not calculated');
+  await expect(sp.locator('.slead')).toHaveText('Not calculated.');
+  await expect(sp.locator('[data-compliance]')).toHaveCount(0);
+});
+
 test('design sheet: another sheet of the same title never shows the verdict of the first one', async ({
   page,
 }) => {

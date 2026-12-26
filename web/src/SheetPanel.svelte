@@ -780,7 +780,7 @@
       calculatedRuns,
       ({ key }) =>
         (_, end) =>
-          errors.forVerdict({ key, ...(end ? { rangeEnd: end } : {}) }),
+          errors.forVerdict(calculatedRuns, { key, ...(end ? { rangeEnd: end } : {}) }),
     ),
   );
   /** Whether the last answer is of the sheet when values were left to set, and all of them are set now. */
@@ -793,11 +793,10 @@
   );
   /** Nothing to show yet: the first verdict for this sheet is still being evaluated. */
   const firstRun = $derived((runs.length === 0 || wasOpen) && evaluator.busy('run'));
-  /** What the worker is doing while the page shows its last answer. The first verdict needs no
-   *  line of its own: the badge says it is being evaluated. */
+  /** What the worker is doing beside the verdict. A new verdict needs no line of its own, because the
+   *  badge says that it is being calculated. */
   const busyText = $derived.by(() => {
-    if (waiting) return '';
-    if (evaluator.busy('run')) return runs.length ? 'updating…' : '';
+    if (waiting || evaluator.busy('run')) return '';
     if (evaluator.busy('sweep')) return 'sweeping…';
     if (evaluator.busy('props')) return 'reading device properties…';
     return evaluator.busy('sens') ? 'computing sensitivities…' : '';
@@ -1202,6 +1201,34 @@
   // While the numbers wait for a length they are not the design's, so there is no verdict.
   /** What is wrong in the sheet file, else what it leaves open. While there is one, it has no result. */
   const openItems = $derived(rows && openEntries(rows));
+  /** How long the last verdict stays as it is after a change. A result that arrives sooner replaces it
+   *  directly, so the badge doesn't flicker while a number is typed or dragged. */
+  const OLD_VERDICT_MS = 200;
+  /** Whether the verdict comes from the result, and that result is older than the values on the screen. */
+  const isOld = $derived(!firstRun && !waiting && !openItems && runs.length > 0 && !answeredRun);
+  let isLate = $state(false);
+  let badge = $state<HTMLElement>();
+  /** The width of the badge with the last verdict, which it keeps while it says that the next one is
+   *  calculated. */
+  let badgeWidth = $state.raw<number>();
+  $effect(() => {
+    if (!isOld) {
+      isLate = false;
+      badgeWidth = undefined;
+      return;
+    }
+    // Each answer is of newer values than the one before it, so the time starts again.
+    void runsAnswer;
+    const timer = setTimeout(() => {
+      badgeWidth ??= badge?.getBoundingClientRect().width;
+      isLate = true;
+    }, OLD_VERDICT_MS);
+    return () => clearTimeout(timer);
+  });
+  /** Whether the badge says that the verdict of the present values is being calculated. */
+  const isUpdating = $derived(isOld && isLate && evaluator.busy('run'));
+  /** Whether that calculation stopped on an error, so the present values have no verdict. */
+  const isUnanswered = $derived(isOld && !evaluator.busy('run'));
   /** What the run on the screen says of the circuit without drain effects, where a sheet file asks for it.
    *  A report stays while the next run is calculated, as the numbers do. */
   const simplifiedCircuit = $derived.by(() => {
@@ -1225,7 +1252,11 @@
   const isComparing = $derived(!waiting && !openItems && agg.verdict?.notCompared === true);
   /** The verdict in the badge and in the line under the title. */
   const badgeVerdict = $derived<ShownVerdict>(
-    isComparing ? 'calculating' : (sheetVerdict ?? 'not-calculated'),
+    isUnanswered
+      ? 'not-calculated'
+      : isComparing
+        ? 'calculating'
+        : (sheetVerdict ?? 'not-calculated'),
   );
   /** The verdict of the condition where the design is sized, with the items it rests on. */
   const shownVerdict = $derived(waiting ? undefined : homeRun?.result?.verdict);
@@ -2936,7 +2967,7 @@
       return refused(`${outdatedText} Find the length again, or type a number in its field.`);
     if (evaluator.busy('run'))
       return refused('The sheet is being evaluated; the netlist is written once it is done.');
-    if (!result) return refused('The sheet was not evaluated at this condition.');
+    if (!result || isUnanswered) return refused('The sheet was not evaluated at this condition.');
     const none = stopOf(own) && noPointLine(own!);
     if (none && own!.verdict === 'non-compliant') return refused(`${capital(lineText(none))}.`);
     if (own?.verdict === 'no-operating-point')
@@ -3400,6 +3431,8 @@
   <div class="sverdict" data-verdict-sentence>
     {#if firstRun}
       <p class="slead"><span class="sbusy">{NOT_YET}</span></p>
+    {:else if isUnanswered}
+      <p class="slead">{capital(wordOf(badgeVerdict))}.</p>
     {:else if waiting}
       <p class="slead swaiting" role="status" data-finding>{waitingText}</p>
     {:else}
@@ -3408,7 +3441,7 @@
       <!-- The verdict word and where it was asked lead once; the values, or the engine's reason,
            follow. -->
       {#snippet leadLine()}
-        <p class="slead">
+        <p class="slead" class:old={isUpdating}>
           {#snippet word()}<b class="vw {isComparing ? 'calc' : wordClass(v)}"
               >{capital(wordOf(badgeVerdict))}</b
             >{verdictPlace}{/snippet}
@@ -3945,7 +3978,7 @@
 <!-- What stands below the equations of a sheet file: each point that is checked, and what the result
      rests on. -->
 {#snippet belowEquations()}
-  <div class="belowequations">
+  <div class="belowequations" class:old={isUpdating || isUnanswered}>
     {@render conditionTable()}
     {@render shownCondition()}
     {#if result}{@render cornerChips(result)}{/if}
@@ -4218,7 +4251,9 @@
           <!-- A screen reader hears the verdict when it is final, because the region is busy until then: while
                the table error can change it, and while it is of the inputs before the last change. -->
           <span
-            class="vbadge {look.cls}"
+            class="vbadge {isUpdating ? 'v-old' : look.cls}"
+            style:min-width={isUpdating ? `${badgeWidth}px` : undefined}
+            bind:this={badge}
             role="status"
             aria-busy={badgeVerdict === 'calculating' || (!answeredRun && evaluator.busy('run'))}
             title={waiting
@@ -4227,13 +4262,15 @@
                 ? VERDICT_TITLE.infeasible
                 : CONTROL_HELP.feasBadge}
             data-feasibility
-            data-verdict={badgeVerdict}>{@render verdictGlyph(badgeVerdict)} {verdictWords}</span
+            data-verdict={isUpdating ? 'updating' : badgeVerdict}
+            >{#if isUpdating}updating…{:else}{@render verdictGlyph(badgeVerdict)}
+              {verdictWords}{/if}</span
           >
           {#if badgeStamp}<span class="sheldat" title={CONTROL_HELP.cornerBase} data-badge-stamp
               >{badgeStamp}</span
             >{/if}
         {/if}
-        {#if hasCorners && !waiting}
+        {#if hasCorners && !waiting && !isUnanswered}
           <!-- A count, in a neutral outline: the rows below carry which corners fail. -->
           <span class="compb" title={complianceTitle} data-compliance>{complianceText}</span>
         {/if}
@@ -4266,8 +4303,10 @@
               <button
                 role="menuitem"
                 data-copy-results
-                title={!result || waiting ? NOT_YET : CONTROL_HELP.copyResults}
-                use:disabledWhy={!result || waiting ? { reason: NOT_YET, inline: true } : null}
+                title={!result || waiting || isOld ? NOT_YET : CONTROL_HELP.copyResults}
+                use:disabledWhy={!result || waiting || isOld
+                  ? { reason: NOT_YET, inline: true }
+                  : null}
                 onclick={(e) => {
                   closeMenu(e);
                   copyResults();
@@ -5383,6 +5422,19 @@
   .vw.und,
   .vw.no {
     color: var(--und);
+  }
+  /* The verdicts of a result that is older than the values on the screen. They keep their words. */
+  .slead.old,
+  .slead.old :global(*),
+  .old .ccl,
+  .old .ccv {
+    color: var(--muted);
+  }
+  .old .vbadge {
+    background: none;
+    border: 1px solid var(--rule);
+    box-shadow: none;
+    color: var(--muted);
   }
   .srest,
   .simposed {

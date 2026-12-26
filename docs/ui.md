@@ -417,6 +417,12 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   numbers, the ✗ and the red margin of the row show at once, because they are calculated. Only a miss that the
   error can still change waits, so a final verdict never changes by itself. A screen reader hears only the final
   one, because the badge is marked busy until then. If the calculation of the error fails, the number decides.
+- **A verdict on the screen always belongs to the values on the screen.** After a change, the badge reads
+  `updating…` in grey until the design with the new values is calculated, whatever the last verdict was. It keeps
+  its width, so the row of the title doesn't move. The count of the corners and the verdict line keep their words
+  in grey, and so do the verdicts of the corners below the equations. This starts after 200 ms, so a faster result
+  replaces the last one directly. If the calculation stops on an error, the badge reads `— not calculated`, and
+  the last verdict doesn't come back.
 - **An undetermined or infeasible design** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
 
@@ -448,6 +454,7 @@ glyph, border and fill, so you can tell them apart without colour:
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate, or whose verdict waits for the table error.
+- `.v-old` has no glyph and a plain grey border. It reads `updating…` while the verdict of new values is calculated.
 
 ### The table error
 
