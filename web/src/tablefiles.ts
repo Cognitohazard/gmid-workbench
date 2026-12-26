@@ -108,9 +108,11 @@ export async function markOf(file: File): Promise<CsvMark> {
 const isSameCsv = (a: CsvMark | undefined, b: CsvMark | undefined): boolean =>
   !!a && !!b && a.size === b.size && a.ends === b.ends;
 
+/** The path of the file of a table without its ending. The command for device tables names its files so too. */
+export const baseName = (path: string): string => path.replace(/(\.mostab)?\.[^./]+$/i, '');
 /** Whether the table file of a CSV has the path `gmid`, by the name that the command gives it. */
 const isBeside = (csv: string, gmid: string): boolean =>
-  `${csv.replace(/(\.mostab)?\.[^./]+$/i, '')}.gmid`.toLowerCase() === gmid.toLowerCase();
+  `${baseName(csv)}.gmid`.toLowerCase() === gmid.toLowerCase();
 
 /** The CSV files among `files` that no table file was made from. `known` are the CSV files of the tables on the
  *  bench. In a folder, a CSV can also differ from the table file beside it, for example after a new sweep. */

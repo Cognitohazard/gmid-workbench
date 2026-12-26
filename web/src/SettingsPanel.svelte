@@ -1,18 +1,5 @@
 <script lang="ts" module>
   export type SettingsSection = 'stored' | 'solver' | 'appearance' | 'export';
-  /** One device table as Stored data lists it: stored in this browser, for this session only, or a
-   *  stored record that could not be restored. */
-  export type TableRow = {
-    key: string;
-    name: string;
-    /** The table's condition as the header's chips name it; unset on a record not restored. */
-    condition?: string;
-    bytes?: number;
-    importedAt?: number;
-    stored: boolean;
-    /** Set on a stored record that is not on the bench (it could not be restored). */
-    note?: string;
-  };
   /** A sheet on the dashboard, kept with the layout, and the designs of it that were kept. */
   export type SheetRow = {
     id: string;
@@ -31,9 +18,12 @@
   // its size and a way to delete it; nothing leaves the machine. Solver holds the engine's
   // tolerances and caps; Appearance the theme and sizes; Export names the formats the export
   // menus write. The bench state stays in App, which passes it in with the actions on it.
-  import { tick } from 'svelte';
+  import { tick, type ComponentProps } from 'svelte';
   import { formatQuantity, SIMULATORS } from '@gmid/mostab-core';
   import SolverSettings from './SolverSettings.svelte';
+  import StoredTables from './StoredTables.svelte';
+  import { plural } from './importscreen';
+  import { keptBytes, tablesOf, type TableGroup } from './tablelist';
   import { keptNames, stampText } from './clock';
   import { CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
@@ -55,10 +45,13 @@
     section = $bindable<SettingsSection>('stored'),
     settings = $bindable(),
     tables,
+    lostTables,
+    browserLimit,
     sheets,
     sheetsHeld = false,
     onSetStored,
-    onDeleteTable,
+    onDeleteTables,
+    onSaveTables,
     onDeleteSheet,
     onDeleteKept,
     onDeleteEverything,
@@ -69,12 +62,17 @@
     open: boolean;
     section: SettingsSection;
     settings: Settings;
-    tables: readonly TableRow[];
+    tables: readonly TableGroup[];
+    /** The stored tables that did not open at the start. */
+    lostTables: ComponentProps<typeof StoredTables>['lost'];
+    /** How much of the tables this browser keeps at most, in bytes. */
+    browserLimit: number;
     sheets: readonly SheetRow[];
     /** The restored layout is held unsaved, so a sheet deleted from it would still be stored. */
     sheetsHeld?: boolean;
-    onSetStored: (key: string, stored: boolean) => void;
-    onDeleteTable: (key: string) => void;
+    onSetStored: (keys: readonly string[], stored: boolean) => void;
+    onDeleteTables: (keys: readonly string[]) => void;
+    onSaveTables: ComponentProps<typeof StoredTables>['onSave'];
     onDeleteSheet: (id: string) => void;
     onDeleteKept: (id: string, at: number) => void;
     /** Resolves once the stored tables are deleted (or the delete has failed and said so). */
@@ -121,8 +119,10 @@
   });
   const keyBytes = $derived(keys.reduce((n, k) => n + k.bytes, 0));
 
-  const storedTables = $derived(tables.filter((t) => t.stored));
-  const tableBytes = $derived(storedTables.reduce((n, t) => n + (t.bytes ?? 0), 0));
+  const storedTables = $derived(
+    tables.flatMap((g) => (g.kind === 'browser' ? tablesOf(g).filter((t) => t.stored) : [])),
+  );
+  const storedCount = $derived(storedTables.length + lostTables.length);
   const imported = $derived(userSheets());
 
   let confirming = $state(false);
@@ -233,9 +233,9 @@
         {#if section === 'stored'}
           <h3 class="gh">
             Stored in this browser <span class="x"
-              >· {storedTables.length}
-              {storedTables.length === 1 ? 'table' : 'tables'} · {size(tableBytes + keyBytes)} · nothing
-              is sent anywhere</span
+              >· {plural(storedCount, 'table', 'tables')} · {size(
+                keptBytes(storedTables) + keyBytes,
+              )} · nothing is sent anywhere</span
             >
           </h3>
           <div class="row">
@@ -253,52 +253,20 @@
           </div>
 
           <h4 class="sh">Device tables</h4>
-          {#each tables as t (`${t.note ?? ''}|${t.key}`)}
-            <div
-              class="row"
-              data-stored-row={t.key}
-              data-stored={t.stored ? 'stored' : 'session'}
-              data-condition={t.condition}
-            >
-              <span class="k v" title={t.key}
-                >{t.name}{#if t.note}<i class="note"> ({t.note})</i>{/if}</span
-              >
-              <span class="note" data-stored-size>{t.stored ? size(t.bytes) : 'not stored'}</span>
-              <span class="note" data-stored-date
-                >{t.stored ? stamp(t.importedAt) : 'this session only'}</span
-              >
-              <span class="sp"></span>
-              {#if !t.note}
-                <label
-                  class="keep"
-                  title={t.stored ? CONTROL_HELP.storedTable : CONTROL_HELP.sessionTable}
-                >
-                  <input
-                    type="checkbox"
-                    checked={t.stored}
-                    onchange={(e) => {
-                      onSetStored(t.key, e.currentTarget.checked);
-                      refresh();
-                    }}
-                    data-keep-table
-                  /> keep after reload</label
-                >
-              {/if}
-              <button
-                class="btn"
-                onclick={() => {
-                  onDeleteTable(t.key);
-                  afterDelete();
-                }}
-                title={t.stored
-                  ? 'Delete the stored copy and take the table off the bench'
-                  : 'Take the table off the bench'}
-                data-delete-table>{t.stored ? 'Delete' : 'Remove'}</button
-              >
-            </div>
-          {:else}
-            <p class="none">No device tables are loaded or stored.</p>
-          {/each}
+          <StoredTables
+            groups={tables}
+            limit={browserLimit}
+            lost={lostTables}
+            onKeep={(keys, isKept) => {
+              onSetStored(keys, isKept);
+              refresh();
+            }}
+            onDelete={(keys) => {
+              onDeleteTables(keys);
+              refresh();
+            }}
+            onSave={onSaveTables}
+          />
           {#if tables.length > 0 && onClearTables}
             <div class="row">
               <span class="sp"></span>
@@ -723,12 +691,6 @@
   }
   .row > .btn {
     margin-left: auto;
-  }
-  .keep {
-    display: inline-flex;
-    gap: 0.375rem;
-    align-items: center;
-    font-size: 0.78125rem;
   }
   .pval {
     font: var(--t-value);

@@ -41,6 +41,8 @@ interface Bench {
   readonly dimensions: () => readonly ConditionDimension[];
   /** Puts `next` in the place of the table `uid`. */
   readonly replace: (uid: string, next: LoadedTable) => void;
+  /** The browser did not store the place of the table `uid`. */
+  readonly notStored: (uid: string) => void;
   /** Adds the tables of files that the bench does not hold. */
   readonly add: (found: readonly TableFile[]) => void;
   /** Some files are open now that were not. */
@@ -226,9 +228,9 @@ export class TablePlaces {
   #take(d: LoadedTable, file: TableFile, place: Place): void {
     const uid = tableUid(d.table);
     const next: InFile = { ...d, from: fromOf(file, place) };
+    this.#note(file, place);
     if (d.from) this.#others.delete(spotOf(d.from));
     if (!d.from || spotOf(d.from) !== spotOf(next.from)) this.#replace(uid, next);
-    this.#note(file, place);
     if (hasCurrentFacts(d.table)) holdValues(uid, file.values);
     else void this.#correct(next, file.values);
   }
@@ -254,7 +256,10 @@ export class TablePlaces {
     const i = this.#starting?.findIndex((d) => tableUid(d.table) === uid) ?? -1;
     if (i >= 0) this.#starting![i] = next;
     else this.bench.replace(uid, next);
-    if (next.stored) void this.store(next, uid);
+    if (next.stored)
+      void this.store(next, uid).then((isStored) => {
+        if (!isStored) this.bench.notStored(tableUid(next.table));
+      });
   }
 
   /** Stores the entry of a table with its place. `before` is the uid that it had before. */
@@ -337,6 +342,25 @@ export class TablePlaces {
       if (place.handle && (await isWhole())) this.#take(d, file, place);
     }
     return same.length > 0;
+  }
+
+  /** The app wrote the table `uid` into `file`, and the bench reads it from there from now on. The browser
+   *  deletes its copy, so every number of the file is compared before. */
+  async saved(uid: string, file: TableFile, isKept: boolean): Promise<void> {
+    const { place } = file.found;
+    const d = this.#tables().find((t) => tableUid(t.table) === uid);
+    if (!d) return;
+    if ((await checkValues(d.table, file.values).catch(() => 'unread')) === 'unread')
+      throw new Error(`The file ${file.found.path} does not hold the table.`);
+    this.#take({ ...d, stored: isKept, noRoom: undefined }, file, place);
+  }
+
+  /** A folder that the designer chose to write into, as the bench knows it where it has it already. */
+  async folderOf(folder: Place): Promise<Place> {
+    const { name, handle } = folder;
+    for (const known of this.#places.values())
+      if (known.isFolder && (await isSamePlace(known, folder))) return { ...known, name, handle };
+    return folder;
   }
 
   /** The folder of the bench that a chosen one is. */

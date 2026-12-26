@@ -50,7 +50,7 @@
   title="load device tables: .gmid files of this app or mostab .csv files, one for each corner. Files also takes a design-sheet .json"
   {...rest}
 >
-  {#snippet button()}<span>Load<span class:wide={!isMain}> tables</span></span>▾{/snippet}
+  {#snippet button()}<span>Load<span class:wide={!isMain}>{' tables'}</span></span>▾{/snippet}
   <div class="group">
     {#if hasFolders}{@render entry('Folder', folder)}{/if}
     {@render entry('Files', files)}

@@ -84,7 +84,7 @@
   import { TablePlaces, type PlaceState } from './tableplaces.svelte';
   import type { TableFile } from './tablefiles';
   import { linesOf, type LineAct } from './tableline';
-  import { canRemember, droppedFiles, type FoundFile } from './places';
+  import { canRemember, chooseTarget, droppedFiles, type FoundFile, type Place } from './places';
   import {
     applyRows,
     isAssumed,
@@ -116,8 +116,9 @@
     type SettingsSection,
     type PicksRow,
     type SheetRow,
-    type TableRow,
   } from './SettingsPanel.svelte';
+  import { tableGroups, type TableItem } from './tablelist';
+  import { downloadCsv, downloadTable, saveInto } from './tablesave';
   import { resetPickerBudgets, resetSolverSettings } from './solver.svelte';
   import {
     importSheetJSON,
@@ -188,6 +189,7 @@
     benchDevices,
     provenanceOf,
     closedTables,
+    devicePdk,
     readable,
     deviceEntries,
     deviceOptions,
@@ -626,11 +628,11 @@
   let storeSkipped = $state<StoreSkip[]>([]);
   /** Tables the last session recorded as stored whose save had not finished when it closed. */
   let storeUnsaved = $state<{ uid: string; name: string }[]>([]);
-  // A save still running is lost if the page closes now, and so are the files not read yet. The browser asks
-  // first.
+  // A save still running is lost if the page closes now, and so are the files not read yet and the tables that
+  // this browser has no room for. The browser asks first.
   $effect(() => {
     const ask = (e: BeforeUnloadEvent): void => {
-      if (!savesPending() && !reading.isReading) return;
+      if (!savesPending() && !reading.isReading && !tables.some((d) => d.noRoom)) return;
       e.preventDefault();
       // Older browsers show the prompt only when this is set.
       e.returnValue = '';
@@ -846,6 +848,7 @@
     const d = tables[i];
     if (!d || d.stored === stored) return;
     d.stored = stored;
+    delete d.noRoom;
     void retain(d, true);
   }
   /** The most that the browser keeps of all tables together [bytes]. All 99 tables of the open processes in one
@@ -858,31 +861,40 @@
       .reduce((n, d) => n + d.bytes, 0);
   /** Every loaded table, and every stored record that could not be restored, as Stored data
    *  lists them. */
-  const settingsTables = $derived<TableRow[]>([
-    ...tables.map((d) => ({
-      key: tableUid(d.table),
-      name: deviceKey(d.table, benchTables),
-      condition: conditionLabel(d.table),
-      bytes: d.stored ? d.bytes : undefined,
-      importedAt: d.importedAt,
-      stored: d.stored,
-    })),
-    ...storeSkipped.map((s) => ({
-      key: s.key,
-      name: s.name,
-      importedAt: s.importedAt,
-      stored: true,
-      note: 'not restored',
-    })),
-  ]);
+  const settingsTables = $derived.by(() => {
+    const loaded = new Map(tables.map((d) => [tableUid(d.table), d]));
+    const itemOf = (table: AnyTable): TableItem[] => {
+      const d = loaded.get(tableUid(table));
+      if (!d) return [];
+      const { fileName, bytes, importedAt, stored, from } = d;
+      const [key, condition] = [tableUid(table), conditionLabel(table)];
+      return [{ key, fileName, condition, bytes, importedAt, stored, place: from?.place }];
+    };
+    const items = entries.map(({ uid, name, device, tables }) => {
+      // Two processes can have a device of the same name.
+      const isOne = entries.filter((e) => e.name === name).length === 1;
+      return {
+        uid,
+        name: isOne ? name : `${name} · ${devicePdk(device)}`,
+        tables: tables.flatMap(itemOf),
+      };
+    });
+    return tableGroups(
+      items,
+      places.states.flatMap(({ folder }) => folder ?? []),
+    );
+  });
   /** What the browser holds, for the dot on the gear and its tooltip. */
-  const storedRows = $derived(settingsTables.filter((t) => t.stored));
-  const storedBytes = $derived(storedRows.reduce((n, r) => n + (r.bytes ?? 0), 0));
+  const storedHere = $derived(tables.filter((d) => d.stored && !d.from));
+  const storedPlaces = $derived(tables.filter((d) => d.stored && d.from));
+  const storedCount = $derived(storedHere.length + storeSkipped.length);
   /** The gear's name: what its dot means, read by a screen reader and shown on hover. */
   const gearName = $derived(
-    storedRows.length
-      ? `Settings · ${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} stored in this browser`
-      : 'Settings',
+    storedCount
+      ? `Settings · ${plural(storedCount, 'table', 'tables')} stored in this browser`
+      : storedPlaces.length
+        ? `Settings · this browser knows where ${plural(storedPlaces.length, 'table is', 'tables are')}`
+        : 'Settings',
   );
 
   // The bias: a value for every axis that the table sweeps. The fields of the Viewer show and write it,
@@ -1166,6 +1178,12 @@
       const i = tables.findIndex((d) => tableUid(d.table) === uid);
       if (i >= 0) tables[i] = next;
     },
+    notStored: (uid) => {
+      const d = tables.find((t) => tableUid(t.table) === uid);
+      if (!d) return;
+      d.stored = false;
+      notStored(d.table);
+    },
     add: addFiles,
     opened: () => void checkAgain(),
   });
@@ -1327,6 +1345,7 @@
       fileName,
       importedAt: Date.now(),
       stored,
+      ...(isKept && !stored ? { noRoom: true } : {}),
       ...(from ? { from } : {}),
     };
     // A table already loaded under the same identity is REPLACED IN PLACE (a re-import
@@ -1730,9 +1749,31 @@
       kept: (p.kept ?? []).map(({ at, file }) => ({ at, bytes: bytesOf(file) })),
     })),
   );
-  function setStoredByKey(key: string, stored: boolean): void {
-    const i = tables.findIndex((d) => tableUid(d.table) === key);
-    if (i >= 0) setStored(i, stored);
+  function setStoredByKey(keys: readonly string[], stored: boolean): void {
+    for (const [i, d] of tables.entries())
+      if (keys.includes(tableUid(d.table))) setStored(i, stored);
+  }
+  /** Writes these tables to files, and gives why one was not saved. A table that is in a folder then is read from
+   *  there, and the browser's copy goes. */
+  async function saveTables(
+    keys: readonly string[],
+    as: 'gmid' | 'csv',
+  ): Promise<string | undefined> {
+    const saved = tables.filter((d) => keys.includes(tableUid(d.table)));
+    try {
+      if (as === 'csv') for (const d of saved) await downloadCsv(d);
+      else if (!canRemember()) for (const d of saved) await downloadTable(d);
+      else {
+        const target = await chooseTarget();
+        if (target) await saveAll(saved, await places.folderOf(target));
+      }
+    } catch (e) {
+      return `Not saved. ${(e as Error).message}`;
+    }
+  }
+  async function saveAll(saved: readonly LoadedTable[], folder: Place): Promise<void> {
+    for (const d of saved)
+      await places.saved(tableUid(d.table), await saveInto(d, folder), d.stored || keepNext);
   }
   /**
    * Delete one stored table: its stored copy, and the table on the bench. The active table hands
@@ -2570,7 +2611,10 @@
   sheets={settingsSheets}
   sheetsHeld={!!layoutLost?.held}
   onSetStored={setStoredByKey}
-  onDeleteTable={deleteStoredTable}
+  onDeleteTables={(keys) => keys.forEach(deleteStoredTable)}
+  onSaveTables={saveTables}
+  browserLimit={BROWSER_LIMIT}
+  lostTables={storeSkipped}
   onDeleteSheet={deleteSheetPanel}
   onDeleteKept={deleteKept}
   onDeleteEverything={deleteEverything}
@@ -2691,12 +2735,15 @@
   <button
     class="btn gear"
     aria-label={gearName}
-    title={storedRows.length
-      ? `${gearName} (${formatQuantity(storedBytes, 'B')}): opens at Stored data`
+    title={storedCount || storedPlaces.length
+      ? `${gearName}${storedCount ? ` (${formatQuantity(browserBytes(), 'B')})` : ''}: opens at Stored data`
       : 'Settings: stored data, solver, appearance and export'}
-    onclick={() => openSettings(storedRows.length ? 'stored' : undefined)}
+    onclick={() => openSettings(storedCount || storedPlaces.length ? 'stored' : undefined)}
     data-open-settings
-    >⚙{#if storedRows.length}<span class="storedot" data-stored-dot aria-hidden="true"
+    >⚙{#if storedCount || storedPlaces.length}<span
+        class="storedot"
+        data-stored-dot
+        aria-hidden="true"
       ></span>{/if}</button
   >
 </header>

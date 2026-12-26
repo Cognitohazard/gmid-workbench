@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import { importMostab, tableFileOf } from '../../src/index';
 import {
@@ -15,6 +16,7 @@ import {
   selectCondition,
   showView,
   sizingFields,
+  storedRows,
   typeSizing,
 } from './helpers';
 
@@ -275,4 +277,78 @@ test('folder: a file that is replaced, missing or damaged is named, and one with
   await expect(lines(page).nth(1)).toHaveText(
     /^The file of nmos_demo.*ff.* is damaged\. Replace it, or load the CSV\.\s*$/,
   );
+});
+
+/** The files in a folder, by name. */
+const filesOf = (page: Page, folder: string): Promise<string[]> =>
+  page.evaluate(async (name) => {
+    const root = await navigator.storage.getDirectory();
+    const at = await root.getDirectoryHandle(name);
+    const names: string[] = [];
+    for await (const n of (at as unknown as { keys: () => AsyncIterable<string> }).keys())
+      names.push(n);
+    return names.sort();
+  }, folder);
+const csvFile = (name: string, text: string) => ({
+  name,
+  mimeType: 'text/csv',
+  buffer: Buffer.from(text),
+});
+
+test('settings: a table that the browser keeps moves into a folder when it is saved there', async ({
+  page,
+}) => {
+  const errors = await openApp(page);
+  await write(page, 'my-tables', { 'ss.gmid': gmidAt('ff') });
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles([csvFile('tt.mostab.csv', csvAt('tt')), csvFile('ss.csv', csvAt('ss', 1.1))]);
+  await confirmImport(page);
+  await expect(conditionChips(page)).toHaveCount(2);
+  await selectCondition(page, 'tt');
+  const w = await sized(page);
+  await expect.poll(() => counts(page)).toEqual({ tables: 2, entries: 2, places: 0 });
+
+  const list = await openSettings(page, 'stored');
+  const device = list.locator('[data-stored-device]');
+  await expect(device).toHaveCount(1);
+  await expect(device).toContainText(/2 tables · [\d.]+\skB/);
+  await expect(list.locator('[data-table-group="browser"]')).toContainText(
+    /2 tables · [\d.]+\skB of 1\sGB/,
+  );
+  await choosesNext(page, 'my-tables');
+  await device.locator('[data-save-as="gmid"]').click();
+  const folder = list.locator('[data-table-group="my-tables"]');
+  await expect(folder).toContainText('2 tables');
+  await expect(list.locator('[data-table-group="browser"]')).toHaveCount(0);
+  // It replaces no file of another table.
+  expect(await filesOf(page, 'my-tables')).toEqual(['ss-2.gmid', 'ss.gmid', 'tt.gmid']);
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 2, places: 1 });
+  await closeSettings(page);
+  await page.reload();
+  await expect(conditionChips(page)).toHaveCount(3);
+  await selectCondition(page, 'tt');
+  expect(await sized(page)).toBe(w);
+
+  // The CSV comes back as it was.
+  await openSettings(page, 'stored');
+  const download = page.waitForEvent('download');
+  await storedRows(page, 'nmos_demo')
+    .and(page.locator('[data-condition*="tt"]'))
+    .locator('[data-save-as="csv"]')
+    .click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('tt.csv');
+  expect(readFileSync(await saved.path(), 'utf8')).toBe(csvAt('tt'));
+
+  // For this session only, and then off the list. The files stay.
+  await folder.locator('[data-keep-table]').uncheck();
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 0, places: 0 });
+  await folder.locator('[data-keep-table]').check();
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 3, places: 1 });
+  await folder.locator('[data-remove-folder]').click();
+  await expect(folder).toHaveCount(0);
+  await expect.poll(() => counts(page)).toEqual({ tables: 0, entries: 0, places: 0 });
+  expect(await filesOf(page, 'my-tables')).toHaveLength(3);
+  expect(errors).toEqual([]);
 });

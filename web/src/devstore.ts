@@ -61,6 +61,8 @@ export interface LoadedTable extends TableEntry {
   /** Kept in this browser across reloads, with its values or with the place of its file; false for a table of
    *  this session only. */
   stored: boolean;
+  /** It is for this session only because this browser has no room for it. */
+  noRoom?: true;
 }
 
 /** What one record of TABLES holds. The records of earlier builds hold the whole table (earliertables.ts). */

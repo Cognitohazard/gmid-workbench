@@ -159,6 +159,47 @@ export async function chooseFiles(): Promise<FoundFile[]> {
   return Promise.all(found);
 }
 
+/** Asks for a folder to write into, in a browser that `canRemember` one. */
+export async function chooseTarget(): Promise<Place | undefined> {
+  const handle = await unlessClosed(
+    pickers().showDirectoryPicker!({ id: 'tables', mode: 'readwrite' }),
+  );
+  return handle && placeWith(handle);
+}
+
+/** Has the browser ask the designer if the app may write into a folder. Call it in the event of a click. */
+export const askToWrite = async ({ handle }: Place): Promise<boolean> =>
+  (await (handle as WithPermission).requestPermission!({ mode: 'readwrite' })) === 'granted';
+
+/** The folder and the name of a file at a path. */
+async function spotAt(folder: Place, path: string): Promise<[FileSystemDirectoryHandle, string]> {
+  const names = path.split('/');
+  const name = names.pop()!;
+  let at = folder.handle as FileSystemDirectoryHandle;
+  for (const n of names) at = await at.getDirectoryHandle(n);
+  return [at, name];
+}
+
+/** The file at a path of a folder. Undefined where there is none. */
+export async function fileIn(folder: Place, path: string): Promise<FoundFile | undefined> {
+  const [at, name] = await spotAt(folder, path);
+  try {
+    return { file: await (await at.getFileHandle(name)).getFile(), path, place: folder };
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'NotFoundError') return undefined;
+    throw e;
+  }
+}
+
+/** Writes a file at a path of a folder. A file that is there keeps its content until the new one is complete. */
+export async function writeFile(folder: Place, path: string, content: Blob): Promise<FoundFile> {
+  const [at, name] = await spotAt(folder, path);
+  const handle = await at.getFileHandle(name, { create: true });
+  const out = await handle.createWritable();
+  await content.stream().pipeTo(out);
+  return { file: await handle.getFile(), path, place: folder };
+}
+
 /** Whether the app may read a place now, without a question of the browser. */
 export const mayRead = async ({ handle }: Place): Promise<boolean> =>
   !!handle && (await (handle as WithPermission).queryPermission!({ mode: 'read' })) === 'granted';
