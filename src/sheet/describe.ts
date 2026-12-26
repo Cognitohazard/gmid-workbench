@@ -1380,16 +1380,12 @@ function noPointText(d: NoPointData): Line[] {
   if (members.length > 3) names.push(t`${String(members.length - 3)} more`);
   const [low, high] = range.map((v) => quantityText(v, 'V'));
   const others = othersFound ? [t`The other nodes have their voltages.`] : [];
-  if (outside) {
-    const { one, unit } = quantityWords(outside.quantity);
-    const isBelow = outside.asked < outside.held[0];
-    const end = t`${isBelow ? 'below' : 'above'} ${quantityText(nearEnd(outside), unit)}`;
+  if (outside)
     return [
       t`Where every transistor is inside its table, KCL has no solution${held.length ? t` with ${heldText(held)}` : []}.`,
-      t`The ${one} of ${partOutside(outside)} may have to be ${end}, where its table ${isBelow ? 'starts' : 'ends'}.`,
+      tableEndLine(outside),
       ...others,
     ];
-  }
   const tried = [
     held.length
       ? t`KCL has no solution with ${heldText(held)}.`
@@ -1410,8 +1406,21 @@ function noPointText(d: NoPointData): Line[] {
 }
 
 /** That a circuit can have another operating point, because not every one of these voltages was tried. */
-export const untriedLine = (names: readonly Pick<SearchData, 'path' | 'unknown'>[]): Line =>
-  t`Not every value of ${andLines(names.map(unknownName))} was tried. Another operating point is possible.`;
+export const untriedLine = (
+  names: readonly Pick<SearchData, 'path' | 'unknown'>[],
+  outside?: OutsideTable,
+): Line =>
+  outside
+    ? t`Another operating point is possible. ${tableEndLine(outside)}`
+    : t`Not every value of ${andLines(names.map(unknownName))} was tried. Another operating point is possible.`;
+
+/** That a solution can have a voltage of a transistor outside its table. */
+function tableEndLine(outside: OutsideTable): Line {
+  const { one, unit } = quantityWords(outside.quantity);
+  const isBelow = outside.asked < outside.held[0];
+  const end = t`${isBelow ? 'below' : 'above'} ${quantityText(nearEnd(outside), unit)}`;
+  return t`The ${one} of ${partOutside(outside)} may have to be ${end}, where its table ${isBelow ? 'starts' : 'ends'}.`;
+}
 
 /** Whether the circuit is at none of the operating points that were found, or everything holds at none of them, and
  *  there can be others. */
@@ -1439,7 +1448,7 @@ const severalPointsText = (d: SeveralPointsData): Line[] => {
         : d.isLeft
           ? t`${String(d.points)} operating points. Only one of them ${leftClause(d)}`
           : t`${String(d.points)} operating points, and none of them meets every requirement`;
-  return [t`The tool found ${found}.`, untriedLine(d.untried)];
+  return [t`The tool found ${found}.`, untriedLine(d.untried, d.outside)];
 };
 
 /** Why none of several operating points is taken, as the end of a sentence. */

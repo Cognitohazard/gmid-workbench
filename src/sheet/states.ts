@@ -495,6 +495,9 @@ export interface SeveralPointsData extends PointsStanding {
   readonly points: number;
   /** The voltages for which not every value could be tried (isUntried). */
   readonly untried?: readonly Pick<SearchData, 'path' | 'unknown'>[];
+  /** The voltage of a transistor that lies outside its table at a place where another operating point is not ruled
+   *  out, if nothing else keeps the tool from trying every value. */
+  readonly outside?: OutsideTable;
 }
 
 /** That a circuit with fixed sizes has no operating point with the error of the tables, or that this error can give

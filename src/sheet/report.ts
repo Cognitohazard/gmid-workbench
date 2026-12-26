@@ -12,7 +12,7 @@ import { fallbackMessage, tableFallbacks } from '../derive';
 import { flatCircuit, nodesIn, statedAt as firstPlaced, type FlatElement } from './flat';
 import { componentId } from './currents';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
-import type { QAWarning } from '../types';
+import type { OutsideTable, QAWarning } from '../types';
 import { statedAt, valuesAt, type Pass, type Reading } from './calculate';
 import { calculatedAt, checkCalculated } from './calculated';
 import { capacitancesIn } from './capacitance';
@@ -207,7 +207,7 @@ export interface Standing {
   /** The other values that a search found for a param (SolveRange.others). */
   readonly others: ReadonlyMap<string, readonly OtherValue[]>;
   /** The voltages of known sizes for which not every value could be tried. */
-  readonly untried?: readonly string[];
+  readonly untried?: Untried;
   /** Why the operating point that was found is not the design. Its voltages keep their values. */
   readonly oneOf?: readonly Failed[];
   readonly settings: Settings;
@@ -222,8 +222,16 @@ export interface Standing {
   readonly marginOfDirection?: (pass: Pass, source: FlatElement) => ProofMargin | undefined;
 }
 
+/** Voltages of known sizes, by their paths, for which not every value could be tried. */
+export interface Untried {
+  readonly names: readonly string[];
+  /** The voltage of a transistor that lies outside its table at a place where another operating point is not ruled
+   *  out, if nothing else keeps the tool from trying every value. */
+  readonly outside?: OutsideTable;
+}
+
 /** That a circuit can have another operating point than the one that was found. */
-function untriedNote(names: readonly string[]): QAWarning {
+function untriedNote({ names, outside }: Untried): QAWarning {
   const of = names.map((name) => {
     const path = name.split(PATH_SEP);
     return { unknown: path.pop()!, path };
@@ -231,7 +239,7 @@ function untriedNote(names: readonly string[]): QAWarning {
   return {
     rule: 'sheet-operating-points',
     severity: 'info',
-    message: lineText(untriedLine(of)),
+    message: lineText(untriedLine(of, outside)),
   };
 }
 
@@ -1368,7 +1376,7 @@ export class Report {
       out = withRanges(out, path, solving, (u) => this.othersOf(path, u));
       out = this.withOtherValues(out, level, solving);
     }
-    if (!path && !oneOf.length && untried?.length && untried.every((name) => !all.has(name)))
+    if (!path && !oneOf.length && untried?.names.every((name) => !all.has(name)))
       out = { ...out, warnings: [...out.warnings, untriedNote(untried)] };
     const typed = outside.filter(isPassed).map(({ ref, cause }): QAWarning => {
       const message = textOf(cause, ref).body.map(lineText).join(' ');

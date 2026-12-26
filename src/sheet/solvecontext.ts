@@ -9,7 +9,7 @@ import type { SheetTree } from './structure';
 import { relationsOf, restsOn, type SearchInside, type SearchStep } from './graph';
 import { Calculation, valueOf, type Pass, type Reading } from './calculate';
 import type { Asked, Circuit } from './circuit';
-import type { Failed, PairNames, Solved, Solving, Standing } from './report';
+import type { Failed, PairNames, Solved, Solving, Standing, Untried } from './report';
 import type { Origin, StructureGates } from './gate';
 import type { ProofReason } from './proof';
 import type { Settings } from './settings';
@@ -211,7 +211,7 @@ export interface SolveContext extends Standing {
   /** The regions that are missed at the operating point that was asked for (Solution.missedRegions). */
   missedRegions?: readonly RegionMiss[];
   /** The voltages of known sizes for which not every value could be tried. */
-  untried?: readonly string[];
+  untried?: Untried;
   /** Why the operating point that was found is not the design (Standing.oneOf). */
   readonly oneOf?: readonly Failed[];
   /** Those of them that are searched alone, because Kirchhoff's current law does not give them. Such a search tries

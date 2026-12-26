@@ -49,7 +49,15 @@ import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
 import { freeNodesWithSources, vgsBy } from './sources';
 import { nodeId } from './voltages';
-import { Report, stoppedBy, valueText, type Failed, type Solving, unknownBlock } from './report';
+import {
+  Report,
+  stoppedBy,
+  valueText,
+  type Failed,
+  type Solving,
+  type Untried,
+  unknownBlock,
+} from './report';
 import { type Origin, undeterminedBy, type StructureGates } from './gate';
 import type { ProofDirection, ProofReason } from './proof';
 import {
@@ -2812,7 +2820,7 @@ function openSolve(run: Run): OpenSolve {
 /** That the only operating point that was found misses something, and that not every value of these voltages was
  *  tried. */
 const oneUntried =
-  (isLeft: boolean): CauseOf =>
+  (isLeft: boolean, outside: Omit<Untried, 'names'>): CauseOf =>
   (members) => ({
     kind: 'several-points',
     data: {
@@ -2820,6 +2828,7 @@ const oneUntried =
       points: 1,
       isUntried: true,
       untried: members.map(({ path, unknown }) => ({ path, unknown })),
+      ...outside,
       ...(isLeft ? { isLeft } : {}),
     },
   });
@@ -2898,7 +2907,7 @@ export function solveTree(run: Run): Solution {
       [...unknowns.keys()].filter((id) => !isAlone(id)),
     );
   while (refuseBeyondWires(ctx, pass)) pass = without(ctx);
-  const { untried = [], retried } = ctx;
+  const { untried: { names: untried = [], ...outside } = {}, retried } = ctx;
   const open = untried.filter((name) => !retried?.has(name));
   const isUntried = !!open.length && untried.every((name) => !ctx.unfound.has(name));
   const solutionOf = (on: SolveContext, at = pass): Solution => {
@@ -2914,14 +2923,14 @@ export function solveTree(run: Run): Solution {
       withOthers: (param, others) =>
         solutionOf({ ...on, others: new Map(on.others).set(param, others) }, at),
       ranges: ctx.ranges,
-      ...(ctx.points ? { points: ctx.points, isUntried: !!ctx.untried?.length } : {}),
+      ...(ctx.points ? { points: ctx.points, isUntried: !!untried.length } : {}),
       ...(ctx.missedRegions ? { missedRegions: ctx.missedRegions } : {}),
       withStanding: (of) => solutionOf({ ...on, failed: on.failed.map(withStanding(of)) }, at),
       ...(isUntried
         ? {
             untried: {
               asOneOf: (items) => {
-                const oneOf = failuresOf(on, open, oneUntried(!items.size));
+                const oneOf = failuresOf(on, open, oneUntried(!items.size, outside));
                 return {
                   ...solutionOf({ ...on, oneOf }),
                   openMisses: { items, cause: oneOf[0].cause },
@@ -2929,7 +2938,7 @@ export function solveTree(run: Run): Solution {
               },
               without: () => {
                 const apart = { ...on, unfound: new Map(on.unfound), failed: [...on.failed] };
-                failAll(apart, open, oneUntried(false));
+                failAll(apart, open, oneUntried(false, outside));
                 return solutionOf(apart, without(apart));
               },
             },
