@@ -201,12 +201,20 @@ export const unitsOfExpression = (sheet: LinedSheet, expr: string): ExpressionUn
 /** The unit that both sides of a relation of a sheet are in, from the first side whose names all state
  *  theirs. It is `1` for a pure number, such as the ratio of two currents. */
 export function unitOfRelation(sheet: LinedSheet, ...sides: readonly string[]): string | undefined {
+  const tree = namesOfSheet(sheet);
   for (const side of sides) {
-    const { unit, clash } = unitsOfExpression(sheet, side);
-    if (unit && !clash && unit.number === undefined && !unit.unstated.length)
-      return unitSpelling(unit);
+    const unit = unitAt(tree, side, '');
+    if (unit !== undefined) return unit;
   }
   return undefined;
+}
+
+/** The unit of an expression of the sheet at `path`, where every name in it states one. */
+export function unitAt(tree: UnitTree, expr: string, path: string): string | undefined {
+  const { unit, clash } = unitReader(tree)(expr, path);
+  return unit && !clash && unit.number === undefined && !unit.unstated.length
+    ? unitSpelling(unit)
+    : undefined;
 }
 
 /** Why the engine gives no number for an expression that parses: a prefix or an operator in it is also

@@ -14,12 +14,12 @@ import { pointReason } from '../corners/describe';
 import {
   isHardCheck,
   marginOf,
-  type CheckMargin,
   type CornerKey,
   type Line,
   type NodesReport,
   type SheetBlockReport,
 } from '../sheet';
+import type { RequirementRead } from './result';
 
 /** The value of each choice that a question sets, by name. */
 export type Values = Readonly<Record<string, number>>;
@@ -33,7 +33,7 @@ export type Searched = 'design' | 'length';
  *  requirement that limits the search, below zero exactly where the requirement fails. */
 export interface Reading {
   readonly answered: boolean;
-  readonly margins: ReadonlyMap<string, CheckMargin>;
+  readonly margins: ReadonlyMap<string, RequirementRead>;
   /** The voltage of every node, where the wiring of the sheet gives all of them. */
   readonly nodes?: readonly number[];
   readonly corner?: CornerKey;
@@ -59,13 +59,16 @@ function nodesOf(report: {
 }
 
 function readingOf(got: ProbedPoint, atRangeEnd: boolean, of: Searched): Reading {
-  const margins = new Map<string, CheckMargin>();
+  const margins = new Map<string, RequirementRead>();
   let answered = of === 'design' ? got.decided : got.answered;
   for (const [id, c] of got.checks) {
     if (!isHardCheck(c.kind) || (of === 'length' && c.op === '==')) continue;
     if (c.status === 'na') answered = false;
     // The margin the verdict reads: one on its own limit is zero, and passes.
-    else margins.set(id, marginOf(c));
+    else {
+      const { op, lhsValue, rhsValue } = c;
+      margins.set(id, { ...marginOf(c), op, lhsValue, rhsValue });
+    }
   }
   const index = atRangeEnd ? 1 : 0;
   const corner = got.run.points[index]?.corner;

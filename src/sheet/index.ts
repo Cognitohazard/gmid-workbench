@@ -141,8 +141,8 @@ export * as sheetFile from './file';
 export interface RunOptions {
   /** The tolerances and caps to evaluate under (see Settings). Absent: DEFAULT_SETTINGS. */
   readonly settings?: Settings;
-  /** Keep each sized block's full operating point on its report (see
-   *  EvaluateOptions.operatingPoint). */
+  /** Keep each sized block's full operating point on its report, and how each value was calculated (see
+   *  `operatingPoint` and `calculated` in EvaluateOptions). */
   readonly operatingPoint?: boolean;
   /** The run is a trial among many, so a requirement that fails is not compared with the error of the table
    *  (borderline.ts). Its verdict then says that it can still change (Compared.notCompared). */
@@ -189,7 +189,7 @@ export function runSheet(
   const pre = validateSheet(sheet);
   const res = evaluateSheet(sheet, table, resolveDevice, {
     settings: opts.settings,
-    ...(opts.operatingPoint ? { operatingPoint: true } : {}),
+    ...(opts.operatingPoint ? { operatingPoint: true, calculated: true } : {}),
   });
   // What the tables of the transistors give is said once for the run, and not by every evaluation
   // inside it.

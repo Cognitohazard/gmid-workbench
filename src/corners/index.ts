@@ -1177,8 +1177,8 @@ function runSet(
   if (at === undefined)
     return keys.map((key) => declined(key, { kind: 'no-design', reason: 'no-base' }));
 
-  // The design's own run alone keeps each device's full operating point (see
-  // RunOptions.operatingPoint): a checked condition reads the same devices elsewhere.
+  // The design's own run alone keeps each device's full operating point and how each value was calculated
+  // (see RunOptions.operatingPoint): a checked condition reads the same devices elsewhere.
   const sized = runPrepared(
     prepared,
     primaryDevice,
@@ -1585,7 +1585,7 @@ function runPrepared(
   const evaluated = evaluateSheet(toRun, primary, resolve, {
     cornerCheck: held !== undefined,
     settings,
-    ...(operatingPoint ? { operatingPoint: true } : {}),
+    ...(operatingPoint ? { operatingPoint: true, calculated: true } : {}),
     ...end,
   });
   // As runSheet does: what the tables of the transistors give is said once for this run, with the
