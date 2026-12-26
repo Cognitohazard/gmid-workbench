@@ -3705,8 +3705,8 @@ For a read between two stored points that are `h` apart, at the fraction `t` of 
   `vgs`.
 - One shift moves every quantity of every device on one table at once. So errors that cancel between
   matched transistors cancel in the estimate.
-- On a moved table, the node voltages change a little. The engine first looks for each of them near its known
-  value. Where it finds none there, it searches the full range.
+- On a moved table, the node voltages change a little. The engine first moves all of them together from their
+  known values. Where this reaches no solution, it searches the full range.
 
 The table error of a result along one axis is its largest change over the shifts of that axis. The
 axes then add, and so do the tables, because the errors of an NMOS table and of a PMOS table need not be

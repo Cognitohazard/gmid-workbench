@@ -25,6 +25,7 @@ import { hasDesign } from './states';
 import {
   childPath,
   OWN_DEVICE,
+  sameStructure,
   solvedValuesIn,
   withParams,
   withoutRange,
@@ -73,6 +74,8 @@ export function holdDesign(
       return isLine(b) ? { ...b, device } : { ...b, device, doc: b.doc && own(b.doc, at) };
     });
   const sheet = own(bound, '');
+  // The tables of its devices and the ends of its operating range change nothing about what depends on what.
+  if (sheet !== held.doc) sameStructure(sheet, held.doc);
   return { written: doc, sheet, tables, complete: held.unrecorded.length === 0, settings };
 }
 

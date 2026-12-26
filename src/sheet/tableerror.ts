@@ -156,8 +156,14 @@ function solvedAt(
   point: PointRun,
 ): { readonly stored: SheetResult; readonly solve: (tables: Tables) => SheetResult } {
   const { set } = point;
-  const stored = evaluatePartly(design, set, undefined, besideOf(point));
-  const beside = besideOf(stored);
+  const known = besideOf(point);
+  const first = evaluatePartly(design, set, undefined, known);
+  const beside = besideOf(first);
+  // A held design can have a value to find that the point doesn't have, such as the voltage of a gate that a
+  // copied transistor sets. The run then searches, which ends at the tolerance. The steps beside the values
+  // that it found go on as far as those on every other table (step.ts).
+  const isKnown = Object.keys(beside.near).every((name) => Object.hasOwn(known.near, name));
+  const stored = isKnown ? first : evaluatePartly(design, set, undefined, beside);
   // Another table can give the circuit another number of operating points. The one of this design can be gone then.
   const nearPoints = point.operatingPoints?.points.map((at) => at.voltages) ?? [beside.near];
   return {
