@@ -93,6 +93,10 @@ const FEW = 64;
 /** A range of this width is about as narrow as rounding allows, for a value of about 1. */
 const ROUNDED = 1e-12;
 
+/** The last cuts end at this width where rounding still leaves few boxes. A sheet can calculate one voltage from
+ *  the small difference of two large currents, and it then needs the others this exactly. */
+export const LAST = 1e-14;
+
 /** The point in the middle of the best box of a `width`. */
 interface Nearest {
   readonly values: Float64Array;
@@ -137,9 +141,20 @@ export function isSomeLeft(
   problem: Problem,
   { narrow, most }: Pick<CutOptions, 'narrow' | 'most'>,
 ): boolean | undefined {
+  const { part, isAll } = firstLeft(problem, { narrow, most });
+  return part ? true : isAll ? false : undefined;
+}
+
+/** The first narrow part of the ranges that can't be removed. If there is none, `isAll` says whether every range
+ *  was tried. */
+export function firstLeft(
+  problem: Problem,
+  { narrow, most }: Pick<CutOptions, 'narrow' | 'most'>,
+): { readonly part?: Box; readonly isAll: boolean } {
   const cutter = new Cutter(problem);
   const { left, isAll } = cutter.search(cutter.whole(), narrow, most, 1);
-  return left.length ? true : isAll ? false : undefined;
+  const [part] = left;
+  return { ...(part ? { part } : {}), isAll };
 }
 
 /** The solutions of one problem while its ranges shrink. */
@@ -205,7 +220,7 @@ class Cutter {
   /** The best point in some boxes of a `width`. They are cut further as long as few boxes are left, down to
    *  what rounding allows. This only places a solution and shows nothing about others. */
   nearest(boxes: readonly Box[], width: number): Nearest {
-    if (width > ROUNDED && boxes.length <= FEW) {
+    if (width > LAST && boxes.length <= FEW) {
       const next = width / FINER;
       const finer = boxes.map((box) => this.search(box, next, FEW));
       const left = finer.flatMap((f) => f.left);

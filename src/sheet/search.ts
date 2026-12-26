@@ -23,6 +23,8 @@ import {
   type SimplificationName,
   type SolveFailure,
   type OtherValue,
+  type PointsStanding,
+  type RegionMiss,
   type SheetVar,
   type SourceRead,
 } from './types';
@@ -50,7 +52,9 @@ import {
 } from './calculate';
 import type { Asked, Circuit } from './circuit';
 import { freeNodes } from './balances';
+import { missedRegion } from './checks';
 import { componentId } from './currents';
+import { LAST } from './cut';
 import { flatCircuit, wireAt, type FlatElement } from './flat';
 import { freeNodesWithSources, vgsBy, type SourceNodes } from './sources';
 import { nodeId } from './voltages';
@@ -126,7 +130,6 @@ import {
 import {
   canHaveOther,
   noneWithError,
-  onlyPoint,
   outputAtEnds,
   pointBeyond,
   sizedParts,
@@ -134,12 +137,20 @@ import {
   type SizedParts,
 } from './sizedvoltages';
 import type { PointVoltage } from './operatingpoints';
+import {
+  apartAt,
+  voltagesOf,
+  wantedPoint,
+  type PointVoltages,
+  type StartIn,
+} from './severalpoints';
 
 /** What a caller asks of the solve of a sheet. */
 export interface SolveOptions {
-  /** The part of its range that the search of a param reads, by the param's path. A run that is given one looks
-   *  for no other solution (chosenSolution). */
-  parts?: ReadonlyMap<string, Range>;
+  /** Where the run starts: the part of its range that the search of a param reads, by the param's path. Voltages
+   *  that follow from known sizes are found together, and their ranges say which operating point is meant. A run
+   *  that is given one looks for no other solution (chosenSolution). */
+  parts?: StartIn;
   /** The document is a sized design (see cornerCheckDoc) asked about at another condition: its
    *  verdict is a sized design's, written as a range end's is (endVerdict). */
   cornerCheck?: boolean;
@@ -154,6 +165,9 @@ export interface SolveOptions {
    *  finds the same root and takes a third of the evaluations. No other solution is looked for
    *  (chosenSolution). */
   near?: Readonly<Record<string, number>>;
+  /** Every operating point of that sheet where it has several, keyed as `near`. A run whose circuit has another
+   *  number of them has no answer, because the point of that sheet can be gone (wantedPoint). */
+  nearPoints?: readonly Readonly<Record<string, number>>[];
   /** The params, keyed as `near`, for which a run of the same design on almost the same tables found no value.
    *  They are not searched for, because no number of that run can be compared with one that rests on them. */
   notFound?: readonly string[];
@@ -1269,6 +1283,12 @@ interface SolveContext extends Standing {
   /** The narrow range of each voltage that follows from known sizes (findFromSizes). It holds the only value
    *  that the voltage can have. */
   readonly fromSizes: Map<string, Range>;
+  /** Every operating point that the known sizes give, where there are several (Solution.points). */
+  points?: readonly PointVoltages[];
+  /** The regions that are missed at the operating point that was asked for (Solution.missedRegions). */
+  missedRegions?: readonly RegionMiss[];
+  /** The voltages of known sizes for which not every value could be tried. */
+  untried?: readonly string[];
   /** Of each voltage of known sizes that has no solution by itself: the required voltages that it has to agree
    *  with, and whether this holds with the error of the tables. Absent where it was not compared (findFromSizes). */
   readonly noneFromSizes: Map<
@@ -2866,13 +2886,6 @@ function runInside(given: SolveContext, inside: SearchInside): { ctx: SolveConte
 const namesIn = (steps: readonly SearchStep[]): Set<string> =>
   new Set(steps.flatMap((s) => [...s.names, ...(s.inside ? namesIn(s.inside.steps) : [])]));
 
-/** The part of the range of one search in which its relation crosses its target. */
-export interface CrossedPart {
-  /** The param, by its path in the tree. */
-  readonly param: string;
-  readonly at: Range;
-}
-
 /** A circuit as its solve leaves it. */
 export interface Solution {
   readonly report: Report;
@@ -2881,11 +2894,22 @@ export interface Solution {
   /** Each part of a range in which a search could have landed on another value, with every other search where
    *  it landed. It reads the ends of the equal parts of each range (equalPoints). A search that another one
    *  repeats, or that finds its value together with others, has none. */
-  otherParts(): CrossedPart[];
+  otherParts(): readonly (readonly [param: string, at: Range])[];
   /** The same solution, where the search of `param` has these other values. */
   withOthers(param: string, others: readonly OtherValue[]): Solution;
   /** The range read for each solved param, by path (rangesOfTree). */
   readonly ranges: ReadonlyMap<string, FoundRange>;
+  /** Every operating point of the circuit where its known sizes give several, each as its voltages by the paths of
+   *  their params. Absent where there is one, and where not every range was tried. */
+  readonly points?: readonly PointVoltages[];
+  /** The regions that the voltages of the operating point that was asked for miss, where the sheet could not be
+   *  calculated at these voltages. */
+  readonly missedRegions?: readonly RegionMiss[];
+  /** The same solution, where none of the points is taken, with how the points stand. */
+  withStanding(of: PointsStanding): Solution;
+  /** The circuit without the voltages for which not every value was tried, because the operating point that was
+   *  found misses something. Absent where every value was tried. The solution itself is then used up. */
+  readonly withoutUntried?: () => Solution;
   /** Where the searches of the top sheet started, where the simplified circuit gave them a start. */
   readonly start?: Start;
   /** Where the top sheet settled: the slope of each param's relation at its root (tolOf), and the
@@ -3037,29 +3061,64 @@ function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonl
   const without = (given: (name: string) => boolean): readonly SearchStep[] =>
     steps.filter((step) => [...namesIn([step])].some((name) => !given(name)));
 
-  const between = sizedVoltages(circuit, names);
-  const only = onlyPoint(between);
-  if (only) return landTogether(ctx, only) ? without((name) => only.has(name)) : steps;
-  if (!between?.isAll || between.points.length) return steps;
-
-  // No operating point has every node between the sources. An ideal current source can take a node beyond them.
-  // The sheet then has numbers, and the check of the source fails.
-  const { values: beyond, source } = pointBeyond(circuit, names) ?? {};
-  const isPermitted = (name: string, { low, high }: PointVoltage): boolean => {
+  const all = sizedVoltages(circuit, names);
+  if (!all) return steps;
+  const isPermitted = ([name, { low, high }]: readonly [string, PointVoltage]): boolean => {
     const wires = ctx.unknowns.get(name)!.permits;
     return !wires || (high >= wires[0] && low <= wires[1]);
   };
-  if (beyond && [...beyond].every(([name, at]) => isPermitted(name, at)))
-    return landTogether(ctx, beyond) ? without((name) => beyond.has(name)) : steps;
-
   // A part of the circuit can fail alone.
+  const inParts = (beyond?: ReturnType<typeof pointBeyond>): readonly SearchStep[] => {
+    const found = partsFromSizes(ctx, names, steps, beyond);
+    // Every value of these was tried.
+    if (found) ctx.untried = ctx.untried?.filter((name) => !found.has(name));
+    return found ? without((name) => found.has(name) || ctx.unfound.has(name)) : steps;
+  };
+  // Past an end of its table, a transistor has only wide limits, and a part of the ranges can then stay open. But a
+  // sheet has numbers only where each transistor is inside its table.
+  const inside = all.isAll ? all : sizedVoltages(circuit, names, 'in-table')!;
+  if (!inside.isAll) ctx.untried = names;
+  const points = inside.points.filter((point) => all.isAll || [...point].every(isPermitted));
+  if (!all.isAll && !(inside.isAll && points.length)) return inParts();
+  const { nearPoints = [] } = ctx.run.options;
+  if (points.length > 1 || (points.length && nearPoints.length)) {
+    const point = wantedPoint(ctx.run.options, points);
+    if (points.length > 1) ctx.points = points;
+    const isLanded = landTogether(ctx, point ?? points[0]);
+    if (!point) failBetween(ctx, points);
+    else if (!isLanded) ctx.missedRegions = missedRegionsAt(ctx, point);
+    return without((name) => ctx.unfound.has(name) || (isLanded && points[0].has(name)));
+  }
+  const [only] = points;
+  if (only) return landTogether(ctx, only) ? without((name) => only.has(name)) : steps;
+
+  // No operating point has every node between the sources. An ideal current source can take a node beyond them.
+  // The sheet then has numbers, and the check of the source fails.
+  const beyond = pointBeyond(circuit, names);
+  if (beyond && [...beyond.values].every(isPermitted))
+    return landTogether(ctx, beyond.values) ? without((name) => beyond.values.has(name)) : steps;
+  return inParts(beyond);
+}
+
+/** Lands each part of the circuit that has one operating point by itself, and fails each one that has none. Gives
+ *  the voltages that landed, or undefined where the relation of one of them does not hold. */
+function partsFromSizes(
+  ctx: SolveContext,
+  names: readonly string[],
+  steps: readonly SearchStep[],
+  { values: beyond, source }: Partial<NonNullable<ReturnType<typeof pointBeyond>>> = {},
+): PointVoltages | undefined {
+  const { circuit } = ctx.run;
   const { found, none, range } = sizedParts(circuit, names)!;
-  if (found.size && !landTogether(ctx, found)) return steps;
+  if (found.size && !landTogether(ctx, found)) return undefined;
   for (const part of none) {
-    const { names: of } = part;
+    const { names: of, outside } = part;
+    // Only the voltage at an end of a table is then unknown. The searches still find each of the others that the
+    // sheet calculates without it.
+    if (outside && !steps.some((step) => of.every((name) => namesIn([step]).has(name)))) continue;
     const held = requiredVoltagesIn(ctx, names, part);
     // A table that is shifted already takes in its error.
-    const direction = ctx.run.repeats ? undefined : noneWithError(circuit, names, part);
+    const direction = ctx.run.repeats || outside ? undefined : noneWithError(circuit, names, part);
     const [first, ...others] = of;
     // The search of one voltage gives more reasons than this one, so it still runs.
     if (others.length) {
@@ -3068,8 +3127,9 @@ function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonl
         return value < range.low || value > range.high ? [{ name, value }] : [];
       });
       const past = source && values.length ? { values, source } : undefined;
-      failTogether(ctx, of, { range, held, direction, past, othersFound: found.size > 0 });
-    } else {
+      const othersFound = found.size > 0;
+      failTogether(ctx, of, { range, held, direction, past, outside, othersFound });
+    } else if (!outside) {
       const isCompared = direction && (direction.shown || !direction.reason.gap);
       ctx.noneFromSizes.set(first, {
         held: heldFor([ctx.unknowns.get(first)!.path], held),
@@ -3077,13 +3137,10 @@ function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonl
       });
     }
   }
-  return without((name) => found.has(name) || ctx.unfound.has(name));
+  return found;
 }
 
 type NotSettled = Extract<SolveFailure, { kind: 'not-settled' }>;
-
-/** The values of some solved params at one operating point. */
-type PointVoltages = ReadonlyMap<string, PointVoltage>;
 
 /** Lands params on values that were found together. False where the relation of one of them does not hold there. */
 function landTogether(ctx: SolveContext, values: PointVoltages): boolean {
@@ -3091,17 +3148,67 @@ function landTogether(ctx: SolveContext, values: PointVoltages): boolean {
   const at = Object.fromEntries([...values].map(([name, { at }]) => [name, at]));
   const pass = evaluate(ctx, { ...ctx.at, ...at });
   const all = [...values.keys()].map((name) => ctx.unknowns.get(name)!);
-  /** The tolerance of a relation, as a part of its largest side. A search takes it from the slope instead. */
-  const tolerance = (u: Unknown): number => solveTolRel * largestIn(pass, u);
-  if (!all.every((u) => Math.abs(relationAt(pass, u) ?? Infinity) <= tolerance(u))) return false;
+  let beside: Pass[][] | undefined;
+  /** Whether the two sides of a relation are as close as the rounding of these voltages lets them be. */
+  const isRounding = (u: Unknown): boolean => {
+    beside ??= [...values.keys()].map((name) =>
+      [FOUND_TO, -FOUND_TO].map((by) => evaluate(ctx, { ...ctx.at, ...at, [name]: at[name] + by })),
+    );
+    const { lhs = NaN, rhs = NaN } = relationSides(pass, u);
+    const moves = beside.map((both) =>
+      both.map((of) => {
+        const to = relationSides(of, u);
+        return farApart(to.lhs ?? lhs, lhs) + farApart(to.rhs ?? rhs, rhs);
+      }),
+    );
+    return farApart(lhs, rhs) <= moves.reduce((sum, both) => sum + Math.max(...both), 0);
+  };
+  const tolerances = all.map((u) => {
+    // The tolerance of a relation, as a part of its largest side. A search takes it from the slope instead.
+    const least = solveTolRel * largestIn(pass, u);
+    const miss = Math.abs(relationAt(pass, u) ?? Infinity);
+    if (miss <= least) return least;
+    return isRounding(u) ? 2 * miss : undefined;
+  });
+  if (tolerances.includes(undefined)) return false;
   Object.assign(ctx.at, at);
-  for (const u of all) {
+  all.forEach((u, i) => {
     const { low, high } = values.get(u.id)!;
     ctx.fromSizes.set(u.id, [low, high]);
     ctx.seeded.delete(u.id);
-    ctx.slope[u.id] = tolerance(u) / tolAt(u, at[u.id], solveTolRel);
-  }
+    ctx.slope[u.id] = tolerances[i]! / tolAt(u, at[u.id], solveTolRel);
+  });
   return true;
+}
+
+/** How far two values are apart, as a part of them. Two of the same sign go by their ratio, because a current near zero
+ *  moves by a large factor. */
+const farApart = (a: number, b: number): number => {
+  if (a === b) return 0;
+  return a * b > 0
+    ? Math.abs(Math.log(a / b))
+    : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));
+};
+
+/** How exactly the voltages that are found together are known [V], with a margin for the rounding of their
+ *  differences. A relation can miss by as much as this moves it. That is a large part of a current where a transistor
+ *  has almost no drain-source voltage, or where the sheet calculates a voltage from the small difference of two
+ *  currents. */
+const FOUND_TO = 4 * LAST;
+
+/** The transistors that are not in their stated region at voltages that were found together, by the voltages alone.
+ *  What a search still has to find has no value here. */
+function missedRegionsAt(ctx: SolveContext, values: PointVoltages): RegionMiss[] {
+  const { circuit } = ctx.run;
+  const open = [...ctx.unknowns.keys()].filter((name) => !values.has(name));
+  const { sized } = calculationOf(ctx.run, [...ctx.unfound.keys(), ...open]).run(
+    voltagesOf(values),
+  );
+  return [...circuit.levels.values()].flatMap(({ path, at }): RegionMiss[] => {
+    const region = isLine(at) ? missedRegion(at, sized.get(path) ?? {}) : undefined;
+    const device = path.slice(0, -PATH_SEP.length) || OWN_DEVICE;
+    return region ? [{ kind: 'region', device, region }] : [];
+  });
 }
 
 /** Says that no values of the params of a part of the circuit are an operating point together. Each sheet that has
@@ -3114,6 +3221,7 @@ function failTogether(
     held,
     direction,
     past,
+    outside,
     othersFound,
   }: {
     readonly range: SizedParts['range'];
@@ -3124,19 +3232,11 @@ function failTogether(
       readonly values: readonly { readonly name: string; readonly value: number }[];
       readonly source: FlatElement;
     };
+    readonly outside: OutsideTable | undefined;
     readonly othersFound: boolean;
   },
 ): void {
-  const all = names.map((name) => ctx.unknowns.get(name)!);
-  const levels = [...new Set(all.map((u) => u.path))];
-  const blockOf = blockFor(levels);
-  const placeOf = (id: string) => {
-    const { path, p } = ctx.unknowns.get(id)!;
-    return { path: blockOf(path), name: p.name };
-  };
-  for (const u of all) ctx.unfound.set(u.id, { level: u.path, name: u.p.name });
-  const members = all.map((u) => ({ ...searchDataOf(ctx, u, []), path: blockOf(u.path) }));
-  const { cause, failure } = failOn({
+  failAll(ctx, names, (members, levels, blockOf) => ({
     kind: 'no-point',
     data: {
       members,
@@ -3146,14 +3246,63 @@ function failTogether(
       ...(past
         ? {
             past: {
-              values: past.values.map(({ name, value }) => ({ ...placeOf(name), value })),
+              values: past.values.map(({ name, value }) => {
+                const { path, p } = ctx.unknowns.get(name)!;
+                return { path: blockOf(path), name: p.name, value };
+              }),
               source: { path: blockOf(past.source.sheet.at.path), name: past.source.element.name },
             },
           }
         : {}),
+      ...(outside ? { outside } : {}),
       ...(othersFound ? { othersFound } : {}),
     },
-  });
+  }));
+}
+
+/** Says that the known sizes give several operating points, and that nothing says which one is meant. The voltages
+ *  that are the same at all of them stay. */
+function failBetween(ctx: SolveContext, points: readonly PointVoltages[]): void {
+  const names = points.length > 1 ? apartAt(points) : [...points[0].keys()];
+  failAll(ctx, names, (members) => ({
+    kind: 'several-points',
+    data: { members, points: points.length },
+  }));
+}
+
+/** Says that the only operating point that was found misses something, and that not every value of these voltages was
+ *  tried. */
+const failUntried = (ctx: SolveContext, names: readonly string[]): void =>
+  failAll(ctx, names, (members) => ({
+    kind: 'several-points',
+    data: { members, points: 1, untried: true },
+  }));
+
+/** The failure of a search with how the operating points stand. */
+const withStanding =
+  (of: PointsStanding) =>
+  (f: Failed): Failed => {
+    if (f.cause.kind !== 'several-points') return f;
+    const { cause, failure } = failOn({ ...f.cause, data: { ...f.cause.data, ...of } });
+    return { ...f, cause, failure: { ...f.failure, message: failure.message } };
+  };
+
+/** Fails some params together, with one cause. Each sheet that has some of them fails. */
+function failAll(
+  ctx: SolveContext,
+  names: readonly string[],
+  causeOf: (
+    members: readonly SearchData[],
+    levels: readonly string[],
+    blockOf: (path: string) => string[],
+  ) => Cause,
+): void {
+  const all = names.map((name) => ctx.unknowns.get(name)!);
+  const levels = [...new Set(all.map((u) => u.path))];
+  const blockOf = blockFor(levels);
+  for (const u of all) ctx.unfound.set(u.id, { level: u.path, name: u.p.name });
+  const members = all.map((u) => ({ ...searchDataOf(ctx, u, []), path: blockOf(u.path) }));
+  const { cause, failure } = failOn(causeOf(members, levels, blockOf));
   for (const path of levels) {
     const unknowns = all.filter((u) => u.path === path).map((u) => u.p.name);
     ctx.failed.push({ path, cause, failure: { ...(failure as NotSettled), unknowns } });
@@ -3263,6 +3412,7 @@ export function solveTree(run: Run): Solution {
   };
   if (ctx.unfound.size) pass = without();
   while (refuseBeyondWires(ctx, pass)) pass = without();
+  const isUntried = !!ctx.untried?.length && ctx.untried.every((name) => !ctx.unfound.has(name));
   const solutionOf = (on: SolveContext): Solution => {
     const report = new Report(pass, {
       ...on,
@@ -3275,6 +3425,18 @@ export function solveTree(run: Run): Solution {
       withOthers: (param, others) =>
         solutionOf({ ...on, others: new Map(on.others).set(param, others) }),
       ranges: ctx.ranges,
+      ...(ctx.points ? { points: ctx.points } : {}),
+      ...(ctx.missedRegions ? { missedRegions: ctx.missedRegions } : {}),
+      withStanding: (of) => solutionOf({ ...on, failed: on.failed.map(withStanding(of)) }),
+      ...(isUntried
+        ? {
+            withoutUntried: () => {
+              failUntried(ctx, ctx.untried!);
+              pass = without();
+              return solutionOf(ctx);
+            },
+          }
+        : {}),
       ...(start ? { start } : {}),
       ...(report.at('').res.solve?.kind === 'settled'
         ? { settled: { slope: ctx.slope, sweeps: ctx.sweeps } }
@@ -3285,8 +3447,8 @@ export function solveTree(run: Run): Solution {
 }
 
 /** The other parts that the searches of a solved circuit could have landed in (Solution.otherParts). */
-function otherParts(ctx: SolveContext, steps: readonly SearchStep[]): CrossedPart[] {
-  return steps.flatMap(({ names, inside }): CrossedPart[] => {
+function otherParts(ctx: SolveContext, steps: readonly SearchStep[]): (readonly [string, Range])[] {
+  return steps.flatMap(({ names, inside }): (readonly [string, Range])[] => {
     const [param] = names;
     const u = ctx.unknowns.get(param);
     if (names.length > 1 || inside || !u || ctx.unfound.has(param)) return [];
@@ -3295,7 +3457,7 @@ function otherParts(ctx: SolveContext, steps: readonly SearchStep[]): CrossedPar
     const tol = s.tol(x);
     return crossedParts(equalPoints(s, u) ?? [])
       .filter(([lo, hi]) => x < lo - tol || x > hi + tol)
-      .map((at) => ({ param, at }));
+      .map((at) => [param, at] as const);
   });
 }
 

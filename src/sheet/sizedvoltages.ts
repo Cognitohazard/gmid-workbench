@@ -7,7 +7,8 @@
 
 import type { Circuit } from './circuit';
 import { circuitOfVoltages, type FromNode } from './driven';
-import { lackingAxis, type LimitsBy, type Range } from './currentspan';
+import { farthestOutside, lackingAxis, type LimitsBy, type Range } from './currentspan';
+import type { OutsideTable } from '../types';
 import {
   openVoltages,
   type CircuitPart,
@@ -36,12 +37,14 @@ export const onlyPoint = (
   found?.isAll && found.points.length === 1 ? found.points[0] : undefined;
 
 /** Every operating point as far as the searched values `among` need it, or undefined where none of them is a
- *  voltage that follows from known sizes. */
+ *  voltage that follows from known sizes. With the limits `in-table`, only those at which each transistor is inside
+ *  its table, also beyond the sources. */
 export function sizedVoltages(
   circuit: Circuit,
   among: readonly string[],
+  limitsBy?: LimitsBy,
 ): SizedVoltages | undefined {
-  const of = openedFor(circuit, among);
+  const of = openedFor(circuit, among, limitsBy);
   if (!of) return undefined;
   const { points, isAll } = of.open.pointsFor([...of.ways.values()].map(({ node }) => node));
   return { isAll, points: points.map((point) => valuesAt(of.ways, point)) };
@@ -65,18 +68,27 @@ export function pointBeyond(circuit: Circuit, among: readonly string[]) {
   return { values: valuesAt(of.ways, point), source };
 }
 
+/** A part of a circuit that has no operating point. */
+export interface NonePart extends CircuitPart {
+  /** The names of its values. */
+  readonly names: readonly string[];
+  /** The part has none where each transistor is inside its table. This voltage of a transistor lies outside its
+   *  table at a place where a solution is not ruled out. */
+  readonly outside?: OutsideTable;
+}
+
 /** The parts of a circuit that has no operating point, each by itself. */
 export interface SizedParts {
   /** The values that have exactly one solution without the others. */
   readonly found: ReadonlyMap<string, PointVoltage>;
-  /** Each part that has no solution, although every part that it depends on has one, with the names of its
-   *  values. */
-  readonly none: readonly (CircuitPart & { readonly names: readonly string[] })[];
+  /** Each part that has no solution, although every part that it depends on has one. */
+  readonly none: readonly NonePart[];
   /** The range that every voltage was looked for in. */
   readonly range: Range;
 }
 
-/** Which parts of a circuit have no operating point, where the whole has none (sizedVoltages). */
+/** Which parts of a circuit have no operating point, where the whole has none or not every range was tried
+ *  (sizedVoltages). */
 export function sizedParts(circuit: Circuit, among: readonly string[]): SizedParts | undefined {
   const of = openedFor(circuit, among);
   if (!of) return undefined;
@@ -89,11 +101,14 @@ export function sizedParts(circuit: Circuit, among: readonly string[]): SizedPar
     else parts.set(key, { ...part, names: [name] });
   }
   const found = new Map<string, PointVoltage>();
-  const none: (CircuitPart & { names: string[] })[] = [];
+  const none: NonePart[] = [];
   for (const part of [...parts.values()].sort((a, b) => a.values.size - b.values.size)) {
     if (none.some(({ values }) => [...values].every((x) => part.values.has(x)))) continue;
     const own = new Map(part.names.map((name) => [name, ways.get(name)!]));
-    const { points, isAll } = open.pointsFor([...own.values()].map(({ node }) => node));
+    const nodes = [...own.values()].map(({ node }) => node);
+    const { points, isAll } = open.pointsFor(nodes);
+    const outside = isAll ? undefined : outsideOf(circuit, among, part, nodes, open);
+    if (outside) none.push({ ...part, outside });
     if (isAll && !points.length) none.push(part);
     if (isAll && points.length === 1)
       for (const [name, value] of valuesAt(own, points[0])) found.set(name, value);
@@ -101,8 +116,28 @@ export function sizedParts(circuit: Circuit, among: readonly string[]): SizedPar
   return { found, none, range: open.range };
 }
 
-/** A part of a circuit that has no operating point. */
-type NonePart = SizedParts['none'][number];
+/** The voltage of a transistor that is outside its table at a place where the part can have a solution, if it has none
+ *  where each transistor is inside its table. */
+function outsideOf(
+  circuit: Circuit,
+  among: readonly string[],
+  { devices }: CircuitPart,
+  nodes: readonly string[],
+  open: OpenVoltages,
+): OutsideTable | undefined {
+  const inTable = openedFor(circuit, among, 'in-table')?.open.pointsFor(nodes);
+  if (!inTable?.isAll || inTable.points.length) return undefined;
+  const at = open.oneLeft(nodes);
+  if (!at) return undefined;
+  const reads = devices.flatMap(({ device, wires, polarity, table }) =>
+    wires.flatMap((on): OutsideTable[] => {
+      const [d, g, s, b] = [on.d, on.g, on.s, on.b].map((w) => at.get(w) ?? NaN);
+      const read = farthestOutside({ polarity, table }, { d, g, s, b });
+      return read ? [{ device, ...read }] : [];
+    }),
+  );
+  return reads[0];
+}
 
 /**
  * What the error of the tables says of a part that has no operating point on the tables as they are (sizedParts):

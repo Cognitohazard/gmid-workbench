@@ -68,6 +68,13 @@ export function solveFailureOf(c: Cause): SolveFailure {
         why: 'no-point',
         message,
       };
+    case 'several-points':
+      return {
+        kind: 'not-settled',
+        unknowns: c.data.members.map((m) => m.unknown),
+        why: 'several-points',
+        message,
+      };
     case 'did-not-settle':
       return {
         kind: 'not-settled',

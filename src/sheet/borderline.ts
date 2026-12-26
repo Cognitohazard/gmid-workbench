@@ -36,29 +36,48 @@ export function comparedWithTable(
   held: boolean,
   errorsOf: ErrorsOfPoint,
 ): SheetResult {
-  const compared = (point: PointRun, end?: string): Item[] | undefined => {
-    const errors = point.items && errorsOf(point, end);
-    return errors && withMargins(point.items!, errors);
+  const compared = (
+    point: PointRun,
+    { notCompared }: { readonly notCompared?: true } = {},
+    end?: string,
+  ): Compared | undefined => {
+    if (!(notCompared || point.leavesPoint === 'not-compared') || !point.items) return undefined;
+    const errors = errorsOf(point, end);
+    if (!errors) return undefined;
+    return {
+      leavesPoint: errors.leavesPoint,
+      ...(notCompared ? { items: withMargins(point.items, errors) } : {}),
+    };
   };
-  const own = res.designPoint?.notCompared ? compared({ ...res, set: {} }) : undefined;
+  const own = compared({ ...res, set: {} }, res.designPoint);
   const rangeEnds = res.rangeEnds?.map((e) => {
-    const items = e.verdict?.notCompared ? compared(e, e.name) : undefined;
-    if (!items) return e;
+    const of = compared(e, e.verdict, e.name);
+    if (!of) return e;
+    const { items, ...point } = of;
+    if (!items) return { ...e, ...point };
     const blocks = blockLists(sheet, items, e.blocks, { held: true });
-    return { ...e, items, ...(blocks ? { blocks } : {}), verdict: endVerdict(items, sheet) };
+    const verdict = endVerdict(items, sheet);
+    return { ...e, ...point, items, ...(blocks ? { blocks } : {}), verdict };
   });
   if (!own && !rangeEnds?.some((e, i) => e !== res.rangeEnds![i])) return res;
-  const items = own ?? res.items!;
-  const blocks = own
-    ? blockLists(sheet, own, res.blocks, { held, simplified: res.simplified?.items })
+  const items = own?.items ?? res.items!;
+  const blocks = own?.items
+    ? blockLists(sheet, items, res.blocks, { held, simplified: res.simplified?.items })
     : res.blocks;
   return {
     ...res,
+    ...(own ? { leavesPoint: own.leavesPoint } : {}),
     items,
     ...(blocks ? { blocks } : {}),
     ...(rangeEnds ? { rangeEnds } : {}),
     ...runVerdict(sheet, items, { ends: rangeEnds, simplified: res.simplified?.items, held }),
   };
+}
+
+/** What the errors of the tables change at a point. */
+interface Compared extends Pick<PointTableErrors, 'leavesPoint'> {
+  /** Its items, where a requirement fails. */
+  readonly items?: Item[];
 }
 
 /** The items of a point with the error of the margin on each requirement that fails. */

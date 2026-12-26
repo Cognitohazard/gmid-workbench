@@ -65,6 +65,7 @@ import type {
   DesignVerdict,
   DidNotSettleData,
   NoPointData,
+  SeveralPointsData,
   FailsData,
   HeldVoltage,
   SizedVerdict,
@@ -109,6 +110,7 @@ import type { StatementPlace } from './relations';
 import type { NoMeanings } from './structure';
 import type { CurrentReason, TableCheckRecord } from './tablecheck';
 import { isRatio } from './laws';
+import { MOST_POINTS } from './severalpoints';
 import type { ErrorSource, ReadBetween } from './tableshift';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
@@ -342,6 +344,7 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'no-crossing': 'no solution found (not proved)',
   'none-in-range': 'no solution in the stated range',
   'no-point': 'no solution found',
+  'several-points': 'several operating points',
   'did-not-settle': 'did not settle',
   limit: 'did not settle',
   'statement-false': 'statement is false',
@@ -519,7 +522,7 @@ export function notSupportedLine(v: Verdict<string>): Line | undefined {
 }
 
 /** An unknown as a reader reads it. */
-const unknownName = (d: Pick<SearchData, 'path' | 'unknown'>): Line =>
+export const unknownName = (d: Pick<SearchData, 'path' | 'unknown'>): Line =>
   inBlock(d.unknown, d.path, { kind: 'search', path: d.path, name: d.unknown });
 
 interface QuantityWords {
@@ -1710,11 +1713,13 @@ const declareWords = (name: string): string =>
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** That no operating point was found, or that no input gives the voltage that a circuit has to hold, for the line
- *  that starts with the word of the verdict. Undefined where the verdict rests on something else too, and where
+/** That no operating point was found, that no input gives the voltage that a circuit has to hold, or that nothing
+ *  chooses one of several operating points, for the line that starts with the word of the verdict. Undefined where the verdict rests on something else too, and where
  *  its word says all of it (VERDICT_WORDS). */
 export function noPointLine(v: Verdict<string>): Line | undefined {
   const causes = v.failed.map(({ cause }) => cause);
+  const several = causes.find((c) => c.kind === 'several-points');
+  if (several) return severalPointsClause(several.data);
   const point = causes.find((c) => c.kind === 'no-point' || heldIn(c).length);
   if (!point || !v.failed.every((f) => f.kind === 'search' && f.cause.kind !== 'outside-range'))
     return undefined;
@@ -1745,16 +1750,27 @@ const heldText = (
 /** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
  *  than the names of all of them. */
 function noPointText(d: NoPointData): Line[] {
-  const { members, direction, range, held = [], past, othersFound } = d;
+  const { members, direction, range, held = [], past, outside, othersFound } = d;
   const names = members.slice(0, 3).map(unknownName);
   if (members.length > 3) names.push(t`${String(members.length - 3)} more`);
   const [low, high] = range.map((v) => quantityText(v, 'V'));
+  const others = othersFound ? [t`The other nodes have their voltages.`] : [];
+  if (outside) {
+    const { one, unit } = quantityWords(outside.quantity);
+    const isBelow = outside.asked < outside.held[0];
+    const end = t`${isBelow ? 'below' : 'above'} ${quantityText(nearEnd(outside), unit)}`;
+    return [
+      t`Where every transistor is inside its table, KCL has no solution${held.length ? t` with ${heldText(held)}` : []}.`,
+      t`The ${one} of ${partOutside(outside)} may have to be ${end}, where its table ${isBelow ? 'starts' : 'ends'}.`,
+      ...others,
+    ];
+  }
   const tried = [
     held.length
       ? t`KCL has no solution with ${heldText(held)}.`
       : t`KCL has no solution for ${andLines(names)} together.`,
     t`The tool went through every value${held.length ? t` of ${andLines(names)}` : []} from ${low} to ${high}.`,
-    ...(othersFound ? [t`The other nodes have their voltages.`] : []),
+    ...others,
   ];
   const reached = held.length === 1 ? atEndsLine(held[0]) : undefined;
   return [
@@ -1767,6 +1783,51 @@ function noPointText(d: NoPointData): Line[] {
     ...(direction?.shown ? [] : allowedLines(direction?.reason)),
   ];
 }
+
+/** That a circuit can have another operating point, because not every one of these voltages was tried. */
+export const untriedLine = (names: readonly Pick<SearchData, 'path' | 'unknown'>[]): Line =>
+  t`Not every value of ${andLines(names.map(unknownName))} was tried. Another operating point is possible.`;
+
+/** How many operating points a circuit has, and why none of them is taken. */
+const severalPointsClause = (d: Omit<SeveralPointsData, 'members'>): Line =>
+  d.untried
+    ? t`another operating point is possible`
+    : t`${String(d.points)} operating points${notTakenClause(d)}`;
+
+/** Why the voltages of a circuit are not known, where it has several operating points or can have several. */
+const severalPointsText = (d: SeveralPointsData): Line[] =>
+  d.untried
+    ? [
+        t`The tool found one operating point, and it does not meet every requirement.`,
+        untriedLine(d.members),
+      ]
+    : [t`The circuit has ${severalPointsClause(d)}.`];
+
+/** Why none of several operating points is taken, as the end of a sentence. */
+export function notTakenClause({
+  points,
+  passing,
+  unknown,
+}: Omit<SeveralPointsData, 'members'>): Line {
+  if (points > MOST_POINTS) return t`, and the tool compares at most ${String(MOST_POINTS)}`;
+  if (unknown) return t`, and ${String(unknown)} could not be calculated`;
+  if (!passing) return [];
+  if (passing.fits === points) return t`, and each meets every requirement`;
+  const fits = String(passing.fits);
+  return passing.by === 'region'
+    ? t`, and ${fits} have every transistor in its stated region`
+    : t`, and ${fits} meet every requirement`;
+}
+
+/** What chooses one of several operating points that meet every requirement. `on` is a voltage that is not the same at
+ *  each of them. Undefined where more than a requirement is missing. */
+export const choosesText = (
+  { points, unknown, untried }: Omit<SeveralPointsData, 'members'>,
+  on: Line,
+): Line | undefined =>
+  unknown || untried || points > MOST_POINTS
+    ? undefined
+    : t`Add a requirement on ${on} to choose one.`;
 
 /** How far the input of a feedback loop can move the voltage that the loop has to hold. */
 function atEndsLine({ path, name, by, atEnds }: NonNullable<NoPointData['held']>[number]) {
@@ -3840,6 +3901,8 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
       return noSolutionText(c, ref);
     case 'no-point':
       return noPointText(c.data);
+    case 'several-points':
+      return severalPointsText(c.data);
     case 'did-not-settle':
       return didNotSettleText(c.data, ref);
     case 'limit':
@@ -3885,9 +3948,19 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
     case 'no-point': {
-      const { direction } = c.data;
+      const { direction, outside } = c.data;
+      if (outside) {
+        const { device, quantity, held, asked } = outside;
+        const isBelow = asked < held[0];
+        // At the same current, a wider transistor needs a smaller V_GS.
+        return quantity === 'vgs' && !isBelow
+          ? t`Make ${partName(device)} wider, or load a table of it that goes above ${quantityText(held[1], 'V')}.`
+          : widerTable(device, quantity, held, isBelow);
+      }
       return direction?.shown === false ? hintOf(direction.reason.source) : undefined;
     }
+    case 'several-points':
+      return choosesText(c.data, unknownName(c.data.members[0]));
     case 'statement-false':
     case 'not-supported':
       return undefined;
@@ -4337,6 +4410,8 @@ export function withheldClause(r: WithheldOn): Line {
       return t`${n} has no solution in its search range`;
     case 'no-point':
       return t`the tool found no solution for ${n}`;
+    case 'several-points':
+      return t`${n} has several solutions`;
     case 'did-not-settle':
       return t`${n} did not settle`;
     case 'limit':

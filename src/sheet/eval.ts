@@ -67,7 +67,7 @@ import { fingerChoices, withFingers } from './fingers';
 import { flatCircuit } from './flat';
 import { lawIn } from './laws';
 import { withItems } from './report';
-import { chosenSolution } from './chosen';
+import { chosenSolution, listedIn } from './chosen';
 import {
   readingSolved,
   structureGates,
@@ -145,6 +145,8 @@ import {
   solveTree,
   unsizedIn,
 } from './search';
+import type { StartIn } from './severalpoints';
+import { leavesPoint } from '../smallsignal/leaves';
 
 export type { BindingNamer, DeviceResolver } from './circuit';
 
@@ -726,13 +728,21 @@ function evaluateNode(
   const from: Run = start ? { ...run, start } : run;
   const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
   const first = solveTree(from);
-  // A run that holds hardware or values, or that is told where to search, keeps the solution it finds.
-  if (opts.cornerCheck || opts.imposed || opts.perturb || opts.near || opts.parts)
-    return resultOf(first);
-  return chosenSolution(first, resultOf, ({ param, at }) =>
-    solveTree({ ...from, options: { ...opts, parts: new Map([[param, at]]) } }),
-  );
+  // A run that holds values, or that is told where to search, keeps the solution it finds. So does one that holds
+  // hardware, except where this has several operating points.
+  if (opts.imposed || opts.perturb || opts.near || opts.parts)
+    return { ...resultOf(first), ...listedIn(first) };
+  const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
+  const res = chosenSolution({ first, resultOf, solve }, opts.cornerCheck);
+  const isLeft = leavesPoint(run.circuit, solvedValuesIn(res));
+  return isLeft ? { ...res, leavesPoint: 'not-compared' } : res;
 }
+
+/** What the result of an evaluation says of the operating point that it stands at. */
+const pointIn = ({ operatingPoints, leavesPoint }: SheetResult): Partial<RangeEndReport> => ({
+  ...(operatingPoints ? { operatingPoints } : {}),
+  ...(leavesPoint ? { leavesPoint } : {}),
+});
 
 /** The result of a circuit that is solved, with the wiring of each of its nodes read where the design is
  *  sized. `simple` is the simplified circuit that its searches started from. */
@@ -1475,6 +1485,7 @@ function runRangeEnd(
     warnings: res.warnings,
     ...(res.items ? { items: res.items } : {}),
     ...withVerdict(res.items, held.doc),
+    ...pointIn(res),
     ...(err !== undefined ? { error: err } : {}),
     ...(outside.length ? { outside } : {}),
     ...(res.nodes ? { nodes: res.nodes } : {}),
