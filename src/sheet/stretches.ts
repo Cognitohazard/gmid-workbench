@@ -481,9 +481,13 @@ interface InnerRoot extends Pick<Part, 'past'> {
   readonly outside?: string;
 }
 
-/** The parts of `range`, in order, with what is shown of the roots of the relation in each. With `stop`,
- *  it ends at the first one where nothing can be shown, and gives that one alone. */
-export function rootParts(asked: PartsAsked, range: Range, stop = false): Part[] {
+/** What the parts of a range are for. A `search` looks in each run of parts that a region leaves out as one
+ *  stretch. A `proof` divides such a part further, because the relation itself can show some of it. With `one`,
+ *  the reading ends at the first part where nothing can be shown, and gives that one alone. */
+export type PartsFor = 'search' | 'proof' | 'one';
+
+/** The parts of `range`, in order, with what is shown of the roots of the relation in each. */
+export function rootParts(asked: PartsAsked, range: Range, use: PartsFor): Part[] {
   const [lo, hi] = range;
   const edge = (i: number): number => (i === FIRST ? hi : lo + ((hi - lo) * i) / FIRST);
   let open = Array.from({ length: FIRST }, (_, i): Omit<Read, 'why'> => ({
@@ -496,12 +500,12 @@ export function rootParts(asked: PartsAsked, range: Range, stop = false): Part[]
     const halves: typeof open = [];
     for (const { at, inner } of open) {
       const p: Read = left-- > 0 ? read(asked, at, inner) : { at, why: { kind: 'limit', at } };
-      const unshown = p.why ?? (stop ? undefined : p.needs);
+      const unshown = p.why ?? (use === 'proof' ? p.needs : undefined);
       if (unshown && halvings < HALVINGS && left > 0 && !holdsForHalves(unshown)) {
         const mid = (at[0] + at[1]) / 2;
         for (const half of [[at[0], mid] as const, [mid, at[1]] as const])
           halves.push({ at: half, ...(p.inner ? { inner: p.inner } : {}) });
-      } else if (p.why && stop) return [p];
+      } else if (p.why && use === 'one') return [p];
       else done.push(p);
     }
     open = halves;
@@ -623,7 +627,7 @@ function innerRoot(
   let past = within?.past;
   let outside = within?.outside;
   if (!one) {
-    const parts = rootParts(own, inner.within, true);
+    const parts = rootParts(own, inner.within, 'one');
     const open = parts.find((p) => p.roots === undefined);
     if (open) throw new NoSpan(open.why);
     past = parts.find((p) => p.past)?.past;

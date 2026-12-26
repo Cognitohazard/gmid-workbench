@@ -194,7 +194,7 @@ describe('a stage sized for a bandwidth', () => {
       });
       const { lines } = readSheet(file);
       const pass = passOf(lines!, charged, evaluateSheet(lines!, charged));
-      return rootParts({ pass, of: 'V(in)' }, [0.5, 0.8]);
+      return rootParts({ pass, of: 'V(in)' }, [0.5, 0.8], 'proof');
     };
     const is = partsFor('C(out)');
     expect(is).toEqual([{ at: [0.5, 0.8], way: 1, roots: 0 }]);

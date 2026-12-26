@@ -14,7 +14,7 @@ import { loadLibrary, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { bindDeclaredPolarity } from './polarity';
 import type { Range } from './span';
-import { outsideAt, rangeOfRoot, rootParts, type StretchReason } from './stretches';
+import { outsideAt, rangeOfRoot, rootParts, type PartsFor, type StretchReason } from './stretches';
 import { outsideSpans } from './stretches.fixtures';
 import { solvedValuesIn, type SheetResult } from './types';
 
@@ -42,9 +42,9 @@ const searched = (r: SheetResult, name: string): Range => {
 };
 
 describe('the parts of a range', () => {
-  const partsOf = (doc: LinedSheet, name: string, on = table) => {
+  const partsOf = (doc: LinedSheet, name: string, on = table, use: PartsFor = 'proof') => {
     const { pass } = landed(doc, on);
-    return rootParts({ pass, of: name }, [0, 0.9]);
+    return rootParts({ pass, of: name }, [0, 0.9], use);
   };
 
   it('hold one root where the relation goes through zero, and none where a transistor is out of its region', () => {
@@ -59,6 +59,20 @@ describe('the parts of a range', () => {
     expect(parts.map((p) => p.at[0])).toEqual([0, ...parts.slice(0, -1).map((p) => p.at[1])]);
     // At 0.9 V, the follower has no voltage from its drain to its source.
     expect(parts.at(-1)).toMatchObject({ roots: 0, outside: 'M1', at: [expect.any(Number), 0.9] });
+  });
+
+  it('keep a stretch that a region leaves out whole for a search, and divide it for a proof', () => {
+    // Both roots, 0.02 V and 0.04 V, leave the current sink too little V_DS.
+    const doc = constrained('(V(out) - 0.03)^2 + 0*V(in)', 1e-4);
+    const rootsFor = (use: PartsFor): Range[] =>
+      partsOf(doc, 'V(out)', table, use).flatMap(({ roots, at }) => (roots === 1 ? [at] : []));
+    expect(rootsFor('search')).toEqual([]);
+    const [a, b, ...more] = rootsFor('proof');
+    expect(more).toEqual([]);
+    for (const [[lo, hi], root] of [[a, 0.02] as const, [b, 0.04] as const]) {
+      expect(lo).toBeLessThan(root);
+      expect(hi).toBeGreaterThan(root);
+    }
   });
 
   it('give the range that holds the one root, from where a search landed in its part', () => {
