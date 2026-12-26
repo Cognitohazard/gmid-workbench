@@ -1,6 +1,7 @@
 // Circuits for the tests of the small-signal solution, and the questions that they ask. Outside the vitest
 // glob, and not exported from the package.
 
+import { DRAIN_SHARES, withoutColumns } from '../demo';
 import { table } from '../sheet/library.fixtures';
 import type { DeviceTable } from '../types';
 import {
@@ -22,9 +23,9 @@ import {
 } from './terms';
 import { columnOf } from '../read';
 
-/** The demo device with columns for its other capacitances, as shares of its gate capacitance. */
+/** The demo device with these capacitances beside its gate capacitance, as shares of it, and no other. */
 export const withShares = (shares: Readonly<Record<string, number>>): DeviceTable => {
-  const { grid } = table;
+  const { grid } = withoutColumns(table, Object.keys(DRAIN_SHARES));
   const cgg = columnOf(grid, 'cgg')!;
   const more = Object.entries(shares).map(([k, x]) => [k, cgg.map((c) => c * x)] as const);
   return { ...table, grid: { ...grid, quantities: new Map([...grid.quantities, ...more]) } };

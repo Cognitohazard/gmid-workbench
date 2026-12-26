@@ -1,5 +1,5 @@
 import { test, expect, type Locator } from '@playwright/test';
-import { N, OTA, P, changed, slow, table, whole, withColumn } from './circuit';
+import { N, OTA, P, changed, slow, table, whole, withColumn, withoutColumn } from './circuit';
 import { confirmImport, open, sheetTab } from './helpers';
 
 // The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
@@ -426,8 +426,8 @@ const withPole = (min = 1e9) =>
       { id: 'pole', label: 'p_mir', kind: 'critical', lhs: 'p_mir', op: '>=', rhs: min },
     ],
   });
-/** Tables without a CDG. Their transistor is 0.5 µm wide. */
-const withDrain = () => [N, P].map((name) => table(name, withColumn('CDD', 4e-16)));
+/** The two tables without one of their columns. */
+const without = (column: string) => [N, P].map((name) => table(name, withoutColumn(column)));
 /** The name of the capacitance in the equation, and the list that it opens. */
 const capacitance = (page: Page, { row }: Opened) => ({
   name: row('equations.3').getByRole('button', { name: 'C(net1)' }),
@@ -437,7 +437,7 @@ const capacitance = (page: Page, { row }: Opened) => ({
 test('the capacitance of a node opens the list of its parts, the largest first', async ({
   page,
 }) => {
-  const opened = await open(page, withPole(), withDrain());
+  const opened = await open(page, withPole(), without('CDG'));
   const { row } = opened;
   const { name, list } = capacitance(page, opened);
   await expect(row('equations.3').locator('.number')).toHaveText(/^≈ [\d.]+\sGHz$/);
@@ -447,10 +447,10 @@ test('the capacitance of a node opens the list of its parts, the largest first',
   await name.hover();
   await expect(name).toHaveAttribute('aria-expanded', 'true');
   await expect(list.getByRole('row')).toHaveText([
-    /^C\(net1\) other nodes at AC ground\s*≈ 3\.520\sfF$/,
-    /^M3\s*gate, drain.*≈ 1\.484\sfF$/,
+    /^C\(net1\) other nodes at AC ground\s*≈ 3\.759\sfF$/,
+    /^M3\s*gate, drain.*≈ 1\.569\sfF$/,
     /^M4\s*gate\s*Cgg\s*1\.427\sfF$/,
-    /^M1\s*drain\s*Cdd\s*0\.6102\sfF$/,
+    /^M1\s*drain\s*Cdd\s*0\.7628\sfF$/,
   ]);
   await expect(list).toContainText('≈ The table has no Cdg. Cgd stands in its place.');
   await list.getByText('gate, drain').hover();
@@ -489,9 +489,9 @@ test('the capacitance of a node opens the list of its parts, the largest first',
 });
 
 test('a value that rests on a lesser form has its mark wherever it shows', async ({ page }) => {
-  const { line, row, panel } = await open(page, withPole(5e9), withDrain());
-  await expect(line).toContainText(/p_mir ≈ 3\.424\sGHz \/ 5\sGHz/);
-  await expect(row('checks.2')).toContainText(/≈ 3\.424\sGHz/);
+  const { line, row, panel } = await open(page, withPole(5e9), without('CDG'));
+  await expect(line).toContainText(/p_mir ≈ 3\.207\sGHz \/ 5\sGHz/);
+  await expect(row('checks.2')).toContainText(/≈ 3\.207\sGHz/);
   // The mark tells it, so the warning stands with the notes and not with the others.
   await expect(panel.locator('[data-warnings]')).toContainText('narrower than one finger');
   await expect(panel.locator('[data-warnings]')).not.toContainText('cdg');
@@ -503,7 +503,7 @@ test('a value that rests on a lesser form has its mark wherever it shows', async
 test('a capacitance without a number opens no list, and the value says which column lacks', async ({
   page,
 }) => {
-  const opened = await open(page, withPole());
+  const opened = await open(page, withPole(), without('CDD'));
   const { row } = opened;
   await expect(row('equations.3').getByRole('img')).toHaveAttribute('title', /no column for cdd/);
   await expect(row('equations.3')).toContainText('C(net1)');
@@ -514,7 +514,7 @@ test.describe('on a phone', () => {
   test.use({ viewport: { width: 400, height: 800 }, hasTouch: true });
 
   test('a tap opens the list of a capacitance inside the screen', async ({ page }) => {
-    const opened = await open(page, withPole(), withDrain());
+    const opened = await open(page, withPole(), without('CDG'));
     const { name, list } = capacitance(page, opened);
     await name.tap();
     await expect(list).toBeVisible();

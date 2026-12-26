@@ -2225,7 +2225,7 @@ describe('operating-range honesty on the demo table', () => {
   it('the low CM_dc end lands the tail node where the fixed design puts it', () => {
     // Holding the widths moves the landing: the same claim proven on the design the defaults
     // produce settles the tail higher than it would with the endpoint free to re-size the
-    // devices around it, which lands at (0.95 − vgs(12))/1.2 = 0.31915 V. Two things let the held
+    // devices around it, which lands at (0.96 − vgs(12))/1.2 = 0.32748 V. Two things let the held
     // pair's gate back off: more drain-source voltage, and less current, because the tail device
     // is on its reference's gate and delivers less with its drain 80 mV lower. Locked as intent, not
     // as a regression.
@@ -2234,11 +2234,11 @@ describe('operating-range honesty on the demo table', () => {
     // RECORDED from the engine on this table to six decimals. Beside it stands the held-width
     // landing in closed form: the drain of the transistor on the non-inverting input is the load's
     // diode node, VDD − vgs(10), it sits at gm/ID 12, and its current is its share of what the
-    // tail delivers at the node, which gives 0.32291 V.
-    expect(lo?.solved['V(tail)']).toBeCloseTo(0.32272, 6);
-    const held = heldTailNode(0.95, 1.05, VGS_GMID12_L05, 12, 1.8 - VGS_GMID10_L05, true);
+    // tail delivers at the node, which gives 0.33087 V.
+    expect(lo?.solved['V(tail)']).toBeCloseTo(0.330685, 6);
+    const held = heldTailNode(0.96, 1.05, VGS_GMID12_L05, 12, 1.8 - VGS_GMID10_L05, true);
     expect(relErr(lo!.solved['V(tail)'], held)).toBeLessThan(1e-3);
-    expect(relErr(sourceNodeUnder(0.95, VGS_GMID12_L05), held)).toBeGreaterThan(5e-3);
+    expect(relErr(sourceNodeUnder(0.96, VGS_GMID12_L05), held)).toBeGreaterThan(5e-3);
     // The tail's current at that end is the closed form read at the landed node: the reference
     // has not moved, so it is the design point's ratio with the new drain voltage.
     const tailAt = lo!.blocks!.find((c) => c.name === 'tail')!.sizing!;

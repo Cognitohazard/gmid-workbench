@@ -57,7 +57,7 @@ describe('the full-range EKV device', () => {
       (k) => !['l', 'vds', 'vsb', 'vgs'].includes(k),
     );
     expect(values.sort()).toEqual(
-      ['cgg', 'gds', 'gm', 'gmb', 'id', 'sfl', 'sth', 'vdsat', 'vth'].sort(),
+      ['cdd', 'cdg', 'cgd', 'cgg', 'gds', 'gm', 'gmb', 'id', 'sfl', 'sth', 'vdsat', 'vth'].sort(),
     );
   });
 

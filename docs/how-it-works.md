@@ -52,7 +52,7 @@ The tool calculates each quantity after everything that it reads. The order of t
 4. **The currents.** At that voltage, `tail` carries 19.3 µA and not 20 µA, because its V_DS is lower than the one of `bias.ref`. Kirchhoff's current law and the ratio of the mirror divide this current. `in` carries 9.93 µA and `inr` carries 9.39 µA, so `mir_err` is 0.028.
 5. **The widths.** `in` has its current, its length and its gm/ID, and its table gives a width of 4.88 µm. `inr` copies it. `ldr` and `ld` are 1.80 µm wide.
 6. **The other input.** The V_GS of `in` puts `vinn` at 1.106 V. That is 5.9 mV above `vinp`, which is the systematic offset.
-7. **The equations and the requirements.** The gain is 58.5, the GBW is 12.6 MHz and the largest offset is 18.7 mV.
+7. **The equations and the requirements.** The gain is 58.5, the GBW is 12.5 MHz and the largest offset is 18.7 mV.
 
 [How a node gets its voltage](sheet-format.md#how-a-node-gets-its-voltage) and [How a device gets its current](sheet-format.md#how-a-device-gets-its-current) give the rules.
 
@@ -115,7 +115,7 @@ The verdict follows the worst point. It is infeasible only where the tool proves
 An evaluation never changes a choice. Separate calculations try other values of one, and only when you ask for it:
 
 - **A [sweep](terms.md#sweep)** calculates a complete design at each value of a choice.
-- **The [feasible range](terms.md#feasible-range) of a choice** is how far it can go before a critical requirement fails. The tail current of this design can go down to 12.8 µA. Below that, the GBW is too low at the common mode of 1 V. At the other side, it can go to 200 µA, the end of its typed range.
+- **The [feasible range](terms.md#feasible-range) of a choice** is how far it can go before a critical requirement fails. The tail current of this design can go down to 12.9 µA. Below that, the GBW is too low at the common mode of 1 V. At the other side, it can go to 200 µA, the end of its typed range.
 - **[Works over](terms.md#works-over)** is how far a value from outside the circuit can go with every W and L fixed. This OTA works with a supply from 1.35 V to 2.53 V. Below that, `inr` leaves saturation, and above it, the offset is too large.
 - **A length found from the requirements** is the shortest or the longest stored length at which every critical requirement holds. For `L_ld`, the shortest one is 0.5 µm, because the offset is too large at the next stored length, 0.18 µm.
 

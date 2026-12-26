@@ -446,7 +446,7 @@ For the pair, `A` is the amplitude of the differential input. A column `dgm` or 
 
 For a diode-connected transistor, the part is `cgg + cdd - cgd - cdg`. The result lists each part under `calculated`.
 
-The Miller effect depends on a gain, so you write it. The input of a common-source stage with the gain `Av` is `C(in) + Av*M1.cgd`. The capacitance of a well to the substrate is not in the tables, so add it where it matters.
+The Miller effect depends on a gain, so you write it. The input of a common-source stage with the gain `Av` is `C(in) + Av*abs(M1.cgd)`. A simulator can write `cgd` as a negative number, so take its magnitude. The capacitance of a well to the substrate is not in the tables, so add it where it matters.
 
 If a table has no `cdg` or `csg`, the tool takes `cgd` or `cgs` in its place and warns you. If it has no `cgg`, `cdd` or `css` that a part needs, `C(x)` has no value and the result names the column. `C(x)` can't stand in `imposed`.
 
