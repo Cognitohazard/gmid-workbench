@@ -1797,6 +1797,9 @@ export interface OperatingPointsReport extends PointsStanding {
   /** The place in `points` of the one that this result is calculated at. Absent where none is taken, and the
    *  verdict is then undetermined. */
   readonly shown?: number;
+  /** The place of the one at which the tool found the sizes. The sheet has its numbers there, also where none is
+   *  taken. Absent where the sheet types the sizes. */
+  readonly sizesAt?: number;
   readonly points: readonly ListedPoint[];
 }
 

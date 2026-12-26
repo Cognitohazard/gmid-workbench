@@ -16,10 +16,12 @@ import {
 } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
+import { ekvTablesFrom0V6 } from '../demo/ekv.fixtures';
 import { lineText as rawText, evaluateSheet, standardProblems, validateSheet } from '../sheet';
 import type { Line, NextLength, SheetVar } from '../sheet';
 import type { FileCheck, FileParam, FileSheet } from '../sheet/file';
-import { wired } from '../sheet/file/circuits.fixtures';
+import { lookupOf } from '../corners/conditions.fixtures';
+import { heldOn, wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, m1Of, oneTransistor, linesOnTables } from '../sheet/file/file.fixtures';
 import type { LinedSheet } from '../sheet/lines';
 import type { AnyTable, DeviceTable, TableMeta } from '../types';
@@ -642,28 +644,20 @@ describe('no length', () => {
   });
 
   it('says no answer where the circuit can have another operating point, and never that a requirement fails', () => {
-    const part = (name: string, nodes: string, L: number | string) => ({
-      ...{ ...wired(name, 'n', nodes), L, W: 1e-5, region: 'none' as const },
-    });
-    // The required gm sets V(bias), so not every value of the other two voltages can be tried.
     const doc = linesOfFile({
       formatVersion: 3,
-      title: 'pair',
-      imposed: { vdd: 1.2, in: 0.8, bias: 'find' },
+      title: 'two transistors that keep each other on',
       params: [{ ...{ name: 'L_x', owner: 'choice', unit: 'm' }, value: 'find' }],
-      transistors: [
-        part('M1', 'out in tail gnd', 'L_x'),
-        part('M2', 'vdd in tail gnd', 'L_x'),
-        part('M3', 'tail bias gnd gnd', 1e-6),
-      ],
-      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 2e4 }],
-      required: { 'M3.gm': 2e-4 },
-      checks: [{ id: 'out', kind: 'critical', lhs: 'V(out)', op: '<=', rhs: 1 }],
+      ...heldOn('L_x'),
+      checks: [{ id: 'b', kind: 'critical', lhs: 'V(b)', op: '<=', rhs: 1 }],
     });
-    const [dev] = groupDevices([generateEkvDevice({ lengths: [0.5e-6, 1e-6] })]);
-    const { none } = find(doc, dev).length!;
-    expect(none?.why === 'no-answer' && none.by.reason?.map(lineText)).toContain(
-      'Not every value of V(tail) and V(out) was tried. Another operating point is possible.',
+    const tables = ekvTablesFrom0V6();
+    const [n, p] = [tables.n, tables.p].map((t) => groupDevices([t])[0]);
+    const { none } = findLength(doc, n, [TT], lookupOf({ n, p })).length!;
+    expect(none?.why === 'no-answer' && none.by.reason?.map(lineText)).toContainEqual(
+      expect.stringMatching(
+        /^Another operating point is possible .* above −0\.6\sV, outside its table\.$/,
+      ),
     );
   });
 

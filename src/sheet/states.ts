@@ -490,14 +490,21 @@ export interface NoPointData {
 /** Node voltages that are not the same at every operating point of a circuit with fixed sizes, where nothing says
  *  which of these points is meant. */
 export interface SeveralPointsData extends PointsStanding {
-  readonly members: readonly SearchData[];
+  /** The voltages that the circuit can have several values of. */
+  readonly members: readonly Pick<SearchData, 'path' | 'unknown'>[];
   /** How many operating points the circuit has, or how many were found. */
   readonly points: number;
+  /** The voltage of the first of `members` [V] at the only point at which everything holds, where the sheet has the
+   *  numbers of another one. */
+  readonly onlyAt?: number;
   /** The voltages for which not every value could be tried (isUntried). */
   readonly untried?: readonly Pick<SearchData, 'path' | 'unknown'>[];
   /** The voltage of a transistor that lies outside its table at a place where another operating point is not ruled
    *  out, if nothing else keeps the tool from trying every value. */
   readonly outside?: OutsideTable;
+  /** The sheet still has its numbers, at the only operating point that was found or at the one at which its sizes
+   *  were found. */
+  readonly hasNumbers?: true;
 }
 
 /** That a circuit with fixed sizes has no operating point with the error of the tables, or that this error can give
@@ -1158,10 +1165,10 @@ export const isFoundOutside = (
 /** Whether a failed item has its number still in place, so that a reader may take it. */
 const keepsNumber = (c: Cause): boolean => isFoundOutside(c) || isOneOfSeveral(c);
 
-/** Whether a voltage has its value at the only operating point that was found, where the circuit can have another
- *  one that meets every requirement. */
+/** Whether a voltage has its value at the operating point of the sheet, where the circuit can have another one that
+ *  meets every requirement. */
 export const isOneOfSeveral = (c: Cause): boolean =>
-  c.kind === 'several-points' && c.data.points === 1;
+  c.kind === 'several-points' && !!c.data.hasNumbers;
 
 /** The kinds of item that hold a number another item reads. A requirement holds none: what it
  *  could not say is the verdict's business, and a reader of its margin reads its own status. Nor does

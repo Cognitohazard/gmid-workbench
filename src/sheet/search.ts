@@ -103,7 +103,7 @@ import {
   withOwnLength,
   type ProofMargin,
 } from './proofmargin';
-import { slopesAt, stepped, type Slopes } from './step';
+import { slopesAt, slopeTolerance, stepped, type Slopes } from './step';
 import type { TableShift } from './tableshift';
 import {
   paramsOfTree,
@@ -118,10 +118,10 @@ import type { PointVoltages } from './severalpoints';
 import { andList } from '../units';
 import {
   type Bracket,
-  type CauseOf,
   type Landed,
   type OpenSheet,
   type PartsRead,
+  type PointsFound,
   type Probe,
   type Run,
   type SearchedEnds,
@@ -130,15 +130,15 @@ import {
   type Unknown,
   calculationOf,
   evaluate,
-  failAll,
-  failuresOf,
   largestIn,
+  leaveOpen,
   namesIn,
   pairNames,
   readsSome,
   relationAt,
   relationSides,
   searchDataOf,
+  severalValues,
   tolAt,
 } from './solvecontext';
 import { findFromSizes } from './fromsizes';
@@ -2596,14 +2596,14 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
  *  others. So the slopes go by the names of the params that they belong to. */
 const SLOPES = new WeakMap<Readonly<Record<string, number>>, Map<string, Slopes>>();
 
-/** Finds the solved params beside the values that they have on almost the same tables (SolveOptions.near), in
+/** Finds the solved params beside the values that they have on almost the same sheet (SolveOptions.near), in
  *  steps along the slopes of their relations (step.ts). Undefined where the steps don't reach a solution
  *  there, and the params are then searched for. */
 function nearby(ctx: SolveContext): Pass | undefined {
   const { options, settings } = ctx.run;
-  const { near, cornerCheck } = options;
+  const { near } = options;
   const all = [...ctx.unknowns.values()].filter((u) => !ctx.unfound.has(u.id));
-  if (!near || !cornerCheck || !all.length || !all.every((u) => u.id in near)) return undefined;
+  if (!near || !all.length || !all.every((u) => u.id in near)) return undefined;
   const known = all.map((u) => near[u.id]);
   const placed = (values: readonly number[]): Record<string, number> =>
     Object.fromEntries(all.map((u, i) => [u.id, values[i]]));
@@ -2614,18 +2614,24 @@ function nearby(ctx: SolveContext): Pass | undefined {
     return at.every(Number.isFinite) ? at : undefined;
   };
   const tolerance = (x: number, i: number): number => tolAt(all[i], x, settings.solveTolRel);
+  const forSlope = (x: number, i: number): number =>
+    slopeTolerance(x, all[i].range.range, tolerance(x, i));
   let before = SLOPES.get(near);
   if (!before) SLOPES.set(near, (before = new Map()));
   const names = all.map((u) => u.id).join();
-  const slopes = before.get(names) ?? slopesAt(known, misses, tolerance);
+  const slopes = before.get(names) ?? slopesAt(known, misses, forSlope);
   if (!slopes) return undefined;
   before.set(names, slopes);
-  const found = stepped(known, misses, slopes, tolerance);
   const isInside = (x: number, i: number): boolean => {
     const [lo, hi] = all[i].range.range;
     return x >= lo && x <= hi;
   };
-  if (!found?.every(isInside)) return undefined;
+  // Where a relation is far steeper than its slope says, a step can lead away from values that solve it already.
+  const found = [stepped(known, misses, slopes, tolerance), known].find(
+    (values) =>
+      values?.every(isInside) && misses(values) && all.every((u) => isMetAt(ctx, u, pass!)),
+  );
+  if (!found) return undefined;
   Object.assign(ctx.at, placed(found));
   Object.assign(ctx.slope, placed(slopes.own.map(Math.abs)));
   ctx.seeded.clear();
@@ -2686,22 +2692,19 @@ export interface Solution {
   /** Every operating point of the circuit where its known sizes give several, each as its voltages by the paths of
    *  their params. Absent where there is one. */
   readonly points?: readonly PointVoltages[];
-  /** Not every range was tried, so there can be more points than these. */
-  readonly isUntried?: boolean;
   /** The regions that the voltages of the operating point that was asked for miss, where the sheet could not be
    *  calculated at these voltages. */
   readonly missedRegions?: readonly RegionMiss[];
   /** The same solution, where none of the points is taken, with how the points stand. */
   withStanding(of: PointsStanding): Solution;
-  /** Absent where every value of each voltage was tried. */
-  readonly untried?: {
-    /** The same solution, as one of several that the circuit can have. The items `open`, by their key, miss at
-     *  this one, and another one can meet them. Without any, the circuit leaves this one. */
-    readonly asOneOf: (open: ReadonlySet<string>) => Solution;
-    /** The circuit without the voltages for which not every value was tried. What it says holds at every operating
-     *  point. */
-    readonly without: () => Solution;
-  };
+  /** The voltages for which not every value was tried, so the circuit can have another operating point. */
+  readonly untried?: Untried;
+  /** The same solution, where a run with its sizes held says which values were not tried. */
+  withUntried(untried: Untried | undefined): Solution;
+  /** The circuit without the voltages `untried`. What it says holds at every operating point. */
+  withoutUntried(): Solution;
+  /** The same solution, as one of several that the circuit can have. */
+  asOneOf(of: OneOf): Solution;
   /** The items that miss at this operating point and that another one can meet, by their key, and why that is not
    *  known. */
   readonly openMisses?: { readonly items: ReadonlySet<string>; readonly cause: Cause };
@@ -2710,6 +2713,16 @@ export interface Solution {
   /** Where the top sheet settled: the slope of each param's relation at its root (tolOf), and the
    *  most repetitions a set of its own params took, 0 where it has none. */
   readonly settled?: { slope: Readonly<Record<string, number>>; sweeps: number };
+}
+
+/** Why an operating point is not taken as the design although the sheet has numbers there: the circuit can be at
+ *  another one. */
+export interface OneOf {
+  /** The voltages, by their paths, that this is said of. */
+  readonly voltages: readonly string[];
+  /** The items that miss at this one and that another one can meet, by their key. */
+  readonly open: ReadonlySet<string>;
+  readonly found: PointsFound;
 }
 
 /** A circuit that is ready to be solved: its solved params with their ranges and the values they start from,
@@ -2817,22 +2830,6 @@ function openSolve(run: Run): OpenSolve {
   return { ctx, steps, levels, ...(start ? { start } : {}) };
 }
 
-/** That the only operating point that was found misses something, and that not every value of these voltages was
- *  tried. */
-const oneUntried =
-  (isLeft: boolean, outside: Omit<Untried, 'names'>): CauseOf =>
-  (members) => ({
-    kind: 'several-points',
-    data: {
-      members,
-      points: 1,
-      isUntried: true,
-      untried: members.map(({ path, unknown }) => ({ path, unknown })),
-      ...outside,
-      ...(isLeft ? { isLeft } : {}),
-    },
-  });
-
 /** The failure of a search with how the operating points stand. */
 const withStanding =
   (of: PointsStanding) =>
@@ -2907,9 +2904,8 @@ export function solveTree(run: Run): Solution {
       [...unknowns.keys()].filter((id) => !isAlone(id)),
     );
   while (refuseBeyondWires(ctx, pass)) pass = without(ctx);
-  const { untried: { names: untried = [], ...outside } = {}, retried } = ctx;
-  const open = untried.filter((name) => !retried?.has(name));
-  const isUntried = !!open.length && untried.every((name) => !ctx.unfound.has(name));
+  const names = ctx.untried?.names.filter((name) => ctx.points || !ctx.retried?.has(name)) ?? [];
+  const untried = names.length ? { ...ctx.untried, names } : undefined;
   const solutionOf = (on: SolveContext, at = pass): Solution => {
     const report = new Report(at, {
       ...on,
@@ -2923,27 +2919,23 @@ export function solveTree(run: Run): Solution {
       withOthers: (param, others) =>
         solutionOf({ ...on, others: new Map(on.others).set(param, others) }, at),
       ranges: ctx.ranges,
-      ...(ctx.points ? { points: ctx.points, isUntried: !!untried.length } : {}),
+      ...(ctx.points ? { points: ctx.points } : {}),
       ...(ctx.missedRegions ? { missedRegions: ctx.missedRegions } : {}),
       withStanding: (of) => solutionOf({ ...on, failed: on.failed.map(withStanding(of)) }, at),
-      ...(isUntried
-        ? {
-            untried: {
-              asOneOf: (items) => {
-                const oneOf = failuresOf(on, open, oneUntried(!items.size, outside));
-                return {
-                  ...solutionOf({ ...on, oneOf }),
-                  openMisses: { items, cause: oneOf[0].cause },
-                };
-              },
-              without: () => {
-                const apart = { ...on, unfound: new Map(on.unfound), failed: [...on.failed] };
-                failAll(apart, open, oneUntried(false, outside));
-                return solutionOf(apart, without(apart));
-              },
-            },
-          }
-        : {}),
+      ...(untried ? { untried } : {}),
+      withUntried: (of) => solutionOf({ ...on, untried: of }, at),
+      withoutUntried: () => {
+        const apart = { ...on, unfound: new Map(on.unfound), failed: [...on.failed] };
+        leaveOpen(apart, names, severalValues(names, { points: 1, untried }));
+        return solutionOf(apart, without(apart));
+      },
+      asOneOf: ({ voltages, open: items, found }) => {
+        const oneOf = severalValues(voltages, { ...found, hasNumbers: true });
+        return {
+          ...solutionOf({ ...on, oneOf }, at),
+          openMisses: { items, cause: oneOf[0].cause },
+        };
+      },
       ...(start ? { start } : {}),
       ...(report.at('').res.solve?.kind === 'settled'
         ? { settled: { slope: ctx.slope, sweeps: ctx.sweeps } }

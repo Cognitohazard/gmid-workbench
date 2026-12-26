@@ -32,10 +32,12 @@ import {
   evaluate,
   failAll,
   largestIn,
+  leaveOpen,
   namesIn,
   readsSome,
   relationAt,
   relationSides,
+  severalValues,
   tolAt,
 } from './solvecontext';
 
@@ -337,19 +339,10 @@ function requiredVoltagesIn(
  *  that are the same at all of them stay. */
 function failBetween(ctx: SolveContext, points: readonly PointVoltages[]): void {
   const names = points.length > 1 ? apartAt(points) : [...points[0].keys()];
-  failAll(ctx, names, (members, _levels, blockOf) => {
-    const { names: open = [], ...outside } = ctx.untried ?? {};
-    const untried = open.map((name) => {
-      const { path, p } = ctx.unknowns.get(name)!;
-      return { path: blockOf(path), unknown: p.name };
-    });
-    return {
-      kind: 'several-points',
-      data: {
-        members,
-        points: points.length,
-        ...(untried.length ? { isUntried: true, untried, ...outside } : {}),
-      },
-    };
-  });
+  const { untried } = ctx;
+  leaveOpen(
+    ctx,
+    names,
+    severalValues(names, { points: points.length, ...(untried ? { untried } : {}) }),
+  );
 }
