@@ -68,6 +68,10 @@ export function flowsOneWay(currents: readonly NodeCurrent[], currentOf: SourceV
   return !(ways.includes(1) && ways.includes(-1));
 }
 
+/** The ports that a feedback loop outside the sheet drives. The loop carries the current that is left over. */
+const drivenPorts = ({ sheets }: FlatCircuit): ReadonlySet<string> =>
+  new Set(Object.values(sheets[0].doc.feedback ?? {}));
+
 /** The nodes that no source holds and where the transistors and current sources can only bring current,
  *  or only take it, or give none. Nodes that a resistor or a voltage source joins count as one node,
  *  because these carry a current either way. Each comes with all nodes that are joined to it. */
@@ -84,7 +88,7 @@ function oneWayNodes(
     const all = new Set([...joined.get(c.element.from)!, ...joined.get(c.element.to)!]);
     for (const w of all) joined.set(w, all);
   }
-  const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
+  const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire), ...drivenPorts(flat)]);
   const out = new Map<string, readonly string[]>();
   for (const [w, nodes] of joined) {
     const own = [...nodes].flatMap((x) => currents.get(x) ?? []).filter((c) => !eitherWay(c));
@@ -139,6 +143,7 @@ function feedsThroughResistors(
  * law gives the current that enters at such a port, and not its voltage. At any other port the currents
  * can both arrive and leave. Such a port carries no current of its own, because nothing is connected to
  * it. The ports of a block are nodes of the sheet that places it, so none of them is `fed`.
+ * A port that a feedback loop outside the sheet drives is `fed` in any case (drivenPorts).
  *
  * In a sheet file, the node that feeds others through resistors is `fed` too, and the others are
  * `balanced` (feedsThroughResistors).
@@ -156,6 +161,7 @@ export function nodeRules(
   const at = currentsAt(flat);
   const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
   const oneWay = oneWayNodes(flat, at, currentOf);
+  const driven = drivenPorts(flat);
   const ports = new Set(portsOf(flat.sheets[0]));
   // An earlier sheet states each supply as the voltage of a node, so a resistor that leads nowhere in it is
   // a mistake. A sheet file can leave a supply to find, and then the resistors tell which node it is.
@@ -166,6 +172,7 @@ export function nodeRules(
   const ruleOf = (w: string, currents: readonly NodeCurrent[]): NodeRule => {
     if (parts.has(w)) return 'part';
     if (held.has(w)) return 'held';
+    if (driven.has(w)) return 'fed';
     const feed = feeds.get(w);
     if (feed !== undefined) return feed === w ? 'fed' : 'balanced';
     const nodes = oneWay.get(w);

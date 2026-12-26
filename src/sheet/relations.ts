@@ -649,6 +649,8 @@ export class Relations {
       const id = nodeId(w);
       if (kind === 'balanced' || !read.has(id) || this.toFind.has(w) || this.ofCopies.has(w))
         continue;
+      // The voltage of a port that a feedback loop drives follows from the node that the loop holds.
+      if (this.driven.has(w)) continue;
       const at: StatementPlace = { sheet, list: 'imposed', name };
       const isCoupled = kind === 'gates' && this.coupled.has(w);
       const stuck = this.stuck.get(w);
@@ -660,8 +662,7 @@ export class Relations {
         if (stuck && stuck.about.devices!.length > 1) this.oneWay.set(`s:${w}`, stuck.about);
         this.laws.push({ id: `s:${w}`, reads: [id] });
         this.absent.set(`s:${w}`, at);
-      } else if (kind !== 'part' && !stated.has(id) && !this.driven.has(w) && !isCoupled)
-        this.empty.set(w, at);
+      } else if (kind !== 'part' && !stated.has(id) && !isCoupled) this.empty.set(w, at);
     }
   }
 
