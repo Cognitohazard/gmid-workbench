@@ -225,7 +225,7 @@ test('folder: the browser asks again, and no number shows before it is open', as
   await addSheet(page);
   const verdict = page.locator('.sheetslot:not([hidden]) [data-feasibility]').first();
   // The demo device misses a target of this sheet.
-  await expect(verdict).toHaveText(/non-compliant/, { timeout: 20_000 });
+  await expect(verdict).toHaveText(/non-compliant/);
 
   await asksAgain(page, true);
   await page.reload();
@@ -242,7 +242,7 @@ test('folder: the browser asks again, and no number shows before it is open', as
   await expect(lines(page)).toHaveCount(0);
   expect(await sized(page)).toBe(w);
   await showView(page, 'sheets');
-  await expect(verdict).toHaveText(/non-compliant/, { timeout: 20_000 });
+  await expect(verdict).toHaveText(/non-compliant/);
   expect(errors).toEqual([]);
 });
 

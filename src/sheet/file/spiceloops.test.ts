@@ -121,6 +121,12 @@ describe('the direction of a loop', () => {
     expect(held({}, 'fol')[0].move).toBeCloseTo(source, 9);
   });
 
+  it('is the same with a resistor of 0 Ohm at a source', () => {
+    const devices = [transistor('M1', ['inv', 'in', 's']), STAGES.devices[1]];
+    const elements = [...STAGES.elements, { ...resistor('Rs', ['s', 'gnd']), value: 0 }];
+    expect(held({ devices, elements }, 'inv')[0].move).toBeCloseTo(drain, 9);
+  });
+
   it('comes from the mean of the nodes, and not from the first one', () => {
     const [loop, ...others] = held({}, 'fol', 'inv');
     expect(others).toEqual([]);

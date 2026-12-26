@@ -162,7 +162,6 @@ for (const by of ['keyboard', 'mouse'] as const)
   test(`each mistake of an equation has its message, and a button corrects it by ${by}`, async ({
     page,
   }) => {
-    test.setTimeout(60_000);
     await openLdo(page);
     await typeLines(page, newEquation(page), ['Rout = MP.ro', 'CL = 4.7 µF']);
     const undo = page.getByRole('button', { name: 'Undo' });

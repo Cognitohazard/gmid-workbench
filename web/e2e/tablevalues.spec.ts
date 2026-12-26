@@ -126,7 +126,7 @@ const stored = (page: Page): Promise<{ tables: string[]; entries: string[] }> =>
   );
 /** Wait until the browser holds `n` tables, each with its entry. */
 async function storedBoth(page: Page, n: number): Promise<void> {
-  await expect.poll(async () => (await stored(page)).tables.length, { timeout: 30_000 }).toBe(n);
+  await expect.poll(async () => (await stored(page)).tables.length).toBe(n);
   const { tables, entries } = await stored(page);
   expect(entries).toEqual(tables);
 }
@@ -236,7 +236,6 @@ function watchErrors(page: Page): string[] {
 test('table values: a start with 18 stored tables reads none, and a sheet reads the ones it evaluates once', async ({
   page,
 }) => {
-  test.slow();
   const errors = watchErrors(page);
   const seen = await watch(page);
   await page.goto('/');
@@ -259,15 +258,13 @@ test('table values: a start with 18 stored tables reads none, and a sheet reads 
   await page.getByRole('menuitem', { name: '5T OTA' }).first().click();
   const sp = page.locator('.sheetslot:not([hidden]) .panel');
   await takeExample(sp);
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/, {
-    timeout: 60_000,
-  });
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
   const first = (await seen()).given[0];
   expect(first.map((uid) => uid.split(' · ')[0]).sort()).toEqual(['nmos_demo', 'pmos_twin']);
 
   // Every condition: the same worker gets the other sixteen, and none of the eighteen twice.
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
-  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(9, { timeout: 60_000 });
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(9);
   const all = (await seen()).given[0];
   expect(all).toHaveLength(18);
   expect(new Set(all).size).toBe(18);
@@ -328,8 +325,6 @@ test('table values: a store that an earlier build wrote opens with every table, 
 test('table values: a page that closes while it stores the tables of an earlier build again loses none', async ({
   page,
 }) => {
-  // The whole test takes 12 s alone and 23 s on a busy machine, close to the usual limit of 30 s.
-  test.setTimeout(60_000);
   // The list of an earlier build names each table by the hash of that build.
   let before: string[] = [];
   await earlierStore(page, (t) => {
@@ -373,9 +368,8 @@ test('table values: a page that closes while it stores the tables of an earlier 
   await page.evaluate(() => sessionStorage.setItem('closed', 'yes'));
   await page.reload();
   await expect.poll(async () => (await stored(page)).tables.length).toBe(9);
-  // The page stores the other tables in their new form before it shows the nine. That took 2.5 s in a
-  // run of this test alone and 4.7 s on a busy machine.
-  await expect(conditionChips(page)).toHaveCount(9, { timeout: 20_000 });
+  // The page stores the other tables in their new form before it shows the nine.
+  await expect(conditionChips(page)).toHaveCount(9);
   // Each is there once, under its present name, and the list says so.
   const { tables } = await stored(page);
   expect(tables.filter((k) => before.includes(k))).toEqual([]);

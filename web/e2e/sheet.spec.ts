@@ -306,7 +306,7 @@ test('design sheet: a sweep reads its value in the unit that the field shows', a
   await expect(valueField(sp, 'Av')).toHaveValue(/^29\.5/);
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'gain:limit');
-  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(sp.locator('.pchart canvas')).toBeVisible();
   // 10 V/V to 100 V/V is 20 dB to 40 dB.
   await expect(sp.locator('[data-axis-title="x"]')).toContainText('(dB)');
   await expect(sp.locator('.pchart')).toHaveAttribute('data-x-range', /^20\.?\d*–40\.?\d*$/);
@@ -315,7 +315,7 @@ test('design sheet: a sweep reads its value in the unit that the field shows', a
   await expect(window).not.toContainText('V/V');
   await sp.locator('[data-plot]').selectOption('Av');
   const caption = sp.locator('[data-sweep-caption][data-plot-curve="Av"]');
-  await expect(caption).toContainText('in dB', { timeout: 60_000 });
+  await expect(caption).toContainText('in dB');
 });
 
 test('My library: a sheet with the earliest names of its keys opens as a sheet file, and two names of one key are refused', async ({
@@ -516,7 +516,7 @@ test('operating range: each end has a chip with its verdict, and an end without 
   await addSheet(page, '5T OTA');
   const sp = lastPanel(page);
   const chips = sp.locator('.sedge[data-range-end]');
-  await expect(chips).toHaveCount(2, { timeout: 20_000 });
+  await expect(chips).toHaveCount(2);
   const center = sp.locator('.sedge').first();
   await expect(center).toHaveAttribute('data-design-point', '');
   await expect(center).toContainText('CM_dc\u00a0=\u00a01.1\u00a0V');
@@ -531,7 +531,7 @@ test('operating range: each end has a chip with its verdict, and an end without 
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'CM_dc');
   await sp.locator('[data-sweep-range]').check();
-  await expect(sp.locator('.skey')).toContainText('worst margin at CM_dc = ', { timeout: 60_000 });
+  await expect(sp.locator('.skey')).toContainText('worst margin at CM_dc = ');
   await expect(sp.locator('[data-sweep-caption]')).toContainText(
     'a corner line is each design’s worst margin',
   );
@@ -555,7 +555,7 @@ test('operating range: an end is not calculated while the design has no answer t
   await addSheet(page, '5T OTA');
   const sp = lastPanel(page);
   const chips = sp.locator('.sedge[data-range-end]');
-  await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant', { timeout: 20_000 });
+  await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
 
   // At an input of 1.6 V the pair needs its tail node at about 0.93 V. The tables hold source-body
   // voltages up to 0.9 V only, so a design can exist there, and the tool can't find it.
@@ -596,7 +596,6 @@ const holdCalculations = (page: Page): Promise<void> =>
 test('design sheet: the page answers during a sweep, and another sweep replaces the one that runs', async ({
   page,
 }) => {
-  test.slow();
   const errors = errorsOf(page);
   let workers = 0;
   page.on('worker', () => (workers += 1));
@@ -604,7 +603,7 @@ test('design sheet: the page answers during a sweep, and another sweep replaces 
   await loadDemoPair(page);
   await addSheet(page, '5T OTA');
   const sp = lastPanel(page);
-  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'non-compliant', { timeout: 20_000 });
+  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(verdictOf(sp)).toHaveAttribute('aria-busy', 'false');
 
   // With both ends of the range, this sweep takes a second or more.
@@ -616,7 +615,7 @@ test('design sheet: the page answers during a sweep, and another sweep replaces 
   const start = Date.now();
   await page.evaluate(() => 0);
   expect(Date.now() - start).toBeLessThan(1000);
-  await expect(sweeping).toHaveCount(0, { timeout: 60_000 });
+  await expect(sweeping).toHaveCount(0);
 
   // The worker of a sweep that has not ended is stopped, and a new one takes the next sweep.
   await holdCalculations(page);
@@ -627,7 +626,7 @@ test('design sheet: the page answers during a sweep, and another sweep replaces 
   await expect(sweeping).toHaveText('sweeping gm/ID of in…');
   await expect.poll(() => workers).toBeGreaterThan(before);
   await page.evaluate(() => (window as unknown as { goOn: () => void }).goOn());
-  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(sp.locator('[data-axis-title="x"]')).toContainText('gm/ID of in');
   await expect(verdictOf(sp)).toHaveAttribute('aria-busy', 'false');
   expect(errors).toEqual([]);
@@ -641,7 +640,7 @@ test('design sheet: a verdict of earlier values says that it is being updated', 
   await addSheet(page, '5T OTA');
   const sp = lastPanel(page);
   const badge = verdictOf(sp);
-  await expect(badge).toHaveAttribute('data-verdict', 'non-compliant', { timeout: 20_000 });
+  await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(badge).toHaveAttribute('aria-busy', 'false');
   const count = await sp.locator('[data-compliance]').textContent();
   const line = await sp.locator('.slead').textContent();
@@ -661,7 +660,7 @@ test('design sheet: a verdict of earlier values says that it is being updated', 
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
 
   await page.evaluate(() => (window as unknown as { goOn: () => void }).goOn());
-  await expect(badge).toHaveText(/^[✓✗◐?] /, { timeout: 20_000 });
+  await expect(badge).toHaveText(/^[✓✗◐?] /);
   await expect(badge).toHaveAttribute('aria-busy', 'false');
 });
 
@@ -784,7 +783,7 @@ test('design sheet: a sweep that stops on an error is named, and the message goe
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'non-compliant');
 
   await pickSweep(sp, 'L');
-  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(said).toHaveCount(0);
 });
 
@@ -964,7 +963,7 @@ test('design sheet: a value whose search fails has no number, nor has what reads
   // Each point of a sweep is a design of its own, so the failed search does not stop it.
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'goal');
-  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 30_000 });
+  await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(sp.getByText('no design to sweep')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -1008,9 +1007,7 @@ test('design sheet: each transistor has its operating point, each source its cur
     ['tail', '496.9\u00a0mV'],
     ['mir', '1.255\u00a0V'],
   ])
-    await expect(sp.locator(`[data-row="node.${node}"]`)).toContainText(voltage, {
-      timeout: 20_000,
-    });
+    await expect(sp.locator(`[data-row="node.${node}"]`)).toContainText(voltage);
 
   // What enters at vdd leaves at ground. On a narrow screen each number stays with its node and unit.
   const delivered = sp.locator('[data-delivered]');
@@ -1065,7 +1062,7 @@ test('design sheet: a sweep draws a result of the sheet as a curve', async ({ pa
   await pickSheet(sp, '5T OTA');
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'L_in');
-  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(sp.locator('.pchart canvas')).toBeVisible();
   await plot.selectOption('V(tail)');
   await expect(sp.locator('[data-plot-curve]')).toContainText(/^The curve is V\(tail\)\sin V/);
   await expect(sp.locator('.pchart canvas')).toBeVisible();
@@ -1191,7 +1188,6 @@ test('sheet panel: the verdict leads with one reason, and the description opens 
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
     /^\s*Non-compliant at tt\s+✗ offset [\d.]+\u00a0mV \/ 10\u00a0mV −\d+\u00a0%/,
-    { timeout: 20_000 },
   );
 
   await sheetTab(sp, 'details');

@@ -11,6 +11,7 @@
 // statement gives a value once all that it reads is known, so a value that nothing gives waits, or a
 // search finds it. Pure; zero DOM.
 
+import { currentsAt } from './balances';
 import {
   FlowSystem,
   type Balance,
@@ -263,12 +264,20 @@ export interface Way {
  * Chooses the givers of a circuit whose sheet leaves the searches to the tool (chooseGivers). Where
  * nothing more follows from what is known, one value is searched for: the one that the most follows from.
  * That is mostly the voltage at the sources of some transistors.
+ *
+ * Where every width and length is known and only currents have to balance, the voltage of each node that is
+ * left is searched for instead. They are found together (sizedvoltages.ts), and each transistor is read at its
+ * own nodes. A node that was calculated from the current of a transistor would be far off where that transistor
+ * is almost off. Only a node that nothing but gates connect to is calculated in this way, because it can lie
+ * above the supply. The voltages of a simplified circuit are not found together, because one mostly follows from
+ * another there.
  */
 export function chooseWithSearches(
   given: Stated,
   read: (src: string, at: Level, post: boolean) => Written,
   known: () => Known,
   { isWidthFirst, isPointLast }: Way,
+  isSimplified: boolean,
 ): { readonly plan: NodePlan; readonly known: Known } {
   const stated = ordered(given);
   const { rankOf, waiting } = stated.open;
@@ -292,6 +301,20 @@ export function chooseWithSearches(
     return { plan, known: has, sets, waits: plan.waits.filter((id) => !waiting.has(id)) };
   };
   let best = attempt([]);
+  const sizes = stated.lines.flatMap(({ id, W }) => [W, `${id.slice(0, -'id'.length)}L`]);
+  if (!isSimplified && sizes.every((id) => best.known.has(id))) {
+    const waits = new Set(best.waits);
+    /** The nodes with a current, each by the value that a source holds it at, if that is to be found. */
+    const nodes = [...currentsAt(stated.open.flat).keys()].map((w) => {
+      const value = typedAt.get(nodeId(w));
+      return value !== undefined && waits.has(value) ? value : nodeId(w);
+    });
+    const all = attempt([inOrder(nodes, rankOf).filter((id) => waits.has(id))]);
+    // A search that has to meet another statement than Kirchhoff's current law is not for the voltages alone.
+    // Ohm's law of a resistor to gates alone is that law too, because no current flows there.
+    const isCurrentLaw = ({ law }: Equality): boolean => !law || law.kind === 'drop';
+    if (!all.waits.length && all.plan.unmet.every(isCurrentLaw)) return all;
+  }
   while (best.waits.length) {
     // The search after a closed set starts another one, so that the closed set stays as it is.
     const [before, last] = isClosed(best)

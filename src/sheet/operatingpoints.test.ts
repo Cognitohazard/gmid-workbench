@@ -11,11 +11,11 @@ import { runSheet } from './index';
 import { blockLists, runVerdict } from './items';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
-import type { FileSheet } from './file';
+import type { FileElement, FileSheet } from './file';
 import type { LinedSheet } from './lines';
 import type { Item, Verdict } from './states';
 import type { SheetBlockReport } from './types';
-import { onlyPoint, pointBeyond, sizedVoltages, type SizedVoltages } from './sizedvoltages';
+import { pointBeyond, sizedVoltages, type SizedVoltages } from './sizedvoltages';
 import { columnOf } from '../read';
 
 const n = ekvTable();
@@ -43,6 +43,14 @@ const sized = (name: string, type: 'n' | 'p', nodes: string, W: number, L = 5e-7
 });
 const valuesOf = (found: SizedVoltages | undefined, name: string): number[] =>
   found!.points.map((point) => point.get(`V(${name})`)!.at).sort((a, b) => a - b);
+
+const resistors = (...all: readonly [from: string, to: string, ohms: number][]) =>
+  all.map(([from, to, value], i) => ({
+    name: `R${i + 1}`,
+    kind: 'R' as const,
+    between: [from, to] as [string, string],
+    value,
+  }));
 
 /** A five-transistor OTA as a follower. */
 const follower = (input: number): Partial<FileSheet> => ({
@@ -144,9 +152,8 @@ describe('the operating points of a circuit with typed sizes', () => {
     const asked = { doc, table, resolveDevice: byItsName };
     const circuit = openCircuit({ ...asked, doc: withSearches(asked) });
     const found = sizedVoltages(circuit, ['V(out)']);
-    expect(found).toMatchObject({ isAll: false, points: [{}] });
-    // The voltage could be another one, so this one is not used, and the result says it.
-    expect(onlyPoint(found)).toBeUndefined();
+    // No voltage is the only one, so none is taken. The search then finds one, and the result says it.
+    expect(found).toMatchObject({ isAll: false, points: [] });
     const { values, warnings } = evaluateSheet(doc, table, byItsName);
     expect(values['V(out)']).toBeDefined();
     expect(warnings).toContainEqual({
@@ -335,6 +342,233 @@ describe('the operating points of a circuit with typed sizes', () => {
       verdict: 'infeasible',
       failed: [{ name: 'voltage across I1' }],
     });
+  });
+
+  it('are found where a node hardly sets the current of any transistor', () => {
+    // An input stage with both polarities before a folded cascode. At a low input, the lower pair is off.
+    const stage = (input: number): Partial<FileSheet> => ({
+      imposed: { vdd: 1.2, in: input, vbn: 0.55, vbp: 0.65, vcn: 0.8, vcp: 0.4 },
+      transistors: [
+        ...['l', 'r'].flatMap((side) => {
+          const out = side === 'l' ? 'x' : 'out';
+          return [
+            sized(`N${side}`, 'n', `fp${side} in tn gnd`, 1e-5),
+            sized(`P${side}`, 'p', `fn${side} in tp vdd`, 1e-5),
+            sized(`PS${side}`, 'p', `fp${side} x vdd vdd`, 1.2e-5),
+            sized(`PC${side}`, 'p', `${out} vcp fp${side} vdd`, 6e-6),
+            sized(`NC${side}`, 'n', `${out} vcn fn${side} gnd`, 6e-6),
+            sized(`NS${side}`, 'n', `fn${side} vbn gnd gnd`, 1.2e-5),
+          ];
+        }),
+        sized('NT', 'n', 'tn vbn gnd gnd', 4e-6),
+        sized('PT', 'p', 'tp vbp vdd vdd', 4e-6),
+      ].map((t) => ({ ...t, region: 'none' as const })),
+    });
+    const [low, , high] = [0.2, 0.6, 1].map((input) => {
+      const { values, verdict } = evaluateSheet(linesOf(stage(input)), n, byName);
+      expect(verdict!.verdict).toBe('feasible');
+      expect(values['V(out)']).toBeCloseTo(values['V(x)'], 6);
+      return values;
+    });
+    expect(low['V(tn)']).toBeLessThan(1e-3);
+    expect(high['V(tp)']).toBeGreaterThan(1.199);
+  });
+
+  /** Resistors, each with its two nodes and its resistance. */
+  it('are found where a small resistor joins two nodes with large ones', () => {
+    // KCL over the two nodes together doesn't read the current of the small resistor.
+    const joined = (ohms: number): number => {
+      const found = pointsOf({
+        imposed: { vdd: 1.2, in: 0.6 },
+        transistors: [
+          { ...sized('M1', 'n', 'a in gnd gnd', 1e-6), region: 'none' },
+          { ...sized('M2', 'n', 'b b gnd gnd', 1e-6), region: 'none' },
+        ],
+        elements: resistors(['vdd', 'a', 64e3], ['a', 'b', ohms], ['b', 'gnd', 128e3]),
+      });
+      expect(found).toMatchObject({ isAll: true, points: [{}] });
+      return (valuesOf(found, 'a')[0] - valuesOf(found, 'b')[0]) / ohms;
+    };
+    // Almost the same current passes a small resistor of any value.
+    for (const ohms of [0.01, 0.1, 125]) expect(joined(ohms) / joined(1)).toBeCloseTo(1, 2);
+  });
+
+  describe('of a pair with a resistor at each source', () => {
+    /** The second side is a copy of the first one, so the sheet also states that both carry one current. */
+    const pair = (Rs: string, value: number): Partial<FileSheet> => ({
+      imposed: { vdd: 1.8, in: 1.05, vb: 0.55 },
+      params: [{ name: 'x', owner: 'choice', value }],
+      equations: [{ name: 'Rs', expr: Rs, unit: 'Ohm' }],
+      transistors: [
+        { ...sized('M1', 'n', 'vdd in sp gnd', 1e-5), region: 'none' },
+        { ...wired('M2', 'n', 'vdd in sn gnd'), placed: 'M1' },
+        { ...sized('MT', 'n', 'tail vb gnd gnd', 1e-5), region: 'none' },
+      ],
+      elements: ['sp', 'sn'].map((node) => ({
+        name: `R_${node}`,
+        kind: 'R',
+        between: [node, 'tail'],
+        value: 'Rs',
+      })),
+    });
+    const tailOf = (doc: LinedSheet): number => {
+      const { values, verdict } = evaluateSheet(doc, n, byName);
+      expect(verdict!.verdict).toBe('feasible');
+      return values['V(tail)'];
+    };
+    // The same pair with both sources on the tail.
+    const direct = tailOf(
+      linesOf({
+        imposed: { vdd: 1.8, in: 1.05, vb: 0.55 },
+        transistors: [
+          { ...sized('M1', 'n', 'vdd in tail gnd', 2e-5), region: 'none' },
+          { ...sized('MT', 'n', 'tail vb gnd gnd', 1e-5), region: 'none' },
+        ],
+      }),
+    );
+
+    it('are found for a resistor of any size', () => {
+      for (const Rs of [0, 1e-6, 1e-3, 1])
+        expect(tailOf(linesOf(pair('x', Rs)))).toBeCloseTo(direct, 4);
+    });
+
+    it('read a resistance that the typed values make 0 as a wire', () => {
+      const { values } = evaluateSheet(linesOf(pair('1e4*(x - 1)', 1)), n, byName);
+      expect(values['V(sp)']).toBe(values['V(tail)']);
+      expect(values['V(tail)']).toBeCloseTo(direct, 4);
+    });
+
+    it('do not take a resistance for typed that reads a value to find', () => {
+      // At 0 Ohm the other branch would hold, so this one is not a wire.
+      const file = pair('Rx > 1 ? 10 : 0', 0);
+      const found = { name: 'Rx', owner: 'choice', value: 'find', unit: 'Ohm' } as const;
+      const params = [...file.params!, { ...found, range: { min: 10, max: 1e5 } }];
+      const elements = [
+        ...file.elements!,
+        {
+          name: 'RD',
+          kind: 'R' as const,
+          between: ['vdd', 'ref'] as [string, string],
+          value: 'Rx',
+        },
+      ];
+      const doc = linesOf({
+        ...file,
+        params,
+        elements,
+        required: { 'V(ref)': 0.9 },
+        transistors: [
+          ...file.transistors!,
+          { ...sized('MR', 'n', 'ref vb gnd gnd', 1e-6), region: 'none' },
+        ],
+      });
+      const { values, verdict } = evaluateSheet(doc, n, byName);
+      expect(verdict!.verdict).toBe('feasible');
+      expect(values['V(sp)'] - values['V(tail)']).toBeGreaterThan(1e-6);
+    });
+
+    it('read such a wire in any order of the equations', () => {
+      const file = pair('Ry', 0);
+      const others = [
+        { name: 'Ry', expr: 'Rx', unit: 'Ohm' },
+        { name: 'Rx', expr: '1e3*x', unit: 'Ohm' },
+      ];
+      const equations = [...file.equations!, ...others];
+      for (const list of [equations, [...equations].reverse()])
+        expect(tailOf(linesOf({ ...file, equations: list }))).toBeCloseTo(direct, 4);
+    });
+  });
+
+  it('are found where rounding hides that one node sum follows from the others', () => {
+    // The conductances are from 1e-11 S to 0.02 S.
+    const file: Partial<FileSheet> = {
+      imposed: { vdd: 1.8 },
+      transistors: [
+        sized('M1', 'n', 'a b gnd gnd', 4.06e-6),
+        sized('M2', 'n', 'b a gnd gnd', 4.06e-6),
+        sized('M3', 'n', 'd c gnd gnd', 1.73e-5),
+      ].map((t) => ({ ...t, region: 'none' as const })),
+      elements: [
+        ...resistors(
+          ['a', 'vdd', 2.65e9],
+          ['b', 'a', 7.38e8],
+          ['c', 'a', 1.86e9],
+          ['d', 'c', 8.48e5],
+          ['e', 'b', 9.66e10],
+          ['vdd', 'b', 48.8],
+          ['a', 'b', 1040],
+          ['d', 'e', 87],
+        ),
+        { name: 'I1', kind: 'I', between: ['vdd', 'a'], value: 3.88e-7 },
+      ],
+    };
+    expect(pointsOf(file)).toMatchObject({ isAll: true, points: [{}] });
+  });
+
+  it('are found where a very large resistor sets the voltage of a gate', () => {
+    // Only 28.2 GOhm gives node x its voltage. No current passes it, so node x is at the voltage of the drain.
+    const file: Partial<FileSheet> = {
+      imposed: { vdd: 1.8 },
+      transistors: [{ ...sized('M1', 'n', 'a g gnd gnd', 1.26e-5), region: 'none' }],
+      elements: resistors(['vdd', 'a', 2.1e4], ['a', 'x', 2.82e10], ['x', 'g', 2.51]),
+    };
+    expect(pointsOf(file)).toMatchObject({ isAll: true, points: [{}] });
+    const { values, verdict } = evaluateSheet(linesOf(file), n, byName);
+    expect(verdict!.verdict).toBe('feasible');
+    for (const node of ['x', 'g']) expect(values[`V(${node})`]).toBeCloseTo(values['V(a)'], 9);
+  });
+
+  it('are found where resistors join nodes without a current', () => {
+    // No current passes nodes n1 to n4, so each one is at the supply.
+    const file: Partial<FileSheet> = {
+      imposed: { vdd: 1.2 },
+      transistors: [{ ...sized('M1', 'n', 'a a gnd gnd', 2e-6), region: 'none' }],
+      elements: resistors(
+        ['vdd', 'a', 0.082],
+        ['vdd', 'n4', 0.0197],
+        ['n4', 'n3', 424e3],
+        ['n3', 'n2', 2990],
+        ['n2', 'n1', 9010],
+        ['n2', 'n3', 0.135],
+        ['n1', 'n3', 94100],
+      ),
+    };
+    expect(pointsOf(file)).toMatchObject({ isAll: true, points: [{}] });
+    const { values, verdict } = evaluateSheet(linesOf(file), n, byName);
+    expect(verdict!.verdict).toBe('feasible');
+    for (const name of ['n1', 'n2', 'n3', 'n4']) expect(values[`V(${name})`]).toBeCloseTo(1.2, 10);
+  });
+
+  it('are found close to the width at which a comparator starts to keep its state', () => {
+    // Each output drives a diode and the load of the other output.
+    const core = (ratio: number, checks: FileSheet['checks'] = []): Partial<FileSheet> => ({
+      imposed: { vdd: 1.2, in: 0.7, vb: 0.55 },
+      transistors: [
+        sized('M1', 'n', 'a in tail gnd', 4e-6),
+        sized('M2', 'n', 'b in tail gnd', 4e-6),
+        sized('MT', 'n', 'tail vb gnd gnd', 4e-6),
+        sized('M3', 'p', 'a a vdd vdd', 4e-6),
+        sized('M4', 'p', 'b b vdd vdd', 4e-6),
+        sized('M5', 'p', 'a b vdd vdd', 4e-6 * ratio),
+        sized('M6', 'p', 'b a vdd vdd', 4e-6 * ratio),
+      ].map((t) => ({ ...t, region: 'none' as const })),
+      checks,
+    });
+    const counts = [1.02, 1.04, 1.07, 1.2].map((ratio) => pointsOf(core(ratio))!);
+    expect(counts.map(({ isAll, points }) => [isAll, points.length])).toEqual([
+      [true, 1],
+      [true, 1],
+      [true, 3],
+      [true, 3],
+    ]);
+    // A requirement picks one of the three, and each voltage of it is known.
+    const [low, balanced, high] = valuesOf(counts[2], 'b');
+    const rhs = (low + balanced) / 2;
+    const checks = [{ id: 'c', kind: 'critical' as const, lhs: 'V(b)', op: '<=' as const, rhs }];
+    const { values, verdict } = evaluateSheet(linesOf(core(1.07, checks)), n, byName);
+    expect(verdict!.verdict).toBe('feasible');
+    expect(values['V(b)']).toBeCloseTo(low, 9);
+    expect(values['V(a)']).toBeCloseTo(high, 9);
   });
 
   it('take the input of a loop above the supply, where the circuit needs it there', () => {
@@ -610,7 +844,7 @@ describe('a circuit without an operating point', () => {
     const without = run({ ...open, imposed: { ...ota.imposed, inn: 'find' } });
     expect([without.texts[0], without.line]).toEqual([
       'KCL has no solution with V(out) at 0.2 V. ' +
-        'The tool went through every value of V(x) and V(tail) from 0 V to 1.8 V.',
+        'The tool went through every value of V(tail) and V(x) from 0 V to 1.8 V.',
       'no operating point with V(out) = 0.2 V',
     ]);
   });
@@ -637,6 +871,170 @@ describe('a circuit without an operating point', () => {
     );
     // Below the tail node, no V_GS gives this output.
     expect(at(0.34).verdict).toBe('infeasible');
+  });
+
+  it('names a transistor that is outside its table at the only operating point', () => {
+    // A resistor divider holds node a, and almost no current passes the resistor of the gates.
+    const short = generateEkvDevice({ vsb: { min: 0, max: 0.9, step: 0.1 } });
+    const file: Partial<FileSheet> = {
+      imposed: { vdd: 1.8 },
+      transistors: [
+        { ...sized('M0', 'n', 'vdd g a gnd', 2e-5), region: 'none' },
+        { ...sized('M1', 'n', 'x g gnd gnd', 1.5e-6), region: 'none' },
+      ],
+      elements: resistors(
+        ['g', 'a', 1.2],
+        ['a', 'gnd', 423e3],
+        ['a', 'vdd', 362e3],
+        ['x', 'vdd', 1e4],
+      ),
+    };
+    const { verdict, failed, texts, values } = run(file, {}, short);
+    expect(verdict).toBe('undetermined');
+    expect(values['V(a)']).toBeUndefined();
+    expect(failed.map(({ name }) => name)).toEqual(['V(a)', 'V(g)', 'V(x)']);
+    expect(texts[0]).toBe(
+      'Where every transistor is inside its table, KCL has no solution. ' +
+        'The source-body voltage of transistor M0 may have to be above 0.9 V, where its table ends.',
+    );
+  });
+
+  it('says that there can be other points where no searched voltage tells two of them apart', () => {
+    // The large current of the resistors at node c hides the current that sets nodes a and b.
+    const file: Partial<FileSheet> = {
+      imposed: { vdd: 1.8 },
+      transistors: [
+        { ...sized('M0', 'p', 'gnd g0 vdd vdd', 3.8e-5), region: 'none' },
+        { ...sized('M1', 'p', 'b g1 c vdd', 5.8e-6), region: 'none' },
+        { ...sized('M2', 'n', 'a b gnd gnd', 1.4e-6), region: 'none' },
+      ],
+      elements: resistors(
+        ['c', 'vdd', 0.085],
+        ['c', 'gnd', 0.121],
+        ['a', 'vdd', 85.8e3],
+        ['b', 'gnd', 1e8],
+        ['g0', 'c', 4e6],
+        ['g1', 'a', 1.55e7],
+      ),
+    };
+    const messagesOf = (of: Partial<FileSheet>) => {
+      const { verdict, warnings } = evaluateSheet(linesOf(of), n, byName);
+      expect(verdict!.verdict).toBe('undetermined');
+      return warnings.map(({ message }) => message);
+    };
+    expect(messagesOf(file)[0]).toContain('The circuit has 2 operating points');
+    // Beside a gate voltage that a required gm gives, the sheet searches fewer voltages. The two points are the
+    // same at all of them.
+    const beside: Partial<FileSheet> = {
+      ...file,
+      imposed: { ...file.imposed, in: 'find' },
+      required: { 'M3.gm': 2e-5 },
+      transistors: [
+        ...file.transistors!,
+        { ...sized('M3', 'n', 'y in gnd gnd', 2e-6), region: 'none' },
+      ],
+      elements: [...file.elements!, { name: 'Ry', kind: 'R', between: ['y', 'vdd'], value: 1e4 }],
+    };
+    expect(messagesOf(beside)).toContainEqual(
+      expect.stringContaining('Another operating point is possible.'),
+    );
+  });
+
+  describe('with a small resistor to a node that only gates connect to', () => {
+    // The current of the small resistor is known to about 1 nA. It hides the pA that set the voltage of its node.
+    it('finds the voltage at which the currents of the two nodes together balance', () => {
+      const file: Partial<FileSheet> = {
+        imposed: { vdd: 1.8 },
+        transistors: [
+          { ...sized('M0', 'p', 'gnd g vdd vdd', 1.7e-5), region: 'none' },
+          { ...sized('M1', 'n', 'vdd g b gnd', 1.1e-5), region: 'none' },
+          { ...sized('M2', 'n', 'a g b gnd', 3.3e-6), region: 'none' },
+        ],
+        elements: resistors(
+          ['g', 'a', 9.8e6],
+          ['g', 'a', 189],
+          ['b', 'gnd', 240],
+          ['a', 'vdd', 8.4e11],
+          ['b', 'vdd', 367],
+        ),
+      };
+      const { verdict, values } = run(file);
+      expect(verdict).toBe('feasible');
+      expect(values['V(g)']).toBeCloseTo(values['V(a)'], 9);
+      // The current of M2 can come only through R4.
+      expect((1.8 - values['V(a)']) / 8.4e11 / values['M2__id']).toBeCloseTo(1, 9);
+    });
+
+    it('finds the voltage of a node that only leakage currents reach', () => {
+      const file: Partial<FileSheet> = {
+        imposed: { vdd: 1.8 },
+        transistors: [{ ...sized('M0', 'n', 'a g b gnd', 8.7e-6), region: 'none' }],
+        elements: resistors(
+          ['g', 'b', 490],
+          ['a', 'vdd', 3.6e5],
+          ['a', 'gnd', 8e5],
+          ['b', 'gnd', 4.2e10],
+        ),
+      };
+      const { verdict, values } = run(file);
+      expect(verdict).toBe('feasible');
+      expect(values['V(g)']).toBeCloseTo(values['V(b)'], 9);
+      expect(values['V(b)'] / 4.2e10 / values['M0__id']).toBeCloseTo(1, 9);
+    });
+
+    it('takes the current of a resistor from its voltage, where a found resistance sets it', () => {
+      // R3 takes the difference of two currents of 54 mA, which are known to about 50 nA.
+      const found = { owner: 'choice', value: 'find', unit: 'Ohm' } as const;
+      const file: Partial<FileSheet> = {
+        imposed: { vdd: 1.8 },
+        params: [
+          { ...found, name: 'Ra', range: { min: 0.7, max: 16.3 } },
+          { ...found, name: 'Rb', range: { min: 1.3, max: 129 } },
+        ],
+        required: { 'V(a)': 1.53285, 'V(b)': 1.23039 },
+        transistors: [
+          { ...sized('M0', 'n', 'vdd g gnd gnd', 1.9e-5), region: 'none' },
+          { ...sized('M1', 'n', 'b c gnd gnd', 1e-5), region: 'none' },
+        ],
+        elements: [
+          ...resistors(
+            ['g', 'c', 5.3e6],
+            ['g', 'c', 1018],
+            ['c', 'a', 6.6e9],
+            ['a', 'vdd', 4.935],
+            ['c', 'gnd', 1.56e10],
+          ),
+          { name: 'Rab', kind: 'R', between: ['b', 'a'], value: 'Ra' },
+          { name: 'Rbg', kind: 'R', between: ['b', 'gnd'], value: 'Rb' },
+        ],
+      };
+      const { verdict, texts } = run(file);
+      expect(verdict).toBe('undetermined');
+      expect(texts).toEqual([
+        'The currents do not balance at nodes c and g together, so these values are not a solution of ' +
+          'the circuit.',
+      ]);
+    });
+  });
+
+  it('adds up the currents over the two nodes of a closed switch', () => {
+    // The two resistors divide the supply, and the switch between them has no voltage across it.
+    const file: Partial<FileSheet> = {
+      imposed: { vdd: 1.8 },
+      transistors: [{ ...sized('M0', 'n', 'c vdd b gnd', 1e-5), region: 'none' }],
+      elements: resistors(['c', 'vdd', 2e11], ['b', 'gnd', 2e11]),
+    };
+    const { verdict, values } = run(file);
+    expect(verdict).toBe('feasible');
+    expect(values['V(b)']).toBeCloseTo(0.9, 6);
+    // Within the tolerance of the two voltages, the current of the switch changes by nA. The resistors carry pA,
+    // so each node alone is as good as balanced at any voltage of the two.
+    const { warnings } = evaluateSheet(linesOf(file), n, byName, {
+      imposed: { 'V(b)': 0.6, 'V(c)': 0.6 + 1e-9 },
+    });
+    expect(warnings.map(({ message }) => message)).toContainEqual(
+      expect.stringContaining('the currents at nodes b, c together do not balance'),
+    );
   });
 
   it('keeps each voltage that the sheet calculates without the one past an end of a table', () => {
@@ -805,5 +1203,52 @@ describe('a circuit without an operating point', () => {
     };
     expect(at(true)).toEqual(['non-compliant', 'non-compliant', 'non-compliant']);
     expect(at(false)).toEqual(['no-operating-point', 'no-operating-point', 'infeasible']);
+  });
+});
+
+describe('a circuit with a size that is not possible', () => {
+  /** A common-source stage with a resistor at its source. */
+  const stage = (Rs: FileElement['value'], W = 1e-5): Partial<FileSheet> => ({
+    imposed: { vdd: 1.8, in: 0.7 },
+    params: [{ name: 'x', owner: 'choice', value: -1 }],
+    equations: [{ name: 'Rx', expr: '100*x', unit: 'Ohm' }],
+    transistors: [{ ...sized('M1', 'n', 'out in s gnd', W), region: 'none' }],
+    elements: [
+      { name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 5e3 },
+      { name: 'Rs', kind: 'R', between: ['s', 'gnd'], value: Rs },
+    ],
+  });
+  const problemsOf = (file: Partial<FileSheet>): string[] => {
+    const { verdict, values, warnings } = runSheet(linesOf(file), n, byName);
+    expect(verdict!.verdict).toBe('undetermined');
+    expect(values['V(out)']).toBeUndefined();
+    return warnings.map(({ message }) => message);
+  };
+
+  it('names a resistance below zero, also one that follows from typed values', () => {
+    for (const Rs of [-100, 'Rx', '50*x'])
+      expect(problemsOf(stage(Rs))).toContain('Component Rs: a resistance must be greater than 0.');
+    expect(evaluateSheet(linesOf(stage('Rx + 200')), n, byName).verdict!.verdict).toBe('feasible');
+  });
+
+  it('names one that a sheet sets in its block', () => {
+    const ports = ['vdd', 'in'];
+    const params = [{ name: 'x', owner: 'choice' as const, value: 1 }];
+    const cell = { ...stage('Rx'), ports, params, imposed: { vdd: null, in: null } };
+    const file = (x: string): Partial<FileSheet> => ({
+      imposed: { vdd: 1.8, in: 0.7 },
+      sheets: [{ name: 'cell', sheet: { formatVersion: 3, title: 'A stage', ...cell } }],
+      blocks: [{ name: 'A', ref: 'cell', ports: { vdd: 'vdd', in: 'in' }, params: { x } }],
+    });
+    expect(problemsOf(file('-2'))).toContain(
+      'Block A: component Rs: a resistance must be greater than 0.',
+    );
+    expect(evaluateSheet(linesOf(file('2')), n, byName).verdict!.verdict).toBe('feasible');
+  });
+
+  it('names a width below zero', () => {
+    expect(problemsOf(stage(100, -1e-6))).toContainEqual(
+      expect.stringMatching(/transistor M1 cannot be sized, because its width is −1\sµm\./),
+    );
   });
 });

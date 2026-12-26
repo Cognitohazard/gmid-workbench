@@ -1,9 +1,9 @@
 // Which operating point a sheet shows where the known sizes of its circuit give several.
 
 import { describe, expect, it } from 'vitest';
-import { runConditions } from '../corners';
+import { groupDevices, runConditions } from '../corners';
 import { SLOW, TYPICAL, deviceOf, devices } from '../corners/conditions.fixtures';
-import { signedMirrorDemo } from '../demo';
+import { scaleQuantities, signedMirrorDemo } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { lineText, noPointLine, textOf, type Line } from './describe';
 import { evaluateSheet, type EvaluateOptions } from './eval';
@@ -11,6 +11,7 @@ import type { FileSheet } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import { runSheet } from './index';
+import { table } from './library.fixtures';
 import { pointsText, type PointsText } from './pointstext';
 import type { ListedPoint, SheetResult } from './types';
 
@@ -324,10 +325,11 @@ describe('a circuit with several operating points', () => {
   });
 
   it('is undetermined where the sheet could not be calculated at a point that could pass', () => {
-    // The current of this device does not go to zero with V_DS, so the sheet has no numbers at the outer points.
-    const [res] = runConditions(
-      ...([linesOf(latch('none')), devices.n, [TYPICAL], deviceOf, undefined, TYPICAL] as const),
-    ).map(({ result }) => result!);
+    // At each outer point, one of the two logarithms has no number.
+    const checks = ['a', 'b'].map((node, i) =>
+      required(`ln(V(${node}) - 0.3)`, '>=', -10, `c${i}`),
+    );
+    const res = run(latch('none', { checks }));
     expect(res.designPoint!.verdict).toBe('undetermined');
     expect(res.values['V(a)']).toBeUndefined();
     const { shown, passing, unknown } = res.operatingPoints!;
@@ -337,6 +339,98 @@ describe('a circuit with several operating points', () => {
     );
     const [open] = res.designPoint!.failed;
     expect(textOf(open.cause, open).fix).toBeUndefined();
+  });
+
+  it('is undetermined where the circuit leaves the only one that was found', () => {
+    // The current of this device jumps where its V_DS goes through zero, so no current is zero at an outer point.
+    // The middle point is found, and the circuit does not stay there.
+    const [{ result }] = runConditions(
+      ...([linesOf(latch('none')), devices.n, [TYPICAL], deviceOf, undefined, TYPICAL] as const),
+    );
+    expect(result!.operatingPoints).toBeUndefined();
+    // The numbers are those of this point, because a designer sizes a latch there.
+    expect(result!.values['V(a)']).toBeCloseTo(result!.values['V(b)'], 9);
+    expect(result!.designPoint!.verdict).toBe('undetermined');
+    expect(textIn(noPointLine(result!.designPoint!)!)).toBe('another operating point is possible');
+    const [open] = result!.designPoint!.failed;
+    expect(textsOf(textOf(open.cause, open).body)).toEqual([
+      'The tool found one operating point, and the circuit can leave it.',
+      'Not every value of V(a) and V(b) was tried. Another operating point is possible.',
+    ]);
+  });
+
+  describe('where there can be others than the three that were found', () => {
+    // The current of the p-channel device jumps where its V_DS goes through zero.
+    const jumps: Readonly<Record<string, typeof n>> = { n, p: signedMirrorDemo(table) };
+    const onJump = Object.assign((name: string) => jumps[name], {
+      byPolarity: (polarity: 'n' | 'p') => [polarity],
+    });
+    const latches = (checks: FileSheet['checks']): Partial<FileSheet> => ({
+      ...latch('none'),
+      transistors: [
+        ...latch('none').transistors!,
+        sized('M3', 'p', 'c d vdd vdd', 1e-6, 'none'),
+        sized('M4', 'p', 'd c vdd vdd', 1e-6, 'none'),
+      ],
+      elements: [...latch('none').elements!, R('R3', 'c', 'gnd', 5e4), R('R4', 'd', 'gnd', 5e4)],
+      checks,
+    });
+    const at = (...checks: NonNullable<FileSheet['checks']>): SheetResult =>
+      evaluateSheet(linesOf(latches(checks)), n, onJump);
+    const untried =
+      'Not every value of V(c), V(d), V(a) and V(b) was tried. Another operating point is possible.';
+    /** The verdict of a sheet that takes none of its three points, with its texts. */
+    const openAt = (res: SheetResult) => {
+      const { operatingPoints, designPoint } = res;
+      expect(operatingPoints!.points).toHaveLength(3);
+      expect(operatingPoints!.shown).toBeUndefined();
+      expect(res.values['V(a)']).toBeUndefined();
+      const [open] = designPoint!.failed;
+      const { body, fix } = textOf(open.cause, open);
+      return {
+        verdict: designPoint!.verdict,
+        line: textIn(noPointLine(designPoint!)!),
+        body: textsOf(body),
+        fix,
+        list: textsOf(pointsText(operatingPoints!).sentences),
+      };
+    };
+
+    it('is undetermined if each one misses something', () => {
+      expect(openAt(at(required('V(a) + V(b)', '>=', 2)))).toEqual({
+        verdict: 'undetermined',
+        line: '3 operating points, and another one is possible',
+        body: [
+          'The tool found 3 operating points, and none of them meets every requirement.',
+          untried,
+        ],
+        list: ['KCL holds at each of them.', 'None of them meets every requirement.'],
+      });
+    });
+
+    it('is undetermined if the circuit leaves the only one that passes', () => {
+      const res = at(required('V(a)', '>=', 1));
+      expect(openAt(res)).toEqual({
+        verdict: 'undetermined',
+        line: '3 operating points, and another one is possible',
+        body: [
+          'The tool found 3 operating points. Only one of them meets every requirement, and the circuit can ' +
+            'leave it.',
+          untried,
+        ],
+        list: [
+          'KCL holds at each of them.',
+          'Only the 1st meets every requirement, and the circuit can leave it.',
+        ],
+      });
+      const { rows } = pointsText(res.operatingPoints!);
+      const [first, ...others] = rows.find(({ name }) => name === 'a')!.values;
+      expect([first, ...others].map((v) => parseFloat(v) >= 1 && !v.includes('m'))).toEqual([
+        true,
+        false,
+        false,
+      ]);
+    });
   });
 
   it('gives the same answer for any order and any name of its parts', () => {
@@ -352,9 +446,17 @@ describe('a circuit with several operating points', () => {
   });
 
   it('is chosen again at each condition', () => {
+    const slower = scaleQuantities(n, { id: 0.8, gm: 0.8, gds: 0.8, gmb: 0.8 });
+    const [device] = groupDevices(
+      ([TYPICAL, SLOW] as const).map((condition, i) => ({
+        ...[n, slower][i],
+        id: { device: 'n', condition },
+      })),
+    );
+    const pick = Object.assign(() => device, { ...deviceOf, nameOf: (x: string) => x });
     const keys = [TYPICAL, SLOW];
     const runs = runConditions(
-      ...([linesOf(latch('saturation')), devices.n, keys, deviceOf, TYPICAL] as const),
+      ...([linesOf(latch('saturation')), device, keys, pick, TYPICAL] as const),
     );
     expect(runs.map(({ result }) => result!.designPoint!.verdict)).toEqual([
       'compliant',
@@ -367,10 +469,9 @@ describe('a circuit with several operating points', () => {
       expect(points).toHaveLength(3);
       expect(passing).toMatchObject({ fits: 1 });
     }
-    // The current of this device does not go to zero with V_DS, so the sheet has no numbers at the outer points.
     const text = pointsText(runs[0].result!.operatingPoints!);
-    expect(textIn(text.rest)).toBe(': V(a) = 0 V or 1.2 V');
-    // Their voltages still say which transistor is out of its region.
+    expect(textIn(text.rest)).toBe(': V(a) = 26.87 mV or 1.2 V');
+    // At each outer point, one transistor is out of its region.
     const { points } = runs[0].result!.operatingPoints!;
     const outOf = points.flatMap(({ misses }) =>
       misses!.map((m) => m.kind === 'region' && m.device),

@@ -61,7 +61,7 @@ async function open(page: Page, sheet: { title: string }): Promise<Outside> {
     outside,
     cell,
     ends: async (param) => {
-      await expect(cell(param).locator('[data-end]')).toHaveCount(2, { timeout: 30_000 });
+      await expect(cell(param).locator('[data-end]')).toHaveCount(2);
       const texts = await cell(param).locator('[data-end], [data-limit]').allInnerTexts();
       return texts.map((text) => text.replace(/\s/g, ' '));
     },
