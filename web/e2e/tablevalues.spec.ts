@@ -328,6 +328,8 @@ test('table values: a store that an earlier build wrote opens with every table, 
 test('table values: a page that closes while it stores the tables of an earlier build again loses none', async ({
   page,
 }) => {
+  // The whole test takes 12 s alone and 23 s on a busy machine, close to the usual limit of 30 s.
+  test.setTimeout(60_000);
   // The list of an earlier build names each table by the hash of that build.
   let before: string[] = [];
   await earlierStore(page, (t) => {
@@ -371,7 +373,9 @@ test('table values: a page that closes while it stores the tables of an earlier 
   await page.evaluate(() => sessionStorage.setItem('closed', 'yes'));
   await page.reload();
   await expect.poll(async () => (await stored(page)).tables.length).toBe(9);
-  await expect(conditionChips(page)).toHaveCount(9);
+  // The page stores the other tables in their new form before it shows the nine. That took 2.5 s in a
+  // run of this test alone and 4.7 s on a busy machine.
+  await expect(conditionChips(page)).toHaveCount(9, { timeout: 20_000 });
   // Each is there once, under its present name, and the list says so.
   const { tables } = await stored(page);
   expect(tables.filter((k) => before.includes(k))).toEqual([]);
