@@ -3436,7 +3436,6 @@ const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
     case 'other-type':
       return t`${n} has a table of the other channel type`;
     case 'finger-open':
-    case 'several-fingers':
       return t`${n} has no finger width`;
     case 'finger-not-loaded':
       return t`${n} has no table for its finger width`;
@@ -4140,7 +4139,6 @@ const UNRESOLVED_TEXT: Record<
     t`Give ${blocks > 1 ? 'them' : 'it'} a device of ${blocks > 1 ? 'their' : 'its'} own channel type.`,
   ],
   'finger-open': fingerProblemText,
-  'several-fingers': (d, of) => fingerProblemText(d, of, false),
   'finger-not-loaded': fingerProblemText,
 };
 
@@ -4152,12 +4150,10 @@ interface UnresolvedOf extends Pick<Unresolved, 'candidates' | 'finger'> {
   readonly has?: Line;
 }
 
-/** Why no table is that of the finger width of some transistors, and the fix. `hasKey` says whether the
- *  sheet states a finger width, with or without a value. The app has no field to add one. */
+/** Why no table is that of the finger width of some transistors, and the fix. */
 export function fingerProblemText(
   device: Segment,
   { candidates = [], finger, has = t`it has` }: UnresolvedOf,
-  hasKey = true,
 ): [what: Line, fix: Line] {
   const loaded = t`${device} has tables for ${andLines(candidates.map((c) => t`${c}`))}`;
   if (finger === undefined) {
@@ -4165,9 +4161,7 @@ export function fingerProblemText(
     const remove = candidates.length > 1 ? t`, or remove the tables of the other widths` : t``;
     return [
       t`${has} no finger width, and ${loaded}`,
-      hasKey
-        ? t`Type the finger width of the sheet or of each transistor${remove}.`
-        : t`Remove the tables of the other widths.`,
+      t`Type the finger width of the sheet or of each transistor${remove}.`,
     ];
   }
   const width = quantityText(finger, 'm');

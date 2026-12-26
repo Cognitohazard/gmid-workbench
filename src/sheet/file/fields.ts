@@ -29,6 +29,7 @@ import {
   limitField,
   nodeField,
   quantityField,
+  sheetFinger,
   type Field,
   type UnitOf,
 } from './typed';
@@ -130,6 +131,7 @@ const readAt = (file: FileSheet, path: EntryPath): unknown => {
 /** The field for a number that gets a name, or undefined where `path` leads to another key. */
 export function fieldAt(file: FileSheet, path: EntryPath): Field | undefined {
   const [list, i, key, name] = path;
+  if (path.length === 1 && list === FINGER) return sheetFinger;
   if (path.length === 2 && list === 'imposed') return nodeField(String(i));
   if (path.length === 2 && list === 'required') {
     const node = nodeOfVoltage(String(i));

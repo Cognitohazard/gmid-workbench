@@ -69,6 +69,7 @@ export {
   byFinger,
   fingerName,
   fingerPart,
+  partFingerText,
   fingerText,
   fingerWidthOf,
   isSameFinger,
@@ -691,8 +692,7 @@ export type ConditionIssueKind =
  *  - `ambiguous-condition`: two or more tables of `device` claim this condition.
  *  - `incompatible-table`: the tables of `device` do not sweep the same axes, so none projects.
  *  - `finger-width`: the tables of `device` are for the finger widths `loaded` [m], and none is for
- *    `finger`; without `finger`, there are several and the blocks have none. `hasNoKey`: the sheet
- *    states none, not even one without a value.
+ *    `finger`; without `finger`, there are several and the blocks have none.
  *  - `invalid-sheet-or-ref`: validation found an error; `on` is the item it is on, in the item list
  *    the declined run carries (ConditionRun.items), the same list and cause the sheet shows.
  *  - `runtime-evaluation`: the run did not complete; `on` is the failed items whose number is not
@@ -722,7 +722,6 @@ export type ConditionIssue =
       readonly device: string;
       readonly finger?: number;
       readonly loaded: readonly number[];
-      readonly hasNoKey?: true;
     } & AskedBy)
   | { readonly kind: 'invalid-sheet-or-ref'; readonly on: readonly ItemRef[] }
   | { readonly kind: 'runtime-evaluation'; readonly on: readonly ItemRef[] }
@@ -961,7 +960,6 @@ function preflightTables(
     if (!issue || (issue.kind === 'finger-width' && !isRead)) continue;
     issues.push({
       ...issue,
-      ...(issue.kind === 'finger-width' && finger === undefined ? { hasNoKey: true } : {}),
       ...(transistors.length ? { transistors } : {}),
     });
     isOwnTold ||= !transistors.length;
@@ -986,7 +984,7 @@ interface PreparedRun {
 }
 
 /** The channel type a device's tables declare (the first that declares one). */
-const channelOf = (d: CharacterizedDevice): 'n' | 'p' | undefined =>
+export const channelOf = (d: CharacterizedDevice): 'n' | 'p' | undefined =>
   d.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
 
 /** The sheet as the engine evaluates it for `primaryDevice` (bindDeclaredPolarity, which every
@@ -1577,7 +1575,7 @@ function runPrepared(
           ownDevice: {
             name: ownName(),
             ...(own.kind === 'finger-width'
-              ? fingerProblem(own.finger, own.loaded, !own.hasNoKey)
+              ? fingerProblem(own.finger, own.loaded)
               : { problem: unresolvedOf(own) }),
           },
         })
@@ -1677,7 +1675,7 @@ const unresolvedOf = (issue: ConditionIssue): UnresolvedDevice => {
     case 'incompatible-table':
       return 'incompatible';
     case 'finger-width':
-      return fingerProblem(issue.finger, issue.loaded, !issue.hasNoKey).problem;
+      return fingerProblem(issue.finger, issue.loaded).problem;
     default:
       return 'not-at-condition';
   }

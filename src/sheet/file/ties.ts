@@ -112,6 +112,17 @@ export function withLengthsTied(file: FileSheet, index: number): FileSheet {
   return next;
 }
 
+/** The transistor that the one at `index` matches: it takes its width from it, and both have one type and one
+ *  table. So both have one finger width, unless the one at `index` states its own. */
+function matchOf({ sheet, design }: Pair, index: number): string | undefined {
+  const all = transistorsOf(sheet);
+  const { name, type, placed } = all[index] ?? {};
+  const of = widthTie(sheet, index)?.of;
+  if (of === undefined || placed !== undefined) return of;
+  const [own, its] = [name, of].map((part) => design.tables?.[String(part)]);
+  return all.find((t) => t.name === of)?.type === type && own === its ? of : undefined;
+}
+
 /** Why some transistors stand together. Those with `tied widths` have widths in a ratio. */
 export type TiedKind =
   | 'current mirror'
@@ -269,6 +280,24 @@ function lengthRootOf(file: FileSheet, index: number): number {
   return first;
 }
 
+/** The finger width that the transistor at `index` has from the one that it matches: a number of the design, or
+ *  what the sheet says. Undefined where it states its own, and where it has the one of the sheet. */
+function fingerFrom(pair: Pair, index: number): string | number | undefined {
+  const { sheet } = pair;
+  const all = transistorsOf(sheet);
+  const said = (i: number) => statedAt(pair, ['transistors', i, FINGER]).value;
+  const seen = new Set<number>();
+  let [i, width] = [index, said(index)];
+  for (let of = matchOf(pair, i); of !== undefined; of = matchOf(pair, i)) {
+    if (width !== undefined && width !== `${of}.${FINGER}`) break;
+    seen.add(i);
+    i = all.findIndex((t) => t.name === of);
+    if (seen.has(i)) return undefined;
+    width = said(i);
+  }
+  return i === index ? undefined : width;
+}
+
 /**
  * The pair in which each transistor of `indices` states its own sizes, or its own length where it takes
  * only that from another one. They start as those of the transistor that it was tied to, so the design
@@ -280,13 +309,14 @@ export function untied(pair: Pair, indices: readonly number[]): Pair {
   let next = pair;
   const isTied = (i: number): boolean => !!widthTie(sheet, i) || lengthTie(sheet, i) !== undefined;
   for (const i of indices.filter(isTied)) {
-    const { placed, W, L, ...own } = transistorsOf(sheet)[i];
+    const { placed, W, L, Wf, ...own } = transistorsOf(sheet)[i];
     const { first, factors } = rootOf(pair, i);
     const path = ['transistors', i];
     const from = ['transistors', first];
     const kept = {
       ...(lengthTie(sheet, i) === undefined ? { L } : {}),
       ...(widthTie(sheet, i) ? {} : { W }),
+      ...(Wf === `${matchOf(pair, i)}.${FINGER}` ? {} : { Wf }),
     };
     const { region } = transistorsOf(sheet)[first];
     const shared = placed === undefined ? {} : { region };
@@ -297,13 +327,13 @@ export function untied(pair: Pair, indices: readonly number[]): Pair {
       for (const key of ['headroom', 'simplifications'] as const)
         next = withPart(next, key, path, ofPart(pair, key, from));
     }
-    for (const q of [...QUANTITIES, ...(placed === undefined ? [] : [FINGER])]) {
+    for (const q of QUANTITIES) {
       const isStated = at(filled(next), [...path, q]) !== undefined;
       const source = q === 'L' ? ['transistors', lengthRootOf(sheet, i)] : from;
       const said =
         OF_ITS_PLACE.has(q) || isStated ? undefined : statedAt(pair, [...source, q]).value;
       if (said === undefined) continue;
-      const by = isOfPoint(q) || q === FINGER ? [] : factors;
+      const by = isOfPoint(q) ? [] : factors;
       const times = by.reduce((x, factor) => x * Number(factor), 1);
       const address = `${String(own.name)}.${q}`;
       if (said === FIND || by.includes(FIND)) next = inDesign(next, address, { value: FIND });
@@ -311,6 +341,10 @@ export function untied(pair: Pair, indices: readonly number[]): Pair {
         next = inDesign(next, address, { value: rounded(said * times) });
       else next = inSheet(next, [...path, q], product(by, String(said)));
     }
+    const finger = fingerFrom(pair, i);
+    if (typeof finger === 'number')
+      next = inDesign(next, `${String(own.name)}.${FINGER}`, { value: finger });
+    else if (finger !== undefined) next = inSheet(next, [...path, FINGER], finger);
     next = withoutUnread(next, factorIn(sheet, [...path, 'W']));
   }
   return next;

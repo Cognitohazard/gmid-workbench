@@ -6,7 +6,7 @@
 
 import { extraScalar } from './condition';
 import type { AnyTable } from './types';
-import { formatQuantity, UNIT_SPACE } from './units';
+import { fewNames, formatQuantity, UNIT_SPACE } from './units';
 
 /** How near two finger widths are that count as one, as a fraction of the wider one. */
 const SAME = 1e-3;
@@ -38,6 +38,24 @@ export function fingerOfTables(
 
 /** A finger width as a reader sees it. */
 export const fingerText = (width: number): string => formatQuantity(width, 'm');
+
+/** What a result says of transistors that are narrower than one finger of their table, which has fingers of
+ *  `finger` [m]. A long list names a few of them. */
+export function partFingerText(
+  transistors: readonly string[],
+  table: string,
+  finger: number,
+): string {
+  const [is, a, it] =
+    transistors.length > 1
+      ? ['are', 'wider transistors', 'them']
+      : ['is', 'a wider transistor', 'it'];
+  return (
+    `${fewNames(transistors)} ${is} narrower than one finger of the table ${table}, ` +
+    `${fingerText(finger)}. The table describes ${a}. ` +
+    `Give ${it} a narrower finger, or load a table for one.`
+  );
+}
 
 /** The finger width of a table as a part of its name. Empty where its device has tables of one, the widths
  *  in `loaded`. */

@@ -104,8 +104,19 @@ function withoutTransistor(pair: Pair, index: number): Pair {
     return { sheet: next, design };
 
   const isSize = (key: string): boolean => QUANTITIES.includes(key) && !OF_ITS_PLACE.has(key);
+  const isOnTable = (other: Partial<FileSized>): boolean =>
+    other.type === type && design.tables?.[String(other.name)] === design.tables?.[name];
   /** What the removed one states, in the sheet or in the design. */
-  const whole = at(filled(pair), ['transistors', index]) as Partial<FileSized>;
+  const inFields = filled(pair);
+  const whole = at(inFields, ['transistors', index]) as Partial<FileSized>;
+  // A transistor that matches the removed one has its finger width without saying so. It says so from here on,
+  // and so it keeps the finger width.
+  if (whole.Wf !== undefined)
+    for (const t of listOf(inFields, 'transistors') as Partial<FileSized & FilePlaced>[]) {
+      const matches = t.placed === undefined && widthFrom(t.W)?.of === name && isOnTable(t);
+      if (matches && t.Wf === undefined)
+        next = withEntry(next, [...entryOf(next, 'part', t.name)!, FINGER], `${name}.${FINGER}`);
+    }
   const sizes = Object.fromEntries(Object.entries(gone).filter(([key]) => isSize(key)));
   const isSame = (said: unknown, quantity: string): boolean =>
     typeof said === 'string' && said.trim() === `${name}.${quantity}`;
@@ -126,8 +137,7 @@ function withoutTransistor(pair: Pair, index: number): Pair {
     (t) =>
       isSame(t.W, 'W') &&
       (isSame(t.L, 'L') || (t.L !== undefined && t.L === gone.L)) &&
-      t.type === type &&
-      design.tables?.[String(t.name)] === design.tables?.[name],
+      isOnTable(t),
   );
   const partner = second >= 0 ? second : tied;
   if (partner >= 0) {

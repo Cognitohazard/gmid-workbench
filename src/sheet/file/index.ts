@@ -34,7 +34,7 @@ export {
   type TooMany,
 } from '../count';
 export { differencesOf, versionOf, type Difference } from './compare';
-export type { LinedSheet } from '../lines';
+export { FINGER, type LineEntry, type LinedSheet } from '../lines';
 export { at, entryOf, listOf, nodesOf, readsOf, withEntry } from './entries';
 export { fieldAt, fieldsOf, ownName, unitsIn, unitsOfNumber } from './fields';
 export {
