@@ -596,7 +596,7 @@ export function withPointsRead(doc: LinedSheet, imposed: readonly string[] = [])
 const POINTS_READ = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
 const STATED = new WeakMap<LinedSheet, LinedSheet>();
 
-/** A sheet as its file states it, before withPointsRead. */
+/** A sheet as its file states it, before withPointsRead and withSearches. */
 export const asStated = (doc: LinedSheet): LinedSheet => STATED.get(doc) ?? doc;
 
 /** The names that some expressions of a sheet read, with those that its values and equations read on the
@@ -622,7 +622,10 @@ export function withSearches(asked: Asked): LinedSheet {
     return found.length ? { ...below, params: [...others, ...found] } : below;
   };
   const out = within(asked.doc, '');
-  if (out !== asked.doc) sameStructure(out, asked.doc);
+  if (out !== asked.doc) {
+    STATED.set(out, asStated(asked.doc));
+    sameStructure(out, asked.doc);
+  }
   return out;
 }
 

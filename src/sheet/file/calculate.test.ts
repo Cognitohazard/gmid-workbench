@@ -130,6 +130,46 @@ describe('a sheet that differs from another one in typed values', () => {
       expect(sizesOf(a)).toEqual(sizesOf(b));
     },
   );
+
+  it('keeps no proof that rests on the values of the other one', () => {
+    const run = (lines: LinedSheet) =>
+      evaluateLines(lines, table, undefined, { settings, rangePoint: 'none' });
+    /** A pair whose gm asks for a tail current of 2*I_ref. The tail current ends at 10 µA. */
+    const pair = (title: string, { I_ref, ratio }: Record<'I_ref' | 'ratio', number>): LinedSheet =>
+      linesOf(
+        ota({
+          title,
+          required: { '2*M1.gm': '60*I_ref' },
+          params: [
+            { name: 'I_ref', owner: 'spec', value: I_ref, unit: 'A' },
+            { name: 'ratio', owner: 'choice', value: ratio, unit: 'S/A' },
+            {
+              ...{ name: 'I_tail', owner: 'choice', value: 'find', unit: 'A' },
+              range: { min: 1e-6, max: 1e-5 },
+            } as FileChoice,
+          ],
+          transistors: ota().transistors!.map((t) =>
+            t.name === 'M3' ? ({ ...t, gm_id: 'ratio' } as FileTransistor) : t,
+          ),
+        }),
+      );
+    // The first one needs 20 µA. In the second one, the gm/ID of the mirror is past its table.
+    const [high, past] = [
+      { I_ref: 1e-5, ratio: 10 },
+      { I_ref: 2e-6, ratio: 60 },
+    ];
+    for (const [title, first, next, verdict] of [
+      ['down', high, past, 'undetermined'],
+      ['up', past, high, 'infeasible'],
+    ] as const) {
+      run(pair(title, first));
+      const edited = pair(title, next);
+      expect(structureOrigin(edited)).not.toBe(edited);
+      const [is, alone] = [edited, structuredClone(edited)].map(run);
+      expect(is.verdict!.verdict).toBe(verdict);
+      expect(is.verdict).toEqual(alone.verdict);
+    }
+  });
 });
 
 describe('a circuit with the choices of its designer and nothing more', () => {
