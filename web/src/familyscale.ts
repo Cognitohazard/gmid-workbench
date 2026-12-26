@@ -5,8 +5,7 @@
 
 import { LENGTH_AXIS, MAX_SLOTS } from './dashboard';
 
-/** The most values a family can have for its curves to be picked one by one with buttons. A denser
- *  family is drawn on the colour scale or sampled. */
+/** The most values whose switches all stand in one row. A longer row folds (createFold). */
 export const PICK_MAX = 16;
 
 /** Whether the family is placed by its logarithm. `min` is its smallest value. */

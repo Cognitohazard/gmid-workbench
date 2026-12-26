@@ -61,6 +61,13 @@ export function solveFailureOf(c: Cause): SolveFailure {
         because: becauseOf(c.data),
         endsRead: c.kind === 'no-solution' ? true : c.data.endsRead,
       };
+    case 'no-point':
+      return {
+        kind: 'not-settled',
+        unknowns: c.data.members.map((m) => m.unknown),
+        why: 'no-point',
+        message,
+      };
     case 'did-not-settle':
       return {
         kind: 'not-settled',

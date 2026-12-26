@@ -115,6 +115,7 @@
     type ItemRef,
     type Line,
     type NamedMargin,
+    noPointLine,
     type Segment,
     type Verdict,
     VERDICT_WORDS,
@@ -2181,6 +2182,9 @@
   };
   /** Whether a row's own point has no margin to report, so that the row gives the reason. */
   const unread = (r: ConditionRun): boolean => !passes(r.points[0]) && !pointCheck(r, 0);
+  /** That a circuit with fixed sizes has no operating point at a condition. */
+  const noPointIn = ({ points: [{ verdict }] }: ConditionRun): Line | undefined =>
+    verdict && noPointLine(verdict);
   /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
    *  read gives its reason here, and any other gives its margins. The rest of the reason is one
    *  click away (runDetail). */
@@ -2188,7 +2192,7 @@
     const load = r.design === 'sized' ? loadContext(r.result?.verdict?.verdict) : '';
     if (load) return [{ text: `${capital(VERDICT_WORDS.undetermined)}${load}` }];
     if (unread(r)) {
-      const [why] = pointLines(r, r.points[0]);
+      const why = noPointIn(r) ?? pointLines(r, r.points[0])[0];
       return why ? [{ text: lineText(why) }] : [];
     }
     const { centre, end } = rowPoints(r);
@@ -2242,7 +2246,7 @@
   /** The rest of a row's reason, behind its "why": the detail and the fix of the condition's own
    *  reason, or the whole reason of the range end that the row names with no margin. */
   const runDetail = (r: ConditionRun): readonly Line[] => {
-    if (unread(r)) return pointLines(r, r.points[0]).slice(1);
+    if (unread(r)) return pointLines(r, r.points[0]).slice(noPointIn(r) ? 0 : 1);
     const { end } = rowPoints(r);
     return end && !end.at ? pointLines(r, end.pt) : [];
   };
@@ -2457,11 +2461,19 @@
       missingDevices.length + missingTypes.length + unchosenTypes.length + rows.unsupported.length >
         0,
   );
+  /** The verdict that the line under the title gives the reason of, in a sheet file that nothing else stops. */
+  const openVerdict = $derived(
+    !rows || sheetVerdict !== 'undetermined' || openItems || isStopped
+      ? undefined
+      : (openPoints[0]?.verdict ?? shownVerdict),
+  );
+  /** That a circuit with fixed sizes has no operating point, where only this keeps the verdict undetermined. */
+  const noPoint = $derived(openVerdict && noPointLine(openVerdict));
   /** The values of a sheet file for which no search has a result, where only they keep the verdict
    *  undetermined. One that was found outside its range has a number, and the reason names both. */
   const noValueFor = $derived.by((): ComponentProps<typeof OpenItems>['items'] => {
-    if (!rows || sheetVerdict !== 'undetermined' || openItems || isStopped) return [];
-    const failed = (openPoints[0]?.verdict ?? shownVerdict)?.failed ?? [];
+    if (!rows || noPoint) return [];
+    const failed = openVerdict?.failed ?? [];
     const isMissing = ({ kind, path, cause }: (typeof failed)[number]): boolean =>
       kind === 'search' && !path.length && cause.kind !== 'outside-range';
     if (!failed.every(isMissing)) return [];
@@ -2475,7 +2487,7 @@
     if (noPointAt && sheetVerdict === 'non-compliant') return { lead: [], rest: noPointAt.lines };
     if (nearProof) return { lead: [], rest: nearProof.lines };
     const [first, ...others] = openPoints;
-    const nLead = noValueFor.length ? 0 : 1;
+    const nLead = noPoint || noValueFor.length ? 0 : 1;
     if (first)
       return {
         lead: marked(first.lines.slice(0, nLead), first.at, '0'),
@@ -2488,7 +2500,7 @@
         ],
       };
     // The values to correct take the place of the reason in the line.
-    const isNamed = toCorrect.length > 0 || noValueFor.length > 0;
+    const isNamed = toCorrect.length > 0 || !!noPoint || noValueFor.length > 0;
     const [lead, rest] = isNamed ? [[], reasonLines] : splitLead(reasonLines);
     return { lead: marked(lead, home, '0'), rest: marked(rest, home, '1') };
   });
@@ -3556,6 +3568,12 @@
   const wireRows = $derived(
     Object.entries(result?.nodes?.levels ?? {}).sort(([, a], [, b]) => a.level - b.level),
   );
+  /** What a value without a typed range was searched over, by the quantity that the tables hold. */
+  const HELD_WORDS = {
+    l: 'the lengths the table holds',
+    gm_id: 'the gm/ID the table holds',
+    vds: 'the V_DS the tables hold',
+  } as const;
   /** Where a solved param was searched, in a few words; the engine's own sentence is its title. */
   const searchText = (r: SolveRange, unit: string | undefined): string => {
     const q = (v: number): string => formatQuantity(v, unit);
@@ -3565,7 +3583,7 @@
       r.from === 'wiring' && r.wiring
         ? `between ${r.wiring.below} and ${r.wiring.above}${mine ? `, ${mine}` : ''}`
         : r.from === 'table'
-          ? 'the lengths the table holds'
+          ? HELD_WORDS[r.quantity ?? 'l']
           : 'your range';
     const out = r.outside !== undefined ? ' · found outside your range' : '';
     return `${span}: ${where}${out}`;
@@ -3783,9 +3801,8 @@
     c: SheetBlockReport | undefined,
     within: readonly string[],
   ): readonly Line[] => {
-    // A block in a sized run carries a design verdict, one in a corner check that of a sized design;
-    // a block that was not calculated carries neither.
-    const v = c?.verdict ?? c?.sizedVerdict;
+    // A block that was not calculated has no verdict.
+    const v = c?.verdict;
     if (!v) {
       const own = c?.items?.find((i) => i.kind === 'sheet' && !i.path.length);
       return own && own.status !== 'ok' ? findingLines(describeItem(own, within)) : [];
@@ -4499,7 +4516,9 @@
           {#if openItems}{@render word()}<OpenItems
               {...openItems}
               onGo={clickField}
-            />{:else if noValueFor.length}{@render word()}<OpenItems
+            />{:else if noPoint}{@render word()}
+            <span data-no-point>· {@render line(noPoint)}</span
+            >{:else if noValueFor.length}{@render word()}<OpenItems
               items={noValueFor}
               kind="not found"
               onGo={goToField}

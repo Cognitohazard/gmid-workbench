@@ -32,6 +32,7 @@ import { docExpressions } from './sites';
 import { hasRange } from './relations';
 import {
   type CircuitGraph,
+  isSetByGm,
   treeOf,
   type Level,
   SheetTree,
@@ -520,6 +521,7 @@ export function openCircuit(asked: Asked): Circuit {
  * A sheet from a file where each operating point that the tool finds without a range is what the circuit
  * gives. A file states `gm_id: g` with `g` to find. The line is then calculated as one that leaves out its
  * gm/ID, and `g` is the gm/ID that the transistor has. A second line that states `g` follows the first one.
+ * A line that states its gm gives its current in the same way, where that needs no search.
  * A value that a requirement reads follows from that requirement, so it stays as it is. So does one of
  * `imposed`, the values that the run sets, by their paths.
  */
@@ -539,13 +541,27 @@ export function withPointsRead(doc: LinedSheet, imposed: readonly string[] = [])
     isLine(b) || !b.doc || b.params ? b : { ...b, doc: withPointsRead(b.doc, within(b.name)) },
   );
   const set = new Set(imposed);
-  const required = namesBehind(doc, Object.entries(doc.required ?? {}).flat());
+  const sides = Object.entries(doc.required ?? {}).flat();
+  // A requirement on a gm reads the gm/ID of the transistor too (openOf in structure.ts).
+  const points = doc.transistors.flatMap((line) =>
+    isSetByGm(line) && sides.some((side) => side.trim() === joinProvide(line.name, 'gm'))
+      ? (line.states.gm_id?.written ?? [])
+      : [],
+  );
+  const required = namesBehind(doc, [...sides, ...points]);
   const from = new Map<string, { line: string; quantity: string }>();
+  const gives = ({ states }: TransistorLine, q: string, name: string): boolean =>
+    q === 'id'
+      ? !!states.gm && !treeOf(doc).graph.searched.flat().includes(name)
+      : q !== 'L' && widthInvariant(q);
   for (const { name, open, range } of doc.params) {
-    if (open !== 'find' || hasRange({ range }) || required.has(name) || set.has(name)) continue;
+    if (open !== 'find' || required.has(name) || set.has(name)) continue;
     for (const line of doc.transistors) {
       const quantity = Object.keys(line.states).find(
-        (q) => q !== 'L' && widthInvariant(q) && line.states[q]?.written.trim() === name,
+        (q) =>
+          line.states[q]?.written.trim() === name &&
+          (q === 'id' || !hasRange({ range })) &&
+          gives(line, q, name),
       );
       if (quantity && !from.has(name)) from.set(name, { line: line.name, quantity });
     }

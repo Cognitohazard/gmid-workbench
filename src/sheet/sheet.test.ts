@@ -564,7 +564,7 @@ describe('evaluateSheet — closing a bias loop', () => {
     // block's sheet does alone.
     const child = { ...loop(), provides: ['vstar_actual'] };
     const res = evaluated(around('c', child, {}, { ports: {} }), dev);
-    expect(res.blocks?.[0]?.verdict?.verdict).toBe('feasible');
+    expect(res.blocks?.[0]?.verdict?.verdict).toBe('compliant');
     expect(res.values.c__vstar_actual).toBeCloseTo(evaluated(loop(), dev).values.vstar_est, 6);
   });
 
@@ -599,7 +599,7 @@ describe('evaluateSheet — closing a bias loop', () => {
       dev,
     );
     expect(res.blocks).toHaveLength(8);
-    expect(res.blocks?.every((c) => c.verdict?.verdict === 'feasible')).toBe(true);
+    expect(res.blocks?.every((c) => c.verdict?.verdict === 'compliant')).toBe(true);
     expect(res.verdict?.verdict).toBe('feasible');
   });
 
@@ -1266,7 +1266,7 @@ describe('composition — blocks and the scalars they provide', () => {
     expect(res.blocks).toHaveLength(1);
     const cs = res.blocks![0];
     expect(cs.name).toBe('cs');
-    expect(cs.verdict?.verdict).toBe('feasible');
+    expect(cs.verdict?.verdict).toBe('compliant');
     // the provided scalars are visible in the parent scope as cs__*
     expect(res.values['cs__av0']).toBeCloseTo(cs.provides.av0, 12);
     // the parent's author math composed them: Av == av0 · cs__av0 (the cascode gain)
@@ -1307,8 +1307,8 @@ describe('composition — blocks and the scalars they provide', () => {
       linesOfFile(around('k', child, {}, device ? { device } : {}));
     const wide = generateDemoDevice({ W: 40e-6, vds: { min: 0, max: 1.2, step: 0.3 } });
     const resolve = (id: string) => (id === 'wide' ? wide : undefined);
-    expect(runSheet(parent('wide'), dev, resolve).blocks![0].verdict?.verdict).toBe('feasible'); // resolved
-    expect(runSheet(parent(undefined), dev, resolve).blocks![0].verdict?.verdict).toBe('feasible'); // inherited
+    expect(runSheet(parent('wide'), dev, resolve).blocks![0].verdict?.verdict).toBe('compliant'); // resolved
+    expect(runSheet(parent(undefined), dev, resolve).blocks![0].verdict?.verdict).toBe('compliant'); // inherited
 
     // A named device the resolver cannot supply fails closed with a clear, attributed message.
     const missing = runSheet(parent('missing'), dev, resolve);
@@ -2189,7 +2189,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
 
   it('a child that declares its own vds sizes cleanly through composition', () => {
     const res = evaluated(around('cs', stated({ vds: 0.6 }, { provides: ['M1.id'] })), dev3);
-    expect(res.blocks?.[0].verdict?.verdict).toBe('feasible');
+    expect(res.blocks?.[0].verdict?.verdict).toBe('compliant');
     expect(m1Of(res.blocks![0]).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
     expect(res.values.cs__M1__id).toBeGreaterThan(0);
   });
@@ -2681,7 +2681,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const [pair, load] = res.blocks!;
       expect(pair.verdict?.verdict).toBe('undetermined');
       expect(m1Of(pair).sizing?.ok).toBe(false);
-      expect(load.verdict?.verdict).toBe('feasible');
+      expect(load.verdict?.verdict).toBe('compliant');
       expect(m1Of(load).sizing?.ok).toBe(true);
       // One error, in the sizing's words, naming the transistor of the block.
       const refused =
@@ -4816,7 +4816,7 @@ describe('operating range — the sized design asked at each range end, apart fr
     // The low end of the block would have no answer.
     const res = ran(around('amp', { ...mk({ ends: unreached }), provides: ['y'] }), dev);
     expect(res.verdict?.verdict).toBe('feasible'); // the child's base run is feasible; its range ends never ran
-    expect(res.blocks?.[0].verdict?.verdict).toBe('feasible');
+    expect(res.blocks?.[0].verdict?.verdict).toBe('compliant');
     expect(res.warnings.some((w) => /not evaluated in composition/.test(w.message))).toBe(true);
   });
 
@@ -5695,15 +5695,15 @@ describe('a block whose inputs failed', () => {
     expect(res.withheld).toMatchObject({ a__M1__W: 'a', b__M1__W: 'a' });
   });
 
-  /** A transistor whose current and gm/ID are solved params with no range: its solve is refused. */
+  /** A transistor whose current and its factor are solved params with no range: its solve is refused. */
   const unranged = olderForm({
     title: 'm',
     polarity: 'n',
     params: [
       { name: 'I', value: 10e-6, designConstraint: { lhs: 'W', rhs: '1e-6' } },
-      { name: 'G', value: 10, designConstraint: { lhs: 'vgs', rhs: '0.5' } },
+      { name: 'K', value: 1, designConstraint: { lhs: 'vgs', rhs: '0.5' } },
     ],
-    givens: { L: '0.5e-6', id: 'I', gm_id: 'G', vds: '0.6' },
+    givens: { L: '0.5e-6', id: 'I*K', gm_id: '10', vds: '0.6' },
     equations: [],
     checks: [],
   });
@@ -5711,8 +5711,8 @@ describe('a block whose inputs failed', () => {
     const res = runSheet(olderForm(notACircuit(unranged)), dev);
     const said = res.warnings.filter((w) => /Give .* a range, with its minimum/.test(w.message));
     expect(said).toHaveLength(1);
-    expect(said[0].message).toMatch(/Give I and G a range,/);
-    expect(res.solve).toMatchObject({ kind: 'not-settled', unknowns: ['I', 'G'] });
+    expect(said[0].message).toMatch(/Give I and K a range,/);
+    expect(res.solve).toMatchObject({ kind: 'not-settled', unknowns: ['I', 'K'] });
   });
 });
 

@@ -11,12 +11,15 @@ import {
   overlayTable,
   pickQuantity,
   pickSheet,
+  dashMenu,
+  typeLength,
   selectTable,
   addSheet,
   sheetTab,
   chartMenu,
   closeChartMenu,
   lengthSwitches,
+  foldButton,
 } from './helpers';
 
 /** A label as the chart publishes it (data-end-labels); clear is set for one inside the plot. */
@@ -327,6 +330,159 @@ test('viewer: an overlay is drawn for the lengths that are on, and hidden on the
   await expect(p0.locator('.pslice')).toContainText('+ 1 overlaid');
 });
 
+test('viewer: with 39 lengths, the row shows the drawn ones, and + length opens the rest', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles('e2e/fixtures/demo-dense-l.mostab.csv');
+  await confirmImport(page);
+  const p0 = page.locator('.grid .panel').first();
+  const chips = lengthSwitches(page);
+  const fold = foldButton(page);
+  const chip = (l: string) => chips.filter({ hasText: new RegExp(`^${l}$`) });
+  // Four lengths evenly spaced by logarithm, on stored lengths, drawn one by one.
+  const opening = ['150\u00a0nm', '350\u00a0nm', '850\u00a0nm', '2\u00a0µm'];
+  await expect(chips).toHaveText(opening);
+  await expect(p0.locator('.cbar')).toHaveCount(0);
+  await expect(fold).toHaveText('+ length');
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+
+  // A length that is hidden in the closed row keeps its place, and a second click brings it back.
+  const last = await chip('2\u00a0µm').boundingBox();
+  await chip('350\u00a0nm').click();
+  await expect(chips).toHaveText(opening);
+  await expect(chip('350\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => curves(p0)).not.toContain('L = 350\u00a0nm');
+  expect(await chip('2\u00a0µm').boundingBox()).toEqual(last);
+  await chip('350\u00a0nm').click();
+  await expect.poll(() => curves(p0)).toContain('L = 350\u00a0nm');
+  await chip('350\u00a0nm').click();
+
+  // Open, every length has a switch, and the row stays open while several are chosen. The focus stays
+  // on the button.
+  await fold.focus();
+  await page.keyboard.press('Enter');
+  await expect(chips).toHaveCount(39);
+  await expect(fold).toHaveText('close');
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(fold).toBeFocused();
+  await chip('280\u00a0nm').click();
+  await chip('600\u00a0nm').click();
+  await chip('850\u00a0nm').click();
+  await expect(chips).toHaveCount(39);
+  // Closed again, the row holds what is drawn, without the lengths that were hidden before.
+  await fold.focus();
+  await page.keyboard.press('Enter');
+  await expect(fold).toBeFocused();
+  const chosen = ['150\u00a0nm', '280\u00a0nm', '600\u00a0nm', '2\u00a0µm'];
+  await expect(chips).toHaveText(chosen);
+
+  // The length of the transistor stands in the row, also where no table holds it.
+  await typeLength(page, '333n');
+  await expect(chips).toHaveText(['150\u00a0nm', '280\u00a0nm', '333\u00a0nm', ...chosen.slice(2)]);
+  await expect(page.locator('[data-lengths] .own')).toHaveText('333\u00a0nm');
+  await page.reload();
+  await expect(chips).toHaveText(['150\u00a0nm', '280\u00a0nm', '333\u00a0nm', ...chosen.slice(2)]);
+});
+
+test('viewer: a hidden length leaves the closed row when the tab changes', async ({ page }) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles('e2e/fixtures/demo-dense-l.mostab.csv');
+  await confirmImport(page);
+  const chips = lengthSwitches(page);
+  await chips.filter({ hasText: '350\u00a0nm' }).click();
+  await expect(chips).toHaveCount(4);
+  await (await dashMenu(page)).locator('.tab.add').click();
+  await expect(chips).toHaveCount(0);
+  await (await dashMenu(page)).locator('.tab').first().click();
+  await expect(chips).toHaveText(['150\u00a0nm', '850\u00a0nm', '2\u00a0µm']);
+});
+
+test('viewer: with 39 lengths, a corner is drawn over the picked ones', async ({ page }) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles([
+      'e2e/fixtures/demo-dense-l.mostab.csv',
+      'e2e/fixtures/demo-dense-l-ss.mostab.csv',
+    ]);
+  await confirmImport(page);
+  await selectTable(page, 'nmos_dense', 'tt');
+  await overlayTable(page, 'nmos_dense', 'ss@-40');
+  await page.keyboard.press('Escape');
+  const p0 = page.locator('.grid .panel').first();
+  await expect(lengthSwitches(page)).toHaveCount(4);
+  await expect(p0.locator('[data-chart-key] > span')).toHaveCount(8);
+  await chartMenu(p0);
+  await p0.locator('.plegend button').click();
+  await expect(p0.locator('[data-overlay-hidden]')).toHaveText(
+    '! The color scale shows one table, so the overlay is hidden. Pick curves to show it.',
+  );
+});
+
+test('viewer: one curve for each V_DS leaves out 0 V, where gm/ID has no value, and its row folds', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles('e2e/fixtures/demo-off-at-0.mostab.csv');
+  await confirmImport(page);
+  const p0 = page.locator('.grid .panel').first();
+  await chartMenu(p0);
+  await p0.locator('select.fam').selectOption('vds');
+  await closeChartMenu(p0);
+  const row = p0.locator('[data-slots]');
+  const chips = row.locator('.schip');
+  const chip = (v: string) => chips.filter({ hasText: new RegExp(`^${v}$`) });
+  // The chart opens on four of the voltages that have a curve, and says nothing about the points at 0 V.
+  const opening = ['50\u00a0mV', '450\u00a0mV', '800\u00a0mV', '1.2\u00a0V'];
+  await expect(chips).toHaveText(opening);
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  await expect(p0.locator('.perr, .pwarn')).toHaveCount(0);
+  await expect(foldButton(row)).toHaveText('+ VDS');
+
+  // A value that is hidden in the closed row holds its place and its room, and comes back in its look.
+  const last = await chip('1.2\u00a0V').boundingBox();
+  await chip('450\u00a0mV').click();
+  await chip('50\u00a0mV').click();
+  await expect(chips).toHaveText(opening);
+  expect(await chip('1.2\u00a0V').boundingBox()).toEqual(last);
+  await chip('450\u00a0mV').click();
+  await expect(chip('450\u00a0mV')).toHaveAttribute('data-slot', '1');
+  await chip('50\u00a0mV').click();
+
+  // Open, every value has a switch, and the one at 0 V says why it cannot be used.
+  await foldButton(row).click();
+  await expect(chips).toHaveCount(25);
+  const zero = chip('0\u00a0V');
+  await expect(zero).toHaveAttribute('aria-disabled', 'true');
+  await expect(zero).toHaveAccessibleDescription('At VDS = 0\u00a0V, gm/ID has no value.');
+  await expect(zero).toHaveAttribute('title', 'At VDS = 0\u00a0V, gm/ID has no value.');
+  // A fifth value opens a second chart. The values that are off stand apart while the row is open.
+  await chip('600\u00a0mV').click();
+  await expect(p0.locator('canvas')).toHaveCount(2);
+  await expect(row.locator('[data-chip-section]')).toHaveCount(3);
+  await foldButton(row).click();
+  await expect(row.locator('[data-chip-section]')).toHaveCount(2);
+  await expect(chips).toHaveCount(5);
+  // Hidden, the only value of the second chart keeps its place there.
+  await chip('600\u00a0mV').click();
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  await expect(row.locator('[data-chip-section="chart 2"] .schip')).toHaveText('600\u00a0mV');
+
+  // On the color scale there are no switches, so a note says it.
+  await chartMenu(p0);
+  await p0.locator('.plegend button').click();
+  await expect(p0.locator('[data-no-curve]')).toHaveText(
+    '! At VDS = 0\u00a0V, gm/ID has no value.',
+  );
+});
+
 test('viewer: a ticked table with no curve at the lengths that are on is named', async ({
   page,
 }) => {
@@ -492,6 +648,7 @@ for (const scheme of ['light', 'dark'] as const) {
     // vds holds 19 values: too many for series, so the panel colours them by the colormap.
     await chartMenu(p0);
     await p0.locator('select.fam').selectOption('vds');
+    await p0.locator('.plegend button').click();
     const strip = p0.locator('.cstrip');
     await expect(strip).toBeVisible();
     const { ends, bg } = await strip.evaluate((el) => {

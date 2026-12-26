@@ -65,10 +65,22 @@ const plus = (a: CurrentSum, b: CurrentSum, k = 1): CurrentSum => ({
 });
 const NO_CURRENT: CurrentSum = { devices: new Map(), line: new Map() };
 
+/** A part of a circuit whose voltages depend on one another, with all that they depend on. */
+export interface CircuitPart {
+  /** The values to find in it. */
+  readonly values: ReadonlySet<string>;
+  /** The nodes at its transistors. */
+  readonly nodes: ReadonlySet<string>;
+}
+
 /** A circuit of known sizes, before its voltages are found. */
 export interface OpenVoltages {
   /** The nodes whose voltages follow from the sizes and from the statements about the circuit. */
   readonly given: ReadonlySet<string>;
+  /** The lowest and the highest voltage of the sources. */
+  readonly range: Range;
+  /** The part of the circuit that sets the voltage of a given node. */
+  readonly partOf: (node: string) => CircuitPart;
   /** Every operating point, as far as the voltages of the nodes `asked` need it. Each has to be given. */
   readonly pointsFor: (asked: readonly string[]) => OperatingPoints;
 }
@@ -88,11 +100,16 @@ export function openVoltages(circuit: SizedCircuit, isBeyond = false): OpenVolta
   const { matching, under } = decomposeGraph({ unknowns, relations });
   const isGiven = (x: string): boolean => matching.has(x) && !under.includes(x);
 
-  const pointsFor = (asked: readonly string[]): OperatingPoints => {
-    // What the asked voltages wait for, through the sum that sets each one.
+  const sumOf = (x: string): number => Number(matching.get(x));
+  const by = (x: string) => relations[sumOf(x)];
+  /** What the asked voltages wait for, through the sum that sets each one. */
+  const neededFor = (asked: readonly string[]): Set<string> => {
     const needed = new Set(asked.flatMap(valuesIn));
-    const by = (x: string) => relations[Number(matching.get(x))];
     for (const x of needed) for (const other of by(x).reads) needed.add(other);
+    return needed;
+  };
+  const pointsFor = (asked: readonly string[]): OperatingPoints => {
+    const needed = neededFor(asked);
     // The two halves of a matched circuit give the same sums, so some of them can be left over.
     const { components } = decomposeGraph({
       unknowns: [...needed],
@@ -125,6 +142,12 @@ export function openVoltages(circuit: SizedCircuit, isBeyond = false): OpenVolta
   };
   return {
     given: new Set([...volts.nodes].filter((w) => valuesIn(w).every(isGiven))),
+    range: volts.range,
+    partOf: (node) => {
+      const values = neededFor([node]);
+      const nodes = [...values].flatMap((x) => nodesOf(sums[sumOf(x)]));
+      return { values, nodes: new Set(nodes) };
+    },
     pointsFor,
   };
 }
@@ -135,6 +158,8 @@ export function openVoltages(circuit: SizedCircuit, isBeyond = false): OpenVolta
 interface Voltages {
   readonly nodes: ReadonlySet<string>;
   readonly formOf: (node: string) => Poly;
+  /** The lowest and the highest voltage that a node can have. */
+  readonly range: Range;
   /** The full range of a value to find. */
   readonly reach: (value: string) => { readonly low: number; readonly high: number };
 }
@@ -190,13 +215,16 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
   return {
     nodes,
     formOf: (w) => forms.get(w)!,
-    // Each node that follows from this value alone has to stay between the sources too.
+    range: { low: lowest, high: highest },
+    // Each node that follows from this value alone has to stay between the sources too. No current keeps a node
+    // there that only gates connect to, so it can lie as far past them as a table goes.
     reach: (x) => {
-      let [low, high] = [lowest, highest];
-      for (const form of forms.values()) {
+      let [low, high] = [-Infinity, Infinity];
+      for (const [w, form] of forms) {
         const k = form.get(x);
         if (!k || form.size - (form.has('') ? 1 : 0) !== 1) continue;
-        const ends = [lowest, highest].map((v) => (v - (form.get('') ?? 0)) / k);
+        const past = rules.has(w) ? 0 : most;
+        const ends = [lowest - past, highest + past].map((v) => (v - (form.get('') ?? 0)) / k);
         low = Math.max(low, Math.min(...ends));
         high = Math.min(high, Math.max(...ends));
       }
@@ -255,10 +283,13 @@ function rangeOf(
 
 // --- the currents -----------------------------------------------------------------------------------
 
+/** The nodes of the transistors in a sum. */
+const nodesOf = ({ devices }: CurrentSum): string[] =>
+  [...devices.keys()].flatMap((key) => key.split(' ').slice(1));
+
 /** The values that a sum reads. */
-function readsOf({ devices, line }: CurrentSum, { formOf }: Voltages): Set<string> {
-  const nodes = [...devices.keys()].flatMap((key) => key.split(' ').slice(1));
-  const all = new Set([...nodes.flatMap((w) => [...formOf(w).keys()]), ...line.keys()]);
+function readsOf(sum: CurrentSum, { formOf }: Voltages): Set<string> {
+  const all = new Set([...nodesOf(sum).flatMap((w) => [...formOf(w).keys()]), ...sum.line.keys()]);
   all.delete('');
   return all;
 }

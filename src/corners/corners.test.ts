@@ -1695,7 +1695,7 @@ describe('runCondition', () => {
         '0.3\u00a0V. The sheet asks for a source-body voltage of 0\u00a0V. Load a table that holds ' +
         'a source-body voltage of 0\u00a0V.',
     );
-    expect(ss.result?.blocks?.[0].sizedVerdict?.verdict).toBe('undetermined');
+    expect(ss.result?.blocks?.[0].verdict?.verdict).toBe('undetermined');
     expect(aggregateConditionRuns(runs).checkedPoints).toEqual(
       checked({ compliant: 1, undetermined: 1 }),
     );
@@ -2843,6 +2843,15 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
     // Not vacuous: the sweep carries checks, range-end curves and samples that evaluated.
     expect(plain.checks.some((c) => c.rangeEnd !== undefined)).toBe(true);
     expect(plain.complete.some(Boolean)).toBe(true);
+  });
+
+  it('takes its ends from the caller, and names what is missing', () => {
+    const swept = (name: string, ends?: { min: number; max: number }) =>
+      sweepAtCondition(doc, name, device, ss, noDevices, REFS, { base: tt, points: 2, ends });
+    const [min, max] = [1.5e-5, 2e-5];
+    expect(swept('I_tail', { min, max }).x).toEqual([min, max]);
+    expect(swept('I_tail', { min: max, max: min })).toMatchObject({ x: [], none: 'no-ends' });
+    expect(swept('other', { min, max })).toMatchObject({ x: [], none: 'no-value' });
   });
 
   it('reads, at every sample, the design sized at the base with that value and held here', () => {

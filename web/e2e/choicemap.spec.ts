@@ -111,6 +111,35 @@ test('a click on a place writes its two values, and undo takes them back', async
   await expect(sp.locator('[data-map-plot]')).toHaveCount(0);
 });
 
+test('a click is written when the pointer moves on before its place is calculated', async ({
+  page,
+}) => {
+  // The worker gets the calculation of a place 1 s later, as if the circuit were a large one.
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, msg: unknown, ...rest: never[]) {
+      const isPlace = (msg as { job?: { kind: string } }).job?.kind === 'place';
+      setTimeout(() => post.call(this, msg, ...rest), isPlace ? 1000 : 0);
+    } as typeof Worker.prototype.postMessage;
+  });
+  const sp = await panelOf(page);
+  const map = await drawMap(sp, 'gm_id', 'L');
+  const plot = map.locator('[data-map-plot]');
+  const tip = map.locator('[data-map-tip="place"]');
+
+  await plot.hover(await at(map, 0.15, 0.4));
+  const clicked = await tip.locator('b').allInnerTexts();
+  await plot.click(await at(map, 0.15, 0.4));
+  await plot.hover(await at(map, 0.6, 0.6));
+  await expect(tip.locator('b')).not.toHaveText(clicked);
+  const set = sp.locator('[data-map-set]');
+  await expect(set).toBeVisible();
+  await expect(set).toContainText(`length\u00a0=\u00a0${clicked[1]}`);
+  // The two pointer positions can differ by a part of a pixel.
+  const gmId = Number(await field(sp, 'gm_id').inputValue());
+  expect(Math.abs(gmId - Number(clicked[0]))).toBeLessThan(0.1);
+});
+
 /** The 5T OTA at an offset target that one requirement of the two lengths can meet. */
 async function otaMap(page: Page, across: string, up: string, L_ld?: string) {
   await page.goto('/');

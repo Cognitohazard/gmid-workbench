@@ -1,24 +1,25 @@
 // The range that a search runs over, where the netlist gives one. A param that is the voltage of a node
 // is searched between the nodes that transistors join it to, because no circuit puts the node beyond
 // them. Only nodes that the sheet holds or states bound it: a voltage that a transistor sets moves with
-// the operating point. A param that is a length is searched over the lengths of its table. Pure; zero
-// DOM.
+// the operating point. A param that is a length or a gm/ID is searched over what its table holds, and so is
+// a voltage that no node limits. Pure; zero DOM.
 
 import { nodeOfName } from '../expr';
+import { gmIdHeld } from '../lookup';
+import type { DeviceTable } from '../types';
 import type { Circuit } from './circuit';
 import { GROUND, deviceName, engineSolved, ranged, type SheetVar, type SolveRange } from './types';
 import { REF, flatCircuit } from './flat';
 import { add, atomPoly, canon, type Poly } from './linear';
 import { solvedRelation, type LinedSheet } from './lines';
 import { quantityText, rangeText } from './quantity';
-import type { Level } from './structure';
-import { openRanges, paramsOfTree, spelled } from './validate';
+import { openRanges, paramsOfTree, spelled, type OpenParam } from './validate';
 import { loopsOf, rowOf, type NodePlan } from './plan';
 
 /** A range read for a param: the physical one that its wiring gives a node, or the table's for a
- *  length — or why none could be read. */
+ *  length, a gm/ID and a voltage that no node limits — or why none could be read. */
 export type FoundRange =
-  | (Pick<SolveRange, 'range' | 'wires' | 'wiring'> & { from: 'wiring' | 'table' })
+  | (Pick<SolveRange, 'range' | 'wires' | 'wiring' | 'quantity'> & { from: 'wiring' | 'table' })
   | { why: string; wires?: string[] };
 
 /** A node that a transistor's channel joins another one to, and the transistor. */
@@ -185,7 +186,12 @@ function levelOf(
  *  was read. */
 type WiringRead =
   | { range: [number, number]; below: string; above: string }
-  | { why: string; wires: readonly string[] };
+  | {
+      why: string;
+      wires: readonly string[];
+      /** Whether two nodes limit it and leave it no room. */
+      isEmpty?: true;
+    };
 
 /**
  * The wiring range of each of `names` that is the level of a wire (wiringOf), read from the
@@ -265,6 +271,7 @@ export function readWiringRanges(
           `${wireName(lo.wire)}, below it, is placed at ${quantityText(lo.v, unitOf(name))}, not ` +
           `below ${wireName(hi.wire)}, above it, at ${quantityText(hi.v, unitOf(name))}`,
         wires: sw.wires,
+        isEmpty: true,
       };
     return { range: [lo.v, hi.v], below: lo.wire, above: hi.wire };
   };
@@ -311,8 +318,10 @@ export function readWiringRanges(
  * The range that is read for each solved param of the tree, by its path, and for each held one that
  * states no range. It is read once at the top of the tree, where the whole netlist is. A param that is
  * the voltage of a node gets the range that the nodes around it permit, wherever in the tree it is
- * declared. A param with no range of its own (openRanges) that is the length of a device gets the
- * lengths that its tables hold. `imposed` holds the params that the run sets, by path.
+ * declared. A param with no range of its own (openRanges) that is the length or the gm/ID of a device
+ * gets the values that its tables hold. A voltage with no range of its own that no node limits runs from
+ * 0 V to the largest V_DS that a table of the circuit holds. `imposed` holds the params that the run sets,
+ * by path.
  *
  * The range of a node runs from the highest of the nodes below it to the lowest of those above it.
  * Every bound is one that the node cannot cross wherever the design is asked about, so each neighbour
@@ -324,8 +333,8 @@ export function readWiringRanges(
  *  3. a node whose voltage is another solved param: the outer end of where that param can land, which
  *     is its own range, widened to the one that is read for it;
  *  4. otherwise it cannot be placed: a device sets its voltage, which moves with the operating point.
- * A side is bounded by the nodes on it that can be placed. One with none leaves no range to read, and
- * so does a node placed below another placed above it.
+ * A side is bounded by the nodes on it that can be placed. One with none leaves no range to read from the
+ * wiring, and so does a node placed below another placed above it.
  *
  * Rule 3 reads a range that is still being read, so the ranges are read together (readWiringRanges).
  * Each end is one of finitely many numbers and the ranges only widen, so the rounds end.
@@ -357,34 +366,65 @@ export function rangesOfTree(
       const wires = wiring?.wires.get(atom)?.wires;
       if (r && 'range' in r && wires)
         return [id, { from: 'wiring', wires, range: r.range, wiring: r }];
-      if (r && 'why' in r) return [id, { why: r.why, wires }];
-      const lengths = open.get(id)?.lengths;
-      if (lengths) return [id, lengthsHeld(circuit, lengths)];
+      const none = r && 'why' in r ? r : undefined;
+      const { sets } = open.get(id) ?? {};
+      if (sets) return [id, valuesHeld(circuit, sets)];
+      // A voltage that no node limits is a supply, for example, or a drop between two nodes.
+      const isVoltage = open.has(id) && (!!wires || units.get(atom) === 'V');
+      const across = isVoltage && !none?.isEmpty ? voltagesHeld(circuit) : undefined;
+      if (across) return [id, across];
+      if (none) return [id, { why: none.why, wires }];
       if (!open.has(id))
         return [
           id,
           { why: wiring ? 'it is not the voltage of any node' : 'the sheet names no wiring' },
         ];
-      return [id, { why: "it is not the voltage of any node, and it sets no device's length" }];
+      return [id, { why: "it is no voltage, and it sets no device's length or gm/ID" }];
     }),
   );
 }
 
-/** The lengths that the tables of every one of some devices hold. */
-function lengthsHeld(circuit: Circuit, devices: readonly Level[]): FoundRange {
-  const axes = devices.map(
-    ({ path }) => circuit.levels.get(path)?.table?.grid.axes.find((a) => a.name === 'l')?.values,
-  );
-  if (axes.some((v) => !v || v.length < 2))
-    return {
-      why: 'a table it is read on holds one length or none, so it gives no range of lengths',
-    };
-  const ends = axes as ArrayLike<number>[];
-  const lo = Math.max(...ends.map((v) => v[0]));
-  const hi = Math.min(...ends.map((v) => v[v.length - 1]));
-  if (!(lo < hi)) return { why: 'the tables it is read on hold no length in common' };
-  return { range: [lo, hi], from: 'table' };
+/** The lowest and the highest value of a quantity that a table holds. */
+const endsIn = (
+  table: DeviceTable | undefined,
+  quantity: 'l' | 'gm_id' | 'vds',
+): readonly [number, number] | undefined => {
+  if (quantity === 'gm_id') return table && gmIdHeld(table);
+  const v = table?.grid.axes.find((a) => a.name === quantity)?.values;
+  return v && v.length > 1 ? [v[0], v[v.length - 1]] : undefined;
+};
+
+/** The lengths or the gm/IDs that the tables of every one of some transistors hold. */
+function valuesHeld(
+  circuit: Circuit,
+  { quantity, of }: NonNullable<OpenParam['sets']>,
+): FoundRange {
+  const what = quantity === 'l' ? 'length' : 'gm/ID';
+  const held = of.flatMap(({ path }) => {
+    const ends = endsIn(circuit.levels.get(path)?.table, quantity);
+    return ends ? [ends] : [];
+  });
+  if (held.length < of.length)
+    return { why: `a table it is read on holds no two values of ${what}, so it gives no range` };
+  const lo = Math.max(...held.map(([x]) => x));
+  const hi = Math.min(...held.map(([, x]) => x));
+  if (!(lo < hi)) return { why: `the tables it is read on hold no ${what} in common` };
+  return { range: [lo, hi], from: 'table', quantity };
 }
+
+/** From ground to the largest V_DS that a table of the circuit holds. */
+function voltagesHeld(circuit: Circuit): FoundRange | undefined {
+  const ends = [...circuit.levels.values()].flatMap(({ table }) => endsIn(table, 'vds') ?? []);
+  const hi = Math.max(0, ...ends.map(Math.abs));
+  return hi > 0 ? { range: [0, hi], from: 'table', quantity: 'vds' } : undefined;
+}
+
+/** The words for what a search without a typed range ran over. */
+const HELD = {
+  l: 'the lengths its table holds',
+  gm_id: 'the values of gm/ID its table holds',
+  vds: 'the drain-source voltages the tables hold',
+} as const;
 
 /** How far beyond an end of its range a found value still counts as that end. */
 const FOUND_AT_END = 1e-4;
@@ -424,8 +464,7 @@ export function searchRangeOf(p: SheetVar, what: string, read: FoundRange | unde
         `${what}: it states no range, and is searched ` +
         (between
           ? `in the range ${on} can take, ${between}`
-          : `over the lengths its table holds, ${span(found.range)}: from the shortest, the ` +
-            `process's own minimum, to the longest the table reaches`),
+          : `over ${HELD[found.quantity ?? 'l']}, ${span(found.range)}`),
     };
   const author: [number, number] = [p.min as number, p.max as number];
   const own = { param, range: author, from: 'author' as const, author };

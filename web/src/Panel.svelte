@@ -8,10 +8,8 @@
     familyUnionCount,
     invertX,
     lookup,
-    subsample,
     formatQuantity,
     quantityLabel,
-    parseSI,
     asciiMinus,
     noiseSource,
     expressionReadsNoted,
@@ -44,9 +42,10 @@
   import { stretchOf } from './curvestretch';
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
-  import { PICK_MAX, familyFraction, isLogFamily, middleValue, openingFamily } from './familyscale';
+  import { familyFraction, isLogFamily, middleValue, openingFamily } from './familyscale';
+  import FoldButton from './FoldButton.svelte';
+  import { createFold } from './foldrow.svelte';
   import { axisUnit, isPlainQuantity, qLabel, qPlain, quantityUnit, titleUnit } from './labels';
-  import { fieldMark, valueText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
   import Help from './Help.svelte';
@@ -56,7 +55,6 @@
   import { expressionCheck } from './typingwords';
   import { viewerNames } from './viewernames';
   import {
-    clampLegendCount,
     defaultScale,
     deviceKey,
     GM_ID,
@@ -66,7 +64,6 @@
     UNRESTORED_SHEET,
     tableUid,
     type Panel,
-    type LegendConfig,
     type Scale,
   } from './dashboard';
   import type { SheetViewer } from './sheetviewer.svelte';
@@ -289,16 +286,12 @@
   // speak for all of them. Device resolution for a composed child lives in SheetPanel, which
   // owns the condition the whole run is projected to.
 
-  // How the family is drawn: picked curves, each with its own look and button; every value on the
-  // colour scale; or a sampled subset. Up to LARGE_FAMILY values are always picked, up to PICK_MAX
-  // are picked unless the panel chose the colour scale, and a denser family has the colour scale
-  // or the sample. Only the values of the bench's own table count, so an overlay never changes it.
+  // How the family is drawn: picked curves, each with its own look and button, or every value on the
+  // colour scale. Up to LARGE_FAMILY values are always picked, and more are picked unless the panel
+  // chose the colour scale. Only the values of the bench's own table count, so an overlay never
+  // changes it.
   const famCount = $derived(familyUnionCount([device], family));
-  const mode = $derived.by((): 'discrete' | 'colorbar' | 'sample' => {
-    if (famCount <= LARGE_FAMILY) return 'discrete';
-    if (famCount <= PICK_MAX) return cfg.legend?.mode === 'colorbar' ? 'colorbar' : 'discrete';
-    return cfg.legend?.mode === 'sample' ? 'sample' : 'colorbar';
-  });
+  const mode = $derived(famCount > LARGE_FAMILY && cfg.legend ? 'colorbar' : 'discrete');
 
   /** The length of the transistor, on a chart with one curve for each length. */
   const ownLength = $derived(
@@ -307,8 +300,8 @@
 
   // The overlaid family of curves across the primary + any overlay devices, on one shared X
   // lattice. A degenerate X or bad expression yields no curves and a message, and the plot area
-  // is cleared. Overlays are drawn only where the curves are picked one by one: the colour scale and
-  // the sampled subset show the primary alone, and a note says so.
+  // is cleared. Overlays are drawn only where the curves are picked one by one: the colour scale
+  // shows the primary alone, and a note says so.
   const built = $derived.by(() => {
     // A sheet panel draws no curves: skip the build entirely so its '' axes never reach
     // overlayCurvesXY (which would otherwise report a degenerate-axis error).
@@ -369,8 +362,14 @@
     while (out.length && out[out.length - 1] === null) out.pop();
     return out;
   }
+  /** The row of switches of a family other than the length. */
+  const fold = createFold(
+    () => family,
+    () => display?.famValues.length ?? 0,
+  );
   /** Switch one family value on or off. Off empties its slot and leaves every other value where it
-   *  is; on fills the first empty slot, or opens the next one (a fifth value opens a second chart).
+   *  is; on fills the slot it had in the closed row, or the first empty slot, or opens the next one
+   *  (a fifth value opens a second chart).
    *  The last value on stays on. */
   function toggleSlot(v: number): void {
     const cur = display?.slots;
@@ -381,9 +380,13 @@
     const next =
       stored && stored.some((x) => x !== null && cur.includes(x)) ? [...stored] : [...cur];
     const k = next.indexOf(v);
+    const before = fold.placeOf(v);
     if (k >= 0) {
       if (cur.filter((x) => x !== null).length <= 1) return;
       next[k] = null;
+      fold.keep(v, k);
+    } else if (before !== undefined && next[before] === null) {
+      next[before] = v;
     } else {
       // The first empty slot, else a new one, else the slot of a value this device does not sweep.
       const empty = next.indexOf(null);
@@ -493,36 +496,39 @@
     const famMax = nFam ? ov.famValues[nFam - 1] : 0;
     const famIndex = new Map(Array.from(ov.famValues, (v, i) => [v, i] as const));
 
-    // Which curves to draw: sample thins a dense family; otherwise draw all. Sample mode is
-    // always single-device (see `built`), so subsample's family-value indices ARE
-    // the line indices.
-    const keep =
-      mode === 'sample'
-        ? subsample(ov.famValues, cfg.legend!.count, cfg.legend!.include)
-        : ov.lines.map((_, k) => k);
-
     // A picked family is drawn by series slot (see resolveSlots): each value switched on holds a
     // slot, which fixes its hue, dash and marker and the chart it sits in, four to a chart.
     // Lengths are not slotted: the one of the transistor is set apart, and the others are named at
     // their ends (lengthLook).
     const own = ov.famName === LENGTH_AXIS ? ownLength : undefined;
     const isOwn = (m: OverlayLine): boolean => own !== undefined && m.famValue === own;
+    // Why a value has no curve on any table.
+    const noCurve = new Map(
+      ov.undrawn.map(({ famValue, missing }) => [
+        famValue,
+        `At ${qPlain(ov.famName)} = ${formatQuantity(famValue, famUnit)}, ` +
+          `${qPlain(missing ?? cfg.xExpr)} ${missing === null ? 'does not vary' : 'has no value'}.`,
+      ]),
+    );
     const byLength = mode === 'discrete' && ov.famName === LENGTH_AXIS;
     const others = byLength
       ? Array.from(ov.famValues).filter((v) => v !== own && lengths.includes(v))
       : [];
     const slots =
       mode === 'discrete' && ov.famName !== '' && !byLength
-        ? resolveSlots(ov.famName, ov.famValues)
+        ? resolveSlots(
+            ov.famName,
+            Array.from(ov.famValues).filter((v) => !noCurve.has(v)),
+          )
         : null;
     const slotOf = new Map<number, number>(
       (slots ?? []).flatMap((v, k) => (v === null ? [] : [[v, k] as const])),
     );
-    const drawn = slots
-      ? keep.filter((k) => slotOf.has(ov.meta[k].famValue))
-      : byLength
-        ? keep.filter((k) => isOwn(ov.meta[k]) || others.includes(ov.meta[k].famValue))
-        : [...new Set([...keep, ...ov.meta.flatMap((m, k) => (isOwn(m) ? [k] : []))])];
+    const drawn = ov.meta.flatMap((m, k) =>
+      (slots ? slotOf.has(m.famValue) : !byLength || isOwn(m) || others.includes(m.famValue))
+        ? [k]
+        : [],
+    );
     const drawnMeta = drawn.map((k) => ov.meta[k]);
     // Beyond a small family, the four series hues tell at most four values apart; more than that
     // drawn at once take the colormap by value, so no two curves share a colour.
@@ -530,7 +536,6 @@
     const colourOf = (m: OverlayLine, pos: number): string => {
       if (mode === 'colorbar' || (!hues && Number.isFinite(m.famValue)))
         return viridis(familyFraction(ov.famName, m.famValue, famMin, famMax), span);
-      if (mode === 'sample') return SERIES[pos % SERIES.length]; // single device, sequential
       const fi = Number.isFinite(m.famValue) ? (famIndex.get(m.famValue) ?? pos) : pos;
       return SERIES[fi % SERIES.length];
     };
@@ -667,9 +672,15 @@
             ov.notes[t] || drawnMeta.some((m) => m.tableIndex === t) ? [] : [tagOf(idOf(tb))],
           )
         : [];
+    // A switch says why its value has no curve. Where these charts have no such switches, a note does.
+    const missed = [...noCurve].flatMap(([v, why]) =>
+      slots || (byLength && v !== own && !others.includes(v)) ? [] : [why],
+    );
     return {
       mode,
       undrawn,
+      noCurve,
+      missed,
       famLog: isLogFamily(ov.famName, famMin),
       data,
       groups,
@@ -730,7 +741,7 @@
     const c = cursor;
     const d = display;
     if (!c || c.focusedLine == null || !d) return null;
-    // focusedLine indexes the DRAWN lines (a subset in sample mode); its meta carries the
+    // focusedLine indexes the DRAWN lines; its meta carries the
     // source table + family value, so invert/look up against THAT device's own grid.
     const m = d.drawnMeta[c.focusedLine];
     if (!m) return null;
@@ -778,17 +789,27 @@
     [deviceText, ...sliceParts.map((p) => `${qPlain(p.k)} ${p.v}`)].join(' · '),
   );
 
-  /** The length switches, grouped by the chart each length is drawn in where there are two,
-   *  then those switched off; each group in order of value. */
+  /** The slots as the row of switches shows them: a value hidden in the closed row stays in the slot it
+   *  had. */
+  const rowSlots = $derived.by((): (number | null)[] => {
+    const row = [...(display?.slots ?? [])];
+    for (const { value, place } of fold.kept) {
+      if (row.includes(value) || (row[place] ?? null) !== null) continue;
+      while (row.length < place) row.push(null);
+      row[place] = value;
+    }
+    return row;
+  });
+  /** The value switches, grouped by the chart each value is drawn in where there are two, then those
+   *  switched off, which a closed row leaves out; each group in order of value. */
   const chipSections = $derived.by((): { label: string; values: number[] }[] => {
     const d = display;
     if (!d?.slots) return [];
-    const slots = d.slots;
-    const on = d.famValues.filter((v) => slots.includes(v));
-    const numberOf = (v: number) => chartNumber(slots.indexOf(v), slots);
+    const on = d.famValues.filter((v) => rowSlots.includes(v));
+    const numberOf = (v: number) => chartNumber(rowSlots.indexOf(v), rowSlots);
     const charts = [...new Set(on.map(numberOf))].sort((a, b) => a - b);
-    if (charts.length <= 1) return [{ label: '', values: d.famValues }];
-    const off = d.famValues.filter((v) => !slots.includes(v));
+    if (charts.length <= 1) return [{ label: '', values: fold.closed ? on : d.famValues }];
+    const off = fold.closed ? [] : d.famValues.filter((v) => !rowSlots.includes(v));
     return [
       ...charts.map((n) => ({
         label: `chart ${n}`,
@@ -961,28 +982,6 @@
 
   const fmt = (v: number | null | undefined, unit = '') =>
     v == null || Number.isNaN(v) ? '—' : formatQuantity(v, unit);
-  // The "always include" field: comma-separated family values, read with SI prefixes in the
-  // family's unit. One value that cannot be read refuses the whole list, with the reason, and the
-  // list in force stays.
-  const famUnit = $derived(axisUnit(family) || undefined);
-  function commitIncludes(el: HTMLInputElement, lg: LegendConfig): void {
-    const values: number[] = [];
-    for (const t of el.value
-      .split(',')
-      .map((x) => x.trim())
-      .filter(Boolean)) {
-      try {
-        values.push(parseSI(t, famUnit));
-      } catch (e) {
-        markInvalid(el, `${(e as Error).message}; the list in force stays`);
-        return;
-      }
-    }
-    markInvalid(el, null);
-    const include = values.slice(0, 32);
-    el.value = include.map((v) => valueText(v, famUnit).replace(/\u00a0/g, ' ')).join(', ');
-    onChange({ legend: { ...lg, include } });
-  }
 </script>
 
 <!-- A series swatch: its colour as a short stroke in its dash, with its marker where it has one. -->
@@ -1092,7 +1091,7 @@
   class="panel"
   class:chart={cfg.render !== 'sheet'}
   class:many={shownGroups.length > 1}
-  class:tall={!!display?.slots && display.famValues.length > LARGE_FAMILY}
+  class:tall={!!display?.slots && display.famValues.length > LARGE_FAMILY && !fold.closed}
 >
   <!-- A sheet has its own header. -->
   {#if cfg.render !== 'sheet'}
@@ -1129,64 +1128,18 @@
             </select>
             <Help text={CONTROL_HELP.family} />
           </div>
-          <!-- How a family of many values is drawn. Up to PICK_MAX values, the button switches between
-               picked curves and every curve on the colour scale; above that, between the colour scale
-               and a sampled subset (N + includes). -->
-          {#if built.ov && built.ov.famName !== '' && famCount > LARGE_FAMILY && famCount <= PICK_MAX}
-            {@const lg = cfg.legend ?? { count: 8, include: [] }}
+          <!-- A family of many values: picked curves, or every curve on the colour scale. -->
+          {#if built.ov && built.ov.famName !== '' && famCount > LARGE_FAMILY}
             <div class="prow plegend">
               <button
                 class="btn"
                 onclick={() =>
-                  onChange({ legend: { ...lg, mode: mode === 'colorbar' ? 'pick' : 'colorbar' } })}
+                  onChange({ legend: mode === 'colorbar' ? undefined : { mode: 'colorbar' } })}
                 title={mode === 'colorbar'
                   ? 'show a button for each value, and draw the ones you switch on'
-                  : `draw all ${famCount} curves in one chart, colored by value`}
+                  : 'draw every curve in one chart, colored by value'}
                 >{mode === 'colorbar' ? 'pick curves' : 'all curves'}</button
               >
-            </div>
-          {:else if built.ov && built.ov.famName !== '' && famCount > PICK_MAX}
-            {@const lg = cfg.legend ?? { mode: 'colorbar' as const, count: 8, include: [] }}
-            <div class="prow plegend">
-              <button
-                class="btn"
-                onclick={() =>
-                  onChange({
-                    legend: { ...lg, mode: lg.mode === 'sample' ? 'colorbar' : 'sample' },
-                  })}
-                title="many curves: a colour scale + colorbar, or a sampled subset with a legend"
-                >{lg.mode === 'sample' ? 'sample' : 'colorbar'}</button
-              >
-              {#if lg.mode === 'sample'}
-                <label
-                  >N
-                  <input
-                    class="num"
-                    type="number"
-                    min="2"
-                    max="32"
-                    value={lg.count}
-                    onchange={(e) =>
-                      onChange({
-                        legend: {
-                          ...lg,
-                          count: clampLegendCount(+(e.currentTarget as HTMLInputElement).value),
-                        },
-                      })}
-                  /></label
-                >
-                <input
-                  class="inc"
-                  placeholder="include e.g. 0.5, 0.7"
-                  title="family values to always show"
-                  use:fieldMark={lg.include}
-                  value={lg.include
-                    .map((v) => valueText(v, famUnit).replace(/\u00a0/g, ' '))
-                    .join(', ')}
-                  onchange={(e) => commitIncludes(e.currentTarget, lg)}
-                />
-                <span class="of">{built.ov.famValues.length} total</span>
-              {/if}
             </div>
           {/if}
           {#if overlayMenu.length > 0}
@@ -1254,8 +1207,10 @@
   {#if built.ov?.warning}<p class="pwarn wrap">! {built.ov.warning}</p>{/if}
   {#if scaleNote}<p class="pwarn" data-scale-note title={scaleNote}>! {scaleNote}</p>{/if}
   {#if overlaid && display && mode !== 'discrete'}<p class="pwarn wrap" data-overlay-hidden>
-      ! {mode === 'sample' ? 'The sample' : 'The color scale'} shows one table, so the overlay is hidden.
-      {famCount <= PICK_MAX ? 'Pick curves to show it.' : ''}
+      ! The color scale shows one table, so the overlay is hidden. Pick curves to show it.
+    </p>{/if}
+  {#if display?.missed.length}<p class="pwarn wrap" data-no-curve>
+      ! {display.missed.join(' ')}
     </p>{/if}
   {#if display?.undrawn.length}<p class="pwarn wrap" data-overlay-undrawn>
       ! {display.undrawn.join(', ')}
@@ -1281,7 +1236,8 @@
 
   {#if cfg.render !== 'sheet' && display?.slots && display.famValues.length > 1}
     {@const on = display.slots.filter((v) => v !== null).length}
-    {@const full = on >= MAX_SLOTS && display.famValues.length > on}
+    {@const some = display.famValues.length - display.noCurve.size}
+    {@const full = on >= MAX_SLOTS && some > on}
     <div class="pslots" data-slots>
       <span class="slab">{@html qLabel(display.famName)}</span>
       <div class="ssecs">
@@ -1291,6 +1247,8 @@
             <div class="schips">
               {#each sec.values as v (v)}
                 {@const k = display.slots.indexOf(v)}
+                {@const place = fold.placeOf(v)}
+                {@const none = display.noCurve.get(v)}
                 {@const last =
                   k >= 0 && on <= 1
                     ? 'the last curve shown stays: a chart draws at least one'
@@ -1301,29 +1259,30 @@
                   class:on={k >= 0}
                   aria-pressed={k >= 0}
                   data-slot={k >= 0 ? k : undefined}
-                  use:disabledWhy={k < 0 && full
+                  use:disabledWhy={k < 0 && full && !none
                     ? { reason: 'full', by: fullNoteId }
-                    : { reason: last, inline: true }}
+                    : { reason: none ?? last, inline: true }}
                   title={k >= 0
-                    ? `drawn in chart ${chartNumber(k, display.slots)}${last ? ` · ${last}` : '; click to hide'}`
-                    : full
-                      ? undefined
-                      : `click to draw it in chart ${chartNumber(nextSlot(display.slots), display.slots)}`}
+                    ? `drawn in chart ${chartNumber(k, rowSlots)}${last ? ` · ${last}` : '; click to hide'}`
+                    : (none ??
+                      (full
+                        ? undefined
+                        : `click to draw it in chart ${chartNumber(place ?? nextSlot(display.slots), rowSlots)}`))}
                   onclick={() => toggleSlot(v)}
-                  >{@render sw(k >= 0 ? slotLook(k) : undefined)}{formatQuantity(
-                    v,
-                    display.famUnit,
-                  )}</button
+                  >{#if k >= 0}{@render sw(slotLook(k))}{:else if place !== undefined}<span
+                      class="nosw">{@render sw(slotLook(place))}</span
+                    >{/if}{formatQuantity(v, display.famUnit)}</button
                 >
               {/each}
             </div>
           </div>
         {/each}
+        <FoldButton {fold}>{@html qLabel(display.famName)}</FoldButton>
         <!-- The reason the switched-off buttons are held is said here once, for all of them. -->
         <span class="snote" id={fullNoteId}
-          >{#if full}all {MAX_SLOTS} curves are in use: hide one to show another{:else if on === SERIES.length && display.famValues.length > on}{on}
+          >{#if full}all {MAX_SLOTS} curves are in use: hide one to show another{:else if on === SERIES.length && some > on}{on}
             of {SERIES.length} slots used: a fifth {qPlain(display.famName)} opens a second chart{:else}{on}
-            of {display.famValues.length} drawn, four to a chart{/if}</span
+            of {some} drawn, four to a chart{/if}</span
         >
       </div>
     </div>
@@ -1626,26 +1585,6 @@
     font-size: calc(0.75rem * var(--text-scale));
     color: var(--muted);
   }
-  .plegend label {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.2rem;
-  }
-  .num {
-    width: 2.8rem;
-    font: inherit;
-    font-family: var(--mono);
-  }
-  .inc {
-    width: 9rem;
-    font: inherit;
-    font-family: var(--mono);
-    padding: 0.05rem 0.25rem;
-  }
-  .of {
-    color: var(--faint);
-    white-space: nowrap;
-  }
   .plotwrap {
     position: relative;
     flex: 1 1 auto;
@@ -1823,6 +1762,11 @@
   }
   .ssecs {
     column-gap: 0.5rem;
+  }
+  /* The room of the swatch of a value that is hidden in the closed row, so the row holds still. */
+  .nosw {
+    display: inline-flex;
+    visibility: hidden;
   }
   .ssec {
     display: flex;

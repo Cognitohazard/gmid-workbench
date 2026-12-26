@@ -247,7 +247,22 @@ describe('a sweep of a choice', () => {
   it('has no step for a value that the tool finds', () => {
     const file = sheet({ ...y, params: [choice('k', 'find')], required: { y: 6 } });
     expect(run(file).values.k).toBeCloseTo(3, 9);
-    expect(swept(file, 'k').x).toEqual([]);
+    expect(swept(file, 'k')).toMatchObject({ x: [], none: 'found' });
+  });
+
+  it('takes its ends from the caller where the value is typed, or says that there are none', () => {
+    const k = { name: 'k', owner: 'choice', value: 2 };
+    const lines = linesOf(sheet({ ...y, params: [k], checks }));
+    const between = (ends?: { min: number; max: number }) =>
+      sweepSheet(lines, 'k', table, 3, undefined, undefined, { ends });
+    expect(between()).toMatchObject({ x: [], none: 'no-ends' });
+    expect(between({ min: 3, max: 3 })).toMatchObject({ x: [], none: 'no-ends' });
+    expect(between({ min: 1, max: 4 })).toMatchObject({
+      x: [1, 2.5, 4],
+      verdicts: ['non-compliant', 'feasible', 'feasible'],
+    });
+    expect(between({ min: 1, max: 4 })).not.toHaveProperty('none');
+    expect(swept(sheet(y), 'other')).toMatchObject({ x: [], none: 'no-value' });
   });
 });
 

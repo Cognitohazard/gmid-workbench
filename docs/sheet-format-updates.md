@@ -10,7 +10,7 @@ To update the sheet, add `"formatVersion": 2` and write the nodes of each transi
 
 ## Required statements in a sheet
 
-**Give each solved param a range.** The tool searches each `solveFor`, `designConstraint` and `hold` param between its `min` and `max`. It never uses the stored value as a starting point. A node voltage or a device length can leave out the range, because the wiring or the table gives one. Any other solved param, such as a current or a ratio, needs a range. The tool names each param that has none in one message, and `solve.unknowns` lists them.
+**Give each solved param a range.** The tool searches each `solveFor`, `designConstraint` and `hold` param between its `min` and `max`. It never uses the stored value as a starting point. A voltage, a device length or a gm/ID can leave out the range, because the wiring or the table gives one. Any other solved param, such as a current or a ratio, needs a range. The tool names each param that has none in one message, and `solve.unknowns` lists them.
 
 **Write the sheet in format version 2.** Set `"formatVersion": 2`, and give the wiring in `nodes`, `levels`, `elements` and `ports`. Each sized device names its nodes. A sheet that is not a circuit declares `"nodes": "none"`. The tool reads no gate `wiring` key on a block, in any format.
 
@@ -28,8 +28,9 @@ To update the sheet, add `"formatVersion": 2` and write the nodes of each transi
 
 - The verdict follows the worst point that is checked, and `verdict.decidedBy` lists the points that decide it. Read `designPoint` for the design point alone.
 - A range end and a point of a condition run have `verdict` in place of `state`. Read `compliant` for `complies`, `non-compliant` for `does-not-comply`, and `undetermined` for `no-answer`. A fourth word, `no-operating-point`, means that the tool proved that there is none. A point that was not calculated has no `verdict`. This field also replaces the function `pointState`.
-- A block has `verdict` where it is sized and `sizedVerdict` in a corner check, in place of `feasible`.
-- A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. One sample of it has `verdict` and `complete`.
+- A block has `verdict` in place of `feasible` and `sizedVerdict`. It is the verdict of the block at that point, in the words of one point. Read `compliant` there for `feasible`, and `no-operating-point` for `infeasible`. `blockOver` gives the verdict of the block over every point, in the words of a design.
+- A run that checks a sized design at another condition has a verdict in the words of one point too. Read `compliant` there for `feasible`.
+- A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. One sample of it has `verdict` and `complete`. Where it has no samples, `none` gives the reason. Its two ends can come from the option `ends`.
 - `choiceMap` replaces `sweepSheet2`. It gives the edges of the part where every critical requirement passes, in place of a verdict for each cell of a grid.
 - `stopLines` gives the text of a sample without a design, with its fix, in place of `stopFix`.
 - `aggregateConditionRuns` gives `verdict` in place of `feasibility`, over every point of every condition. It gives `checkedPoints` in place of `compliance`, and that count includes the design point.

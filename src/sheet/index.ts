@@ -13,8 +13,10 @@ import {
   isHardCheck,
   marginOf,
   outsideIn,
+  noSweepOf,
   sweepable,
   treeCheckResults,
+  withEnds,
   withoutRange,
   rangePoints,
   AXES_LOCATION,
@@ -32,6 +34,7 @@ import type {
   SheetSweep,
   SheetSweepCheck,
   SweepCurve,
+  SweepEnds,
   SweepWindow,
 } from './types';
 import { typedVoltages } from './depends';
@@ -197,6 +200,9 @@ export interface SweepOptions extends RunOptions {
    *  window then reading them all. Not checked by default: each sample is the design point alone
    *  (SheetSweep.range). */
   readonly range?: SheetSweep['range'];
+  /** The two ends that the sweep moves the value between. Left out, they are the `min` and the `max` of
+   *  the value in the sheet. A sheet file has none for a value that is typed. */
+  readonly ends?: SweepEnds;
 }
 
 /** A result with no values: what the names a sheet always has (its equations and solved values)
@@ -257,10 +263,11 @@ export function withCheck(
   res: SheetResult,
   pre: readonly QAWarning[],
   bound: readonly QAWarning[],
+  held = false,
 ): SheetResult {
-  const { items, ...verdicts } = judged(sheet, res, pre);
+  const { items, ...verdicts } = judged(sheet, res, pre, held);
   // Each block's own list is the run's list, validation's findings included, under its path.
-  const blocks = blockLists(sheet, items, res.blocks, false, res.simplified?.items);
+  const blocks = blockLists(sheet, items, res.blocks, { held, simplified: res.simplified?.items });
   return {
     ...withValidation([...pre, ...bound], res, sheet, items),
     ...verdicts,
@@ -273,7 +280,12 @@ export function withCheck(
  *  leave: what a script reads from runSheet, and what a sample of a sweep reads. */
 type Judged = Pick<SheetResult, 'verdict' | 'designPoint' | 'rangeEnds'> & { items: Item[] };
 
-function judged(sheet: LinedSheet, res: SheetResult, pre: readonly QAWarning[]): Judged {
+function judged(
+  sheet: LinedSheet,
+  res: SheetResult,
+  pre: readonly QAWarning[],
+  held = false,
+): Judged {
   // Each finding is on the entry it names: a finding about one range end on the sheet item of that
   // end's own list, which an end that was not run has too. A finding about the operating axes is
   // about every corner they span.
@@ -313,7 +325,7 @@ function judged(sheet: LinedSheet, res: SheetResult, pre: readonly QAWarning[]):
       sheet,
       'validation',
     );
-    const blocks = blockLists(sheet, list, e.blocks, true);
+    const blocks = blockLists(sheet, list, e.blocks, { held: true });
     // An end refused on its own entry is not run: it carries nothing its run evaluated, no set
     // values, no checks, no landing and no verdict.
     if (own.length)
@@ -332,7 +344,7 @@ function judged(sheet: LinedSheet, res: SheetResult, pre: readonly QAWarning[]):
   return {
     items,
     ...(rangeEnds ? { rangeEnds } : {}),
-    ...runVerdict(sheet, items, { ends: rangeEnds, simplified: res.simplified?.items }),
+    ...runVerdict(sheet, items, { ends: rangeEnds, simplified: res.simplified?.items, held }),
   };
 }
 
@@ -517,9 +529,9 @@ export interface SweepSample {
  * (sweepAtCondition in corners) — and everything else, the check list, the range-end curves and
  * validation, is the same for both. Structural validation runs once (its result is constant across
  * the sweep), and `sample` receives its findings, so a sheet that does not validate gives each
- * sample the verdict that `runSheet` gives it. Returns an empty sweep when `param` is not a
- * finitely-bounded slider variable. `sample` receives the resolved sheet with the sample's value
- * written in, its transistors as lines.
+ * sample the verdict that `runSheet` gives it. Returns an empty sweep with the reason (SheetSweep.none)
+ * where `param` cannot be swept. `withEnds` gives it other ends. `sample` receives the resolved sheet
+ * with the sample's value written in, its transistors as lines.
  */
 export function sweepOf(
   doc: SheetDoc | LinedSheet,
@@ -536,6 +548,7 @@ export function sweepOf(
       param,
       unit: v?.unit ?? '',
       range,
+      none: noSweepOf(v),
       x: [],
       checks: [],
       complete: [],
@@ -770,7 +783,8 @@ export function sweepSheet(
   // Not checked, the sweep never sees the operating range: each sample, its window and its
   // validation are the design point's alone.
   const range = opts.range ?? 'not-checked';
-  const swept = range === 'checked' ? doc : withoutRange(doc);
+  const over = withEnds(doc, param, opts.ends);
+  const swept = range === 'checked' ? over : withoutRange(over);
   const whole = asksEveryPoint(doc, range);
   const sample = (d: LinedSheet, findings: readonly QAWarning[]): SweepSample => {
     const res = evaluateLines(d, table, resolveDevice, { settings: opts.settings });

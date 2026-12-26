@@ -66,7 +66,8 @@ export interface MapHost {
   stop(): void;
   /** The runs of the design at a place, where it was the last one calculated. */
   runsAt(x: number, y: number): readonly ConditionRun[] | undefined;
-  /** Calculate the design at a place, and then call `done`. A later call replaces one that runs. */
+  /** Calculate the design at a place, and then call `done`. A later call replaces one that runs, except
+   *  that a call without `done` never replaces one with it. */
   calculate(x: number, y: number, done?: () => void): void;
   /** Write the two values of a place into the sheet. A choice that was found is typed from then on. */
   use(x: number, y: number): void;
@@ -125,6 +126,8 @@ export function mapHost(o: MapHostOpts): MapHost {
   let map = $state.raw<ChoiceMap>();
   let running = $state(false);
   let last = $state.raw<{ x: number; y: number; runs: readonly ConditionRun[] }>();
+  /** The place that is calculated now, and what follows once it is. */
+  let next: { x: number; y: number; done?: () => void } | undefined;
   let written = $state.raw<{ takeBack: () => void; axes: MapAxes; x: number; y: number }>();
   /** An edit since, or another pair of choices, ends the offer to undo. */
   const used = $derived.by(() => {
@@ -148,7 +151,7 @@ export function mapHost(o: MapHostOpts): MapHost {
       stop();
       evaluator.cancel('place');
       evaluator.release();
-      drawn = map = last = undefined;
+      drawn = map = last = next = undefined;
     });
   });
 
@@ -169,7 +172,7 @@ export function mapHost(o: MapHostOpts): MapHost {
       if (!question || !axes || !subject) return;
       const { bench, primary, refs, job } = question;
       drawn = { subject, question, axes };
-      map = last = undefined;
+      map = last = next = undefined;
       running = true;
       o.answered('map');
       evaluator.request<'map'>(
@@ -190,7 +193,11 @@ export function mapHost(o: MapHostOpts): MapHost {
     calculate: (x, y, done) => {
       if (!drawn || running) return;
       if (last?.x === x && last.y === y) return done?.();
+      // A pointer at rest, on this place or on another one, never replaces a click.
+      if (next?.done && !done) return;
+      if (next?.x === x && next.y === y) return void (next.done = done);
       const { question: q, axes: names } = drawn;
+      const place = (next = { x, y, done });
       evaluator.request<'place'>(
         {
           ...q.job,
@@ -201,9 +208,13 @@ export function mapHost(o: MapHostOpts): MapHost {
         (runs) => {
           o.answered('place');
           last = { x, y, runs };
-          done?.();
+          if (next === place) next = undefined;
+          place.done?.();
         },
-        (e) => o.failed('place', e),
+        (e) => {
+          if (next === place) next = undefined;
+          o.failed('place', e);
+        },
       );
     },
     use: (x, y) => {

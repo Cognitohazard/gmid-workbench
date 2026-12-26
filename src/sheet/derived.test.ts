@@ -1839,7 +1839,7 @@ describe('a block report carries its own verdict, read as the sheet’s is', () 
     const p = d.params.find((q) => q.name === 'V_out') as { min: number };
     const res = runSheet(withParams(d, { V_out: p.min }), table, undefined, REFS);
     for (const n of ['ref', 'ref_casc'])
-      expect(blockAt(res, [n])?.verdict).toEqual({ verdict: 'feasible', failed: [] });
+      expect(blockAt(res, [n])?.verdict).toEqual({ verdict: 'compliant', failed: [] });
     const out = blockAt(res, ['out']);
     expect(ownItem(out)?.status).toBe('withheld');
     expect(out).not.toHaveProperty('verdict');
@@ -1859,8 +1859,8 @@ describe('a block report carries its own verdict, read as the sheet’s is', () 
 
   it('a block inside a block reads its own verdict too', () => {
     const res = runSheet(sheet('multistage/fd-telescopic-ota.json'), table, undefined, REFS);
-    expect(blockAt(res, ['cbn', 'base'])?.verdict).toEqual({ verdict: 'feasible', failed: [] });
-    expect(blockAt(res, ['cbn'])?.verdict?.verdict).toBe('feasible');
+    expect(blockAt(res, ['cbn', 'base'])?.verdict).toEqual({ verdict: 'compliant', failed: [] });
+    expect(blockAt(res, ['cbn'])?.verdict?.verdict).toBe('compliant');
   });
 });
 
@@ -2067,7 +2067,7 @@ describe('a block’s list is the run’s list under its path, so its verdict sa
     }
   });
 
-  it('a block at a range end reads the sized design’s verdict, never the design word', () => {
+  it('a block at a range end has the word of one point', () => {
     const runs = [
       runSheet(namedEnds(sheet('otas/degenerated-differential-pair.json')), table, undefined, REFS),
       runSheet(namedEnds(sheet('otas/gain-boosted-cascode-ota.json')), table, undefined, REFS),
@@ -2077,8 +2077,7 @@ describe('a block’s list is the run’s list under its path, so its verdict sa
       for (const e of res.rangeEnds ?? []) {
         const walk = (bs: readonly SheetBlockReport[] | undefined): void => {
           for (const b of bs ?? []) {
-            expect(b.verdict, `${e.name} ${b.name}`).toBeUndefined();
-            if (b.sizedVerdict) words.add(b.sizedVerdict.verdict);
+            if (b.verdict) words.add(b.verdict.verdict);
             walk(b.blocks);
           }
         };

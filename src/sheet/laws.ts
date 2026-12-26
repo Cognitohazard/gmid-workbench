@@ -163,6 +163,10 @@ export function lawBehind(tree: SheetTree, path: string, name: string): Law | un
   const by = relationsOf(tree.graph).get(value);
   const behind = by ? restsOn(tree.graph, by) : new Set();
   behind.delete(value);
+  const isRead = (id: string): boolean => behind.has(id);
+  // A required gm gives the current of its transistor with its gm/ID.
+  const givesCurrent = (id: string): boolean =>
+    /\.gm$/.test(id) && isRead(`${id}_id`) && isRead(id.replace(/gm$/, 'id'));
   const own = lawIn(tree, path, name);
   if (own?.kind === 'line' && isRequired(tree, own) && own.left !== name && own.right !== name)
     return own;
@@ -176,7 +180,7 @@ export function lawBehind(tree: SheetTree, path: string, name: string): Law | un
     const from = isLine(at) ? (parent?.path ?? '') : path;
     return stated.flatMap((sides) => {
       const reads = sides.flatMap((side) => tree.reads(side, from).ids);
-      const isBehind = reads.length > 0 && reads.every((x) => behind.has(x));
+      const isBehind = reads.length > 0 && reads.every((x) => isRead(x) || givesCurrent(x));
       return isBehind ? [withUnit(tree, lineLaw(...sides, from))] : [];
     });
   });

@@ -8,12 +8,11 @@ import {
   pinnedElsewhere,
   familyUnionCount,
   invertX,
-  subsample,
   plottableQuantities,
   fixTable,
   foldedText,
 } from './index';
-import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
+import { generateDemoDevice, offAtZeroVds, signedMirrorDemo, withColumns } from '../demo';
 import { interp1 } from '../grid';
 import { lookup, lookupByGmId } from '../lookup';
 import { foldedDemo } from '../lookup/fold.fixtures';
@@ -287,20 +286,45 @@ describe('familyCurvesXY (X as an expression, parametric in a sweep)', () => {
     expect(() => familyCurvesXY(dev, 'gm/id', 'ft', 'vgs', 'vgs')).toThrow(/must differ/);
   });
 
-  it('subsample thins a dense family, honoring evenly-spaced fill + always-include', () => {
-    const f = Float64Array.from({ length: 101 }, (_, i) => i / 100); // 0..1 step .01
-    expect(subsample(f, 5, [])).toEqual([0, 25, 50, 75, 100]); // endpoints + even fill
-    expect(subsample(f, 5, [0.5])).toEqual([0, 25, 50, 75, 100]); // 0.5 already a fill node
-    expect(subsample(f, 4, [0.53])).toEqual([0, 33, 53, 67]); // include snaps to 53, 100 dropped
-    expect(subsample(f, 2, [0.5])).toEqual([0, 50]);
-    expect(subsample(f, 200, []).length).toBe(101); // count ≥ length keeps all
-    expect(subsample(new Float64Array(0), 5)).toEqual([]);
-    // includes beyond count are honored (3 forced > count 2)
-    expect(subsample(f, 2, [0, 0.5, 1])).toEqual([0, 50, 100]);
-    // count 1 must not divide by zero → a single valid index, never [NaN] (untrusted save)
-    expect(subsample(f, 1, [])).toEqual([0]);
-    expect(subsample(f, 1, [0.5])).toEqual([50]);
-    expect(subsample(f, 1).every(Number.isInteger)).toBe(true);
+  it('a family value where X gives no number has no curve, and the others are drawn', () => {
+    // At V_DS = 0 V no current flows, so gm/ID is 0/0 there.
+    const swept = generateDemoDevice({ vds: { min: 0, max: 0.9, step: 0.3 } });
+    const off = offAtZeroVds(swept);
+    const fc = familyCurvesXY(off, 'gm/id', 'id', 'vgs', 'vds');
+    expect(fc.degenerate).toBe(false);
+    expect(fc.undrawn).toEqual([{ famValue: 0, missing: 'gm/id' }]);
+    expect(fc.lines[0].every(Number.isNaN)).toBe(true);
+    // The points of the missing curve are not counted among those that are not drawn.
+    expect(fc.warning).toBe('');
+    // The other curves are those of a table that starts above 0 V.
+    const above = familyCurvesXY(
+      generateDemoDevice({ vds: { min: 0.3, max: 0.9, step: 0.3 } }),
+      'gm/id',
+      'id',
+      'vgs',
+      'vds',
+    );
+    expect(fc.x).toEqual(above.x);
+    expect(fc.lines.slice(1)).toEqual(above.lines);
+
+    // Where X has a value and does not vary, no expression is named as missing.
+    expect(familyCurvesXY(off, 'id', 'gm', 'vgs', 'vds').undrawn).toEqual([
+      { famValue: 0, missing: null },
+    ]);
+
+    // An overlay keeps the value for its switch, and has no line for it on any table.
+    for (const tables of [[off], [off, off]]) {
+      const ov = overlayCurvesXY(tables, 'gm/id', 'id', 'vgs', 'vds');
+      expect(ov.notes).toEqual(tables.map(() => null));
+      expect(Array.from(ov.famValues)).toEqual(Array.from(fc.famValues));
+      expect(ov.undrawn).toEqual(fc.undrawn);
+      expect(ov.meta.map((m) => m.famValue)).not.toContain(0);
+      expect(ov.lines).toHaveLength(3 * tables.length);
+    }
+    // A value that one of the tables draws is drawn.
+    const mixed = overlayCurvesXY([off, swept], 'gm/id', 'id', 'vgs', 'vds');
+    expect(mixed.undrawn).toEqual([]);
+    expect(mixed.meta.filter((m) => m.famValue === 0)).toEqual([{ tableIndex: 1, famValue: 0 }]);
   });
 
   it('draws and inverts one gm/ID at the gate voltage nearest strong inversion', () => {

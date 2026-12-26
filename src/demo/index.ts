@@ -312,6 +312,19 @@ export function withColumns(
   return { ...table, grid: makeGrid([...table.grid.axes], quantities) };
 }
 
+/** `table` with no drain current and no gm at V_DS = 0 V, as a simulator gives them. The demo device
+ *  itself has a small current there. */
+export function offAtZeroVds(table: DeviceTable): DeviceTable {
+  const { axes, shape, quantities } = table.grid;
+  const k = axes.findIndex((a) => a.name === 'vds');
+  const stride = shape.slice(k + 1).reduce((a, b) => a * b, 1);
+  const off = (name: string): Float64Array =>
+    quantities
+      .get(name)!
+      .map((v, i) => (axes[k].values[Math.floor(i / stride) % shape[k]] === 0 ? 0 : v));
+  return withColumns(table, { id: off('id'), gm: off('gm') });
+}
+
 /**
  * `table` as mostab CSV text: the identity and metadata headers the importer reads, then one row
  * per grid point. makeGrid stores every axis as a full-length column too, so each row is just

@@ -627,7 +627,7 @@
 {#snippet reached({ param, word }: OutsideRow)}
   {@const p = host.counted!.lines.params.find(({ name }) => name === param)}
   {@const range = param === undefined ? undefined : reach?.ranges.range(param)}
-  {#if reach && (range || param === unreached[0])}
+  {#if reach && param !== undefined && (range || param === unreached[0])}
     <span class="reach" data-works-over={param} tabindex="-1">
       <span class="narrow">works over, with these sizes</span>
       {#if range && p}<WorksOver

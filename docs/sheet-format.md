@@ -67,9 +67,10 @@ words:
 For example, take a design that meets each requirement where it is sized and misses one at one end of
 its range. That end is non-compliant, the design point is compliant, and the sheet is non-compliant.
 
-A block has `verdict` where it is sized and `sizedVerdict` where its fixed sizes are checked.
-`blockOver` in `src/corners/index.ts` gives the verdict of one block over every point, by the same
-rule. The samples of a sweep have their words in `verdicts` (see [Sweeps](#sweeps)).
+A run that checks a sized design at another condition has its `verdict` in the words of one point,
+because those sizes are the only ones that it checks. A block has `verdict` too, in the same words.
+`blockOver` in `src/corners/index.ts` gives the verdict of one block over every point, by the rule of
+the sheet. The samples of a sweep have their words in `verdicts` (see [Sweeps](#sweeps)).
 
 The app evaluates a sheet with `runConditions`, so a script that calls it gets the words of the
 screen. That function evaluates nothing for a sheet that validation refuses, so there is no verdict,
@@ -175,9 +176,7 @@ const there = resultAt(sheet, device, corner, () => undefined, undefined, device
 there.values.GBW;
 ```
 
-The verdict of the corner is `there.designPoint.verdict`, which is the verdict of its cell. Do not read
-`there.verdict` for it, because that one uses the words for a whole design. It says `feasible` at a
-corner that is `compliant`.
+The verdict of the corner is `there.designPoint.verdict`, which is the verdict of its cell.
 
 Take the gm/ID of a transistor there from `there.values`, for example `M1__gm_id`. The gm/ID that you
 typed sized the transistor at the design point, and it is another one at the corner. `resultAt` gives
@@ -251,7 +250,7 @@ Each entry in `params` is a named scalar input:
 |-|-|-|
 | `name` | string | The identifier used in expressions. |
 | `value` | number | The current value (SI units). |
-| `min`, `max` | number, optional | Bound the GUI slider **and** make the parameter sweepable. On a parameter the engine solves (`solveFor`, `designConstraint`, `hold`) they are instead the range it is searched in — required, except on a node's voltage and on a device's length, whose range the engine reads itself (see [A solved parameter with no range](#a-solved-parameter-with-no-range)). |
+| `min`, `max` | number, optional | Bound the GUI slider **and** make the parameter sweepable. On a parameter the engine solves (`solveFor`, `designConstraint`, `hold`) they are instead the range it is searched in — required, except on a voltage, on a device's length and on its gm/ID, whose range the engine reads itself (see [A solved parameter with no range](#a-solved-parameter-with-no-range)). |
 | `unit` | string, optional | The unit the value is in, as the engine reads it (SI). It is shown beside the value, and [the unit check](#units-unit) reads it. |
 | `label` | string, optional | The parameter in the designer's words (`"load capacitance"`, `"gain"`). Shown in place of `name`, which stays the scripting name expressions read and is shown on demand. Display only. |
 | `displayUnit` | string, optional | The unit the value is shown and typed in when it is not `unit`: `dB` for a gain in `V/V` (20·log10), a fixed prefix (`mV` for `V`), or a fixed prefix on the denominator (`V/µs` for `V/s`). The engine still reads the value in `unit`. Any other spelling is not a display unit of that quantity, and the value is shown in `unit`. Display only. |
@@ -1235,6 +1234,7 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `no-solution` | no solution (proved) | search | The search covered the whole physical range of a node voltage, and the engine showed that no part of it holds a solution. |
 | `no-crossing` | no solution found (not proved) | search | The search found no solution, and it did not prove that none exists. |
 | `none-in-range` | no solution in the stated range | search | The search read the whole range that the sheet states, or the lengths that the table holds, and found no solution there. |
+| `no-point` | no solution found | search | In a circuit with fixed sizes, no values of several node voltages together satisfy Kirchhoff's current law. The error of the tables was not compared, so this is no proof. See [Node voltages that follow from known sizes](#node-voltages-that-follow-from-known-sizes). |
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
@@ -2043,7 +2043,7 @@ the physical range of a solved node voltage from it. A sheet that declares `"nod
 
 An equation-only sheet cannot prove that no design exists. A proof needs the whole range that a
 node voltage can take, and only a netlist gives that range. So each search on an equation-only sheet
-runs in a range that the sheet states, or across the lengths that a table holds. If the search finds
+runs in a range that the sheet states, or across the values that a table holds. If the search finds
 no solution, its cause is `none-in-range` or `no-crossing`, and the verdict is undetermined. The
 sheet never reads infeasible (`noSolutionCause` in `src/sheet/states.ts`).
 
@@ -2209,7 +2209,7 @@ held to these ranges:
 Any other solved parameter is found the way a design constraint is (see
 [Entering from a spec](#entering-from-a-spec-designconstraint)): the engine searches it between
 `min` and `max` until `param − solveFor` reads zero. They are the range searched, not slider
-bounds, and they are required unless the parameter is a node's voltage or a device's length
+bounds, and they are required unless the parameter is a voltage, or a device's length or gm/ID
 (see [A solved parameter with no range](#a-solved-parameter-with-no-range)). State the range the answer is physically bound to lie in — a share
 between 0 and 1, a node between its neighbours, a gate-source voltage between the threshold region
 and the supply — and say so in the note. Where the parameter is a node voltage, the wiring
@@ -2240,7 +2240,7 @@ its own:
 | situation | result |
 |-|-|
 | the named target does not resolve to a finite number at either end of the range or at its middle | undetermined, `sheet-solve` error: the relation gives no number at any point the engine tried, and what gives none there |
-| `min`/`max` inverted, or missing where the parameter is neither a node's voltage nor a device's length | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)), and evaluation fails closed in the same words |
+| `min`/`max` inverted, or missing where the parameter is no voltage, and no device's length or gm/ID | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)), and evaluation fails closed in the same words |
 | a param solves for itself by name | validation error (the relation reads zero everywhere, and hides the loop) |
 | a param solves for itself through an equation, or its relation reads the same everywhere | undetermined, `sheet-solve` error: the difference between the two sides is the same at both ends of the range and at its middle, so no value of the param is singled out |
 | the parameter also carries `designConstraint` | validation error — one relation per parameter |
@@ -2392,8 +2392,8 @@ in a transistor with a load resistor rises with the current and then falls. So t
 Where the two ends of a typed range show no root, or the search closes on a jump, the search reads the
 relation at 15 more points. They divide the range into 16 parts, in equal ratios where the range is above
 zero and in equal steps otherwise. The search then closes on a root in each part where the relation changes
-sign, from the low end up. It passes over a point that gives no number. A length without a typed range is
-searched in the same way over the lengths of its table.
+sign, from the low end up. It passes over a point that gives no number. A length, a gm/ID or a voltage that
+is [searched over the values of a table](#a-solved-parameter-with-no-range) is searched in the same way.
 
 The answer is the lowest root at which two things hold. Each transistor is in the region that its line
 states, and each other solved value that follows is in its own typed range. If there is no such root, the
@@ -2681,9 +2681,9 @@ between them at every point (the current-mirror OTA's `V_nmir` in a corner check
 the supply); a
 node between two solved nodes is searched between the outer ends of where they can land; a node
 under an ideal bias is solved only in a corner check. A source can hold a node above or below every
-other one. So where nothing joins such a node to a node on one side, only its typed range counts, and
-without one the message is "V_s has no range to search." A solved parameter of a block is searched in the same
-range as one of the top sheet.
+other one. So where nothing joins such a node to a node on one side, the wiring gives no range. Its typed range
+counts then. Without one, the engine searches [the voltages that the tables hold](#a-solved-parameter-with-no-range).
+A solved parameter of a block is searched in the same range as one of the top sheet.
 
 **The author's range is searched first.** `min` and `max` pick which root is meant where there are
 several; they do not bound the answer — the region and saturation checks say what the design
@@ -2760,8 +2760,9 @@ searched, where the range came from (`wiring` or `author`, above), what the sear
 (`no-crossing` — no sign change and neither end within tolerance; `step`; `undetermined` — the
 relation does not single the parameter out) and whether both ends read the design, or
 `{ kind: "not-settled", unknowns, why }`, where `why` is `budget`, `probes`, `unevaluable`,
-`member` (one member of a set failed where the others stood), `sweeps`, `verification` or
-`malformed` (the declarations cannot be solved as written). A `hold` that does not hold where the
+`member` (one member of a set failed where the others stood), `sweeps`, `no-point` (no values of the set
+together satisfy Kirchhoff's current law), `verification` or `malformed` (the declarations cannot be solved as
+written). A `hold` that does not hold where the
 design is sized — it does not evaluate, or a current balance does not read zero — is
 `{ kind: "declaration-false", param }`: no search failed, the declaration is false there. Each
 failure carries its `message`, the same words as the error. `solve` is absent on a run with nothing
@@ -2783,7 +2784,7 @@ withholds what it reads from the block, as following from the block.
 Which parameters a failure names, by outcome: `no-solution` — the parameter searched;
 `not-settled` with `malformed` — the parameters whose declaration cannot be solved as written, or
 whose author's range lies outside the wiring's; any other `not-settled` — the parameters it names
-(the whole set for `member` and `sweeps`, only those read out of tolerance for `verification`).
+(the whole set for `member`, `sweeps` and `no-point`, only those read out of tolerance for `verification`).
 `declaration-false` names none: no search failed, and every value was found; a `hold` that reads a
 parameter not found records no imposed value.
 
@@ -2877,7 +2878,7 @@ Validation adds:
 | `designConstraint` missing `lhs` or `rhs` | validation error — a half-written design constraint would freeze the parameter without solving it |
 | `designConstraint` carries `held` | validation error — the engine sets that flag on the constraint it generates from a `hold` in a corner check; it is never written |
 | the relation does not read the parameter it solves at all | validation error — it cannot single the parameter out |
-| `min`/`max` inverted, or missing where the parameter is neither a node's voltage nor a device's length | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)) |
+| `min`/`max` inverted, or missing where the parameter is no voltage, and no device's length or gm/ID | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)) |
 
 Messages print the relation as `lhs - (rhs)`, so `Q = A/2 + 0.8` reads `Q - (A/2 + 0.8)`. The
 tolerance is **form-invariant**: scaling the relation scales its slope with it, so `lhs: "CM_in",
@@ -2902,7 +2903,7 @@ choice: multiply every width and every current by the same factor and every volt
 was, so nothing in the circuit says where a current should be. The engine can find where to look
 for an operating-point quantity; only the designer can say where to look for the scale.
 
-A solved parameter may therefore state no `min` and `max` where it is one of two things:
+A solved parameter may therefore state no `min` and `max` where it is one of these things:
 
 - **A node's voltage** — anywhere in the tree, a child sheet's included. It is searched in its
   physical range, between the nodes its devices' channels join it to, read from the wiring of the
@@ -2914,17 +2915,33 @@ A solved parameter may therefore state no `min` and `max` where it is one of two
   minimum, so nothing below it can be built; the longest is only as far as the table reaches, so no
   crossing anywhere in the range leaves the verdict undetermined — re-export the table with longer lengths, or state
   `min` and `max` — never the design failing.
+- **A device's gm/ID** — a parameter that is exactly a device's `gm_id`, read in the same way. It is
+  searched over the values of gm/ID that its table holds, at all its lengths and voltages. Where several
+  devices read the parameter, the range is the part that all their tables hold. No crossing there leaves the
+  verdict undetermined.
+- **A voltage that no node limits** — for example a supply, or a drop between two nodes. A parameter is a
+  voltage where its unit is `V`, or where the wiring reads it at a node. It is searched from 0 V to the
+  largest `vds` that a table of the circuit holds. The circuit can take a higher voltage, so no crossing there
+  proves nothing. State `min` and `max` to search further. Where the nodes around a node leave it no
+  room, the engine doesn't search, and the message names the two nodes.
 
 The result's `ranges` says which each was searched in (`from: "wiring"` or `"table"`, with no
-`author` range). A range the author states is used as before, so a sheet that states every range is
-solved exactly as it was. Anything else a sheet solves is its scale, and states its range.
+`author` range). Where the table gives the range, `quantity` names what it holds: `l`, `gm_id` or `vds`. A
+range the author states is used as before, so a sheet that states every range is solved exactly as it was.
+Anything else a sheet solves is its scale, and states its range.
 
 Validation refuses a missing range where it can tell before any table is read that none can be
-supplied: on a sheet that states no wiring, and on a parameter in a unit other than volts that sets
-no device's length. Whether a volt-valued parameter is a node's voltage, and whether its range can be
+supplied: on a parameter that sets no device's length or gm/ID, on a sheet that states no wiring or
+in a unit other than volts. Whether a parameter is a node's voltage, and whether its range can be
 read, depends on the tables — which way each p device's voltages run — so it is settled when the
-sheet is evaluated, and a parameter whose range cannot be read is refused there with the reason: it
-is the voltage of no node, or the nodes around it move with the operating point.
+sheet is evaluated, and a parameter whose range cannot be read is refused there with the reason. For
+example, it has no unit and is the voltage of no node.
+
+A sheet in format version 3 needs no search for some values to find. Of the current, the gm and the gm/ID of a
+transistor, two give the third. So a gm that the sheet requires gives the current at a known gm/ID, and the
+gm/ID at a known current. For example, 0.65 mS at 10 /V needs 65 µA, and at 81.25 µA it needs 8 /V. A gm
+that the line of the transistor states gives the current too. Such a value needs no range, and a typed range
+is compared with it. A transistor with a stated `W` keeps the search.
 
 ### Several solved parameters on one sheet
 
@@ -3027,8 +3044,12 @@ In format version 3, the engine finds node voltages together where each transist
 width and length. This is the case at a second condition, at an end of an operating range, and with typed
 widths. An example is the 5T OTA at a slow corner, where V(tail) and V(mir) are not known yet.
 
-Each of these voltages starts with the full range between the lowest and the highest voltage of the sources. The
-engine then removes each part of a range in which Kirchhoff's current law cannot hold:
+Each of these voltages starts with the full range between the lowest and the highest voltage of the sources. A
+node that only gates connect to can lie beyond the sources, because no current keeps it between them. An example
+is the input of an OTA that a feedback loop moves. Its range is wider at both ends, by the largest voltage in
+the tables.
+
+The engine then removes each part of a range in which Kirchhoff's current law cannot hold:
 
 1. It takes a part of one range, for example the upper half of V(tail).
 2. It reads the smallest and the largest current of each transistor over this part and over the present ranges of
@@ -3056,8 +3077,15 @@ An ideal current source can take a node beyond all the sources. So if no operati
 the lowest and the highest source, the engine looks again. Each range is then wider at both ends, by the largest
 voltage in the tables, and each transistor has to stay inside its table. If exactly one operating point is left,
 the sheet has its numbers, and the check of the current source fails. An operating point does not count if it
-takes a voltage to find beyond the range that the nodes around it permit. The search of that voltage then gives
-the answer.
+takes a voltage to find beyond the range that the nodes around it permit. A single voltage then keeps its search,
+which gives the answer. Where several voltages have only this operating point, the reason names the voltage that
+lies beyond its range, and gives its value there.
+
+If the engine removes every part of the ranges, the circuit has no operating point on these tables. The engine
+then takes each group of voltages that depend on one another by itself. A group that has an operating point keeps
+it. Where several voltages have none together, all of them fail with the cause `no-point`, and the engine does
+not search for them. A single voltage without a solution keeps its search, which can prove that there is none.
+The verdict is undetermined, because the error of the tables is not compared here.
 
 In all other cases, the engine searches for the voltages one after another, as the sections before this one
 describe. It does this too for a voltage that waits for a different searched value, for example for a current.
@@ -3209,7 +3237,7 @@ parameter's own term is there to read. Any other relation is a `designConstraint
 |-|-|
 | the parameter appears twice, inside a function, divided, or not at all | validation error — write the relation as a `designConstraint` |
 | the parameter also carries `designConstraint`, `solveFor` or `class` | validation error — a parameter takes one of the three, and the class of a node under a gate is derived |
-| `min`/`max` inverted, or missing where the parameter is neither a node's voltage nor a device's length | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)) |
+| `min`/`max` inverted, or missing where the parameter is no voltage, and no device's length or gm/ID | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)) |
 | a range end sets the parameter | validation error — the range end re-solves it, so the override would be discarded |
 | a parent passes a value into a node its child holds | warning — the value is used at the design point, but a range end re-solves the node inside the child and the parent's own value does not follow. Hold the node on the parent |
 | the expression reads a name nothing on the sheet provides | the design point fails (nothing to hold it at), and validation names the name |
@@ -3785,6 +3813,17 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
   lengths, currents and gate biases fixed, the operating point re-settled, exactly as a condition
   run holds it — so the curves are the sized design's margins there and its `verdicts` read
   `compliant` where that design complies. The result says which (`design: "sized" | "checked"`).
+
+**The ends of a sweep.** Pass `{ ends: { min, max } }` to `sweepSheet` or `sweepAtCondition` to give
+the two values that the sweep moves the parameter between. Without `ends`, they are the `min` and the
+`max` of the parameter. A typed value of a sheet in format version 3 has none, so give them for it. A
+sweep that has no samples says in `none` why:
+
+| `none` | Meaning |
+|-|-|
+| `no-value` | The sheet has no parameter with that name. |
+| `found` | The tool finds the value, so nobody sets it. |
+| `no-ends` | The parameter has no `min` below its `max`, and `ends` gives none. |
 
 **The words in `verdicts` say what was asked.** Give `range: 'checked'`, and each sample has the
 verdict of the sheet, over its design point and its range ends. A sheet that declares no operating

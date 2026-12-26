@@ -116,6 +116,7 @@ const CALLS: Record<string, () => unknown> = {
   unwiredDevices: () => core.unwiredDevices(doc),
   validateSheet: () => core.validateSheet(doc),
   wiringRefusal: () => core.wiringRefusal(doc),
+  withEnds: () => core.withEnds(doc, 'gm_id_in', { min: 8, max: 16 }),
   withFindPlace: () => core.withFindPlace(doc, 'L_in', 0),
   withFindResult: () => core.withFindResult(doc, { lengths: [], for: '' }),
   withFound: () => core.withFound(doc),

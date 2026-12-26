@@ -4,6 +4,7 @@ import { conditionOf } from '../condition';
 import { runSheet, sweepSheet, type SheetDoc } from '../sheet';
 import { lineText } from '../sheet/describe';
 import type { FileParam, FileSheet } from '../sheet/file';
+import { ota } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import type { LinedSheet } from '../sheet/lines';
 import { olderForm } from '../sheet/lines.fixtures';
@@ -244,17 +245,38 @@ describe('a block of the design, over every point', () => {
       verdict: 'non-compliant',
       decidedBy: [{ key, rangeEnd: 'V=lo' }],
     });
-    expect(first?.report?.sizedVerdict?.failed).toMatchObject([
+    expect(first?.report?.verdict?.failed).toMatchObject([
       { kind: 'requirement', name: 'gain-target' },
     ]);
     expect(runs[0].result?.blocks?.find((b) => b.name === 'first')?.verdict?.verdict).toBe(
-      'feasible',
+      'compliant',
     );
   });
 
   it('is feasible where only another block fails', () => {
     expect(blockOver(runs, ['second'])).toEqual({ verdict: 'feasible', decidedBy: [] });
     expect(blockOver(runs, ['third'])).toBeUndefined();
+  });
+
+  it('has no design where the search inside it has none, and its report has no operating point', () => {
+    // Half of the tail current is more than the range of the whole.
+    const range = { min: 1e-6, max: 1e-5 };
+    const apart = {
+      ports: [],
+      params: [{ name: 'I_tail', owner: 'choice', value: 'find', unit: 'A', range }],
+      required: { 'M1.id': 2e-5 },
+    };
+    const top = linesOfFile({
+      formatVersion: 3,
+      title: 'top',
+      blocks: [{ name: 'first', ref: 'ota' }],
+      sheets: [{ name: 'ota', sheet: ota(apart) }],
+    });
+    const inside = runConditions(top, device, [key], () => undefined, undefined, key);
+    expect(inside[0].result?.verdict?.verdict).toBe('infeasible');
+    const first = blockOver(inside, ['first']);
+    expect(first).toMatchObject({ verdict: 'infeasible', decidedBy: [{ key }] });
+    expect(first?.report?.verdict?.verdict).toBe('no-operating-point');
   });
 
   it('leaves the condition with the worst of its points', () => {
