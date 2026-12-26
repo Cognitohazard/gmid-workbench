@@ -588,12 +588,12 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   );
 
   // On the coarse demo pair the design is not calculated at either end of the sweep: both spans
-  // are hatched, the upper one reaching the end of the range. No value between them is feasible, so
+  // are hatched, the upper one reaching the end of the range. No value between them passes, so
   // the sentences under the chart name the requirement that fails and the reason of the hatch.
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-uncalculated', /^450m–\S+ \S+–1\.45$/);
   await expect(sp.locator('[data-sweep-window]')).toHaveText(
-    /^No value of input CM from 450\smV to 1\.45\sV gives a feasible design\. offset fails at \d+ of the 41 swept values\.$/,
+    /^No value of input CM from 450\smV to 1\.45\sV gives a compliant design\. offset fails at \d+ of the 41 swept values\.$/,
   );
   const hatch = sp.locator('[data-uncalculated-note]');
   await expect(hatch).toContainText(
@@ -632,7 +632,7 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
-  await expect(sp.locator('.feas[data-sweep-window]')).toContainText('feasible for gm/ID');
+  await expect(sp.locator('.feas[data-sweep-window]')).toContainText('compliant for gm/ID');
   await expect(sp.locator('.pchart')).toHaveAttribute('data-uncalculated', '');
   await expect(sp.locator('[data-uncalculated-note]')).toHaveCount(0);
 });

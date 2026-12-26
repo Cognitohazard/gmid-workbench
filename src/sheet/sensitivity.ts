@@ -1,5 +1,5 @@
 // The other half of a margin. A margin says how much room a constraint has left; it does not
-// say which knob to turn, or how far — so an infeasible sheet reports a number and no direction,
+// say which knob to turn, or how far — so a design that misses one reports a number and no direction,
 // and the designer goes back to moving sliders one at a time. This module differences the
 // evaluator against itself: perturb one design parameter, re-evaluate the WHOLE sheet through
 // the public entrypoint (children and solves included — a sensitivity must see what the verdict

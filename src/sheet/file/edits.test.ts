@@ -32,7 +32,7 @@ describe('a sheet that misses a requirement', () => {
   ])('has the results of the edited sheet alone: %s', (path, missed, edit) => {
     const lines = withNumbers(sheet(`${path}.json`), missed);
     const [before] = run(lines, [typical]);
-    expect(before.verdict?.verdict).not.toBe('feasible');
+    expect(before.verdict?.verdict).not.toBe('compliant');
     const edited = withNumbers(lines, edit);
     const [now] = run(edited, [typical]);
     expect(now.values).not.toEqual(before.values);

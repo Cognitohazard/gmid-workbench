@@ -72,7 +72,9 @@ export const itemPath = ({ path, name }: ItemRef): string => childPath(path.join
 const keyOf = (i: ItemRef): string => `${i.kind} ${itemPath(i)}`;
 
 /** How a design stands. `missed` has the keys of the items that miss. */
-function standingOf(items: readonly Item[]): Standing & { readonly missed: ReadonlySet<string> } {
+export function standingOf(
+  items: readonly Item[],
+): Standing & { readonly missed: ReadonlySet<string> } {
   const found: { readonly place: string; readonly key: string; readonly miss: Miss }[] = [];
   const open = new Set<string>();
   for (const i of items) {

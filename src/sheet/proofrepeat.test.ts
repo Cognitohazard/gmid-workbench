@@ -126,7 +126,7 @@ it.each<[string, () => SheetResult]>([
   ['a typed current above its part', () => withResistor(6)],
   ['a balance that is closest to zero between the ends', () => twoWays(3e3, ekvTable())],
 ])('is the same proof on the same table, for %s', (_, run) => {
-  expect(run().verdict?.verdict).toBe('infeasible');
+  expect(run().verdict?.verdict).toBe('no-operating-point');
   expectSame();
 });
 
@@ -150,7 +150,7 @@ describe('a balance that is closest to zero between the ends of its range', () =
   };
 
   it('has to miss by more than the error of the tables there, and not only at the ends', () => {
-    expect(twoWays(2440, ekvTable()).verdict?.verdict).toBe('feasible');
+    expect(twoWays(2440, ekvTable()).verdict?.verdict).toBe('compliant');
     const r = twoWays(2440, atVds(0, 0.2, 0.6, 1.8));
     expect(r.verdict?.verdict).toBe('borderline');
     expect(closest(r)).toContain('at V(b) = 1.28 V, where 1.02 times as much');
@@ -158,7 +158,7 @@ describe('a balance that is closest to zero between the ends of its range', () =
 
   it('is read where the proof divided its range too', () => {
     const r = twoWays(3e5, ekvTable());
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
     expect(closest(r)).toContain('at V(b) = 1.69 V');
   });
 });

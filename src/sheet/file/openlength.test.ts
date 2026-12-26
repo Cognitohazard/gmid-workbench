@@ -85,13 +85,13 @@ describe('an open length in the lines of a sheet file', () => {
     // With the first length typed there is no search, and so nothing that the goal could change.
     const typed = open(['L_ld'], { ...LOAD, required: { L_ld: '2*L_in' }, goal: { max: 'L_ld' } });
     expect(messages(typed)).toEqual([]);
-    expect(run(linesOf(typed)).verdict!.verdict).toBe('feasible');
+    expect(run(linesOf(typed)).verdict!.verdict).toBe('compliant');
   });
 
   it('leaves the goal without effect once the length is typed', () => {
     const { lines, notYet } = readSheet(open([], { goal: { max: 'L_in' } }));
     expect(notYet).toEqual([]);
-    expect(run(lines!).verdict!.verdict).toBe('feasible');
+    expect(run(lines!).verdict!.verdict).toBe('compliant');
     // The goal is about the other length, so this one is searched from its short end.
     const other = open(['L_ld'], { ...LOAD, goal: { max: 'L_in' } });
     expect(lineOf(other, 'L_ld').prefer).toBe('min');
@@ -184,7 +184,7 @@ describe('the search on a sheet file', () => {
           }),
         ),
       ).verdict!.verdict;
-    expect(at(found.value!)).toBe('feasible');
+    expect(at(found.value!)).toBe('compliant');
     expect(at(1.8e-7)).toBe('non-compliant');
   });
 
@@ -194,7 +194,7 @@ describe('the search on a sheet file', () => {
     const values = { L_in: result.length!.value! };
     const kept = linesOf(open(['L_in'], { found: { for: result.for, values } }));
     expect(kept.params).toEqual(withFindResult(lines, result).params);
-    expect(run(kept).verdict!.verdict).toBe('feasible');
+    expect(run(kept).verdict!.verdict).toBe('compliant');
     const inputs = (l: LinedSheet, keys = [TT]): string => foundFor(l, device, keys, noOther, TT);
     expect(foundIsCurrent(kept, inputs(kept))).toBe(true);
     expect(foundIsCurrent(kept, inputs(kept, [TT, SS]))).toBe(false);

@@ -58,7 +58,7 @@ test('conversion: a sheet that keeps its values has only the note, and its sweep
   page,
 }) => {
   const { panel } = await open(page, earlierStage('V_out'));
-  await expect(panel.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(panel.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   await expect(panel.locator('[data-sheet-tab="details"]')).toHaveText(/note/);
   await expect(panel.locator('[data-conversion="line"]')).toHaveCount(0);
 });
@@ -92,7 +92,7 @@ test('conversion: what an earlier version stored opens, with the designs that we
 
   const sheet = page.locator('.sheet:visible');
   await expect(sheet.locator('.shead')).toContainText(file.title);
-  await expect(sheet.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sheet.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   await expect(valueField(sheet, 'gm/ID of M1')).toHaveValue('13');
   await sheet.getByRole('button', { name: 'Compare', exact: true }).click();
   await sheet.locator('[data-compare-panel] .qtrigger').click();
@@ -102,7 +102,7 @@ test('conversion: what an earlier version stored opens, with the designs that we
 
   await sheet.locator('[data-sheet-select]').selectOption('open:0');
   await expect(sheet.locator('.shead')).toContainText('stage');
-  await expect(sheet.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sheet.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   await expectInLibrary(page, 'mine');
   // The storage of the earlier version stays as it was.
   const after = await page.evaluate(

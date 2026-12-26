@@ -20,6 +20,7 @@ import {
   type ConditionKey,
   type ConditionRun,
   type CornerSelection,
+  type DesignVerdict,
   type DeviceLookup,
   type SelectionRun,
   type SheetResult,
@@ -43,7 +44,6 @@ import {
 import { checkAt, checkOf, fileValues, type FileValues } from './filevalues';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { areaText } from './mapwords';
-import type { AnyVerdict } from './verdict';
 
 type Pair = sheetFile.Pair;
 
@@ -118,7 +118,7 @@ export interface Design {
   readonly runs: readonly ConditionRun[];
   readonly values?: FileValues;
   /** Undetermined while something in the sheet is left open. Absent before the calculation. */
-  readonly verdict?: AnyVerdict;
+  readonly verdict?: DesignVerdict;
 }
 
 /** A sheet and its design with the lines, the count and the rows. */

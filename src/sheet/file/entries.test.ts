@@ -123,7 +123,7 @@ it('sets the gate voltage of a diode-connected transistor by its typed drain-sou
     transistors: [{ name: 'M1', type: 'n', d: 'd', g: 'd', s: 'gnd', b: 'gnd', L: 5e-7, ...over }],
   });
   const [byDrain, byGate] = [{ vds: 0.6 }, { vgs: 0.6 }].map((x) => run(file(x)));
-  expect(byDrain.verdict!.verdict).toBe('feasible');
+  expect(byDrain.verdict!.verdict).toBe('compliant');
   expect(byDrain.values['V(d)']).toBeCloseTo(0.6, 12);
   expect(byDrain.values).toEqual(byGate.values);
 });
@@ -151,7 +151,7 @@ describe('a sheet for one transistor without nodes', () => {
 
   it.each([[{ a0: 40 }], [{ 'M1.gm/M1.gds': 40 }]])('finds a value: %j', (required) => {
     const res = runSheet(linesOf(alone(required)), table, undefined, { settings });
-    expect(res.verdict!.verdict).toBe('feasible');
+    expect(res.verdict!.verdict).toBe('compliant');
     expect(res.values.a0).toBeCloseTo(40, 6);
     expect(res.warnings).toEqual([]);
   });
@@ -173,7 +173,7 @@ it('calculates a block with a circuit that has no ports', () => {
   const file = {
     ...{ formatVersion: 3, title: 'top', blocks, sheets: [{ name: 'stage', sheet: stage }] },
   };
-  expect(run(file).verdict!.verdict).toBe('feasible');
+  expect(run(file).verdict!.verdict).toBe('compliant');
   expect(failedIn(file)).toEqual([]);
 });
 
@@ -193,7 +193,7 @@ describe('a requirement on a column that only the table has', () => {
 
   it('is met like any other', () => {
     const res = run(requires('M1.vgs - M1.bump'), wide);
-    expect(res.verdict!.verdict).toBe('feasible');
+    expect(res.verdict!.verdict).toBe('compliant');
     expect(res.blocks![0].provides.vgs).toBeCloseTo(0.5, 6);
   });
 
@@ -236,7 +236,7 @@ describe('a sweep of a choice', () => {
     'gives a verdict at each step: %s',
     (_, value) => {
       const res = swept(sheet({ ...y, params: [choice('k', value)], checks }), 'k');
-      expect(res.verdicts).toEqual(['non-compliant', 'non-compliant', 'feasible', 'feasible']);
+      expect(res.verdicts).toEqual(['non-compliant', 'non-compliant', 'compliant', 'compliant']);
     },
   );
 
@@ -260,7 +260,7 @@ describe('a sweep of a choice', () => {
     expect(between({ min: 3, max: 3 })).toMatchObject({ x: [], none: 'no-ends' });
     expect(between({ min: 1, max: 4 })).toMatchObject({
       x: [1, 2.5, 4],
-      verdicts: ['non-compliant', 'feasible', 'feasible'],
+      verdicts: ['non-compliant', 'compliant', 'compliant'],
     });
     expect(between({ min: 1, max: 4 })).not.toHaveProperty('none');
     expect(swept(sheet(y), 'other')).toMatchObject({ x: [], none: 'no-value' });

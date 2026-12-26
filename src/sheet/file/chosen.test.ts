@@ -47,7 +47,7 @@ const limit = (
 describe('of two values that meet the same target', () => {
   it('takes the one at which the critical requirements hold', () => {
     const res = run(loaded({ checks: [limit('V(out)', '<=', 1)] }));
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(apart(res.values.I1, HIGHER)).toBeLessThan(1e-6);
     expect(others(res)).toEqual([
       '8.83\u00a0µA meets P1 too, but V(out) is 1.36\u00a0V there, and its limit is 1\u00a0V.',
@@ -155,7 +155,7 @@ describe('a value that the circuit cannot have', () => {
 
   it('is passed over where a current source has less than 0 V across it', () => {
     const res = withSource({});
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(apart(res.values.I1, HIGHER)).toBeLessThan(1e-3);
     expect(others(res)).toEqual([
       '8.83\u00a0µA meets P1 too, but the source i2 would need less than 0 V across it there.',
@@ -207,7 +207,7 @@ describe('at an end of the operating range, a value that the tool finds again', 
 
   it('stays with the answer of the design', () => {
     const res = run(valued('(x - r)*(x - 2*r)*(x - 3*r)', [limit('x', '<=', '1.5*r')]));
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.x).toBeCloseTo(1.4615, 3);
     expect(ends(res)).toEqual([
       [expect.closeTo(1.5417, 3), 'compliant'],
@@ -239,7 +239,7 @@ describe('a value that puts another one outside its typed range', () => {
   it('is passed over, also where the wiring gives the range of its search', () => {
     // V_b is 1.05 V at the lower output voltage and 1.41 V at the higher one.
     const res = run(follower(1.3, 1.5));
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values['V(out)']).toBeCloseTo(0.7, 6);
     expect(others(res)).toEqual([
       '0.4\u00a0V meets (V(out) - 0.4)*(V(out) - 0.7) = 0\u00a0V² too, but V_b is 1.05\u00a0V there, ' +
@@ -261,7 +261,7 @@ describe('a value that puts another one outside its typed range', () => {
       '0.8\u00a0V meets y too. Add a requirement on V(out) to take it.',
     ]);
     const asked = run({ ...file, checks: [limit('V(out)', '>=', 0.75)] });
-    expect(asked.verdict?.verdict).toBe('feasible');
+    expect(asked.verdict?.verdict).toBe('compliant');
     expect(asked.values['V(out)']).toBeCloseTo(0.8, 6);
   });
 
@@ -291,7 +291,7 @@ describe('a value that puts another one outside its typed range', () => {
 
   it('stays where the other value misses the range too', () => {
     const res = run(follower(1.6, 1.8));
-    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(res.values['V(out)']).toBeCloseTo(0.4, 6);
     expect(reason(res)).toEqual([
       '(V(out) - 0.4)*(V(out) - 0.7) = 0\u00a0V² needs V_b = 1.05\u00a0V, but its range starts at 1.6\u00a0V.',

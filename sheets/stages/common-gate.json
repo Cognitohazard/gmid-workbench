@@ -124,7 +124,7 @@
       "lhs": "Rin",
       "op": "<=",
       "rhs": "Rin_target",
-      "note": "the resistance looking into the source must meet the input-resistance budget. This is what a common gate is usually infeasible on: closing it takes proportionally more gm, i.e. more current, not a different topology"
+      "note": "the resistance looking into the source must meet the input-resistance budget. A common gate usually misses this target. Meeting it takes proportionally more gm, i.e. more current, not a different topology"
     },
     { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
     {

@@ -58,7 +58,7 @@ describe('a transistor that names its table', () => {
   it('is sized on that table', () => {
     const own = runWith(file, { pmos, nmos_lvt: lowVt });
     const other = runWith(amplifier(), { pmos, nmos_lvt: lowVt });
-    expect(own.result?.verdict?.verdict).toBe('feasible');
+    expect(own.result?.verdict?.verdict).toBe('compliant');
     expect(own.result?.values.M1__vgs).toBeLessThan((other.result?.values.M1__vgs ?? 0) - 0.1);
   });
 

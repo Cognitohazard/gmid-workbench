@@ -165,7 +165,7 @@ describe('a stage sized for a bandwidth', () => {
     const [is, byHand] = ['C(out)', '(CL + M1.cdd + M2.cdd)'].map((c) =>
       run(stage({ equations: [equation('GBW', `M1.gm/(2*pi*${c})`, 'Hz')] })),
     );
-    expect(is.verdict?.verdict).toBe('feasible');
+    expect(is.verdict?.verdict).toBe('compliant');
     expect(quantity(is, 'I')).toBeGreaterThan(1e-7);
     for (const name of ['I', 'M1__W', 'M2__W', 'GBW'])
       expect(apart(quantity(is, name), quantity(byHand, name))).toBeLessThan(1e-9);

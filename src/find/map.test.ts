@@ -92,7 +92,7 @@ const rowAt = (m: Pick<ChoiceMap, 'rows'>, x: number): MapRow =>
   m.rows.find((r) => Math.abs(r.at / x - 1) < 1e-9)!;
 /** The verdict of an ordinary run of the design at two values. */
 const passes = (doc: LinedSheet, values: Record<string, number>): boolean =>
-  runSheet(withParams(doc, values), tt).verdict?.verdict === 'feasible';
+  runSheet(withParams(doc, values), tt).verdict?.verdict === 'compliant';
 /** The lengths of the table and those of the sheet, shortest first. */
 const withTyped = (...typed: number[]): number[] => [...LENGTHS, ...typed].sort((a, b) => a - b);
 /** How close an edge comes to where a requirement holds exactly: one step of four digits. */
@@ -350,7 +350,7 @@ describe('a map with a length', () => {
     /** The gate area at two lengths, where the design passes. */
     const areaAt = (L_x: number, L_y: number): number => {
       const run = runSheet(withParams(both, { L_x, L_y }), tt);
-      if (run.verdict?.verdict !== 'feasible') return Infinity;
+      if (run.verdict?.verdict !== 'compliant') return Infinity;
       return areaOf(run);
     };
     // The typed design has a length between two stored ones on both sides, and it keeps its gate area.
@@ -448,7 +448,7 @@ describe('what decides a map', () => {
       TT,
     );
     for (const p of runs.flatMap((r) => r.points))
-      expect(['feasible', 'compliant']).toContain(p.verdict?.verdict);
+      expect(['compliant', 'compliant']).toContain(p.verdict?.verdict);
   });
 
   it('is nothing on a sheet that is not well formed, and in a block that is not found', () => {
@@ -550,7 +550,7 @@ describe('the designs of a map', () => {
       const run = runSheet(withParams(doc, { gmid: p.x, k: p.y }), tt);
       expect(p.values[0]).toBe(run.values.Av);
       expect(p.area).toBe(areaOf(run));
-      expect(p.state).toBe(run.verdict?.verdict === 'feasible' ? 'passes' : 'fails');
+      expect(p.state).toBe(run.verdict?.verdict === 'compliant' ? 'passes' : 'fails');
     }
     const clear = m.pairs.filter((p) => p.state === 'passes').map((p) => p.values[0]!);
     expect(m.results[0].span).toEqual([Math.min(...clear), Math.max(...clear)]);
@@ -570,7 +570,7 @@ describe('the designs of a map', () => {
     let best = Infinity;
     for (let gmid = 8; gmid <= 17; gmid += 0.05) {
       const r = runSheet(withParams(doc, { gmid, k: kFor(45, gmid) * (1 + 1e-9) }), tt);
-      if (r.verdict?.verdict === 'feasible') best = Math.min(best, areaOf(r));
+      if (r.verdict?.verdict === 'compliant') best = Math.min(best, areaOf(r));
     }
     expect(m.smallest!.area! / best).toBeLessThan(1.01);
     expect(m.smallest!.area! / best).toBeGreaterThan(0.99);

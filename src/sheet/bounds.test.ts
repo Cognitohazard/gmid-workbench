@@ -88,10 +88,10 @@ describe('the rounding of the bounds', () => {
     );
   const outcomeOf = (file: FileSheet) => {
     const by = { rangePoint: 'none' as const, settings };
-    const { verdict } = evaluateSheet(readSheet(file).lines!, table, undefined, by);
+    const { verdict, items } = evaluateSheet(readSheet(file).lines!, table, undefined, by);
     return {
       verdict: verdict!.verdict,
-      outside: verdict!.failed.filter(({ cause }) => cause.kind === 'outside-range'),
+      outside: items!.filter((i) => i.status === 'failed' && i.cause.kind === 'outside-range'),
     };
   };
 
@@ -128,7 +128,9 @@ describe('the rounding of the bounds', () => {
     } as unknown as FileSheet;
     const { verdict, outside } = outcomeOf(file);
     expect(outside).toHaveLength(rest ? 1 : 0);
-    expect(verdict === 'infeasible').toBe(rest > 0);
+    // Finished, the source would also need less than 0 V across it, and that is proved.
+    const proved = isFinished ? 'no-operating-point' : 'non-compliant';
+    expect(verdict).toBe(rest ? proved : 'undetermined');
   });
 });
 

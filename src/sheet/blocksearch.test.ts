@@ -63,7 +63,7 @@ describe('one list of searches for a sheet and its blocks', () => {
     const child = sheetOf([zeroOf('X', 'X - exp(-X)', 0, 1)]);
     const alone = evaluateSheet(linesOfFile(child));
     const res = evaluateSheet(lines([], [placed('b', child)]));
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(alone.values.X).toBeCloseTo(0.567143, 6);
     expect(res.values.b__X).toBe(alone.values.X);
   });
@@ -114,7 +114,7 @@ describe('one list of searches for a sheet and its blocks', () => {
   ])('closes a loop through two blocks with the gains %f and %f', (g, h) => {
     const res = evaluateSheet(loop(g, h));
     expect(errors(res)).toEqual([]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.solve).toEqual({ kind: 'settled' });
     for (const n of ['P', 'a__X', 'b__X']) expect(res.values[n]).toBeCloseTo(0.3, 4);
   });

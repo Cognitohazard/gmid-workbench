@@ -30,7 +30,7 @@ import { unionFind } from './nodes';
 import { SIMULATORS, spiceNumber, type NetlistPart, type Simulator } from './simulators';
 import { LOOP_GAIN, loopsOf } from './spiceloops';
 import { treeOf } from './structure';
-import type { DesignVerdict, SizedVerdict } from './states';
+import type { DesignVerdict } from './states';
 import {
   spiceModelLines,
   spiceProcessCard,
@@ -136,7 +136,7 @@ export interface SizedNetlist {
   /** Why there is no circuit, as sentences; present exactly where `circuit` is false. */
   noCircuit?: string;
   /** The verdict of the run the netlist is written from (SheetResult.verdict). */
-  verdict: DesignVerdict | SizedVerdict;
+  verdict: DesignVerdict;
   /** In the order the sheet draws them: its own device, then each block's in block order. */
   devices: NetlistDevice[];
   elements: NetlistElement[];

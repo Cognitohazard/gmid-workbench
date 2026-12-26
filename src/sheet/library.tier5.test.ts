@@ -143,12 +143,12 @@ describe('tier5 goldens: Gm-C filter pole', () => {
     // The megahertz corner puts the integrated noise about 2.5x past vn_target, and the
     // sheet keeps the tight target ON PURPOSE: the red advisory is the 1/f tail made
     // visible, the same teaching stance as the inverter's consistency advisory checks. The check
-    // is an advisory check, so feasibility is untouched — this locks both halves of that
+    // is an advisory check, so the verdict is untouched — this locks both halves of that
     // statement so neither edit can be silently "fixed" away.
     const noise = res.checks.find((r) => r.id === 'noise-spec');
     expect(noise?.kind).toBe('advisory');
     expect(noise?.status).toBe('fail');
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 });
 
@@ -266,7 +266,7 @@ describe('tier5: the regions the application devices are held to', () => {
   it('the LDO pass device is held in saturation at the dropout voltage, which this table cannot do', () => {
     // The dropout spec is the pass device's drain-source voltage, so its region is the
     // dropout requirement itself: 0.2 V against its saturation voltage, 2·UT plus the overdrive of
-    // gm/ID 10 in the demo model, 0.235 V. On this table that fails, so the sheet is infeasible at
+    // gm/ID 10 in the demo model, 0.235 V. On this table that fails, so the sheet has no operating point at
     // its defaults here; a quarter volt of dropout clears it.
     const res = runSheet(loadSheet('ldo-pass-device-error-amp.json'), table);
     const check = regionOf(res, 'pass');

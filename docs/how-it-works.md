@@ -69,10 +69,10 @@ The circuit gives the range of the search. The tail node is between `gnd` and `o
 A search can end in three ways:
 
 - **It finds the value.** The balance changes sign inside the range, and the search closes on that point.
-- **It proves that no value exists.** The tool divides the range into parts. In each part, the table limits the balance and its slope. A part holds no solution where the balance stays on one side of zero. The same is true where the balance moves one way and has one sign at both ends. A part also holds no design where a transistor is outside its stated region in the whole part. The proof must also hold with the [error of the tables](#error-of-a-table-read). The verdict is then infeasible.
+- **It proves that no value exists.** The tool divides the range into parts. In each part, the table limits the balance and its slope. A part holds no solution where the balance stays on one side of zero. The same is true where the balance moves one way and has one sign at both ends. A part also holds no design where a transistor is outside its stated region in the whole part. The proof must also hold with the [error of the tables](#error-of-a-table-read). The design then has no operating point.
 - **It finds nothing and proves nothing.** The verdict is undetermined, and the result gives the reason. For example, a part of the range can ask a transistor for a voltage beyond its table.
 
-Known currents alone can also prove that no design exists. For example, you type 20 µA for one side of a pair and 10 µA for its tail source. The other side would then need −10 µA, and no search is necessary.
+Known currents alone can also prove that the design has no operating point. For example, you type 20 µA for one side of a pair and 10 µA for its tail source. The other side would then need −10 µA, and no search is necessary.
 
 A length or a gm/ID is searched over its table. A current, a ratio or a resistance is searched over the range that you give. [Other searches](sheet-format.md#other-searches) gives the rules.
 
@@ -80,9 +80,9 @@ A length or a gm/ID is searched over its table. A current, a ratio or a resistan
 
 On the OTA, one search is enough at the design point, because the gm/ID of the load fixes the ratio of the mirror. In other circuits, two unknown values depend on each other. The tool then searches one of them, and at each trial value it searches the other one.
 
-Three or more such values are searched in turn. Each round searches every value once, with the others at their last values. The values start in the middle of their ranges, or at the solution of a simplified circuit. If they still move after 20 rounds, the verdict is undetermined, and this never proves that no design exists. If there are several solutions, the start decides which one the tool finds.
+Three or more such values are searched in turn. Each round searches every value once, with the others at their last values. The values start in the middle of their ranges, or at the solution of a simplified circuit. If they still move after 20 rounds, the verdict is undetermined, and this never proves that the design has no operating point. If there are several solutions, the start decides which one the tool finds.
 
-A designer separates such values with a simplification, for example with no channel-length modulation. If a design declares one, the tool also solves the simplified circuit and reports it apart. If the full circuit has no design and no proof, a proof on the simplified circuit makes the verdict infeasible, and the result says so. [A declared simplification](sheet-format.md#a-declared-simplification-simplifications) gives the rules.
+A designer separates such values with a simplification, for example with no channel-length modulation. If a design declares one, the tool also solves the simplified circuit and reports it apart. If the tool finds no operating point of the full circuit and has no proof, a proof on the simplified circuit makes the verdict no operating point. The result says so. [A declared simplification](sheet-format.md#a-declared-simplification-simplifications) gives the rules.
 
 **Known sizes.** At a corner or at an end of the operating range, all widths and lengths are known. The tool then finds the node voltages together. On the OTA, these are `V(tail)` and `V(mir)`. Each one starts with the full range that the sources allow. Over a part of that range, the table gives the smallest and the largest current of each transistor. If these currents cannot add up to zero at a node, the tool removes that part. What is left is every operating point, within the error of the tables.
 
@@ -104,11 +104,11 @@ The points on convergence and proof hold for one unknown value, or for two that 
 
 Each requirement is satisfied, fails, or gives no number because a value that it reads is missing. All critical requirements of the OTA are satisfied at the design point.
 
-The tool then keeps every W and L, and it calculates the circuit again at other conditions. The OTA has an operating range for its input common mode, from `CM_lo` at 1 V to `CM_hi` at 1.35 V. At these two ends, `V(tail)` is 0.381 V and 0.646 V. The tool checks every requirement there, and all critical ones are satisfied. One advisory requirement fails at 1.35 V, because the pair has less than 0.1 V of headroom. The result names it, and the verdict at the typical corner is still feasible.
+The tool then keeps every W and L, and it calculates the circuit again at other conditions. The OTA has an operating range for its input common mode, from `CM_lo` at 1 V to `CM_hi` at 1.35 V. At these two ends, `V(tail)` is 0.381 V and 0.646 V. The tool checks every requirement there, and all critical ones are satisfied. One advisory requirement fails at 1.35 V, because the pair has less than 0.1 V of headroom. The result names it, and the design is still compliant at the typical corner.
 
 You can also select corners. This design passes at the slow corner at −40 °C. At the fast corner at 125 °C and a common mode of 1.35 V, `in` leaves saturation. Its V_DS is 189 mV and its V_DSAT is 203 mV. The verdict over the three corners is therefore non-compliant, and the result names the corner, the range end and the transistor.
 
-The verdict follows the worst point. It is infeasible only where the tool proves that no design exists. A sized design that fails at a corner is non-compliant, because other sizes can pass there. [Verdicts](sheet-format.md#verdicts) gives the meaning of each one.
+The verdict of the design follows the worst point. A design without an operating point at the design point reads so. If it has none only at a corner, it is non-compliant, because the circuit works at the design point. A verdict is about these values, so other values can still meet the targets. [Verdicts](sheet-format.md#verdicts) gives the meaning of each one.
 
 ## Design choices and sweeps
 

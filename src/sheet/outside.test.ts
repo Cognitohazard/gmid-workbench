@@ -151,7 +151,8 @@ describe('a sweep across the edge of the table', () => {
   it('gives each sample without a design its cause, and each other sample its failing checks', () => {
     sw.x.forEach((x, i) => {
       const run = runSheet(withParams(device(), { VD: x }), dev);
-      const none = run.verdict!.verdict === 'undetermined' || run.verdict!.verdict === 'infeasible';
+      const none =
+        run.verdict!.verdict === 'undetermined' || run.verdict!.verdict === 'no-operating-point';
       expect(sw.stops[i], `at ${x}`).toEqual(none ? { failed: run.verdict!.failed } : null);
       expect(sw.failing[i], `at ${x}`).toEqual(
         run.checks.filter((c) => c.kind !== 'advisory' && c.status === 'fail').map((c) => c.id),

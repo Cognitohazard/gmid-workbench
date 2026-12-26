@@ -162,7 +162,7 @@ export interface CalculationHost {
   /** The run where the design is sized, else the first. */
   readonly homeRun: ConditionRun | undefined;
   /** The run whose numbers the detail of the panel belongs to: the one that SIZED the design — the run
-   *  feasibility is read from, evaluated or not, so its diagnostics are the ones on screen when it did not
+   *  of the design point, evaluated or not, so its diagnostics are the ones on screen when it did not
    *  complete. Only a set with nowhere to size (several conditions, none nominal) has no such run, and
    *  then the first row stands in. Holding the nominal design at one condition asks about THAT condition,
    *  so its corner check is the detail. */
@@ -279,9 +279,9 @@ export function calculationHost({
   const sheet = $derived(search.doc);
   const rrCut = $derived(selectedRange(shownSheet, bench.corners));
 
-  // ── Conditions. Corners do not add a third question to the panel: it still answers whether
-  // the design is FEASIBLE where it is sized and whether that one design COMPLIES everywhere it
-  // is promised to work — each answer stamped with the condition it belongs to. Every run fixes ONE
+  // ── Conditions. The panel answers whether the design complies where it is sized, and whether that
+  // one design complies everywhere it is promised to work — each answer stamped with the condition it
+  // belongs to. Every run fixes ONE
   // (corner, temperature) key and projects the primary and every named child to it, because a
   // verdict assembled from a tt input pair and an ss tail describes a chip that does not exist.
   const conditions = $derived<readonly ConditionKey[]>(primary?.keys ?? []);
@@ -308,7 +308,7 @@ export function calculationHost({
   // conditions are asked about one design — sized at the nominal condition and held at every
   // other, same widths, lengths, currents and gate biases, operating point re-settled — and the
   // nominal condition's run comes back first even when it was not asked for: the design is
-  // sized there, so its home is always on the page, and feasibility is its verdict.
+  // sized there, so its home is always on the page, and the verdict of the design point is its verdict.
   //
   // The answer is kept with the request it answers, and shown while that request was about the
   // sheet in this panel now: the same sheet slot, and the same title — a slot is minted where a

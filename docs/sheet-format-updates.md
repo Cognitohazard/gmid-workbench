@@ -92,17 +92,19 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 ## Results in a script
 
-**A result has one verdict.** Read `verdict.verdict` where an earlier script reads `feasible`, `complies` or `point`. It is `feasible`, `borderline`, `non-compliant`, `infeasible` or `undetermined`, and it follows the worst point that is checked. `verdict.decidedBy` lists the points that decide it.
+**A result has one verdict.** Read `verdict.verdict` where an earlier script reads `feasible`, `complies` or `point`. It is `compliant`, `borderline`, `non-compliant`, `no-operating-point` or `undetermined`. No result reads `feasible` or `infeasible`. [Verdicts](sheet-format.md#verdicts) gives the meaning of each word. `verdict.decidedBy` lists the points that decide it.
 
-**Each point has a verdict in its own words.** These are `compliant`, `borderline`, `non-compliant`, `no-operating-point` and `undetermined`. Read `designPoint` for the design point, and `verdict` of a range end or of a point of a condition run. This field replaces `state` and the function `pointState`. A point that was not calculated has no `verdict`.
+**Each point has a verdict in the same words.** Read `designPoint` for the design point, and `verdict` of a range end or of a point of a condition run. This field replaces `state` and the function `pointState`. A point that was not calculated has no `verdict`.
 
-**A block has a verdict at one point.** Its `verdict` replaces `feasible` and `sizedVerdict`, in the words of a point. `blockOver` gives the verdict of the block over every point.
+**A value outside its typed range makes the design `non-compliant`.** The cause `outside-range` gives the value that was found. A value that the circuit can't take has the cause `impossible`.
+
+**A block has a verdict at one point.** Its `verdict` replaces `feasible` and `sizedVerdict`. `blockOver` gives the verdict of the block over every point.
 
 **The other results use the same words:**
 
-- A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. `stopLines` gives the text for a sample without a design.
+- A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. `stopLines` gives the text for a sample without a design. `leavesOutEnds` says that the ends of the operating range were not checked.
 - `choiceMap` replaces `sweepSheet2`. It gives the edges of the part where every critical requirement holds.
-- `aggregateConditionRuns` has `verdict` in place of `feasibility`, and `checkedPoints` in place of `compliance`.
+- `aggregateConditionRuns` has `verdict` in place of `feasibility`, and `checkedPoints` in place of `compliance`. `checkedPoints` counts the points under the word of each verdict, `not-calculated` and `total`.
 - A sized netlist has `verdict` in place of `feasible`. Each of its transistors has one set of nodes in `on`, in place of the list `placements`.
 
 **A value that was not found has no number.** A script reads `undefined` for it and for everything that depends on it. A requirement that reads it is `na`. The items of the result say what each one waits for.

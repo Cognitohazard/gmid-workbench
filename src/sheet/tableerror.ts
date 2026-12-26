@@ -2,8 +2,8 @@
 // are read between the stored points of their tables.
 //
 // The sized design is held (held.ts) and calculated again on tables whose reads are shifted (tableshift.ts).
-// A number that a failing requirement compares takes the wider error of a verdict, so that it has one error
-// wherever a reader sees it. Every other number takes the error of a mark, because the wider one is far too
+// A number that a miss compares takes the wider error of a verdict, so that it has one error wherever a reader
+// sees it. Every other number takes the error of a mark, because the wider one is far too
 // large for some of them. Pure; zero DOM.
 
 import { isAlwaysNegative } from '../smallsignal/leaves';
@@ -12,7 +12,16 @@ import type { DeviceTable } from '../types';
 import { sidesOf } from './checks';
 import { answered, conductancesOf, evaluatePartly, type HeldDesign, type Tables } from './held';
 import { withOwnLength } from './proofmargin';
-import { decidesNothing, type FailsData, type Item, type ItemRef } from './states';
+import { statedBy } from './setters';
+import {
+  decidesNothing,
+  hasNumber,
+  isFoundOutside,
+  type FailsData,
+  type Item,
+  type ItemRef,
+  type OutsideRangeData,
+} from './states';
 import { treeOf } from './structure';
 import {
   errorOver,
@@ -56,11 +65,14 @@ export interface PointTableErrors {
   readonly values: Readonly<Record<string, TableError>>;
   /** By check id, and by block path and id for a check of a block. */
   readonly checks: Readonly<Record<string, CheckTableError>>;
+  /** By the same names, for each value that is found outside its range: the error of the quantity that it stands
+   *  for (placesOf). */
+  readonly ranges: Readonly<Record<string, TableError>>;
   readonly reads: readonly ReadBetween[];
   /** What the error of any number here leaves out. */
   readonly gaps: readonly TableErrorGap[];
-  /** Where most of the error of the first critical requirement that fails comes from. Only where each one that
-   *  fails misses by less than the error of its margin. */
+  /** Where most of the error of the first miss comes from: a critical requirement that fails, or a value outside
+   *  its range. Only where each one misses by less than its error. */
   readonly source?: ErrorSource;
   /** The conductances show that the circuit leaves the point, however far the reads of the tables are off
    *  (SheetResult.leavesPoint). */
@@ -98,7 +110,7 @@ function numbersIn(res: SheetResult): PointNumbers {
   return { values, checks };
 }
 
-/** The key of a requirement among the checks of PointTableErrors. */
+/** The key of an item among the checks, the ranges and the values of PointTableErrors. */
 export const checkKey = ({ path, name }: ItemRef): string => childPath(path.join(PATH_SEP), name);
 
 /** What a requirement that fails says of it, and undefined for every other item. */
@@ -107,10 +119,35 @@ export const failsOf = (i: Item): FailsData | undefined =>
     ? i.cause.data
     : undefined;
 
-/** The numbers that the requirements that fail at a point compare, by the names PointTableErrors uses, and
- *  the keys of those requirements. */
-function comparedIn(items: readonly Item[]): {
+/** What a value that is found outside its range says of it, and undefined for every other item. */
+export const rangeMissOf = (
+  i: Item,
+): (OutsideRangeData & { readonly value: number }) | undefined =>
+  i.status === 'failed' && !i.openBy && isFoundOutside(i.cause) ? i.cause.data : undefined;
+
+/** The numbers of a held design that a choice of the written sheet stands for, by the names PointTableErrors uses:
+ *  the quantity of each transistor that is the choice, also through a block, and else the choice itself. The held
+ *  design keeps a gm/ID that was chosen, while the one of its transistor moves with the table. */
+function placesOf({ written }: HeldDesign, i: ItemRef): readonly string[] {
+  const tree = treeOf(written);
+  const key = checkKey(i);
+  const places = [...tree.levels.values()].flatMap((lv) =>
+    Object.keys(lv.line?.states ?? {}).flatMap((quantity) => {
+      const by = statedBy(tree, lv, quantity);
+      return by && `${by.at.path}${by.param}` === key ? [`${lv.path}${quantity}`] : [];
+    }),
+  );
+  return places.length ? places : [key];
+}
+
+/** The numbers that the misses at a point compare, by the names PointTableErrors uses: the keys of the
+ *  requirements that fail with their sides, and the places of each value outside its range. */
+function comparedIn(
+  design: HeldDesign,
+  items: readonly Item[],
+): {
   readonly checks: ReadonlySet<string>;
+  readonly ranges: ReadonlyMap<string, readonly string[]>;
   readonly sides: ReadonlySet<string>;
 } {
   const fails = items.filter(failsOf);
@@ -118,7 +155,12 @@ function comparedIn(items: readonly Item[]): {
     const { lhs, rhs } = failsOf(i)!.text;
     return [lhs, rhs].map((side) => sideName(i.path.join(PATH_SEP), side));
   });
-  return { checks: new Set(fails.map(checkKey)), sides: new Set(sides) };
+  const ranges = new Map(items.filter(rangeMissOf).map((i) => [checkKey(i), placesOf(design, i)]));
+  return {
+    checks: new Set(fails.map(checkKey)),
+    ranges,
+    sides: new Set([...sides, ...[...ranges.values()].flat()]),
+  };
 }
 
 /** The name of a side of a requirement of the sheet at `path`, as PointTableErrors has it where the side is one
@@ -145,7 +187,7 @@ export interface PointRun extends Pick<
 const besideOf = (run: Pick<SheetResult, 'solved' | 'blocks' | 'items'>) => ({
   near: solvedValuesIn(run),
   notFound: (run.items ?? []).flatMap((i) =>
-    i.kind === 'search' && i.status !== 'ok' ? [checkKey(i)] : [],
+    i.kind === 'search' && !hasNumber(i) ? [checkKey(i)] : [],
   ),
 });
 
@@ -173,15 +215,18 @@ function solvedAt(
 }
 
 /**
- * The table errors of a held design at one point. The items of the point say which requirements fail there.
- * Where one of them does, a run with a search that failed has the errors of the numbers that it gives.
+ * The table errors of a held design at one point. The items of the point say which requirements fail there, and
+ * which values are outside their range. Where there is one, a run with a search that failed has the errors of the
+ * numbers that it gives.
  */
 export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors {
   const { items = [] } = point;
-  const compared = comparedIn(items);
+  const compared = comparedIn(design, items);
   const { stored, solve } = solvedAt(design, point);
   const { values, checks } = numbersIn(stored);
-  const isJudged = [...compared.checks].some((key) => checks.has(key));
+  const isJudged =
+    [...compared.checks].some((key) => checks.has(key)) ||
+    [...compared.ranges.values()].flat().some((name) => values.has(name));
   if (!isJudged && !(design.complete && answered(stored))) return NO_ANSWER;
   const { axes, reads, gaps } = shiftsOf(spansOf(design, stored), false);
   const judged = axes.map(({ table, axis, marks, verdict, devices }): AxisRuns<PointNumbers> => ({
@@ -237,20 +282,28 @@ export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors 
       return moved === undefined ? undefined : moved - v;
     }),
   ];
+  const ofValues = Object.fromEntries([...values].map(valueError));
+  const rangeError = ([key, places]: [string, readonly string[]]): [string, TableError][] => {
+    const all = places.flatMap((name) => ofValues[name] ?? []);
+    return all.length ? [[key, all.reduce((most, e) => (e.error > most.error ? e : most))]] : [];
+  };
   const errors: PointTableErrors = {
-    values: Object.fromEntries([...values].map(valueError)),
+    values: ofValues,
     checks: Object.fromEntries([...checks].map(checkError)),
+    ranges: Object.fromEntries([...compared.ranges].flatMap(rangeError)),
     reads,
     gaps: [...(isJudged ? gaps.verdict : gaps.marks), ...lost.values()],
   };
-  const [first, ...others] = items.filter((i) => failsOf(i) && !decidesNothing(i));
-  const isOpen = (i: Item): boolean =>
-    Math.abs(failsOf(i)!.margin) < (errors.checks[checkKey(i)]?.margin.error ?? 0);
+  const misses = items.flatMap((i) => {
+    const [fails, range] = [failsOf(i), rangeMissOf(i)];
+    if (decidesNothing(i) || !(fails ?? range)) return [];
+    const by = fails ? fails.margin : range!.value - range!.limit;
+    const of = fails ? errors.checks[checkKey(i)]?.margin : errors.ranges[checkKey(i)];
+    return [{ by, of }];
+  });
+  const isOpen = misses.every(({ by, of }) => Math.abs(by) < (of?.error ?? 0));
   const leaves = point.leavesPoint && isLeft(design, point);
-  const source =
-    first && [first, ...others].every(isOpen)
-      ? sourceOfMargin(design, checkKey(first), errors)
-      : undefined;
+  const source = isOpen ? sourceOfError(design, misses[0]?.of, errors) : undefined;
   return {
     ...errors,
     ...(source ? { source } : {}),
@@ -294,6 +347,7 @@ const spansOf = ({ tables }: HeldDesign, res: SheetResult): DeviceSpan[] =>
 export const noErrors = (why: 'no-design' | 'no-answer'): PointTableErrors => ({
   values: {},
   checks: {},
+  ranges: {},
   reads: [],
   gaps: [{ why }],
 });
@@ -328,13 +382,13 @@ export function changeWith(
   return (devices) => read(solve((device, table) => moved(devices, device, table))) - from;
 }
 
-/** Where most of the error of a requirement comes from: undefined where its error is 0. */
-function sourceOfMargin(
+/** Where most of the error of a miss comes from: undefined where its error is 0. */
+function sourceOfError(
   design: HeldDesign,
-  check: string,
+  error: TableError | undefined,
   errors: PointTableErrors,
 ): ErrorSource | undefined {
-  const { most } = errorOf(errors, { check, side: 'margin' });
+  const most = error?.most;
   if (!most) return undefined;
   const ownLength = (devices: readonly string[]): string =>
     withOwnLength(treeOf(design.written), devices);

@@ -85,18 +85,18 @@ describe.each<[string, () => DeviceTable]>([
       expect(expectStandard(full).at(-1)).toMatch(
         /he difference is never zero(?: in this range)?, so no solution exists\.$/,
       );
-      expect(r.verdict?.verdict).toBe('infeasible');
+      expect(r.verdict?.verdict).toBe('no-operating-point');
     },
   );
 });
 
 describe('a full circuit proved to have no solution', () => {
-  it('reads infeasible, and says that the difference is never zero', () => {
+  it('reads no operating point, and says that the difference is never zero', () => {
     // With the gate higher there is a solution, and the search finds it.
     const found = runSheet(follower(0.6), table);
     expect(found.items?.find((i) => i.kind === 'search' && i.name === 'V(out)')?.status).toBe('ok');
     const r = runSheet(follower(0.2), table);
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
     const c = searchCause(r.items, 'V(out)');
     expect(c).toMatchObject({
       kind: 'no-solution',
@@ -114,7 +114,7 @@ describe('a full circuit proved to have no solution', () => {
     // On the realistic device, the follower has no size near the top end, where its drain is at its
     // source. It is out of saturation there, so no design that satisfies the sheet has V(out) there.
     const r = runSheet(follower(0.2), ekvTable());
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
     const c = searchCause(r.items, 'V(out)');
     expect(c).toMatchObject({
       kind: 'no-solution',
@@ -130,7 +130,7 @@ describe('a full circuit proved to have no solution', () => {
     // A follower that may be in any region has no such part. Its width is known, so the currents alone show
     // that no V(out) is left.
     const free = runSheet(follower(0.2, {}, { region: 'none' }), ekvTable());
-    expect(free.verdict?.verdict).toBe('infeasible');
+    expect(free.verdict?.verdict).toBe('no-operating-point');
     const { data } = searchCause(free.items, 'V(out)');
     expect(data).toMatchObject({ direction: { shown: true, checks: [] } });
     expect(data).not.toHaveProperty('direction.outside');
@@ -257,7 +257,7 @@ describe('a search that proves nothing', () => {
     });
     // With known sizes, the currents of the whole circuit show it.
     const sized = inBlock({ W: 1e-5 });
-    expect(sized.verdict?.verdict).toBe('infeasible');
+    expect(sized.verdict?.verdict).toBe('no-operating-point');
     expect(causeOf(sized)).toMatchObject({
       kind: 'no-solution',
       data: { direction: { shown: true } },
@@ -266,7 +266,7 @@ describe('a search that proves nothing', () => {
 
   it('proves nothing on a sheet that does not determine one design', () => {
     const items = runSheet(follower(0.2), table).items ?? [];
-    expect(verdictOf(items).verdict).toBe('infeasible');
+    expect(verdictOf(items).verdict).toBe('no-operating-point');
     const notDetermined: Item = {
       kind: 'sheet',
       path: [],
@@ -379,7 +379,7 @@ describe('the sentences of a proof', () => {
     const r = runSheet(follower(0.2, { simplifications: ['no-channel-length-modulation'] }), table);
     const c = searchCause(r.items, 'V(out)');
     expect(c).toMatchObject({ kind: 'no-solution', data: { direction: { fullCircuit: true } } });
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
   });
 
   it('proves nothing on a sheet that does not determine one design', () => {
@@ -409,7 +409,7 @@ describe('a proof that rests on another value found first', () => {
       kind: 'no-solution',
       data: { direction: { shown: true, way: 'falling' } },
     });
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
     expectStandard(c);
   });
 
@@ -465,7 +465,7 @@ describe('a pair of node voltages found by a search inside a search', () => {
     ['two members that move it opposite ways', 'V(a)^2 - 0.1*V(b)^2', -3],
   ])('proves that there is none, with %s', (_, left, right) => {
     const r = runSheet(twoNodes({ [left]: right, '2*V(b) + V(b)^2': '0.24 + 0.08*V(a)^2' }), table);
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
     const c = searchCause(r.items, 'V(b)');
     expect(c).toMatchObject({
       kind: 'no-solution',
@@ -541,7 +541,7 @@ describe('a node voltage that follows from another one', () => {
   ] as const)(
     'is proved to have no value where the root is 1 V beyond the range, at %s',
     (right, other) => {
-      expect(near(10000, right, other).verdict?.verdict).toBe('infeasible');
+      expect(near(10000, right, other).verdict?.verdict).toBe('no-operating-point');
     },
   );
 
@@ -551,7 +551,7 @@ describe('a node voltage that follows from another one', () => {
       // V(a) + V(b) is at most 1.8 V, below 3 V, whatever V(b) is.
       const r = runSheet(twoNodes({ 'V(a) + V(b)': 3, [left]: 0.5 }), table);
       expect(searchCause(r.items, 'V(a)').kind).toBe('no-solution');
-      expect(r.verdict?.verdict).toBe('infeasible');
+      expect(r.verdict?.verdict).toBe('no-operating-point');
     },
   );
 });

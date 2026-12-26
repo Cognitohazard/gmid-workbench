@@ -31,7 +31,7 @@ test('a kept design stands beside the present one, with what differs and both re
 }) => {
   const { type, line } = await open(page, whole());
   const { bar, panel, row, list } = comparison(page);
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
 
   await bar('Keep').click();
   await expect(bar('Kept')).toHaveAttribute('aria-disabled', 'true');
@@ -43,7 +43,7 @@ test('a kept design stands beside the present one, with what differs and both re
   await bar('Compare').click();
   await expect(list).toContainText(/^kept \d\d:\d\d · gm\/ID of M1 12/);
   await expect(row('gm/ID of M1')).toContainText(/12\s+15\s+\+25/, SHOWN);
-  await expect(row('Verdict')).toContainText(/feasible\s*feasible/);
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*compliant/i);
   await expect(row('Av')).toContainText(/≥\s20\sdB\s+✓\s+25\.61\sdB\s+✓\s+27\.49\sdB\s+\+1\.9\sdB/);
   await expect(row('gate area')).toContainText(/1\.82\sµm²\s+2\.61\sµm²\s+\+43\s%/);
   await panel.getByText('widths', { exact: true }).click();
@@ -51,7 +51,7 @@ test('a kept design stands beside the present one, with what differs and both re
 
   // The panel stays open while a row beside it changes.
   await type('Av', '30');
-  await expect(row('Verdict')).toContainText(/feasible\s*non-compliant/);
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*non-compliant/i);
   await expect(row('Av').last()).toContainText(
     /25\.61\sdB\s+≥\s20\sdB\s+✗\s+27\.49\sdB\s+≥\s30\sdB/,
   );
@@ -92,14 +92,14 @@ test('a kept design gives the same results after a reload, and Undo takes back i
   await bar('Keep').click();
   await type('gm/ID of M1', '15');
   await bar('Compare').click();
-  await expect(row('Verdict')).toContainText(/feasible\s*feasible/);
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*compliant/i);
   const before = await panel.innerText();
 
   await storedTables(page, 2);
   await page.reload();
   await expect(inPanel(page).design).toBeVisible();
   await bar('Compare').click();
-  await expect(row('Verdict')).toContainText(/feasible\s*feasible/);
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*compliant/i);
   await expect.poll(() => panel.innerText()).toBe(before);
 
   await panel.getByRole('button', { name: 'Use the kept design' }).click();
@@ -128,7 +128,7 @@ test('another open sheet is compared by its requirements, without its choices', 
   await pick('OTA with a circuit');
   await expect(panel).toContainText('each sheet has its own equations');
   // Half the current gives half the slew rate, which is too small.
-  await expect(row('Verdict')).toContainText(/feasible\s*non-compliant/);
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*non-compliant/i);
   await expect(row('Av')).toContainText(/≥\s20\sdB.*≥\s23\.52\sdB/s);
   await expect(row('gate area')).toContainText('−50 %');
   await expect(row('range, asked')).toContainText(/not asked\s+1\sto\s1\.3\sV/);
@@ -145,7 +145,7 @@ test('both designs are checked at the conditions of the sheet, and a missing num
   await bar('Keep').click();
   await type('gm/ID of M1', '15');
   await bar('Compare').click();
-  await expect(row('Verdict')).toContainText(/feasible\s*feasible/);
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*compliant/i);
   // The larger output conductance gives the lower gain.
   await expect(row('Av').locator('[title]').first()).toHaveAttribute(
     'title',
@@ -153,7 +153,7 @@ test('both designs are checked at the conditions of the sheet, and a missing num
   );
 
   await type('gm/ID of M3', '');
-  await expect(row('Verdict')).toContainText(/feasible\s*undetermined/);
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*undetermined/i);
   await expect(row('Av')).toContainText('not calculated');
   await expect(row('gate area')).toContainText('not calculated');
 });
@@ -166,7 +166,7 @@ test('a difference never comes from two sets of conditions, or from an earlier d
   await bar('Keep').click();
   await type('gm/ID of M1', '15');
   await bar('Compare').click();
-  await expect(row('Verdict')).toContainText(/feasible\s*feasible/);
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*compliant/i);
 
   // Every state of the row of the gain: the two values, then the difference.
   await panel.evaluate((el) => {

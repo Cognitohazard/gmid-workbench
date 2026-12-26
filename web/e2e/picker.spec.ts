@@ -160,8 +160,8 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // checked here is that the panel shows the verdicts this library produces. (The third,
   // "not searched", needs a sheet whose own evaluation does not settle; none ships.)
   // The chip is the engine's verdict on the point the search stopped at; beneath it, how the
-  // search went. A closed search stopped on a feasible design.
-  await expect(pk.locator('tr.v-closed [data-sheet-verdict]').first()).toHaveText('✓ feasible');
+  // search went. A closed search stopped on a compliant design.
+  await expect(pk.locator('tr.v-closed [data-sheet-verdict]').first()).toHaveText('✓ compliant');
   await expect(pk.locator('tr.v-closed .vchip').first()).toContainText('search closed');
   await expect(pk.locator('tr.v-did-not-close .vchip').first()).toContainText(
     /^search (did not close|ran out of (time|evaluations)); verdict at the point it reached/,
@@ -169,10 +169,10 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   for (const v of await pk
     .locator('tr.v-did-not-close')
     .evaluateAll((rs) => rs.map((r) => r.getAttribute('data-verdict'))))
-    expect(v).not.toBe('feasible');
-  // By margin, the ranked rows read in verdict order: feasible, non-compliant, infeasible,
+    expect(v).not.toBe('compliant');
+  // By margin, the ranked rows read in verdict order: compliant, non-compliant, no operating point,
   // undetermined, and the heading says so.
-  const order = ['feasible', 'non-compliant', 'infeasible', 'undetermined', 'none'];
+  const order = ['compliant', 'non-compliant', 'no-operating-point', 'undetermined', 'none'];
   const groups = (
     await pk
       .locator('table[data-section="ranked"] tr.row')
@@ -182,7 +182,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(pk.locator('[data-stale]')).toHaveCount(0);
   await expect(pk.locator('.sortbar .hint')).toContainText(
     'best margin first; a design that misses a typed advisory target ranks lower; ' +
-      'non-compliant, infeasible and undetermined below',
+      'non-compliant, no operating point and undetermined below',
   );
   const whys = await pk.locator('tr.row td.why').allInnerTexts();
   // A long reason opens in full on click, and closes again.
@@ -316,7 +316,7 @@ test('topology picker: each typed target is critical or advisory, and the box ch
     return Number(v) * { '': 1, m: 1e-3, µ: 1e-6, n: 1e-9 }[prefix as 'm']!;
   };
   await search();
-  await expect(ota).toHaveAttribute('data-verdict', 'feasible');
+  await expect(ota).toHaveAttribute('data-verdict', 'compliant');
   await expect(ota.locator('[data-advisory="gbw-spec"]')).toHaveCount(0);
   const reached = await current();
 
@@ -326,7 +326,7 @@ test('topology picker: each typed target is critical or advisory, and the box ch
   await expect(pk.locator('[data-stale]')).toContainText('search again');
   await type('vn_target', '3');
   await search();
-  await expect(ota).toHaveAttribute('data-verdict', 'feasible');
+  await expect(ota).toHaveAttribute('data-verdict', 'compliant');
   expect(await current()).toBeLessThan(reached / 5);
   await expect(ota.locator('td.why')).toHaveText(
     /^\s*✗\s*noise [\d.]+\u00a0nV\/√Hz \/ 3\u00a0nV\/√Hz, advisory\u00a0·\s*1 more\s*tightest: /,
@@ -340,7 +340,7 @@ test('topology picker: each typed target is critical or advisory, and the box ch
   // The degenerated pair asks for a linear range, which has no field here. So that target is
   // advisory, and the row counts it after its tightest requirement. A click lists it.
   const pair = pk.locator('tr.row[data-path="otas/degenerated-differential-pair"]');
-  await expect(pair).toHaveAttribute('data-verdict', 'feasible');
+  await expect(pair).toHaveAttribute('data-verdict', 'compliant');
   const library = pair.locator('[data-library]');
   await expect(library).toHaveText(/^✗ \d library targets? missed$/);
   await expect(pair.locator('td.why')).toHaveText(/tightest: .*library targets? missed\s*$/);
@@ -359,7 +359,7 @@ test('topology picker: each typed target is critical or advisory, and the box ch
   for (const name of ['GBW', 'noise', 'gain'])
     await expect(sp.getByRole('checkbox', { name: `${name} is critical` })).not.toBeChecked();
   await expect(sp.getByRole('checkbox', { name: 'offset is critical' })).toBeChecked();
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
 });
 
 test('topology picker: with no spec typed, every sheet is screened at its own values', async ({

@@ -187,10 +187,10 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
   });
 
   it('a design point with no design runs no corner', () => {
-    // A floor no x reaches: the design point fails, so there is no hardware to hold.
-    const doc = mk(undefined, { V: 50 }); // y = 50 is beyond x's range
-    const res = runSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('infeasible');
+    // y = 50 needs an x beyond its range, so there is no x and no hardware to hold.
+    const res = runSheet(mk(undefined, { V: 50 }), dev);
+    expect(res.verdict?.verdict).toBe('non-compliant');
+    expect(res.values.x).toBeUndefined();
     expect(notRun(res)).toBe(true);
   });
 
@@ -213,14 +213,11 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
       expect(curve?.marginPct).toHaveLength(5);
     }
     expect(off.range).toBe('not-checked');
-    // The same samples, in the words of one point where the sheet has more points than were asked.
-    expect(bare.verdicts).toContain('feasible');
-    expect(off.verdicts).toEqual(bare.verdicts.map((v) => (v === 'feasible' ? 'compliant' : v)));
-    expect({ ...off, range: undefined, verdicts: [] }).toEqual({
-      ...bare,
-      range: undefined,
-      verdicts: [],
-    });
+    // The same samples. Only the first says that the sheet has more points than were asked.
+    expect(bare.verdicts).toContain('compliant');
+    const { leavesOutEnds, ...samples } = off;
+    expect([on.leavesOutEnds, leavesOutEnds]).toEqual([undefined, true]);
+    expect(samples).toEqual(bare);
   });
 
   it('a map of two choices asks every corner, and names the one where a requirement fails', () => {

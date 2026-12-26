@@ -5,10 +5,10 @@ import { loadDemo, open, addSheet } from './helpers';
 
 // The verdict words live in one place, the core's VERDICT_WORDS. A file of the app that spells one
 // as text it shows would be a second place, free to drift from the first. A literal that IS the
-// word (`'feasible'`, a verdict's own value) and a key (`feasible:`) are code, not text.
+// word (`'compliant'`, a verdict's own value) and a key (`compliant:`) are code, not text.
 test('verdict words: no file of the app writes a verdict word of its own', () => {
   const WORDS =
-    /(?<![\w.$-])(feasible|infeasible|non-compliant|compliant|undetermined|no operating point|not calculated)(?![\w-])/g;
+    /(?<![\w.$-])(non-compliant|compliant|undetermined|no operating point|not calculated)(?![\w-])/g;
   const strip = (s: string) =>
     s
       .replace(/<!--[\s\S]*?-->/g, '')
@@ -33,14 +33,21 @@ test('verdict words: no file of the app writes a verdict word of its own', () =>
   expect(found).toEqual([]);
 });
 
-// Four verdicts, and a value that was not calculated: five looks a reader tells apart at a glance,
+// Five verdicts, and a value that was not calculated: six looks a reader tells apart at a glance,
 // without colour too — so each differs from every other by its glyph and by its border or fill.
 // No one sheet gives them all, so this renders a made-up result of each kind from the app's own looks.
 test('verdict looks: each verdict reads apart from the others without colour', async ({ page }) => {
   await page.goto('/');
   const looks = await page.evaluate(async () => {
     const m = await import('/src/verdict.ts');
-    const kinds = ['feasible', 'non-compliant', 'infeasible', 'undetermined', null] as const;
+    const kinds = [
+      'compliant',
+      'borderline',
+      'non-compliant',
+      'no-operating-point',
+      'undetermined',
+      null,
+    ] as const;
     return kinds.map((v) => {
       const look = m.lookOf(v);
       const el = document.createElement('span');
@@ -63,16 +70,7 @@ test('verdict looks: each verdict reads apart from the others without colour', a
   expect(new Set(shapes).size).toBe(shapes.length);
   expect(new Set(looks.map((l) => l.glyph)).size).toBe(looks.length);
   // The not-calculated look is an em dash, never a bare minus a reader takes for a number.
-  expect(looks[4].glyph).toBe('—');
-  // A sized-design verdict shares the look of the design verdict beside it.
-  const held = await page.evaluate(async () => {
-    const m = await import('/src/verdict.ts');
-    return [
-      m.LOOK.compliant.cls === m.LOOK.feasible.cls,
-      m.LOOK['no-operating-point'].cls === m.LOOK.infeasible.cls,
-    ];
-  });
-  expect(held).toEqual([true, true]);
+  expect(looks[5].glyph).toBe('—');
 });
 
 // A name in a reason that names a row the panel draws is a link to that row.
@@ -162,14 +160,14 @@ test('a current source below 0 V: the verdict says so, and its reason names the 
   };
   const { panel, line, type } = await open(page, stack, [table(N)]);
   const badge = panel.locator('[data-feasibility]');
-  await expect(badge).toHaveAttribute('data-verdict', 'feasible');
+  await expect(badge).toHaveAttribute('data-verdict', 'compliant');
   // A source with enough voltage is not told.
   await expect(panel).not.toContainText('across');
 
   await type('V(vdd)', '1');
-  await expect(badge).toHaveAttribute('data-verdict', 'infeasible');
+  await expect(badge).toHaveAttribute('data-verdict', 'no-operating-point');
   await expect(line).toHaveText(
-    /^Infeasible\sat\stt:\sThe\ssource\siref\swould\sneed\sless\sthan\s0\sV\sacross\sit\.\s+why$/,
+    /^No\soperating\spoint\sat\stt:\sThe\ssource\siref\swould\sneed\sless\sthan\s0\sV\sacross\sit\.\s+why$/,
     { useInnerText: true },
   );
   await panel.locator('[data-verdict-reason] summary').first().click();

@@ -93,7 +93,7 @@ const withPair = ({ file, design, ...read }: FileRead): OpenedSheet => ({
 /**
  * The parts of a sheet in an earlier format that can't be read and that its verdict can depend on, which
  * is everything but a description (DESCRIPTIVE_KEYS). Without a requirement or a typed value, the rest
- * could read feasible, so such a sheet isn't opened.
+ * could read compliant, so such a sheet isn't opened.
  */
 const damaged = ({ toSet }: ConversionReport): readonly string[] =>
   toSet

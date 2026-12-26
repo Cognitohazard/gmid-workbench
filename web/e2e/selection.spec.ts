@@ -70,7 +70,7 @@ async function sheetWithAxes(page: Page) {
   await loadSheetFile(page, STAGE);
   const sp = page.locator('.grid .panel').last();
   // The first result moves the rows, so the buttons are used after it.
-  await expect(sp.locator('[data-feasibility]')).toHaveText('✓ feasible', { timeout: 20_000 });
+  await expect(sp.locator('[data-feasibility]')).toHaveText('✓ compliant', { timeout: 20_000 });
   await typeRange(sp, 'imposed.out', 'V(out)', '480m', '720m');
   await typeRange(sp, 'elements.0', 'load capacitor CL', '1.6p', '2.4p');
   return sp;

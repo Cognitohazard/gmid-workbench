@@ -78,7 +78,7 @@ describe('the results of two designs', () => {
 
   it('stand at the worst point of each design, with the difference in percent of the first', () => {
     const kept = designOf(withParam('gm_id_in', { value: 15 }));
-    expect([kept.verdict, now.verdict]).toEqual(['feasible', 'feasible']);
+    expect([kept.verdict, now.verdict]).toEqual(['compliant', 'compliant']);
     expect(resultRows(kept, now, true).map(inLine)).toMatchInlineSnapshot(`
       [
         "A0 ≥ 15 | pass 24.95 at V(out) = 700 mV | pass 19.88 at V(out) = 700 mV | −20 %",

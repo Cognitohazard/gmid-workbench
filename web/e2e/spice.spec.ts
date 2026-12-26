@@ -36,7 +36,7 @@ test('netlist export: the 5T OTA is written as a netlist with its verdict, copie
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
     'data-verdict',
-    /^(feasible|non-compliant)$/,
+    /^(compliant|non-compliant)$/,
   );
   const verdict = await sp.locator('[data-feasibility]').getAttribute('data-verdict');
 
@@ -218,7 +218,7 @@ test('netlist export: a table of any process states its cards and its models, an
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
     'data-verdict',
-    /^(feasible|non-compliant)$/,
+    /^(compliant|non-compliant)$/,
   );
 
   await sp.locator('.sexpmenu summary').click();

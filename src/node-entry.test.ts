@@ -73,7 +73,7 @@ describe('the core runs under plain Node, as the README says', () => {
     expect(out).toContain('example finished');
     // The lookup example's clamp report: nothing off the table, so two empty lists.
     // The first example's sheet is fully determined and meets its one check.
-    expect(out).toMatch(/^feasible /m);
+    expect(out).toMatch(/^compliant /m);
     expect(out).toContain('[] []');
     // The composed example's netlist, with the verdict in its header.
     expect(out).toMatch(/^\* verdict: /m);

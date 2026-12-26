@@ -247,7 +247,7 @@ describe('components', () => {
       const r = behind(ohms);
       const { id, bias } = sizesOf(r).get(on)!;
       const { levels } = r.nodes!;
-      expect(r.verdict?.verdict).toBe('feasible');
+      expect(r.verdict?.verdict).toBe('compliant');
       expect(levels[node].level - levels.y.level).toBeCloseTo(ohms * id, 9);
       expect(bias!.vds).toBeCloseTo(levels.y.level - levels.tail.level, 9);
       expect(wiring(r)).toEqual([]);
@@ -310,7 +310,7 @@ describe('the current balance at imposed nodes and lone terminals', () => {
   it('leaves the verdict undetermined where an input drain of an OTA is on the wrong node', () => {
     const path = 'otas/five-transistor-ota.json';
     const run = (d: LinedSheet) => runSheet(withParams(d, { vos_target: 0.03 }), ekvTable());
-    expect(run(librarySheet(path)).verdict?.verdict).toBe('feasible');
+    expect(run(librarySheet(path)).verdict?.verdict).toBe('compliant');
     // Both input drains are on the output, so only the diode of the mirror is left on its node.
     const r = run(
       librarySheet(path, (file) => ({
@@ -340,8 +340,8 @@ describe('a transistor with its drain and its source on one node', () => {
 
   it('is a capacitor with no current, and leaves the bias of the circuit as it is', () => {
     const r = run(withCapacitor());
-    expect(bare.verdict?.verdict).toBe('feasible');
-    expect(r.verdict?.verdict).toBe('feasible');
+    expect(bare.verdict?.verdict).toBe('compliant');
+    expect(r.verdict?.verdict).toBe('compliant');
     for (const [name, v] of Object.entries(bare.values))
       expect([name, r.values[name]]).toEqual([name, v]);
     expect(r.values.Mc__id).toBe(0);
@@ -449,7 +449,7 @@ it('a node voltage that the engine finds follows its gate down at a range end', 
     }),
     swept,
   );
-  expect(r.verdict?.verdict).toBe('feasible');
+  expect(r.verdict?.verdict).toBe('compliant');
   const a = r.nodes!.levels.a.level!;
   const s = r.nodes!.levels.s.level!;
   const [low] = r.rangeEnds!;

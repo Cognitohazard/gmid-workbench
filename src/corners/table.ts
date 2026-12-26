@@ -8,7 +8,7 @@
 import type { ConditionKey } from '../types';
 import type { SheetResult } from '../sheet';
 import type { LinedSheet } from '../sheet/lines';
-import type { SizedVerdict } from '../sheet/states';
+import type { DesignVerdict } from '../sheet/states';
 import { marginOf, rangePoints, type NamedMargin } from '../sheet/types';
 import { evaluateHeld } from '../sheet/held';
 import { heldAt, type HeldOptions } from './held';
@@ -46,7 +46,7 @@ export interface CornerCell extends PointAt {
   /** The place of the point in the `points` of its run. */
   readonly index: number;
   /** What the design is at the corner. Absent where the engine did not calculate it. */
-  readonly verdict?: SizedVerdict;
+  readonly verdict?: DesignVerdict;
   /** The check that the cell names, with its margin. At a corner that does not comply, it is the
    *  critical check that fails worst. At one that complies, it is the tightest requirement, or the
    *  tightest physical check where no requirement has a margin. Absent where there is none. */

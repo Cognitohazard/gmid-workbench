@@ -73,7 +73,7 @@ const wanted = { ...all, doc: wantsLength() };
 /** What each job answers, as far as it shows that the lines were read. */
 const ANSWERS: Record<JobKind, () => void> = {
   run: () => {
-    expect(runs.map((r) => r.result?.verdict?.verdict)).toEqual(['feasible']);
+    expect(runs.map((r) => r.result?.verdict?.verdict)).toEqual(['compliant']);
     expect(runs[0].result?.blocks?.map((b) => [b.name, b.sizing?.ok])).toEqual([
       ['M1', true],
       ['M2', true],

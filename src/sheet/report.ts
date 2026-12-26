@@ -314,8 +314,9 @@ interface NoValue {
   readonly values: Readonly<Record<string, number>>;
 }
 
-/** A choice whose value misses its range, as the item that it is and with the reason. */
-interface OutsideRange {
+/** A choice that misses its range, or a value that the circuit cannot take, as the item that it is and with the
+ *  reason. */
+interface MissedValue {
   readonly ref: ItemRef;
   readonly cause: Cause;
 }
@@ -786,16 +787,14 @@ export class Report {
   }
 
   /** Why a current source has less than 0 V across it, between its `nodes` in the direction of its current, and
-   *  whether no design exists because of it. */
+   *  whether the circuit then has no operating point. */
   private missOf(path: string, source: FlatElement, nodes: SourceNodes): SourceMiss {
     const [high, low] = nodes;
     const { top } = this.pass.of.circuit;
     const [upper, lower] = [this.voltageFrom(path, high), this.voltageFrom(path, low)];
     const takes = [...(upper.isLower ? upper.takes : []), ...(lower.isLower ? [] : lower.takes)];
     const found = { nodes: [upper.from, lower.from], ...(takes.length ? { takes } : {}) };
-    // At another condition the sizes are fixed, so nothing there says that no design exists.
-    const isDesign = !isLine(top.at) && !top.at.sized;
-    const direction = isDesign && this.on.marginOfDirection?.(this.pass, source);
+    const direction = !isLine(top.at) && this.on.marginOfDirection?.(this.pass, source);
     const margin = direction && this.on.marginBetween?.(this.pass, [high], [low]);
     if (!margin) return found;
     // Where nothing shows the error, the number decides, as for each other requirement.
@@ -1346,9 +1345,9 @@ export class Report {
       (!failures.length || solving.unknowns.every((u) => !unfound.has(u.p.name)))
     )
       out = { ...out, solve: { kind: 'settled' } };
-    const outside = this.outsideRange(level, res);
+    const outside = this.missedValues(level, res);
     // The sheet around a block types such a value, or gives it, so nothing was found here.
-    const isPassed = ({ ref }: OutsideRange): boolean =>
+    const isPassed = ({ ref }: MissedValue): boolean =>
       !!level.member && passedTo(level.member, ref.name) !== undefined;
     const items = [
       ...(passed ? [passed] : []),
@@ -1405,10 +1404,10 @@ export class Report {
   }
 
   /** Each choice of a sheet file that is found outside the values that the designer accepts for it
-   *  (SheetVar.range), or that the typed values keep out of them although no value was found. At another
-   *  condition, the sizes stay and a node voltage or a gm/ID moves, so the range says nothing there. And
-   *  a transistor without a size, where the typed values would give it a negative current. */
-  private outsideRange(level: CircuitLevel, res: SheetResult): OutsideRange[] {
+   *  (SheetVar.range), or that the typed values keep out of them although no value was found. And each value
+   *  that the circuit cannot take, such as a negative current of a transistor. At another condition, the
+   *  sizes stay and a node voltage or a gm/ID moves, so neither says anything there. */
+  private missedValues(level: CircuitLevel, res: SheetResult): MissedValue[] {
     const { at, path, place } = level;
     const { circuit, held } = this.pass.of;
     const { at: top } = circuit.top;
@@ -1421,7 +1420,7 @@ export class Report {
     // The structure says what the file leaves open, also where a line gives the value.
     const stated = asStated(circuit.tree.levels.get(path)?.at as LinedSheet);
     const open = new Set(stated.params.flatMap((p) => (p.open ? [p.name] : [])));
-    const choices = place.params.flatMap((p): OutsideRange[] => {
+    const choices = place.params.flatMap((p): MissedValue[] => {
       const { name, unit, range } = p;
       if (!range || !open.has(name) || own(imposed, path + name) !== undefined) return [];
       // A search ends beside its root, and a value at an end of the range is inside. A value that others
@@ -1438,7 +1437,7 @@ export class Report {
       const limit = range[end] as number;
       const law = lawBehind(circuit, path, name);
       const ref: ItemRef = { kind: paramKind(p), path: [], name };
-      const data = { value, unit, end, limit, law, proved };
+      const data = { ...(value === undefined ? { proved } : { value }), unit, end, limit, law };
       return [{ ref, cause: { kind: 'outside-range', data } }];
     });
     // A line that the reader left out can say that a current flows both ways.
@@ -1465,24 +1464,24 @@ export class Report {
 
   /** That the typed values contradict each other, on the transistor that would need a negative current. A
    *  line that the reader left out can say that its current flows both ways. */
-  private negativeCurrent(path: string, { leftOut }: LinedSheet): OutsideRange[] | undefined {
+  private negativeCurrent(path: string, { leftOut }: LinedSheet): MissedValue[] | undefined {
     const { contradiction: found } = leftOut ? {} : this.bounds;
     if (found?.path !== path) return undefined;
-    const { most: proved, typed } = found;
+    const { most: value, typed } = found;
     const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
-    const data = { unit: 'A', end: 'min', limit: 0, proved, typed } as const;
-    return [{ ref, cause: { kind: 'outside-range', data } }];
+    const data = { why: 'negative', value, unit: 'A', typed } as const;
+    return [{ ref, cause: { kind: 'impossible', data } }];
   }
 
   /** The same for a transistor between two typed voltages that would give it a negative V_DS. A node whose
    *  voltage follows from other values is compared with its wiring (beyondWiring). */
-  private negativeDrain(path: string, { leftOut }: LinedSheet): OutsideRange[] {
+  private negativeDrain(path: string, { leftOut }: LinedSheet): MissedValue[] {
     const { tree } = this.pass.of.circuit;
     const ends = tree.endsOf(`d:${path}vds`);
     const [high, low] = (ends ?? []).map((w) => this.voltageOf(w));
     if (!ends?.every((w) => this.isTyped(w)) || high === undefined || low === undefined) return [];
-    const volts = high - low;
-    if (volts >= -VOLTAGE_ROUNDING || leftOut || !(this.bounds.of(`d:${path}id`)[0] > 0)) return [];
+    const value = high - low;
+    if (value >= -VOLTAGE_ROUNDING || leftOut || !(this.bounds.of(`d:${path}id`)[0] > 0)) return [];
     const margin = this.on.marginBetween?.(this.pass, [ends[0]], [ends[1]]);
     if (!margin || margin.open) return [];
     const { node } = namesAt(tree.levels.get(path)!.parent ?? tree.top);
@@ -1490,13 +1489,13 @@ export class Report {
       w === GROUND ? [] : [{ name: `V(${node(w)})`, value: [high, low][i], unit: 'V' }],
     );
     const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
-    const data = { unit: 'V', end: 'min', limit: 0, proved: volts, typed } as const;
-    return [{ ref, cause: { kind: 'outside-range', data } }];
+    const data = { why: 'negative', value, unit: 'V', typed } as const;
+    return [{ ref, cause: { kind: 'impossible', data } }];
   }
 
   /** That the voltage of a node follows from other values and lies where the circuit cannot take it, for the
    *  node that is the furthest out (nodesBeyond). */
-  private beyondWiring(): OutsideRange[] {
+  private beyondWiring(): MissedValue[] {
     const { order, circuit } = this.pass.of;
     const flat = flatCircuit(circuit.tree.levels.values());
     const currentOf = (e: FlatElement): number | undefined => this.value(componentId(e));
@@ -1533,14 +1532,18 @@ export class Report {
         ...(takes.length && isLower !== isHigh ? { takes } : {}),
         ...(source && !open ? { source } : {}),
       };
-      const said =
-        open?.error === undefined
-          ? { proved: volts }
-          : { tableError: { error: open.error, ...(open.source ? { source: open.source } : {}) } };
-      const end = isHigh ? 'max' : 'min';
+      const tableError = open?.error !== undefined && {
+        error: open.error,
+        ...(open.source ? { source: open.source } : {}),
+      };
       const ref: ItemRef = { kind: 'value', path: [], name: nodeVoltageName(node.node) };
-      const data = { unit: 'V', end, limit: limit.volts, node, ...said } as const;
-      return [{ ref, cause: { kind: 'outside-range', data } }];
+      const data = {
+        why: 'wiring',
+        node,
+        limit: limit.volts,
+        ...(tableError ? { tableError } : {}),
+      } as const;
+      return [{ ref, cause: { kind: 'impossible', data } }];
     }
     return [];
   }
@@ -1830,7 +1833,7 @@ export const withItems = (
     ...res,
     checks: withReasons(res.checks, resolved),
     items: resolved,
-    ...runVerdict(sheet, resolved),
+    ...runVerdict(resolved),
   };
 };
 
@@ -1859,7 +1862,7 @@ function withImposedMarks(
       },
     };
   });
-  return { ...res, items, ...runVerdict(at, items) };
+  return { ...res, items, ...runVerdict(items) };
 }
 
 /** How far off a current can be that a balance of other currents leaves, as a fraction of the largest

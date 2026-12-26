@@ -259,7 +259,7 @@ test('table values: a start with 18 stored tables reads none, and a sheet reads 
   await page.getByRole('menuitem', { name: '5T OTA' }).first().click();
   const sp = page.locator('.sheetslot:not([hidden]) .panel');
   await takeExample(sp);
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/, {
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/, {
     timeout: 60_000,
   });
   const first = (await seen()).given[0];
@@ -460,7 +460,7 @@ for (const [what, lose] of Object.entries(LOST))
     await expect(note).toHaveCount(0);
     await expect(figure.first()).toBeVisible();
     await showView(page, 'sheets');
-    await expect(verdict).toHaveText(/feasible|non-compliant/);
+    await expect(verdict).toHaveText(/compliant/);
   });
 
 test('table values: a table for this session only leaves no record, and works as a stored one', async ({
@@ -475,13 +475,13 @@ test('table values: a table for this session only leaves no record, and works as
   await expect(page.locator('.grid .panel .cell[role=figure]').first()).toBeVisible();
   await addSheet(page);
   const sp = page.locator('.sheetslot:not([hidden]) .panel');
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/);
   // Its condition changes, and the sheet reads the same values under the new one.
   await openConditions(page);
   await page.locator('[data-import-screen="stored"] [data-cell="corner"]').fill('ff');
   await page.locator('[data-import-confirm]').click();
   await expect(conditionChips(page)).toHaveText(/ff/);
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/);
   await expect(page.locator('[data-store-unread]')).toHaveCount(0);
   expect(await stored(page)).toEqual({ tables: [], entries: [] });
 
@@ -494,7 +494,7 @@ test('table values: a table for this session only leaves no record, and works as
   await storedBoth(page, 0);
   await page.locator('[data-settings-close]').click();
   await pickSheet(sp, 'NMOS cascode');
-  await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
+  await expect(sp.locator('[data-feasibility]')).toHaveText(/compliant/);
   expect(errors).toEqual([]);
 });
 

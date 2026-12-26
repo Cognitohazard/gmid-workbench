@@ -99,7 +99,7 @@ describe.each(Object.entries(CASES))('%s that a script sets', (_, { file, name, 
   ])('reads undetermined and says which value, %s', (_where, sheet, path, reason) => {
     const lines = linesOf(sheet);
     const free = run(lines);
-    expect(free.verdict!.verdict).toBe('feasible');
+    expect(free.verdict!.verdict).toBe('compliant');
     expect(imposedWarnings(free)).toEqual([]);
 
     const res = run(lines, { [path]: to });
@@ -197,7 +197,7 @@ describe.each(Object.entries(BUDGETS))('a sheet with no circuit that requires %s
   ])('finds each value %s', (_where, file, at) => {
     const lines = linesOf(file);
     const res = run(lines);
-    expect(res.verdict!.verdict).toBe('feasible');
+    expect(res.verdict!.verdict).toBe('compliant');
     const found = solvedValuesIn(res);
     for (const [name, value] of Object.entries(x.found))
       expect(apart(found[`${at}${name}`], value), name).toBeLessThan(1e-9);
@@ -208,7 +208,7 @@ it('finds the gm/ID of a transistor that stands on no node', () => {
   const M1 = { name: 'M1', type: 'n', L: 5e-7, gm_id: 'p', id: 1e-5, vds: 0.5, vsb: 0 };
   const params = [{ ...find('p'), range: { min: 5, max: 20 } }];
   const res = run(linesOf(budget({ params, transistors: [M1], required: { 'M1.gm': 1.5e-4 } })));
-  expect(res.verdict!.verdict).toBe('feasible');
+  expect(res.verdict!.verdict).toBe('compliant');
   expect(res.values.p).toBeCloseTo(15, 9);
 });
 
@@ -229,7 +229,7 @@ describe('a value beside numbers of its own size', () => {
 
   it.each([1, 1e-3, 1e-6, 1e-9, 1e-12, 1e-14])('is found where its range ends at %s', (size) => {
     const res = run(linesOf(half(size)));
-    expect(res.verdict!.verdict).toBe('feasible');
+    expect(res.verdict!.verdict).toBe('compliant');
     expect(res.values.c / size).toBeCloseTo(0.2 / 1.5, 6);
   });
 
@@ -238,7 +238,7 @@ describe('a value beside numbers of its own size', () => {
     const need = { name: 'need', expr: '0.22*(2e-12 + C2)' };
     const params = [from('Cc', 1e-13, 5e-12)];
     const res = run(linesOf(budget({ params, equations: [C2, need], required: { Cc: 'need' } })));
-    expect(res.verdict!.verdict).toBe('feasible');
+    expect(res.verdict!.verdict).toBe('compliant');
     expect(res.values.Cc / 0.44e-12).toBeCloseTo(1 / (1 - 0.022), 6);
   });
 
@@ -249,7 +249,7 @@ describe('a value beside numbers of its own size', () => {
     const res = run(
       linesOf(budget({ params, transistors: [M1], equations: [share], required: { k: 0.6 } })),
     );
-    expect(res.verdict!.verdict).toBe('feasible');
+    expect(res.verdict!.verdict).toBe('compliant');
     expect(res.values.k).toBeCloseTo(0.6, 6);
   });
 
