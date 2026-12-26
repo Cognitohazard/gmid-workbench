@@ -27,7 +27,7 @@ export interface CurrentStatement {
   readonly id: string;
   /** The transistor, as a message names it. */
   readonly label: string;
-  readonly expr: { readonly src: string; readonly at: Level; readonly place: string };
+  readonly expr: { readonly src: string; readonly at: Level };
   /** The requirement on the gm that says it, which gives the gm/ID where the current is known already. */
   readonly gm?: EqualStatement;
 }

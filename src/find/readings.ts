@@ -53,7 +53,7 @@ function nodesOf(report: {
   readonly blocks?: readonly SheetBlockReport[];
 }): number[] | undefined {
   const own = [report.nodes, ...(report.blocks ?? []).map((b) => b.nodes)].flatMap((n) => n ?? []);
-  if (!own.length || own.some((n) => [n.tainted, n.floating, n.unwired].some((l) => l.length)))
+  if (!own.length || own.some((n) => [n.tainted, n.unwired].some((l) => l.length)))
     return undefined;
   return own.flatMap((n) => Object.values(n.levels).map((l) => l.level));
 }
