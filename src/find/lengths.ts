@@ -7,7 +7,7 @@ import type { LinedSheet, RunOptions } from '../sheet';
 import { foundFor, openLength } from './inputs';
 import { middle, placeFor, toSimulate, type FindRange, type TransistorLength } from './places';
 import { Readings } from './readings';
-import type { AllowedBy, Limit, NoValue } from './result';
+import type { AllowedBy, Limit, NoValue, RequirementRead } from './result';
 import { ChoiceSearch, sideOf } from './step';
 
 /** What was found for a length, and why. */
@@ -22,6 +22,9 @@ export interface LengthFound {
   /** What fails at the next stored length closer to the preferred end. Absent where the found length is
    *  at that end of the range: no requirement limits it. */
   readonly by?: Limit;
+  /** The found length and that next one, each with what the requirement of `by` compares there. Neither has
+   *  a `read` where the design has no answer at the next one. */
+  readonly compared?: readonly [LengthRead, LengthRead];
   /** A length between two neighbours of the table at which the design could pass. It is an estimate from
    *  the margins at the two, and it is never the found one, because the table holds nothing there. */
   readonly between?: {
@@ -39,6 +42,12 @@ export interface LengthFound {
   readonly unmoved: readonly Limit[];
   /** The rest of the reasons, where they were asked for. */
   readonly reasons?: LengthReasons;
+}
+
+/** A stored length with what one requirement compares there. */
+export interface LengthRead {
+  readonly length: number;
+  readonly read?: RequirementRead;
 }
 
 /** What lies on the other side of a found length. */
@@ -118,7 +127,12 @@ export function searchLength(
     prefer,
     range,
     ...('why' in got ? { none: got } : { value: steps.value(got.at) }),
-    ...(found?.by ? { by: search.limit(found.by, found.at, sideOf(prefer)) } : {}),
+    ...(found?.by
+      ? {
+          by: search.limit(found.by, found.at, sideOf(prefer)),
+          compared: search.compared(found.at, found.by),
+        }
+      : {}),
     ...(between
       ? {
           between: {

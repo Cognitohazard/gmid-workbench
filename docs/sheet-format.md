@@ -1085,9 +1085,34 @@ sheetFile.numberAt(result, 'gain:limit'); // 20
 | `blocks` | a report for each block and each transistor |
 | `items` | [every item with its status and its cause](#items-statuses-and-causes) |
 | `operatingPoints`, `leavesPoint` | [the operating points of a circuit that has several](#several-operating-points) |
-| `calculated` | the parts of each `C(x)` |
+| `calculated` | [how each number was calculated](#the-calculation-of-a-number) |
 | `required` | each statement that must hold, with the value that it reached |
 | `warnings` | each message, with its rule and its place |
+
+### The calculation of a number
+
+With the option `operatingPoint`, `calculated` says how each number of the design was calculated. Each entry has the `name` and the `value` of the number, a `kind`, and the `parts` with their own numbers:
+
+```js
+const result = runSheet(lines, table, resolve, { operatingPoint: true });
+result.calculated.find((c) => c.name === 'GBW');
+// { name: 'GBW', unit: 'Hz', value: 2.38e7, kind: 'expression', equation: 'M1.gm/(2*pi*C(out))',
+//   parts: [{ name: 'M1.gm', unit: 'S', value: 1.5e-4 }, { name: 'C(out)', unit: 'F', value: 1e-12 }] }
+```
+
+| `kind` | How the number was calculated |
+|---|---|
+| `expression` | by an `equation` of the sheet or the design. An entry of `required` is solved for the number. |
+| `law` | by an `equation` that follows from the connections. `law` is `KCL`, `KVL` or `equal-halves`, and `node` names the node of the currents. |
+| `size` | by the relation between a current, a width and the current density, such as `M1.id/M1.id_w` |
+| `search` | by a search for the value at which the two `sides` are equal |
+| `table` | as a read of the table at the point in `read.at` |
+| `sum` | as the sum of the capacitances on a node |
+| `margin` | as the distance from the limit of a requirement |
+
+The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A number that you typed has no entry. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
+
+### Several corners
 
 `runConditions` calculates the design at several corners, and `cornerTable` puts them in one table. `resultAt` gives all numbers at one of them:
 

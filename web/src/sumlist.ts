@@ -42,14 +42,11 @@ const noteHtml = ({ quantity, form, inNoTable }: FallbackNote): string => {
 export const hasLesserForm = ({ parts }: CalculatedValue, table?: string): boolean =>
   parts.some((p) => p.fallbacks?.length && (table === undefined || p.table === table));
 
-/** What each part of the circuit adds to the capacitance of a node, the largest first. */
-export function capacitanceList({
-  name,
-  unit,
-  value,
-  parts,
-}: CalculatedValue): SumList | undefined {
-  if (value === undefined) return undefined;
+/** What each part of the circuit adds to the capacitance of a node, the largest first. None for a value that
+ *  is no sum of capacitances. */
+export function capacitanceList(calculated: CalculatedValue): SumList | undefined {
+  const { kind, name, unit = 'F', value, parts } = calculated;
+  if (kind !== 'sum' || value === undefined) return undefined;
   // Femto is the smallest prefix that a value takes by itself, and a small transistor adds less than 1 fF.
   const number = (v: number, isLesser: boolean): string =>
     (isLesser ? APPROX : '') +
@@ -65,11 +62,11 @@ export function capacitanceList({
     columns: ['name', 'words', 'sum', 'number'],
     rows: [...parts]
       .sort((a, b) => size(b.value) - size(a.value))
-      .map(({ of, terminals, term, value: v, fallbacks }) => [
+      .map(({ name: of, terminals, term, value: v, fallbacks }) => [
         escapeHtml(of),
         TERMINAL_WORDS.flatMap(([t, word]) => (terminals?.includes(t) ? [word] : [])).join(', '),
         // A drawn capacitor adds its own value, so it needs no sum.
-        terminals ? equationHtml(term) : '',
+        terminals && term ? equationHtml(term) : '',
         v === undefined ? '' : number(v, !!fallbacks?.length),
       ]),
     notes: [...new Set(lesser.map(noteHtml))].map((note) => APPROX + note),

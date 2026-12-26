@@ -56,7 +56,8 @@ export function lawOf(s: VoltageStatement): Law {
 const partOf = (id: string): string =>
   id.startsWith('d:') ? id.slice(2, id.lastIndexOf(PATH_SEP)) : id.slice(2);
 
-const isOfPart = (id: string): boolean => id.startsWith('d:') || id.startsWith('i:');
+/** Whether an unknown belongs to a transistor or a component. */
+export const isOfPart = (id: string): boolean => id.startsWith('d:') || id.startsWith('i:');
 
 /** Gives what a balance of currents says, from the unknowns that it reads and one on its left side (`over`).
  *  In a circuit with two equal halves, `same` has the part that takes the place of another. */

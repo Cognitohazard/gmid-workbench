@@ -14,7 +14,7 @@ import { componentId } from './currents';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { QAWarning } from '../types';
 import { statedAt, valuesAt, type Pass, type Reading } from './calculate';
-import { calculatedAt } from './calculated';
+import { calculatedAt, checkCalculated } from './calculated';
 import { capacitancesIn } from './capacitance';
 import {
   addedChecks,
@@ -1606,6 +1606,22 @@ export class Report {
     return held.length ? withImposedMarks(at, { ...out, imposed: held }, held) : out;
   }
 
+  /** How each number in `values` of a level and each of its checks was calculated. */
+  private calculatedOf(
+    { path }: CircuitLevel,
+    { checks }: Pick<SheetResult, 'checks'>,
+    values: Readonly<Record<string, number>>,
+  ): Pick<SheetResult, 'calculated' | 'checks'> {
+    const own = calculatedAt(this.pass, path, values);
+    return {
+      ...(own.length ? { calculated: own } : {}),
+      checks: checks.map((c) => {
+        const calculated = checkCalculated(this.pass, path, c);
+        return calculated ? { ...c, calculated } : c;
+      }),
+    };
+  }
+
   // The wiring ---------------------------------------------------------------------------------
 
   /**
@@ -1614,13 +1630,20 @@ export class Report {
    * counts what its own blocks found. Where the circuit's point is not `sized`, nothing is walked or
    * checked, and each block that would have run its own check reports that it was not evaluated (see
    * unwalkedReport). A block's findings are attributed to its path and follow the circuit's own warnings.
-   * Each one also fails an item of the block, which every block above it lists. `keepPoint` keeps the full
-   * operating point of each sized transistor (SheetBlockReport.point).
+   * Each one also fails an item of the block, which every block above it lists. `keep` asks for the full
+   * operating point of each sized transistor (SheetBlockReport.point), and for how each value was calculated
+   * (SheetResult.calculated).
    */
-  withWiring(res: SheetResult, sized: boolean, settings: Settings, keepPoint = false): SheetResult {
+  withWiring(
+    res: SheetResult,
+    sized: boolean,
+    settings: Settings,
+    keep: { readonly operatingPoint?: boolean; readonly calculated?: boolean } = {},
+  ): SheetResult {
     const { top } = this.pass.of.circuit;
     const own = (r: SheetResult): SheetResult =>
       sized ? withWiring(this.pass, top, r, settings) : withoutWiring(top, r);
+    if (keep.calculated) res = { ...res, ...this.calculatedOf(top, res, res.values) };
     if (!res.blocks?.length) return own(res);
     const extra: QAWarning[] = [];
     const visit = (
@@ -1636,8 +1659,10 @@ export class Report {
         /** The findings this block's own wiring check raised. */
         let found: readonly QAWarning[] = [];
         const at = level && this.reportOf(level);
-        if (keepPoint && at && out.sizing?.ok)
+        if (keep.operatingPoint && at && out.sizing?.ok)
           out = { ...out, point: operatingPointOf(at.res.values, out.sizing) };
+        if (keep.calculated && at && level)
+          out = { ...out, ...this.calculatedOf(level, out, at.res.values) };
         // The report the check would have written, saying it did not run: none where the parent's
         // walk covers the block, or where the block is read only for its device point.
         if (level && !sized) out = withoutWiring(level, out);

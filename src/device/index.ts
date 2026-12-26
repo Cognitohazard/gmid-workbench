@@ -375,6 +375,21 @@ function steepNote(gmId: number, { gm, id, dgm }: Record<string, number>): strin
     : undefined;
 }
 
+/** What sizeDevice calculates from other quantities and does not read from the table, where it is given the
+ *  two quantities `bound`: an equation for each. */
+export function sizingEquations(bound: readonly string[]): ReadonlyMap<string, string> {
+  const given = (k: string): boolean => bound.includes(k);
+  const hasPoint = OP_SELECTORS.some(given);
+  const all: readonly [string, string | false][] = [
+    ['W', 'id/id_w'],
+    ['id', given('gm') ? 'gm/gm_id' : 'W*id_w'],
+    ['gm', 'gm_id*id'],
+    ['gm_id', !hasPoint && !given('W') && 'gm/id'],
+    ['id_w', !hasPoint && given('W') && given('id') && 'id/W'],
+  ];
+  return new Map(all.flatMap(([k, by]) => (by && !given(k) ? [[k, by] as const] : [])));
+}
+
 /**
  * Size a device by binding any two of {gm, gm/ID, ID, W, fT, gm/gds, A_v0, V*} at a
  * chosen length L (see SizeQuery for which pairs are legal).

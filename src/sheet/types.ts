@@ -840,37 +840,80 @@ export const ELEMENT_UNITS: Readonly<Record<SheetElement['kind'], string>> = {
   V: 'V',
 };
 
-/** A block's evaluated summary, surfaced so the UI can show each child's title,
- *  verdict, and the scalar values it exposed — without re-evaluating the tree.
- *  `checks` (and nested `blocks`) carry the child's own check outcomes so a composed
- *  report or sweep can show WHICH check below the top sheet binds — otherwise a
- *  change of verdict caused by a child's check has no visible cause at the top. */
 /**
- * A value that the engine calculates by itself, with the equation that gave it and what each part of the
- * circuit has in it. The capacitance of a node, which an expression reads as `C(mir)`, is one.
+ * A value that the engine calculated, with how it did: the equation that it evaluated, or the point at
+ * which it read a table, and the number of each part. The names are those of a sheet file, from the sheet at
+ * the top, such as `M1.id`, `V(tail)` or `bias.M3.W`. A part that the engine calculated has a record of its own under its
+ * name.
+ *
+ * The capacitance of a node that an expression reads, such as `C(mir)`, has one in every result. Each other
+ * value has one only in a run that asks for it (EvaluateOptions.calculated).
  */
-export interface CalculatedValue {
-  /** The name that the sheet reads it by. */
+export type CalculatedValue = {
+  /** The name that the sheet reads it by, or that of a quantity of the transistor that the report is about. */
   readonly name: string;
-  readonly unit: string;
-  /** Absent where one of its parts has no value. */
+  readonly unit?: string;
+  /** Absent for a capacitance with a part that has no value. */
   readonly value?: number;
-  /** The equation as it was evaluated, in the names of the whole circuit, such as
-   *  `M4.cgg + M3.cgg + M3.cdd - 2*M3.cgd + CL`. */
-  readonly equation: string;
   readonly parts: readonly CalculatedPart[];
+  /** The lesser forms that a read of the table uses. */
+  readonly fallbacks?: readonly FallbackNote[];
+} & CalculatedBy;
+
+/** How a value was calculated. */
+export type CalculatedBy =
+  /** By an expression of the sheet or of the design, by the relation of a size (I_D = W * I_D/W), or as the
+   *  sum of the capacitances on a node: `M4.cgg + M3.cgg + M3.cdd - 2*M3.cgd + CL`. The first two are solved
+   *  for the value. */
+  | { readonly kind: 'expression' | 'size' | 'sum'; readonly equation: string }
+  /** By an equation that the engine wrote from the circuit. */
+  | ({ readonly kind: 'law'; readonly equation: string } & CircuitLaw)
+  /** By a search for the value at which the two sides are equal. The sheet gives them where no law of the
+   *  circuit does. */
+  | ({
+      readonly kind: 'search';
+      readonly sides: readonly [CalculatedSide, CalculatedSide];
+    } & Partial<CircuitLaw>)
+  /** As a read of the table. */
+  | { readonly kind: 'table'; readonly read: TableRead }
+  /** As the distance from a limit, which is a part named `limit` where the sheet has no name for it. */
+  | { readonly kind: 'margin'; readonly equation: string };
+
+/** What says that an equation holds, where the sheet does not: a law of Kirchhoff, with the node of the
+ *  currents where they are all at one, or the two halves of the circuit that are equal. */
+export type CircuitLaw =
+  { readonly law: 'KCL'; readonly node?: string } | { readonly law: 'KVL' | 'equal-halves' };
+
+/** One side of the relation that a search meets. */
+export interface CalculatedSide {
+  readonly expr: string;
+  readonly value?: number;
 }
 
-/** What one transistor or one component has in a calculated value. */
+/** The point at which a transistor was read on its table. */
+export interface TableRead {
+  /** The device of the table. */
+  readonly table: string;
+  /** What places the point, by the names of the quantities: the gm/ID, the V_GS or the current density first,
+   *  then the length, V_DS and V_SB, and the width for a quantity that scales with it. */
+  readonly at: Readonly<Record<string, number>>;
+  /** The drain is on the gate, so V_DS is the V_GS that was read. */
+  readonly isDiode?: true;
+}
+
+/** A quantity in the equation of a calculated value. */
 export interface CalculatedPart {
-  /** The transistor or the component, by its path from the top of the circuit. */
-  readonly of: string;
+  /** Its name, or that of a transistor or a component for its term of a capacitance. */
+  readonly name: string;
+  readonly unit?: string;
+  readonly value?: number;
+  /** What the sheet writes for it, where it is an expression. */
+  readonly expr?: string;
   /** For the capacitance of a node, the terminals of the transistor that are on the node. */
   readonly terminals?: readonly Terminal[];
-  /** Its term of the equation as it was evaluated: `cgg + cdd - 2*cgd` by the names of its table, or the
+  /** Its term of a capacitance as it was evaluated: `cgg + cdd - 2*cgd` by the names of its table, or the
    *  value of the component as its sheet writes it. */
-  readonly term: string;
-  readonly value?: number;
+  readonly term?: string;
   /** The device of the table that a transistor is read on. */
   readonly table?: string;
   /** The lesser forms that the term uses. */
@@ -879,6 +922,11 @@ export interface CalculatedPart {
   readonly lacks?: string;
 }
 
+/** A block's evaluated summary, surfaced so the UI can show each child's title,
+ *  verdict, and the scalar values it exposed — without re-evaluating the tree.
+ *  `checks` (and nested `blocks`) carry the child's own check outcomes so a composed
+ *  report or sweep can show WHICH check below the top sheet binds — otherwise a
+ *  change of verdict caused by a child's check has no visible cause at the top. */
 export interface SheetBlockReport {
   name: string;
   title: string;
@@ -894,7 +942,7 @@ export interface SheetBlockReport {
   /** Every number of a block of a sheet file, by the names that the sheet of the block reads, as in
    *  SheetResult.values. A corner check takes what stays in the block from here. */
   values?: Record<string, number>;
-  /** What the engine calculates by itself for the expressions of the block (see SheetResult.calculated). */
+  /** How each value of the block was calculated (see SheetResult.calculated). */
   calculated?: readonly CalculatedValue[];
   checks: CheckResult[];
   blocks?: SheetBlockReport[];
@@ -1147,6 +1195,10 @@ export interface CheckResult {
    *  source whose voltage follows from typed values alone. Any other one is compared after the evaluation
    *  (comparedWithTable). */
   tableError?: MarginError;
+  /** How its left side and its margin were calculated. Present only in a run that asks for it
+   *  (EvaluateOptions.calculated). A side that the designer typed has none, and neither has the margin to
+   *  a limit of zero, which is no share of it. */
+  calculated?: { readonly value?: CalculatedValue; readonly margin?: CalculatedValue };
 }
 
 /** A typed quantity that sets the V_GS of the transistor `part`. `first` is the path of the transistor that
@@ -1349,8 +1401,9 @@ export interface SizingReport {
  */
 export interface SheetResult {
   values: Record<string, number>;
-  /** Each value that the engine calculates by itself and that an expression of this sheet reads. Absent where
-   *  no expression reads one. */
+  /** How each value of this sheet was calculated, in a run that asks for it
+   *  (EvaluateOptions.calculated). Any other run has only the capacitances of nodes that an expression of
+   *  this sheet reads. Absent where there is none. */
   calculated?: readonly CalculatedValue[];
   sizing?: SizingReport;
   checks: CheckResult[];
