@@ -25,7 +25,7 @@ import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { sizeDevice } from '../device';
 import { interpolate, shiftedGrid, type ShiftBy } from '../read';
 import { fixTable } from '../series';
-import { treeCheckResults, type SheetDoc } from '../sheet';
+import { treeCheckResults, withParams, type SheetDoc } from '../sheet';
 import type { FileSheet } from '../sheet/file';
 import { apart, converted, settings } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
@@ -260,6 +260,17 @@ describe('a case with no estimate', () => {
     expect(gaps).toEqual([{ why: 'no-result', axis: 'vsb' }]);
     // The shift that gives a result says how large the error is at least.
     expect(values.M1__vgs).toEqual({ error: 0, gaps });
+  });
+
+  it('is named where only one of the voltages is found on a shifted table', () => {
+    const lines = linesOfFile(
+      converted('otas/folded-cascode-ota', sheet('otas/folded-cascode-ota.json')),
+    );
+    // On one shifted table, V(vbp) is then found and the other five voltages are not.
+    const short = withParams(lines, { L_cbn: 2e-7 });
+    const [{ gaps, checks }] = tableErrors(short, deviceOn(coarse), TT, none, REFS, TT);
+    expect(gaps).toEqual([expect.objectContaining({ why: 'no-result' })]);
+    expect(Object.keys(checks).length).toBeGreaterThan(0);
   });
 
   it('is named where the sheet has no sized design', () => {
