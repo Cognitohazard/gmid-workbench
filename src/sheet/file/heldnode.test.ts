@@ -108,12 +108,21 @@ describe('a node that is held at an expression', () => {
     const { V_out } = run(widlar('V_out', byTable), coarse).values;
     // The current into `src` alone lifts the node above `out`, by 0.1 mV and by 10 mV.
     const above = (by: number, params: FileParam[], from = 'out') =>
-      run(widlar('V_out', params, [lift(from, (V_out + by) / 1e4)]), coarse).verdict?.verdict;
-    expect(above(1e-4, [typed('V_out', V_out)])).toBe('no-operating-point');
-    expect(above(1e-4, byTable)).toBe('borderline');
-    expect(above(1e-2, byTable)).toBe('no-operating-point');
+      run(widlar('V_out', params, [lift(from, (V_out + by) / 1e4)]), coarse);
+    const verdictAt = (by: number, params: FileParam[]) => above(by, params).verdict?.verdict;
+    expect(verdictAt(1e-4, [typed('V_out', V_out)])).toBe('no-operating-point');
+    expect(verdictAt(1e-4, byTable)).toBe('borderline');
+    expect(verdictAt(1e-2, byTable)).toBe('no-operating-point');
     // M1 can take a current from another node to `out`, against its line, and then the node is above `out`.
-    expect(above(1e-2, byTable, 'vdd')).toBe('undetermined');
+    const fromSupply = above(1e-2, byTable, 'vdd');
+    expect(fromSupply.verdict?.verdict).toBe('undetermined');
+    expect(reason(fromSupply)).toEqual(
+      expect.arrayContaining([
+        'The current of transistor M1 can also flow the other way.',
+        'The tool searched only the way that the sheet draws it.',
+        'To search the other way, swap the drain and the source of M1.',
+      ]),
+    );
   });
 });
 

@@ -612,7 +612,7 @@ describe('a transistor between two typed voltages', () => {
 
   describe.each([
     ['its magnitudes', table, '−0.15 V'],
-    ['its negative voltages', signedMirrorDemo(table), '0.15 V'],
+    ['its negative voltages', signedMirrorDemo(table), '+0.15 V'],
   ])('of a p-channel transistor whose table holds %s', (_, on, vds) => {
     /** The transistor between a supply and a voltage at its drain, with its gate at `gate`. */
     const res = (drain: number, gate: Partial<FileSheet> = { imposed: { g: 0.3 } }): SheetResult =>

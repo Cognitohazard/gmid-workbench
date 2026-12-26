@@ -910,7 +910,8 @@ function canTakeLine({ node, volts, least, most }: NodeInRange, name: Line): Lin
 function contradictionText({ typed, value, unit }: NegativeData, ref?: ItemRef): Line {
   const values = typed.map((x) => t`${nm(x.name)} = ${quantityText(x.value, x.unit, 4)}`);
   const part = t`${transistorOf(ref)}`;
-  const needs = t`${unit === 'V' ? 'a V_DS of ' : ''}${quantityText(value, unit)}`;
+  // A designer who thinks of an NMOS transistor reads a V_DS of 0.15 V as a normal one.
+  const needs = t`${unit === 'V' ? `a V_DS of ${value > 0 ? '+' : ''}` : ''}${quantityText(value, unit)}`;
   return values.length > 1
     ? t`${andLines(values)} contradict each other, because ${part} would need ${needs}.`
     : t`${values[0]} is not possible, because ${part} would need ${needs}.`;
@@ -1283,6 +1284,7 @@ function openReasonLines(d: SearchData, r: ProofReason): Line[] {
     return [
       t`The current of ${partName(r.device)} can also flow the other way.`,
       t`The tool searched only the way that the sheet draws it.`,
+      t`To search the other way, swap the drain and the source of ${nm(r.device)}.`,
     ];
   if (r.kind !== 'free-node') return [];
   const by = r.source;
