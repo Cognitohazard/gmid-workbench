@@ -39,7 +39,7 @@ async function ota(page: Page, values: Typed = []) {
   await typeValue(sp, 'offset', '30m');
   for (const [name, text] of values) await typeValue(sp, name, text);
   await sheetTab(sp, 'sensitivity');
-  await expect(row(sp, 'I_tail').locator('[data-change="gbw-spec"]')).toHaveText('+1.00');
+  await expect(row(sp, 'I_tail').locator('[data-change="gbw-spec"]')).toHaveText('+0.99');
   return sp;
 }
 
@@ -124,7 +124,7 @@ test('a feasible range stands between the requirements that set it, and the desi
     await expect(verdict).toHaveAttribute('data-verdict', 'borderline');
     await type(field, String(end));
     await expect(corners).toHaveText('Complies at 3 of 3 corners');
-    await expect(verdict).toHaveAttribute('data-verdict', 'feasible');
+    await expect(verdict).toHaveAttribute('data-verdict', 'compliant');
   }
   expect(errors).toEqual([]);
 });
@@ -146,10 +146,8 @@ test('the range of a length ends at a length of the table, with a hatched piece 
   await expect(spans.last()).toHaveAttribute('data-span', 'allowed');
 });
 
-test('where the design fails, the choices that repair it come first, then those whose limits cross', async ({
-  page,
-}) => {
-  // More bandwidth than the gm/ID of the input pair can give before that pair leaves saturation.
+test('where the design fails, the choices that repair it come first', async ({ page }) => {
+  // More bandwidth than any gm/ID of the input pair can give, because a wide pair loads the output.
   const sp = await ota(page, [...WIDE, ['GBW', '23M']]);
   await find(sp).click();
   await expect(find(sp)).toHaveText('Stop');
@@ -159,7 +157,7 @@ test('where the design fails, the choices that repair it come first, then those 
   await expect(sp.locator('[data-sheet-tab="sensitivity"]')).toHaveText('Sensitivity');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
 
-  expect((await order(sp)).slice(0, 2)).toEqual(['I_tail', 'in.gm_id']);
+  expect((await order(sp))[0]).toBe('I_tail');
   // Only more tail current repairs it. No requirement sets the upper end, so the end of its range does.
   await expect(range(sp, 'I_tail')).toHaveText(/^[\d.]+ to 200\u00a0µA$/);
   await expect(row(sp, 'I_tail').locator('[data-limit="low"]')).toHaveText('GBW');
@@ -170,14 +168,7 @@ test('where the design fails, the choices that repair it come first, then those 
     'end of your range',
   );
 
-  // Two limits that cross show both. Neither text says that no value exists.
-  await expect(range(sp, 'in.gm_id')).toHaveText(
-    /^none found\s·\s\u2264\s[\d.]+,\s\u2265\s[\d.]+$/,
-  );
-  const [most, least] = (await range(sp, 'in.gm_id').innerText()).match(/[\d.]+/g)!.map(Number);
-  expect(most).toBeLessThan(least);
-  await expect(row(sp, 'in.gm_id').locator('[data-limit="low"]')).toHaveText('saturation of in');
-  await expect(row(sp, 'in.gm_id').locator('[data-limit="high"]')).toHaveText('GBW');
+  await expect(range(sp, 'in.gm_id')).toHaveText('none found');
 
   // No length of the tail repairs it, and one requirement fails at every one that was tried.
   await expect(range(sp, 'L_tail')).toHaveText('none found');
@@ -196,6 +187,26 @@ test('where the design fails, the choices that repair it come first, then those 
   // No table limits a current, so it needs both ends.
   await expect(range(sp, 'I_tail')).toHaveText('no range given');
   await expect(end).toHaveCount(0);
+});
+
+test('a choice whose two limits cross shows both, and stands before those with no limit', async ({
+  page,
+}) => {
+  // More gain than the gm/ID of the input pair can give before that pair leaves saturation at the highest
+  // input.
+  const sp = await ota(page, [...WIDE, ['Highest V(vinp)', '1.4'], ['gain', '35.3']]);
+  await find(sp).click();
+  await expect(find(sp)).toHaveCount(0);
+  expect((await order(sp))[0]).toBe('in.gm_id');
+
+  // Two limits that cross show both. Neither text says that no value exists.
+  await expect(range(sp, 'in.gm_id')).toHaveText(
+    /^none found\s·\s\u2264\s[\d.]+,\s\u2265\s[\d.]+$/,
+  );
+  const [most, least] = (await range(sp, 'in.gm_id').innerText()).match(/[\d.]+/g)!.map(Number);
+  expect(most).toBeLessThan(least);
+  await expect(row(sp, 'in.gm_id').locator('[data-limit="low"]')).toHaveText('saturation of in');
+  await expect(row(sp, 'in.gm_id').locator('[data-limit="high"]')).toHaveText('gain');
 });
 
 test('a changed value clears every range, and Stop keeps those that were found', async ({

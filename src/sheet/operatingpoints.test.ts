@@ -11,7 +11,7 @@ import { runSheet } from './index';
 import { blockLists, runVerdict } from './items';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
-import type { FileElement, FileSheet } from './file';
+import { split, type FileElement, type FileSheet } from './file';
 import type { LinedSheet } from './lines';
 import type { Item, Verdict } from './states';
 import type { SheetBlockReport } from './types';
@@ -176,7 +176,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(lineText(noPointLine(open.designPoint!)!)).toBe('another operating point is possible');
     const [reason] = open.designPoint!.failed;
     expect(reasonOf(reason.cause, reason).body.map(lineText)).toEqual([
-      'The tool found one operating point, and it does not meet every requirement.',
+      'The tool found one operating point, and it misses a requirement or a typed range.',
       'Not every value of V(out) was tried. Another operating point is possible.',
     ]);
     // It changes nothing that this requirement reads.
@@ -199,7 +199,7 @@ describe('the operating points of a circuit with typed sizes', () => {
       required: { 'M3.gm': 2e-4 },
     };
     const run = (file: Partial<FileSheet>) => runSheet(linesOf(file), n, byName);
-    const failed = ({ verdict }: { readonly verdict?: Verdict<string> }): [string, string][] =>
+    const failed = ({ verdict }: { readonly verdict?: Verdict }): [string, string][] =>
       verdict!.failed.map((f) => [f.name, f.cause.kind]);
     const open = ['V(tail)', 'V(out)'].map((name) => [name, 'several-points']);
 
@@ -212,7 +212,7 @@ describe('the operating points of a circuit with typed sizes', () => {
         transistors: [...pair.transistors!, { ...beside, region: 'none' as const }],
       };
       const { values, verdict } = run(both);
-      expect(verdict!.verdict).toBe('feasible');
+      expect(verdict!.verdict).toBe('compliant');
       const out = critical('out', 'V(out)', '<=', 1);
       const gm = (times: number) => critical('gm', 'M9.gm', '>=', values['M9__gm'] * times);
       // Within the error of the table alone, and with the other one that is open.
@@ -229,6 +229,23 @@ describe('the operating points of a circuit with typed sizes', () => {
         ['gm', 'fail'],
       ]);
       expect(clear.values['V(out)']).toBe(values['V(out)']);
+    });
+
+    it('leave the typed range of a voltage open', () => {
+      const ranged = (max: number, checks: FileSheet['checks'] = []) => {
+        const { sheet, design } = split({ formatVersion: 3, title: 'A', ...pair, checks });
+        const values = { ...design.values, 'V(out)': { value: 'find', range: { max } } } as const;
+        return runSheet(linesOfFile(sheet, { ...design, values }), n, byName);
+      };
+      const wide = ranged(1.2);
+      expect(wide.verdict!.verdict).toBe('compliant');
+      // The range has the same verdict as a requirement at the same limit.
+      expect(ranged(1.2, [critical('out', 'V(out)', '<=', 1)]).verdict!.verdict).toBe(
+        'undetermined',
+      );
+      const narrow = ranged(1);
+      expect([narrow.verdict!.verdict, failed(narrow)]).toEqual(['undetermined', [open[0]]]);
+      expect(narrow.values['V(out)']).toBeCloseTo(wide.values['V(out)'], 6);
     });
 
     it('leave a requirement open in the sheet of a block and in the sheet above it', () => {
@@ -298,7 +315,7 @@ describe('the operating points of a circuit with typed sizes', () => {
       byName,
     );
     expect(verdict).toMatchObject({
-      verdict: 'infeasible',
+      verdict: 'no-operating-point',
       failed: [{ name: 'voltage across I1' }],
     });
   });
@@ -319,7 +336,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(source!.element.name).toBe('I1');
     // The search for V(out) stays between the supplies, and it shows that no such voltage is there.
     const { verdict } = evaluateSheet(linesOf(lowered(0.7)), n, byName);
-    expect(verdict).toMatchObject({ verdict: 'infeasible', failed: [{ name: 'V(out)' }] });
+    expect(verdict).toMatchObject({ verdict: 'no-operating-point', failed: [{ name: 'V(out)' }] });
   });
 
   it('give the numbers of a sheet in which an ideal source takes a gate above the supply', () => {
@@ -339,7 +356,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(values['V(vc)']).toBeGreaterThan(1.1);
     expect(values['V(x)']).toBeCloseTo(0.508, 3);
     expect(verdict).toMatchObject({
-      verdict: 'infeasible',
+      verdict: 'no-operating-point',
       failed: [{ name: 'voltage across I1' }],
     });
   });
@@ -366,7 +383,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     });
     const [low, , high] = [0.2, 0.6, 1].map((input) => {
       const { values, verdict } = evaluateSheet(linesOf(stage(input)), n, byName);
-      expect(verdict!.verdict).toBe('feasible');
+      expect(verdict!.verdict).toBe('compliant');
       expect(values['V(out)']).toBeCloseTo(values['V(x)'], 6);
       return values;
     });
@@ -413,7 +430,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     });
     const tailOf = (doc: LinedSheet): number => {
       const { values, verdict } = evaluateSheet(doc, n, byName);
-      expect(verdict!.verdict).toBe('feasible');
+      expect(verdict!.verdict).toBe('compliant');
       return values['V(tail)'];
     };
     // The same pair with both sources on the tail.
@@ -463,7 +480,7 @@ describe('the operating points of a circuit with typed sizes', () => {
         ],
       });
       const { values, verdict } = evaluateSheet(doc, n, byName);
-      expect(verdict!.verdict).toBe('feasible');
+      expect(verdict!.verdict).toBe('compliant');
       expect(values['V(sp)'] - values['V(tail)']).toBeGreaterThan(1e-6);
     });
 
@@ -514,7 +531,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     };
     expect(pointsOf(file)).toMatchObject({ isAll: true, points: [{}] });
     const { values, verdict } = evaluateSheet(linesOf(file), n, byName);
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
     for (const node of ['x', 'g']) expect(values[`V(${node})`]).toBeCloseTo(values['V(a)'], 9);
   });
 
@@ -535,7 +552,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     };
     expect(pointsOf(file)).toMatchObject({ isAll: true, points: [{}] });
     const { values, verdict } = evaluateSheet(linesOf(file), n, byName);
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
     for (const name of ['n1', 'n2', 'n3', 'n4']) expect(values[`V(${name})`]).toBeCloseTo(1.2, 10);
   });
 
@@ -566,7 +583,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     const rhs = (low + balanced) / 2;
     const checks = [{ id: 'c', kind: 'critical' as const, lhs: 'V(b)', op: '<=' as const, rhs }];
     const { values, verdict } = evaluateSheet(linesOf(core(1.07, checks)), n, byName);
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
     expect(values['V(b)']).toBeCloseTo(low, 9);
     expect(values['V(a)']).toBeCloseTo(high, 9);
   });
@@ -589,7 +606,7 @@ describe('the operating points of a circuit with typed sizes', () => {
       n,
       byName,
     );
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
     expect(values['V(inn)']).toBeCloseTo(1.849, 3);
   });
 
@@ -713,9 +730,9 @@ describe('a circuit without an operating point', () => {
   });
   const TRIED = 'The tool went through every value from 0 V to 1.8 V.';
 
-  it('is infeasible, and the reason names the voltages that depend on one another', () => {
+  it('has no operating point, and the reason names the voltages that depend on one another', () => {
     const { verdict, values, solve, names, texts, line } = run(stack(['gnd', 'x']));
-    expect(verdict).toBe('infeasible');
+    expect(verdict).toBe('no-operating-point');
     expect(names).toEqual(['V(x)', 'V(out)']);
     expect(names.map((name) => values[name])).toEqual([undefined, undefined]);
     expect(solve).toMatchObject({ kind: 'not-settled', unknowns: names, why: 'no-point' });
@@ -759,7 +776,7 @@ describe('a circuit without an operating point', () => {
 
   it('names the voltage that lies outside the range, where only a node beyond the sources gives a solution', () => {
     const { verdict, texts, line } = run(pair(2.18e-4));
-    expect(verdict).toBe('infeasible');
+    expect(verdict).toBe('no-operating-point');
     expect(texts[0]).toBe(
       `KCL has no solution for V(x) and V(out) together. ${TRIED} ` +
         'With V(out) at 1.96 V there is a solution, but the source I1 would then need less than 0 V across it.',
@@ -776,7 +793,7 @@ describe('a circuit without an operating point', () => {
         'M0 and M1 have an L of 420 nm, between the stored 180 nm and 500 nm.',
     );
     expect(line).toBe('no operating point found, but the table error allows one');
-    expect(run(pair(3e-3, 4.2e-7)).verdict).toBe('infeasible');
+    expect(run(pair(3e-3, 4.2e-7)).verdict).toBe('no-operating-point');
   });
 
   it('is undetermined, where a table does not show its error', () => {
@@ -818,7 +835,7 @@ describe('a circuit without an operating point', () => {
 
   it('leaves a single voltage to its own search, and proves that it has none', () => {
     const { verdict, failed, names, line } = run(stack(['gnd']));
-    expect(verdict).toBe('infeasible');
+    expect(verdict).toBe('no-operating-point');
     expect(failed.map(({ name }) => name)).toEqual(['V(out)']);
     expect(names).toEqual([]);
     expect(line).toBeUndefined();
@@ -870,7 +887,7 @@ describe('a circuit without an operating point', () => {
       'The gate-source voltage of transistor M2 may have to be below 0 V, where its table starts.',
     );
     // Below the tail node, no V_GS gives this output.
-    expect(at(0.34).verdict).toBe('infeasible');
+    expect(at(0.34).verdict).toBe('non-compliant');
   });
 
   it('names a transistor that is outside its table at the only operating point', () => {
@@ -962,7 +979,7 @@ describe('a circuit without an operating point', () => {
         ),
       };
       const { verdict, values } = run(file);
-      expect(verdict).toBe('feasible');
+      expect(verdict).toBe('compliant');
       expect(values['V(g)']).toBeCloseTo(values['V(a)'], 9);
       // The current of M2 can come only through R4.
       expect((1.8 - values['V(a)']) / 8.4e11 / values['M2__id']).toBeCloseTo(1, 9);
@@ -980,7 +997,7 @@ describe('a circuit without an operating point', () => {
         ),
       };
       const { verdict, values } = run(file);
-      expect(verdict).toBe('feasible');
+      expect(verdict).toBe('compliant');
       expect(values['V(g)']).toBeCloseTo(values['V(b)'], 9);
       expect(values['V(b)'] / 4.2e10 / values['M0__id']).toBeCloseTo(1, 9);
     });
@@ -1027,7 +1044,7 @@ describe('a circuit without an operating point', () => {
       elements: resistors(['c', 'vdd', 2e11], ['b', 'gnd', 2e11]),
     };
     const { verdict, values } = run(file);
-    expect(verdict).toBe('feasible');
+    expect(verdict).toBe('compliant');
     expect(values['V(b)']).toBeCloseTo(0.9, 6);
     // Within the tolerance of the two voltages, the current of the switch changes by nA. The resistors carry pA,
     // so each node alone is as good as balanced at any voltage of the two.
@@ -1059,7 +1076,7 @@ describe('a circuit without an operating point', () => {
       return run(file, {}, short);
     };
     const [inside, past] = [cascoded(1.4), cascoded(1.7)];
-    expect(inside.verdict).toBe('feasible');
+    expect(inside.verdict).toBe('compliant');
     expect(past.verdict).toBe('undetermined');
     expect(past.failed.map(({ name }) => name)).toEqual(['V(x)']);
     expect(past.values['V(tail)']).toBeCloseTo(inside.values['V(tail)'], 6);
@@ -1129,7 +1146,7 @@ describe('a circuit without an operating point', () => {
         { name: 'load', sheet: sheet(load, ['M3', 'M4']) },
       ],
     } as unknown as Partial<FileSheet>);
-    expect(verdict).toBe('infeasible');
+    expect(verdict).toBe('non-compliant');
     expect(names).toEqual(['V(x)', 'pair.V(tail)']);
     expect(texts[1]).toBe(texts[0]);
     expect(line).toBe('no V(inn) gives V(out) = 0.2 V');
@@ -1170,7 +1187,7 @@ describe('a circuit without an operating point', () => {
       'no-point',
     ]);
 
-    // A proof on a simplified circuit is about a design, so it says nothing about sizes that are held.
+    // The simplified circuit is solved where the design is sized, so it says nothing where sizes are held.
     const failed = end.items!.filter((i) => i.status === 'failed');
     const simplified = [
       { ...failed[0], cause: { kind: 'no-solution', data: { unknown: 'V(x)', path: ['part'] } } },
@@ -1183,7 +1200,7 @@ describe('a circuit without an operating point', () => {
     ) as unknown as Item[];
     for (const held of [false, true]) {
       const [block] = blockLists(sheet, items, end.blocks, { held, simplified })!;
-      const { designPoint } = runVerdict(sheet, items, { held, simplified });
+      const { designPoint } = runVerdict(items, { held, simplified });
       const word = held ? 'undetermined' : 'no-operating-point';
       expect(wordsOf(block, designPoint)).toEqual([word, word]);
     }
@@ -1203,8 +1220,8 @@ describe('a circuit without an operating point', () => {
       const { blocks, designPoint, verdict } = evaluateSheet(sheet, n, byName, { cornerCheck });
       return [blocks![0].verdict!.verdict, designPoint!.verdict, verdict!.verdict];
     };
-    expect(at(true)).toEqual(['non-compliant', 'non-compliant', 'non-compliant']);
-    expect(at(false)).toEqual(['no-operating-point', 'no-operating-point', 'infeasible']);
+    for (const isHeld of [true, false])
+      expect(at(isHeld)).toEqual(['non-compliant', 'non-compliant', 'non-compliant']);
   });
 });
 
@@ -1230,7 +1247,7 @@ describe('a circuit with a size that is not possible', () => {
   it('names a resistance below zero, also one that follows from typed values', () => {
     for (const Rs of [-100, 'Rx', '50*x'])
       expect(problemsOf(stage(Rs))).toContain('Component Rs: a resistance must be greater than 0.');
-    expect(evaluateSheet(linesOf(stage('Rx + 200')), n, byName).verdict!.verdict).toBe('feasible');
+    expect(evaluateSheet(linesOf(stage('Rx + 200')), n, byName).verdict!.verdict).toBe('compliant');
   });
 
   it('names one that a sheet sets in its block', () => {
@@ -1245,7 +1262,7 @@ describe('a circuit with a size that is not possible', () => {
     expect(problemsOf(file('-2'))).toContain(
       'Block A: component Rs: a resistance must be greater than 0.',
     );
-    expect(evaluateSheet(linesOf(file('2')), n, byName).verdict!.verdict).toBe('feasible');
+    expect(evaluateSheet(linesOf(file('2')), n, byName).verdict!.verdict).toBe('compliant');
   });
 
   it('names a width below zero', () => {

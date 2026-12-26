@@ -60,7 +60,7 @@ import {
 } from './eval';
 import {
   aboutTheSheet,
-  asksEveryPoint,
+  endsLeftOut,
   blockLists,
   runVerdict,
   noValueOn,
@@ -75,7 +75,6 @@ import {
   stopOf,
   trialVerdict,
   type DesignVerdict,
-  type SizedVerdict,
   type Item,
   type SampleStop,
 } from './states';
@@ -176,7 +175,7 @@ export function sampleValue(res: SheetResult | undefined, name: string): number 
 /** Validate + evaluate a sheet, merging validation warnings ahead of eval warnings. A
  *  validation error (e.g. a non-finite param, which eval silently skips, or a block's
  *  structural error) also fails the item it is about, so a structurally broken
- *  sheet is never reported feasible. `validateSheet` and `evaluateSheet` both recurse into
+ *  sheet never reads compliant. `validateSheet` and `evaluateSheet` both recurse into
  *  composed children, so the whole tree is covered. */
 export function runSheet(
   doc: LinedSheet,
@@ -234,7 +233,7 @@ function judged(
 ): Judged {
   // Each finding is on the entry it names. One about the operating range is about every corner of it, so it
   // is on the sheet item of each end's own list, which an end that was not run has too. The sheet's verdict
-  // reads those lists (runVerdict), so it is not feasible while an end of the range is not well formed.
+  // reads those lists (runVerdict), so it is not compliant while an end of the range is not well formed.
   const onEnds = (w: QAWarning): boolean =>
     w.rule === 'sheet-range' && w.location === AXES_LOCATION;
   const items = withFindings(
@@ -278,12 +277,12 @@ function judged(
         ...(blocks ? { blocks } : {}),
       };
     const { verdict: _verdict, ...rest } = e;
-    return { ...rest, items: list, ...(blocks ? { blocks } : {}), ...withVerdict(list, sheet) };
+    return { ...rest, items: list, ...(blocks ? { blocks } : {}), ...withVerdict(list) };
   });
   return {
     items,
     ...(rangeEnds ? { rangeEnds } : {}),
-    ...runVerdict(sheet, items, { ends: rangeEnds, simplified: res.simplified?.items, held }),
+    ...runVerdict(items, { ends: rangeEnds, simplified: res.simplified?.items, held }),
   };
 }
 
@@ -294,8 +293,8 @@ export const SWEEP_POINTS = 41;
  * Every check the sweep should trace, walking the WHOLE composition: all of the top
  * sheet's checks, plus every HARD (physical/spec) check of each descendant block,
  * its id prefixed with the block path (`cs.headroom`, `amp.s1.pm-spec`). A child's advisory
- * checks are noise at the top and are left out. Without the descendants, a composed
- * feasibility curve can flip with NO on-chart cause — the binding check lives
+ * checks are noise at the top and are left out. Without the descendants, the verdict of a composed
+ * sheet can change along the sweep with NO on-chart cause — the binding check lives
  * below the top sheet.
  */
 function collectTreeChecks(
@@ -405,7 +404,7 @@ const isFailing = (rr: CheckResult): boolean => isHardCheck(rr.kind) && rr.statu
  * anywhere in the composition, its id carrying the block path (`amp.s1.pm-spec`) so a child's check
  * is attributable. `undefined` when no hard check fails — including when the engine found no design
  * for a reason that is not a failing check (a sizing error, a child's structural error), which is
- * why callers must treat "no binding check" as "no check to name", never as "feasible".
+ * why callers must treat "no binding check" as "no check to name", never as "compliant".
  *
  * One definition, so two callers naming the cause of a verdict can never disagree about which check
  * binds. A range end's report is a run too: pass the report to ask what binds there. `counts` leaves out a
@@ -436,7 +435,7 @@ export function tightestRequirement(res: RunChecks): NamedMargin | undefined {
  * bindingCheck, over a wider net. The two answer different questions and are kept apart on
  * purpose. "Which check broke the design" only exists when something failed, so bindingCheck
  * stays failing-only and a caller reading it can never mistake a comfortable pass for a cause.
- * "Which check is closest to breaking" is the question a FEASIBLE design poses — the one to point
+ * "Which check is closest to breaking" is the question a COMPLIANT design poses — the one to point
  * a sensitivity readout at — and it has an answer whether or not anything is failing. `undefined`
  * when no hard check produced a finite margin at all (an all-`na` tree).
  *
@@ -452,8 +451,8 @@ export function limitingCheck(res: RunChecks): NamedMargin | undefined {
 export interface SweepSample {
   readonly res?: SheetResult;
   /** The sample's verdict (SheetSweep.verdicts); null where the engine calculated nothing. A pass
-   *  window is where it is feasible or compliant and the sample is complete. */
-  readonly verdict: DesignVerdict | SizedVerdict | null;
+   *  window is where it is compliant and the sample is complete. */
+  readonly verdict: DesignVerdict | null;
   /** Why the sample has no design to measure, where it has none (see SampleStop). */
   readonly stop?: SampleStop | null;
   /** Whether every number of the sample is there (isComplete). */
@@ -510,8 +509,7 @@ export function sweepOf(
   // every sample undetermined for a value no sample ever uses. Any finite stand-in works
   // structurally; min is one.
   const findings = validateSheet(withParams(sheet, { [param]: v.min }));
-  const passes = (s: SweepSample): boolean =>
-    (s.verdict === 'feasible' || s.verdict === 'compliant') && s.complete;
+  const passes = (s: SweepSample): boolean => s.verdict === 'compliant' && s.complete;
   const checks: SheetSweepCheck[] = [];
   // Read as the evaluation reads it: a device its wires connect as a diode has no region check.
   collectTreeChecks(sheet, '', checks);
@@ -526,7 +524,7 @@ export function sweepOf(
     rangeEnd: e.name,
   }));
   const passed: boolean[] = [];
-  const verdicts: (DesignVerdict | SizedVerdict | null)[] = [];
+  const verdicts: (DesignVerdict | null)[] = [];
   const complete: boolean[] = [];
   const beyond: OutsideTable[][] = [];
   const stops: (SampleStop | null)[] = [];
@@ -710,20 +708,23 @@ export function sweepSheet(
   const range = opts.range ?? 'not-checked';
   const over = withEnds(doc, param, opts.ends);
   const swept = range === 'checked' ? over : withoutRange(over);
-  const whole = asksEveryPoint(doc, range);
   const sample = (d: LinedSheet, findings: readonly QAWarning[]): SweepSample => {
     const res = evaluateSheet(d, table, resolveDevice, { settings: opts.settings });
-    const { items, rangeEnds, verdict, designPoint } = judged(d, res, findings);
+    const { items, rangeEnds, verdict } = judged(d, res, findings);
     return {
       res: rangeEnds ? { ...res, rangeEnds } : res,
-      verdict: (whole ? verdict : designPoint)?.verdict ?? null,
+      verdict: verdict?.verdict ?? null,
       stop: stopOf(verdict),
       complete: isComplete({ items }),
     };
   };
   const samples = loadedFingers(doc, param, table, resolveDevice) ?? n;
   const windows = opts.windows ? sample : undefined;
-  return { ...sweepOf(swept, param, samples, sample, windows, range), param: at };
+  return {
+    ...sweepOf(swept, param, samples, sample, windows, range),
+    ...endsLeftOut(doc, range),
+    param: at,
+  };
 }
 
 // The structural analysis: read-only, table-free, and read by nothing an evaluation does.

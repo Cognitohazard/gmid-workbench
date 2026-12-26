@@ -28,6 +28,8 @@ export interface DemoOptions {
   vsb?: { min: number; max: number; step: number };
   /** Characterization width [m]. Default 0.5 µm: few transistors are narrower than one such finger. */
   W?: number;
+  /** Also store the capacitances that a drain on a node needs, DRAIN_SHARES. Default: none of them. */
+  drainCapacitances?: boolean;
 }
 
 const DEFAULT_LENGTHS = [0.18e-6, 0.5e-6, 1e-6, 2e-6];
@@ -40,6 +42,10 @@ const N_SLOPE = 1.3; // subthreshold slope factor n (dimensionless)
 // capacitance (cgg = W·L·Cox exactly, at every operating point) from the one model constant
 // instead of re-declaring the number.
 export const COX = 0.01;
+// The capacitances that a drain on a node needs, as shares of the gate capacitance, at every operating
+// point. These shares are made-up numbers and no property of a process. With them, C(x) has a value for a
+// node with drains. The two between the gate and the drain are negative, as a simulator writes them.
+export const DRAIN_SHARES = { cdd: 0.2, cgd: -0.05, cdg: -0.35 };
 const VTH0 = 0.4; // nominal threshold [V]
 const ISPEC_REF = 1e-6; // specific-current scale [A] at the reference geometry W/L = 1
 // Body-effect Vth slope [V/V]: Vth rises BODY_FACTOR·vsb (0 at vsb = 0). Since the
@@ -55,6 +61,10 @@ export const VA_PER_L = 5e6;
 // Tuned so the flicker corner fco = sfl/sth lands at a few tens of kHz on the
 // default geometry — a realistic crossover for a sub-µm device.
 const KFLICKER = 3e-25;
+
+/** The columns of DRAIN_SHARES for a column of gate capacitances. */
+export const drainCapacitances = (cgg: Float64Array): [string, Float64Array][] =>
+  Object.entries(DRAIN_SHARES).map(([name, share]) => [name, cgg.map((c) => share * c)]);
 
 /**
  * Inclusive ascending sweep grid for `{min, max, step}`. The number of samples is
@@ -214,6 +224,7 @@ export function generateDemoDevice(opts: DemoOptions = {}): DeviceTable {
     ['gmb', gmb],
     ['gds', gds],
     ['cgg', cgg],
+    ...(opts.drainCapacitances ? drainCapacitances(cgg) : []),
     ['vth', vth],
     ['vdsat', vdsat],
     ['gamma', gamma],

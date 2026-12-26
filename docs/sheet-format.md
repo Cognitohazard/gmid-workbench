@@ -73,7 +73,7 @@ This design gives the numbers. Its keys under `values` are addresses in the shee
 }
 ```
 
-On one set of synthetic tables, this design is feasible. `M1` is 1.49 µm wide and `M2` is 0.76 µm wide. The gate of `M1` is at 517 mV, the gain is 25.5 and the GBW is 23.7 MHz. Tables of another process give other numbers.
+On one set of synthetic tables, this design is compliant. `M1` is 1.49 µm wide and `M2` is 0.76 µm wide. The gate of `M1` is at 517 mV, the gain is 25.5 and the GBW is 23.7 MHz. Tables of another process give other numbers.
 
 A sheet can have many designs. A second design for this sheet can type `M1.W` in place of `M1.gm_id`, and the sheet stays the same.
 
@@ -395,7 +395,7 @@ A capacitor has no effect on the DC voltages. [`C(x)`](#the-capacitance-of-a-nod
 
 An ideal current source works only with 0 V or more across it, in the direction of its current. The tool adds this as a critical requirement for each source. Its id is `voltage across` and the name of the source.
 
-If the design point needs less than 0 V there, the verdict is infeasible. A typical case is a tail source with an input common mode below the gate-source voltage of the pair. If only a corner or a range end needs less than 0 V, the verdict is non-compliant.
+If a point needs less than 0 V there, the design has no operating point at it. A typical case is a tail source with an input common mode below the gate-source voltage of the pair.
 
 An ideal source is only the lower limit of a real one. A real tail transistor needs its `vdsat` too, so replace the source before you trust the input range.
 
@@ -471,7 +471,7 @@ For the pair, `A` is the amplitude of the differential input. A column `dgm` or 
 
 For a diode-connected transistor, the part is `cgg + cdd - cgd - cdg`. The result lists each part under `calculated`.
 
-The Miller effect depends on a gain, so you write it. The input of a common-source stage with the gain `Av` is `C(in) + Av*M1.cgd`. The capacitance of a well to the substrate is not in the tables, so add it where it matters.
+The Miller effect depends on a gain, so you write it. The input of a common-source stage with the gain `Av` is `C(in) + Av*abs(M1.cgd)`. A simulator can write `cgd` as a negative number, so take its magnitude. The capacitance of a well to the substrate is not in the tables, so add it where it matters.
 
 If a table has no `cdg` or `csg`, the tool takes `cgd` or `cgs` in its place and warns you. If it has no `cgg`, `cdd` or `css` that a part needs, `C(x)` has no value and the result names the column. `C(x)` can't stand in `imposed`.
 
@@ -668,7 +668,7 @@ The name `no-channel-length-modulation` is the only one. The current of a transi
 
 The key stands in the design, for all transistors or by the address of a transistor or a block. In a sheet, it stands on the sheet, a transistor or a block, with an expression for `vds`.
 
-The simplification helps where three or more unknown values depend on one another. The full circuit is always solved too, and the result reports the two apart. The solution of the simplified circuit is where the search for the full circuit starts. The verdict is about the full circuit wherever it has a design or a proof. If it has neither, a proof on the simplified circuit makes the verdict infeasible, and the result says so.
+The simplification helps where three or more unknown values depend on one another. The full circuit is always solved too, and the result reports the two apart. The solution of the simplified circuit is where the search for the full circuit starts. The verdict is about the full circuit wherever the tool finds its operating point or proves that it has none. Otherwise, a proof on the simplified circuit makes the verdict `no-operating-point`, and the result says so.
 
 If a group of values does not settle, the result names a simplification that would separate them. The tool never applies one that you did not declare.
 
@@ -827,13 +827,13 @@ To say which voltages you accept, give the node a range in the design:
 { "values": { "V(tail)": { "value": "find", "range": { "min": 0.1, "max": 0.6 } } } }
 ```
 
-That range is then searched first, and the range of the circuit after it. A voltage outside your range is still shown, and the result says that it is outside. The verdict is then undetermined.
+That range is then searched first, and the range of the circuit after it. A voltage outside your range is still shown, and the design is then non-compliant. If it misses your range by less than the [table error](#table-error), the design is borderline.
 
-If the balance has the same sign at both ends, the tool tries to prove that no value exists. The proof uses the slopes of the tables, and it must also hold with the [table error](#table-error). With a proof, the verdict at the design point is infeasible. Without one, it is undetermined.
+If the balance has the same sign at both ends, the tool tries to prove that no value exists. The proof uses the slopes of the tables, and it must also hold with the [table error](#table-error). With a proof, the design has no operating point. If the proof needs a transistor in its stated region, the design is non-compliant. Without a proof, the verdict is undetermined.
 
 ### Other searches
 
-- A length or a gm/ID is searched over the values in its table.
+- A length or a gm/ID is searched over the values in its table. If you type a range, it is searched first, and it sets the verdict in the same way as the range of a node voltage.
 - A voltage that no node limits, such as a supply, is searched from 0 V to the largest V_DS in the tables.
 - A current, a ratio or a resistance has no such limit. Give it a `range`, because the tool refuses to search it without one.
 
@@ -851,7 +851,7 @@ At the end of a range, a transistor can be outside its table. The search then ha
 
 Two values can depend on each other. The tool then searches one of them, and it searches the other one at each trial value of the first. The result says so in `solve`.
 
-Three or more such values are searched in turn, for at most 20 rounds. They start in the middle of their ranges, or at the solution of a [declared simplification](#a-declared-simplification-simplifications). The start can decide which solution the tool finds. If the values still move after the last round, the result is undetermined. It never proves that no design exists.
+Three or more such values are searched in turn, for at most 20 rounds. They start in the middle of their ranges, or at the solution of a [declared simplification](#a-declared-simplification-simplifications). The start can decide which solution the tool finds. If the values still move after the last round, the result is undetermined. This never proves that the design has no operating point.
 
 ### Node voltages that follow from known sizes
 
@@ -865,7 +865,7 @@ In three cases, the tool can't show that it found every operating point. A note 
 - The current of a table jumps over zero, for example because of noise. The currents then balance at no voltage there.
 - KCL does not give the voltages. An example is a tail transistor that gets its gate voltage from a required `M5.gm`. A voltage source whose value is a formula of a node voltage is another example. The tool then searches for the voltages one after another.
 
-If a requirement fails at each point that the tool found, another operating point can satisfy it, and the verdict is undetermined. This is also the verdict if the circuit can leave the only point that the tool found. The sheet keeps the numbers of that point. A requirement that does not depend on these voltages fails at every point, so it decides the verdict.
+If each point that the tool found misses a requirement or a typed range, another operating point can satisfy it. The verdict is then undetermined. This is also the verdict if the circuit can leave the only point that the tool found. The sheet keeps the numbers of that point. A requirement that does not depend on these voltages fails at every point, so it decides the verdict.
 
 ### Several operating points
 
@@ -887,7 +887,7 @@ At the balanced point of a latch, the smallest disturbance grows, so a real circ
 
 ### A node voltage that follows from other values
 
-A node voltage can follow directly, for example as `V(vdd)` minus the gate-source voltage of a cascode. If it lands outside the range that the circuit allows, no design exists, and the verdict is infeasible. The result gives the numbers, for example `V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V`.
+A node voltage can follow directly, for example as `V(vdd)` minus the gate-source voltage of a cascode. If it lands outside the range that the circuit allows, the design has no operating point. The result gives the numbers, for example `V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V`.
 
 ### Solver settings
 
@@ -928,25 +928,25 @@ Only one length can be open. With two, the result asks you to type one of them.
 
 ## Verdicts
 
-The verdict of a sheet follows the worst point that is checked. The points are the design point, each end of the operating range, and each corner that you select. The first line that applies gives the verdict:
+A verdict is about the design with the values that it has. It does not say if other values can meet the same targets. The first line that applies gives the verdict at one point:
 
 | Verdict | Meaning |
 |---|---|
-| `infeasible` | The tool proved that no design exists. |
-| `non-compliant` | A critical requirement fails at a point. It is also the verdict where the sized design is proved to have no operating point at a corner. |
-| `undetermined` | A point has no answer, and nothing is proved. |
-| `borderline` | A critical requirement misses by less than the [table error](#table-error). |
-| `feasible` | Every critical requirement holds at every point. |
+| `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. It is also the verdict where all sizes are typed and the circuit can't give a required current. |
+| `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't hold a required voltage, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
+| `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio. |
+| `borderline` | What fails misses by less than the [table error](#table-error). |
+| `compliant` | Every critical requirement holds. |
 
-Each point has a verdict of its own:
+The points are the design point, each end of the operating range, and each corner that you select. The verdict of the design has the same words, and the first line that applies gives it:
 
-| Verdict of a point | Meaning |
-|---|---|
-| `compliant` | Every critical requirement holds there. |
-| `non-compliant` | A critical requirement fails there, or the circuit is proved not to hold a required voltage. |
-| `borderline` | What fails there misses by less than the table error. |
-| `no-operating-point` | The design is proved to have no operating point there. |
-| `undetermined` | The tool found no answer and proved nothing. |
+1. The design has no operating point at the design point: `no-operating-point`.
+2. A point is non-compliant, or the design has no operating point at another point: `non-compliant`.
+3. A point is undetermined or not calculated: `undetermined`.
+4. A point is borderline: `borderline`.
+5. Every point is compliant: `compliant`.
+
+A corner with its range ends follows the same lines, with the corner itself in place of the design point.
 
 A point that waits for another one has no verdict, and the screen shows `not calculated`. If a line of the sheet has a mistake, or the currents at a node can't balance, the values are not those of a design. The verdict is then undetermined even where a requirement fails.
 
@@ -968,8 +968,8 @@ The result lists every value, transistor, search, requirement and part under `it
 | `several-points` | The circuit has several operating points, and nothing chooses one. |
 | `did-not-settle` | Values that depend on one another still move. |
 | `limit` | The run used all its calculations. |
-| `statement-false` | A statement does not hold at the values that were found. |
-| `outside-range` | The value that was found is outside your range. |
+| `outside-range` | The value is outside your range. `value` gives the value that was found. Where none was found, `proved` gives the smallest or the largest value that the known currents allow. |
+| `impossible` | The circuit can't take the value. For example, a node would be above the supply, or a drain current would be negative. |
 | `fails` | A requirement does not hold. |
 
 ### A read beyond the table
@@ -1026,11 +1026,11 @@ A transistor is usually read between the points that its table stores. The curve
 
 The error along each axis adds to the others. Transistors with the same length and the same table are shifted together, so errors that cancel in a matched pair cancel here too. The errors at two lengths are not alike, so they add. A stored point has no error, so a stored length removes the largest part of it. It is an estimate from the table alone, so the real error can be larger or smaller. The app marks a number whose error is above 1 %, or above 0.086 dB for a value in dB.
 
-A critical requirement that misses by less than its table error makes the verdict `borderline`. Take a gain of 23.69 dB with a limit of 23.75 dB and a table error of 0.44 dB. The table can't tell this miss from a pass. The result says what to simulate, for example one transistor at its length.
+A critical requirement that misses by less than its table error makes the verdict `borderline`. Take a gain of 23.69 dB with a limit of 23.75 dB and a table error of 0.44 dB. The table can't tell this miss from a pass. The result says what to simulate, for example one transistor at its length. A found value that misses its typed range by less than its table error is borderline too.
 
 A requirement that fails takes a wider estimate between two stored lengths, and so does a proof. A real device can change its behaviour between two lengths, and the stored curves do not show it. So the error of the same number can be larger where its requirement fails.
 
-A proof that no design exists must also hold with the table error. The smallest miss in the range of the searched value has to be larger than this error. The error of a proof adds the errors of transistors at two voltages too, because nothing shows that they cancel. If the error is not known, the proof does not count, and the verdict is undetermined. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
+A proof that the design has no operating point must also hold with the table error. The smallest miss in the range of the searched value has to be larger than this error. The error of a proof adds the errors of transistors at two voltages too, because nothing shows that they cancel. If the error is not known, the proof does not count, and the verdict is undetermined. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
 
 ## Sweeps
 
@@ -1051,7 +1051,7 @@ The ends come from `ends`. Without `ends`, they are the range that you typed for
 | `found` | The tool finds this value, so nobody sets it. |
 | `no-ends` | Neither `ends` nor a typed range gives the two ends. |
 
-The verdicts are those of the design point where the sheet has an operating range. Write `range: 'checked'` to check the range ends at each sample too. A part in `windows` is located to a small fraction of a step. `below` and `above` name the requirement that fails beyond each edge.
+If the sheet has an operating range, the verdicts are those of the design point alone, and `leavesOutEnds` says so. Write `range: 'checked'` to check the range ends at each sample too. A part in `windows` is located to a small fraction of a step. `below` and `above` name the requirement that fails beyond each edge.
 
 A sweep has a curve for each equation, each found value and each node voltage. Each transistor of the sheet has curves of `gm_id`, `W`, `id`, `vgs` and `vds`. Each other quantity that an equation or a requirement reads has one too. For a curve of `M1.cgg`, add an equation that reads it.
 
@@ -1084,7 +1084,7 @@ The search checks every corner and range end that you select. It ends a length a
 ```js
 const { lines, findings } = sheetFile.readSheet(sheet, design);
 const result = runSheet(lines, table, resolve);
-result.verdict.verdict; // 'feasible'
+result.verdict.verdict; // 'compliant'
 sheetFile.numberAt(result, 'M1.W'); // 1.49e-6
 sheetFile.numberAt(result, 'V(in)'); // 0.517
 sheetFile.numberAt(result, 'gain:limit'); // 20

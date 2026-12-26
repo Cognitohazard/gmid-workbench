@@ -27,7 +27,7 @@
   --accent-ink: #ffffff;
   --accent-tint: #e8eefa;
   --focus: #2a5fc0;
-  /* Status: feasible / complies, fails, on its limit or a fallback, undetermined */
+  /* Status: complies, fails, on its limit or a fallback, undetermined */
   --ok: #1a7a48;
   --ok-tint: #e7f4ec;
   --fail: #b42318;
@@ -857,11 +857,11 @@ table.ct tr.hl {
 /* The looks of the verdicts (verdict.ts gives each verdict its class and glyph). Each look differs
    from the others by its border and fill as well as its colour, so the five read apart without
    colour too:
-   - v-ok (feasible, compliant): tinted fill, solid edge.
+   - v-ok (compliant): tinted fill, solid edge.
    - v-fail (non-compliant): solid 2px border, no fill.
-   - v-proved (infeasible, no operating point; only ever a proved verdict): ink on the ground,
-     ruled by a 1.5px inset ink ring and no border. It is a proof that no design exists, not a
-     margin below zero, so it takes no failure colour.
+   - v-proved (no operating point; only ever a proved verdict): ink on the ground,
+     ruled by a 1.5px inset ink ring and no border. It is a proof that no voltages and currents fit
+     the values, not a margin below zero, so it takes no failure colour.
    - v-near (borderline): tinted fill, solid edge, and the half-filled glyph that no other verdict has.
    - v-open (undetermined): grey, dashed border, no fill. It is an open question, not a warning.
    - v-none (not calculated): no border, faint italic, no verdict word.

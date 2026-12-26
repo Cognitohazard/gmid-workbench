@@ -98,7 +98,7 @@ test('smallest width: the line under the title gives the narrowest transistor, a
 test('smallest width: a table that gives none gets one note', async ({ page }) => {
   await load(page, ['tt']);
   const sp = await mirror(page);
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText('Feasible');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('Compliant');
 
   await sheetTab(sp, 'details');
   await sp.locator('summary', { hasText: /^notes/ }).click();

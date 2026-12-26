@@ -210,7 +210,7 @@ test('table error: a margin inside its own error reads as a near miss, on each s
   await typeValue(sp, 'input resistance', '10k');
   await typeValue(sp, 'gain', '19.2');
   await errorsReady(sp);
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   const row = requirement(sp, 'gain');
   await expect(outcome(row)).toHaveText('!');
   await expect(row.locator('[data-table-error="within"]')).toHaveCount(1);

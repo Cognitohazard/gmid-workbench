@@ -65,7 +65,7 @@ import { devicesOf, deviceFor, tablesAsked } from './devices';
 import { fingerChoices, withFingers } from './fingers';
 import { lawIn } from './laws';
 import { withItems } from './report';
-import { chosenSolution, itemPath, listedIn, withOpenMisses } from './chosen';
+import { chosenSolution, itemPath, listedIn, standingOf, withOpenMisses } from './chosen';
 import {
   structureGates,
   type StructureFinding,
@@ -83,16 +83,7 @@ import {
   keptWarnings,
 } from './sized';
 import { typedReadWarnings } from './typedreads';
-import {
-  type Law,
-  hasDesign,
-  isFoundOutside,
-  isImposed,
-  type Cause,
-  type SizedVerdict,
-  type Item,
-  type Verdict,
-} from './states';
+import { type Law, hasDesign, isImposed, type Cause, type Item, type Verdict } from './states';
 import { isProof, ofSimplified } from './verdict';
 import { outsideMessage, refusedIn } from './describe';
 import { quantityText } from './quantity';
@@ -124,20 +115,22 @@ import type {
   SheetResult,
 } from './types';
 import {
-  type Run,
-  type SolveOptions,
   separatedBy,
   declaresSimplification,
   unknownOf,
-  tolAt,
-  largestIn,
-  relationSides,
   tolOf,
   type Solution,
-  calculationOf,
   solveTree,
   unsizedIn,
 } from './search';
+import {
+  type Run,
+  type SolveOptions,
+  calculationOf,
+  largestIn,
+  relationSides,
+  tolAt,
+} from './solvecontext';
 import type { StartIn } from './severalpoints';
 import { conductancesAt, leavesPoint, movedMost } from '../smallsignal/leaves';
 import { paramsOfTree } from './ranges';
@@ -563,8 +556,9 @@ function withSwitches(sheet: LinedSheet, calculate: (sheet: LinedSheet) => Centr
 /**
  * A sheet calculated in the way that keeps the operating points of its transistors in their typed ranges. A
  * transistor whose width and current are known gives its gm/ID, so this is read first. Only where one of these
- * is outside its typed range, all of them are searched for in their ranges. Where a search finds nothing, the
- * values that were read stand. A run beside a known design reads what that design did not search for.
+ * is outside its typed range, all of them are searched for in their ranges. Where this leaves something without a
+ * number that has one with the values that were read, those stand. A run beside a known design reads what that
+ * design did not search for.
  */
 function inTypedRanges(
   sheet: LinedSheet,
@@ -580,14 +574,11 @@ function inTypedRanges(
   const beside = near ?? (perturb && imposed);
   if (beside) return searched(typed.filter((name) => Object.hasOwn(beside, name)));
   const first = calculate(read);
-  const missed = ({ centre }: Centre): Item[] =>
-    (centre.items ?? []).filter((i) => i.status !== 'ok' && typed.includes(itemPath(i)));
-  const haveNumbers = (items: readonly Item[]): boolean =>
-    items.every((i) => i.status === 'failed' && isFoundOutside(i.cause));
-  const outside = missed(first);
-  if (!outside.length) return first;
+  const isMissed = (i: Item): boolean => i.status !== 'ok' && typed.includes(itemPath(i));
+  if (!first.centre.items?.some(isMissed)) return first;
   const second = searched(typed);
-  return haveNumbers(missed(second)) || !haveNumbers(outside) ? second : first;
+  const [open, more] = [first, second].map(({ centre }) => standingOf(centre.items ?? []).open);
+  return [...more].every((key) => open.has(key)) ? second : first;
 }
 
 /** How a caller asks evaluateSheet about a document. */
@@ -721,10 +712,10 @@ function resultOfSolution(
     };
     if (opts.cornerCheck === true) {
       const { verdict: _v, designPoint: _p, ...rest } = listed;
-      return { ...rest, ...runVerdict(doc, r.items ?? [], { held: true }) };
+      return { ...rest, ...runVerdict(r.items ?? [], { held: true }) };
     }
     if (!simplified && r === of) return listed;
-    const verdict = runVerdict(doc, r.items ?? [], { simplified: other });
+    const verdict = runVerdict(r.items ?? [], { simplified: other });
     return { ...listed, ...(simplified ? { simplified } : {}), ...verdict };
   };
   const idealBiases = opts.cornerCheck
@@ -1095,7 +1086,7 @@ function unitsOfSolved(
  * Each point has its own verdict. The design point's (SheetResult.designPoint) says what the design
  * is where it is sized. Each end's says what that design, HELD FIXED (see sized.ts), is there —
  * conditional on there being a design at all. The result's `verdict` is the one over all of these
- * points (sheetVerdictOf). Where the base run sizes the design, it has one when every device,
+ * points (verdictOver). Where the base run sizes the design, it has one when every device,
  * search and sheet item is ok (hasDesign); where it does not, no end has a verdict, because the
  * engine never landed on hardware to check — a failed solve withholds what it did not find,
  * and "the devices that do not read it sized" is nowhere near enough to have
@@ -1123,7 +1114,7 @@ function evaluateWithRange(
   const withEnds = (ends: RangeEndReport[]): SheetResult => ({
     ...base,
     rangeEnds: ends,
-    ...runVerdict(doc, base.items ?? [], {
+    ...runVerdict(base.items ?? [], {
       ends,
       simplified: base.simplified?.items,
       held: opts.cornerCheck === true,
@@ -1146,11 +1137,8 @@ function evaluateWithRange(
 }
 
 /** A range end's verdict from its list (endVerdict), where the engine calculated the end. */
-export const withVerdict = (
-  items: readonly Item[] | undefined,
-  doc: LinedSheet,
-): { verdict?: Verdict<SizedVerdict> } => {
-  const verdict = endVerdict(items, doc);
+export const withVerdict = (items: readonly Item[] | undefined): { verdict?: Verdict } => {
+  const verdict = endVerdict(items);
   return verdict ? { verdict } : {};
 };
 
@@ -1292,7 +1280,7 @@ function runRangeEnd(
       ...(unwalked ? { nodes: unwalked } : {}),
       ...assumed,
       items,
-      ...withVerdict(items, held.doc),
+      ...withVerdict(items),
     });
   };
   // Each expression reads the base result, with each axis param at its value at this corner. They are set
@@ -1407,7 +1395,7 @@ function runRangeEnd(
     ...(res.ranges ? { ranges: res.ranges } : {}),
     warnings: res.warnings,
     ...(res.items ? { items: res.items } : {}),
-    ...withVerdict(res.items, held.doc),
+    ...withVerdict(res.items),
     ...pointIn(res),
     ...(err !== undefined ? { error: err } : {}),
     ...(outside.length ? { outside } : {}),

@@ -1,4 +1,4 @@
-// The fifth verdict: a design that misses by less than the error of the table. The error of the current of one
+// Borderline: a design that misses by less than the error of the table. The error of the current of one
 // transistor at typed voltages follows by hand from single reads of the same table with one shift.
 
 import { describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,7 @@ import {
 } from '../corners';
 import { checkedPointsText, pointText } from '../corners/describe';
 import { tableErrors } from '../corners/tableerror';
-import { generateDemoDevice } from '../demo';
+import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { interpolate, shiftedGrid, type ShiftBy } from '../read';
 import { UNIT_SPACE } from '../units';
 import { Calculation } from './calculate';
@@ -29,7 +29,7 @@ import {
   verdictReason,
   type Line,
 } from './describe';
-import type { FileSheet } from './file';
+import { split, type FileSheet } from './file';
 import { ota, wired } from './file/circuits.fixtures';
 import { linesOfFile, oneTransistor, searching, sought } from './file/file.fixtures';
 import { evaluatePartly, holdDesign } from './held';
@@ -91,7 +91,7 @@ describe('a requirement that fails', () => {
   it('is borderline while it misses by less than the error of its margin', () => {
     const verdict = (part: number): string | undefined =>
       run(device([atMost(id - part * error)])).verdict?.verdict;
-    expect([-0.5, -0.001].map(verdict)).toEqual(['feasible', 'feasible']);
+    expect([-0.5, -0.001].map(verdict)).toEqual(['compliant', 'compliant']);
     expect([0.001, 0.5, 0.999].map(verdict)).toEqual(['borderline', 'borderline', 'borderline']);
     expect([1.001, 2].map(verdict)).toEqual(['non-compliant', 'non-compliant']);
   });
@@ -119,7 +119,7 @@ describe('a requirement that fails', () => {
     expect(names(near, clear)).toEqual(['non-compliant', 'clear']);
     expect(names(near, unknown)).toEqual(['undetermined', 'unknown']);
     expect(names(near, clear, unknown)).toEqual(['non-compliant', 'clear']);
-    expect(names({ ...near, kind: 'advisory' })).toEqual(['feasible']);
+    expect(names({ ...near, kind: 'advisory' })).toEqual(['compliant']);
   });
 
   it('is not compared in a trial, which says so', () => {
@@ -140,6 +140,99 @@ describe('a requirement that fails', () => {
       { why: 'two-points', axis: 'l' },
     ]);
     expect(reason(r)).toHaveLength(3);
+  });
+});
+
+describe('a value that is found outside its typed range', () => {
+  const byChannel = { n: coarse, p: signedMirrorDemo(coarse) };
+  const tables = Object.assign((name: string) => byChannel[name as 'n' | 'p'], {
+    byPolarity: (q: 'n' | 'p') => [q],
+  });
+  /** A source follower at a length between two stored ones. Its current and its gm give its gm/ID, 12 /V. */
+  const follower = (over: Partial<FileSheet> = {}): FileSheet => ({
+    formatVersion: 3,
+    title: 'source follower',
+    params: [{ name: 'g', owner: 'choice', value: 'find', unit: '1/V' }],
+    ports: ['vdd', 'out'],
+    imposed: { vdd: 1.8, in: 1.1 },
+    transistors: [{ ...wired('M1', 'n', 'vdd in out gnd'), L: 7e-7, gm_id: 'g' }],
+    elements: [{ name: 'is', kind: 'I', between: ['out', 'gnd'], value: 1e-5 }],
+    required: { 'M1.gm': 1.2e-4 },
+    ...over,
+  });
+  const calculated = (file: FileSheet, range?: [string, object]): SheetResult => {
+    const { sheet, design } = split(file);
+    const values = range && { [range[0]]: { value: 'find' as const, range: range[1] } };
+    const lines = linesOfFile(sheet, { ...design, values: { ...design.values, ...values } });
+    return runSheet(lines, coarse, tables);
+  };
+  const { g, 'V(out)': out } = calculated(follower()).values;
+  const least = (lhs: string, op: '<=' | '>=', rhs: number): Partial<FileSheet> => ({
+    checks: [{ id: 'limit', kind: 'critical', lhs, op, rhs }],
+  });
+
+  it.each([
+    ['a gm/ID', 0.05, 'borderline'],
+    ['a gm/ID', 2, 'borderline'],
+    ['a gm/ID', 3, 'non-compliant'],
+    ['a node voltage', 1e-3, 'borderline'],
+    ['a node voltage', 0.03, 'borderline'],
+    ['a node voltage', 0.05, 'non-compliant'],
+  ])(
+    'has the verdict of a requirement with the same limit: %s that misses by %s',
+    (of, by, verdict) => {
+      const [range, required] =
+        of === 'a gm/ID'
+          ? [calculated(follower(), ['g', { max: g - by }]), least('M1.gm_id', '<=', g - by)]
+          : [
+              calculated(follower(), ['V(out)', { min: out + by }]),
+              least('V(out)', '>=', out + by),
+            ];
+      expect(range.verdict?.verdict).toBe(verdict);
+      expect(calculated(follower(required)).verdict?.verdict).toBe(verdict);
+      // The design was found, so its numbers are there.
+      expect(range.values['V(out)']).toBeCloseTo(out, 6);
+      expect(range.verdict).not.toHaveProperty('notCompared');
+    },
+  );
+
+  it('has the same verdict where a block uses the choice of the sheet around it', () => {
+    const { required, ...rest } = follower();
+    const kid = {
+      ...{ ...rest, required, ports: ['vdd'], imposed: { in: 1.1 } },
+      params: [{ name: 'g', owner: 'choice', unit: '1/V' }],
+    };
+    const around = (range: object) =>
+      calculated(
+        {
+          formatVersion: 3,
+          title: 'a follower in a block',
+          params: [{ name: 'g_in', owner: 'choice', value: 'find', unit: '1/V' }],
+          imposed: { vdd: 1.8 },
+          blocks: [{ name: 'a', ref: 'kid', ports: { vdd: 'vdd' }, params: { g: 'g_in' } }],
+          sheets: [{ name: 'kid', sheet: kid }],
+        } as unknown as FileSheet,
+        ['g_in', range],
+      ).verdict?.verdict;
+    expect([0.05, 3].map((by) => around({ max: g - by }))).toEqual(['borderline', 'non-compliant']);
+  });
+
+  it('says by how much, with every digit of the limit, and what to simulate', () => {
+    const r = calculated(follower(), ['g', { max: 11.95 }]);
+    expect(reason(r)).toEqual([
+      'M1.gm = 120 µS needs g = 12 /V, but its range ends at 11.95 /V.',
+      expect.stringMatching(/^The margin is −[\d.]+ %, and its table error is [\d.]+ %\.$/),
+      'Simulate M1 at L = 700 nm to find out.',
+    ]);
+    for (const l of verdictReason(r.verdict!, r.items)) expect(standardProblems(l)).toEqual([]);
+  });
+
+  it('is not compared in a trial, which says so', () => {
+    const { sheet, design } = split(follower());
+    const values = { ...design.values, g: { value: 'find' as const, range: { max: 11.95 } } };
+    const lines = linesOfFile(sheet, { ...design, values });
+    const { verdict } = runSheet(lines, coarse, tables, { trial: true });
+    expect(verdict).toMatchObject({ verdict: 'non-compliant', notCompared: true });
   });
 });
 
@@ -362,7 +455,7 @@ describe('a table with two stored V_SB', () => {
       return lo;
     };
     expect(against(gateAt(0.98)).verdict?.verdict).toBe('borderline');
-    expect(against(gateAt(1.02)).verdict?.verdict).toBe('infeasible');
+    expect(against(gateAt(1.02)).verdict?.verdict).toBe('no-operating-point');
   });
 });
 
@@ -406,7 +499,7 @@ describe('a proof that compares two currents', () => {
 
   it('counts where one of them is a million times the other', () => {
     const r = against(0);
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
     expect(plain(fixOf(causeOf(r))!)).toBe('Simulate M1 at L = 700 nm to find out.');
   });
 

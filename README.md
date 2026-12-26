@@ -145,7 +145,7 @@ npm run build      # writes dist/index.js and its type declarations, among other
 
 Plain Node 20 or later can then import `dist/index.js`. Save the examples below as `example.mjs` in the repository root, and run `node example.mjs`. From another directory, import `dist/index.js` by its path. They read two tables, `nch_1v8__tt__27C.mostab.csv` and `pch_1v8__tt__27C.mostab.csv`, so use your own file names. The package entry, `@gmid/mostab-core`, is the TypeScript source for a bundler, and plain Node cannot load it. Build again after you change a file under `src/`.
 
-**Run a design on one table.** A sheet holds the circuit, the equations and the requirements. A design holds the numbers for one sheet, in SI units. Each number stands under the name of a value, or under its place in the circuit, such as `M1.gm_id` or `V(out)`. `sheetFile.readSheet` puts the two together, and `findings` says what it could not read. `runSheet` returns the verdict, the values and the checks. `sheetFile.numberAt` reads one number of the result by its name in the sheet. `sweepSheet` evaluates the design across the range of one choice, which shows where it is feasible.
+**Run a design on one table.** A sheet holds the circuit, the equations and the requirements. A design holds the numbers for one sheet, in SI units. Each number stands under the name of a value, or under its place in the circuit, such as `M1.gm_id` or `V(out)`. `sheetFile.readSheet` puts the two together, and `findings` says what it could not read. `runSheet` returns the verdict, the values and the checks. `sheetFile.numberAt` reads one number of the result by its name in the sheet. `sweepSheet` evaluates the design across the range of one choice, which shows where it is compliant.
 
 ```js
 import { importMostab, runSheet, sheetFile, sweepSheet } from './dist/index.js';
@@ -193,13 +193,13 @@ const { lines, findings } = sheetFile.readSheet(sheet, design);
 if (!lines) throw new Error(findings.map((f) => f.message).join('; '));
 
 const out = runSheet(lines, table);
-// The verdict over every point that is checked: feasible, borderline, non-compliant, infeasible or
-// undetermined, with the failed items that it rests on. `out.designPoint` is the design point alone.
+// The verdict over every point that is checked: compliant, borderline, non-compliant, no-operating-point
+// or undetermined, with the failed items that it rests on. `out.designPoint` is the design point alone.
 console.log(out.verdict.verdict, sheetFile.numberAt(out, 'M1.W'), sheetFile.numberAt(out, 'GBW'));
 
-// gm/ID of M1 across its range, and the values at which the design is feasible.
+// gm/ID of M1 across its range, and the values at which the design is compliant.
 const sweep = sweepSheet(lines, 'M1.gm_id', table);
-console.log(sweep.x.filter((_, i) => sweep.verdicts[i] === 'feasible'));
+console.log(sweep.x.filter((_, i) => sweep.verdicts[i] === 'compliant'));
 ```
 
 **Read a table at a point.** `lookup` returns the quantities, the coordinate that it read on each axis, and a list of the axes that it clamped. The point must name each swept axis by the table's own lower-case name (`l`, `vgs`, `vds`, `vsb`), and `table.grid.axes` lists them. A key that names no axis, or a swept axis that is missing, gives a `LookupError`. A coordinate outside the table is read at the nearest edge, and the result reports it.

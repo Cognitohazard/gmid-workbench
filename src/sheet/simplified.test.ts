@@ -60,11 +60,11 @@ describe('a full circuit with no solution found beside a simplified one that is 
   const run = (d: LinedSheet): SheetResult => runSheet(d, table);
   const ignored = (d: LinedSheet): LinedSheet => ({ ...d, simplifications: BARE });
 
-  it('is infeasible, and the result says which circuit is proved', () => {
+  it('has no operating point, and the result says which circuit is proved', () => {
     const plain = run(low);
     expect(plain.verdict?.verdict).toBe('undetermined');
     const r = run(ignored(low));
-    expect(r.verdict).toMatchObject({ verdict: 'infeasible', circuit: 'simplified' });
+    expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     expect(r.designPoint).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     const lines = verdictReason(r.verdict!, r.items);
     expect(lineText(lines[0])).toBe(

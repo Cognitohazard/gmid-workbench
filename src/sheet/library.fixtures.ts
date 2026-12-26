@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { generateDemoDevice, VA_PER_L, BODY_FACTOR, COX } from '../demo';
+import { generateDemoDevice, VA_PER_L, BODY_FACTOR, COX, DRAIN_SHARES } from '../demo';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
 import { linesOfFile, withSheets as withSheetsOf, withTyped } from './file/file.fixtures';
 import type { FileDesign, FileSheet } from './file';
@@ -170,6 +170,7 @@ export const loadedAt = (node: string, file: FileSheet): FileSheet => ({
 const LIBRARY_SWEEP = {
   vds: { min: 0, max: 1.5, step: 0.05 },
   vsb: { min: 0, max: 0.9, step: 0.05 },
+  drainCapacitances: true,
 };
 export const table = generateDemoDevice(LIBRARY_SWEEP);
 
@@ -229,6 +230,34 @@ export const mirrorGain = (gmOut: number, gmDiode: number, gdsAtNode: number): n
  *  sizing lands on, so an input-capacitance golden pins the model relation and which device the
  *  equation reads — the width itself is the sizer's answer, like a solved vgs. */
 export const cggOf = (W: number, L: number): number => W * L * COX;
+
+/** Drain capacitance [F] of the same device, its share of the gate capacitance. */
+export const cddOf = (W: number, L: number): number => DRAIN_SHARES.cdd * cggOf(W, L);
+
+/** Capacitance [F] of the joined gate and drain of the same device, diode-connected: both totals less the
+ *  two capacitances between them, which carry no current while the two terminals move together. */
+export const diodeCapOf = (W: number, L: number): number =>
+  (1 + DRAIN_SHARES.cdd + DRAIN_SHARES.cgd + DRAIN_SHARES.cdg) * cggOf(W, L);
+
+/** The frequency at which a gain of `dc` falls to 1, with these poles and zeros, by bisection. */
+export const unityCrossing = (
+  dc: number,
+  poles: readonly number[],
+  zeros: readonly number[] = [],
+): number => {
+  const lift = (f: number, corners: readonly number[]): number =>
+    corners.reduce((m, c) => m * Math.hypot(1, f / c), 1);
+  let [lo, hi] = [0, dc * Math.min(...poles)];
+  for (let i = 0; i < 100; i++) {
+    const f = (lo + hi) / 2;
+    if ((dc * lift(f, zeros)) / lift(f, poles) > 1) lo = f;
+    else hi = f;
+  }
+  return lo;
+};
+
+/** The phase [deg] that a pole at `corner` takes at `f`, or a zero there gives. */
+export const lagAt = (f: number, corner: number): number => (Math.atan(f / corner) * 180) / Math.PI;
 
 // The gate-source voltage the demo model needs for a given gm/ID at L = 0.5 µm, from the EKV
 // inversion gm/ID = sigmoid(x)/(n·UT·softplus(x)) with n = 1.3. Shared because a NODE LEVEL a

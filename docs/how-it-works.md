@@ -52,7 +52,7 @@ The tool calculates each quantity after everything that it reads. The order of t
 4. **The currents.** At that voltage, `tail` carries 19.3 µA and not 20 µA, because its V_DS is lower than the one of `bias.ref`. Kirchhoff's current law and the ratio of the mirror divide this current. `in` carries 9.93 µA and `inr` carries 9.39 µA, so `mir_err` is 0.028.
 5. **The widths.** `in` has its current, its length and its gm/ID, and its table gives a width of 4.88 µm. `inr` copies it. `ldr` and `ld` are 1.80 µm wide.
 6. **The other input.** The V_GS of `in` puts `vinn` at 1.106 V. That is 5.9 mV above `vinp`, which is the systematic offset.
-7. **The equations and the requirements.** The gain is 58.5, the GBW is 12.6 MHz and the largest offset is 18.7 mV.
+7. **The equations and the requirements.** The gain is 58.5, the GBW is 12.5 MHz and the largest offset is 18.7 mV.
 
 The OTA has no part without a current. In a track-and-hold, the closed switch has only a capacitor behind it, so no current flows and `V(out)` equals `V(in)`. Before the calculation, the tool goes through the connections once and finds each resistor and each transistor of this kind. It then reads such a switch from its table at a V_DS of 0 V. If the gate voltage turns a switch off, nothing gives `V(out)`, and the tool asks you for it. [Switches](sheet-format.md#switches) gives the rules.
 
@@ -71,10 +71,10 @@ The circuit gives the range of the search. The tail node is between `gnd` and `o
 A search can end in three ways:
 
 - **It finds the value.** The balance changes sign inside the range, and the search closes on that point.
-- **It proves that no value exists.** The tool divides the range into parts. In each part, the table limits the balance and its slope. A part holds no solution where the balance stays on one side of zero. The same is true where the balance moves one way and has one sign at both ends. A part also holds no design where a transistor is outside its stated region in the whole part. The proof must also hold with the [error of the tables](#error-of-a-table-read). The verdict is then infeasible.
+- **It proves that no value exists.** The tool divides the range into parts. In each part, the table limits the balance and its slope. A part holds no solution where the balance stays on one side of zero. The same is true where the balance moves one way and has one sign at both ends. A part also holds no design where a transistor is outside its stated region in the whole part. The proof must also hold with the [error of the tables](#error-of-a-table-read). The design then has no operating point. If the proof needs a stated region, the design is non-compliant instead, because the circuit can still settle with that transistor outside its region.
 - **It finds nothing and proves nothing.** The verdict is undetermined, and the result gives the reason. For example, a part of the range can ask a transistor for a voltage beyond its table.
 
-Known currents alone can also prove that no design exists. For example, you type 20 µA for one side of a pair and 10 µA for its tail source. The other side would then need −10 µA, and no search is necessary.
+Known currents alone can also prove that the design has no operating point. For example, you type 20 µA for one side of a pair and 10 µA for its tail source. The other side would then need −10 µA, and no search is necessary.
 
 A length or a gm/ID is searched over its table. A current, a ratio or a resistance is searched over the range that you give. [Other searches](sheet-format.md#other-searches) gives the rules.
 
@@ -82,9 +82,9 @@ A length or a gm/ID is searched over its table. A current, a ratio or a resistan
 
 On the OTA, one search is enough at the design point, because the gm/ID of the load fixes the ratio of the mirror. In other circuits, two unknown values depend on each other. The tool then searches one of them, and at each trial value it searches the other one.
 
-Three or more such values are searched in turn. Each round searches every value once, with the others at their last values. The values start in the middle of their ranges, or at the solution of a simplified circuit. If they still move after 20 rounds, the verdict is undetermined, and this never proves that no design exists. If there are several solutions, the start decides which one the tool finds.
+Three or more such values are searched in turn. Each round searches every value once, with the others at their last values. The values start in the middle of their ranges, or at the solution of a simplified circuit. If they still move after 20 rounds, the verdict is undetermined, and this never proves that the design has no operating point. If there are several solutions, the start decides which one the tool finds.
 
-A designer separates such values with a simplification, for example with no channel-length modulation. If a design declares one, the tool also solves the simplified circuit and reports it apart. If the full circuit has no design and no proof, a proof on the simplified circuit makes the verdict infeasible, and the result says so. [A declared simplification](sheet-format.md#a-declared-simplification-simplifications) gives the rules.
+A designer separates such values with a simplification, for example with no channel-length modulation. If a design declares one, the tool also solves the simplified circuit and reports it apart. If the tool finds no operating point of the full circuit and has no proof, a proof on the simplified circuit makes the verdict no operating point. The result says so. [A declared simplification](sheet-format.md#a-declared-simplification-simplifications) gives the rules.
 
 **Known sizes.** At a corner or at an end of the operating range, all widths and lengths are known. The tool then finds the node voltages together. On the OTA, these are `V(tail)` and `V(mir)`. Each one starts with the full range that the sources allow. Over a part of that range, the table gives the smallest and the largest current of each transistor. If these currents cannot add up to zero at a node, the tool removes that part. What is left is every operating point, within the error of the tables.
 
@@ -106,18 +106,18 @@ The points on convergence and proof hold for one unknown value, or for two that 
 
 Each requirement is satisfied, fails, or gives no number because a value that it reads is missing. All critical requirements of the OTA are satisfied at the design point.
 
-The tool then keeps every W and L, and it calculates the circuit again at other conditions. The OTA has an operating range for its input common mode, from `CM_lo` at 1 V to `CM_hi` at 1.35 V. At these two ends, `V(tail)` is 0.381 V and 0.646 V. The tool checks every requirement there, and all critical ones are satisfied. One advisory requirement fails at 1.35 V, because the pair has less than 0.1 V of headroom. The result names it, and the verdict at the typical corner is still feasible.
+The tool then keeps every W and L, and it calculates the circuit again at other conditions. The OTA has an operating range for its input common mode, from `CM_lo` at 1 V to `CM_hi` at 1.35 V. At these two ends, `V(tail)` is 0.381 V and 0.646 V. The tool checks every requirement there, and all critical ones are satisfied. One advisory requirement fails at 1.35 V, because the pair has less than 0.1 V of headroom. The result names it, and the design is still compliant at the typical corner.
 
 You can also select corners. This design passes at the slow corner at −40 °C. At the fast corner at 125 °C and a common mode of 1.35 V, `in` leaves saturation. Its V_DS is 189 mV and its V_DSAT is 203 mV. The verdict over the three corners is therefore non-compliant, and the result names the corner, the range end and the transistor.
 
-The verdict follows the worst point. It is infeasible only where the tool proves that no design exists. A sized design that fails at a corner is non-compliant, because other sizes can pass there. [Verdicts](sheet-format.md#verdicts) gives the meaning of each one.
+The verdict of the design follows the worst point. A design without an operating point at the design point reads so. If it has none only at a corner, it is non-compliant, because the circuit works at the design point. A verdict is about these values, so other values can still meet the targets. [Verdicts](sheet-format.md#verdicts) gives the meaning of each one.
 
 ## Design choices and sweeps
 
 An evaluation never changes a choice. Separate calculations try other values of one, and only when you ask for it:
 
 - **A [sweep](terms.md#sweep)** calculates a complete design at each value of a choice.
-- **The [feasible range](terms.md#feasible-range) of a choice** is how far it can go before a critical requirement fails. The tail current of this design can go down to 12.8 µA. Below that, the GBW is too low at the common mode of 1 V. At the other side, it can go to 200 µA, the end of its typed range.
+- **The [feasible range](terms.md#feasible-range) of a choice** is how far it can go before a critical requirement fails. The tail current of this design can go down to 12.9 µA. Below that, the GBW is too low at the common mode of 1 V. At the other side, it can go to 200 µA, the end of its typed range.
 - **[Works over](terms.md#works-over)** is how far a value from outside the circuit can go with every W and L fixed. This OTA works with a supply from 1.35 V to 2.53 V. Below that, `inr` leaves saturation, and above it, the offset is too large.
 - **A length found from the requirements** is the shortest or the longest stored length at which every critical requirement holds. For `L_ld`, the shortest one is 0.5 µm, because the offset is too large at the next stored length, 0.18 µm.
 

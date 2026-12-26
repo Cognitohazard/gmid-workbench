@@ -86,15 +86,15 @@ const follower = (input: number, more: readonly object[] = []) => ({
 describe('the voltage across an ideal current source', () => {
   it('is a physical limit of the sheet, which the design meets', () => {
     const res = calculated(stack(1.8));
-    expect(verdictOf(res)).toBe('feasible');
+    expect(verdictOf(res)).toBe('compliant');
     const check = checkOf(res, 'iref')!;
     expect(check).toMatchObject({ kind: 'physical', status: 'pass' });
     expect(check.lhsValue).toBeCloseTo(1.8 - res.values['V(g2)'], 9);
   });
 
-  it('makes the sheet infeasible below 0 V, and names what needs the voltage', () => {
+  it('leaves the design no operating point below 0 V, and names what needs the voltage', () => {
     const res = calculated(stack(1));
-    expect(verdictOf(res)).toBe('infeasible');
+    expect(verdictOf(res)).toBe('no-operating-point');
     expect(said(res, 'voltage across iref')).toEqual([
       'The source iref would need less than 0 V across it.',
       'M1 needs a V_GS of 0.668 V, M2 needs a V_GS of 0.802 V and node vdd is at 1 V.',
@@ -110,10 +110,10 @@ describe('the voltage across an ideal current source', () => {
       const res = beside(from, to, value);
       return [verdictOf(res), checkOf(res, 'i2')?.status];
     };
-    expect(at('vdd', 'out', 1e-5)).toEqual(['feasible', 'pass']);
-    expect(at('out', 'vdd', 1e-5)).toEqual(['infeasible', 'fail']);
-    expect(at('vdd', 'out', -1e-5)).toEqual(['infeasible', 'fail']);
-    expect(at('out', 'vdd', -1e-5)).toEqual(['feasible', 'pass']);
+    expect(at('vdd', 'out', 1e-5)).toEqual(['compliant', 'pass']);
+    expect(at('out', 'vdd', 1e-5)).toEqual(['no-operating-point', 'fail']);
+    expect(at('vdd', 'out', -1e-5)).toEqual(['no-operating-point', 'fail']);
+    expect(at('out', 'vdd', -1e-5)).toEqual(['compliant', 'pass']);
     expect(said(beside('vdd', 'out', -1e-5), 'voltage across i2')[1]).toBe(
       'Its current is −10 µA, so it flows the other way.',
     );
@@ -121,7 +121,7 @@ describe('the voltage across an ideal current source', () => {
 
   it('says nothing about a source without a current', () => {
     const res = beside('out', 'vdd', 0);
-    expect(verdictOf(res)).toBe('feasible');
+    expect(verdictOf(res)).toBe('compliant');
     expect(checkOf(res, 'i2')).toBeUndefined();
   });
 
@@ -138,14 +138,14 @@ describe('the voltage across an ideal current source', () => {
     );
     expect(res.values['V(out)']).toBeLessThan(0);
     expect(checkOf(res, 'i2')!.status).toBe('pass');
-    expect(verdictOf(res)).toBe('feasible');
+    expect(verdictOf(res)).toBe('compliant');
   });
 
   it('leaves the load of a test bench only the range between ground and the supply', () => {
     // The load takes its current to the supply, which stands for a part outside the circuit.
     const load = beside('out', 'vdd', 1e-5, { testbench: true });
     expect(checkOf(load, 'i2')!.status).toBe('pass');
-    expect(verdictOf(load)).toBe('feasible');
+    expect(verdictOf(load)).toBe('compliant');
   });
 
   it('has no upper limit for a test bench source in a sheet without a supply', () => {
@@ -156,11 +156,11 @@ describe('the voltage across an ideal current source', () => {
         elements: [source('iref', 'gnd', 'g1', 2e-5, { testbench: true })],
         ...more,
       });
-    expect(verdictOf(mirror({}))).toBe('feasible');
+    expect(verdictOf(mirror({}))).toBe('compliant');
     // A p-channel transistor has its body on the supply.
     const p = { ...wired('M2', 'p', 'gnd vdd vdd vdd'), L: 5e-7, W: 1e-6 };
     const withSupply = mirror({ transistors: [...diode(0.3, { gm_id: 8 }).transistors, p] });
-    expect(verdictOf(withSupply)).toBe('infeasible');
+    expect(verdictOf(withSupply)).toBe('no-operating-point');
     // The limit is the range of the node and not the voltage across the source.
     expect(said(withSupply, 'voltage across iref')).toEqual([
       'V(g1) = 0.668 V, but node g1 can take only 0 V to 0.3 V.',
@@ -207,7 +207,7 @@ describe('the voltage across an ideal current source', () => {
       blocks: [{ name: 'bias', ref: 'cell', ports: { vdd: 'vdd', out: 'out' } }],
       sheets: [{ name: 'cell', sheet: { ...cell, title } }],
     });
-    expect(verdictOf(res)).toBe('infeasible');
+    expect(verdictOf(res)).toBe('no-operating-point');
     const [first, second] = said(res, 'voltage across iref');
     expect(first).toBe('The source iref in block bias would need less than 0 V across it.');
     expect(second).toMatch(
@@ -261,7 +261,7 @@ describe('the voltage across an ideal current source', () => {
       'Simulate M1 at L = 530 nm to find out.',
     ]);
     // A larger miss is a proof. It still rests on a length that the table does not hold.
-    expect(verdictOf(at(0.6))).toBe('infeasible');
+    expect(verdictOf(at(0.6))).toBe('no-operating-point');
     expect(said(at(0.6), 'voltage across iref').at(-1)).toBe(
       'Raise the gm/ID of M1, or simulate M1 at L = 530 nm to find out.',
     );
@@ -283,7 +283,7 @@ describe('the voltage across an ideal current source', () => {
       });
     const { M1__id: one, M2__id: two } = at(2e-5).values;
     const equal = (2e-5 * one) / two;
-    expect(verdictOf(at(equal * 0.999))).toBe('feasible');
+    expect(verdictOf(at(equal * 0.999))).toBe('compliant');
     const turned = at(equal * 1.001);
     expect(verdictOf(turned)).toBe('borderline');
     expect(said(turned, 'voltage across i1')).toEqual([
@@ -294,8 +294,8 @@ describe('the voltage across an ideal current source', () => {
       'Simulate M1 at L = 700 nm to find out.',
     ]);
     // A larger current, and one at stored lengths, has only one direction.
-    expect(verdictOf(at(equal * 20))).toBe('infeasible');
-    expect(verdictOf(at(equal * 1.5, [5e-7, 1e-6]))).toBe('infeasible');
+    expect(verdictOf(at(equal * 20))).toBe('no-operating-point');
+    expect(verdictOf(at(equal * 1.5, [5e-7, 1e-6]))).toBe('no-operating-point');
   });
 
   it('leaves a node without a solution borderline where the error of the table can turn it round', () => {
@@ -319,7 +319,7 @@ describe('the voltage across an ideal current source', () => {
       'It misses by a factor of 2.46, and the error of the tables there is up to a factor of 2.61.',
     );
     // At stored lengths, the source holds the node below vdd, and no voltage there is a solution.
-    expect(verdictOf(at([5e-7, 1e-6]))).toBe('infeasible');
+    expect(verdictOf(at([5e-7, 1e-6]))).toBe('no-operating-point');
   });
 
   it('is non-compliant, and no proof, where the error of the table is not known', () => {
@@ -333,25 +333,23 @@ describe('the voltage across an ideal current source', () => {
     expect(verdictOf(res)).toBe('undetermined');
   });
 
-  it('makes a sized design non-compliant at another condition', () => {
+  it('leaves a sized design no operating point at another condition', () => {
     // The second condition has less current at each voltage, so the diode needs a larger V_GS.
     const [tt, ss] = atTwoConditions(diode(0.68, { gm_id: 8 }) as unknown as FileSheet);
     expect(tt.checks.find((c) => c.currentSource)!.status).toBe('pass');
     expect(ss.checks.find((c) => c.currentSource)!.status).toBe('fail');
-    expect(ss.verdict?.verdict).toBe('non-compliant');
-    // The sizes are fixed there, so the miss is no proof.
-    expect(ss.checks.find((c) => c.currentSource)!.currentSource!.proved).toBeUndefined();
+    expect(ss.verdict?.verdict).toBe('no-operating-point');
     expect(ss.verdict?.failed.map(({ cause }) => cause.kind)).toEqual(['fails']);
   });
 });
 
 describe('a node that only a current source keeps below a supply', () => {
-  it('makes the sheet infeasible where the search has only one root', () => {
+  it('leaves the design no operating point where the search has only one root', () => {
     // The follower has its node at 1.34 V, and i2 takes current from there to a node at 1.38 V.
     const res = calculated(follower(0.9, [source('i2', 's', 'high', 1e-6)]));
     expect(checkOf(res, 'ib')!.status).toBe('pass');
     expect(checkOf(res, 'i2')!.status).toBe('fail');
-    expect(verdictOf(res)).toBe('infeasible');
+    expect(verdictOf(res)).toBe('no-operating-point');
   });
 
   it('makes the sheet non-compliant where a value behind it can have a second root', () => {
@@ -368,10 +366,10 @@ describe('a node that only a current source keeps below a supply', () => {
 
   const search = (res: SheetResult) => res.items!.find((i) => i.kind === 'search')!;
 
-  it('has no voltage past the supply, so the sheet is infeasible', () => {
-    expect(verdictOf(calculated(follower(0.9)))).toBe('feasible');
+  it('has no voltage past the supply, so the sheet has no operating point', () => {
+    expect(verdictOf(calculated(follower(0.9)))).toBe('compliant');
     const res = calculated(follower(1.2));
-    expect(verdictOf(res)).toBe('infeasible');
+    expect(verdictOf(res)).toBe('no-operating-point');
     expect(said(res, 'V(s)')).toEqual([
       'The source ib would need less than 0 V across it.',
       'At V(s) = 1.4 V, M1 needs a V_GS of 0.44 V and gets 0.2 V.',
@@ -397,7 +395,7 @@ describe('a node that only a current source keeps below a supply', () => {
           elements: [source('itail', 'tail', 'gnd', 2e-5)],
         }),
       );
-    expect(verdictOf(pair(0.45))).toBe('feasible');
+    expect(verdictOf(pair(0.45))).toBe('compliant');
     expect(verdictOf(pair(0.4))).toBe('undetermined');
   });
 
@@ -433,9 +431,9 @@ describe('a node whose voltage follows from other values', () => {
       ...over,
     });
 
-  it('makes the sheet infeasible beyond the range that the circuit leaves it', () => {
+  it('leaves the design no operating point beyond the range that the circuit leaves it', () => {
     const res = followers({ required: { 'V(a)': 2, 'V(b)': 0.3 } });
-    expect(verdictOf(res)).toBe('infeasible');
+    expect(verdictOf(res)).toBe('no-operating-point');
     expect(said(res, 'V(a)')).toEqual(['V(a) = 2 V, but node a can take only 0 V to 0.9 V.']);
   });
 
@@ -448,7 +446,7 @@ describe('a node whose voltage follows from other values', () => {
       ],
       required: { p: 3, q: '0.2 + 0.4*V(a)' },
     });
-    expect(verdictOf(res)).toBe('infeasible');
+    expect(verdictOf(res)).toBe('no-operating-point');
     expect(said(res, 'V(a)')).toEqual(['V(a) = 2.68 V, but node a can take only 0 V to 0.9 V.']);
   });
 
@@ -463,8 +461,8 @@ describe('a node whose voltage follows from other values', () => {
         elements: [source('ib', 'vdd', 's', 2e-5)],
         required: { 'V(s)': s },
       });
-    expect(verdictOf(at(0.8))).toBe('feasible');
-    expect(verdictOf(at(0.3))).toBe('infeasible');
+    expect(verdictOf(at(0.8))).toBe('compliant');
+    expect(verdictOf(at(0.3))).toBe('no-operating-point');
     expect(said(at(0.3), 'V(s)')).toEqual([
       'V(s) = 0.3 V, but node s can take only 0.5 V to 0.9 V.',
     ]);
@@ -474,7 +472,7 @@ describe('a node whose voltage follows from other values', () => {
     // The mirror load leaves too little for node x. It is above the tail, which has no value here, and the tail
     // is above ground.
     const res = calculated(ota({ imposed: { vdd: 0.6, inp: 0.9, inn: 0.9, vb: 'find' } }));
-    expect(verdictOf(res)).toBe('infeasible');
+    expect(verdictOf(res)).toBe('no-operating-point');
     expect(said(res, 'V(x)')).toEqual([
       'V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V.',
       'M3 needs a V_GS of 0.621 V and node vdd is at 0.6 V.',
@@ -518,7 +516,7 @@ describe('a node whose voltage follows from other values', () => {
         on,
       );
     // V_GS of M2 is 0.6655 V, read between two stored lengths with an error of 10 mV.
-    expect(verdictOf(stage(0.6))).toBe('infeasible');
+    expect(verdictOf(stage(0.6))).toBe('no-operating-point');
     expect(said(stage(0.6), 'V(out)').at(-1)).toBe(
       'Raise the gm/ID of M2, or simulate M2 at L = 530 nm to find out.',
     );
@@ -555,8 +553,8 @@ describe('a node whose voltage follows from other values', () => {
         ],
         required: { 'V(d)': d },
       });
-    expect(verdictOf(between(0.6))).toBe('feasible');
-    expect(verdictOf(between(0.68))).toBe('infeasible');
+    expect(verdictOf(between(0.6))).toBe('compliant');
+    expect(verdictOf(between(0.68))).toBe('no-operating-point');
     expect(verdictOf(between(0.672))).toBe('undetermined');
     expect(said(between(0.672), 'V(d)')).toEqual([
       'V(d) = 0.672 V, but node d can take only 0 V to 0.668 V.',
@@ -597,7 +595,7 @@ describe('a node whose voltage follows from other values', () => {
 });
 
 describe('a transistor between two typed voltages', () => {
-  it('makes the sheet infeasible where they would turn its current round', () => {
+  it('leaves the design no operating point where they would turn its current round', () => {
     const res = calculated({
       formatVersion: 3,
       title: 'a transistor turned round',
@@ -606,7 +604,7 @@ describe('a transistor between two typed voltages', () => {
       transistors: [{ ...wired('M1', 'n', 'd g s gnd'), L: 5e-7, id: 1e-5 }],
       elements: [],
     });
-    expect(verdictOf(res)).toBe('infeasible');
+    expect(verdictOf(res)).toBe('no-operating-point');
     const item = res.items!.find((i) => i.path[0] === 'M1' && i.status === 'failed')!;
     expect(saidOf(item)).toEqual([
       'V(d) = 0.5 V and V(s) = 0.8 V contradict each other, because M1 would need a V_DS of −0.3 V.',

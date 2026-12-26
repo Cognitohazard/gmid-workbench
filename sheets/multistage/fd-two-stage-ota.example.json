@@ -10,7 +10,6 @@
     "PM_target": 45,
     "SR_target": 5e6,
     "swing_target": 0.6,
-    "C1_est": 5e-13,
     "CM_dc": 1,
     "I_cmfb": 1e-5,
     "Cc": { "value": 3e-12, "range": { "min": 5e-13, "max": 2e-11 } },

@@ -140,7 +140,7 @@ describe('a sheet with its design', () => {
     expect(requirements).toEqual({ gain: 20 });
     const [one, two] = [run(readSheet(whole).lines), run(linesOf(sheet, numbers))];
     expectSame(two, one);
-    expect(two.verdict!.verdict).toBe('feasible');
+    expect(two.verdict!.verdict).toBe('compliant');
     expect(two.checks[0].rhsValue).toBe(20);
     expect(apart(two.values.Av, one.values.Av)).toBeLessThan(1e-9);
   });
@@ -225,9 +225,9 @@ describe('a sheet with its design', () => {
     expect(leftIn(lined('critical'))).toEqual(['Av_min']);
     expect(lined('advisory').checks).toMatchObject([{ id: 'gain', kind: 'advisory' }]);
     const none = lined('none');
-    expect([none.checks, leftIn(none), run(none).verdict!.verdict]).toEqual([[], [], 'feasible']);
+    expect([none.checks, leftIn(none), run(none).verdict!.verdict]).toEqual([[], [], 'compliant']);
     expect(run(readOta({}, { requirements: { gain: 1e4 } }).lines).verdict!.verdict).not.toBe(
-      'feasible',
+      'compliant',
     );
   });
 
@@ -320,7 +320,7 @@ describe('a design for a sheet with blocks', () => {
 
   it('gives each place of a block its own numbers', () => {
     const res = run(lined());
-    expect(res.verdict!.verdict).toBe('feasible');
+    expect(res.verdict!.verdict).toBe('compliant');
     for (const [name, sheetAlone] of [
       ['a', alone(1e-5, 1e-6, 10)],
       ['b', alone(2e-5, 5e-7, 14)],
@@ -405,7 +405,7 @@ describe('a design for a sheet with blocks', () => {
         design({ 'V(vdd)': 1.8, ...deeper({ ...atA, ...atB }) }, { requirements: deeper(limits) }),
       ),
     );
-    expect(res.verdict!.verdict).toBe('feasible');
+    expect(res.verdict!.verdict).toBe('compliant');
     const [deep, flat] = [res, run(lined())].map(sizeOf);
     for (const [name, x] of Object.entries(flat))
       expect(apart(deep[`x.${name}`], x), name).toBeLessThan(1e-9);
@@ -456,7 +456,7 @@ describe('a design for a sheet with blocks', () => {
   it('takes a requirement out of one place alone', () => {
     const res = run(lined({ requirements: { ...limits, 'a.sat': 'none' } }));
     expect(limitsOf(res)).toEqual({ 'b.sat': 0.1 });
-    expect(res.verdict!.verdict).toBe('feasible');
+    expect(res.verdict!.verdict).toBe('compliant');
   });
 });
 
@@ -542,12 +542,12 @@ describe('what the reader says about a design that does not fit its sheet', () =
   it('a range that does not fit, and a table for more than a transistor', () => {
     const range = { min: 1e-6, max: 1e-4 };
     expect(inOta({ I_tail: { value: 2e-5, operatingRange: range } })).toEqual([
-      'error in the design at values/I_tail: I_tail is a choice. ' +
+      'error in the design at values/I_tail/operatingRange: I_tail is a choice. ' +
         'Give it a range in place of an operating range.',
     ]);
     const target = { params: [...sheet.params!, { name: 'Av_min', owner: 'spec' }] };
     expect(inOta({ Av_min: { value: 20, range } }, {}, target)).toEqual([
-      'error in the design at values/Av_min: Av_min comes from outside. ' +
+      'error in the design at values/Av_min/range: Av_min comes from outside. ' +
         'Give it an operating range in place of a range.',
     ]);
     expect(inOta({ Wf: 1e-6 })).toEqual([

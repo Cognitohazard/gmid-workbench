@@ -54,13 +54,17 @@ export interface FailWords {
   readonly text: string;
 }
 
+/** The word for the values of a choice at which every critical requirement passes (feasibleRange). A verdict of
+ *  one design never has it. */
+export const FEASIBLE = 'feasible';
+
 /** The name of the clear part, as it stands on the plot. */
-export const CLEAR_NAME = VERDICT_WORDS.feasible.replace(/^./, (c) => c.toUpperCase());
+export const CLEAR_NAME = FEASIBLE.replace(/^./, (c) => c.toUpperCase());
 
 /** The words of the key of the plot, beside a dot at two lengths or a line along one. It says `feasible`
  *  too where the area has no room for the word. */
 export const storedName = (two: boolean, named: boolean): string =>
-  `${named ? '' : `${VERDICT_WORDS.feasible} `}at ${two ? 'lengths' : 'a length'} in the table`;
+  `${named ? '' : `${FEASIBLE} `}at ${two ? 'lengths' : 'a length'} in the table`;
 
 const RELATION: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
 const LEAVES = { saturation: 'saturation', triode: 'the triode region' } as const;

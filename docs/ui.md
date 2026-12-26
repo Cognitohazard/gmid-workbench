@@ -24,10 +24,10 @@ shows the charts of its table beside the fields. It can also show a transistor o
 [design](terms.md#design) has the numbers of the designer. The Picker
 searches the library of sheets for a circuit that meets your specification.
 
-The sheet panel starts with the verdict. The five verdicts are feasible, borderline, non-compliant, infeasible
-and undetermined, and `CLAUDE.md` defines each one. The engine can also check a sized design, which
-is a design with fixed sizes, at a different condition. Each point that is checked gives its own
-verdict, for example compliant when each requirement holds there. The verdict of the sheet follows
+The sheet panel starts with the verdict of the design. The five verdicts are compliant, borderline,
+non-compliant, no operating point and undetermined, and `CLAUDE.md` defines each one. The engine can also
+check a sized design, which is a design with fixed sizes, at a different condition. Each point that is
+checked gives a verdict in the same words, and the verdict of the design follows
 the worst point. Under the verdict, four tabs divide
 the panel. The Design tab has the requirements and the equations beside the parts of the circuit, and each row has its result. The Sweep tab holds the margin chart and the
 map. The Sensitivity tab shows how far each choice can move, and how the results move with it.
@@ -47,8 +47,8 @@ rule for it, the motivation is a decision of this guide.
    used a lesser form of a definition. An example is a thermal-noise estimate that assumes γ = 1,
    because the table lacks the column that the full definition needs.
 
-2. **A verdict is a claim with an exact meaning.** Infeasible means that the engine proved that no
-   design exists. Undetermined means only that the engine found no design. A designer acts
+2. **A verdict is a claim with an exact meaning.** No operating point means that the engine proved that no
+   voltages and currents fit the values. Undetermined means only that the engine found none. A designer acts
    differently on each, so the screen must keep them apart. This comes from the five verdicts in
    `CLAUDE.md`. So each verdict has its own glyph, word and look. For the same reason, the values of
    a simplified circuit never look like the design. A simplified circuit leaves out an effect that
@@ -106,7 +106,7 @@ things, and keep it short:
 
 - the answer that a chart or a map gives
 - the reason why a result is undetermined or not calculated, which opens from `why` in a table cell
-- a proof that no design exists
+- a proof that the design has no operating point
 - a finding that the designer must fix, with the item, what is wrong with it and the fix
 - a question that the designer must answer
 - the result of an action, or the reason why a control or an entry is refused
@@ -118,14 +118,14 @@ definition. The sentence behind the mark opens the same way.
 **Use the status colours only for a state.** Each of the four status colours marks one kind of
 state:
 
-- `--ok` marks a feasible sheet, or a point where the sized design is compliant.
-- `--fail` marks a non-compliant sheet or point. It also marks an entry that you must correct.
+- `--ok` marks a compliant design or point.
+- `--fail` marks a non-compliant design or point. It also marks an entry that you must correct.
 - `--und` marks an undetermined result.
 - `--near` marks a value at or past a limit, for example a value outside its own sweep range. It
-  also marks a result that used a lesser form of a definition, and a borderline sheet or point.
+  also marks a result that used a lesser form of a definition, and a borderline design or point.
 
-Infeasible has no status colour, because it is a proof about the whole design and not one
-requirement that failed. Each state also has its own glyph and word (`.g`, `verdict.ts`), so colour
+No operating point has no status colour, because it is a proof about the whole design and not one
+requirement that failed. Its badge and the first word of the line under the title are in ink. Each state also has its own glyph and word (`.g`, `verdict.ts`), so colour
 is never the only sign. The chart colours `--s1` to `--s4` and the colormap of the Viewer only tell
 lines apart, and they never mark a state.
 
@@ -185,7 +185,7 @@ with its meaning, in the same pull request.
    hatches each span that the engine did not calculate, so a gap never looks like a margin. The bar
    of a found length hatches the lengths that the search did not try. The bar of the input range
    hatches the part past the end of a table. The map of two choices hatches the part that is not
-   calculated yet. A cross-hatch is reserved for a proof that no design exists. Dots in the
+   calculated yet. A cross-hatch is reserved for a proof that no operating point exists. Dots in the
    `--fail` colour mark the band below 0 under the physical limits on the margin chart. This serves
    motivation 1.
 
@@ -198,8 +198,8 @@ with its meaning, in the same pull request.
    the title. A dotted underline under a word is a different mark. It means that a click on the
    word explains it. This serves motivations 1 and 2.
 
-6. **Each glyph has one meaning.** ✓ marks a feasible sheet or a compliant point, ◐ a borderline one, ✗ a
-   non-compliant one, ⊘ a proof that no design exists, ? an undetermined result and — a result that
+6. **Each glyph has one meaning.** ✓ marks a compliant design or point, ◐ a borderline one, ✗ a
+   non-compliant one, ⊘ a proof that no operating point exists, ? an undetermined result and — a result that
    the engine did not calculate (`verdict.ts`). ≈ marks an approximation. ! marks a value at or past
    a limit, and a warning, for example of the data-quality checks. A circled i marks a note. A glyph
    always comes with its word, so a glyph is never the only sign. This serves motivations 2 and 7.
@@ -353,13 +353,15 @@ applies decides:
 
 | What the engine found | Badge | Line |
 | ---------------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
-| No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine. A proof that ignores drain effects [says so](#the-simplified-circuit) |
+| It is proved that no voltages and currents fit the values where the design is sized. | `⊘ no operating point` | the proof, in the words of the engine. A proof that ignores drain effects [says so](#the-simplified-circuit) |
 | A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
+| A value that follows from the others is outside its typed range. | `✗ non-compliant` | `Non-compliant at tt: ID of M1 = 20 µA needs ID of M5 = 40 µA, but its range ends at 10 µA.` |
 | The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
-| The circuit cannot hold a required voltage at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V` |
+| The circuit cannot hold a required voltage. | `✗ non-compliant` | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V` |
+| No operating point has every transistor in its region. | `✗ non-compliant` | `Non-compliant at tt: No V(out) meets V(out) = V(in) − V_GS of transistor M1.` The proof stands under `why` and names the transistor. |
 | A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
 | What fails misses by less than the table error. | `◐ borderline` | `Borderline at tt · ◐ Av 23.69 dB ± 0.44 dB / 23.75 dB −1 % · simulate M1 at L = 300 nm to find out` |
-| Every point passes. | `✓ feasible` | `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV` |
+| Every point passes. | `✓ compliant` | `Compliant at tt · tightest GBW +3 % · least headroom tail 32 mV` |
 
 The badge, the first word of the line, the header of the netlist export and the header of the
 copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
@@ -371,7 +373,7 @@ after a dot. Each name in the line opens its row.
 
 - **A design that misses nothing** shows its tightest requirement and the least
   [headroom](terms.md#headroom) of a transistor. For example, it reads
-  `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV`. Both are the worst over every
+  `Compliant at tt · tightest GBW +3 % · least headroom tail 32 mV`. Both are the worst over every
   corner that the panel checked. The place is in the tooltip and in the row. A sheet with no
   transistor in saturation shows no headroom. The tightest one is never a width that can be drawn,
   because more width than the smallest is no reserve that a designer budgets.
@@ -387,18 +389,21 @@ after a dot. Each name in the line opens its row.
 - **Several missed checks** show the first one and a count, for example `2 more`. The count opens the
   row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
-- **A sheet that is checked at several conditions** counts them, as in `Feasible at 5 of 5
+- **A sheet that is checked at several conditions** counts them, as in `Compliant at 5 of 5
 conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
   corners differ in condition. A width has no corner, because it is the same at every one. A design
   that is sized at one condition and checked at another counts as two conditions.
 - **A corner where the sized design has no operating point** has the corner after the ✗. The proof
   opens from `why`. A requirement that fails at a different point comes first, because it has a number.
-- **A corner where the circuit cannot hold a required voltage** gives this voltage with the input that moves, for
+- **A value outside its typed range** is told in one sentence with the value, what needs it and the end that it
+  misses. The end shows up to four digits, because the designer typed it. If a requirement also fails, the line
+  shows the requirement, and the sentence opens from `why`.
+- **A point where the circuit cannot hold a required voltage** gives this voltage with the input that moves, for
   example `✗ no V(vinn) gives V(out) = 400 mV at ff, 125 °C`. The circuit can have an operating point with a
   different output voltage there, so the table of the corners says `✗ non-compliant` and not
   `⊘ no operating point`. If a part of the circuit has no operating point by itself, such as the bias, the corner
   has none.
-- **A hint after such a corner** says what else can give an operating point, for example
+- **A hint after such a point** says what else can give an operating point, for example
   `Another supply or V(vinp) may give one.` It names the other input of a differential pair, and in other circuits it
   says `Another supply or input voltage may give one.` A link to `Find how far each can go` follows where the
   sheet has a named value that this search can change.
@@ -410,7 +415,7 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
 - **A borderline design** shows its miss in the same form, with ◐ in place of the ✗. One hint follows after
   the last dot, and it says what to simulate (`nearHint`). The hint names one transistor where the length of
   that transistor gives most of the error. In `simulate the design to find out`, the words `the design` open the
-  netlist export. A design without sizes gets the point to add to the table instead. Where the tool found no
+  netlist export. After a value that misses its typed range, the hint is a sentence of its own. A design without sizes gets the point to add to the table instead. Where the tool found no
   node voltage or no operating point, the line says so, for example
   `Borderline at tt · ◐ no V(tail) found, but the table error allows one`.
 - **A verdict that waits for the table error** reads `Calculating`, and the badge reads `— calculating`. The
@@ -423,7 +428,7 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   in grey, and so do the verdicts of the corners below the equations. This starts after 200 ms, so a faster result
   replaces the last one directly. If the calculation stops on an error, the badge reads `— not calculated`, and
   the last verdict doesn't come back.
-- **An undetermined or infeasible design** has no value to show. The line gives the reason in one
+- **An undetermined design, or one with no operating point,** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
 
 The line shows a table error only where it is larger than the margin, because the table then can't
@@ -445,12 +450,11 @@ the nominal condition, or that is checked only at another one, has a stamp after
 (`[data-badge-stamp]`), for example `sized at tt, checked at ss · −40 °C`. The six looks differ in
 glyph, border and fill, so you can tell them apart without colour:
 
-- `.v-ok` shows ✓ for a feasible sheet or a compliant point.
-- `.v-near` shows ◐ on a `--near-tint` ground for a borderline sheet or point. The glyph is in the mono font,
+- `.v-ok` shows ✓ for a compliant design or point.
+- `.v-near` shows ◐ on a `--near-tint` ground for a borderline design or point. The glyph is in the mono font,
   because the text font draws it at half its size (`.nearglyph`).
-- `.v-fail` shows ✗ for a non-compliant sheet or point.
-- `.v-proved` shows ⊘ in a ring of ink. It marks a proof, either that no design exists or that a
-  sized design has no operating point.
+- `.v-fail` shows ✗ for a non-compliant design or point.
+- `.v-proved` shows ⊘ in a ring of ink. It marks a proof that the design has no operating point.
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate, or whose verdict waits for the table error.
@@ -510,8 +514,10 @@ narrower one. So each number that a failing requirement compares shows the wider
 in the line, in the row of its equation and in a copied result. Where a part of the estimate gave no result,
 the reason says that the error is `at least` so large.
 
-The sweep, the map, the Picker and two designs side by side don't calculate the error of each point. So a
-point there never reads borderline, and its number decides.
+The sweep, the map and the Picker don't calculate the error of each point. So a point there never reads
+borderline, and its number decides. [Two designs side by side](#two-designs-side-by-side) and
+[a newer version of the sheet](#a-newer-version-of-the-sheet) compare each requirement that a design misses with
+its error, so the verdict there can be borderline.
 
 The marks come after the numbers, because an estimate can take seconds. It runs in the second worker
 of the panel, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
@@ -594,7 +600,9 @@ or save stands under `My library`, with its numbers as its example. In `Save to 
 present numbers become the example. It has no tick at first.
 
 The Export menu has an entry for each: `design, with its sheet` and `sheet, without numbers`. The first one
-is a single file, so it opens where the library does not have the sheet.
+is a single file, so it opens where the library does not have the sheet. The file has the name of the sheet, as in
+`5t-ota.json`. The name of the design follows where the sheet has more than one of yours, as in
+`5t-ota-kept-14-20.json`. The name of a file keeps the letters and digits of every script (`fileNameOf`).
 
 ### The designs of a sheet
 
@@ -606,7 +614,8 @@ panel is about that one. A click on another one opens it. The rules about the li
   that has one in its library, and `+ design` below a line.
 - **What differs.** The choices in which a design differs from the open one stand at the right of its line, as
   in [the list of `Compare`](#two-designs-side-by-side). A design without numbers says `empty` there.
-  While the open design has no numbers, nothing stands there, because every number differs.
+  While the open design has no numbers, nothing stands there, because every number differs. `older version`
+  follows at each design whose sheet [is not the newest version](#a-newer-version-of-the-sheet).
 - **Names.** A new design is `design 1`, `design 2` and so on. The line of the open design has `rename` at its
   right. A click on that line, or Enter, turns the button into a text field. Enter keeps the name, and so does
   leaving the field. Escape or an empty text keeps the earlier one. A name that another design has gets a number
@@ -614,12 +623,14 @@ panel is about that one. A click on another one opens it. The rules about the li
 - **`+ design`** opens a design without numbers. It keeps the tables of the transistors, because a new design
   is usually for the same process.
 - **`example`** has the numbers of the library, and it never changes. When you change something while it is open,
-  the change goes into a new design of yours.
+  the change goes into a new design of yours. A file with the same numbers opens without `example`, because the
+  list would have them two times.
 - **A changed equation, tie or name** belongs to the sheet. The open design gets it, and the other designs keep
   the sheet that they had, so no result changes without you. The title and the notes are the same for all of them.
 - **`Undo`** takes back a change of the open design. Each design has its own changes, so `Undo` never opens
   another design.
-- **Another process** moves the tables of the open design only.
+- **Another process** moves the tables of the open design only. `Change mapping` and `Switch back` act on that
+  design, also while another one is open.
 
 `delete` stands in the panel of `Compare`, where you see what goes. It asks in its place, as in
 `Delete ADC buffer?`. Close asks too where two or more designs of yours have numbers, as in
@@ -630,6 +641,33 @@ The list of the sheets, at the left of the title, is the same control (`SheetPic
 this kind, the letters that you type go to the entry that starts with them (`QuantityPicker.svelte`). In a window
 of 640 px or less, the two lists of the head row span the panel. What is too long for its line then goes on below
 the name.
+
+### A newer version of the sheet
+
+A design keeps the sheet that it had when you change an equation, a tie or a name in another design. When you
+open it, the mark `newer version` stands after the list of designs (`DesignVersion.svelte`). A click opens a panel
+below the mark, over the views. It shows what differs between the two versions of the sheet
+(`VersionPanel.svelte`). Escape closes it, and the cursor returns to the mark.
+
+- **The columns** are `this design` and `newer version`. Below the second one stand the designs that use the newer
+  version. It names two of them, then `and 2 more`.
+- **The rows** have one heading for each kind of difference, namely equations, connections, blocks, transistors,
+  outside the circuit, components, values and requirements. Only what differs has a row. The two forms of a wide equation stand one
+  below the other.
+- **No result stands in the panel**, because a version of a sheet is another way to calculate the same circuit. One
+  line below the rows tells when the verdict changes, as in `With the newer version, bias loop is non-compliant:
+  A_v`. The two verdicts are those after the comparison with the table error, as on the screen, so a design can
+  also be borderline there. Until that is calculated, the line says `calculating bias loop`. The name of the
+  requirement closes the panel and leads to its field. Where the newer version gives no answer, the line has the
+  reason instead, as in `bias loop is undetermined: Av gives no number.`
+- **`Update`** puts the open design on the newer version, with its own numbers. The sheet can set a quantity that
+  the design has as a number, or it can have no such part. A line above the buttons then names the number, as in
+  `Update takes out L of M5 500 nm.`, and `Undo` brings it back.
+- **`Keep own version`** turns the mark into the grey `own version`. Its panel has one button, `Use the newer
+  version`. The blue mark returns when the sheet changes again.
+
+The example has no mark, because it belongs to the sheet in the library. The rules about the versions are in
+`designs.ts` and `newerversion.ts`.
 
 ### The Design tab of a sheet with a circuit
 
@@ -1014,7 +1052,7 @@ picture as a table with the branch, the transistor, V_DS, V_DSAT and the headroo
 A circuit with fixed sizes can have several operating points, for example a latch. The sheet shows one of them, and
 the line under the title names the others:
 
-`Feasible at tt · least headroom M1 263 mV · 2 more operating points: V(outn) = 684.8 mV or 1.654 V`
+`Compliant at tt · least headroom M1 263 mV · 2 more operating points: V(outn) = 684.8 mV or 1.654 V`
 
 - The line gives the voltage of the node that differs the most. It gives three voltages at most and then `…`.
 - `2 more operating points` opens a list under the line. The list is closed at first, because the verdict does not
@@ -1039,8 +1077,8 @@ A requirement does not choose a point in two cases, and this sentence is then le
 - `81 operating points, and the tool compares at most 32`
 
 If the tool could not try every voltage, the verdict is undetermined in three cases. Each point that it found misses
-a requirement, the circuit can leave the only point that it found, or the circuit can leave the only one of several
-that passes. The error of the tables is not compared for this, so the reason says `can`.
+a requirement or a typed range, the circuit can leave the only point that it found, or the circuit can leave the only
+one of several that passes. The error of the tables is not compared for this, so the reason says `can`.
 
 - With one point found, the line says `Undetermined at tt · another operating point is possible`. The sheet still
   shows the numbers there, with a missed requirement in red.
@@ -1052,7 +1090,7 @@ that passes. The error of the tables is not compared for this, so the reason say
 **A point that the circuit leaves.** At the balanced point of a latch, the smallest disturbance grows. The sheet still
 shows the numbers there, because a designer sizes a latch with them. The line says so in place of the headroom:
 
-`Feasible at tt · the circuit leaves this operating point · 2 more: V(outn) = 684.8 mV or 1.654 V`
+`Compliant at tt · the circuit leaves this operating point · 2 more: V(outn) = 684.8 mV or 1.654 V`
 
 - The words stand in the line for each verdict that has numbers, also where only this one point was found. They
   follow a missed requirement. Where the line says that another operating point is possible, the reason under `why`
@@ -1131,7 +1169,7 @@ the screen, and the sentence under the head row says that this length is out of 
 **A chart says at which found length it is.** A sweep and a map keep the found length, because a
 search at each point takes seconds. An edit finds it again, so the design after the edit can differ
 from the chart. A line above the chart gives the length and says so (`[data-kept-lengths]`). The first
-sentence of the result starts with it, for example `With L of ld at 345 nm, the sheet is feasible for …`. A
+sentence of the result starts with it, for example `With L of ld at 345 nm, the design is compliant for …`. A
 sweep or a map of the length itself has neither, because it keeps no length.
 
 **When no length passes, the value reads `none` and the verdict is undetermined.** The verdict line names the
@@ -1179,8 +1217,8 @@ table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reade
 restyled table as a table.
 
 The verdict of a condition has its own cell, so the detail never repeats the verdict word. It is the
-worst of the points of that condition, in the words of a point. So the row where the design is sized
-also reads `compliant` (`conditionVerdict` in `src/corners/index.ts`). The detail
+worst of the points of that condition (`conditionVerdict` in `src/corners/index.ts`). If the condition has no
+operating point itself, the row says so. If only one of its range ends has none, the row is non-compliant. The detail
 gives the margin of the requirement that binds. Where no margin was read, it gives the reason. The
 detail lines of the reason and its fix open from `why`. A row with nothing more to say has no `why`.
 For a circuit without an operating point, the detail has the words of the line under the title, and
@@ -1190,7 +1228,7 @@ the margin, for example `saturation of M1 +193 mV · 3 operating points`.
 A block card shows the worst verdict of its own block over every point that is checked (`blockOver` in
 `src/corners/index.ts`). It counts only the requirements of that block, so the card that fails shows
 where to look. For example, a tail that leaves saturation at one end of the input range reads
-`✗ non-compliant` there, and the card of the input pair reads `✓ feasible`. When the point that
+`✗ non-compliant` there, and the card of the input pair reads `✓ compliant`. When the point that
 decides is not the one on the screen, the reason in the card starts with the name of that point.
 
 The `Check at` control selects the conditions at which the panel checks the design. Its three
@@ -1227,8 +1265,8 @@ lines first, and the other lines end in a tick mark. The chart hatches and label
 the engine did not calculate, so a gap never looks like a margin.
 
 The sentences under the chart come from one file (`sweepwords.ts`), and their reasons are clauses
-that the engine builds from the result. The first sentence says where the sheet is feasible, for
-example `The sheet is feasible for VD from 400 mV to 1.2 V.` The word feasible needs every point of
+that the engine builds from the result. The first sentence says where the design is compliant, for
+example `The design is compliant for VD from 400 mV to 1.2 V.` The word compliant needs every point of
 the sheet. When the box for the corners is off, or the panel checks several conditions, the sentence
 names what the sweep asked instead. An example is `At its design values, the sheet meets every
 critical requirement for VD from 400 mV to 1.2 V.` A sentence for each edge inside the
@@ -1241,7 +1279,7 @@ An edge is one point, but a hatched span, a gap or a count covers several. The t
 `why` describes one of these points, so it starts with that point, for example `This is the reason
 at VD = 1.225 V.`
 
-If no value is feasible, the sentences name the requirement that fails at the most values, with its
+If no value gives a compliant design, the sentences name the requirement that fails at the most values, with its
 count. A hatched span gets a sentence of its own only where no edge beside it gives the reason. The
 caption of a named result gives each gap in its curve that the hatch does not cover.
 
@@ -1875,7 +1913,7 @@ library sheet keeps its own.
 The search lowers the current of a design only where you typed a critical target. Without one,
 nothing says how low the current can go, so the search leaves it.
 
-A design in the results is feasible only where it also passes at each end of its operating range, at
+A design in the results is compliant only where it also passes at each end of its operating range, at
 the condition that the button names. The search moves the choices at the design point, because a
 trial that also asks two ends takes three times as long. The last step asks the ends, and it lowers the current as
 far as the design still passes at all of them. Where the design fails at an end, that step first
@@ -1883,11 +1921,11 @@ raises the current, as long as that makes the worst miss smaller (`leastCurrent`
 `src/picker/index.ts`). A margin or a miss that is read at an
 end names it, for example `tightest: gain at CM_dc = 1.35 V`.
 
-By default, the results put the best margin first. Feasible sheets come first, then non-compliant
-sheets, each group in order of margin. Infeasible and undetermined sheets follow in order of title,
+By default, the results put the best margin first. Compliant designs come first, then non-compliant
+designs, each group in order of margin. Undetermined designs and those with no operating point follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
-You can also sort by current. Feasible sheets then come first, and each group is in order of
-quiescent current. In both orders, a feasible design that misses an advisory target that you typed
+You can also sort by current. Compliant designs then come first, and each group is in order of
+quiescent current. In both orders, a compliant design that misses an advisory target that you typed
 ranks below the designs that reach each typed target. A design that has no number for such a target
 ranks there too, because nothing shows that it reaches the target. A missed target that you did not
 type does not change the order. A sheet that reads fewer than two of your fields, or none
@@ -1904,10 +1942,10 @@ shows `3` in grey, because each library sheet starts at three sigmas (`unset` in
 
 The line under each verdict says how the search ended. A search that reached one of its limits reads
 "search ran out of time" or "search ran out of evaluations", because it left choices untried. The
-verdict above it belongs to the point that the search reached. A search that found a feasible design
+verdict above it belongs to the point that the search reached. A search that found a compliant design
 and reached the limit in the last step reads "search closed; out of time before the lowest current".
 
-In the row of a feasible design, the column "What limits it" has up to three parts, in this order:
+In the row of a compliant design, the column "What limits it" has up to three parts, in this order:
 
 1. The advisory target that you typed and that the design misses, for example
    `✗ GBW 6.694 MHz / 100 MHz, advisory`. If it misses more than one, the row names the worst and adds
@@ -1921,7 +1959,7 @@ In the row of a feasible design, the column "What limits it" has up to three par
 
 The library targets come last and as a count, because you did not ask for them.
 
-Where the search found no feasible design, the column gives its reason in this order: what ended the
+Where the search found no compliant design, the column gives its reason in this order: what ended the
 search, one requirement that fails at the point it reached, then one fix. The advisory targets that
 the point misses follow the reason, those that you typed and then the count of the library targets.
 The end of the search comes first, because the numbers after it
@@ -2023,7 +2061,7 @@ These rules hold:
 - Where the tool finds no value, the reason stands in place of the table. Where the sheet has nothing to
   search for, a grey sentence says so.
 - Sometimes the tool finds no design and no proof, but it proves that the circuit without drain effects has
-  no design. The badge then says `⊘ infeasible`, and the line starts with `With drain effects ignored`. A
+  no operating point. The badge then says `⊘ no operating point`, and the line starts with `With drain effects ignored`. A
   grey sentence stands below the line, because the proof is about a circuit that the designer simplified:
   `Drain effects are ignored here. With them, the tool found no design and no proof.` Its `ignored here` is a
   link to this section. The section then says nothing of the full circuit, because the line gives what the
@@ -2062,11 +2100,13 @@ The columns of the table are the other design, `now` and `difference`. The rows 
 - `choices` has everything else that differs, such as a length, a limit or a component. Transistors with
   the same difference share one row, as in `L of M3, M4`. A tie says `as M1`, as in the rows of the
   Design tab. Every entry of the two sheets that differs has a row (`differences.ts`).
-- `Verdict` has the word of each design in its colour. It says `calculating` while that design is
-  calculated.
-- `results, each at its worst point` has each requirement with its mark. Its value is the one at the worst
-  point that is checked, and pointing at the value names the point. The supply current and the gate area
-  stand at the design point. `widths` opens the width of each transistor.
+- `Verdict` has the word of each design in its colour, and it is the verdict that the design has when it is open.
+  It says `calculating` while that design is calculated, and while the verdict
+  [waits for the table error](#the-checks-and-the-verdict).
+- `results, each at its worst point` has each requirement with its mark. A miss that is smaller than the table
+  error has ◐ in place of ✗. The value is the one at the worst point that is checked, and pointing at the value
+  names the point. The supply current and the gate area stand at the design point. `widths` opens the width of
+  each transistor.
 
 These rules hold for the results (`designresults.ts`):
 
@@ -2276,7 +2316,8 @@ Copy results and the netlist export share one Export menu in the head row of the
 the menu is labelled More.
 
 The netlist export writes the design at its design point, also where a corner fails or has no answer. It
-refuses a design that is infeasible, undetermined or withheld at that point. It then quotes the
+refuses a design that has no operating point, is undetermined or is withheld at that point. It also refuses a
+non-compliant one where not every value was found. It then quotes the
 reason as the sheet panel shows it (`SpiceExport.svelte`). For a value to correct, that is the name of
 the field and its message. The Copy and Download buttons stay focusable,
 and the refusal shows as their reason.
@@ -2517,7 +2558,7 @@ gives no number is told in the verdict, because the reason is an expression of t
 Typed values that contradict each other are told in full under the line of the top sheet, because they
 can be in different blocks. A search that found no value then stands with the notes under `Details`, and
 not in the banner (`provedByKnown`). No search can succeed there, so what it says to change would not help.
-An infeasible design is proved, so its `why` does not say that the run is not complete. A value that is
+A design with no operating point is proved, so its `why` does not say that the run is not complete. A value that is
 typed in the row of a transistor has the name of its field in the line, for example `ID of M1`.
 
 An ideal current source that needs less than 0 V across it has no row that shows this. So the line gives the

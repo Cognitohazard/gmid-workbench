@@ -68,8 +68,8 @@
   // candidate to the dashboard. The open/close toggle stays in App, which renders this only
   // while open (and only once a device is loaded — the search needs a table).
   //
-  // It searches at the primary device's NOMINAL condition, always: nominal feasibility is the
-  // question a design-type search answers, and a cross-corner search is a different feature
+  // It searches at the primary device's NOMINAL condition, always: whether a design complies there
+  // is the question a design-type search answers, and a cross-corner search is a different feature
   // rather than a wider default. That is also why nothing here falls back to the active table —
   // an undesignated device means the bench has not said what nominal IS, and searching some
   // other condition would answer a question nobody asked.
@@ -412,7 +412,7 @@
     return `${how} · ${c.evals} ${c.evals === 1 ? 'eval' : 'evals'}`;
   }
 
-  /** The cause column, which is never blank: an infeasible candidate always carries the core's
+  /** The cause column, which is never blank: a candidate that did not close always carries the core's
    *  composed cause, and a closed one names the check with the least room left. */
   // ── Names, as the library sheets give them: the one source. The scripting names replace them
   // on a click, never on a hover.
@@ -828,7 +828,7 @@
             : staleCause === 'settings'
               ? 'the solver settings have changed — these rows answer the previous ones; search again'
               : sortKey === 'margin'
-                ? `best margin first; a design that misses a typed advisory target ranks lower; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS.infeasible} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
+                ? `best margin first; a design that misses a typed advisory target ranks lower; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS['no-operating-point']} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
                 : `lowest current first; a design that misses a typed advisory target ranks lower; the rest below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
       >
     </div>

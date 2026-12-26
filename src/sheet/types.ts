@@ -6,7 +6,6 @@
 import type { AxisGap, OutsideTable, QAWarning, TableMeta } from '../types';
 import type {
   DesignVerdict,
-  SizedVerdict,
   FailsData,
   Item,
   ItemRef,
@@ -261,7 +260,7 @@ export const statesDrain = (line: Pick<TransistorLine, 'states' | 'diode'>): boo
 // verdict (Verdict.missed) and never decides it.
 export type CheckKind = 'physical' | 'advisory' | 'spec';
 
-/** True for the kinds that GATE feasibility. The one home for "hardness" — the leaf
+/** True for the kinds that decide a verdict. The one home for "hardness" — the leaf
  *  verdict, the sweep check collection, and binding-check attribution all consult this
  *  whitelist, so a future advisory kind cannot be silently promoted to hard by a
  *  `!== 'advisory'` blacklist somewhere. */
@@ -651,7 +650,7 @@ export const causeInParent = (blockName: string, cause: string): string =>
   cause === OWN_DEVICE ? blockName : `${blockName}${PATH_SEP}${cause}`;
 
 /** Re-attribute a composed child's warning to its block, so a rolled-up warning points at
- *  the offending one (and a child error still blocks the parent's closed feasibility). */
+ *  the offending one (and a child error still keeps the parent from reading compliant). */
 export function prefixBlockWarning(
   blockName: string,
   w: QAWarning,
@@ -916,11 +915,10 @@ export interface SheetBlockReport {
   required?: readonly RequiredValue[];
   /** This block's items with their statuses (SheetResult.items), named within the block. */
   items?: Item[];
-  /** The verdict of the block at this point, in the words of one point, read from its own items and
-   *  its own document. Its items are the run's list under the block's path (blockLists). Absent where
-   *  the block was not calculated: its own sheet item is withheld. blockOver gives the verdict of the
-   *  block over all points. */
-  verdict?: Verdict<SizedVerdict>;
+  /** The verdict of the block at this point, from its own items, which are the run's list under the
+   *  block's path (blockLists). Absent where the block was not calculated: its own sheet item is
+   *  withheld. blockOver gives the verdict of the block over all points. */
+  verdict?: Verdict;
   /** How the simplified circuit reads the block's device, on a sheet whose tree declares a
    *  simplification: the declaration covering it (`read`; null where none does) and whether the
    *  device is diode-connected as stated, so the declaration leaves it as it is. Present only on a
@@ -1032,7 +1030,7 @@ export interface RangeEndReport {
   items?: Item[];
   /** The end's verdict, from its items (endVerdict). Absent where the engine did not calculate
    *  the end: the design point gives no design, or validation refused the end's entry. */
-  verdict?: Verdict<SizedVerdict>;
+  verdict?: Verdict;
   /** The operating points of the circuit at this end, and whether it leaves the one that is read here (see
    *  SheetResult). */
   operatingPoints?: OperatingPointsReport;
@@ -1414,14 +1412,12 @@ export interface SheetResult {
   items?: Item[];
   /** The verdict of the sheet over every point of this run, which are the design point and each range
    *  end (runVerdict): with the points that decide it, the failed items it rests on and the advisory
-   *  requirements that did not decide it. A run that sizes the design has the words of a design. One
-   *  that checks a sized design at another condition has those of one point, and the worst of its
-   *  points decides. Absent where the engine calculated none of the points. */
-  verdict?: SheetVerdict | SheetVerdict<SizedVerdict>;
+   *  requirements that did not decide it. Absent where the engine calculated none of the points. */
+  verdict?: SheetVerdict;
   /** The verdict of the design point alone, from `items`, as each range end has its own
    *  (RangeEndReport.verdict). Absent on a corner check whose list is one sheet item that is not
    *  ok. */
-  designPoint?: Verdict<SizedVerdict>;
+  designPoint?: Verdict;
   /** The operating points of the circuit, where its known sizes give several. Absent where there is one, and where
    *  not every range of the voltages was tried. */
   operatingPoints?: OperatingPointsReport;
@@ -2117,7 +2113,7 @@ export interface SweepWindow {
 /**
  * A leaf sheet evaluated across a grid of one parameter's [min,max] range: the X samples, each
  * check's relative-margin curve, and the verdict at each point. The classic gm/ID
- * feasibility-region view — wherever every hard check's curve sits at or above zero, the design
+ * chart of margins — wherever every hard check's curve sits at or above zero, the design
  * meets every critical requirement. Empty (`x: []`) where the parameter cannot be swept (SheetSweep.none).
  */
 export interface SheetSweep {
@@ -2127,6 +2123,9 @@ export interface SheetSweep {
    *  as at the design point (SweepOptions.range). Not checked, each sample is the design point
    *  alone and its window is the design point's. */
   range: 'checked' | 'not-checked';
+  /** The sheet has an operating range, and no sample was asked at its ends. Each verdict is then about the
+   *  design point alone. */
+  leavesOutEnds?: true;
   /** Why there is no sample. Present exactly where the parameter cannot be swept. */
   none?: NoSweep;
   x: number[];
@@ -2138,11 +2137,9 @@ export interface SheetSweep {
    *  sample that is not complete were read wherever a solve stopped, so a reader that compares
    *  samples never takes them for a design that merely misses a spec. */
   complete: boolean[];
-  /** Each sample's verdict, parallel to `x`: the verdict of the sheet where the sample was asked at
-   *  every point of the sheet (asksEveryPoint), else the worst of the points that it was asked at, in
-   *  the words of one point; null where the sampler gives none. A pass window is where it is feasible
-   *  or compliant and the sample is complete. */
-  verdicts: (DesignVerdict | SizedVerdict | null)[];
+  /** Each sample's verdict over the points that it was asked at, parallel to `x`; null where the sampler
+   *  gives none. A pass window is where it is compliant and the sample is complete. */
+  verdicts: (DesignVerdict | null)[];
   /** Each sample's reads beyond a table (see OutsideTable, outsideIn), parallel to `x`: empty where
    *  every device was read on its table. A sample with any is the mark of a point the table does
    *  not answer for — its device is not sized, the margins that read it are null, and it is never

@@ -118,7 +118,7 @@ describe('the least headroom of a sheet file', () => {
       margin: expect.closeTo(here - 0.05, 9),
       status: 'pass',
     });
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 
   it('decides the verdict where it is critical, and is named beside it where it is advisory', () => {
@@ -130,7 +130,7 @@ describe('the least headroom of a sheet file', () => {
       `The headroom of transistor M1 is ${(here * 1e3).toFixed(0)} mV, and it must be at least 100 mV.`,
     );
     const { verdict } = run(stack({ headroom: least('100m', 'advisory') }));
-    expect(verdict?.verdict).toBe('feasible');
+    expect(verdict?.verdict).toBe('compliant');
     expect(verdict?.missed).toMatchObject([
       { name: 'least headroom', cause: { data: { transistor: 'M1', hard: false } } },
     ]);
@@ -153,7 +153,7 @@ describe('the least headroom of a sheet file', () => {
       transistor: 'M1',
       status: 'pass',
     });
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 
   it('reads a limit that is an expression, also one of a transistor', () => {
@@ -328,7 +328,7 @@ describe('a least headroom without a number', () => {
     const equations = [{ name: 'V_m', expr: 'sqrt(0 - V_mid)', unit: 'V' }];
     const at = (kind: 'critical' | 'advisory') =>
       run(stack({ equations, headroom: least('V_m', kind) } as Change)).verdict?.verdict;
-    expect(at('advisory')).toBe('feasible');
+    expect(at('advisory')).toBe('compliant');
     expect(at('critical')).toBe('undetermined');
   });
 });

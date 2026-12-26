@@ -191,7 +191,7 @@ export const isOutsideRegion = (
 /**
  * The check of a device's region requirement (see regionRequirement): `abs(vds) >= vdsat` in
  * saturation, `abs(vds) <= vdsat` in triode, with the stated drain voltage and the sizing's vdsat.
- * A physical check like any authored one, so it gates feasibility, sweeps and compliance the same
+ * A physical check like any authored one, so it decides a verdict, a sweep and a corner check the same
  * way. Everything that leaves it without two numbers — no vdsat column, a device that did not
  * size, a region the validator refuses — reads `na`, which a hard check fails closed on.
  *

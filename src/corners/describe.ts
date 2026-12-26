@@ -47,15 +47,17 @@ import {
 import { fingerProblem } from '../sheet/devices';
 import {
   pointerTo,
-  type SizedVerdict,
+  type DesignVerdict,
   type Item,
   type ItemRef,
   type Verdict,
 } from '../sheet/states';
+import { DECIDING } from '../sheet/verdict';
 import {
   conditionKeyId,
   conditionKeyOf,
   conditionOf,
+  countsOf,
   dimensionName,
   sameCondition,
   type CharacterizedDevice,
@@ -170,25 +172,17 @@ const ofAll = (n: number, total: number, what: string): string =>
 
 type Counts = ConditionAggregate['checkedPoints'];
 
-/** The counts of the points, read in one order: compliant, non-compliant, no operating point,
- *  borderline, undetermined. */
-const POINT_ORDER = [
+/** The order in which the counts of the points are read. */
+const POINT_ORDER: readonly DesignVerdict[] = [
   'compliant',
-  'nonCompliant',
-  'noOperatingPoint',
+  'non-compliant',
+  'no-operating-point',
   'borderline',
   'undetermined',
-] as const;
-const POINT_WORD: Record<(typeof POINT_ORDER)[number], SizedVerdict> = {
-  compliant: 'compliant',
-  nonCompliant: 'non-compliant',
-  noOperatingPoint: 'no-operating-point',
-  borderline: 'borderline',
-  undetermined: 'undetermined',
-};
+];
 
-/** A verdict as a clause of the sized design: "is compliant", "has no operating point". */
-const sizedClause = (v: SizedVerdict): { verb: 'is' | 'has'; word: string } =>
+/** A verdict as a clause of the design: "is compliant", "has no operating point". */
+export const verdictClause = (v: DesignVerdict): { verb: 'is' | 'has'; word: string } =>
   v === 'no-operating-point'
     ? { verb: 'has', word: VERDICT_WORDS[v] }
     : { verb: 'is', word: VERDICT_WORDS[v] };
@@ -218,7 +212,7 @@ export function checkedPointsText(counts: Counts): CountText {
     if (present.length) {
       let last: 'is' | 'has' | undefined;
       const clauses = present.map((k, i) => {
-        const { verb, word } = sizedClause(POINT_WORD[k]);
+        const { verb, word } = verdictClause(k);
         const n = counts[k];
         const at = i === 0 ? ofAll(n, total, 'points') : `at ${n}`;
         const lead = verb === last ? '' : `${verb} `;
@@ -226,11 +220,12 @@ export function checkedPointsText(counts: Counts): CountText {
         return t`${lead}${word} ${at}`;
       });
       lines.push(t`The sized design ${andLines(clauses)}.`);
-      if (counts.notCalculated)
+      const missing = counts['not-calculated'];
+      if (missing)
         lines.push(
-          t`The engine did not calculate ${counts.notCalculated === 1 ? '1 point' : `${counts.notCalculated} points`}.`,
+          t`The engine did not calculate ${missing === 1 ? '1 point' : `${missing} points`}.`,
         );
-    } else if (counts.notCalculated)
+    } else if (counts['not-calculated'])
       lines.push(
         t`The engine did not calculate the sized design at any of the ${String(total)} points.`,
       );
@@ -242,45 +237,22 @@ export function checkedPointsText(counts: Counts): CountText {
 function countChip(counts: Counts, what: string): string {
   const total = counts.total;
   if (total === 0) return '';
-  const worse = (['noOperatingPoint', 'nonCompliant', 'undetermined', 'borderline'] as const).find(
-    (k) => counts[k] > 0,
-  );
-  const word = worse
-    ? VERDICT_WORDS[POINT_WORD[worse]]
-    : counts.compliant
-      ? VERDICT_WORDS.compliant
-      : VERDICT_WORDS['not-calculated'];
-  if (total === 1) return word;
-  const n = worse ? counts[worse] : counts.compliant || counts.notCalculated;
-  return `${word} ${ofAll(n, total, what)}`;
+  const worst =
+    DECIDING.find((k) => counts[k] > 0) ?? (counts.compliant ? 'compliant' : 'not-calculated');
+  const word = VERDICT_WORDS[worst];
+  return total === 1 ? word : `${word} ${ofAll(counts[worst], total, what)}`;
 }
 
 /** The verdicts of one run's range ends as a fragment: "compliant at both range ends",
  *  "non-compliant at 1 of 2 range ends", "not calculated at all 4 range ends". Empty where the run
  *  has no range end. It names no condition. */
-export function endCountText(run: ConditionRun): string {
-  const ends = run.points.slice(1);
-  const counts = {
-    compliant: 0,
-    nonCompliant: 0,
-    noOperatingPoint: 0,
-    borderline: 0,
-    undetermined: 0,
-    notCalculated: 0,
-    total: ends.length,
-  };
-  for (const p of ends) {
-    const v = p.verdict?.verdict;
-    const k = POINT_ORDER.find((h) => POINT_WORD[h] === v);
-    counts[k ?? 'notCalculated']++;
-  }
-  return countChip(counts, 'range ends');
-}
+export const endCountText = (run: ConditionRun): string =>
+  countChip(countsOf(run.points.slice(1)), 'range ends');
 
 // --- one point -----------------------------------------------------------------------------
 
-/** A requirement's name as a reader reads it, with its block path, linked to its item. */
-const requirementName = (r: ItemRef): Line => [
+/** The name of a requirement or a value as a reader reads it, with its block path, linked to its item. */
+const fullName = (r: ItemRef): Line => [
   nm(r.path.length ? `${r.path.join('.')}.${r.name}` : r.name, {
     kind: r.kind,
     path: r.path,
@@ -288,16 +260,34 @@ const requirementName = (r: ItemRef): Line => [
   }),
 ];
 
-/** "offset-spec fails", "offset-spec and gain-spec fail", "3 critical requirements fail". */
-function failsClause(failed: Verdict<string>['failed']): Line {
-  const fails = failed.filter((f) => f.cause.kind === 'fails');
-  if (fails.length >= 3) return t`${String(fails.length)} critical requirements fail`;
-  return t`${andLines(fails.map(requirementName))} ${fails.length > 1 ? 'fail' : 'fails'}`;
+/** What a design does not do that was asked of it: "offset-spec fails", "3 critical requirements fail", "gm_id is
+ *  outside its range", "no V(in) gives V(out) = 0.9 V". Different kinds are joined as a list. */
+function missesClause(v: Verdict): Line {
+  const [fails, outside] = (['fails', 'outside-range'] as const).map((kind) =>
+    v.failed.filter((f) => f.cause.kind === kind),
+  );
+  const others = v.failed.filter((f) => !fails.includes(f) && !outside.includes(f));
+  const named = (
+    of: typeof fails,
+    many: string,
+    [one, more]: readonly [string, string],
+  ): Line[] => {
+    if (!of.length) return [];
+    if (of.length >= 3) return [t`${String(of.length)} ${many} ${more}`];
+    return [t`${andLines(of.map(fullName))} ${of.length > 1 ? more : one}`];
+  };
+  return andLines([
+    ...named(fails, 'critical requirements', ['fails', 'fail']),
+    ...named(outside, 'values', ['is outside its range', 'are outside their ranges']),
+    ...distinct(
+      others.map((f) => noPointLine({ ...v, failed: [f] }) ?? withheldClause(pointerTo(f))),
+    ),
+  ]);
 }
 
 /** The clause each failed item gives its verdict ("the engine found no solution for V_tail"),
  *  distinct, joined as a list. */
-const failedClauses = (failed: Verdict<string>['failed']): Line =>
+const failedClauses = (failed: Verdict['failed']): Line =>
   andLines(distinct(failed.map((f) => withheldClause(pointerTo(f)))));
 
 /** What a range end sets, in words: "sets CM_dc to 1 V", with the unit the sheet gives the param. */
@@ -311,14 +301,14 @@ function setsText(set: Readonly<Record<string, number>>, doc?: Pick<LinedSheet, 
 
 /** A verdict of the design at a place, with its reason: the subject ("The sized design", "The
  *  design") and the place ("at ss 125 °C", "there"). */
-function verdictLines(subject: string, v: Verdict<SizedVerdict>, where: Line): Line[] {
-  const { verb, word } = sizedClause(v.verdict);
+function verdictLines(subject: string, v: Verdict, where: Line): Line[] {
+  const { verb, word } = verdictClause(v.verdict);
   const head = t`${subject} ${verb} ${word} ${where}`;
   switch (v.verdict) {
     case 'compliant':
       return [t`${head}.`];
     case 'non-compliant':
-      return [t`${head}, because ${noPointLine(v) ?? failsClause(v.failed)}.`];
+      return [t`${head}, because ${noPointLine(v) ?? missesClause(v)}.`, ...simplifiedHint(v)];
     case 'no-operating-point': {
       const first = v.failed[0];
       const line = first ? findingLines(describe(failedItem(first)))[0] : undefined;
@@ -693,7 +683,7 @@ export function conditionIssueText(
             t`Choose the condition at which the engine sizes the design.`,
           ]);
     case 'unrecorded-hold': {
-      const names = andLines(issue.names.map(requirementName));
+      const names = andLines(issue.names.map(fullName));
       return said([
         t`The check at ${where} holds ${names} at the gate voltage of the design run.`,
         t`The design run recorded no gate voltage for ${issue.names.length > 1 ? 'them' : 'it'}.`,

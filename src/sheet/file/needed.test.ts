@@ -34,7 +34,7 @@ describe('a gm that a transistor has to give', () => {
   it('sets the current at a typed gm/ID, as gm divided by gm/ID', () => {
     const { values, verdict } = run(searching('I1', 'A', { required: { 'M1.gm': GM } }));
     expect(values.I1 / (GM / 12)).toBeCloseTo(1, 9);
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
   });
 
   it('sets the current where the line of the transistor states the gm', () => {
@@ -56,8 +56,11 @@ describe('a gm that a transistor has to give', () => {
       const { verdict, items } = run(amplifier({ params, transistors, checks: [] }));
       return [verdict!.verdict, ...verdictReason(verdict!, items!).map(lineText)];
     };
-    expect(at(1e-4)).toEqual(['feasible']);
-    expect(at(1e-5)).toEqual(['infeasible', 'I1 = 20\u00a0µA, but its range ends at 10\u00a0µA.']);
+    expect(at(1e-4)).toEqual(['compliant']);
+    expect(at(1e-5)).toEqual([
+      'non-compliant',
+      'I1 = 20\u00a0µA, but its range ends at 10\u00a0µA.',
+    ]);
   });
 
   it('is in the list of what the sheet requires, with the value that the transistor has', () => {
@@ -90,7 +93,7 @@ describe('a gm that a transistor has to give', () => {
     );
     const { verdict, items } = run(amplifier({ params, checks: [], required: { 'M1.gm': GM } }));
     expect([verdict!.verdict, ...verdictReason(verdict!, items!).map(lineText)]).toEqual([
-      'infeasible',
+      'non-compliant',
       'M1.gm = 240\u00a0µS needs gm_id_in = 12\u00a0S/A, but its range ends at 10\u00a0S/A.',
     ]);
   });
@@ -107,7 +110,7 @@ describe('a gm that a transistor has to give', () => {
       required: { ...sheet.required, 'in.gm': typed.in__gm },
     } as FileSheet);
     expect(values.g / typed.in__gm_id).toBeCloseTo(1, 2);
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
   });
 
   /** The OTA with one gm/ID for some transistors, and with a gm that one of them has to give. */
@@ -125,14 +128,14 @@ describe('a gm that a transistor has to give', () => {
     const { values, verdict } = sharing(/M[135]/, 'find', { 'M5.gm': typed.values.M5__gm });
     expect(values.g / 11).toBeCloseTo(1, 9);
     expect(values.M3__W / typed.values.M3__W).toBeCloseTo(1, 6);
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
   });
 
   it('sets a gm/ID where a search finds the current', () => {
     const typed = sharing(/M1/, 11);
     const { values, verdict } = sharing(/M1/, 'find', { 'M1.gm': typed.values.M1__gm });
     expect(values.g / 11).toBeCloseTo(1, 5);
-    expect(verdict!.verdict).toBe('feasible');
+    expect(verdict!.verdict).toBe('compliant');
   });
 
   it('sets the gm/ID of a transistor in a block, inside the gm/IDs that its table holds', () => {

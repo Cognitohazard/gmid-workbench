@@ -338,6 +338,10 @@ export function openEntries({ toCorrect, left, choices }: FileRows): OpenEntries
   return choices.count ? { ...choices, kind: 'choice open' } : undefined;
 }
 
+/** What is left open in a few words, such as "2 left to set". */
+export const countText = ({ kind, items, count = items.length }: OpenEntries): string =>
+  `${count} ${kind === 'choice open' && count > 1 ? 'choices open' : kind}`;
+
 /** A few words under a field, such as "V(out) sets it", where `by` leads to V(out). */
 export interface Note {
   readonly by?: Item;

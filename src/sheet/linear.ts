@@ -106,6 +106,28 @@ class Total {
     else this.#largest.delete(m);
   }
 
+  /** Adds k·p. `lost` is how many times larger the largest number that went into `k` is than `k`. */
+  addPoly(p: Poly, k = 1, lost = 1): this {
+    const sizes = LARGEST.get(p);
+    for (const [m, c] of p)
+      this.add(m, k * c, Math.abs(k) * Math.max(sizes?.get(m) ?? 0, lost * Math.abs(c)));
+    return this;
+  }
+
+  /** Takes `pivot` away with a multiple of `row`. Gives the factor of `row`, and how much it lost (addPoly). */
+  eliminate(pivot: string, row: Poly): readonly [k: number, lost: number] | undefined {
+    const c = this.#sum.get(pivot);
+    if (c === undefined) return undefined;
+    // What rounding took from either coefficient is in their quotient, and so in each product with it.
+    const by = row.get(pivot)!;
+    const lost = Math.max(
+      (this.#largest.get(pivot) ?? Math.abs(c)) / Math.abs(c),
+      largestOf(row, pivot, by) / Math.abs(by),
+    );
+    this.addPoly(row, -c / by, lost);
+    return [-c / by, lost];
+  }
+
   get poly(): Poly {
     if (this.#largest.size) LARGEST.set(this.#sum, this.#largest);
     return this.#sum;
@@ -113,11 +135,7 @@ class Total {
 }
 
 /** The polynomial a + k·b, without each monomial that cancels to zero. */
-export function add(a: Poly, b: Poly, k = 1): Poly {
-  const out = new Total(a);
-  for (const [m, c] of b) out.add(m, k * c, Math.abs(k) * largestOf(b, m, c));
-  return out.poly;
-}
+export const add = (a: Poly, b: Poly, k = 1): Poly => new Total(a).addPoly(b, k).poly;
 
 /** The monomials of a polynomial that `nameOf` gives a name, by these names. */
 export function picked(p: Poly, nameOf: (m: string) => string | undefined): Poly {
@@ -347,9 +365,6 @@ export function selectorRoot(
   return undefined;
 }
 
-/** The size below which what is left of a sum is rounding and no term, relative to its largest summand. */
-const RANK_TOL = 1e-9;
-
 /** The rank of a list of linear forms (rankOf). */
 export interface Rank {
   readonly rank: number;
@@ -370,80 +385,40 @@ export interface Rank {
  * capacitance of 1 pF has 1 beside 1e12.
  */
 export function rankOf(rows: readonly Poly[]): Rank {
-  const basis: {
-    readonly pivot: string;
-    readonly row: Tally<string>;
-    readonly from: Tally<number>;
-  }[] = [];
+  const basis: { readonly pivot: string; readonly row: Poly; readonly from: Poly }[] = [];
   const independent: number[] = [];
   const sums: { row: number; of: number[] }[] = [];
   rows.forEach((original, i) => {
-    const row: Tally<string> = new Map();
-    addTo(row, tallyOf(original));
-    // The rows of the list that it is a sum of, with their factors.
-    const from: Tally<number> = new Map();
+    const left = new Total(original);
+    // The rows of the list that it is a sum of, by index, with their factors.
+    const from = new Total();
     for (const b of basis) {
-      const c = row.get(b.pivot)?.c;
-      if (c === undefined) continue;
-      const k = -c / b.row.get(b.pivot)!.c;
-      addTo(row, b.row, k);
-      row.delete(b.pivot);
-      addTo(from, b.from, k);
+      const factor = left.eliminate(b.pivot, b.row);
+      if (factor) from.addPoly(b.from, ...factor);
     }
+    const row = left.poly;
     if (row.size === 0) {
-      sums.push({ row: i, of: [...from.keys()].sort((a, b) => a - b) });
+      sums.push({ row: i, of: [...from.poly.keys()].map(Number).sort((a, b) => a - b) });
       return;
     }
     let pivot = '';
     let best = 0;
-    for (const [m, { c }] of row)
+    for (const [m, c] of row)
       if (m !== '' && (Math.abs(c) > best || (Math.abs(c) === best && m < pivot))) {
         best = Math.abs(c);
         pivot = m;
       }
-    addTo(from, new Map([[i, { c: 1, size: 1 }]]));
-    basis.push({ pivot, row, from });
+    basis.push({ pivot, row, from: from.addPoly(atomPoly(`${i}`)).poly });
     independent.push(i);
   });
-  return {
-    rank: basis.length,
-    independent,
-    basis: basis.map(({ pivot, row }) => ({ pivot, row: polyOf(row) })),
-    sums,
-  };
+  return { rank: basis.length, independent, basis, sums };
 }
 
 /** What is left of a form where each row of `basis` (rankOf) is zero. Two forms that the rows make equal
  *  leave the same. */
 export function reducedBy(form: Poly, { basis }: Pick<Rank, 'basis'>): Poly {
-  const left = tallyOf(form);
+  const left = new Total(form);
   // A row has no pivot of the rows before it, so each pivot that goes stays out.
-  for (const { pivot, row } of basis) {
-    const c = left.get(pivot)?.c;
-    if (c !== undefined) addTo(left, tallyOf(row), -c / row.get(pivot)!);
-  }
-  return polyOf(left);
-}
-
-/** Sums by key, each with the size of its largest summand. */
-type Tally<K> = Map<K, { readonly c: number; readonly size: number }>;
-
-const tallyOf = (of: Poly): Tally<string> =>
-  new Map([...of].map(([m, c]) => [m, { c, size: largestOf(of, m, c) }]));
-
-const polyOf = (sums: Tally<string>): Poly => {
-  const out = new Total();
-  for (const [m, { c, size }] of sums) out.add(m, c, size);
-  return out.poly;
-};
-
-/** Adds `k` times `b` to `a`, and leaves out each sum of which only rounding is left. */
-function addTo<K>(a: Tally<K>, b: Tally<K>, k = 1): void {
-  for (const [m, by] of b) {
-    const was = a.get(m);
-    const c = (was?.c ?? 0) + k * by.c;
-    const size = Math.max(was?.size ?? 0, Math.abs(k) * by.size);
-    if (Math.abs(c) > RANK_TOL * size) a.set(m, { c, size });
-    else a.delete(m);
-  }
+  for (const { pivot, row } of basis) left.eliminate(pivot, row);
+  return left.poly;
 }

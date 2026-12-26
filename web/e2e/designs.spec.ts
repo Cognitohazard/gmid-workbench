@@ -38,21 +38,20 @@ test('each design of a sheet keeps its numbers and its undo, and a reload brings
   await pick('+ design');
   await expect(trigger).toHaveText(/^design 2/);
   await expect(field('gm/ID of M1')).toHaveValue('');
-  await expect(verdictLine).not.toContainText('Feasible');
+  await expect(verdictLine).not.toContainText('Compliant');
   await expect(button(page, 'Undo')).toHaveAttribute('aria-disabled', 'true');
   await type('gm/ID of M1', '20');
 
   await trigger.click();
   await expect(trigger.locator('.qsym')).toHaveText('design 2');
-  await expect(lines).toHaveCount(4);
+  // My library has the sheet with the numbers of the file, so the list has no example.
+  await expect(lines).toHaveCount(3);
   await expect(lines.nth(0)).toHaveText(/^design 1\s*SR ≥ 5\sV\/µs, .* more$/);
   await expect(lines.nth(1)).toHaveText(/^design 2\s*rename$/);
-  // The sheet went into My library with its numbers, so it has an example.
-  await expect(lines.nth(2)).toHaveText(/^example\s*SR ≥ 5\sV\/µs, .* more$/);
-  await expect(lines.nth(3)).toHaveText('+ design');
+  await expect(lines.nth(2)).toHaveText('+ design');
   await lines.nth(0).click();
   await expect(field('gm/ID of M1')).toHaveValue('15');
-  await expect(verdict(page)).toHaveAttribute('data-verdict', 'feasible');
+  await expect(verdict(page)).toHaveAttribute('data-verdict', 'compliant');
 
   // `Undo` belongs to the open design, and it never opens another one.
   await button(page, 'Undo').click();
@@ -80,12 +79,28 @@ test('a changed connection stays in the open design, and the others keep their v
   await button(page, 'Keep').click();
   // An expression belongs to the sheet.
   await type('gm/ID of M3', 'M1.gm_id');
-  await expect(verdict(page)).toHaveAttribute('data-verdict', /feasible|non-compliant/);
+  await expect(verdict(page)).toHaveAttribute('data-verdict', /^(non-)?compliant$/);
   await pick('kept');
   await expect(trigger).toHaveText(/^kept \d\d:\d\d/);
   await expect(field('gm/ID of M3')).toHaveValue('8');
   await pick('design 1');
   await expect(field('gm/ID of M3')).toHaveValue(/M1/);
+});
+
+test('the file of a design has its name where the sheet has several', async ({ page }) => {
+  await open(page, whole());
+  const { pick } = list(page);
+  const saved = async (): Promise<string> => {
+    const file = page.waitForEvent('download');
+    await shown(page).locator('[data-export-menu] > summary').click();
+    await shown(page).getByRole('menuitem', { name: 'design, with its sheet' }).click();
+    return (await file).suggestedFilename();
+  };
+  const alone = await saved();
+  await button(page, 'Keep').click();
+  expect(await saved()).toBe(alone.replace('.json', '-design-1.json'));
+  await pick('kept');
+  expect(await saved()).toMatch(/-kept-\d\d-\d\d\.json$/);
 });
 
 test('the open design is renamed in its line, and two designs never have one name', async ({

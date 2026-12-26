@@ -17,7 +17,7 @@ import {
   type DeviceResolver,
 } from './circuit';
 import { isLine, mapMembers, type LinedSheet } from './lines';
-import type { SolveOptions } from './search';
+import type { SolveOptions } from './solvecontext';
 import type { Settings } from './settings';
 import { atRangeEnd, sizedDesign } from './sized';
 import { hasDesign } from './states';

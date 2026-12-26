@@ -22,9 +22,9 @@ const decidedBy = (res: SheetResult) =>
   res.verdict!.failed.map((i) => [i.kind, [...i.path, i.name].join('.'), i.end]);
 
 describe('a sheet with a mistake', () => {
-  it('is feasible without it', () => {
+  it('is compliant without it', () => {
     const res = changed();
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(endsOf(res)).toEqual(['compliant', 'compliant']);
   });
 

@@ -87,7 +87,7 @@ describe('the order of the calculation', () => {
 
   it('takes a drain voltage from the current that the line of the transistor states', () => {
     const res = runSheet(loaded({ id: 'I', gm_id: 12 }), table);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.V_out).toBeCloseTo(0.6, 12);
     expect(m1Of(res).sizing?.bias?.vds).toBeCloseTo(0.6, 12);
   });
@@ -165,7 +165,7 @@ describe('a pair of values in a sheet and its block', () => {
     const res = evaluateSheet(pair(['P - 0.01*b.Q', 0.34], ['Q/10 - P_in', -0.3]), table);
     expect(res.values.P).toBeCloseTo(0.31 / 0.9, 12);
     expect(res.values.b__Q).toBeCloseTo(10 * (0.31 / 0.9 - 0.3), 12);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 
   it('is found also where the value of the block has a root over a part of the range only', () => {
@@ -179,7 +179,7 @@ describe('a pair of values in a sheet and its block', () => {
     expect(P ** 3 - 0.01 * Q).toBeCloseTo(0.34 ** 3, 5);
     expect(Q + Q ** 3).toBeCloseTo(20 * (P - 0.3), 5);
     expect(P).toBeCloseTo(0.3608, 4);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     // One of the two is the outer value, and both are named by their path from the sheet.
     const found = itemOf(res, 'P');
     expect(found?.status === 'ok' && found.attributes).toMatchObject({
@@ -356,12 +356,12 @@ describe('a calculated node voltage that the circuit does not allow', () => {
   const child = 'stages/cs-amp-diode-load.json';
   const beyond = {
     status: 'failed',
-    cause: { kind: 'outside-range', data: { end: 'min', limit: 0, node: { least: 0, most: 0.5 } } },
+    cause: { kind: 'impossible', data: { limit: 0, node: { least: 0, most: 0.5 } } },
   };
   const top = runSheet(withParams(sheet(child), { VDD: 0.5 }), table);
 
-  it('proves that no design exists, and names the range that the nodes around it permit', () => {
-    expect(top.verdict?.verdict).toBe('infeasible');
+  it('proves that there is no operating point, and names the range that the nodes around it permit', () => {
+    expect(top.verdict?.verdict).toBe('no-operating-point');
     expect(itemOf(top, 'V(out)')).toMatchObject(beyond);
     // The load does not read the output, so its voltage is known.
     expect(top.values.load__vgs).toBeGreaterThan(0.5);
@@ -385,6 +385,6 @@ describe('a calculated node voltage that the circuit does not allow', () => {
       table,
     );
     expect(itemOf(inside, 'V(amp.out)')).toMatchObject(beyond);
-    expect(inside.verdict?.verdict).toBe('infeasible');
+    expect(inside.verdict?.verdict).toBe('no-operating-point');
   });
 });

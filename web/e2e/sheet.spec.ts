@@ -102,7 +102,7 @@ for (const title of [
   'NMOS noise & matching',
   'NMOS cascode (gain-boosted output)',
 ])
-  test(`design sheet: a sweep of ${title} gives a feasible window, and its choice stays after a reload`, async ({
+  test(`design sheet: a sweep of ${title} gives a window of compliant designs, and its choice stays after a reload`, async ({
     page,
   }) => {
     const errors = errorsOf(page);
@@ -112,7 +112,7 @@ for (const title of [
     await sheetTab(lastPanel(page), 'sweep');
     await pickSweep(lastPanel(page), 'gm_id');
     await expect(lastPanel(page).locator('.pchart canvas')).toBeVisible();
-    await expect(lastPanel(page).locator('.feas')).toContainText('feasible');
+    await expect(lastPanel(page).locator('.feas')).toContainText('compliant');
 
     await page.reload();
     await loadDemo(page);
@@ -236,7 +236,7 @@ test('design sheet: the sheets of the library open from the menu of a panel, and
   await addSheet(page, 'CS amp, current-source load');
   const sp = lastPanel(page);
   await expect(titleOf(sp)).toHaveValue('CS amp, current-source load');
-  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'feasible');
+  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'compliant');
   await expect(sp.locator('.requirement').first()).toContainText('≥');
   await expect(sp.locator('.equations math msub').first()).toBeVisible();
 
@@ -267,7 +267,7 @@ test('design sheet: a p-channel table with signed voltages sizes the loads, with
   await selectTable(page, 'nmos_demo');
   await addSheet(page, '5T OTA');
   const sp = lastPanel(page);
-  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', /^(feasible|non-compliant)$/);
+  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', /^(compliant|non-compliant)$/);
   for (const name of ['ldr', 'ld']) await expect(widthOf(sp, name)).toHaveText(WIDTH);
   await expect(sp.locator('[data-warnings]')).toHaveCount(0);
 });
@@ -484,7 +484,7 @@ test('My library: a loaded sheet joins it, a block can use it, and a sheet that 
     await expect(titleOf(lastPanel(page))).toHaveValue('My top');
     await expect(lastPanel(page).locator('[data-row="blocks.0"]')).toContainText('user/my-block');
     await expect(requirement(lastPanel(page), 'z')).toContainText('7');
-    await expect(verdictOf(lastPanel(page))).toHaveAttribute('data-verdict', 'feasible');
+    await expect(verdictOf(lastPanel(page))).toHaveAttribute('data-verdict', 'compliant');
   };
   await isRight();
   await page.reload();
@@ -719,7 +719,7 @@ test('design sheet: another sheet of the same title never shows the verdict of t
   await page.keyboard.press('Escape');
   await pickQuantity(list, twins[0]);
   await takeExample(sp);
-  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'feasible');
+  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'compliant');
 
   await holdCalculations(page);
   await pickQuantity(list, twins[1]);
@@ -951,7 +951,7 @@ test('design sheet: a value whose search fails has no number, nor has what reads
   await load(page, 'failed-search.json', FAILED_SEARCH);
   const sp = lastPanel(page);
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /Infeasible at tt: .*needs .* of at least 24\.5, but its range ends at 1\./,
+    /Non-compliant at tt: .*needs .* of at least 24\.5, but its range ends at 1\./,
   );
   await expect(outcome(requirement(sp, 'u'))).toHaveAccessibleName('met');
   await expect(outcome(requirement(sp, 'z'))).toHaveAccessibleName('not calculated');
@@ -976,7 +976,7 @@ test('design sheet: a sweep past the end of the table says where the table ends,
   await loadDemo(page);
   await load(page, 'edge.json', EDGE);
   const sp = lastPanel(page);
-  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'feasible');
+  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'compliant');
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'VD');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
@@ -1203,7 +1203,7 @@ test('sheet panel: the verdict leads with one reason, and the description opens 
 
   await sheetTab(sp, 'design');
   await typeValue(sp, 'offset', '30m');
-  await expect(lead).toContainText(/^\s*Feasible at tt/);
+  await expect(lead).toContainText(/^\s*Compliant at tt/);
   // With the output at 1.3 V the tail node has to be at 0.99 V, past what the tables hold.
   await typeValue(sp, 'V(out)', '1.3');
   await typeValue(sp, 'V(vinp)', '1.7');
@@ -1253,7 +1253,7 @@ test('design sheet: units that do not agree have a line, and missing units have 
   await expect(sp.locator('[data-file-design]').getByText(/^This gives /)).toHaveText([
     'This gives S, not Hz.',
   ]);
-  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'feasible');
+  await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'compliant');
   await sheetTab(sp, 'details');
   await sp.locator('[data-range-notes] summary').click();
   await expect(sp.locator('[data-units-note]')).toHaveText('Cx has no unit · px not checked');

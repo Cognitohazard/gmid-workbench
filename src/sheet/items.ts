@@ -80,12 +80,10 @@ import {
 import {
   failsCause,
   isImposed,
-  isOutsideRange,
   pointerTo,
   type AtEnd,
   type Attributes,
   type RunPoint,
-  type SizedVerdict,
   type Verdict,
   type NotReadData,
   type OutsideTableData,
@@ -99,15 +97,11 @@ import {
   type UnevaluableAt,
   type WithheldOn,
 } from './states';
-import {
-  endEntryNotWellFormed,
-  atPoint,
-  sizedVerdictOf,
-  sheetVerdictOf,
-  verdictOf,
-  worstOf,
-  type PointChecked,
-} from './verdict';
+import { endEntryNotWellFormed, verdictOf, verdictOver, type PointChecked } from './verdict';
+
+/** Whether a value is outside its range, or one that the circuit cannot take. */
+const isMissed = (i: Item): boolean =>
+  i.status === 'failed' && (i.cause.kind === 'outside-range' || i.cause.kind === 'impossible');
 
 /** What a list of items is about: a sheet, or a transistor. */
 type At = LinedSheet | TransistorLine;
@@ -371,9 +365,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     if (again(p.name)) continue;
     const w = written.find(
       (i) =>
-        !i.path.length &&
-        i.name === p.name &&
-        (i.kind === 'search' || isOutsideRange(i) || isImposed(i)),
+        !i.path.length && i.name === p.name && (i.kind === 'search' || isMissed(i) || isImposed(i)),
     );
     if (w) {
       out.push(w);
@@ -539,7 +531,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   }
   for (const name of calculated.keys()) list(name);
   // The voltage of a node that the circuit cannot take. No entry declares it.
-  out.push(...written.filter((i) => isOutsideRange(i) && i.cause.data.node));
+  out.push(...written.filter((i) => i.kind === 'value' && isMissed(i) && !out.includes(i)));
   // In the order of the file: the sheet, its params, its device and its equations, and then its parts
   // that are not supported.
   const names = [...params, { name: OWN_DEVICE }, ...equations].map((x) => x.name);
@@ -2066,22 +2058,6 @@ const advisoryIn = (sheet: LinedSheet): ReadonlySet<string> =>
     ),
   );
 
-/**
- * The equations of a sheet that no requirement and no output reads, directly or through other
- * equations (readEquations). Whether such a value, where it fails or is withheld, makes the verdict
- * undetermined or only shows as not calculated is not yet ruled (OPEN_RULINGS.unreadValue); this is
- * the one place that says which values it is about. A transistor has no equation.
- */
-export function unreadValues(at: At | undefined): ReadonlySet<string> {
-  if (!at || isLine(at) || !Array.isArray(at.equations)) return new Set();
-  const read = readEquations(at);
-  return new Set(at.equations.map((e) => e?.name).filter((n) => !read.has(n)));
-}
-
-/** unreadValues for the verdict on `items`, which asks only after a value that gives no number. */
-const unreadIn = (at: At | undefined, items: readonly Item[]): ReadonlySet<string> =>
-  items.some((i) => i.kind === 'value' && i.status !== 'ok') ? unreadValues(at) : new Set();
-
 /** The equations of a sheet that only advisory requirements read, directly or through other
  *  equations. Where one gives no number, it decides nothing, as those requirements decide nothing
  *  (Status.advisory). */
@@ -2132,21 +2108,18 @@ export const isNotCalculated = (items: readonly Item[]): boolean =>
   items[0].status === 'withheld' &&
   items[0].on.some((o) => o.frame === 'design');
 
-/** The verdict of a range end, from its list, in a sized design's words (sizedVerdictOf). An end
- *  whose own entry gives no values to run at has one sheet item, failed, so it is undetermined.
+/** The verdict of a range end, from its list. An end whose own entry gives no values to run at has one sheet
+ *  item, failed, so it is undetermined.
  *  Absent where the engine did not calculate the end: its list waits on the design point
  *  (isNotCalculated), or its own entry is not well formed (endEntryNotWellFormed), wherever its sheet
  *  item is in the list. */
-export function endVerdict(
-  items: readonly Item[] | undefined,
-  sheet: At | undefined,
-): Verdict<SizedVerdict> | undefined {
+export function endVerdict(items: readonly Item[] | undefined): Verdict | undefined {
   if (!items?.length) return undefined;
   if (items.length === 1 && items[0].kind === 'sheet' && items[0].status === 'withheld')
     return undefined;
   // An end whose own entry is not well formed is not calculated, though the engine ran it.
   if (endEntryNotWellFormed(items)) return undefined;
-  return sizedVerdictOf(items, unreadIn(sheet, items));
+  return verdictOf(items);
 }
 
 /** How one point was asked. */
@@ -2157,13 +2130,11 @@ interface PointAsked {
   readonly simplified?: readonly Item[] | undefined;
 }
 
-/** The verdict of one point of a sheet or of a block, from its own list, in the words of one point. */
+/** The verdict of one point of a sheet or of a block, from its own list. */
 const pointVerdict = (
   items: readonly Item[],
-  sheet: At | undefined,
   { held = false, simplified }: PointAsked,
-): Verdict<SizedVerdict> | undefined =>
-  held ? endVerdict(items, sheet) : atPoint(verdictOf(items, unreadIn(sheet, items), simplified));
+): Verdict | undefined => (held ? endVerdict(items) : verdictOf(items, simplified));
 
 /** The items of the block at `path` in a list, named within the block: the list's items under that
  *  path, the path taken off them and off what each withheld one waits on. An item outside the block keeps
@@ -2191,8 +2162,8 @@ function itemsWithin(items: readonly Item[], path: readonly string[]): Item[] {
 /**
  * Each block report of a run with its own list taken from the run's list (one list: a block's
  * card, its verdict and the sheet's list say the same), and its verdict at this point formed from
- * that list and the block's own sheet, as the verdict of the sheet is there (pointVerdict). No verdict
- * where the block was not calculated: its own sheet item is withheld. Nested blocks the same.
+ * that list, as the verdict of the sheet is there (pointVerdict). No verdict where the block was not
+ * calculated: its own sheet item is withheld. Nested blocks the same.
  */
 export function blockLists(
   sheet: At | undefined,
@@ -2221,7 +2192,7 @@ export function blockLists(
     const self = own.find(ownSheet);
     const simplified = asked.simplified && itemsWithin(asked.simplified, at);
     const verdict =
-      self && self.status !== 'withheld' && pointVerdict(own, inside, { ...asked, simplified });
+      self && self.status !== 'withheld' && pointVerdict(own, { ...asked, simplified });
     const below = blockLists(inside, items, b.blocks, asked, at);
     // What a check waits on can lie outside the block, so its reason is read in the run's list too. A
     // row of a transistor names the transistor, as its sheet does.
@@ -2239,7 +2210,7 @@ export function blockLists(
   });
 }
 
-/** What runVerdict reads besides the sheet and the design point's list. */
+/** What runVerdict reads besides the design point's list. */
 interface RunVerdictOptions extends PointAsked {
   /** The range ends that the run was asked at. */
   readonly ends?: readonly RangeEndReport[];
@@ -2256,31 +2227,29 @@ const onceEach = <R extends AtEnd>(items: readonly R[]): R[] => {
   });
 };
 
-/** The verdict of one run and of its design point, from its sheet, its design point's list and its
- *  range ends: the one place where they are formed, so the values that no requirement and no output
- *  reads (unreadValues) are always the sheet's own. Neither is present where the engine calculated
- *  no point. */
+/** The verdict of one run and of its design point, from the list of its design point and its range ends.
+ *  Neither is present where the engine calculated no point. */
 export function runVerdict(
-  sheet: At | undefined,
   design: readonly Item[],
   { ends = [], simplified, held = false }: RunVerdictOptions = {},
 ): Pick<SheetResult, 'verdict' | 'designPoint'> {
-  const designPoint = pointVerdict(design, sheet, { held, simplified });
+  const designPoint = pointVerdict(design, { held, simplified });
   const at = <R extends ItemRef>(end: string, items: readonly R[] = []): AtEnd<R>[] =>
     items.map((i) => ({ ...i, end }));
   // An end that waits for a borderline design point leaves the word to it.
   const isWaiting = (e: RangeEndReport): boolean =>
     designPoint?.verdict === 'borderline' && !!e.items && isNotCalculated(e.items);
-  const points: PointChecked<RunPoint>[] = [
-    { at: {}, sized: !held, ...(designPoint ? { verdict: designPoint } : {}) },
-    ...ends
-      .filter((e) => !isWaiting(e))
-      .map((e) => ({
-        at: { rangeEnd: e.name },
-        ...(e.verdict ? { verdict: e.verdict } : {}),
-      })),
-  ];
-  const over = held ? worstOf(points) : sheetVerdictOf(points);
+  const own: PointChecked<RunPoint> = {
+    at: {},
+    ...(designPoint ? { verdict: designPoint } : {}),
+  };
+  const points = ends
+    .filter((e) => !isWaiting(e))
+    .map((e) => ({
+      at: { rangeEnd: e.name },
+      ...(e.verdict ? { verdict: e.verdict } : {}),
+    }));
+  const over = verdictOver([own, ...points], own);
   if (!over) return {};
   const decides = new Set(over.decidedBy.map((p) => p.rangeEnd));
   const failed: Verdict['failed'][number][] = [
@@ -2314,9 +2283,9 @@ export function runVerdict(
   };
 }
 
-/** Whether the samples of a sweep are asked at every point of the sheet, so that a sample has the
- *  verdict of the sheet: a sweep that leaves the range ends out has only its design point. */
-export const asksEveryPoint = (
+/** Whether a sweep leaves out the ends of the operating range that the sheet has (SheetSweep.leavesOutEnds). */
+export const endsLeftOut = (
   sheet: Parameters<typeof rangePoints>[0],
   range: SheetSweep['range'],
-): boolean => range === 'checked' || !rangePoints(sheet).length;
+): Pick<SheetSweep, 'leavesOutEnds'> =>
+  range === 'not-checked' && rangePoints(sheet).length ? { leavesOutEnds: true } : {};

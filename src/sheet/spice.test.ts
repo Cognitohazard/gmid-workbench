@@ -171,7 +171,7 @@ describe('the header of a sized netlist', () => {
     };
     const header = (d: LinedSheet): string => sizedNetlist(d, runSheet(d, table)).verdict;
     expect(header(doc)).toBe('non-compliant');
-    expect(header(soft)).toBe('feasible');
+    expect(header(soft)).toBe('compliant');
     // An equation reads a name no entry declares, and every requirement holds.
     expect(header(ghost)).toBe('undetermined');
   });
@@ -222,8 +222,10 @@ describe('the value of a capacitor', () => {
     const { res, value } = drawn(loaded(ota, 'CL + in.cgg'), 'CL');
     expect(errors(res)).toEqual([]);
     expect(value).toBe(res.values.CL + res.values.in__cgg);
-    // Nothing else moves: the run is the one with the capacitor at its typed value.
-    expect(res.values).toEqual(drawn(loaded(ota, 'CL'), 'CL').res.values);
+    // Beside it, only what reads the capacitance of the output moves.
+    const typed = drawn(loaded(ota, 'CL'), 'CL').res.values;
+    const moved = Object.keys(typed).filter((k) => res.values[k] !== typed[k]);
+    expect(moved.sort()).toEqual(['C(out)', 'GBW', 'PM', 'fu', 'p_out', 'u_mir']);
     const byNode = drawn(loaded(ota, 'CL*V(tail)'), 'CL');
     expect(errors(byNode.res)).toEqual([]);
     expect(byNode.value).toBe(res.values.CL * res.values['V(tail)']);

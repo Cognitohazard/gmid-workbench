@@ -18,8 +18,10 @@ import {
   calculatedDesign,
   countedDesign,
   pairedConditions,
+  missedIn,
   primaryFor,
   resultRows,
+  whyNot,
   widthRows,
   type Design,
   type ResultCell,
@@ -78,7 +80,7 @@ describe('the results of two designs', () => {
 
   it('stand at the worst point of each design, with the difference in percent of the first', () => {
     const kept = designOf(withParam('gm_id_in', { value: 15 }));
-    expect([kept.verdict, now.verdict]).toEqual(['feasible', 'feasible']);
+    expect([kept.verdict, now.verdict]).toEqual(['compliant', 'compliant']);
     expect(resultRows(kept, now, true).map(inLine)).toMatchInlineSnapshot(`
       [
         "A0 ≥ 15 | pass 24.95 at V(out) = 700 mV | pass 19.88 at V(out) = 700 mV | −20 %",
@@ -165,6 +167,58 @@ describe('the results of two designs', () => {
     expect(inLine(resultRows(all, all, true)[0])).toMatchInlineSnapshot(
       `"A0 ≥ 15 | pass 19.88 at tt, V(out) = 700 mV | pass 19.88 at tt, V(out) = 700 mV | 0 %"`,
     );
+  });
+
+  it('say why a verdict is what it is, by the missed requirements or by the first point without an answer', () => {
+    const [first] = checks;
+    const missed = designOf(amplifier({ checks: [{ ...first, rhs: '1000' }] }));
+    expect(missed.verdict).toBe('non-compliant');
+    expect(missedIn(missed).map(({ nameHtml }) => htmlPlain(nameHtml))).toEqual(['A0']);
+    expect(whyNot(missed, device)).toBeUndefined();
+
+    // A miss that is smaller than the error of the table makes the design borderline.
+    const runs = missed.runs.map((run) => ({
+      ...run,
+      points: run.points.map((p) => ({
+        ...p,
+        verdict: { ...p.verdict!, verdict: 'borderline' as const, notCompared: undefined },
+      })),
+    }));
+    const near = calculatedDesign(missed, runs, device, {
+      check: () => ({ within: { margin: '−1 %', error: '2 %' } }),
+    });
+    expect(near.verdict).toBe('borderline');
+    expect(missedIn(near).map(({ nameHtml }) => htmlPlain(nameHtml))).toEqual(['A0']);
+
+    const at = (lhs: string): Design => designOf(amplifier({ checks: [{ ...first, lhs }] }));
+    const open = at('A0*sqrt(-1)');
+    expect(open.verdict).toBe('undetermined');
+    expect(whyNot(open, device)).toEqual({ text: 'The left side of gain gives no number.' });
+    expect(whyNot(at('A0 + sqrt(1 - V(out))'), device)).toEqual({
+      at: expect.stringMatching(/^V\(out\)\s=\s1\.1\sV$/),
+      text: 'The left side of gain gives no number.',
+    });
+    expect([missedIn(now), whyNot(now, device)]).toEqual([[], undefined]);
+
+    // At this width, the gm/ID of M1 is about 12 /V. No requirement fails.
+    const [m1, m2] = transistors;
+    const outside = designOf({
+      ...withParam('gm_id_in', { value: 'find', range: { min: 6, max: 8 } }),
+      transistors: [{ ...m1, W: 1.5e-6 }, m2],
+    });
+    expect([outside.verdict, missedIn(outside)]).toEqual(['non-compliant', []]);
+    expect(whyNot(outside, device)?.text).toMatch(
+      /needs gm_id_in = 12\s\S+, but its range ends at 8\s\S+\.$/,
+    );
+
+    // A miss within the error of the table at one point is not the reason of a point without an answer.
+    const several = open.runs.flatMap((run) => [
+      ...runs.filter((r) => r.design === 'sized'),
+      { ...run, design: 'checked' as const, key: { corner: 'ss', temp: -40 } },
+    ]);
+    const mixed = calculatedDesign(missed, several, device);
+    expect(mixed.verdict).toBe('undetermined');
+    expect(whyNot(mixed, device)?.text).toBe('The left side of gain gives no number.');
   });
 
   it('can be shown for any damaged file that can be read', () => {

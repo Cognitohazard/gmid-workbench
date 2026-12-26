@@ -86,7 +86,7 @@ test('a click on a place writes its two values, and undo takes them back', async
   await expect(len).not.toHaveValue(before[1]);
   // The map holds for each value of its two choices, so it stays. The design now passes.
   await expect(map.locator('[data-map-clear]')).toHaveCount(1);
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   await expect(design(map, 'yours')).toContainText(/±\d+\u00a0%/);
 
   await set.getByRole('button', { name: 'undo' }).click();

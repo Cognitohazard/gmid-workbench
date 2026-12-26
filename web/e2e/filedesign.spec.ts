@@ -228,7 +228,7 @@ test('a current that the tool has to search for needs a range to look in', async
   await expect(field('Lowest ID of M1')).toBeFocused();
   await type('Lowest ID of M1', '2u');
   await type('Highest ID of M1', '23u');
-  await expect(line).toContainText('Feasible');
+  await expect(line).toContainText('Compliant');
   // A number takes the place of the word, and its range goes.
   await type('ID of M1', '10u');
   await expect(row('transistors.0').locator('[data-range]')).toHaveCount(0);
@@ -243,7 +243,7 @@ test('another value that meets the same target stands under the row, until the r
   const hint = design.locator('[data-found-hint]');
   await expect(hint).toHaveText('18.6\u00a0µA meets P1 too. Narrow the range to take it.');
   await expect(field('ID of M1')).toHaveValue('5.367 µ');
-  await expect(line).toContainText('Feasible');
+  await expect(line).toContainText('Compliant');
   // It stands in the row and not in the list of notes too.
   await expect(panel.getByText('meets P1 too')).toHaveCount(1);
   await panel.screenshot({ path: `${SCREENS}/file-other-value.png` });
@@ -264,7 +264,7 @@ test('of two values that meet the same target, the one that passes the requireme
   // V(out) is 0.93 V at the lower current and 0.27 V at the higher one.
   const limit = { id: 'swing', kind: 'critical', lhs: 'V(out)', op: '<=', rhs: 0.5 };
   const { panel, design, line, field } = await openOta(page, { ...LOADED, checks: [limit] });
-  await expect(line).toContainText('Feasible');
+  await expect(line).toContainText('Compliant');
   await expect(field('ID of M1')).toHaveValue('18.63 µ');
   await expect(design.locator('[data-found-hint]')).toHaveText(
     '5.37\u00a0µA meets P1 too, but V(out) is 0.932\u00a0V there, and its limit is 0.5\u00a0V.',
@@ -290,7 +290,7 @@ test('the line about another voltage stands in the row of its node', async ({ pa
     equations: [],
     required: { '(V(out) - 0.2)*(V(out) - 0.4)': 0 },
   });
-  await expect(line).toContainText('Feasible');
+  await expect(line).toContainText('Compliant');
   // The row of the input shows no name `V_b`, so the line has the name that the row shows.
   await expect(row('node.out').locator('[data-found-hint]')).toHaveText(
     /^\s*0\.2\sV meets .* too, but V\(in\) is 0\.\d+\sV there, and its range starts at 0\.9\sV\.\s*$/,

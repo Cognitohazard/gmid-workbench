@@ -73,15 +73,15 @@ const readers = (doc: LinedSheet) => {
 };
 
 describe('the verdict of a run, by each reader', () => {
-  it('is feasible, and compliant at each end, where the target is met', () => {
+  it('is compliant, and compliant at each end, where the target is met', () => {
     expect(readers(amplifier())).toEqual({
-      result: 'feasible',
+      result: 'compliant',
       ends: ['compliant', 'compliant'],
       points: ['compliant', 'compliant', 'compliant'],
-      aggregate: 'feasible',
+      aggregate: 'compliant',
       counts: [{ compliant: 3 }, 3],
-      sample: 'feasible',
-      header: 'feasible',
+      sample: 'compliant',
+      header: 'compliant',
     });
   });
 
@@ -91,7 +91,7 @@ describe('the verdict of a run, by each reader', () => {
       ends: ['non-compliant', 'non-compliant'],
       points: ['non-compliant', 'non-compliant', 'non-compliant'],
       aggregate: 'non-compliant',
-      counts: [{ nonCompliant: 3 }, 3],
+      counts: [{ 'non-compliant': 3 }, 3],
       sample: 'non-compliant',
       header: 'non-compliant',
     });
@@ -107,7 +107,7 @@ describe('the verdict of a run, by each reader', () => {
       ends: ['non-compliant', 'compliant'],
       points: ['compliant', 'non-compliant', 'compliant'],
       aggregate: 'non-compliant',
-      counts: [{ compliant: 2, nonCompliant: 1 }, 3],
+      counts: [{ compliant: 2, 'non-compliant': 1 }, 3],
       sample: 'non-compliant',
       header: 'non-compliant',
     });
@@ -208,12 +208,12 @@ describe('a block of the design, over every point', () => {
     );
   });
 
-  it('is feasible where only another block fails', () => {
-    expect(blockOver(runs, ['second'])).toEqual({ verdict: 'feasible', decidedBy: [] });
+  it('is compliant where only another block fails', () => {
+    expect(blockOver(runs, ['second'])).toEqual({ verdict: 'compliant', decidedBy: [] });
     expect(blockOver(runs, ['third'])).toBeUndefined();
   });
 
-  it('has no design where the search inside it has none, and its report has no operating point', () => {
+  it('is non-compliant where a value that it finds misses its typed range, and so is its report', () => {
     // Half of the tail current is more than the range of the whole.
     const range = { min: 1e-6, max: 1e-5 };
     const apart = {
@@ -228,10 +228,10 @@ describe('a block of the design, over every point', () => {
       sheets: [{ name: 'ota', sheet: ota(apart) }],
     });
     const inside = runConditions(top, device, [key], () => undefined, key);
-    expect(inside[0].result?.verdict?.verdict).toBe('infeasible');
+    expect(inside[0].result?.verdict?.verdict).toBe('non-compliant');
     const first = blockOver(inside, ['first']);
-    expect(first).toMatchObject({ verdict: 'infeasible', decidedBy: [{ key }] });
-    expect(first?.report?.verdict?.verdict).toBe('no-operating-point');
+    expect(first).toMatchObject({ verdict: 'non-compliant', decidedBy: [{ key }] });
+    expect(first?.report?.verdict?.verdict).toBe('non-compliant');
   });
 
   it('leaves the condition with the worst of its points', () => {

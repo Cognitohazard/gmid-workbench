@@ -16,8 +16,8 @@
 // the primary AND every explicitly bound child to that same key. A child device's own nominal
 // never substitutes a different key inside a run, because a verdict assembled from a tt@27
 // input pair and a tt@85 tail describes a chip that does not exist. When any required device
-// has no usable table at the key, the run is NOT EVALUATED — a fourth outcome, never folded
-// into "infeasible".
+// has no usable table at the key, the run is NOT EVALUATED, which is an outcome of its own. It is never
+// read as a circuit with no operating point.
 //
 // One design across the conditions. A set of conditions is one question about ONE design: it is
 // sized once, at the base condition, and every other condition is asked about that same
@@ -25,11 +25,9 @@
 // needed — with only the operating point re-settled (see sizedDesign). A run that re-sized the
 // design at each condition would describe one chip per corner; only one of them is built.
 //
-// Two questions, never one. FEASIBILITY is asked once, where the design is sized: can this
-// design type meet its spec. COMPLIANCE is asked of that one design at every point it is
-// promised to work — each condition, at its centre and at each end of the sheet's operating
-// range — and is reported as a count of points, with the ones that were not run or could not
-// be answered counted apart from the ones that fail.
+// The design gets one verdict at every point where it is promised to work: each condition, at its centre
+// and at each end of the sheet's operating range. The points are counted by their verdicts, and the ones
+// that were not run are counted apart.
 //
 // Pure; zero DOM. Corner is categorical: nothing here interpolates, resamples, clips, or
 // merges tables across corners.
@@ -110,7 +108,6 @@ import type {
   SweepOptions,
   SweepSample,
   DesignVerdict,
-  SizedVerdict,
   Verdict,
   VerdictOver,
 } from '../sheet';
@@ -135,7 +132,7 @@ import {
   withCheck,
 } from '../sheet';
 import { pointedAt } from '../sheet/describe';
-import { asksEveryPoint, withValidation } from '../sheet/items';
+import { endsLeftOut, withValidation } from '../sheet/items';
 import { treeOf } from '../sheet/structure';
 import { withoutWidths } from '../sheet/widths';
 import {
@@ -161,7 +158,7 @@ import {
   type SampleStop,
   type UnresolvedDevice,
 } from '../sheet/states';
-import { sheetVerdictOf, worstOf, type PointChecked } from '../sheet/verdict';
+import { verdictOver, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
 import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
 import { sizedDesign, withNominalRange, type SizedHardware } from '../sheet/sized';
@@ -769,7 +766,7 @@ export interface CompliancePoint {
   /** What the design is at this point, from the run's items: SheetResult.designPoint at the centre,
    *  RangeEndReport.verdict at a range end. Absent where the engine calculated nothing here (a
    *  condition with no table or no design to check, an end the engine did not calculate). */
-  readonly verdict?: Verdict<SizedVerdict>;
+  readonly verdict?: Verdict;
 }
 
 export type ConditionRun =
@@ -1040,8 +1037,8 @@ function prepareRun(doc: LinedSheet): PreparedRun {
  * 1. resolve references and validate; a sheet that is structurally broken is not evaluated, unless it is
  *    from a file, where the rest of an unfinished design is calculated,
  * 2. preflight the primary device and every explicitly bound child AT `key`; a missing or
- *    ambiguous table refuses BEFORE the engine sees it, since an unresolved device inside the
- *    engine is an ordinary infeasibility and would read as "infeasible",
+ *    ambiguous table refuses BEFORE the engine sees it, because an unresolved device inside the
+ *    engine leaves the verdict undetermined and names no missing table,
  * 3. evaluate, projecting every named binding to `key` through one resolver,
  * 4. require the run to COMPLETE (no error-severity diagnostics): a run that produced no usable
  *    numbers is not evaluated either, with its result kept for diagnostics. What happened at a
@@ -1432,8 +1429,6 @@ export function sweepAtCondition(
   const swept = withEnds(doc, param, opts.ends);
   const design = sameCondition(base, key) ? 'sized' : 'checked';
   const range = opts.range ?? 'not-checked';
-  // A design sized at `base` is asked here at the points of one condition, never at its own.
-  const whole = design === 'sized' && asksEveryPoint(doc, range);
   const v = swept.params.find((p) => p.name === param);
   // Prepared once, at the stand-in value sweepOf validates with; each sample swaps in its own
   // sheet, which differs from it only in the swept value.
@@ -1450,12 +1445,11 @@ export function sweepAtCondition(
     const run = runs.find((r) => sameCondition(r.key, key));
     if (!run) return { verdict: null, complete: false };
     const over = run.result?.verdict;
-    const asked = run.points.map((p) => ({ at: p, ...(p.verdict ? { verdict: p.verdict } : {}) }));
     const sizedAt = runs.find((r) => sameCondition(r.key, base));
     return {
       stop: over ? stopOf(over) : declinedStop(run, sizedAt),
       ...(run.result ? { res: run.result } : {}),
-      verdict: (whole ? over : worstOf(asked))?.verdict ?? null,
+      verdict: over?.verdict ?? null,
       complete: run.state === 'evaluated',
     };
   };
@@ -1469,7 +1463,7 @@ export function sweepAtCondition(
     opts.windows ? sample : undefined,
     range,
   );
-  return { ...sweep, param: at, key, base, design };
+  return { ...sweep, ...endsLeftOut(doc, range), param: at, key, base, design };
 }
 
 /** Why a condition that the engine declined has no design: the items that validation refused, else
@@ -1521,8 +1515,7 @@ function refused(
 }
 
 /** One condition of a prepared sheet: sized here, or — given `held` — the sized design re-biased
- *  here. The two differ in which document the engine sees and in the verdict of the centre point: a
- *  design's own, or a sized design's, as a range end's is. */
+ *  here. The two differ in which document the engine sees. */
 function runPrepared(
   given: PreparedRun,
   primaryDevice: CharacterizedDevice,
@@ -1705,51 +1698,44 @@ export interface PointAt {
   readonly rangeEnd?: string;
 }
 
-/** The points of a set of runs, in run order and the centre before the range ends, as the verdict
- *  over them reads them (sheetVerdictOf). */
-const pointsOf = (runs: readonly ConditionRun[]): PointChecked<PointAt>[] =>
-  runs.flatMap((r) =>
-    r.points.map((p, i) => ({
-      at: { key: r.key, ...(p.rangeEnd === undefined ? {} : { rangeEnd: p.rangeEnd }) },
-      sized: r.design === 'sized' && i === 0,
-      ...(p.verdict ? { verdict: p.verdict } : {}),
-    })),
-  );
+/** The points of a run, the centre before the range ends, as the verdict over them reads them (verdictOver). */
+const pointsOf = (r: ConditionRun): PointChecked<PointAt>[] =>
+  r.points.map((p) => ({
+    at: { key: r.key, ...(p.rangeEnd === undefined ? {} : { rangeEnd: p.rangeEnd }) },
+    ...(p.verdict ? { verdict: p.verdict } : {}),
+  }));
 
-/** The verdict of one condition: the worst of its own points, in the words of one point (worstOf).
- *  Absent where the engine calculated none of them. */
-export const conditionVerdict = (
-  run: ConditionRun,
-): VerdictOver<SizedVerdict, PointAt> | undefined => worstOf(pointsOf([run]));
+/** The verdict of one condition over its centre and its range ends. Absent where the engine calculated none of
+ *  them. */
+export const conditionVerdict = (run: ConditionRun): VerdictOver<PointAt> | undefined => {
+  const points = pointsOf(run);
+  return verdictOver(points, points[0]);
+};
 
 /** One block of the design over the points of a set of runs. */
-export interface BlockOver extends VerdictOver<DesignVerdict, PointAt> {
+export interface BlockOver extends VerdictOver<PointAt> {
   /** The block at the first point that decides its verdict. Absent where every point complies, and
    *  where the engine did not calculate that point. */
   readonly report?: SheetBlockReport;
 }
 
 /** The verdict of one block over every point of `runs`, formed from its own requirements as the
- *  verdict of the sheet is (sheetVerdictOf). `path` is the names from the sheet down to the block.
+ *  verdict of the sheet is (verdictOver). `path` is the names from the sheet down to the block.
  *  Absent where the engine calculated the block at none of the points. */
 export function blockOver(
   runs: readonly ConditionRun[],
   path: readonly string[],
 ): BlockOver | undefined {
-  const points = uniqueRuns(runs).flatMap((run) => {
-    const { result } = run;
-    const at = pointsOf([run]);
-    return at.map((point, i) => {
+  const ofRun = uniqueRuns(runs).map((run) => {
+    const { result, design } = run;
+    const points = pointsOf(run).map(({ at }, i) => {
       const report = blockIn(i === 0 ? result : result?.rangeEnds?.[i - 1], path);
-      return {
-        at: point.at,
-        ...(point.sized ? { sized: true } : {}),
-        ...(report?.verdict ? { verdict: report.verdict } : {}),
-        report,
-      };
+      return { at, ...(report?.verdict ? { verdict: report.verdict } : {}), report };
     });
+    return { design, points };
   });
-  const over = sheetVerdictOf(points);
+  const points = ofRun.flatMap((r) => r.points);
+  const over = verdictOver(points, ofRun.find((r) => r.design === 'sized')?.points[0]);
   const first = over?.decidedBy[0];
   const report = first && points.find((p) => p.at === first)?.report;
   return over && { ...over, ...(report ? { report } : {}) };
@@ -1770,23 +1756,32 @@ function blockIn(
 
 // --- aggregation -------------------------------------------------------------
 
+/** How many of some points have each verdict. A point the engine calculated nothing at is `not-calculated`. */
+export type PointCounts = Readonly<Record<DesignVerdict | 'not-calculated' | 'total', number>>;
+
+/** The points of some runs, counted by their verdicts. */
+export function countsOf(points: readonly Pick<PointChecked<unknown>, 'verdict'>[]): PointCounts {
+  const counts = {
+    compliant: 0,
+    'non-compliant': 0,
+    'no-operating-point': 0,
+    borderline: 0,
+    undetermined: 0,
+    'not-calculated': 0,
+    total: points.length,
+  };
+  for (const p of points) counts[p.verdict?.verdict ?? 'not-calculated']++;
+  return counts;
+}
+
 export interface ConditionAggregate {
   /** The condition the design is sized at. Absent when it was sized nowhere. */
   readonly base?: ConditionKey;
   /** The verdict of the sheet over every point of every condition, with the points that decide it
-   *  (sheetVerdictOf). Absent where the engine calculated none of them. */
-  readonly verdict?: VerdictOver<DesignVerdict, PointAt>;
-  /** Every point — the centre and each range end of every condition — counted by its own verdict; a
-   *  point the engine calculated nothing at is `notCalculated`. */
-  readonly checkedPoints: {
-    readonly compliant: number;
-    readonly nonCompliant: number;
-    readonly noOperatingPoint: number;
-    readonly borderline: number;
-    readonly undetermined: number;
-    readonly notCalculated: number;
-    readonly total: number;
-  };
+   *  (verdictOver). Absent where the engine calculated none of them. */
+  readonly verdict?: VerdictOver<PointAt>;
+  /** Every point — the centre and each range end of every condition — counted by its own verdict. */
+  readonly checkedPoints: PointCounts;
   /** The points the margins below are read at (measuredPoints), and every point, with what the
    *  others are: not calculated, a point with no verdict, as in checkedPoints (`notCalculated`); or
    *  calculated with no margin to read, because the verdict there says nothing of the design or the
@@ -1843,28 +1838,9 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
   const unique = uniqueRuns(runs);
 
   const sized = unique.find((r) => r.design === 'sized');
-  const checkedPoints = {
-    compliant: 0,
-    nonCompliant: 0,
-    noOperatingPoint: 0,
-    borderline: 0,
-    undetermined: 0,
-    notCalculated: 0,
-    total: 0,
-  };
-  const COUNT = {
-    compliant: 'compliant',
-    'non-compliant': 'nonCompliant',
-    'no-operating-point': 'noOperatingPoint',
-    borderline: 'borderline',
-    undetermined: 'undetermined',
-  } as const;
-  const points = pointsOf(unique);
-  for (const p of points) {
-    checkedPoints[p.verdict ? COUNT[p.verdict.verdict] : 'notCalculated']++;
-    checkedPoints.total++;
-  }
-  const verdict = sheetVerdictOf(points);
+  const ofRun = unique.map((run) => ({ run, points: pointsOf(run) }));
+  const points = ofRun.flatMap((r) => r.points);
+  const verdict = verdictOver(points, ofRun.find((r) => r.run === sized)?.points[0]);
   let worst: ConditionAggregate['worst'] = null;
   let tightest: ConditionAggregate['tightest'];
   const onLimit = new Map<string, { key: ConditionKey; rangeEnd?: string }[]>();
@@ -1898,7 +1874,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
   return {
     ...(sized ? { base: sized.key } : {}),
     ...(verdict ? { verdict } : {}),
-    checkedPoints,
+    checkedPoints: countsOf(points),
     marginPoints: unreadPoints(unique, measured),
     worst,
     ...(tightest ? { tightest } : {}),
@@ -1936,7 +1912,7 @@ export function uniqueRuns(runs: readonly ConditionRun[]): ConditionRun[] {
 }
 
 /** The verdicts that say what the design is at a point, so that its numbers may be read there. */
-const MEASURED: ReadonlySet<SizedVerdict> = new Set(['compliant', 'non-compliant', 'borderline']);
+const MEASURED: ReadonlySet<DesignVerdict> = new Set(['compliant', 'non-compliant', 'borderline']);
 
 /** A point whose checks were measured, with the evaluation that measured it. */
 interface MeasuredPoint {

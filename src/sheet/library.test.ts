@@ -13,7 +13,7 @@
 //     library.tier*.test.ts files; the exemplar goldens live here. The shared table,
 //     loaders, and closed-form helpers live in library.fixtures.ts.
 //
-// Feasibility at default params is intentionally NOT part of the generic contract:
+// A compliant design at default params is intentionally NOT part of the generic contract:
 // defaults are tuned for realistic PDK data, and the demo device's current density
 // (hence sized W and Pelgrom area) differs from real tables.
 
@@ -58,6 +58,10 @@ import {
   vgsForCurrentRatio,
   gmIdDemo,
   cggOf,
+  cddOf,
+  diodeCapOf,
+  unityCrossing,
+  lagAt,
   gdsOf,
   mirrorGain,
   roMirrored,
@@ -709,7 +713,7 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
     // gate, so the device sits at vgs(10) = 0.610063 V, read along the vds = vgs diagonal.
     const doc = sheet(`${CHILD}.json`);
     const res = runSheet(doc, table);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.ref__id).toBe(20e-6);
     expect(relErr(res.values.ref__gm, 10 * 20e-6)).toBeLessThan(1e-9);
     expect(relErr(res.values.ref__vgs, VGS_GMID10_L05)).toBeLessThan(1e-3);
@@ -749,7 +753,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const { doc, res } = alone('nmos-cascode-bias');
     const base = vgsAtGmId(16);
     const top = vgsAtGmId(18) + BODY_FACTOR * base;
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(relErr(res.values.base__vgs, base)).toBeLessThan(1e-3);
     expect(block(res, 'casc').bias!.vsb).toBe(res.values.base__vgs);
     expect(relErr(res.values.casc__vgs, top)).toBeLessThan(1e-3);
@@ -780,7 +784,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const { doc, res } = alone('pmos-cascode-bias');
     const base = vgsAtGmId(18, 0.28e-6);
     const bottom = vgsAtGmId(16, 0.28e-6) + BODY_FACTOR * base;
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(block(res, 'casc').bias!.vsb).toBe(Math.abs(res.values.base__vgs));
     expect(relErr(1.8 - res.values.V_c, base + bottom)).toBeLessThan(1e-3);
     expect(res.values.casc__id).toBe(5e-6);
@@ -801,12 +805,12 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     expect(deep.values.V_c).toBeLessThan(0);
     expect(deep.checks.find((c) => c.id === 'stack-fits')!.status).toBe('fail');
     // The ideal current source would need less than 0 V across it, which proves that no design exists.
-    expect(deep.verdict?.verdict).toBe('infeasible');
+    expect(deep.verdict?.verdict).toBe('no-operating-point');
   });
 
   it('the PMOS bias reference alone is a diode at its programmed current, one drop below the supply', () => {
     const { doc, res } = alone('pmos-bias-reference');
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.ref__id).toBe(20e-6);
     expect(relErr(res.values.ref__gm, 10 * 20e-6)).toBeLessThan(1e-9);
     expect(relErr(res.values.V_b, 1.8 - VGS_GMID10_L05)).toBeLessThan(1e-3);
@@ -826,7 +830,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
 
   it('the PMOS bias diode alone carries the current it is handed, from a source outside the circuit', () => {
     const { doc, res } = alone('pmos-bias-diode');
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.ref__id).toBe(20e-6);
     expect(relErr(res.values.V_b, 1.8 - VGS_GMID10_L05)).toBeLessThan(1e-3);
     expect(doc.testbench).toEqual((doc.elements ?? []).map((e) => e.name));
@@ -846,7 +850,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
       table,
     );
     const VA = VA_PER_L * 0.5e-6;
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.out__W).toBe(2 * ref.values.ref__W);
     expect(
       relErr(res.values.out__id, (2 * 20e-6 * (VA + 0.9)) / (VA + ref.values.ref__vgs)),
@@ -994,8 +998,8 @@ describe('exemplar goldens: CS amp, current-source load', () => {
     expect(relErr(res.values.cgg_in, cggOf(sizingOf('in')?.W ?? NaN, 0.5e-6))).toBeLessThan(1e-9);
   });
 
-  it('is feasible at defaults on the demo device', () => {
-    expect(res.verdict?.verdict).toBe('feasible');
+  it('is compliant at defaults on the demo device', () => {
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 });
 
@@ -1143,6 +1147,12 @@ describe('exemplar goldens: 5T OTA', () => {
   };
   const rest = atRest(0.9);
   const { vTail, iTail, iOut, iDiode, gmPair } = rest;
+  // The capacitance of two nodes, at the widths that the sizing gives. The output has the load and the
+  // drains of the mirror and of the pair. The mirror node has the diode device, the gate of its partner
+  // and the drain of the pair.
+  const [wIn, wLd] = [res.values.in__W, res.values.ldr__W];
+  const cOut = CL + cddOf(wLd, L) + cddOf(wIn, L);
+  const cMir = diodeCapOf(wLd, L) + cggOf(wLd, L) + cddOf(wIn, L);
 
   it('the tail node carries one current and each mirror is one gate node', () => {
     // Only the reference is handed the programmed number. The pair's two transistors are handed
@@ -1289,11 +1299,11 @@ describe('exemplar goldens: 5T OTA', () => {
   it('slew rate, GBW and supply current follow from the current the tail delivers', () => {
     // 20 µA × 0.949838 = 18.997 µA — not the 20 µA the reference is programmed to.
     expect(relErr(res.values.SR, iTail / CL)).toBeLessThan(1e-3);
-    expect(relErr(res.values.GBW, gmPair / (2 * Math.PI * CL))).toBeLessThan(1e-3);
+    expect(relErr(res.values.GBW, gmPair / (2 * Math.PI * cOut))).toBeLessThan(1e-3);
     // Which quantity each equation reads, exactly: the tail's own current, and the pair's
-    // transconductance row.
+    // transconductance row over the capacitance of the output.
     expect(relErr(res.values.SR, res.values.tail__id / CL)).toBeLessThan(1e-12);
-    expect(relErr(res.values.GBW, res.values.gm_pair / (2 * Math.PI * CL))).toBeLessThan(1e-12);
+    expect(relErr(res.values.GBW, res.values.gm_pair / (2 * Math.PI * cOut))).toBeLessThan(1e-9);
     // The reference branch is shared bias and is not counted.
     expect(res.values.I_q).toBe(res.values.tail__id);
   });
@@ -1440,18 +1450,30 @@ describe('exemplar goldens: 5T OTA', () => {
     expect(margin(raised)).toBeLessThan(1.3 - v['V(tail)'] - v.in__vdsat);
   });
 
-  it('the mirror-node pole is the diode side gm over both mirror gates', () => {
-    // gm_ldr = 8 × the 9.163 µA the diode side carries; the two mirror devices are one width
-    // and one length, so the node carries twice one gate's W·L·Cox.
-    const pMir = (8 * iDiode) / (2 * Math.PI * 2 * cggOf(res.values.ldr__W, L));
+  it('the mirror-node pole is the diode side gm over the capacitance of the node', () => {
+    // gm_ldr = 8 × the 9.163 µA the diode side carries.
+    const pMir = (8 * iDiode) / (2 * Math.PI * cMir);
     expect(relErr(res.values.p_mir, pMir)).toBeLessThan(1e-3);
     expect(res.values.z_mir).toBe(2 * res.values.p_mir);
   });
 
-  it('the output pole is R_out against the load, and GBW is the gain times it', () => {
+  it('the output pole is R_out against the capacitance of the output, and GBW is the gain times it', () => {
     const v = res.values;
-    expect(relErr(v.p_out, 1 / (2 * Math.PI * v.Rout * 2e-12))).toBeLessThan(1e-12);
-    expect(relErr(v.GBW, v.gm_pair / (2 * Math.PI * 2e-12))).toBeLessThan(1e-12);
+    expect(relErr(v.p_out, 1 / (2 * Math.PI * v.Rout * cOut))).toBeLessThan(1e-9);
+    expect(relErr(v.GBW, v.Av * v.p_out)).toBeLessThan(1e-12);
+  });
+
+  it('fu is where the gain falls to 1, and it decides the bandwidth', () => {
+    // The sheet takes the gain above the output pole as GBW/f, which reads (1/Av)²/2 = 0.14 % high at a
+    // gain of 18.7. A slow mirror moves fu far below GBW: at gm/ID 22, a length of 2 µm and a load of
+    // 0.5 pF, the pole of the mirror node lies below GBW.
+    const v = res.values;
+    expect(relErr(v.fu, unityCrossing(v.Av, [v.p_out, v.p_mir], [v.z_mir]))).toBeLessThan(2e-3);
+    expect(res.checks.find((c) => c.id === 'gbw-spec')?.lhsValue).toBe(v.fu);
+    const s = runSheet(withParams(doc, { gm_id_ld: 22, L_ld: 2e-6, CL: 5e-13 }), table).values;
+    expect(s.p_mir).toBeLessThan(s.GBW);
+    expect(s.fu).toBeLessThan(0.9 * s.GBW);
+    expect(relErr(s.fu, unityCrossing(s.Av, [s.p_out, s.p_mir], [s.z_mir]))).toBeLessThan(2e-3);
   });
 
   it('the design constraint lands the common mode exactly where the spec asked', () => {
@@ -1485,10 +1507,10 @@ describe('exemplar goldens: 5T OTA', () => {
   it('PM pays the output pole and the mirror node as a pole-zero DOUBLET, not a lone pole', () => {
     // A structure golden: the output pole's own phase and the doublet's zero (at twice the
     // mirror pole) must both be OBSERVABLE, so deleting either cannot pass. Reconstructed from
-    // the sheet's own GBW and poles to isolate the PM algebra — the value goldens above own the
+    // the sheet's own fu and poles to isolate the PM algebra — the value goldens above own the
     // underlying quantities.
     const v = res.values;
-    const lag = (f: number): number => (Math.atan(v.GBW / f) * 180) / Math.PI;
+    const lag = (corner: number): number => lagAt(v.fu, corner);
     const doublet = 180 - (lag(v.p_out) + lag(v.p_mir) - lag(2 * v.p_mir));
     expect(relErr(v.PM, doublet)).toBeLessThan(1e-9);
     const lonePole = 180 - (lag(v.p_out) + lag(v.p_mir));
@@ -1725,6 +1747,6 @@ describe('what the wiring check reports on the library at its shipped defaults',
     expect(relErr(res.values.V_x, VGS_GMID10_L05)).toBeLessThan(1e-3);
     expect(res.nodes!.state).toBe('checked-clean');
     expect(relErr(res.nodes!.levels.x.level, res.values.V_x)).toBeLessThan(1e-9);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 });

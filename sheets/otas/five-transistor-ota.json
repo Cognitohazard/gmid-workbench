@@ -241,21 +241,21 @@
     },
     {
       "name": "p_out",
-      "expr": "1/(2*pi*Rout*CL)",
+      "expr": "1/(2*pi*Rout*C(out))",
       "unit": "Hz",
-      "note": "the output pole, the dominant one: $R_{out}$ against the load alone, with the devices' own drain capacitance at the output left out"
+      "note": "the output pole, the dominant one: $R_{out}$ against the capacitance of the output node, which is the load and the drains on it"
     },
     {
       "name": "GBW",
       "expr": "Av*p_out",
       "unit": "Hz",
-      "note": "gain times the output pole: the pair's transconductance over 2π times the load"
+      "note": "gain times the output pole: the pair's transconductance over 2π times the capacitance of the output. The mirror makes the gain reach 1 at a lower frequency, fu"
     },
     {
       "name": "p_mir",
-      "expr": "ldr.gm/(2*pi*(ldr.cgg + ld.cgg))",
+      "expr": "ldr.gm/(2*pi*C(mir))",
       "unit": "Hz",
-      "note": "estimate: the mirror-node pole, the diode side's $g_m$ over both mirror gates' $C_{GG}$; the second pole"
+      "note": "the mirror-node pole, the second pole: the diode side's $g_m$ over the capacitance of the node, which is both mirror gates and the drains on it"
     },
     {
       "name": "z_mir",
@@ -264,10 +264,23 @@
       "note": "the mirror path's zero: only half the signal takes the mirror path, so the mirror node is a pole-zero doublet with the zero at twice the pole"
     },
     {
+      "name": "u_mir",
+      "expr": "((GBW/p_mir)^2/4 - 1)/2",
+      "unit": "1",
+      "note": "half of the linear coefficient in the equation for fu, which is a quadratic in (fu/p_mir)^2"
+    },
+    {
+      "name": "fu",
+      "label": "unity-gain frequency",
+      "expr": "p_mir*sqrt(u_mir + sqrt(u_mir^2 + (GBW/p_mir)^2))",
+      "unit": "Hz",
+      "note": "the frequency at which the gain is 1: the output pole, the mirror pole and the zero of the mirror at twice its pole counted"
+    },
+    {
       "name": "PM",
-      "expr": "180 - (atan(GBW/p_out) + atan(GBW/p_mir) - atan(GBW/z_mir))*180/pi",
+      "expr": "180 - (atan(fu/p_out) + atan(fu/p_mir) - atan(fu/z_mir))*180/pi",
       "unit": "deg",
-      "note": "estimate: the phase margin at a crossover at GBW, as in a unity-gain follower, from the output pole and the mirror doublet; above 90° because the output pole lags only atan(Av) at crossover, the DC gain being finite"
+      "note": "estimate: the phase margin at fu, as in a unity-gain follower, from the output pole and the mirror doublet; above 90° because the output pole lags only atan(Av) at crossover, the DC gain being finite"
     },
     {
       "name": "SR",
@@ -326,7 +339,7 @@
   ],
   "checks": [
     { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
-    { "id": "gbw-spec", "label": "GBW", "kind": "critical", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
+    { "id": "gbw-spec", "label": "GBW", "kind": "critical", "lhs": "fu", "op": ">=", "rhs": "GBW_target" },
     {
       "id": "pm-spec",
       "label": "phase margin",

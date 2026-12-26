@@ -883,9 +883,5 @@ export function rowOf(
 ): Poly {
   let row = scale(form(by), -1);
   for (const [s, k] of around) row = add(row, form(s), k);
-  // What rounding left of a cancellation is not a term.
-  for (const [m, c] of row) if (Math.abs(c) < ZERO) row.delete(m);
   return row;
 }
-
-const ZERO = 1e-12;

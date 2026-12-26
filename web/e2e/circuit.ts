@@ -157,6 +157,20 @@ export const withColumn = (column: string, value: number) => (text: string) => {
     .join('\n');
 };
 
+/** A table without one of its columns. */
+export const withoutColumn = (column: string) => (text: string) => {
+  let at = -1;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (!line || line.startsWith('#')) return line;
+      const cells = line.split(',');
+      if (at < 0) at = cells.indexOf(column);
+      return cells.filter((_, i) => i !== at).join(',');
+    })
+    .join('\n');
+};
+
 /** A table with other values in one column. */
 export const changed = (column: string, change: (value: number) => number) => (text: string) => {
   let at = -1;

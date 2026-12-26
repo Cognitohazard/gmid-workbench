@@ -120,7 +120,7 @@ describe('a node voltage with a typed range', () => {
 
   it('is searched there first, then in the rest of the range of its wiring, and a note says so', () => {
     const r = runSheet(biased(0.8, 1.2, out), swept);
-    expect(r.verdict?.verdict).toBe('feasible');
+    expect(r.verdict?.verdict).toBe('compliant');
     expect(r.values.V_b).toBeCloseTo(found, 6);
     expect(rangeOf(r)).toEqual({
       param: 'V_b',
@@ -141,7 +141,7 @@ describe('a node voltage with a typed range', () => {
     [1.1, 1.5, 1.3],
   ])('from %s V to %s V picks the root at %s V, where the statement has two', (min, max, root) => {
     const r = runSheet(biased(min, max, { '(V_b - 0.9)*(V_b - 1.3)': 0 }), swept);
-    expect(r.verdict?.verdict).toBe('feasible');
+    expect(r.verdict?.verdict).toBe('compliant');
     expect(r.values.V_b).toBeCloseTo(root, 5);
   });
 
@@ -157,18 +157,17 @@ describe('a node voltage with a typed range', () => {
       status: 'failed',
       cause: { kind: 'outside-range', data: { value: r.values.V_b, end, limit } },
     });
-    // No current alone sets this voltage, so the typed range does not make the design infeasible.
-    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.verdict?.verdict).toBe('non-compliant');
   });
 
   it('wider than its wiring is searched as typed, and a root beyond the nodes around it is dropped', () => {
     const r = runSheet(biased(-0.5, 2.5, out), swept);
-    expect(r.verdict?.verdict).toBe('feasible');
+    expect(r.verdict?.verdict).toBe('compliant');
     expect(r.values.V_b).toBeCloseTo(found, 6);
     expect(rangeOf(r)).toMatchObject({ range: [0, 1.8], author: [-0.5, 2.5] });
     // One root is at -0.2 V, below ground.
     const two = runSheet(biased(-0.5, 2.5, { '(V_b + 0.2)*(V_b - 1)': 0 }), swept);
-    expect(two.verdict?.verdict).toBe('feasible');
+    expect(two.verdict?.verdict).toBe('compliant');
     expect(two.values.V_b).toBeCloseTo(1, 6);
     // The one root is at 2 V, above the supply. An ideal source can take a gate there, so this proves
     // nothing.
@@ -192,7 +191,7 @@ describe('a node voltage with a typed range', () => {
     expect(part.values.V_b).toBeCloseTo(found, 6);
     for (const { verdict } of [r, part])
       expect(verdict).toMatchObject({
-        verdict: 'undetermined',
+        verdict: 'non-compliant',
         failed: [{ name: 'V_b', cause: { kind: 'outside-range' } }],
       });
   });
@@ -204,7 +203,7 @@ describe('a node voltage with a typed range', () => {
       vsb: { min: 0, max: 0.9, step: 0.05 },
     });
     const r = runSheet(biased(0.8, 1.2, { '(V_b - 0.9)*(V_b - 1.3)': 0 }), t);
-    expect(r.verdict?.verdict).toBe('feasible');
+    expect(r.verdict?.verdict).toBe('compliant');
     expect(r.values['V(out)']).toBeGreaterThan(0.3);
   });
 
@@ -238,7 +237,7 @@ describe('a node voltage with a typed range', () => {
 
     it('is searched in the typed range first, and a value beyond it is named as on the top sheet', () => {
       const r = inBlock(0.8, 1.2, out);
-      expect(r.verdict?.verdict).toBe('feasible');
+      expect(r.verdict?.verdict).toBe('compliant');
       expect(r.values.f__V_b).toBeCloseTo(found, 6);
       const beyond = inBlock(0.3, 0.5, out);
       expect(search(beyond)).toMatchObject({
@@ -250,7 +249,7 @@ describe('a node voltage with a typed range', () => {
         },
       });
       expect(beyond.values.f__V_b).toBeCloseTo(found, 6);
-      expect(beyond.verdict?.verdict).toBe('undetermined');
+      expect(beyond.verdict?.verdict).toBe('non-compliant');
     });
 
     it('is not found where only a value beyond the nodes around it is left', () => {
@@ -276,7 +275,7 @@ describe('a node voltage with a typed range', () => {
       ['Z', 'none-in-range'],
       ['V(out)', 'no-solution'],
     ]);
-    expect(r.verdict?.verdict).toBe('infeasible');
+    expect(r.verdict?.verdict).toBe('no-operating-point');
   });
 });
 

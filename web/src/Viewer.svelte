@@ -4,7 +4,6 @@
   // a sheet has its point from the sheet, and what the designer changes here goes into the sheet.
   import {
     formatQuantity,
-    VERDICT_WORDS,
     type AnyTable,
     type DeviceTable,
     type sheetFile,
@@ -32,6 +31,7 @@
   import { createFold } from './foldrow.svelte';
   import { CONTROL_HELP } from './help';
   import { axisUnit, qLabel } from './labels';
+  import { FEASIBLE } from './mapwords';
   import { unread } from './tablevalues.svelte';
 
   type PanelProps = ComponentProps<typeof Panel>;
@@ -283,14 +283,14 @@
                 y2="5"
               /></svg
             >
-            {VERDICT_WORDS.feasible}
+            {FEASIBLE}
             {@html qLabel(GM_ID)}</span
           >{/if}
         {#if alongLengths}<span
             ><svg class="along" width="12" height="16" aria-hidden="true"
               ><path d="M1 1H11M6 1V15M1 15H11" /></svg
             >
-            {VERDICT_WORDS.feasible} L</span
+            {FEASIBLE} L</span
           >{/if}
       </p>
     {/if}

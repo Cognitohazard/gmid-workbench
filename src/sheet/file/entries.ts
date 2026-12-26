@@ -10,6 +10,7 @@ import {
   type FileBlock,
   type FileCheck,
   type FileCopy,
+  type FileDesign,
   type FileElement,
   type FileEquation,
   type FileParam,
@@ -89,9 +90,12 @@ function put(value: unknown, path: EntryPath, to: unknown): unknown {
   return Object.keys(next).length ? next : undefined;
 }
 
-/** The sheet with `to` at `path`, or without that entry where `to` is undefined. */
-export const withEntry = (file: FileSheet, path: EntryPath, to: unknown): FileSheet =>
-  (put(file, path, to) ?? {}) as FileSheet;
+/** The sheet, or the design, with `to` at `path`, or without that entry where `to` is undefined. */
+export const withEntry = <T extends FileSheet | FileDesign>(
+  file: T,
+  path: EntryPath,
+  to: unknown,
+): T => (put(file, path, to) ?? {}) as T;
 
 /** The sheet with one more entry at the end of a list. */
 export const appended = <K extends keyof Lists>(

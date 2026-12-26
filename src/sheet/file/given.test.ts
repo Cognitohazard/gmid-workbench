@@ -58,6 +58,6 @@ describe('a number that is given for a value', () => {
       [0.5, 'fail'],
       [1.1, 'pass'],
     ]);
-    expect(res.verdict!.verdict).not.toBe('feasible');
+    expect(res.verdict!.verdict).not.toBe('compliant');
   });
 });
