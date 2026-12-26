@@ -99,7 +99,7 @@ const tracking = (type: 'n' | 'p', nodes: string, ck: number, over: object = {},
 describe('a closed switch at a capacitor', () => {
   it.each(DRAWN)('puts the output at the input: %s-channel, %s', (type, nodes, ck) => {
     const res = run(tracking(type, nodes, ck));
-    expect(verdictOf(res)).toBe('feasible');
+    expect(verdictOf(res)).toBe('compliant');
     expect(V(res, 'out')).toBe(V(res, 'in'));
     expect(pointOf(res, 'M1')).toMatchObject({ vds: 0, id: 0, gm: 0 });
   });
@@ -147,7 +147,7 @@ describe('a closed switch at a capacitor', () => {
 
   it('carries a current where the output has a typed voltage', () => {
     const res = run(circuit({ in: 0.6, ck: VDD, out: 0.55 }, [sw('M1', 'n', 'in ck out gnd')]));
-    expect(verdictOf(res)).toBe('feasible');
+    expect(verdictOf(res)).toBe('compliant');
     const { id, ro } = pointOf(res, 'M1');
     expect((id * ro) / 0.05).toBeCloseTo(1, 1);
   });
@@ -265,7 +265,7 @@ CH out 0 1p
     const own = `${spiceText(sizedNetlist(lines, drawn))}.model nmos nmos\n`;
     for (const text of [outside, own]) {
       const res = fromNetlist(text);
-      expect(verdictOf(res)).toBe('feasible');
+      expect(verdictOf(res)).toBe('compliant');
       expect(V(res, 'out')).toBe(0.6);
       expect(res.blocks![0].point).toEqual(pointOf(drawn, 'M1'));
     }
@@ -317,7 +317,7 @@ describe('a switch that is off', () => {
       );
       expect(asked).toBe('Type its voltage.');
       const held = run(file({ out: 0.4 }), hot());
-      expect(verdictOf(held)).toBe('feasible');
+      expect(verdictOf(held)).toBe('compliant');
       expect(blockAt(held, 'M1').sizing!.off).toBeDefined();
       expect(blockAt(held, 'M1').checks.map((c) => c.id)).not.toContain('region');
     },
@@ -332,7 +332,7 @@ describe('a switch that is off', () => {
 
   it('keeps the current that its table gives', () => {
     const res = run(filter(1e-5), hot());
-    expect(verdictOf(res)).toBe('feasible');
+    expect(verdictOf(res)).toBe('compliant');
     const { id, vds } = pointOf(res, 'M1');
     expect(id).toBeGreaterThan(1e-11);
     expect((0.9 - V(res, 'out')) / (1e7 * id)).toBeCloseTo(1, 6);
@@ -342,22 +342,139 @@ describe('a switch that is off', () => {
 
   it('counts as open below its table, and the result names the node that its leakage moves', () => {
     const res = run(filter(1e-5, { ref: 0.05 }, 'ref'), hot());
-    expect(verdictOf(res)).toBe('feasible');
+    expect(verdictOf(res)).toBe('compliant');
     expect(V(res, 'out')).toBe(0.9);
     const said = res.warnings.filter((w) => w.rule === 'sheet-leakage');
     expect(said).toMatchObject([{ location: 'M1', symbol: 'V(out)' }]);
     expect(said[0].message).toMatch(
-      /^M1 is off with V_GS below its table, so its leakage is left out\. It is at most .*A and can move V\(out\) by up to .*V\. Load a table with V_GS down to −\d+\s?mV\.$/,
+      /^M1 is off with V_GS below its table, so its leakage is left out\. It is at most .*A from drain to source and can move V\(out\) by up to .*V\. The current into the body is not included\. Load a table with V_GS down to −\d+\s?mV\.$/,
     );
     // A smaller one at a typical temperature leaks too little to matter.
     const small = run(filter(1e-6, { ref: 0.05 }, 'ref'));
     expect(small.warnings.map((w) => w.rule)).not.toContain('sheet-leakage');
   });
 
+  it('is no open circuit where only the leakage of another switch keeps it off', () => {
+    // The leakage of M2 lifts the output, and M1 is then off below its table. Without this leakage, M1 conducts.
+    const both = [
+      sw('M1', 'n', 'vdd g out gnd', { W: 1e-5 }),
+      sw('M2', 'n', 'vdd ck out gnd', { W: 1e-4 }),
+    ];
+    const elements = [between('R', 'RL', 'out', 'gnd', 1e8), hold()];
+    const res = run(circuit({ vdd: VDD, g: 0.5, ck: 0 }, both, { elements }), hot());
+    expect(V(res, 'out')).toBeGreaterThan(0.4);
+    expect((pointOf(res, 'M1').id * 1e8) / V(res, 'out')).toBeCloseTo(1, 6);
+  });
+
+  it('has its leakage named where its gate is just at the end of its table without it', () => {
+    const res = run(
+      circuit({ vdd: VDD, ck: 0 }, [sw('M1', 'n', 'vdd ck out gnd', { W: 1e-5 })], {
+        elements: [between('R', 'RL', 'out', 'gnd', 1e8), hold()],
+      }),
+      hot(),
+    );
+    expect(V(res, 'out')).toBe(0);
+    expect(pointOf(res, 'M1').id).toBeUndefined();
+    const said = res.warnings.filter((w) => w.rule === 'sheet-leakage');
+    expect(said).toMatchObject([{ location: 'M1', symbol: 'V(out)' }]);
+  });
+
+  it('has its leakage named together with that of the others on its node', () => {
+    const count = 16;
+    const refs = Array.from({ length: count }, (_, i) => `ref${i}`);
+    const leaking = (of: number, tables = hot()) =>
+      run(
+        circuit(
+          { in: 0.9, ck: 0, ...Object.fromEntries(refs.slice(0, of).map((ref) => [ref, 0.05])) },
+          refs.slice(0, of).map((ref, i) => sw(`M${i + 1}`, 'n', `out ck ${ref} gnd`)),
+          { elements: [between('R', 'RF', 'in', 'out', 1e5), hold()] },
+        ),
+        tables,
+      ).warnings.filter((w) => w.rule === 'sheet-leakage');
+    // Each one alone moves the output by less than 1 mV.
+    expect(leaking(1)).toEqual([]);
+    const said = leaking(count);
+    expect(said).toMatchObject([{ location: 'M1', symbol: 'V(out)' }]);
+    expect(said[0].message).toMatch(
+      /^M1, M2, M3 and 13 more are off with V_GS below their tables, so their leakage is left out\. Together, it is at most .*A from drain to source and can move V\(out\) by up to .*V\. .* Load tables with V_GS down to −50\s?mV\.$/,
+    );
+  });
+
+  it('has its leakage named with the change that it makes in the whole circuit', () => {
+    // M2 holds the output close to the supply, and the leakage takes it to saturation.
+    const held = (open: FileTransistor[], elements: object[]) =>
+      run(
+        circuit(
+          { vb: 1.4, off: -0.1, vdd: VDD },
+          [...open, sw('M2', 'p', 'out vb vdd vdd', { L: 1e-6, region: 'none' })],
+          { elements: [between('R', 'RL', 'out', 'gnd', 1e8), ...elements, hold()] },
+        ),
+        hot(),
+      );
+    const res = held([sw('M1', 'n', 'out off gnd gnd', { W: 7e-5 })], []);
+    const leakage = blockAt(res, 'M1').sizing!.off!.leakage!;
+    const source = { name: 'I1', kind: 'I', between: ['out', 'gnd'], value: leakage };
+    const [said] = res.warnings.filter((w) => w.rule === 'sheet-leakage');
+    const change = Number(/up to ([\d.]+)\sV\./.exec(said.message)![1]);
+    // The leakage falls with the output, so a source of the same current moves it further.
+    expect(change).toBeLessThan(V(res, 'out') - V(held([], [source]), 'out'));
+    expect(change).toBeGreaterThan((2 * leakage) / pointOf(res, 'M2').gds);
+  });
+
+  it.each([
+    ['n', 'gnd', 0],
+    ['p', 'vdd', VDD],
+  ] as const)(
+    'limits its node on no side, however it is drawn: %s-channel to %s',
+    (type, rail, ck) => {
+      const elements = [
+        between('R', 'R1', 'vdd', 'out', 1e4),
+        between('R', 'R2', 'out', 'gnd', 1e4),
+      ];
+      for (const nodes of [`${rail} ck out ${rail}`, `out ck ${rail} ${rail}`]) {
+        const res = run(circuit({ vdd: VDD, ck }, [sw('M1', type, nodes)], { elements }));
+        expect(verdictOf(res)).toBe('compliant');
+        expect(V(res, 'out')).toBeCloseTo(VDD / 2, 5);
+        expect(res.warnings.map((w) => w.rule)).not.toContain('sheet-nodes');
+      }
+    },
+  );
+
+  it.each([
+    [0.4, 0.8],
+    [0.8, 0.4],
+    [0.5, 0.5],
+  ])('leaves the output of a multiplexer at %d V beside %d V', (closed, open) => {
+    for (const first of ['a on out gnd', 'out on a gnd'])
+      for (const second of ['b off out gnd', 'out off b gnd']) {
+        const res = run(
+          circuit({ a: closed, b: open, on: VDD, off: 0 }, [
+            sw('M1', 'n', first),
+            sw('M2', 'n', second),
+          ]),
+        );
+        expect(verdictOf(res), `${first}, ${second}`).toBe('compliant');
+        expect(V(res, 'out')).toBe(closed);
+        expect(pointOf(res, 'M1').id).toBe(0);
+      }
+  });
+
+  it('has a result where the range of a node is a single voltage', () => {
+    // Both transistors are drawn against the current that the sources make.
+    const res = run(
+      circuit(
+        { in: 0.6, on: VDD, off: 0, vdd: VDD },
+        [sw('M1', 'n', 'b on a gnd'), sw('M2', 'p', 'b off gnd vdd')],
+        { elements: [between('R', 'R1', 'in', 'a', 1e4)] },
+      ),
+    );
+    expect(verdictOf(res)).toBe('undetermined');
+  });
+
   it('is told apart from one whose gate is only low', () => {
     // It still conducts, so the voltage of the output follows the input.
     const res = run(circuit({ in: 0, ck: 0.35 }, [sw('M1', 'n', 'out ck in gnd')]), hot());
-    expect(verdictOf(res)).toBe('feasible');
+    expect(verdictOf(res)).toBe('compliant');
     expect(V(res, 'out')).toBe(0);
   });
 
@@ -383,7 +500,7 @@ describe('a switch that is off', () => {
       );
     for (const tables of [typical(), hot()]) {
       const res = track(0, tables);
-      expect(verdictOf(res)).toBe('feasible');
+      expect(verdictOf(res)).toBe('compliant');
       expect(V(res, 'out')).toBeCloseTo(0.6, 4);
       expect(pointOf(res, 'M1').id / pointOf(res, 'M2').id).toBeCloseTo(1, 6);
     }
@@ -401,7 +518,7 @@ describe('a switch that is off', () => {
         const res = run(both({}), tables);
         expect(verdictOf(res)).toBe('undetermined');
         expect(reasonOf(res)[1]).toMatch(/M1.* and M2.* are off, so V\(out\) holds its charge\.$/);
-        expect(verdictOf(run(both({ out: input }), tables))).toBe('feasible');
+        expect(verdictOf(run(both({ out: input }), tables))).toBe('compliant');
       }
     },
   );
@@ -419,7 +536,7 @@ describe('a switch that is off', () => {
       [0.3, 0.1],
     ]) {
       const res = run(series(input, out));
-      expect(verdictOf(res)).toBe('feasible');
+      expect(verdictOf(res)).toBe('compliant');
       expect(V(res, 'm')).toBe(out);
     }
     expect(reasonOf(run(series(0.6)))[1]).toMatch(
@@ -450,7 +567,7 @@ describe('a switch that is off', () => {
       { elements: [{ name: 'I1', kind: 'I', value: 1e-10, between: ['vdd', 'g'] }] },
     );
     const res = run(file);
-    expect(verdictOf(res)).toBe('feasible');
+    expect(verdictOf(res)).toBe('compliant');
     expect(blockAt(res, 'M2').sizing!.off).toBeDefined();
     expect(pointOf(res, 'M2').id / 1e-10).toBeCloseTo(1, 9);
     expect(V(res, 'm')).toBeGreaterThan(0.01);
@@ -567,7 +684,7 @@ describe('random networks of closed switches, resistors and capacitors', () => {
     for (let seed = 1; calculated < 12; seed++) {
       const { file, parts } = network(seed);
       const res = run(file);
-      if (verdictOf(res) !== 'feasible') continue;
+      if (verdictOf(res) !== 'compliant') continue;
       calculated++;
       const { devices, elements } = flatCircuit(treeOf(linesOfFile(file)).levels.values());
       const idle = [...devices, ...elements.map((e) => ({ ...e, name: e.element.name }))]

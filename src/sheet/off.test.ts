@@ -6,7 +6,7 @@ import { generateEkvDevice } from '../demo/ekv';
 import { lookup } from '../lookup';
 import { columnOf } from '../read';
 import type { DeviceTable } from '../types';
-import { isOffAt, mostLeakage, offPast, type SwitchAt } from './off';
+import { isOffAt, mostLeakage, offFrom, type SwitchAt } from './off';
 
 /** A device whose threshold is `shift` higher than usual, with its lowest gate voltage at `from`. */
 const device = (from: number, shift = 0): DeviceTable =>
@@ -54,15 +54,21 @@ describe('a switch', () => {
       expect(isOffAt(at(p), -vgs)).toBe(isOffAt(at(usual), vgs));
   });
 
+  it('can be off below the first stored gate voltage at which it conducts', () => {
+    const from = offFrom(at(usual))!;
+    expect(isOffAt(at(usual), from)).toBe(false);
+    expect(isOffAt(at(usual), from - 0.02)).toBe(true);
+    expect(offFrom(at(signedMirrorDemo(usual)))).toBe(-from);
+  });
+
   it('is off past the end of its table where half the last slope takes it that far', () => {
-    expect(offPast(at(usual))).toBe(0);
     // At the end of this table, the switch still conducts a little too well.
     const late = device(0.3);
     const [end, next] = [0.3, 0.32].map((vgs) => read(late, vgs).gds);
     const ratio = read(late, 1.8).gds / end;
     expect(ratio).toBeLessThan(1e4);
     const from = 0.3 - (0.02 * Math.log(1e4 / ratio)) / (0.5 * Math.log(next / end));
-    expect(offPast(at(late))).toBeCloseTo(from, 9);
+    expect(offFrom(at(late))).toBeCloseTo(from, 9);
     expect(isOffAt(at(late), from + 0.001)).toBe(false);
     expect(isOffAt(at(late), from - 0.001)).toBe(true);
   });
@@ -74,7 +80,7 @@ describe('a switch', () => {
       id: id.map((x, i) => x + 1e-6 * vds[i]),
       gds: gds.map((x) => x + 1e-6),
     });
-    expect(offPast(at(leaky))).toBeUndefined();
+    expect(offFrom(at(leaky))).toBeUndefined();
     expect(isOffAt(at(leaky), -10)).toBe(false);
   });
 });
@@ -87,11 +93,11 @@ describe('a transistor that states no region', () => {
 
   it('is off below it, where the end of the table has at least 1 GΩ and at most 1 pA', () => {
     const none = { region: 'none' } as const;
-    expect(offPast(at(device(0, 0.3), none))).toBe(0);
+    expect(offFrom(at(device(0, 0.3), none))).toBe(0);
     expect(isOffAt(at(device(0, 0.3), none), -0.01)).toBe(true);
     // A very wide one still conducts more than that.
-    expect(offPast(at(device(0, 0.3), { ...none, W: 1 }))).toBeUndefined();
-    expect(offPast(at(usual, none))).toBeUndefined();
+    expect(offFrom(at(device(0, 0.3), { ...none, W: 1 }))).toBeUndefined();
+    expect(offFrom(at(usual, none))).toBeUndefined();
   });
 });
 

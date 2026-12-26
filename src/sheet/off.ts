@@ -23,7 +23,9 @@ export interface SwitchAt extends Pick<TransistorLine, 'region'> {
 
 /** What a table holds of a switch along V_GS. */
 interface GateSweep {
-  /** The stored V_GS where it conducts the least, the next one, and the one where it conducts the most. */
+  /** The stored V_GS, from where it conducts the least to where it conducts the most. */
+  readonly gates: readonly number[];
+  /** The first two of them, and the last one. */
   readonly weak: number;
   readonly next: number;
   readonly strong: number;
@@ -40,10 +42,11 @@ function sweepOf({ table, L, vsb }: SwitchAt): GateSweep | undefined {
   const { axes, quantities } = table.grid;
   const valuesOf = (name: string): readonly number[] =>
     Array.from(axes.find((a) => a.name === name)?.values ?? []);
-  const gates = valuesOf('vgs');
-  if (gates.length < 2) return undefined;
-  const [weak, next] = strongFirst(table.grid) ? gates.slice(-2).reverse() : gates;
-  const strong = strongFirst(table.grid) ? gates[0] : gates[gates.length - 1];
+  const stored = valuesOf('vgs');
+  if (stored.length < 2) return undefined;
+  const gates = strongFirst(table.grid) ? [...stored].reverse() : stored;
+  const [weak, next] = gates;
+  const strong = gates[gates.length - 1];
   const read = (quantity: string, vgs: number, vds: number): number => {
     const at: Record<string, number> = { l: L, vds, vsb, vgs };
     const point = Object.fromEntries(
@@ -56,7 +59,7 @@ function sweepOf({ table, L, vsb }: SwitchAt): GateSweep | undefined {
     .sort((a, b) => Math.abs(a) - Math.abs(b));
   const [first] = drains;
   return {
-    ...{ weak, next, strong, mostDrain: drains[drains.length - 1] },
+    ...{ gates, weak, next, strong, mostDrain: drains[drains.length - 1] },
     conductance: (vgs) =>
       quantities.has('gds') ? read('gds', vgs, 0) : read('id', vgs, first) / Math.abs(first),
     current: (vgs, vds) => read('id', vgs, vds),
@@ -72,7 +75,7 @@ const SLOPE_PAST_END = 0.5;
  * The V_GS past the end of its table from which a switch is off, as the table writes it. Undefined where the table
  * doesn't show that it is off anywhere.
  */
-export function offPast(of: SwitchAt): number | undefined {
+function offPast(of: SwitchAt): number | undefined {
   const sweep = sweepOf(of);
   if (!sweep) return undefined;
   const { weak, next, strong, conductance } = sweep;
@@ -88,6 +91,15 @@ export function offPast(of: SwitchAt): number | undefined {
   return fall > 0 ? weak - ((next - weak) * toFall) / fall : undefined;
 }
 
+/** The V_GS below which a switch can be off, as its table writes it. Inside the table, it is the first stored one at
+ *  which the switch conducts. Undefined where the table doesn't show that the switch is off anywhere. */
+export function offFrom(of: SwitchAt): number | undefined {
+  const sweep = sweepOf(of);
+  const past = offPast(of);
+  if (!sweep || past !== sweep.weak || of.region !== 'triode') return past;
+  return sweep.gates.find((vgs) => !isOffAt(of, vgs));
+}
+
 /** By how much the logarithm of the current falls past the end of a table, for each step of V_GS as large as the
  *  last one of the table. Zero where the current at the end can be leakage, which V_GS doesn't move. */
 const fallPastEnd = ({ table }: SwitchAt, { weak, next, conductance }: GateSweep): number =>
@@ -95,15 +107,25 @@ const fallPastEnd = ({ table }: SwitchAt, { weak, next, conductance }: GateSweep
     ? Math.max(0, SLOPE_PAST_END * Math.log(conductance(next) / conductance(weak)))
     : 0;
 
-/** The largest current [A] that a switch can have past the end of its table, at a V_GS and a V_DS as the table
- *  writes them. The table doesn't give the current itself. */
+/** The largest part of the current at the end of its table that a switch can have, at a V_GS as the table writes
+ *  it. It is 1 inside the table. */
+export function mostPastEnd(of: SwitchAt): (vgs: number) => number {
+  const sweep = sweepOf(of);
+  if (!sweep) return () => NaN;
+  const { weak, next } = sweep;
+  const fall = fallPastEnd(of, sweep);
+  return (vgs) => Math.exp(-Math.max(0, (weak - vgs) / (next - weak)) * fall);
+}
+
+/** The current [A] of a switch at a V_GS and a V_DS as its table writes them. Past the end of the table, which doesn't
+ *  give the current there, it is the largest one that the switch can have from drain to source. */
 export function mostLeakage(of: SwitchAt, vgs: number, vds: number): number {
   const sweep = sweepOf(of);
   if (!sweep) return NaN;
   const { weak, next, current } = sweep;
-  const steps = (weak - vgs) / (next - weak);
+  const isPast = (weak - vgs) * (next - weak) > 0;
   const width = of.W / (of.table.meta.W ?? NaN);
-  return width * current(weak, vds) * Math.exp(-steps * fallPastEnd(of, sweep));
+  return width * current(isPast ? weak : vgs, vds) * mostPastEnd(of)(vgs);
 }
 
 /** The on-resistance [Ω] of a switch, which is the one at V_DS = 0, at a V_GS that its table holds. */

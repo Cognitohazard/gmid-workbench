@@ -857,8 +857,9 @@ the rules of the calculation. These rules hold on the screen:
   charge. Type its voltage.` The line has no resistance where the gate voltage is below the table.
 - A switch that is off has a grey `off` under its row. The row of a block says `M1 is off`.
 - A warning stands under the tabs if leakage that the calculation leaves out can move a node by more than
-  1 mV: `M1 is off with V_GS below its table, so its leakage is left out. It is at most 483 pA and can move
-  V(out) by up to 4.83 mV. Load a table with V_GS down to −600 mV.`
+  1 mV: `M1 is off with V_GS below its table, so its leakage is left out. It is at most 483 pA from drain to
+  source and can move V(out) by up to 4.83 mV. The current into the body is not included. Load a table with V_GS
+  down to −600 mV.` Several switches that move one node have one warning together. It names three of them at most.
 
 **The capacitance of a node opens the list of its parts.** `C(mir)` has a dotted underline in an equation
 (`Equation.svelte`), and its list stands just below it (`SumList.svelte`). These rules hold:

@@ -9,7 +9,7 @@ import type { FileSheet } from '../sheet/file';
 import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile } from '../sheet/file/file.fixtures';
 import { solvedValuesIn, type SheetResult } from '../sheet/types';
-import { isAlwaysNegative, leavesPoint, movedMost } from './leaves';
+import { isAlwaysNegative, leavesPoint, movedBy } from './leaves';
 import type { SmallSignalCircuit } from './solve';
 import type { Term } from './terms';
 
@@ -192,14 +192,16 @@ describe('the node that a small current moves the most', () => {
       resistor('a', 'b', 1e6),
       resistor('b', 'gnd', 1e3),
     ]);
-    const { node, by } = movedMost(divided, ['a', 'gnd'], 1e-9)!;
-    expect(node).toBe('a');
-    expect(by / (1e-9 / (1 / 1e7 + 1 / 1.001e6))).toBeCloseTo(1, 9);
+    const by = 1e-9 / (1 / 1e7 + 1 / 1.001e6);
     // The same current the other way moves it as far.
-    expect(movedMost(divided, ['gnd', 'a'], 1e-9)!.by).toBeCloseTo(by, 12);
+    for (const way of [['a', 'gnd'] as const, ['gnd', 'a'] as const]) {
+      const moved = movedBy(divided, way, 1e-9)!;
+      expect(moved.get('a')! / by).toBeCloseTo(1, 9);
+      expect(moved.get('b')! / (by / 1001)).toBeCloseTo(1, 9);
+    }
   });
 
   it('is not known where nothing gives a node its voltage', () => {
-    expect(movedMost(circuit([resistor('a', 'b', 1e3)]), ['a', 'gnd'], 1e-9)).toBeUndefined();
+    expect(movedBy(circuit([resistor('a', 'b', 1e3)]), ['a', 'gnd'], 1e-9)).toBeUndefined();
   });
 });

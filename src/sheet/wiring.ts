@@ -8,7 +8,7 @@ import { scalarScope } from '../expr';
 import type { QAWarning } from '../types';
 import type { NodesReport, SheetBlockReport, SheetResult, WiringValues } from './types';
 import { OWN_DEVICE, deviceName, isObject } from './types';
-import { nodeRules, type NodeCurrent } from './balances';
+import { endsOf, nodeRules, type NodeCurrent } from './balances';
 import { valuesAt, type Pass } from './calculate';
 import type { CircuitLevel } from './circuit';
 import { componentId } from './currents';
@@ -156,8 +156,6 @@ function currentBalance(
   };
   const rules = nodeRules(flat, flowing);
   const joined = unionFind();
-  const endsOf = (c: NodeCurrent): readonly [string, string] =>
-    'element' in c ? [c.element.from, c.element.to] : [c.device.on.d, c.device.on.s];
   const isJoining = (c: NodeCurrent): boolean =>
     endsOf(c).every((end) => rules.get(end)?.rule === 'balanced');
   for (const [w, { currents, rule }] of [...rules].sort(([x], [y]) => cmp(x, y))) {
@@ -185,8 +183,9 @@ function currentBalance(
     // the source holding the wire delivers: a supply's or ground's, or an output's the application
     // holds with one device on it — the netlist does not say which. Where currents both arrive and
     // leave, a sum is an imbalance the source hides (raised below); a wire a voltage element sets
-    // carries that element's current.
-    const mixed = branches.some((b) => b.current > 0) && branches.some((b) => b.current < 0);
+    // carries that element's current. The leakage of a switch that is off can flow either way.
+    const flows = into(currents.filter((c) => !('device' in c && c.device.line.off))) ?? [];
+    const mixed = flows.some((b) => b.current > 0) && flows.some((b) => b.current < 0);
     const delivers = isImposed && !sourced && !mixed;
     balance.push({
       wire: w,
@@ -292,7 +291,7 @@ function nodesCheck(
     ...nodes,
     currentOf: ({ at }) => {
       const s = pass.sized.get(at.path)?.report;
-      return s?.ok && Number.isFinite(s.id) ? Math.abs(s.id) : undefined;
+      return s?.ok && Number.isFinite(s.id) ? s.id : undefined;
     },
     flowing: (e) => {
       const [from, to] = [levels[e.from], levels[e.to]];

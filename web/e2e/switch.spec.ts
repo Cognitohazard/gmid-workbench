@@ -39,7 +39,7 @@ test('a closed switch gives its output the voltage of its input, and an off swit
   page,
 }) => {
   const { design, line, row, type } = await open(page, trackAndHold('triode'), [TABLE]);
-  await expect(line).toContainText('Feasible at tt');
+  await expect(line).toContainText('Compliant at tt');
   const out = row('node.out');
   await expect(out).toContainText(/300\smV/);
   await expect(out.locator('.gives')).toHaveText('V(in), no current');

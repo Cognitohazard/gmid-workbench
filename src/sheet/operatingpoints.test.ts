@@ -1029,7 +1029,7 @@ describe('a circuit without an operating point', () => {
         ],
       };
       const { verdict, values } = run(file);
-      expect(verdict).toBe('feasible');
+      expect(verdict).toBe('compliant');
       // R3 and R5 divide V(a), because no current passes the resistors of the gates.
       expect(values['V(c)']).toBeCloseTo((1.53285 * 1.56) / (0.66 + 1.56), 9);
       expect(values['V(g)']).toBe(values['V(c)']);

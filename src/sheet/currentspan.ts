@@ -26,7 +26,7 @@ import { axesOf, signsOf } from './forms';
 import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
 import { mostPastWeakEnd } from './tablespan';
 import type { TransistorLine } from './lines';
-import { offPast } from './off';
+import { mostPastEnd, offFrom } from './off';
 import { diodeFolded } from './transistor';
 
 /** A voltage this close to the end of a table counts as inside it [V]. */
@@ -520,8 +520,8 @@ export interface SizedTransistor {
   readonly gateOnSource: boolean;
   readonly bodyOnSource: boolean;
   readonly bodyOnDrain: boolean;
-  /** For a switch, the region that it states. */
-  readonly switch?: Pick<TransistorLine, 'region'>;
+  /** For a switch, the region that it states and what a calculation takes it for. */
+  readonly switch?: Pick<TransistorLine, 'region' | 'switchIs'>;
 }
 
 /** The limits of the current of a transistor while each of its four nodes lies in a range. The current is
@@ -604,17 +604,24 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
     to.high = -from.low;
     return to;
   };
-  /** The highest V_GS below which a switch is off past its table, at any of the body voltages of it. */
+  /** A switch at the lowest and at the highest body voltage of its table. */
   const bodies = table.grid.axes.find((a) => a.name === 'vsb')?.values ?? [0];
+  const switches = [bodies[0], bodies[bodies.length - 1]].flatMap((vsb) =>
+    of.switch ? [{ ...of.switch, ...of, vsb }] : [],
+  );
+  /** The highest V_GS below which a switch can be off, at any of the body voltages of it. */
   const offBelow = Math.max(
-    ...[bodies[0], bodies[bodies.length - 1]].map((vsb) => {
-      const from = of.switch && offPast({ ...of.switch, ...of, vsb });
-      return from === undefined ? -Infinity : from * asked.signs.m;
+    ...switches.flatMap((at) => {
+      const from = offFrom(at);
+      return from === undefined ? [] : [from * asked.signs.m];
     }),
   );
+  const pastEnd = of.switch?.switchIs === 'leaks' ? switches.map(mostPastEnd) : [];
+  const partsAt = (vgs: number): number[] => pastEnd.map((part) => part(vgs * asked.signs.m));
   /** The limits of the current from `d` to `s` while the table holds the voltages. Below its table, a switch that is
-   *  off counts with its current at the end of it, as in the first calculation of a sheet (offBeyond). Its current can
-   *  flow either way, and `isTurned` says that `d` and `s` have changed places. */
+   *  off counts with its current at the end of it, or with the largest one that it can have, as in the calculation of
+   *  its size (offCurrent). Its current can flow either way, and `isTurned` says that `d` and `s` have changed
+   *  places. */
   const within = (d: Range, g: Range, s: Range, b: Range, isTurned: boolean, out: Limits): void => {
     const [onSource, body] = isTurned
       ? [of.isDiode, of.bodyOnDrain]
@@ -622,8 +629,12 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
     const [sb0, sb1] = body ? [0, 0] : [s.low - b.high, s.high - b.low];
     const [gs0, gs1] = onSource ? [0, 0] : [g.low - s.high, g.high - s.low];
     const isOff = gs0 < offBelow;
-    if (isTurned && !isOff) [out.low, out.high] = [Infinity, -Infinity];
+    if (isTurned && !isOff && of.switch?.switchIs !== 'unknown')
+      [out.low, out.high] = [Infinity, -Infinity];
     else forward.within(d.low - s.high, d.high - s.low, sb0, sb1, gs0, gs1, isOff, out);
+    if (!isOff || !pastEnd.length || out.low > out.high) return;
+    out.low *= Math.min(...partsAt(gs0));
+    out.high *= Math.max(...partsAt(gs1));
   };
   const back: Range = { low: 0, high: 0 };
   return (d, g, s, b, out) => {

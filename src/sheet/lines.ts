@@ -94,8 +94,13 @@ export interface TransistorLine {
   /** Whether the transistor is a capacitor from its gate to its other three
    *  terminals: its drain and its source are one node, and it states a width and no region. */
   readonly capacitor?: true;
-  /** Set for one run by withSwitchesOff: the transistor is a switch that was found to be off. */
+  /** Set for one run by withSwitchStates: the transistor is a switch that was found to be off. */
   readonly off?: OffSwitch;
+  /** Set for one run by withSwitchStates, for a switch that stays in the circuit:
+   *  - `unknown`: nothing tells yet which way its current flows, so it limits the voltage of no node.
+   *  - `on`: it conducts where the leakage of the switches that are off is left out. So it isn't off below its table.
+   *  - `leaks`: it is off below its table, and its current is the largest one that it can have there. */
+  readonly switchIs?: 'unknown' | 'on' | 'leaks';
   /** The transistor whose width and length this one has, with a current of its own: the one that it is a
    *  second placement of or, in a second copy of a block, the one of the first. `states` then says only
    *  that. */
@@ -113,9 +118,13 @@ export interface OffSwitch {
   readonly isOpen?: true;
   /** The largest current [A] that an open switch can have, where its table shows it. */
   readonly leakage?: number;
-  /** The V_GS [V] of an open switch, which its table would have to hold, and whether it is above the table. The end
-   *  that a current could leave at counts as its source. */
-  readonly needs?: { readonly vgs: number; readonly isUp: boolean };
+  /** The voltage [V] of an open switch that its table would have to hold, and whether it is above the table. The
+   *  end that a current could leave at counts as its source. */
+  readonly needs?: {
+    readonly quantity: 'vgs' | 'vsb';
+    readonly volts: number;
+    readonly isUp: boolean;
+  };
 }
 
 /** Whether a quantity that a transistor states comes from its current alone, such as its gm or its gm/ID. */
@@ -133,6 +142,14 @@ export const canRest = (line: TransistorLine): boolean => {
   if (diode || states.id) return false;
   return states.W ? !isPlaced : line.region === 'triode' || line.region === 'none';
 };
+
+/** What a calculation takes a switch for. */
+export type SwitchState = Pick<TransistorLine, 'off' | 'switchIs'>;
+
+/** Whether nothing tells which way the current of a transistor flows. A switch that is off can have a voltage of
+ *  either sign across it. */
+export const flowsEitherWay = ({ off, switchIs }: SwitchState): boolean =>
+  !!off || switchIs === 'unknown' || switchIs === 'leaks';
 
 /** Whether a transistor can be a switch: it can stand without a current, and it does not have to be
  *  saturated. */

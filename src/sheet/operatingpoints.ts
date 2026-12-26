@@ -698,7 +698,7 @@ class TermList {
       gateOnSource: g === s,
       bodyOnSource: b === s,
       bodyOnDrain: b === d,
-      ...(isSwitch(device.line) ? { switch: device.line } : {}),
+      ...(isSwitch(device.line) && device.line.switchIs !== 'on' ? { switch: device.line } : {}),
       limitsBy: this.#limitsBy,
     });
     this.#isKnown &&= limits !== undefined;

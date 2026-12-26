@@ -23,13 +23,13 @@ export function conductancesAt(
   return 'kind' in of ? undefined : of;
 }
 
-/** The node that a direct current [A] from one node to another one moves the most, with the change of its voltage
- *  [V]. Undefined where nothing gives a node its voltage. */
-export function movedMost(
+/** By how much [V] a direct current [A] from one node to another one changes the voltage of each node, as magnitudes.
+ *  Undefined where nothing gives a node its voltage. */
+export function movedBy(
   circuit: SmallSignalCircuit,
   [from, to]: readonly [string, string],
   amps: number,
-): { readonly node: string; readonly by: number } | undefined {
+): ReadonlyMap<string, number> | undefined {
   const solved = solveAt(circuit, 0);
   const currents = new Map([
     [from, [-amps, 0]],
@@ -37,8 +37,7 @@ export function movedMost(
   ] as const);
   const moved = 'kind' in solved ? solved : solved.voltages({ currents });
   if ('kind' in moved) return undefined;
-  const [most] = [...moved].sort(([, [a]], [, [b]]) => Math.abs(b) - Math.abs(a));
-  return most && { node: most[0], by: Math.abs(most[1][0]) };
+  return new Map([...moved].map(([node, [by]]) => [node, Math.abs(by)]));
 }
 
 /** The solution at DC of a circuit whose conductances have a negative determinant, and undefined for every other

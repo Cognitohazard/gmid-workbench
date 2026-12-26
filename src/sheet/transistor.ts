@@ -23,7 +23,7 @@ import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
 import { fingerWidthOf } from '../finger';
 import { axesOf, signsOf } from './forms';
-import { fingerOn, isSwitch, type TransistorLine } from './lines';
+import { fingerOn, isSwitch, type OffSwitch, type TransistorLine } from './lines';
 import { isOffAt, mostLeakage, onResistance } from './off';
 import { msg } from './scalar';
 import { widthInvariant } from './meaning';
@@ -510,6 +510,10 @@ const boundBy = ({ states }: Pick<TransistorInput, 'states'>): (typeof BINDABLE)
  *  one. */
 export function sizeTransistor(line: TransistorLine, input: TransistorInput): Sized {
   const { stated, columns } = input;
+  // A switch that counts as open stays one at any voltage where it is off. The current of one that can conduct either
+  // way turns round at 0 V, and a read of its table takes a voltage as small as rounding for 0 V.
+  const first = (line.off?.isOpen || line.switchIs === 'unknown') && offCurrent(line, input);
+  if (first) return first;
   const read = readOn(line, input, () => {
     const q: Partial<SizeQuery> = {};
     for (const k of boundBy(input)) {
@@ -520,7 +524,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     return q;
   });
   if (!('res' in read)) {
-    const sized = offBeyond(line, input) ?? read;
+    const sized = offCurrent(line, input) ?? read;
     // A switch that is off waits for the voltage that its open end needs.
     return line.off && !sized.report.ok
       ? { ...sized, report: { ...sized.report, off: line.off } }
@@ -580,20 +584,26 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
   };
 }
 
+/** By how much a voltage can be past the end of a table through rounding [V]. */
+const AT_END = 1e-9;
+
 /**
- * A switch that is off at a gate voltage below the ones that its table holds, or undefined where the table
- * doesn't show that it is (offPast). The end at the lower voltage counts as its source, or the one at the
- * higher voltage in a p-channel transistor, because a current could flow either way. More body bias than the
- * table holds only lowers its current.
+ * A switch that is off where its table has no point for it: at a gate voltage below the ones that the table holds, or
+ * with a voltage of the other sign across it. Undefined where the table doesn't show that it is off (isOffAt). The end
+ * at the lower voltage counts as its source, or the one at the higher voltage in a p-channel transistor, because a
+ * current could flow either way. More body bias than the table holds only lowers its current.
  *
- * Until it counts as an open circuit (OffSwitch.isOpen), its current is the one at the end of its table, which is
- * the largest that it can have. So Kirchhoff's current law finds a voltage for each node, and a second calculation
- * leaves this current out. Its on-resistance and its capacitances have no value.
+ * Until it counts as an open circuit (OffSwitch.isOpen), its current below the table is the one at the end of the
+ * table, or the largest one that it can have (TransistorLine.switchIs). So Kirchhoff's current law finds a voltage for
+ * each node, and a later calculation leaves this current out. Its on-resistance there and its capacitances have no
+ * value.
+ *
+ * While nothing tells which switches are off, one that conducts can have a voltage of the other sign across it too.
  */
-function offBeyond(line: TransistorLine, input: TransistorInput): Sized | undefined {
+function offCurrent(line: TransistorLine, input: TransistorInput): Sized | undefined {
   const { table, stated } = input;
   const [W, L, vgs, vds = 0, vsb = 0] = ['W', 'L', 'vgs', 'vds', 'vsb'].map(stated);
-  if (!table || !isSwitch(line)) return undefined;
+  if (!table || !isSwitch(line) || line.switchIs === 'on') return undefined;
   if (W === undefined || W <= 0 || L === undefined || vgs === undefined) return undefined;
   const { bodyAxis, axis } = axesOf(table);
   const signs = signsOf(line.polarity, { bodyAxis, axis });
@@ -601,36 +611,48 @@ function offBeyond(line: TransistorLine, input: TransistorInput): Sized | undefi
   const { m, k } = signs;
   const isTurned = vds * (axis ?? 1) < 0;
   const at = isTurned ? { vgs: vgs - vds, vds: -vds, vsb: vsb - k * m * vds } : { vgs, vds, vsb };
-  /** A voltage, or the end of the table that it lies beyond: the upper end where `isUp`. */
-  const within = (name: 'vgs' | 'vsb', v: number, isUp: boolean): number => {
-    const { values = [v] } = table.grid.axes.find((a) => a.name === name) ?? {};
-    return isUp ? Math.min(v, values[values.length - 1]) : Math.max(v, values[0]);
+  const isUp = { vgs: axis === -1, vsb: bodyAxis === 1 };
+  /** A voltage, or the end of the table that it lies beyond. */
+  const within = (name: 'vgs' | 'vsb'): number => {
+    const { values = [at[name]] } = table.grid.axes.find((a) => a.name === name) ?? {};
+    return isUp[name]
+      ? Math.min(at[name], values[values.length - 1])
+      : Math.max(at[name], values[0]);
   };
-  const read: Readonly<Record<string, number>> = {
-    ...{ W, L, vds: at.vds },
-    vgs: within('vgs', at.vgs, axis === -1),
-    vsb: within('vsb', at.vsb, bodyAxis === 1),
-  };
+  const read = { W, L, vds: at.vds, vgs: within('vgs'), vsb: within('vsb') };
   const states = { has: (q: string) => Object.hasOwn(read, q) };
-  const near = placed(line, table, { ...input, states, stated: (q) => read[q] });
+  const givenAs = (q: string): number | undefined => read[q as keyof typeof read];
+  const near = placed(line, table, { ...input, states, stated: givenAs });
   if ('error' in near || near.outside.length) return undefined;
   const size = { ...line, table, W, L, vsb: read.vsb };
   // With the drain on the source, no gate voltage makes a current flow.
   const isShorted = line.nodes !== undefined && line.nodes.d === line.nodes.s;
-  if (!isShorted && !isOffAt(size, at.vgs)) return undefined;
+  const isOff = isShorted || isOffAt(size, at.vgs);
+  if (!isOff && !(isTurned && line.switchIs === 'unknown')) return undefined;
   if (stated('vds') === undefined) return refuse(unreadGiven('vds'));
+  const beyond = (['vgs', 'vsb'] as const).find((q) => Math.abs(at[q] - read[q]) > AT_END);
   const leakage = mostLeakage(size, at.vgs, at.vds);
-  const atEnd = mostLeakage(size, read.vgs, at.vds);
-  const id = line.off?.isOpen ? NaN : isTurned ? -atEnd : atEnd;
+  const amps = line.switchIs === 'leaks' ? leakage : mostLeakage(size, read.vgs, at.vds);
+  const isOpen = !!line.off?.isOpen;
+  const id = isTurned ? -amps : amps;
+  const openCircuit = (quantity: 'vgs' | 'vsb'): OffSwitch => {
+    // The leakage moves its nodes, so the table has to hold the voltage with it too.
+    const { needs } = line.off ?? {};
+    const both = [at[quantity], ...(needs?.quantity === quantity ? [needs.volts] : [])];
+    const volts = isUp[quantity] ? Math.max(...both) : Math.min(...both);
+    return { isOpen: true, leakage, needs: { quantity, volts, isUp: isUp[quantity] } };
+  };
+  const off =
+    beyond || isOpen
+      ? openCircuit(beyond ?? line.off?.needs?.quantity ?? 'vgs')
+      : { ohms: onResistance(size, at.vgs) };
+  const report = { ok: true, W, L, vgs, id: isOpen ? NaN : id, Wf: fingerWidthOf(table) } as const;
   return {
-    report: {
-      ...{ ok: true, W, L, vgs, id, Wf: fingerWidthOf(table) },
-      off: { isOpen: true, leakage, needs: { vgs: at.vgs, isUp: axis === -1 } },
-    },
+    report: isOff ? { ...report, off } : report,
     point: {},
     quantities: {
       ...{ W, L, vgs, vds, vsb },
-      ...(line.off?.isOpen ? {} : { id }),
+      ...(isOpen ? {} : { id }),
       ...fingersOf(line, table, W),
     },
   };
@@ -779,7 +801,7 @@ export function operatingPoint(
         : { W, [quantity]: value },
     isSizeOpen,
   );
-  if (!('res' in read)) return offBeyond(line, input) ?? read;
+  if (!('res' in read)) return offCurrent(line, input) ?? read;
   const { quantities, ceiling, feasible } = read.res;
   return {
     report: { ok: true, W: NaN, L: read.at.L, vgs: read.res.vgs, id: NaN },

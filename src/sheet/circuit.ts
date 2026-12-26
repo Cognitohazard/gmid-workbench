@@ -18,7 +18,7 @@ import {
   valuesSet,
   type LinedSheet,
   type Member,
-  type OffSwitch,
+  type SwitchState,
   type Place,
   type TransistorLine,
   mapMembers,
@@ -524,27 +524,29 @@ export function withSearches(asked: Asked): LinedSheet {
 
 const OPENED = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
 
-/** A sheet in which some switches are off (TransistorLine.off): those of `off`, each by its path. */
-export function withSwitchesOff(
+/** A sheet in which some switches are taken for `states`, each by its path. */
+export function withSwitchStates(
   sheet: LinedSheet,
-  off: ReadonlyMap<string, OffSwitch>,
+  states: ReadonlyMap<string, SwitchState>,
 ): LinedSheet {
   const within = (doc: LinedSheet, path: string): LinedSheet => {
     const out = mapMembers(doc, (m) => {
       const at = `${path}${m.name}`;
       if (!isLine(m)) return m.doc ? { ...m, doc: within(m.doc, `${at}${PATH_SEP}`) } : m;
-      const own = off.get(at);
-      return own ? { ...m, off: own } : m;
+      const state = states.get(at);
+      return state ? { ...m, ...state } : m;
     });
     const stated = asStated(doc);
     if (stated !== doc) STATED.set(out, within(stated, path));
     return out;
   };
-  // The runs of one sheet share a graph where the same switches are off.
+  // The runs of one sheet share a graph where the same switches are in the same states.
   const origin = structureOrigin(sheet);
   let known = OPENED.get(origin);
   if (!known) OPENED.set(origin, (known = new Map()));
-  const key = [...off].map(([path, { isOpen = false }]) => `${path}:${isOpen}`).join();
+  const key = [...states]
+    .map(([path, { off, switchIs }]) => `${path}:${switchIs ?? (off?.isOpen ? 'open' : 'off')}`)
+    .join();
   const out = within(sheet, '');
   const first = known.get(key);
   if (first) sameStructure(out, first);

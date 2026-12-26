@@ -266,12 +266,15 @@ The table gives the values of a closed switch at `V_DS = 0`:
 
 A transistor that has to be in saturation needs a current. If nothing brings one, the design is non-compliant, and the result asks you to connect a load.
 
-**A switch that is off.** The on-resistance at `V_DS = 0` decides whether a switch is off. It must be more than 10,000 times the least one that the table has at the same length and body voltage. A switch with a stated current is never off. Two things change with a switch that is off:
+**A switch that is off.** The on-resistance at `V_DS = 0` decides whether a switch is off. It must be more than 10,000 times the least one that the table has at the same length and body voltage. A switch with a stated current is never off. Three things change with a switch that is off:
 
 - If only such switches reach a node, the node holds its charge. The circuit then gives it no voltage, so the voltage is left to set. Give it an entry in `imposed`.
 - The switch has no requirement on its region.
+- Its voltage can have either sign. So it does not matter which end you call the drain, and the switch sets no limit on the voltage of a node.
 
-Inside its table, a switch that is off keeps the leakage current that the table gives. Below the lowest V_GS of its table, the tool continues the on-resistance at half the slope between the last two stored points. It does this only where the table ends in weak inversion. A switch that is off there counts as an open circuit, so its current and its capacitances have no value. If its leakage could move a node by more than 1 mV, the warning `sheet-leakage` names the switch and the node. It also gives the V_GS that the table needs.
+Inside its table, a switch that is off keeps the leakage current that the table gives. Below the lowest V_GS of its table, the tool continues the on-resistance at half the slope between the last two stored points. It does this only where the table ends in weak inversion. A switch that is off there counts as an open circuit, so its current and its capacitances have no value.
+
+The tool also calculates the largest leakage from drain to source that such a switch can have. If this leakage could move a node by more than 1 mV, the warning `sheet-leakage` names the switch and the node. Where several switches leak into one node, the warning gives what they do together. The warning also says down to which V_GS the tables have to go. The leakage from the drain into the body is not included, because the tables do not have it. Where the gate is far below the source, this leakage can be the larger one.
 
 With `"region": "none"`, a transistor is off only below the V_GS of its table. At the end of the table, it must then have more than 1 GΩ and less than 1 pA.
 

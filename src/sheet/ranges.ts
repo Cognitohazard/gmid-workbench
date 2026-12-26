@@ -20,7 +20,7 @@ import {
 } from './types';
 import { flatCircuit } from './flat';
 import { add, atomPoly, canon, type Poly } from './linear';
-import { belowOf, placeOf, type LinedSheet, type TransistorLine } from './lines';
+import { belowOf, flowsEitherWay, placeOf, type LinedSheet, type TransistorLine } from './lines';
 import { quantityText, rangeText } from './quantity';
 import { setBy } from './setters';
 import type { Level } from './meaning';
@@ -154,7 +154,7 @@ export function wiringOf(
   const flat = flatCircuit(tree.levels.values());
   const { forms, at } = formsIn(plan);
   const channels = flat.devices.flatMap(({ name: device, line, on: { d, s } }) => {
-    if (d === s || line.off?.isOpen) return [];
+    if (d === s || flowsEitherWay(line)) return [];
     const [high, low] = line.polarity === 'p' ? [s, d] : [d, s];
     return [{ device, high, low }];
   });

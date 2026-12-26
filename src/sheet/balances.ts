@@ -14,6 +14,7 @@ import {
   type FlatElement,
 } from './flat';
 import { add, atomPoly, constPoly, scale, type Poly } from './linear';
+import { flowsEitherWay } from './lines';
 import { nodesOn, GROUND, childPath } from './types';
 
 /** A direct current at a node: the drain or source of a transistor, or one end of a component. */
@@ -57,9 +58,14 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
 /** Gives the value of a current source. Only its sign is read. */
 export type SourceValue = (source: FlatElement) => number | undefined;
 
-/** Whether a component carries a current either way, as the rest of the circuit asks. */
+/** Whether a component carries a current either way, as the rest of the circuit asks. A switch that is off does so
+ *  too, with a much smaller current. */
 export const eitherWay = (c: NodeCurrent): boolean =>
-  'element' in c && c.element.element.kind !== 'I';
+  'element' in c ? c.element.element.kind !== 'I' : flowsEitherWay(c.device.line);
+
+/** The two nodes that the part of a current joins. */
+export const endsOf = (c: NodeCurrent): readonly [string, string] =>
+  'element' in c ? [c.element.from, c.element.to] : [c.device.on.d, c.device.on.s];
 
 /** Whether the currents of a node can only bring current there, or only take it, or give none. A current
  *  source flows the way that the sign of its value gives. */
@@ -75,8 +81,8 @@ const fedPorts = (flat: FlatCircuit): ReadonlySet<string> =>
   new Set(portsOf(flat.sheets[0]).filter((w) => flat.feeds.has(w)));
 
 /** The nodes that no source holds and where the transistors and current sources can only bring current,
- *  or only take it, or give none. Nodes that a resistor or a voltage source joins count as one node,
- *  because these carry a current either way. Each comes with all nodes that are joined to it. */
+ *  or only take it, or give none. Nodes that a resistor, a voltage source or a switch that is off joins count as
+ *  one node, because these carry a current either way. Each comes with all nodes that are joined to it. */
 function oneWayNodes(
   flat: FlatCircuit,
   currents: ReadonlyMap<string, readonly NodeCurrent[]>,
@@ -86,8 +92,8 @@ function oneWayNodes(
     [...currents.keys(), ...portsOf(flat.sheets[0])].map((w) => [w, new Set([w])]),
   );
   for (const c of [...currents.values()].flat()) {
-    if (!('element' in c) || !eitherWay(c)) continue;
-    const all = new Set([...joined.get(c.element.from)!, ...joined.get(c.element.to)!]);
+    if (!eitherWay(c)) continue;
+    const all = new Set(endsOf(c).flatMap((w) => [...joined.get(w)!]));
     for (const w of all) joined.set(w, all);
   }
   const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire), ...drivenPorts(flat)]);
@@ -263,7 +269,8 @@ export function freeNodes(
         if (rule === 'part')
           return { wire: w, part: flat.unsupported.find(({ nodes }) => nodes.includes(w))?.name };
         const beyond = currents.flatMap((c) => {
-          if ('device' in c) return c.into === way ? [c.device.on[c.end === 'd' ? 's' : 'd']] : [];
+          if ('device' in c)
+            return c.into === way && !eitherWay(c) ? [c.device.on[c.end === 'd' ? 's' : 'd']] : [];
           return (pushes(c) && holds(c.element, w)) || [];
         });
         const free = beyond.map(freeFrom);
@@ -276,8 +283,8 @@ export function freeNodes(
         if (free.length) return free[0];
         if (rule === 'fed') return { wire: w };
         for (const c of currents)
-          if ('element' in c && c.element.element.kind === 'R')
-            joined.add(c.element.from === w ? c.element.to : c.element.from);
+          if ('device' in c ? eitherWay(c) : c.element.element.kind === 'R')
+            endsOf(c).forEach((end) => joined.add(end));
       }
       return isKept ? undefined : { wire: start };
     };

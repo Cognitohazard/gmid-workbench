@@ -16,7 +16,7 @@ import {
   replaced,
   type Poly,
 } from './linear';
-import { isLine, type LinedSheet } from './lines';
+import { flowsEitherWay, isLine, type LinedSheet } from './lines';
 import { Relations, type Relation, type Said } from './relations';
 import type { Range } from './span';
 import type { TypedValue } from './states';
@@ -26,7 +26,8 @@ import { ELEMENT_UNITS } from './types';
 const ANY: Range = [-Infinity, Infinity];
 
 /** The quantities of a transistor that are never negative. The reader leaves out that a current may flow
- *  both ways, and nothing is proved of a sheet with a line left out. */
+ *  both ways, and nothing is proved of a sheet with a line left out. The current of a switch that is off is the
+ *  exception. */
 const NEVER_NEGATIVE: ReadonlySet<string> = new Set(['id', 'gm']);
 
 /** The voltages of a transistor. A line reads one with the sign that it has in the table, and no table is
@@ -53,11 +54,6 @@ const UNKNOWN: Known = { range: ANY, from: [NONE, NONE] };
 const POSITIVE: Known = { ...UNKNOWN, range: [0, Infinity] };
 const ONE: Known = { ...UNKNOWN, range: [1, 1] };
 
-const isPositive = (id: string): boolean => {
-  const { kind, name } = partsOf(id);
-  return kind === 'device' && NEVER_NEGATIVE.has(name);
-};
-
 /** A transistor that the typed values give a negative current. */
 export interface Contradiction {
   /** The path of the transistor. */
@@ -80,6 +76,15 @@ export interface Bounds {
 export function boundsOf(sheet: LinedSheet, rounding: number): Bounds {
   const all = new Relations(sheet);
   const known = new Map<string, Known>();
+  const turning = new Set(
+    [...all.placed.keys()].flatMap(({ at, path }) =>
+      isLine(at) && flowsEitherWay(at) ? [`d:${path}id`] : [],
+    ),
+  );
+  const isPositive = (id: string): boolean => {
+    const { kind, name } = partsOf(id);
+    return kind === 'device' && NEVER_NEGATIVE.has(name) && !turning.has(id);
+  };
   for (const [id, x] of all.fixed) {
     const from = new Set([id]);
     known.set(id, { range: [x, x], from: [from, from] });
