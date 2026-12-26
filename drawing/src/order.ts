@@ -2,9 +2,10 @@
 // the lines finds the orders that are worth drawing. The columns and the parts are numbers here, because
 // the search calculates the estimate thousands of times. Pure; zero DOM.
 
-import { isTransistor, last, type CircuitToDraw, type Column, type DrawnPart } from './circuit';
-import { isPair, matchesOf, type Match, type PlacedTransistor } from './matched';
-import type { Box, Side } from './parts';
+import { drainOf, last, type CircuitToDraw, type Column, type DrawnPart } from './circuit';
+import { grouped } from './grouped';
+import { isTransistor, type Box, type Side } from './parts';
+import { stagesIn } from './stages';
 import { REACH } from './symbols';
 
 /** The distance of two columns, and of two rows. */
@@ -13,61 +14,42 @@ export const ROW = 8;
 
 export const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
 
-/** A drawn transistor as the rule for matched transistors reads it. One of an unknown type matches none,
- *  because nothing tells which end is its source. */
-function placedOf(p: DrawnPart): PlacedTransistor | undefined {
-  if (!isTransistor(p) || p.kind === 'mos' || p.kind === 'bipolar') return undefined;
-  const polarity = p.kind === 'n' || p.kind === 'npn' ? 'n' : 'p';
-  const [d, s] = polarity === 'n' ? [p.upper, p.lower] : [p.lower, p.upper];
-  return { polarity, nodes: { d, g: p.gate!, s, b: p.body ?? '' } };
-}
 const isRail = ({ supplies, grounds }: CircuitToDraw, w: string): boolean =>
   supplies.has(w) || grounds.has(w);
 
-/** Whether two transistors are a differential pair, whose gates look outwards. In a latch at a supply
- *  they look at each other. */
-export function outward(circuit: CircuitToDraw, a: DrawnPart, b: DrawnPart): boolean {
-  const [x, y] = [placedOf(a), placedOf(b)];
-  if (!x || !y || a.kind !== b.kind) return false;
-  return isPair(x, y, (w) => isRail(circuit, w)) && !isRail(circuit, x.nodes.s);
+/** A transistor that swaps with another one between two halves, and whose gate then goes to another node. */
+interface Twin {
+  readonly of: number;
+  /** Whether each of the two has its gate at the drain of the other one, as in a latch. */
+  readonly isCrossed: boolean;
 }
 
-/** The columns that match around each differential pair, one group for each axis. */
+/** The columns that swap between each two halves, one group for each axis. Each stage has its own axis, because
+ *  the signal passes from one stage to the next. */
 function matchedColumns(
   circuit: CircuitToDraw,
   parts: readonly DrawnPart[],
   home: readonly number[],
-): [number, number][][] {
-  const read = parts.map(placedOf);
-  const on = parts.flatMap((_, i) => (read[i] ? [i] : []));
-  const placed = on.map((i) => read[i]!);
-  const alike = (a: number, b: number): number | undefined =>
-    parts[on[a]].kind === parts[on[b]].kind ? 1 : undefined;
-  const pairs = matchesOf(placed, (w) => isRail(circuit, w), alike).filter(
-    (m) => m.kind === 'pair',
-  );
-  /** The nodes that a match has on one side of its axis. A node on both sides, such as the gates of a
-   *  current source, can come from an amplifier with an axis of its own. */
-  const sides = ({ a, b }: Match): string[] =>
-    (['d', 'g', 's'] as const).flatMap((t) => {
-      const [x, y] = [placed[a].nodes[t], placed[b].nodes[t]];
-      return x === y ? [] : [x, y];
+): (readonly [number, number])[][] {
+  const place = new Map(parts.map((p, i) => [p.number, i]));
+  return circuit.halves.flatMap((half) => {
+    const stages = stagesIn(
+      parts,
+      half,
+      (w) => isRail(circuit, w),
+      (w) => circuit.ports.has(w),
+    );
+    // Two columns count once for each two parts of them that match, so tall branches hold the axis.
+    const pairs = half.mates.flatMap(([a, b]) => {
+      const [i, k] = [place.get(a), place.get(b)];
+      if (i === undefined || k === undefined || home[i] === home[k]) return [];
+      const stage = stages.get(parts[i]);
+      return stage === undefined ? [] : [{ stage, columns: [home[i], home[k]] as const }];
     });
-  const split = new Set(pairs.flatMap(sides));
-  let groups: Match[][] = [];
-  for (const m of pairs) {
-    // A pair whose tail is one side of another pair stands over that side, as in a mixer.
-    const { s } = placed[m.a].nodes;
-    if (s === placed[m.b].nodes.s && split.has(s)) continue;
-    const nodes = new Set(sides(m));
-    const joined = groups.filter((g) => g.flatMap(sides).some((w) => nodes.has(w)));
-    groups = [...groups.filter((g) => !joined.includes(g)), [...joined.flat(), m]];
-  }
-  return groups
-    .map((g) =>
-      g.map((m): [number, number] => [home[on[m.a]], home[on[m.b]]]).filter(([x, y]) => x !== y),
-    )
-    .filter((g) => g.length > 0);
+    return [...grouped(pairs, ({ stage }) => `${stage}`).values()].map((group) =>
+      group.map(({ columns }) => columns),
+    );
+  });
 }
 
 /** Columns side by side from the left, by number. An order can leave out columns that still have to come on
@@ -121,10 +103,10 @@ export interface Prepared {
   /** The column of each part and of each terminal of a box, and the row of each part. The first row is 1. */
   readonly home: readonly number[];
   readonly row: readonly number[];
-  /** For each part, the ones that its gate faces, and the one in its row that can pair with it. A gate on a
-   *  rail faces none. A terminal of a box faces everything on its node. */
+  /** For each part, the ones that its gate faces, and its twin in the same row. A gate on a rail faces none. A
+   *  terminal of a box faces everything on its node. */
   readonly faces: readonly (readonly number[])[];
-  readonly twin: readonly (number | undefined)[];
+  readonly twin: readonly (Twin | undefined)[];
   /** The side of a terminal of a box where it has no choice. */
   readonly set: readonly (Side | undefined)[];
   readonly matched: readonly (readonly (readonly [number, number])[])[];
@@ -197,13 +179,18 @@ export function prepare(circuit: CircuitToDraw, symmetry: boolean): Prepared {
     ...parts.map(() => undefined),
     ...terminals.map(({ node, side }) => side ?? usual(node)),
   ];
-  const twin = parts.map((p, i) => {
-    if (!isTransistor(p)) return undefined;
-    const pair = transistors.find(
-      (q) => q !== p && row[index.get(q)!] === row[i] && outward(circuit, p, q),
-    );
-    return pair && index.get(pair);
-  });
+  // One side of a mixer has two halves of its own. They come later in the list, and they decide.
+  const twin: (Twin | undefined)[] = parts.map(() => undefined);
+  const drawn = new Map(parts.map((p, i) => [p.number, i]));
+  for (const [a, b] of circuit.halves.flatMap(({ mates }) => mates)) {
+    const [i, j] = [drawn.get(a), drawn.get(b)];
+    if (i === undefined || j === undefined || row[i] !== row[j]) continue;
+    const [p, q] = [parts[i], parts[j]];
+    if (p.gate === q.gate) continue;
+    const isCrossed = p.gate === drainOf(q) && q.gate === drainOf(p);
+    twin[i] = { of: j, isCrossed };
+    twin[j] = { of: i, isCrossed };
+  }
 
   const on = new Map<string, (Terminal & { readonly y: number })[]>();
   const put = (part: number, w: string, level: boolean, y: number): void => {
@@ -344,15 +331,15 @@ export function placesOf(p: Prepared, order: Order): Float64Array {
   return x;
 }
 
-/** The side of the gate of each part, and of each terminal of a box: towards what drives it or shares it,
- *  and outwards in a differential pair. */
+/** The side of the gate of each part, and of each terminal of a box: towards what drives it or shares it. The
+ *  gates of two twins look outwards, or at each other where each is on the drain of the other one. */
 export function sidesOf({ home, faces, twin, set }: Prepared, x: Float64Array): (1 | -1)[] {
   return faces.map((near, i) => {
     if (set[i]) return set[i] === 'right' ? 1 : -1;
     const at = x[home[i]];
-    const pair = twin[i];
-    const away = pair === undefined ? 0 : at - x[home[pair]];
-    if (away) return away > 0 ? 1 : -1;
+    const own = twin[i];
+    const away = own ? at - x[home[own.of]] : 0;
+    if (away) return away > 0 === own!.isCrossed ? -1 : 1;
     let pull = 0;
     for (const q of near) pull += Math.sign(x[home[q]] - at);
     return pull > 0 ? 1 : -1;

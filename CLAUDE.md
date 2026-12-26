@@ -58,7 +58,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `qa/` — checks of data quality, and the sign canonicalization for PMOS
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
 
-`drawing/src/` takes a circuit as a plain list of parts and ports. It gives the places of the parts, the lines of each node, and the dots, ports and names, on one grid. `parts.ts` and `matched.ts` hold rules about circuits that the core reads too: which way current passes a transistor, which node is a supply, which resistors carry no direct current, and which transistors are drawn to match. A change to one of these rules can alter a result of the core.
+`drawing/src/` takes a circuit as a plain list of parts and ports. It gives the places of the parts, the lines of each node, and the dots, ports and names, on one grid. `parts.ts`, `halves.ts` and `matched.ts` hold rules about circuits that the core reads too. They tell which way current passes a transistor and which node is a supply. They also tell which resistors carry no direct current, and which transistors are drawn to match. A change to one of these rules can alter a result of the core.
 
 `cli/` is the command that draws a netlist. `schematic.ts` joins the netlist reader and the drawing and is pure, and `draw.ts` reads the arguments and the files.
 

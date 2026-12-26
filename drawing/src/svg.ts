@@ -26,31 +26,33 @@ const VALUE = ' data-value=""';
 
 type Anchor = 'start' | 'middle' | 'end';
 /** A text whose letters stand around the height `y`. The name of a part is bold, and a small text is
- *  grey. A value is a small text that a page can fill. It has a line of its own, or stands after the name
- *  as `value`. Any text without a value has the width of its room, whatever font shows it. */
+ *  grey. A value is a small text that a page can fill. It has a line of its own, or stands after the name.
+ *  `after` has the texts on the same line. A text that stands alone has the width of its room, whatever font
+ *  shows it. */
 function text(
   x: number,
   y: number,
   s: string,
   anchor: Anchor,
   as?: keyof typeof LOOK | 'value',
-  value?: string,
+  after: readonly { readonly as: 'small' | 'value'; readonly text?: string }[] = [],
 ): string {
   const writing = as === 'value' ? 'small' : (as ?? 'node');
   const size = HEIGHT[writing];
   const at = `x="${round(x)}" y="${round(y + size * 0.35)}"`;
   const look = as === 'value' ? LOOK.small + VALUE : as ? LOOK[as] : '';
-  const after =
-    value !== undefined
-      ? `<tspan dx="${SPACE}" font-size="${HEIGHT.small}" font-weight="400"${LOOK.small}${VALUE}>${escaped(value)}</tspan>`
-      : '';
+  const more = after.map(
+    ({ as, text = '' }) =>
+      `<tspan dx="${SPACE}" font-size="${HEIGHT.small}" font-weight="400"${LOOK.small}` +
+      `${as === 'value' ? VALUE : ''}>${escaped(text)}</tspan>`,
+  );
   const long =
-    s && value === undefined
+    s && !more.length
       ? ` textLength="${round(widthOf(s, writing))}" lengthAdjust="spacingAndGlyphs"`
       : '';
   return (
     `<text ${at} font-size="${size}" text-anchor="${anchor}"${long} ${FILLED}${look}>` +
-    `${escaped(s)}${after}</text>`
+    `${escaped(s)}${more.join('')}</text>`
   );
 }
 const round = (x: number): number => Math.round(x * 100) / 100;
@@ -64,7 +66,6 @@ const area = ({ x1, x2, y1, y2 }: Area): string =>
 /** A part with its name, in a group that names it, so that a page can find it. */
 function partOf(p: PlacedPart): string {
   const { part, x, y, side, turned, through, shape } = p;
-  const name = ('label' in part && part.label) || part.name;
   // A page shows a title while the pointer is on the part.
   const all = 'parallel' in part && part.parallel ? [part.name, ...part.parallel] : [];
   const title = all.length ? `<title>${escaped(all.join(', '))}</title>` : '';
@@ -97,13 +98,15 @@ function partOf(p: PlacedPart): string {
   const { line, fill } = SHAPES[part.kind as keyof typeof SHAPES];
   let out = `<g transform="${transformOf(p)}"><path d="${line}"/>`;
   if (fill) out += `<path d="${fill}" ${FILLED}/>`;
-  out += '</g>';
+  // A tied body is a line from the middle to the end of the channel that it is on.
   if (isTied(part))
-    out += `<path d="M${x + side} ${y}H${x}V${y + (part.body === part.lower ? 1 : -1)}"/>`;
-  if (turned)
-    return group(
-      out + text(x, y - 2, name, 'middle', 'name', part.room ? (part.value ?? '') : undefined),
-    );
+    out += `<path d="M1 0H0V${part.body === (part.first ?? part.upper) ? -1 : 1}"/>`;
+  out += '</g>';
+  if (turned) {
+    const [first, ...others] = textsOf(part, true);
+    const more = others.flatMap(({ as, text }) => (as === 'name' ? [] : [{ as, text }]));
+    return group(out + text(x, y - 2, first.text!, 'middle', 'name', more));
+  }
   const [at, anchor] =
     part.gate === undefined
       ? ([x + 1.7, 'start'] as const)
@@ -152,7 +155,7 @@ export function svgOf(d: Drawing, { step = 10, page = false }: PictureOptions = 
     const x1 = anchor === 'start' ? x : x - nodeLong(node, room);
     const x2 = x1 + nodeLong(node, room);
     const around = area({ x1: x1 - 0.4, x2: x2 + 0.4, y1: y - 0.8, y2: y + 0.8 });
-    const name = text(x, y, node, anchor, undefined, room ? '' : undefined);
+    const name = text(x, y, node, anchor, undefined, room ? [{ as: 'value' }] : []);
     return `<g data-node="${escaped(node)}">${around}${name}</g>`;
   };
   const roomOf = (node: string): number | undefined => d.rooms?.[node];

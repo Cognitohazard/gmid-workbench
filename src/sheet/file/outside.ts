@@ -53,8 +53,7 @@ export interface OutsideWords {
 }
 
 /** The two gate nodes of each differential pair. */
-export const inputPairs = (lines: LinedSheet): [string, string][] =>
-  pairsIn(lines).pairs.map(([a, b]) => [a.g, b.g]);
+export const inputPairs = (lines: LinedSheet): [string, string][] => pairsIn(lines).inputs;
 
 /**
  * The inputs of each differential pair that one value holds, as the nodes of its gates in the order of the
@@ -94,7 +93,7 @@ export function untiedInputs(file: FileSheet, lines: LinedSheet): Map<string, st
 /** The words for what stands outside the circuit of a sheet. `lines` are those of `file`, with the
  *  transistors of its blocks. */
 export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
-  const { transistors, isHeld, isTail, pairs } = pairsIn(lines);
+  const { transistors, isHeld, isTail, inputs } = pairsIn(lines);
   const ports = new Set<unknown>(Array.isArray(file.ports) ? file.ports : []);
   const elements = (listOf(file, 'elements') as Partial<FileElement>[]).filter(
     (e): e is FileElement => e.kind !== undefined && Array.isArray(e.between),
@@ -141,7 +140,7 @@ export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
   return {
     ofVoltage: (node) => {
       if (isHeld(node)) return 'supply';
-      const other = pairs.flatMap(([a, b]) => (a.g === node ? [b.g] : b.g === node ? [a.g] : []));
+      const other = inputs.flatMap(([a, b]) => (a === node ? [b] : b === node ? [a] : []));
       if (!other.length) return 'voltage';
       const isFedBack = other.some((gate) => [...loaded].some((out) => isJoined(gate, out)));
       return isFedBack ? 'reference' : 'input';

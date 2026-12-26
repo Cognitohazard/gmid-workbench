@@ -534,6 +534,28 @@ ${MODELS}`;
       ]);
   });
 
+  it('ties the four switches of a double-balanced mixer, and the two sides of a degenerated pair', () => {
+    const mixer = `.subckt mixer rfp rfn lop lon ifp ifn vb vdd vss
+M1 a rfp s1 vss nch W=8u L=0.5u
+M2 b rfn s2 vss nch W=8u L=0.5u
+RS s1 s2 100
+M3 ifp lop a vss nch W=4u L=0.2u
+M4 ifn lon a vss nch W=4u L=0.2u
+M5 ifp lon b vss nch W=4u L=0.2u
+M6 ifn lop b vss nch W=4u L=0.2u
+M7 s1 vb vss vss nch W=2u L=1u
+M8 s2 vb vss vss nch W=2u L=1u
+R1 vdd ifp 1k
+R2 vdd ifn 1k
+.ends
+${MODELS}`;
+    expect(sized(sheet(`title\n${mixer}`)).map((t) => t.W)).toEqual([
+      ...[undefined, 'M1.W'],
+      ...[undefined, 'M3.W', 'M4.W', 'M3.W'],
+      ...[undefined, 'M7.W'],
+    ]);
+  });
+
   it('ties no two transistors that share a supply only, also behind a source', () => {
     const stages = (rail: string): unknown[] =>
       sized(
@@ -547,6 +569,27 @@ ${MODELS}`),
       ).map((t) => t.W);
     expect(stages('vdd')).toEqual([undefined, undefined, undefined]);
     expect(stages('rail')).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('ties no two stages of an amplifier that only have loads of one value', () => {
+    const widths = (lines: string): unknown[] =>
+      sized(sheet(`.subckt a a b vdd vb bias out\n${lines}\n.ends\n${MODELS}`)).map((t) => t.W);
+    const stage = (i: number, to: string, load = 'R'): string => `
+M${i} x${i} g${i} 0 0 nch W=4u L=1u
+${load}${i} vdd x${i} 1k
+C${i} x${i} ${to} 1p
+RB${i} g${i} bias 100k`;
+    expect(widths(stage(1, 'g2') + stage(2, 'out'))).toEqual([undefined, undefined]);
+    expect(widths(stage(1, 'g2', 'L') + stage(2, 'out', 'L'))).toEqual([undefined, undefined]);
+    expect(widths(stage(1, 'g2') + stage(2, 'g3') + stage(3, 'out'))).toEqual(
+      Array(3).fill(undefined),
+    );
+    const followers = `
+M1 vdd a x 0 nch W=4u L=1u
+R1 x 0 1k
+M2 vdd b y 0 nch W=4u L=1u
+R2 y 0 1k`;
+    expect(widths(followers)).toEqual([undefined, undefined]);
   });
 
   it('ties two transistors whose width and length are names without a value', () => {

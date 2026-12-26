@@ -77,6 +77,56 @@ describe('the ties of a sheet', () => {
       expect(widthOf(other)).toBeUndefined();
   });
 
+  it('names the cascodes on a mirror, which do not set the ratio of its currents', () => {
+    const own = { L: 'L_M1', gm_id: 12 };
+    const file = sheet(
+      n('M1', 'a', 'x', 'gnd', own),
+      n('M2', 'b', 'x', 'gnd', { L: 'M1.L', W: '4*M1.W' }),
+      n('M3', 'x', 'c', 'a', own),
+      n('M4', 'y', 'c', 'b', { L: 'M3.L', W: '4*M3.W' }),
+    );
+    expect(tiedGroups(file).map(({ kind }) => kind)).toEqual(['current mirror', 'cascodes']);
+  });
+
+  it('calls two input pairs matched that share an input and take their tail currents from one mirror', () => {
+    const own = { L: 'L_M1', gm_id: 12 };
+    const same = { L: 'M1.L', W: 'M1.W' };
+    const file = sheet(
+      n('M1', 'x', 'a', 't', own),
+      n('M2', 'y', 'b', 't', same),
+      n('M3', 'u', 'a', 'w', same),
+      n('M4', 'v', 'c', 'w', same),
+      n('M5', 't', 'vb', 'gnd', own),
+      n('M6', 'w', 'vb', 'gnd', { L: 'M5.L', W: 'M5.W' }),
+    );
+    expect(tiedGroups(file).map(({ kind }) => kind)).toEqual(['matched pair', 'current mirror']);
+  });
+
+  it('finds both pairs of a double-balanced mixer that a transistor is in', () => {
+    const own = { L: 'L_M1', gm_id: 12 };
+    const mixer = (W4: object, W5: object): FileSheet =>
+      sheet(
+        n('M1', 'a', 'rfp', 't', own),
+        n('M2', 'b', 'rfn', 't', { L: 'M1.L', W: 'M1.W' }),
+        n('M3', 'ifp', 'lop', 'a', own),
+        n('M4', 'ifn', 'lon', 'a', { L: 'L_M1', ...W4 }),
+        n('M5', 'ifp', 'lon', 'b', { L: 'L_M1', ...W5 }),
+        n('M6', 'ifn', 'lop', 'b', { L: 'L_M1', W: 'M3.W' }),
+      );
+    const kinds = (file: FileSheet) =>
+      tiedGroups(file).map(({ kind, members }) => [kind, ...members.map((i) => `M${i + 1}`)]);
+    // Between the two sides of the inputs, each switch swaps with the one on the same oscillator node.
+    expect(kinds(mixer({ gm_id: 12 }, { W: 'M4.W' }))).toEqual([
+      ['matched pair', 'M1', 'M2'],
+      ['matched pair', 'M3', 'M6'],
+      ['matched pair', 'M4', 'M5'],
+    ]);
+    expect(kinds(mixer({ W: 'M3.W' }, { W: 'M3.W' }))).toEqual([
+      ['matched pair', 'M1', 'M2'],
+      ['matched pair', 'M3', 'M4', 'M5', 'M6'],
+    ]);
+  });
+
   it('says only that the size is the same where the connections show no reason', () => {
     const [a, b] = [
       { L: 'L_M1', W: 2e-6 },
@@ -84,6 +134,17 @@ describe('the ties of a sheet', () => {
     ];
     const wired = sheet(n('M1', 'a', 'b', 'gnd', a), n('M2', 'b', 'c', 'x', b));
     expect(tiedGroups(wired)).toEqual([{ members: [0, 1], kind: 'same size' }]);
+    const stages: FileSheet = {
+      ...sheet(n('M1', 'x', 'a', 'gnd', a), n('M2', 'y', 'b', 'gnd', b)),
+      imposed: { vdd: 1.8 },
+      elements: ['x', 'y'].map((out, i) => ({
+        name: `R${i}`,
+        kind: 'R',
+        between: ['vdd', out],
+        value: 1e3,
+      })),
+    };
+    expect(tiedGroups(stages)).toEqual([{ members: [0, 1], kind: 'same size' }]);
     const loose = sheet({ name: 'M1', type: 'n', ...a }, { name: 'M2', type: 'n', ...b });
     expect(tiedGroups(loose)).toEqual([{ members: [0, 1], kind: 'same size' }]);
   });

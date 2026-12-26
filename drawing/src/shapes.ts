@@ -35,8 +35,12 @@ export const SHAPES: Readonly<Record<Exclude<Part['kind'], 'box'>, Shape>> = {
 /** How a symbol of the table comes to its place, as an SVG transform. */
 export function transformOf({ part, x, y, side, turned }: PlacedPart): string {
   const at = `translate(${x} ${y})`;
-  if ('gate' in part) return side === 1 ? at : `${at} scale(-1 1)`;
   const down = 'first' in part && part.first !== part.upper;
+  if ('gate' in part) {
+    if (!turned) return side === 1 ? at : `${at} scale(-1 1)`;
+    // A quarter turn to the right brings the gate down and the upper end to the right.
+    return (turned === 1) === down ? `${at} rotate(90)` : `${at} rotate(90) scale(1 -1)`;
+  }
   const angle = (turned ? -90 * turned : 0) + (down ? 180 : 0);
   return angle ? `${at} rotate(${angle})` : at;
 }
