@@ -52,7 +52,7 @@ export interface ErrorHostOpts {
   question: () => ErrorQuestion | undefined;
   /** The condition whose numbers are on the screen: its errors come first. */
   first: () => ConditionKey | undefined;
-  /** While true nothing starts, for example while a slider is dragged. */
+  /** While true nothing starts, for example while the numbers wait for a length. */
   paused: () => boolean;
   /** A point of a run as the panel names it. */
   pointName: (key: ConditionKey, rangeEnd: string | undefined) => string;

@@ -377,10 +377,6 @@
       const { [kind]: _over, ...rest } = jobErrors;
       jobErrors = rest;
     });
-  /** While a slider is dragged, each step is a new sheet, so what takes longer than one evaluation
-   *  waits for the last one. The drag ends where the pointer is let go (svelte:window): a slider that
-   *  is back at its first value gives no change event. */
-  let dragging = $state(false);
 
   // ── The length that the sheet leaves open to the search. A search reads the sheet as it is written, and
   // every other evaluation on this panel reads it with the length that belongs to it now (search.doc).
@@ -404,7 +400,6 @@
         ? { doc: run.doc, keys: run.keys, base: run.base, settings: solver, bench, primary }
         : undefined;
     },
-    paused: () => dragging,
     store: ({ length, for: inputs }) => {
       const values = length?.value === undefined ? {} : { [length.name]: length.value };
       host.keepFound({ for: inputs, values });
@@ -843,7 +838,7 @@
     evaluator: background,
     question: () => answeredRun,
     first: () => refKey,
-    paused: () => dragging || waiting,
+    paused: () => waiting,
   };
 
   // The table errors: how far each number can be off because of the spacing of the table points. An old
@@ -1403,7 +1398,7 @@
   const waitingText = $derived(
     search.state === 'found'
       ? `Calculating the design at ${wanted.length}.`
-      : `${dragging ? 'Release the slider to find' : 'Finding'} ${wanted.length}. The numbers below are at ${wanted.earlier}.`,
+      : `Finding ${wanted.length}. The numbers below are at ${wanted.earlier}.`,
   );
   /** The sentence after the verdict where the designer stopped the search. */
   const outdatedText = $derived(
@@ -2121,13 +2116,6 @@
       conditionMode !== 'base' ||
       selection.base !== undefined,
   );
-
-  // The picker deliberately does NOT preview feasibility. A verdict at a sheet's shipped
-  // defaults says nothing about whether that topology can meet YOUR spec — the defaults are
-  // someone else's operating point — so a ✓/✗ there reads as a recommendation while
-  // carrying no information about the design in front of you. Answering it honestly means
-  // searching each sheet's choice space against the entered spec, which is a different
-  // feature (see the topology picker in the roadmap), not a decoration on a dropdown.
 
   // ── The line under the title, for a design with a decided verdict: values, and no sentence.
   /** Every requirement and advisory target that is missed, the one to name first at the front. */
@@ -2848,9 +2836,6 @@
     styleVersion: () => styleVersion,
   });
 
-  // Immutable edits: every change emits a fresh doc so the parent's Object.assign + persist
-  // path (identical to every other panel) carries it. Sheet-switch deep-copies so a panel
-  // never aliases the shared menu literals.
   // Which long texts are open: each item keeps its own state, keyed by what it belongs to. A
   // newly picked sheet starts with every one closed.
   const opened = new SvelteSet<string>();
@@ -2858,15 +2843,6 @@
     if (opened.has(key)) opened.delete(key);
     else opened.add(key);
   }
-  // The values the sheet was opened with, so a value changed in this session shows as changed
-  // until the sheet is saved (exported) or another is picked. Taken from the first document the
-  // panel shows, and again whenever a sheet is picked.
-  let openedWith = $state<ReadonlyMap<string, number> | null>(null);
-  const valuesOf = (d: LinedSheet): ReadonlyMap<string, number> =>
-    new Map(d.params.map((p) => [p.name, p.value]));
-  $effect(() => {
-    if (openedWith === null) openedWith = valuesOf(untrack(() => cfg));
-  });
   /** Types numbers in place of values of the sheet, and gives what puts back the ones before. */
   function typeValues(values: Readonly<Record<string, number>>): () => void {
     return host.setValues(values);
@@ -2895,7 +2871,6 @@
     }
     sheetSlot += 1;
     opened.clear();
-    openedWith = null;
     onSheet(picked);
   }
 
@@ -3329,8 +3304,6 @@
   });
 </script>
 
-<svelte:window onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} />
-
 {#if viewer}
   <InViewer
     {id}
@@ -3353,7 +3326,7 @@
      the keyboard focus. -->
 {#snippet searchButton()}
   {@const isStopped = search.state === 'stopped'}
-  {#if isStopped || (search.state === 'finding' && !dragging)}&nbsp;· <button
+  {#if isStopped || search.state === 'finding'}&nbsp;· <button
       type="button"
       class="lact"
       data-find-stop={isStopped ? undefined : ''}
@@ -5089,32 +5062,6 @@
     display: none;
   }
 
-  /* ---------- The Design tab: two columns from 64 rem, one at a time below it */
-  .scols {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--s-3);
-    align-items: start;
-  }
-  .sdesign,
-  .sresult {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s-1);
-    min-width: 0;
-  }
-  /* Each column lays out its fields, blocks and tables from its own width, so nothing in it is
-     cut when the two columns stand side by side. */
-  .sdesign,
-  .sresult {
-    container-type: inline-size;
-  }
-  /* A column is the only scroll box for what it holds: its tables and groups never shrink into
-     a box of their own. */
-  .sdesign > *,
-  .sresult > * {
-    flex-shrink: 0;
-  }
   /* The block at the top of the sheet: the head row, the verdict sentence and the tabs. */
   .stop {
     position: sticky;
@@ -5124,35 +5071,6 @@
     flex-direction: column;
     gap: var(--s-1);
     background: var(--bg);
-  }
-  .sside {
-    align-self: flex-start;
-  }
-  @container (min-width: 64rem) {
-    .sside {
-      display: none;
-    }
-    .scols {
-      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    }
-    /* The result stays in view while the design column scrolls. A result taller than the
-       sheet's box scrolls in its own column. */
-    .sresult {
-      position: sticky;
-      top: var(--stop-h);
-      max-height: calc(var(--sheet-h) - var(--stop-h));
-      overflow-y: auto;
-      padding-left: var(--s-3);
-      border-left: 1px solid var(--rule);
-      background: var(--bg);
-    }
-  }
-  .sbindrow {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-    margin-top: var(--s-1);
   }
   .vbadge,
   .compb,
@@ -5172,10 +5090,6 @@
     color: var(--muted);
     white-space: nowrap;
   }
-  .simposedat {
-    font-size: var(--head);
-    color: var(--muted);
-  }
   /* The count of corners can be longer than a narrow panel is wide, so it wraps. */
   .compb {
     height: auto;
@@ -5186,19 +5100,14 @@
     font-size: var(--head);
     color: var(--muted);
   }
-  .wireb.ok,
-  .sedge.ok {
+  .wireb.ok {
     color: var(--ok);
-  }
-  .sedge.no {
-    color: var(--fail);
   }
   /* A wiring finding never decides feasibility, so it is never the failure red. */
   .wireb.warn {
     color: var(--near);
   }
   /* A point that was not run, or that could not be answered: neither status colour. */
-  .sedge.skip,
   .wireb.skip {
     color: var(--faint);
     border-style: dashed;
@@ -5245,14 +5154,12 @@
     font-size: var(--head);
     color: var(--muted);
   }
-  .sassume,
   .snoise {
     font-size: var(--head);
     color: var(--muted);
   }
 
   /* ---------- Buttons of the panel: the shared button, at row size */
-  .detach,
   .sexp button {
     font: var(--t-row);
     font-size: var(--row);
@@ -5266,17 +5173,11 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  .detach {
-    height: var(--h-field);
-    padding: 0 var(--s-2);
-  }
-  .detach:hover,
   .sexp button:hover {
     border-color: var(--field-edge);
   }
   .sexp button:disabled,
-  .sexp button:global([aria-disabled='true']),
-  .saxis button:global([aria-disabled='true']) {
+  .sexp button:global([aria-disabled='true']) {
     color: var(--faint);
     background: var(--sunk);
     border-color: var(--rule);
@@ -5372,38 +5273,6 @@
   .lv .g.fail {
     width: auto;
   }
-  .spick {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: 0.4ch;
-    white-space: pre;
-    font: var(--t-value);
-    color: var(--muted);
-  }
-  /* A candidate device: its name, in the value face, clicked to bind. */
-  .spickb {
-    padding: 0;
-    border: 0;
-    background: none;
-    font: var(--t-value);
-    font-size: inherit;
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-  }
-  .spickb:hover {
-    text-decoration-thickness: 2px;
-  }
-  .sload {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: var(--s-2);
-    row-gap: var(--s-1);
-    margin-bottom: var(--s-1);
-  }
   .sl + .sl::before {
     content: ' ';
   }
@@ -5447,8 +5316,7 @@
   }
   .sreason :global(code),
   .simposed :global(code),
-  .sedge :global(code),
-  .sblock :global(code) {
+  .sedge :global(code) {
     font-family: var(--mono);
     font-size: 0.95em;
   }
@@ -5480,10 +5348,6 @@
     to {
       background: transparent;
     }
-  }
-  /* Kept free for the edit controls that sit after the verdict line. */
-  .sslot:empty {
-    display: none;
   }
   .swarns {
     font-size: var(--row);
@@ -5545,24 +5409,9 @@
     gap: var(--s-1);
     color: var(--muted);
   }
-  .srange summary,
-  .sop summary,
-  .swires summary {
+  .sop summary {
     cursor: pointer;
     color: var(--muted);
-  }
-  .saxis {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-    margin: var(--s-1) 0;
-  }
-  .saxis input {
-    width: 7rem;
-  }
-  .serr {
-    color: var(--fail);
   }
   /* What a stored bench ran before its panels shared one selection, and what it runs now. */
   .smigrated {
@@ -5655,106 +5504,8 @@
     line-height: 1.3;
     color: var(--faint);
   }
-  .sdetail {
-    font-style: italic;
-  }
 
-  /* ---------- Inputs: four columns of fields, each label left and its box right */
-  .svars {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--s-1) var(--s-5);
-    /* The reasons of a length take a whole row, and the fields after them fill the row before. */
-    grid-auto-flow: row dense;
-  }
-  @container (max-width: 40rem) {
-    .svars {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  /* In a grid of several columns each field puts its name on a line above its box, so a row of
-     fields reads the same whatever the length of each name. In one column the name stands left of
-     its box. */
-  .svars > :global(.lwhy) {
-    grid-column: 1 / -1;
-  }
-  .svars .vn {
-    flex-basis: 100%;
-  }
-  @container (max-width: 30rem) {
-    .svars {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .svars .vn {
-      flex-basis: auto;
-    }
-  }
-  .sfield {
-    min-width: 0;
-  }
-  .svar {
-    display: flex;
-    flex-wrap: wrap;
-    width: 100%;
-    align-items: center;
-    gap: var(--s-1);
-  }
-  /* The name and its unit wrap rather than being cut: a long unit (V/sqrt(Hz)) takes a second
-     line. */
-  .vn {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    line-height: 1.3;
-  }
-  .vn i {
-    font-style: normal;
-    margin-left: var(--s-1);
-    white-space: nowrap;
-  }
-  /* The field look is the shared .fld; here only the panel's text scale. */
-  .svar :global(.num) {
-    flex: none;
-    width: 6.5rem;
-    font-size: var(--row);
-  }
-  /* What is wrong with a typed value, with its correction, in the full width of the row. */
-  .scorrect {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-    margin: var(--s-1) 0;
-    white-space: normal;
-  }
-  .svar :global(.num.solved) {
-    cursor: default;
-  }
-  /* A selector a table sets is a reading, not a field: no edge, a sunken fill. */
-  .svar :global(.num.fromtable) {
-    border-color: transparent;
-    background: var(--sunk);
-    cursor: default;
-  }
-  /* A length and the list that says who sets it stand on one line. */
-  .svar:has(.sprefer) :global(.num) {
-    flex: 1 1 4.25rem;
-    width: 4.25rem;
-    max-width: 6.5rem;
-  }
-  .svar .sprefer {
-    flex: none;
-    font-size: var(--head);
-    padding-inline: var(--s-1) 0;
-    height: var(--h-field);
-  }
-  /* A length before the last edit, while the one that belongs to it is not known. */
-  .svar.stale :global(.num) {
-    border: 1px dashed var(--field-edge);
-  }
-  .svar.none :global(.num) {
-    font-style: italic;
-  }
+  /* ---------- What stands under a length that the search finds */
   .sfound {
     display: block;
     white-space: normal;
@@ -5774,333 +5525,18 @@
   .lact:hover {
     text-decoration: underline;
   }
-  .rsets {
-    white-space: pre-wrap;
-  }
 
   /* ---------- Numbers that wait for a length: grey, with no mark of pass or fail */
   .swaiting {
     font-style: italic;
     color: var(--muted);
   }
-  .waiting .srules :is(td, .rsworst, .within) {
-    color: var(--muted);
-  }
-  .waiting .srules :is(.g, .bar i) {
-    visibility: hidden;
-  }
-  .waiting .srules tr.hl {
-    background: none;
-  }
-  .waiting :is(.susebind, .scurr, .sstatus) {
+  .waiting .sstatus {
     color: var(--muted);
   }
 
-  /* The slider is not a field: no box around it. */
-  .svar .sld {
-    flex: 0 1 3.5rem;
-    width: 3.5rem;
-    min-width: 0;
-    height: auto;
-    padding: 0;
-    border: 0;
-    background: none;
-  }
-  .ssearch,
-  .ssweep,
-  .ssel {
-    display: block;
-  }
-  .ssel {
-    white-space: normal;
-  }
-  .pnote {
-    display: block;
-    font-size: var(--note);
-    line-height: 1.3;
-    color: var(--faint);
-  }
-  .ssearch.outside {
-    color: var(--near);
-  }
-
-  /* ---------- Composed blocks: a grid of one-line rows; a row opens to its detail */
-  .suses {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0 var(--s-5);
-  }
-  @container (max-width: 60rem) {
-    .suses {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @container (max-width: 30rem) {
-    .suses {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  /* A row never spills into its neighbour: what does not fit wraps inside it. Its controls draw
-     their focus ring inside their own edge, so the clip never cuts it. */
-  .suse :focus-visible {
-    outline-offset: -2px;
-  }
-  .suse {
-    display: flex;
-    flex-direction: column;
-    border-bottom: 1px solid var(--rule);
-    min-width: 0;
-    overflow: hidden;
-  }
-  .suseh {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 var(--s-2);
-    min-height: var(--h-button);
-    min-width: 0;
-  }
-  .btoggle {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-1);
-    flex: none;
-  }
-  .bname {
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .bdev {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--s-1);
-    min-width: 0;
-    max-width: 100%;
-    flex: 0 1 auto;
-  }
-  .dsl {
-    display: none;
-  }
-  /* The device name is read whole: the box takes the width of the device chosen and, when that
-     does not fit beside the block's name, drops to a line of its own. A name longer than the
-     whole row is held to it; the full name is then in the box's tooltip and its open list. (A
-     browser without field-sizing sizes the box to the longest name, held to the row.) */
-  .bdev .dsel {
-    flex: 0 0 auto;
-    min-width: 0;
-    max-width: 100%;
-    field-sizing: content;
-    font: var(--t-value);
-    font-size: var(--head);
-    height: var(--h-field);
-    border-color: transparent;
-    background: transparent;
-    color: var(--muted);
-  }
-  .bdev .dsel:hover,
-  .bdev .dsel:focus-visible {
-    border-color: var(--field-edge);
-  }
-  .bval {
-    margin-left: auto;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .bmarks {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: var(--s-1);
-    align-items: center;
-    min-width: 0;
-    max-width: 100%;
-  }
-  /* The simplification: the sheet's control after the verdict line, a block's in its row. A mark
-     of the simplified circuit is dotted in its own hue, never a status colour. */
-  .ssimpl {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-  }
-  .simpl {
-    display: inline-flex;
-    flex-wrap: wrap;
-    max-width: 100%;
-    align-items: center;
-    gap: var(--s-1);
-    padding: 1px 2px 1px var(--s-2);
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-  }
-  /* On a narrow sheet the select gives way rather than run past the edge. */
-  .simpl .sel {
-    min-width: 0;
-    max-width: 100%;
-  }
-  .simpl .lab {
-    font-size: var(--note);
-    font-weight: 600;
-    color: var(--muted);
-  }
-  .mk {
-    display: inline-block;
-    padding: 0 var(--s-1);
-    border: 1px solid var(--rule);
-    border-radius: 3px;
-    font-size: var(--note);
-    line-height: 1.5;
-    color: var(--muted);
-  }
-  .ssimpl .mk {
-    margin: 2px 0;
-  }
-  .mk.sim,
-  .mk.own {
-    border: 1.5px dotted var(--sim);
-    color: var(--sim);
-  }
-  .mk.own {
-    background: var(--sim-tint);
-  }
-  .sgroup {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-2);
-    margin-top: var(--s-1);
-    padding: var(--s-1) var(--s-2);
-    border-left: 3px solid var(--und);
-    background: var(--und-tint);
-    font-size: var(--row);
-  }
-  .sdeclared {
-    margin-top: var(--s-1);
-  }
-  .bfree {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1);
-  }
-  /* Wide enough for its longest option, so no form of the label is cut; narrower than that only
-     where the panel itself is. */
-  .bsimpl {
-    width: auto;
-    max-width: 100%;
-    font-size: var(--note);
-  }
-  .bvds input {
-    width: auto;
-  }
-  .bmarks:empty,
-  .bfree:empty {
-    display: none;
-  }
-  .bdetail {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s-1);
-    padding: 0 0 var(--s-2) var(--s-5);
-  }
-  .btitle {
-    margin: 0;
-    color: var(--muted);
-  }
-  .bdetail .sudesc {
-    margin: 0;
-    font-size: var(--head);
-    line-height: 1.4;
-  }
-  .susebind {
-    font-family: var(--mono);
-    font-size: var(--head);
-    color: var(--muted);
-  }
-  .sbias {
-    font-family: var(--mono);
-    font-size: var(--head);
-    color: var(--faint);
-  }
-  .sblock {
-    color: var(--muted);
-  }
-  .sblock p {
-    margin: 0;
-  }
-  /* by-reference badge: the block's library id, as a chip that reads as provenance */
-  .refb {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-family: var(--mono);
-    font-size: var(--head);
-    color: var(--muted);
-    border: 1px solid var(--rule);
-    border-radius: var(--r-chip);
-    padding: 0 var(--s-2);
-    white-space: nowrap;
-  }
-  .refb.pinned {
-    color: var(--faint);
-  }
-  /* nested children: indented under a rail so the hierarchy is visible at a glance */
-  .skids {
-    display: flex;
-    flex-direction: column;
-    margin-top: var(--s-1);
-    padding-left: var(--s-3);
-    border-left: 1px solid var(--rule);
-  }
-  .prov {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--s-3);
-    font-size: var(--head);
-  }
-  .prov code {
-    color: var(--muted);
-  }
-  /* per-block operating-point editor: one compact field per live bias axis (vds/vsb). */
-  .sbiasctl {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-1) var(--s-3);
-    font-size: var(--head);
-  }
-  .bx {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-1);
-    color: var(--muted);
-  }
-  .bx .u {
-    color: var(--faint);
-  }
-  .bx i {
-    color: var(--faint);
-    font-style: normal;
-  }
-  .bx.need i {
-    color: inherit;
-  }
-  .bx.ro code {
-    color: var(--muted);
-  }
-  /* a bias the givens MUST state but haven't — the fail-closed remedy, flagged for the eye. */
-  .bx.need {
-    color: var(--fail);
-  }
-  .bx.need .num {
-    border-color: var(--fail);
-  }
-
-  /* ---------- Operating point and wire voltages, folded */
-  .sop,
-  .swires {
+  /* ---------- Operating points, folded */
+  .sop {
     font-size: var(--head);
   }
   .sopgrid {
@@ -6115,18 +5551,6 @@
   }
   .sopv {
     font-family: var(--mono);
-  }
-  .swires td {
-    padding: 0 var(--s-2) 0 0;
-  }
-  .swires .wname,
-  .swires .wlevel {
-    font-family: var(--mono);
-    white-space: nowrap;
-  }
-  .swires .wfloat,
-  .swires .wnote {
-    color: var(--muted);
   }
 
   /* ---------- Values the sheet calculates */
@@ -6170,102 +5594,17 @@
     font-style: normal;
   }
 
-  /* ---------- Checks table (the shared .ct), and the corner table in the same rows */
-  .srules,
+  /* ---------- The corner table */
   .scorntab {
     font-size: var(--row);
   }
-  .srules td,
   .scorntab td {
     height: auto;
     min-height: var(--h-row);
     line-height: var(--h-row);
   }
-  .rid {
-    font-weight: 400;
-  }
-  .rmar.neg {
-    color: var(--fail);
-  }
-  .rmar.near,
-  .rsworst.near {
-    color: var(--near);
-  }
-  .srules tr:has(+ tr.rsubrow) > td {
-    border-bottom: 0;
-  }
-  .rsworst::before {
-    content: ' · ';
-  }
-  .rsworst.neg,
-  .rsub .neg {
-    color: var(--fail);
-  }
-  .srules tr.outdated :is(td, .neg) {
-    color: var(--muted);
-  }
   .within {
     color: var(--near);
-  }
-  .rnoterow :global(.terrwhy) {
-    padding: 0;
-  }
-  /* On a phone-width column the value and the margin of a check take a line of their own under
-     its name, and the box stays at the right end of the name. Nothing runs past the edge. */
-  @container (max-width: 28rem) {
-    .srules {
-      display: block;
-    }
-  }
-  /* A check's name opens its note, in a row of its own under it. */
-  .rnote,
-  .vn,
-  .btoggle {
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: 0;
-    padding: 0;
-    margin: 0;
-    text-align: left;
-    cursor: pointer;
-  }
-  .rnote:hover,
-  button.vn:hover,
-  .btoggle:hover .bname {
-    text-decoration: underline dotted var(--faint);
-  }
-  .rnoterow td {
-    padding: var(--s-1) 0 var(--s-2) var(--s-5);
-    white-space: normal;
-    line-height: 1.4;
-  }
-  /* The headroom or the width of each transistor, in the note of its row. */
-  .hlist {
-    border-collapse: collapse;
-    font-size: var(--head);
-  }
-  .hlist :is(th, td) {
-    padding: 0 var(--s-4) 0 0;
-    border: 0;
-    text-align: left;
-    font-weight: 400;
-    line-height: var(--h-row);
-    white-space: nowrap;
-  }
-  .hlist thead th,
-  .hlist .hat {
-    color: var(--muted);
-  }
-  .hlist tbody th {
-    font-weight: 600;
-  }
-  .hlist .neg {
-    color: var(--fail);
-  }
-  .rnoterow .snote {
-    margin: 0;
-    font-size: var(--head);
   }
   /* The rest of the evaluation, one click away. */
   .svalues > summary {
@@ -6292,28 +5631,6 @@
   .scorntab td {
     padding: 0 var(--s-3) 0 0;
     border-bottom: 1px solid var(--rule);
-  }
-  .vh {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .bar .b-ok {
-    background: var(--ok);
-  }
-  .bar .b-fail {
-    background: var(--fail);
-  }
-  .bar .b-near {
-    background: var(--near);
-  }
-  .bar .b-zero {
-    left: 50%;
-    width: 1px;
-    background: var(--ink);
   }
   .scorntab td {
     vertical-align: top;
@@ -6369,7 +5686,7 @@
      and corners, with its detail on a line of its own underneath, whole and wrapped:
      nothing is cut at the edge and nothing scrolls. Wide, it is the table as it is. */
   @container (max-width: 40rem) {
-    /* hidden as .vh hides, which a class cannot apply from inside a container query */
+    /* Hidden on the screen and still read by a screen reader. */
     .scorntab thead {
       position: absolute;
       width: 1px;
@@ -6559,22 +5876,13 @@
   }
 
   /* ---------- Errors, warnings and notes */
-  .perr,
   .pwarn,
   .pinfo {
     margin: 0;
     color: var(--ink);
     overflow-wrap: anywhere;
   }
-  .perr {
-    color: var(--fail);
-  }
   .pinfo {
     color: var(--muted);
-  }
-  .srestorebar {
-    display: flex;
-    gap: var(--s-2);
-    margin-top: var(--s-1);
   }
 </style>
