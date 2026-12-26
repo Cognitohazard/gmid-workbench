@@ -97,6 +97,9 @@ export interface StatementCount {
   /** The values to find that only a search can give, and that have no range to search. A range has both of
    *  its ends. */
   readonly noRange: readonly StatementPlace[];
+  /** The values that are an operating point, which is a length, a gm/ID or a voltage, by their ids in the
+   *  structure of the sheet. */
+  readonly points: ReadonlySet<string>;
   /** What nothing gives while a part is not supported, because it follows from the current of the part.
    *  Each unknown comes with the names of the parts that it follows from. */
   readonly withheld: ReadonlyMap<string, readonly string[]>;
@@ -227,6 +230,7 @@ function countOf(
           .filter(({ id, p }) => !hasRange(p) && !all.points.has(id) && isSearched(id))
           .map(({ p, lv }) => placeOfValue(lv, p)));
       },
+      points: all.points,
       withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
       open: new Set([...openWith(certain), ...byMistake.map(([id]) => id), ...unreadEmpty]),
     },
@@ -812,6 +816,18 @@ function giversOf(id: string, all: Relations, { settledBy, wayFrom }: Settled): 
 // ---------------------------------------------------------------------------------------------
 // The range of a search
 // ---------------------------------------------------------------------------------------------
+
+/** Whether the value at a place can grow without an end, so that only a range limits it. An example is a
+ *  current. A table ends each length and each gm/ID, and the supplies limit each voltage. */
+export function isEndless(
+  { points }: Pick<StatementCount, 'points'>,
+  { sheet, list, name, key }: StatementPlace,
+): boolean {
+  if (list === 'transistors') return !isOfPoint(key ?? '');
+  if (list === 'imposed' || list === 'required') return false;
+  const value = list === 'blocks' ? `${name}${PATH_SEP}${key}` : name;
+  return !points.has(`p:${sheet}${value}`);
+}
 
 /**
  * Whether the unknown `id` of a loop follows in steps that each have one answer, once the voltages, the

@@ -10,6 +10,7 @@ import {
   type Item,
   type ItemRef,
   type MissedRequirement,
+  type TopologyVerdict,
   type Verdict,
   type VerdictOver,
   decidesNothing,
@@ -326,3 +327,24 @@ export const DECIDING = [
   'undetermined',
   'borderline',
 ] as const;
+
+/** A design that was calculated for the question about a topology: with its targets and ranges, the numbers that
+ *  it holds, and its conditions. */
+export interface TriedDesign {
+  /** Its verdict over every point that is checked (verdictOver). Absent where it has none. */
+  readonly verdict?: DesignVerdict;
+  /** Whether each choice that can change lies in its range. */
+  readonly isInRanges: boolean;
+}
+
+/**
+ * The verdict of a topology from the designs that were tried. The first line that applies decides:
+ *  1. A design in the ranges is compliant: feasible.
+ *  2. A design in the ranges is borderline: borderline.
+ *  3. Otherwise: undetermined, because a design that fails says nothing about the other ones.
+ */
+export function topologyVerdict(tried: readonly TriedDesign[]): TopologyVerdict {
+  const has = (verdict: DesignVerdict): boolean =>
+    tried.some((design) => design.isInRanges && design.verdict === verdict);
+  return has('compliant') ? 'feasible' : has('borderline') ? 'borderline' : 'undetermined';
+}

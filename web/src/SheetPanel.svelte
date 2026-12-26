@@ -42,8 +42,9 @@
   import { conversionLine } from './conversion';
   import ConversionNote from './ConversionNote.svelte';
   import CornerControl from './CornerControl.svelte';
+  import CornerCount from './CornerCount.svelte';
   import Corners from './Corners.svelte';
-  import type { CornersBefore } from './dashboard';
+  import type { CornersBefore, SheetSide } from './dashboard';
   import { closedIn } from './designresults';
   import {
     examplePair,
@@ -84,10 +85,15 @@
   import SheetHead, { type OpenSheets } from './SheetHead.svelte';
   import { sheetTables } from './sheetTables.svelte';
   import type { SheetViewer } from './sheetviewer.svelte';
+  import Sides from './Sides.svelte';
   import { ignoredIn, placesToCover } from './simplifications';
   import Sweep from './Sweep.svelte';
   import { sweepHost } from './sweepHost.svelte';
   import { arrowStep } from './tabkeys';
+  import Topology from './Topology.svelte';
+  import { topologyHost } from './topologyHost.svelte';
+  import TopologyLine from './TopologyLine.svelte';
+  import { sideOf } from './topologyrows';
   import VerdictLine from './VerdictLine.svelte';
   import { verdictWords } from './verdictWords.svelte';
   import Why from './Why.svelte';
@@ -97,6 +103,7 @@
     imported,
     sweep = '',
     sweep2 = '',
+    side: stored,
     cornersBefore = undefined,
     bench,
     styleVersion = 0,
@@ -104,6 +111,7 @@
     onSweep,
     open,
     onSweep2,
+    onSide,
     onDismissCornersBefore = () => {},
     onRemove,
     id = '',
@@ -116,6 +124,8 @@
     sweep?: string;
     /** The second (×) sweep param: with `sweep` set too, the panel draws the map of the two. */
     sweep2?: string;
+    /** The side that is open. Absent until the sheet is shown for the first time. */
+    side?: SheetSide;
     /** What this panel ran on a bench stored before the bench held one corner selection, until
      *  the user dismisses the note that compares it with what the panel runs now. */
     cornersBefore?: CornersBefore;
@@ -131,6 +141,7 @@
       sheets: readonly OpenSheet[];
     };
     onSweep2: (s: string) => void;
+    onSide: (side: SheetSide | undefined) => void;
     onDismissCornersBefore?: () => void;
     /** Close the panel: its button ends the header row. */
     onRemove?: () => void;
@@ -208,6 +219,30 @@
   });
   const { errorState, shownWarnings, listedUnitLines, unitNames, wiring } = $derived(notes);
 
+  // ── The two sides: the design with its numbers, and what the circuit can do with other ones.
+  const topology = topologyHost({
+    bench: () => bench,
+    files: host,
+    calculation,
+    words,
+    verdict,
+  });
+  /** The side is chosen where the sheet opens, and typing never moves the designer to the other one. */
+  const side = $derived(stored ?? sideOf(topology.open, topology.targets.length > 0));
+  $effect(() => {
+    if (!stored) onSide(side);
+  });
+  /** How far each side is scrolled. The two have one scroll box. */
+  const scrolled: Record<SheetSide, number> = { design: 0, topology: 0 };
+  /** Opens a side where the designer left it. */
+  async function openSide(to: SheetSide): Promise<void> {
+    if (to === side) return;
+    if (root) scrolled[side] = root.scrollTop;
+    onSide(to);
+    await tick();
+    if (root) root.scrollTop = scrolled[to];
+  }
+
   const primary = $derived(bench.primary);
   /** The id of the corner reason line: one per panel, so two panels never share it. */
   const panelUid = $props.id();
@@ -271,9 +306,16 @@
   let root = $state<HTMLElement>();
   const inSheet = (attribute: string, value: string): HTMLElement | null | undefined =>
     root?.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(value)}"]`);
-  /** Brings a row into view, and marks it for a moment. The tab that holds the row opens first.
-   *  With `hasFocus`, the row's field takes the keyboard focus. */
-  async function showRow(row: HTMLElement | null | undefined, hasFocus = false): Promise<void> {
+  /** Brings a row into view, and marks it for a moment. The side and the tab that hold the row open first. Only
+   *  the open side is on the page, so `find` looks for the row there. */
+  async function showRow(
+    find: () => HTMLElement | null | undefined,
+    on: SheetSide = 'design',
+  ): Promise<void> {
+    await openSide(on);
+    // A row that was opened just now is not on the page yet either.
+    await tick();
+    const row = find();
     if (!row) return;
     // The line under the title and the names of the limits stand in the Viewer too.
     viewer?.showSheet(id);
@@ -287,7 +329,6 @@
     row.classList.remove('sflash');
     void row.offsetWidth;
     row.classList.add('sflash');
-    if (hasFocus) row.querySelector('input')?.focus({ preventScroll: true });
   }
   /** The row of a sheet file for what an item text names. What is inside a block has the row of the
    *  block. */
@@ -304,18 +345,20 @@
   const links: ItemLinks = { labelOf, openItem, openCheck: (id) => openCheck(id) };
   /** Brings a field of a sheet file into view and puts the cursor in it. A mistake without a field
    *  leads to its row. */
-  async function goToField(id: string): Promise<void> {
-    // A field that was opened just now is not on the page yet.
-    await tick();
-    const field = inSheet('data-field', id);
-    const row = field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id);
-    // On the canvas, only the row that was opened last is on the screen.
-    if (row?.closest('[data-parts]')) {
-      host.canvas.row = row.dataset.row;
-      // The rows are not on the screen beside the voltages.
-      if (host.canvas.view === 'voltages') host.canvas.view = 'rows';
-    }
-    await showRow(row);
+  async function goToField(id: string, on: SheetSide = 'design'): Promise<void> {
+    let field: HTMLElement | null | undefined;
+    let row: HTMLElement | null | undefined;
+    await showRow(() => {
+      field = inSheet('data-field', id);
+      row = field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id);
+      // On the canvas, only the row that was opened last is on the screen.
+      if (row?.closest('[data-parts]')) {
+        host.canvas.row = row.dataset.row;
+        // The rows are not on the screen beside the voltages.
+        if (host.canvas.view === 'voltages') host.canvas.view = 'rows';
+      }
+      return row;
+    }, on);
     // Without a field, the cursor goes to the name in the row. It never stays in the Viewer, which is
     // hidden now.
     const at = field ?? row?.querySelector<HTMLElement>('[data-curves], [data-opens]');
@@ -334,7 +377,7 @@
   /** Ignores them in the whole sheet, as the link of that section does. */
   function ignoreDrainEffects(): void {
     host.make(ignoredIn(pair, placesToCover(file)[0]));
-    showRow(simplifiedSection());
+    void showRow(simplifiedSection);
   }
 
   /** Goes to the field of an end of the range of a choice. For a typed choice, the row that has it opens
@@ -373,10 +416,10 @@
   const choices = choiceHost({
     calculation,
     check: () => firstCheck?.key,
-    open: () => tab === 'sensitivity',
+    open: () => isShown('sensitivity'),
     needsRows: () =>
-      tab === 'design' && host.canvas.view === 'voltages' && host.canvas.transistor !== undefined,
-    needsSearched: () => tab === 'sweep' || viewer?.isShown(id) === true,
+      isShown('design') && host.canvas.view === 'voltages' && host.canvas.transistor !== undefined,
+    needsSearched: () => isShown('sweep') || viewer?.isShown(id) === true,
   });
   /** Opens the row or the card of a check in the Design tab, where it has one. */
   const openCheck = (id: string): (() => void) | undefined => {
@@ -544,10 +587,14 @@
     { id: 'details', label: 'Details' },
   ];
   let tab = $state<Tab>('design');
+  const isShown = (t: Tab): boolean => side === 'design' && tab === t;
   /** The heights of the sheet's scroll box and of the block that stays at its top, for the
    *  sticky result column. */
   let sheetHeight = $state(0);
   let topHeight = $state(0);
+  let sheetWidth = $state(0);
+  /** Whether the panel is as narrow as on a phone. */
+  const isNarrow = $derived(sheetWidth > 0 && sheetWidth < 480);
   /** The lines that were not read in the netlist that the sheet is from, and the notes on the others. */
   const unreadLines = $derived(imported?.unread ?? []);
   const netlistNotes = $derived(imported?.notes ?? []);
@@ -703,8 +750,8 @@
     onRow={goToField}
     onExample={example && useExample}
     onReach={() =>
-      showRow(root?.querySelector<HTMLElement>('[data-find-reach], [data-works-over]'))}
-    onSimplified={() => showRow(simplifiedSection())}
+      showRow(() => root?.querySelector<HTMLElement>('[data-find-reach], [data-works-over]'))}
+    onSimplified={() => showRow(simplifiedSection)}
     onIgnore={ignoreDrainEffects}
     onSimulate={openSpice}
     onLoad={bench.openLoad}
@@ -760,21 +807,24 @@
   class:waiting
   bind:this={root}
   bind:clientHeight={sheetHeight}
+  bind:clientWidth={sheetWidth}
   style:--stop-h="{topHeight}px"
   style:--sheet-h="{sheetHeight}px"
 >
-  <!-- The head row, the verdict sentence and the tabs stay at the top of the sheet's scroll box,
-       so the answer is in view in every tab and at any scroll. -->
+  <!-- The head row, the two sides with their verdicts, the verdict sentence and the tabs stay at the top of
+       the sheet's scroll box, so the answer is in view in every tab and at any scroll. -->
   <div class="stop" bind:offsetHeight={topHeight}>
     <SheetHead
       {calculation}
       files={host}
-      {words}
-      {verdict}
       designs={list}
       {open}
       presented={presentDesign}
       {onDesigns}
+      onPick={(designs) => {
+        onDesigns(designs);
+        onSide(undefined);
+      }}
       onGo={goToField}
       onUndo={focusUndo}
       resultsText={notes.resultsText}
@@ -782,36 +832,57 @@
       {onRemove}
       bind:asksToClose
     />
-    {@render verdictLine()}
-    {#if report && conversion}
-      <ConversionNote
-        text={conversion}
-        {file}
-        {rows}
-        {report}
-        onGo={clickField}
-        done="Close"
-        onDone={() => onReport({ ...report, isClosed: true })}
+    <Sides
+      {calculation}
+      {words}
+      {verdict}
+      {topology}
+      {side}
+      {isNarrow}
+      uid={panelUid}
+      onSide={(to) => void openSide(to)}
+    />
+    {#if side === 'design'}
+      {@render verdictLine()}
+      {#if isNarrow}<CornerCount {calculation} {words} />{/if}
+      {#if report && conversion}
+        <ConversionNote
+          text={conversion}
+          {file}
+          {rows}
+          {report}
+          onGo={clickField}
+          done="Close"
+          onDone={() => onReport({ ...report, isClosed: true })}
+        />
+      {/if}
+      <!-- The four tabs. Each label states what its tab holds now, so a closed tab never hides
+       that it has something to show. -->
+      <div class="stabs" role="tablist" aria-label="Sheet">
+        {#each TABS as t (t.id)}
+          <button
+            type="button"
+            role="tab"
+            id="{panelUid}-tab-{t.id}"
+            aria-controls="{panelUid}-pane-{t.id}"
+            aria-selected={tab === t.id}
+            tabindex={tab === t.id ? 0 : -1}
+            data-sheet-tab={t.id}
+            onclick={() => (tab = t.id)}
+            onkeydown={tabKey}
+            >{t.label}{#if tabState[t.id]}<span class="k">{` · ${tabState[t.id]}`}</span
+              >{/if}</button
+          >
+        {/each}
+      </div>
+    {:else}
+      <TopologyLine
+        {calculation}
+        {verdict}
+        {topology}
+        onGo={(to) => void (topology.has(to) ? goToField(to, 'topology') : clickField(to))}
       />
     {/if}
-    <!-- The four tabs. Each label states what its tab holds now, so a closed tab never hides
-     that it has something to show. -->
-    <div class="stabs" role="tablist" aria-label="Sheet">
-      {#each TABS as t (t.id)}
-        <button
-          type="button"
-          role="tab"
-          id="{panelUid}-tab-{t.id}"
-          aria-controls="{panelUid}-pane-{t.id}"
-          aria-selected={tab === t.id}
-          tabindex={tab === t.id ? 0 : -1}
-          data-sheet-tab={t.id}
-          onclick={() => (tab = t.id)}
-          onkeydown={tabKey}
-          >{t.label}{#if tabState[t.id]}<span class="k">{` · ${tabState[t.id]}`}</span>{/if}</button
-        >
-      {/each}
-    </div>
   </div>
   <!-- A condition refused before the engine ran has no items to read: its refusal is said in the
        words the run gives for it. A run that started and did not complete shows what it
@@ -874,170 +945,181 @@
     <EarlierCorners {calculation} before={cornersBefore} onDismiss={onDismissCornersBefore} />
   {/if}
 
-  <!-- Design: the inputs in one column and the result in the other, side by side from a sheet
-     width of 64 rem. Narrower, one control shows one column at a time. -->
   <div
-    class="spane"
+    class="side"
     role="tabpanel"
-    id="{panelUid}-pane-design"
-    aria-labelledby="{panelUid}-tab-design"
-    hidden={tab !== 'design'}
-    data-pane="design"
+    id="{panelUid}-of-{side}"
+    aria-labelledby="{panelUid}-side-{side}"
   >
-    <FileDesign
-      {host}
-      {rows}
-      stated={imported?.stated}
-      devices={bench.options}
-      deviceOf={bench.deviceOf}
-      onGo={goToField}
-      onCurves={viewer && ((name) => viewer.open(id, name))}
-      {values}
-      simplified={simplifiedCircuit}
-      effects={{
-        rows: choices.rows,
-        outdated: choices.outdated,
-        notReady:
-          choices.ready || waiting || evaluator.busy('run')
-            ? undefined
-            : undecided
-              ? CONTROL_HELP.analysisUndetermined
-              : NOT_YET,
-      }}
-      {tableError}
-      reach={{
-        ranges: outsideRanges,
-        limitOf: limitWords,
-        notReady: undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET,
-      }}
-      before={cornerControl}
-      after={openItems ? undefined : belowEquations}
-      tools={keepAndCompare}
-      searched={searchedNote}
-      {hintHtmlOf}
-      isWaiting={waiting}
-    />
-  </div>
-
-  <!-- Sweep: the margin chart across one value, or the map across two. -->
-  <div
-    class="spane"
-    role="tabpanel"
-    id="{panelUid}-pane-sweep"
-    aria-labelledby="{panelUid}-tab-sweep"
-    hidden={tab !== 'sweep'}
-    data-pane="sweep"
-  >
-    <Sweep
-      {calculation}
-      doc={cfg}
-      host={sweeps}
-      {onSweep}
-      {onSweep2}
-      shown={tab === 'sweep'}
-      noChoices={openItems || undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET}
-      words={{ hardware, checkText: checkIdText, seriesLabel, sizedWords, inLine }}
-      {pointLines}
-      {links}
-      {styleVersion}
-    >
-      {#snippet mapControls()}
-        <MapControls
-          host={map}
-          results={namedResults(cfg).map((r) => r.name)}
-          at={multi
-            ? `${keys.length} conditions`
-            : single
-              ? lineText(conditionWords(primary, single))
-              : ''}
-          onAt={openCheckAt}
+    {#if side === 'topology'}
+      <Topology {calculation} files={host} {topology} checkAt={cornerControl} />
+    {:else}
+      <!-- Design: the inputs in one column and the result in the other, side by side from a sheet
+         width of 64 rem. Narrower, one control shows one column at a time. -->
+      <div
+        class="spane"
+        role="tabpanel"
+        id="{panelUid}-pane-design"
+        aria-labelledby="{panelUid}-tab-design"
+        hidden={tab !== 'design'}
+        data-pane="design"
+      >
+        <FileDesign
+          {host}
+          {rows}
+          stated={imported?.stated}
+          devices={bench.options}
+          deviceOf={bench.deviceOf}
+          onGo={goToField}
+          onCurves={viewer && ((name) => viewer.open(id, name))}
+          {values}
+          simplified={simplifiedCircuit}
+          effects={{
+            rows: choices.rows,
+            outdated: choices.outdated,
+            notReady:
+              choices.ready || waiting || evaluator.busy('run')
+                ? undefined
+                : undecided
+                  ? CONTROL_HELP.analysisUndetermined
+                  : NOT_YET,
+          }}
+          {tableError}
+          reach={{
+            ranges: outsideRanges,
+            limitOf: limitWords,
+            notReady: undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET,
+          }}
+          before={cornerControl}
+          after={openItems ? undefined : belowEquations}
+          tools={keepAndCompare}
+          searched={searchedNote}
+          {hintHtmlOf}
+          isWaiting={waiting}
         />
-      {/snippet}
-      {#snippet choiceMap()}
-        <ChoiceMap
+      </div>
+
+      <!-- Sweep: the margin chart across one value, or the map across two. -->
+      <div
+        class="spane"
+        role="tabpanel"
+        id="{panelUid}-pane-sweep"
+        aria-labelledby="{panelUid}-tab-sweep"
+        hidden={tab !== 'sweep'}
+        data-pane="sweep"
+      >
+        <Sweep
           {calculation}
-          host={map}
-          words={mapWords}
-          params={[
-            cfg.params.find((p) => p.name === active),
-            cfg.params.find((p) => p.name === active2),
-          ]}
-          misses={missedLabel}
-          onOpen={openLimit}
+          doc={cfg}
+          host={sweeps}
+          {onSweep}
+          {onSweep2}
+          shown={tab === 'sweep'}
+          noChoices={openItems || undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET}
+          words={{ hardware, checkText: checkIdText, seriesLabel, sizedWords, inLine }}
+          {pointLines}
+          {links}
           {styleVersion}
+        >
+          {#snippet mapControls()}
+            <MapControls
+              host={map}
+              results={namedResults(cfg).map((r) => r.name)}
+              at={multi
+                ? `${keys.length} conditions`
+                : single
+                  ? lineText(conditionWords(primary, single))
+                  : ''}
+              onAt={openCheckAt}
+            />
+          {/snippet}
+          {#snippet choiceMap()}
+            <ChoiceMap
+              {calculation}
+              host={map}
+              words={mapWords}
+              params={[
+                cfg.params.find((p) => p.name === active),
+                cfg.params.find((p) => p.name === active2),
+              ]}
+              misses={missedLabel}
+              onOpen={openLimit}
+              {styleVersion}
+            />
+          {/snippet}
+        </Sweep>
+      </div>
+
+      <!-- Sensitivity: the choices with their feasible ranges, then the results by choice and by device
+         property. -->
+      <div
+        class="spane"
+        role="tabpanel"
+        id="{panelUid}-pane-sensitivity"
+        aria-labelledby="{panelUid}-tab-sensitivity"
+        hidden={tab !== 'sensitivity'}
+        data-pane="sensitivity"
+      >
+        <Sensitivity
+          {calculation}
+          doc={cfg}
+          host={choices}
+          {firstCheck}
+          words={findWords}
+          limitOf={limitWords}
+          endOf={rangeEndOf}
+          whyText={(why) => namingRangeEnds(why, endNames)}
+          checkText={checkIdText}
+          onSet={setParam}
+          noteOf={(name) => rows.lengthNotes.get(rows.fieldFor(name)?.id ?? '')}
+          onMake={(change) => host.make(change)}
         />
-      {/snippet}
-    </Sweep>
-  </div>
-
-  <!-- Sensitivity: the choices with their feasible ranges, then the results by choice and by device
-     property. -->
-  <div
-    class="spane"
-    role="tabpanel"
-    id="{panelUid}-pane-sensitivity"
-    aria-labelledby="{panelUid}-tab-sensitivity"
-    hidden={tab !== 'sensitivity'}
-    data-pane="sensitivity"
-  >
-    <Sensitivity
-      {calculation}
-      doc={cfg}
-      host={choices}
-      {firstCheck}
-      words={findWords}
-      limitOf={limitWords}
-      endOf={rangeEndOf}
-      whyText={(why) => namingRangeEnds(why, endNames)}
-      checkText={checkIdText}
-      onSet={setParam}
-      noteOf={(name) => rows.lengthNotes.get(rows.fieldFor(name)?.id ?? '')}
-      onMake={(change) => host.make(change)}
-    />
-  </div>
-
-  <!-- Details: the values, the node voltages, the operating points, the notes and the
-     description. -->
-  <div
-    class="spane"
-    role="tabpanel"
-    id="{panelUid}-pane-details"
-    aria-labelledby="{panelUid}-tab-details"
-    hidden={tab !== 'details'}
-    data-pane="details"
-  >
-    <Details {calculation} doc={cfg} {unitOf} {itemKey} {errorLine} {clamp} />
-    {#if imported && unreadLines.length}
-      <div data-netlist-unread>
-        <div class="gh">
-          <span class="glabel">Not read</span><span class="x"
-            >· {unreadLines.length}
-            {unreadLines.length === 1 ? 'line' : 'lines'} of {imported.netlist}</span
-          >
-        </div>
-        <Remarks remarks={unreadLines} />
       </div>
-    {/if}
-    {#if imported && netlistNotes.length}
-      <div data-netlist-notes>
-        <div class="gh">
-          <span class="glabel">{imported.netlist}</span><span class="x"
-            >· {netlistNotes.length} {netlistNotes.length === 1 ? 'note' : 'notes'}</span
-          >
-        </div>
-        <Remarks remarks={netlistNotes} />
+
+      <!-- Details: the values, the node voltages, the operating points, the notes and the
+         description. -->
+      <div
+        class="spane"
+        role="tabpanel"
+        id="{panelUid}-pane-details"
+        aria-labelledby="{panelUid}-tab-details"
+        hidden={tab !== 'details'}
+        data-pane="details"
+      >
+        <Details {calculation} doc={cfg} {unitOf} {itemKey} {errorLine} {clamp} />
+        {#if imported && unreadLines.length}
+          <div data-netlist-unread>
+            <div class="gh">
+              <span class="glabel">Not read</span><span class="x"
+                >· {unreadLines.length}
+                {unreadLines.length === 1 ? 'line' : 'lines'} of {imported.netlist}</span
+              >
+            </div>
+            <Remarks remarks={unreadLines} />
+          </div>
+        {/if}
+        {#if imported && netlistNotes.length}
+          <div data-netlist-notes>
+            <div class="gh">
+              <span class="glabel">{imported.netlist}</span><span class="x"
+                >· {netlistNotes.length} {netlistNotes.length === 1 ? 'note' : 'notes'}</span
+              >
+            </div>
+            <Remarks remarks={netlistNotes} />
+          </div>
+        {/if}
+        <NotesFold
+          {notes}
+          {tables}
+          files={host}
+          {report}
+          onGo={clickField}
+          onRemoveReport={() => onReport(undefined)}
+        />
+        {#if file.description}
+          {@render clamp('desc', mathText(file.description), 'sdesc')}
+        {/if}
       </div>
-    {/if}
-    <NotesFold
-      {notes}
-      {tables}
-      files={host}
-      {report}
-      onGo={clickField}
-      onRemoveReport={() => onReport(undefined)}
-    />
-    {#if file.description}
-      {@render clamp('desc', mathText(file.description), 'sdesc')}
     {/if}
   </div>
 </div>
@@ -1112,6 +1194,7 @@
     font-weight: 400;
     color: var(--faint);
   }
+  .side,
   .spane {
     display: flex;
     flex-direction: column;

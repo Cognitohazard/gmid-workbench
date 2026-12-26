@@ -59,6 +59,7 @@ import {
   blockPath,
   deviceName,
   engineSolved,
+  isInRange,
   finds,
   firstSimplification,
   idSepProblem,
@@ -639,7 +640,7 @@ function paramProblems(doc: LinedSheet): QAWarning[] {
         about: { kind: 'entry', field: 'range', value: p.range, problem: 'empty-range' },
       });
     // The range is every value the designer accepts, so a typed value outside it contradicts it.
-    else if (!finds(p) && !engineSolved(p) && (p.value < min || p.value > max))
+    else if (!finds(p) && !engineSolved(p) && !isInRange(p.value, p.range))
       out.push({
         rule: 'sheet-param',
         severity: 'warning',

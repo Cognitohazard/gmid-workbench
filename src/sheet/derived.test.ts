@@ -634,13 +634,15 @@ describe('a block report carries its own verdict, read as the sheet’s is', () 
 });
 
 describe('the words of the verdicts, from one table', () => {
-  it('gives every verdict, and a point that was not calculated, a word', () => {
+  it('gives every verdict of a design and of a topology, and a point that was not calculated, a word', () => {
     const keys: string[] = [
       'compliant',
       'borderline',
       'non-compliant',
       'no-operating-point',
       'undetermined',
+      'feasible',
+      'infeasible',
       'not-calculated',
     ];
     expect(Object.keys(VERDICT_WORDS).sort()).toEqual([...keys].sort());

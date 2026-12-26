@@ -72,6 +72,7 @@ const CALLS: Record<string, () => unknown> = {
   checkUnit: () => core.checkUnit(doc, doc.checks[0]),
   checkUnitOf: () => core.checkUnitOf(doc, gain),
   choiceKnobs: () => core.choiceKnobs(doc),
+  choicesIn: () => core.choicesIn(doc),
   composedWiringProblems: () => core.composedWiringProblems(doc),
   cornersOf: () => core.cornersOf(device, doc, core.ALL_CORNERS),
   docExpressions: () => core.docExpressions(doc),

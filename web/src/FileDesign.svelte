@@ -48,6 +48,7 @@
   import Reach from './Reach.svelte';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
+  import UndoButton from './UndoButton.svelte';
   import Voltages, { type Effects } from './Voltages.svelte';
 
   let {
@@ -841,13 +842,7 @@
             onclick={() => showView(view)}>{label}</button
           >{/each}
       </div>
-      <button
-        type="button"
-        class="btn"
-        aria-disabled={!host.canUndo}
-        data-file-undo
-        onclick={() => host.undo()}>Undo</button
-      >
+      <UndoButton {host} />
       {@render tools?.()}
     </div>
     {#if isOnCanvas}
@@ -1190,7 +1185,7 @@
     gap: var(--s-2);
     margin-bottom: var(--s-3);
   }
-  .tools > .btn {
+  .tools > :global([data-file-undo]) {
     margin-left: auto;
   }
   .drawing {

@@ -722,6 +722,7 @@ An entry is a number, the word `find`, or an object with these keys:
 | `value` | the number, or `find` for a choice or the voltage of a node |
 | `range` | the values that you accept for a choice, as the numbers `min` and `max` |
 | `operatingRange` | the ends at which a value from outside must also work, as `min` and `max` |
+| `held` | `true` for a choice that keeps its number when the tool looks at [other values](#choices-that-keep-their-number-held) |
 | `note` | an explanation |
 
 What an entry does depends on the place:
@@ -750,6 +751,21 @@ These mistakes have a message each:
 - The sheet has nothing at the address. The tool warns you and does not use the number.
 - The sheet already sets the place, for example by `"W": "bias.ref.W"`. The message is `The sheet sets the width of M2 by bias.ref.W. The design's value for it is not used.`
 - The address is the voltage of a port of a block. The sheet around the block sets that voltage.
+
+### Choices that keep their number (`held`)
+
+The side `This topology` of a sheet asks what the circuit can do with other values of the choices, each in its `range`. A choice with `"held": true` keeps its number there. For example, this design lets the current of `I_tail` change, and the length of the input pair stays at 500 nm:
+
+```json
+{
+  "values": {
+    "I_tail": { "value": 2e-5, "range": { "min": 1e-6, "max": 1e-4 } },
+    "L_in": { "value": 5e-7, "held": true }
+  }
+}
+```
+
+The result of the design is the same with and without the key. A value on `find` and an empty value have no number to keep, so the tool warns you about the key there and does not use it.
 
 ### The entries of `requirements`
 

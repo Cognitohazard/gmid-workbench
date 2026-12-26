@@ -117,6 +117,10 @@ export async function confirmImport(page: Page) {
 export const sheetList = (panel: Locator): Locator => panel.locator('[data-sheet-picker]');
 export const designList = (panel: Locator): Locator => panel.locator('[data-design-picker]');
 
+/** The tab of a side of a sheet: `This design` or `This topology`. */
+export const sideTab = (panel: Locator, side: 'design' | 'topology'): Locator =>
+  panel.locator(`[data-side-tab="${side}"]`);
+
 // Load a sheet into a SheetPanel from its list by title. Match the title as a substring, so a
 // label tweak cannot break every test.
 export async function pickSheet(panel: Locator, title: string) {
@@ -579,7 +583,13 @@ export async function open(
   await page.locator('.load input[type=file]').setInputFiles(tables);
   await confirmImport(page);
   await loadSheetFile(page, sheet);
+  return onDesign(page);
+}
+
+/** The panel of a sheet, on the side `This design`. A sheet with only choices open starts on the other one. */
+export async function onDesign(page: Page): Promise<Opened> {
   const opened = inPanel(page);
+  await sideTab(opened.panel, 'design').click();
   await expect(opened.design).toBeVisible();
   return opened;
 }
