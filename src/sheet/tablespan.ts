@@ -433,6 +433,7 @@ function readWeakEnds(grid: Grid): boolean {
   if (!id || !gm || d < 0) return false;
   const n = grid.axes[d].values.length;
   const step = strides(grid.shape)[d];
+  const weakest = strongFirst(grid) ? n - 1 : 0;
   for (let i = 0; i < id.length; i++) {
     if (Math.floor(i / step) % n) continue;
     const gmId = (k: number): number => gm[i + k * step] / id[i + k * step];
@@ -445,7 +446,7 @@ function readWeakEnds(grid: Grid): boolean {
     }
     // A curve at V_DS = 0 has no gm/ID.
     if (isEmpty) continue;
-    if (!(gmId(strongFirst(grid) ? n - 1 : 0) >= peak / 2)) return false;
+    if (!(gmId(weakest) >= peak / 2)) return false;
   }
   return true;
 }

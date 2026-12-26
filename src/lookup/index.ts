@@ -14,7 +14,17 @@ import {
   LookupRangeError,
 } from '../types';
 import { BASE_KEYS, engineNameReason, passthroughKeys, passthroughName } from '../namespace';
-import { orient, orientFrom, interp1, offHull, strides, type Fold, type Oriented } from '../grid';
+import {
+  orient,
+  orientFrom,
+  interp1,
+  lengthOf,
+  offHull,
+  strides,
+  valueAt,
+  type Fold,
+  type Oriented,
+} from '../grid';
 import {
   columnOf,
   dropBesideGaps,
@@ -512,8 +522,9 @@ export type BiasCurve = Oriented & { readonly folds?: readonly Fold[] };
 /** Whether the first point of a vgs sweep carries more current than the last: the end of the sweep
  *  in strong inversion, on a table of either sign. */
 export function strongFirst(grid: Grid): boolean {
-  const id = columnOf(grid, 'id')!;
-  return Math.abs(id[0]) > Math.abs(id[id.length - 1]);
+  const id = grid.quantities.get('id')!;
+  const at = (i: number): number => Math.abs(valueAt(id, i));
+  return at(0) > at(lengthOf(id) - 1);
 }
 
 /** The quantities read from strong inversion, and whether each rises (1) or falls (-1) from there
