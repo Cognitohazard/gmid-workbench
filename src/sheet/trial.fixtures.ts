@@ -4,5 +4,5 @@
 import { runSheet } from './index';
 
 /** runSheet, with no miss compared with the table error. */
-export const runTrial: typeof runSheet = (doc, table, resolveDevice, refs, opts) =>
-  runSheet(doc, table, resolveDevice, refs, { ...opts, trial: true });
+export const runTrial: typeof runSheet = (doc, table, resolveDevice, opts) =>
+  runSheet(doc, table, resolveDevice, { ...opts, trial: true });

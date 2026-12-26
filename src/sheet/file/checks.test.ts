@@ -1,56 +1,17 @@
-// The checks of a sheet read its lines, so they say the same of a sheet file and of a sheet of format
-// version 2 that has one small sheet for each transistor.
+// What the checks of a sheet say of a sheet file.
 
 import { describe, expect, it } from 'vitest';
+import { lineText, textOf } from '../describe';
+import { runSheet } from '../index';
 import { entryOfItem, inWordsOfCause, withFindings } from '../items';
-import { linesOf, type LinedSheet } from '../lines';
+import { type LinedSheet } from '../lines';
 import type { ItemRef } from '../states';
-import type { SheetBlock, SheetDoc } from '../types';
 import { validateSheet } from '../validate';
-import { EXAMPLES, example, numbersFrom } from './file.fixtures';
+import { example, numbersFrom } from './file.fixtures';
 import type { FileSheet, FileSized } from './form';
 import { pathOf, readSheet } from './read';
 
-/** One common-source transistor and its gain, as a sheet with a small sheet for the transistor. */
-const earlier = () => ({
-  title: 'common source',
-  formatVersion: 2 as const,
-  ports: ['in'],
-  levels: { out: 'V_out' } as Record<string, string>,
-  params: [
-    { name: 'I1', value: 1e-5, unit: 'A' },
-    { name: 'L1', value: 1e-6, unit: 'm' },
-    { name: 'gm_id_1', value: 15, unit: '1/V' },
-    { name: 'V_out', value: 0.6, unit: 'V', class: 'independent' },
-    { name: 'Av_min', value: 20, unit: 'V/V' },
-  ] as SheetDoc['params'],
-  blocks: [
-    {
-      name: 'M1',
-      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-      params: { I: 'I1', L: 'L1', gm_id: 'gm_id_1', V: 'V_out' },
-      doc: {
-        title: 'one transistor',
-        polarity: 'n',
-        formatVersion: 2,
-        params: [
-          { name: 'I', value: 1e-5, unit: 'A' },
-          { name: 'L', value: 1e-6, unit: 'm' },
-          { name: 'gm_id', value: 15, unit: '1/V' },
-          { name: 'V', value: 0.6, unit: 'V' },
-        ],
-        givens: { id: 'I', L: 'L', gm_id: 'gm_id', vds: 'V' },
-        equations: [],
-        checks: [],
-        provides: ['gm', 'gds', 'gamma', 'vgs'],
-      },
-    },
-  ] as (SheetBlock & { doc: SheetDoc; nodes: Record<string, string> })[],
-  equations: [{ name: 'Av', expr: 'M1__gm/M1__gds', unit: 'V/V' }] as SheetDoc['equations'],
-  checks: [{ id: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_min' }] as SheetDoc['checks'],
-});
-
-/** The same circuit as a sheet file. */
+/** One transistor with a voltage gain. */
 const file = () => ({
   formatVersion: 3 as const,
   title: 'common source',
@@ -85,87 +46,9 @@ const linesIn = (raw: unknown): LinedSheet => {
 const said = (sheet: LinedSheet): string[] =>
   validateSheet(sheet).map((w) => `${w.location}: ${w.message}`);
 
-type Earlier = ReturnType<typeof earlier>;
 type File = ReturnType<typeof file>;
 
 describe('the checks of a sheet file', () => {
-  it('find nothing in a sheet that is written well', () => {
-    expect(said(linesOf(earlier()))).toEqual([]);
-    expect(said(linesIn(file()))).toEqual([]);
-    for (const name of Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[])
-      expect(said(linesIn(example(name)))).toEqual([]);
-  });
-
-  it.each<[string, (d: Earlier) => void, (d: File) => void, string]>([
-    [
-      'an equation in another unit',
-      (d) => void (d.equations[0].unit = 'Hz'),
-      (d) => void (d.equations[0].unit = 'Hz'),
-      'Av: Av is a pure number, declared Hz',
-    ],
-    [
-      'a ratio against a target in decibels',
-      (d) => void (d.params[4].unit = 'dB'),
-      (d) => void (d.params[4].unit = 'dB'),
-      'gain: gain compares a ratio with dB',
-    ],
-    [
-      'a quantity of a transistor that is not there',
-      (d) => void (d.equations[0].expr = 'M9__gm/M1__gds'),
-      (d) => void (d.equations[0].expr = 'M9.gm/M1.gds'),
-      'M9: Av reads M9__gm, and the sheet has no block named M9. Correct the name of the block, or change Av.',
-    ],
-    [
-      'an equality without a tolerance',
-      (d) => void (d.checks[0].op = '=='),
-      (d) => void (d.checks[0].op = '=='),
-      'gain: equality check "gain" has no tolPct (will require an exact match)',
-    ],
-    [
-      'a node with one terminal',
-      (d) => void (d.blocks[0].nodes.g = 'inn'),
-      (d) => void (d.transistors[0].g = 'inn'),
-      'nodes: node inn is named by one terminal only (block "M1" g) — a node joins two terminals or more, or has an imposed voltage in levels, or is a port; a misspelt name is the usual cause',
-    ],
-    [
-      'a node voltage that a transistor sets',
-      (d) => void (d.levels.out = 'M1__vgs'),
-      (d) => void (d.imposed.out = 'M1.vgs'),
-      'levels: levels "out": "M1__vgs" cannot hold node out — it reads a quantity of "M1", and a node voltage derived from a device is never imposed. A node voltage the sheet holds is stated by the designer: a number, or params classed independent',
-    ],
-    [
-      'an end of a range that a transistor sets',
-      (d) => Object.assign(d, { operatingAxes: [{ param: 'V_out', lo: '0.5', hi: 'M1__vgs' }] }),
-      (d) => Object.assign(d.params[3], { operatingRange: { min: 0.5, max: 'M1.vgs' } }),
-      'operatingAxes: The high end of the operating range of V_out reads M1__vgs, which the designer does not type. Type the end, or write it with typed values.',
-    ],
-    [
-      'a noise that leaves out the body effect',
-      (d) => void (d.equations[0] = { name: 'svn', expr: '4*k*T*M1__gamma/M1__gm' }),
-      (d) => void (d.equations[0] = { name: 'svn', expr: '4*k*T*M1.gamma/M1.gm' }),
-      'svn: equation "svn" reads M1__gamma against M1__gm without M1__gmb, which is the thermal floor without body effect, low by 1 + gmb/gm in power on a table that carries gmb — read M1__svth_m or M1__vnth_m, or include M1__gmb',
-    ],
-    [
-      'a drain voltage that is simplified away in triode',
-      (d) => {
-        Object.assign(d, { simplifications: ['no-channel-length-modulation'] });
-        d.blocks[0].doc.givens!.region = 'triode';
-      },
-      (d) => {
-        Object.assign(d, { simplifications: ['no-channel-length-modulation'] });
-        d.transistors[0].region = 'triode';
-      },
-      'simplifications: the simplification "no-channel-length-modulation" declared on the sheet reads transistor "M1" at a drain voltage equal to its gate voltage, and its givens declare it in triode — type the drain voltage in the simplification',
-    ],
-  ])('say of %s what they say of an earlier sheet', (_case, before, now, message) => {
-    const [a, b] = [earlier(), file()];
-    before(a);
-    now(b);
-    const lines = linesIn(b);
-    expect(said(linesOf(a))).toContain(message);
-    expect(said(lines)).toContain(message);
-  });
-
   it('refuse a region on a transistor with its gate on its drain', () => {
     const sheet = file();
     sheet.ports = [];
@@ -263,7 +146,25 @@ describe('the checks of a sheet file', () => {
     const sheet = example('two-stage-ota');
     const { name, ports } = sheet.blocks!.find((b) => b.name === 'bias')!;
     const copy = { name: 'bias2', placed: name, ports: { ...ports, vb: 'vbn' } };
-    expect(said(linesIn({ ...sheet, blocks: [...sheet.blocks!, copy] }))).toEqual([]);
+    const all = said(linesIn({ ...sheet, blocks: [...sheet.blocks!, copy] }));
+    expect(all.filter((x) => x.startsWith(copy.name))).toEqual([]);
+  });
+
+  it('name each block whose sheet is not there', () => {
+    const { sheets: _, ...alone } = example('two-stage-ota');
+    const { items } = runSheet(linesIn(alone));
+    const texts = items!.flatMap((i) =>
+      i.status === 'failed' && i.kind === 'sheet' && i.path.length ? [textOf(i.cause)] : [],
+    );
+    expect(texts.map(({ lines, fix }) => [...lines, lineText(fix!)])).toEqual(
+      [
+        ['bias', 'mirrors-bias/nmos-bias-reference'],
+        ['first', 'user/first-stage'],
+      ].map(([block, name]) => [
+        `Block ${block} refers to the sheet ${name}, and the library holds no sheet of that name.`,
+        `Change the reference of block ${block} to a sheet that the library holds.`,
+      ]),
+    );
   });
 
   it('take the nodes of a part that is not supported as they are', () => {

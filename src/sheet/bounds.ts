@@ -20,7 +20,7 @@ import { isLine, type LinedSheet } from './lines';
 import { Relations, type Relation, type Said } from './relations';
 import type { Range } from './span';
 import type { TypedValue } from './states';
-import { partsOf } from './structure';
+import { partsOf } from './meaning';
 import { ELEMENT_UNITS } from './types';
 
 const ANY: Range = [-Infinity, Infinity];

@@ -59,9 +59,9 @@ describe('the examples', () => {
 
   it('gives the lines of the sheet and of each block whose sheet is in the file', () => {
     const { lines, notInFile } = readSheet(example('two-stage-ota'));
-    expect(lines?.blocks.map((b) => [b.name, b.ref, b.at])).toEqual([
-      ['bias', 'mirrors-bias/nmos-bias-reference', 0],
-      ['first', 'user/first-stage', 1],
+    expect(lines?.blocks.map((b) => [b.name, b.at])).toEqual([
+      ['bias', 0],
+      ['first', 1],
     ]);
     expect(lines?.transistors.map((t) => [t.name, t.at])).toEqual([
       ['ld2', 2],
@@ -83,8 +83,6 @@ describe('the examples', () => {
 describe('the lines of a file', () => {
   it('writes each entry with the keys of the calculation', () => {
     expect(linesOfSheet(small())).toEqual({
-      formatVersion: 2,
-      fromFile: true,
       title: 'amplifier',
       params: [
         { name: 'VDD', role: 'spec', class: 'independent', value: 1.8, unit: 'V' },
@@ -102,10 +100,9 @@ describe('the lines of a file', () => {
           polarity: 'n',
           nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
           states: {
-            L: { expr: '5e-7', written: '5e-7' },
-            id: { expr: 'I1', written: 'I1' },
+            L: { expr: '5e-7' },
+            id: { expr: 'I1' },
           },
-          entries: [],
         },
       ],
     });
@@ -341,8 +338,8 @@ describe('the names in a file', () => {
   };
 
   it('a line states its quantities in the names of the sheet', () => {
-    const { written } = lines.transistors[1].states.W!;
-    expect(ids(written, 'M2.', false)).toEqual(['d:M1.W']);
+    const { expr } = lines.transistors[1].states.W!;
+    expect(ids(expr, 'M2.', false)).toEqual(['d:M1.W']);
     expect(ids('2*I1', 'M2.', false)).toEqual(['p:I1']);
     expect(ids('2*I1', 'bias.ref.', false)).toEqual(['p:bias.I1']);
     expect(ids('I1', 'M2.')).toEqual(['? M2.I1']);

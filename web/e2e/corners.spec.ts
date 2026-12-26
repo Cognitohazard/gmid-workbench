@@ -1013,8 +1013,8 @@ test('solver settings: a changed setting is shown, marked on the panel, kept acr
   const open = () => openSettings(page, 'solver');
   await open();
   const pop = page.locator('[data-solver-settings]');
-  // The engine's seven, then the picker's two bounds.
-  await expect(pop.locator('[data-setting]')).toHaveCount(9);
+  // The engine's six, then the picker's two bounds.
+  await expect(pop.locator('[data-setting]')).toHaveCount(8);
   await expect(pop.locator('[data-setting="nearMiss"]')).toContainText('default 0.05');
   await expect(pop.locator('[data-changed]')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('gmid.solver'))).toBeNull();

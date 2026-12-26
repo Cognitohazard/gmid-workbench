@@ -77,14 +77,7 @@ describe('a node that is held at an expression', () => {
 
   it('has the value of each condition there, where a table gives it', () => {
     const file = widlar('V_out', [typed('V_out', 'M0.vgs + 0.3')]);
-    const runs = runConditions(
-      linesOfFile(file),
-      devices.n,
-      [TYPICAL, SLOW],
-      deviceOf,
-      undefined,
-      TYPICAL,
-    );
+    const runs = runConditions(linesOfFile(file), devices.n, [TYPICAL, SLOW], deviceOf, TYPICAL);
     const [typical, slow] = runs.map(({ result }) => result!);
     for (const res of [typical, slow]) expect(ends(res)![1]).toBe(res.values.V_out);
     expect(slow.values.V_out).toBeGreaterThan(typical.values.V_out + 0.01);

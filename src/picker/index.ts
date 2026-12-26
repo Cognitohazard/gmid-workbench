@@ -59,9 +59,6 @@ import type {
   NamedMargin,
   RangeEndReport,
   SheetCheck,
-  SheetDoc,
-  SheetRefEntry,
-  SheetRefIndex,
   SheetResult,
   SheetSweep,
   SheetVar,
@@ -76,11 +73,10 @@ import {
   type FileDesign,
   type Pair,
 } from '../sheet/file';
-import { asLines, type LinedSheet } from '../sheet/lines';
-import { openedSheet } from '../sheet/resolve';
+import { type LinedSheet } from '../sheet/lines';
 
 /** A sheet to search, as its document or as its lines. */
-type Sheet = SheetDoc | LinedSheet;
+type Sheet = LinedSheet;
 
 // ---------------------------------------------------------------------------------------
 // Which sheets the search is specified over
@@ -395,7 +391,6 @@ const AT_FLOOR_EPS = 1e-9;
 
 export interface PickerOptions {
   /** By-reference child index, exactly as `runSheet` takes it. */
-  refs?: SheetRefIndex;
   /** The tolerances and caps every evaluation of the search runs under (see Settings). */
   settings?: Settings;
   /** Which targets of the spec are critical. It replaces the kind that the sheet states for the
@@ -545,7 +540,6 @@ const FULL_REASON = 'Open the sheet for the full reason.';
 function causeOf(
   res: SheetResult,
   doc: Sheet,
-  refs: SheetRefIndex | undefined,
   { stop, moved }: { stop?: Stopped; moved: boolean },
 ): string {
   const b = worstOver(res, bindingCheck);
@@ -556,7 +550,7 @@ function causeOf(
   // A run that is not complete has its own reason beside the requirement.
   const said = b
     ? {
-        text: `${at ?? own}, ${failText(b.run, doc, b.id, refs)}`,
+        text: `${at ?? own}, ${failText(b.run, doc, b.id)}`,
         fix: false,
         cut: !isComplete(b.run),
       }
@@ -619,8 +613,8 @@ function placed(
 
 /** A requirement that fails, in the sheet's words: its label with the block it is in, and both
  *  sides in the unit that the sheet shows them in. */
-function failText(res: RunChecks, doc: Sheet, id: string, refs: SheetRefIndex | undefined): string {
-  const whole = openedSheet(doc, refs).doc;
+function failText(res: RunChecks, doc: Sheet, id: string): string {
+  const whole = withFound(doc);
   const label = checkLabelOf(whole, id);
   const r = treeCheckResults({ checks: res.checks, blocks: res.blocks }).get(id);
   if (!r || !Number.isFinite(r.lhsValue) || !Number.isFinite(r.rhsValue)) return `${label} fails.`;
@@ -843,7 +837,7 @@ function missedTargetsOf(
  *  gives to its own search is not moved: it is read at the value found for it. Neither is a finger
  *  width, because there is no table between two of them. */
 function knobsOf(doc: Sheet): Knob[] {
-  const fingers = fingerChoices(asLines(doc));
+  const fingers = fingerChoices(doc);
   return choiceKnobs(doc).filter(
     (p): p is Knob => sweepable(p) && !finds(p) && !fingers.has(p.name),
   );
@@ -884,12 +878,10 @@ function rankKnobs(
   target: string | undefined,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
-  refs: SheetRefIndex | undefined,
   settings: Settings | undefined,
 ): { ranked?: Knob[]; evals: number } {
   if (target === undefined) return { evals: 0 };
   const sens = sheetSensitivities(doc, table, resolveDevice, {
-    refs,
     settings,
     params: knobs.map((k) => k.name),
     check: target,
@@ -980,7 +972,6 @@ function repair(
   res0: SheetResult,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
-  refs: SheetRefIndex | undefined,
   settings: Settings | undefined,
   meter: Meter,
 ): RepairOutcome {
@@ -1026,15 +1017,7 @@ function repair(
       // scan but not a ranking, and spending the remainder on an unranked scan beats spending
       // it on nothing. `fits`, not `afford`, so a plan that did not fit does not declare the
       // meter spent while plan B still can be paid for.
-      const rank = rankKnobs(
-        doc,
-        knobs,
-        limitingCheck(res)?.id,
-        table,
-        resolveDevice,
-        refs,
-        settings,
-      );
+      const rank = rankKnobs(doc, knobs, limitingCheck(res)?.id, table, resolveDevice, settings);
       meter.evals += rank.evals;
       ranked = rank.ranked;
       // With a ranking, one knob per round is enough and the rest of the budget goes into
@@ -1045,7 +1028,7 @@ function repair(
     let move: { name: string; x: number; feasible: boolean; score: number } | undefined;
     for (const k of candidates) {
       if (!afford(meter, PICKER_SCAN_POINTS)) break;
-      const sw = sweepSheet(doc, k.name, table, PICKER_SCAN_POINTS, resolveDevice, refs, {
+      const sw = sweepSheet(doc, k.name, table, PICKER_SCAN_POINTS, resolveDevice, {
         settings,
       });
       meter.evals += sw.x.length; // what the sweep actually evaluated, not what it was asked for
@@ -1067,7 +1050,7 @@ function repair(
     }
     if (!afford(meter, 1)) return starved();
     doc = withParams(doc, { [move.name]: move.x });
-    res = runSheet(doc, table, resolveDevice, refs, { settings, trial: true });
+    res = runSheet(doc, table, resolveDevice, { settings, trial: true });
     meter.evals += 1;
     score = scoreResult(res);
     tried.clear();
@@ -1208,18 +1191,16 @@ function byAxis(
 }
 
 /**
- * What one run's answer rests on that its document did not state, each a sentence: the devices
- * whose noise figures are the γ estimate, or read by a lesser form, or under a corner or a
- * temperature their table did not declare (SizingReport.noise and fallbacks, in the noise line's
- * words, grouped by what they say); bias axes left at their defaults (SizingReport.assumed); the DC
- * inputs the design was sized under (SheetResult.assumptions); reads a device was asked beyond its
- * table and so was not sized (SizingReport.outside); devices sized on a
- * table of the other polarity, or read as n-channel because their sheet's polarity cannot be read
- * (the run's `sheet-polarity` warnings); tables read for a gate capacitance of which they hold only
- * the channel part, or for a flicker slope that they do not give (its `sheet-channel-capacitance`
- * and `sheet-flicker-slope` warnings). Empty when the run
- * rests on none of them. A device whose noise is its table's own, by its definition, owes no
- * sentence.
+ * What one run's answer rests on that its document did not state, each a sentence: the devices whose
+ * noise figures are the γ estimate, or read by a lesser form, or under a corner or a temperature their
+ * table did not declare (SizingReport.noise and fallbacks, in the noise line's words, grouped by what
+ * they say); bias axes left at their defaults (SizingReport.assumed); reads a device was asked beyond
+ * its table and so was not sized (SizingReport.outside); devices sized on a table of the other
+ * polarity, or read as n-channel because their sheet's polarity cannot be read (the run's
+ * `sheet-polarity` warnings); tables read for a gate capacitance of which they hold only the channel
+ * part, or for a flicker slope that they do not give (its `sheet-channel-capacitance` and
+ * `sheet-flicker-slope` warnings). Empty when the run rests on none of them. A device whose noise is
+ * its table's own, by its definition, owes no sentence.
  */
 export function runCaveats(res: SheetResult): RunCaveats {
   const sentences: string[] = [];
@@ -1235,10 +1216,6 @@ export function runCaveats(res: SheetResult): RunCaveats {
   const defaulted = devicesIn(res, (s, at) => (s.assumed ?? []).map((axis) => [at, axis] as const));
   sentences.push(...byAxis(defaulted, (axis) => `${axis} left at its default`));
   items += defaulted.length;
-  if (res.assumptions?.length) {
-    sentences.push(`sized under assumed DC inputs: ${res.assumptions.join(', ')}`);
-    items += res.assumptions.length;
-  }
   const outside = outsideIn(res).map((r) => [r.device, r.quantity] as const);
   sentences.push(...byAxis(outside, (axis) => `${axis} asked beyond the table, not sized`));
   items += outside.length;
@@ -1297,7 +1274,7 @@ export function runCaveats(res: SheetResult): RunCaveats {
  */
 export function pickTopology(
   spec: PickerSpec,
-  sheet: Pick<SheetRefEntry, 'path'> & { readonly doc: Sheet },
+  sheet: { readonly path: string; readonly doc: Sheet },
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: PickerOptions = {},
@@ -1311,7 +1288,7 @@ export function pickTopology(
     started: clock(),
     clock,
   };
-  const { refs, settings } = opts;
+  const { settings } = opts;
 
   // Every candidate of a run shares the sheets of the library, so a change here makes a new sheet
   // and leaves the given one as it is. The search evaluates the design point alone, so the
@@ -1327,7 +1304,7 @@ export function pickTopology(
     return v !== undefined && Number.isFinite(v);
   }).length;
   const specified = withParams(markTargets(whole, applied, opts.critical), over);
-  const invalid = validateSheet(openedSheet(specified, refs).doc)
+  const invalid = validateSheet(withFound(specified))
     .filter((w) => w.severity === 'error')
     .map((w) => w.message);
   const start = invalid.length ? specified : withoutRange(specified);
@@ -1337,7 +1314,7 @@ export function pickTopology(
     params.filter((p) => Number.isFinite(p.value) && p.value !== defaults.get(p.name));
 
   const run = (d: Sheet): SheetResult =>
-    runSheet(d, table, resolveDevice, refs, { settings, trial: true });
+    runSheet(d, table, resolveDevice, { settings, trial: true });
   const res0 = run(start);
   meter.evals += 1;
 
@@ -1370,7 +1347,7 @@ export function pickTopology(
       fix: 'Give a choice a range.',
     };
   } else {
-    const out = repair(start, res0, table, resolveDevice, refs, settings, meter);
+    const out = repair(start, res0, table, resolveDevice, settings, meter);
     doc = out.doc;
     res = out.res;
     stopped = out.stopped;
@@ -1416,7 +1393,7 @@ export function pickTopology(
     const [first, ...rest] = refused;
     cause = rest.length ? `${first} ${FULL_REASON}` : first;
   } else if (!closes(res)) {
-    cause = causeOf(res, doc, refs, {
+    cause = causeOf(res, doc, {
       moved: Object.keys(knobs).length > 0,
       ...(stopped ? { stop: stopped } : {}),
     });

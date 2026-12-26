@@ -80,7 +80,7 @@ test('table error: the text of a mark, on each side of 100 % and in dB', async (
         at: 3.5e-7,
         points: [2.5e-7, 5e-7],
       })[0],
-      gaps: [['in'], ['in', 'tail'], ['givens', 'in']].map((devices) =>
+      gaps: [['in'], ['in', 'tail']].map((devices) =>
         m.gapText({ why: 'first-step', axis: 'vsb', table: 'nmos', devices, step: 0.3 }),
       ),
     };
@@ -106,7 +106,6 @@ test('table error: the text of a mark, on each side of 100 % and in dB', async (
     gaps: [
       'The table error leaves out V_SB of transistor in, because its V_SB is below the first table step of 300\u00a0mV.',
       'The table error leaves out V_SB of transistors in and tail, because their V_SB is below the first table step of 300\u00a0mV.',
-      'The table error leaves out V_SB of this sheet’s device and transistor in, because their V_SB is below the first table step of 300\u00a0mV.',
     ],
   });
 });

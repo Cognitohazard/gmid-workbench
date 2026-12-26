@@ -24,7 +24,7 @@ import { lawOf, quantityLaw } from './laws';
 import { add, atomPoly, factorsOf, picked, replaced, scale, type Poly } from './linear';
 import { productOf, times, type Product, type Sums } from './products';
 import type { Law } from './states';
-import type { Level } from './structure';
+import type { Level } from './meaning';
 import {
   STATEMENT_KINDS,
   nameFor,
@@ -202,11 +202,6 @@ const earlier = (x: readonly number[], y: readonly number[]): boolean => {
   return i >= 0 && x[i] < y[i];
 };
 
-/** Whether the sheet does not make a statement: a body at the voltage of its source, where it states
- *  no V_SB. It can give a node, and nothing compares it with the nodes. */
-const assumed = ({ expr, gate, kind }: VoltageStatement): boolean =>
-  !expr && !gate && kind === STATEMENT_KINDS.placement;
-
 /** How early a statement is used. */
 const RANK = {
   ground: 0,
@@ -218,7 +213,7 @@ const RANK = {
   current: 6,
   copied: 7,
   typed: 8,
-  assumed: 9,
+  last: 9,
 } as const;
 
 /** A value that a statement can give. */
@@ -470,7 +465,7 @@ export function chooseGivers(
         carry(id, how, atomPoly(terms.get(id)!));
       };
       // Two nodes that the sheet puts at one voltage leave out the voltage drop, so they give no current.
-      return [{ how, order: [apart?.size === 0 ? RANK.assumed : RANK.ground], use }];
+      return [{ how, order: [apart?.size === 0 ? RANK.last : RANK.ground], use }];
     }),
     ...[...flows.sumsFrom(known)].flatMap(([id, sum]): Choice[] => {
       if (!asked.has(id) || branches.has(id) || known.has(id)) return [];
@@ -684,9 +679,7 @@ export function chooseGivers(
               ? RANK.named
               : s.gate && s.terminal?.pair === 'gs'
                 ? RANK.sized
-                : assumed(s)
-                  ? RANK.assumed
-                  : RANK.typed;
+                : RANK.typed;
     const order = [rank, reads(giver), giversAbove(givers, giver.from as string).length];
     const use = (): void => {
       used.add(s);
@@ -814,7 +807,7 @@ export function chooseGivers(
     };
   }
   const over = typed.flatMap(({ s }) => (used.has(s) ? [] : [s]));
-  const rest = [...all.filter((s) => !used.has(s) && !assumed(s)), ...over];
+  const rest = [...all.filter((s) => !used.has(s)), ...over];
   const sharesBy = new Map<string, Written>();
   if (shares.length && !flows.isBalanced(amounts, said)) return undefined;
   for (const { id, term } of shares) {

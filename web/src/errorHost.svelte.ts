@@ -24,7 +24,6 @@ import {
   type ConditionRun,
   type PointTableErrors,
   type ReadBetween,
-  type SheetRefIndex,
   type TableError,
   type TableErrorOf,
   type WithinError,
@@ -42,7 +41,6 @@ import type { JobOf, SheetEvaluator } from './sheetEvaluator.svelte';
 export interface ErrorQuestion {
   readonly bench: Bench;
   readonly primary: CharacterizedDevice;
-  readonly refs: SheetRefIndex;
   readonly job: JobOf<'run'>;
   readonly runs: readonly ConditionRun[];
 }
@@ -125,9 +123,10 @@ export interface ErrorHost {
   readonly state: ErrorState;
   /** Whether the errors of one point are known. */
   has(point: ErrorPoint): boolean;
-  /** What the verdict of a point takes: its errors, or none where the calculation of them failed. Undefined
-   *  while they are not known yet. */
-  forVerdict(point: ErrorPoint): PointTableErrors | undefined;
+  /** What the verdict of a point of `runs` takes: its errors, or none where the calculation of them failed.
+   *  Undefined while they are not known yet. A result that is older than the inputs keeps the ones it had, so
+   *  its verdict doesn't change before the next one comes. */
+  forVerdict(runs: readonly ConditionRun[], point: ErrorPoint): PointTableErrors | undefined;
   /** How many conditions have all their errors, and how many there are. */
   readonly progress: { readonly ready: number; readonly of: number };
   readonly failed: string | undefined;
@@ -209,14 +208,15 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     }),
   );
 
-  // A new question: the errors, the open reasons and the job of the one before end here.
+  // A new question: the errors, the open reasons and the job of the one before end here. While there is no
+  // question, the last answer stays for the verdict of its result.
   $effect(() => {
     const to = question;
     untrack(() => {
       estimator.cancel('errors');
       estimator.cancel('errordevice');
       open.clear();
-      answer = to ? { to, done: new Set(), points: new Map(), devices: new Map() } : null;
+      if (to) answer = { to, done: new Set(), points: new Map(), devices: new Map() };
     });
   });
 
@@ -224,8 +224,8 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
   $effect(() => {
     const a = now;
     if (!a || a.failed !== undefined || o.paused()) return;
-    const { bench, primary, refs, job, runs } = a.to;
-    const ctx = { bench, primary, refs, runs };
+    const { bench, primary, job, runs } = a.to;
+    const ctx = { bench, primary, runs };
     const about = { doc: job.doc, base: baseOf(a.to), settings: job.settings };
     const add = (more: (to: Answer) => Partial<Answer>): void => {
       if (answer?.to === a.to) answer = { ...answer, ...more(answer) };
@@ -315,8 +315,11 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
       return points;
     },
     has: (point) => errorsAt(point) !== undefined,
-    forVerdict: (point) =>
-      errorsAt(point) ?? (now?.failed === undefined ? undefined : noErrors('no-answer')),
+    forVerdict: (runs, point) =>
+      answer?.to.runs !== runs
+        ? undefined
+        : (answer.points.get(pointId(point)) ??
+          (answer.failed === undefined ? undefined : noErrors('no-answer'))),
     value(place, point, name, value, as) {
       const errors = errorsAt(point);
       const error = errors && Object.hasOwn(errors.values, name) ? errors.values[name] : undefined;

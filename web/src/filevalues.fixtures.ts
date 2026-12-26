@@ -65,7 +65,7 @@ const paired = (sheet: FileSheet | sheetFile.Pair): sheetFile.Pair =>
   'design' in sheet ? sheet : pairOf(sheet);
 /** A sheet as it is opened, before the calculation. One with numbers in it gets a design that holds them. */
 export function opened(sheet: FileSheet | sheetFile.Pair, outside?: readonly TypedOutside[]) {
-  const counted = countedOf(paired(sheet))!;
+  const counted = countedOf(paired(sheet));
   return { counted, rows: fileRows(counted, {}, { columnsOf: () => columns, outside }) };
 }
 /** A sheet after the calculation on a table: its rows, and what stands in them. */
@@ -73,7 +73,7 @@ export function shown(file: FileSheet | sheetFile.Pair, on: DeviceTable = table)
   const [device] = groupDevices([on]);
   const { lines } = opened(file).counted;
   const options = { operatingPoint: true };
-  const runs = runConditions(lines, device, [tt], () => device, undefined, undefined, options);
+  const runs = runConditions(lines, device, [tt], () => device, undefined, options);
   const result = runs[0].result!;
   const { counted, rows } = opened(file, typedOutside(lines, result));
   const values = fileValues({

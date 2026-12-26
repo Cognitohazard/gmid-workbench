@@ -7,14 +7,12 @@ import {
   GROUND,
   joinProvide,
   splitProvide,
-  type SheetBlock,
-  type SheetDoc,
   type SheetSimplification,
-  type SheetVar,
-} from '../types';
-import { FIND, unreadableName } from './form';
-import { legalName, withReads, type NameKind } from './names';
-import { freeName } from './typed';
+} from '../../types';
+import { FIND, unreadableName } from '../form';
+import { legalName, withReads, type NameKind } from '../names';
+import { freeName } from '../typed';
+import type { OldBlock, OldSheet, OldValue } from './oldsheet';
 
 /** Something that has another name in the new file. */
 export interface Renamed {
@@ -25,7 +23,7 @@ export interface Renamed {
 
 export interface OldNames {
   /** The old sheet with names that the new file can have. The sheets of its blocks stay as they are. */
-  readonly doc: SheetDoc;
+  readonly doc: OldSheet;
   readonly renamed: readonly Renamed[];
   /** The new name of what an expression reads, such as a value or `block__name`. */
   readonly read: (name: string) => string;
@@ -69,7 +67,7 @@ const withKeys = <T extends object>(
 ): T => Object.fromEntries(Object.entries(held).map(([k, v]) => [key(k), eachText(v, to)])) as T;
 
 /** Every node that an old sheet names. */
-const nodesOfDoc = ({ nodes, levels, ports, elements, feedback, blocks }: SheetDoc): string[] => [
+const nodesOfDoc = ({ nodes, levels, ports, elements, feedback, blocks }: OldSheet): string[] => [
   ...textsIn(nodes === 'none' ? undefined : nodes),
   ...Object.keys(levels ?? {}),
   ...textsIn(ports),
@@ -93,7 +91,7 @@ function changed<T extends object>(
 
 /** The old sheet with a name that works in place of each one that the new file can't have, everywhere that
  *  the sheet uses it. A sheet without such a name comes back as it is. */
-export function withNewNames(doc: SheetDoc): OldNames {
+export function withNewNames(doc: OldSheet): OldNames {
   const { params, equations, blocks = [], elements = [], givens } = doc;
   const values = newNames(
     [...params, ...equations].map((x) => x.name),
@@ -156,7 +154,7 @@ export function withNewNames(doc: SheetDoc): OldNames {
     doc: changed(doc, {
       params: (list) =>
         list.map((p) =>
-          changed<SheetVar>(p, {
+          changed<OldValue>(p, {
             name: read,
             solveFor: said,
             hold: said,
@@ -168,7 +166,7 @@ export function withNewNames(doc: SheetDoc): OldNames {
       checks: (list) => list.map((c) => ({ ...c, lhs: said(c.lhs), rhs: said(c.rhs) })),
       blocks: (list) =>
         list.map((b) =>
-          changed<SheetBlock>(b, {
+          changed<OldBlock>(b, {
             name: (name) => blockNames.get(name) ?? name,
             params: (held) => isIn(held),
             nodes: on,

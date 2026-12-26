@@ -6,7 +6,7 @@
 // Pure; zero DOM.
 
 import type { ConditionKey } from '../types';
-import type { SheetDoc, SheetRefIndex, SheetResult } from '../sheet';
+import type { SheetResult } from '../sheet';
 import type { LinedSheet } from '../sheet/lines';
 import type { SizedVerdict } from '../sheet/states';
 import { marginOf, rangePoints, type NamedMargin } from '../sheet/types';
@@ -97,8 +97,7 @@ function cellOf(run: ConditionRun, index: number): CornerCell {
 
 /** The columns of a set of runs, each with its place in the points of a run. The ends of the first
  *  axis are slowest (rangePoints), so the first half of the corners has its low end and the second half
- *  its high end. The design point stands between them. A named range end is no corner of the axes, so
- *  it comes last. */
+ *  its high end. The design point stands between them. */
 function columnsOf(runs: readonly ConditionRun[]): (CornerColumn & { index: number })[] {
   // The designer types the value of an axis and its two ends, so each condition has the same ones. A
   // condition that was not run gives none.
@@ -106,7 +105,7 @@ function columnsOf(runs: readonly ConditionRun[]): (CornerColumn & { index: numb
     const value = runs.map(read).find((v) => Number.isFinite(v));
     return value === undefined ? {} : { value };
   };
-  const [centre, ...ends] = runs[0].points.map(({ rangeEnd, corner = [] }, index) => ({
+  const [centre, ...corners] = runs[0].points.map(({ rangeEnd, corner = [] }, index) => ({
     index,
     ...(rangeEnd === undefined ? {} : { rangeEnd }),
     axes: corner.map(({ param, end }, k): ColumnAxis => ({
@@ -115,18 +114,12 @@ function columnsOf(runs: readonly ConditionRun[]): (CornerColumn & { index: numb
       ...typed((run) => run.points[index]?.corner?.[k]?.value),
     })),
   }));
-  const corners = ends.filter((c) => c.axes.length);
   const design = (corners[0]?.axes ?? []).map(({ param }): ColumnAxis => ({
     param,
     ...typed((run) => run.result?.values[param]),
   }));
   const half = corners.length / 2;
-  return [
-    ...corners.slice(0, half),
-    { ...centre, axes: design },
-    ...corners.slice(half),
-    ...ends.filter((c) => !c.axes.length),
-  ];
+  return [...corners.slice(0, half), { ...centre, axes: design }, ...corners.slice(half)];
 }
 
 /**
@@ -157,15 +150,14 @@ export function cornerTable(runs: readonly ConditionRun[]): CornerTable {
  * Undefined where the engine did not calculate the corner. pointReason says why.
  */
 export function resultAt(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   { key, rangeEnd }: PointAt,
   deviceOf: DeviceLookup,
-  refs?: SheetRefIndex,
   base: ConditionKey = key,
   options: HeldOptions = {},
 ): SheetResult | undefined {
-  const { run, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, options);
+  const { run, design } = heldAt(doc, primaryDevice, key, deviceOf, base, options);
   if (rangeEnd === undefined) return run.points[0].verdict && run.result;
   const end = run.result?.rangeEnds?.find((e) => e.name === rangeEnd);
   // An end whose own entry gives no value has a verdict and was not evaluated.

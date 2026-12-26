@@ -18,21 +18,16 @@ import {
   normalizeSrc,
   parseExpr,
   picked,
-  scale,
-  selectorRoot,
   type Poly,
 } from './linear';
-import {
-  AXIS_GIVENS,
-  FINGER,
-  inNamesOfSheet,
-  isSelector,
-  passedTo,
-  type TransistorLine,
-} from './lines';
-import type { Level, SheetTree } from './structure';
+import { FINGER, passedTo, type TransistorLine } from './lines';
+import type { Level } from './meaning';
+import type { SheetTree } from './structure';
 import { GROUND, META_PUBLISHED } from './types';
 import { capacitanceId, type TerminalSigns } from './voltages';
+
+/** Whether a quantity of a transistor is a voltage between two of its terminals. */
+const isBiasVoltage = (name: string): boolean => name === 'vgs' || name === 'vds' || name === 'vsb';
 
 /** The value of an expression, or of a number, in a scope; undefined where it is neither, does not
  *  evaluate, or is not finite. */
@@ -104,28 +99,6 @@ export function sourceOf(src: string, at: Level, place: string): VoltageSource {
     : { src, at, place };
 }
 
-/** What a voltage of a transistor stands for on a table whose vgs axis runs `axis`. A declared
- *  axis-sign selector (SheetVar.convention) that multiplies the whole expression is that direction,
- *  because the table sets it. */
-export function axisPoly(
-  sym: Forms,
-  axis: 1 | -1 | undefined,
-  { src, at, place }: VoltageSource,
-): Poly {
-  const node = parseExpr(src);
-  const root =
-    node &&
-    selectorRoot(node, (n) =>
-      isSelector(
-        at,
-        at.params.find((q) => q.name === n),
-      ),
-    );
-  if (root && axis)
-    return sym.keyed(scale(sym.fromNode(root.inner, at, false), axis * root.sign), place);
-  return sym.srcIn(src, at, place, false);
-}
-
 /** What the line of a transistor types for one of its quantities, as its table states it. A sheet file
  *  gives the gate and drain voltages of a p-channel transistor by their size, with either sign, because
  *  the transistor never conducts backwards. The V_DS that a simplification types is a size for a transistor
@@ -135,10 +108,10 @@ export function typedOf(
   key: string,
   axis: 1 | -1 | undefined,
 ): string | undefined {
-  const { written, at } = line.states[key] ?? {};
+  const { expr, at } = line.states[key] ?? {};
   const isSize = (key === 'vgs' || key === 'vds') && (line.polarity === 'p' || at !== undefined);
-  if (!isSize || !axis || !written?.trim() || !inNamesOfSheet(line)) return written;
-  return `${axis < 0 ? '-' : ''}abs(${written})`;
+  if (!isSize || !axis || !expr?.trim()) return expr;
+  return `${axis < 0 ? '-' : ''}abs(${expr})`;
 }
 
 /** The signs that turn the gate, drain and body voltages of the transistor `who`, as its table states
@@ -305,8 +278,8 @@ export function formsOf(
       return atomPoly(id);
     }
     if (kind === 'device') {
-      const given = at.line?.states[name]?.written;
-      return (AXIS_GIVENS as readonly string[]).includes(name) && typeof given === 'string'
+      const given = at.line?.states[name]?.expr;
+      return isBiasVoltage(name) && typeof given === 'string'
         ? guarded(`${spelt}#`, () => srcIn(given, at, givenPlace(at, name), false))
         : atom(spelt, 'd:');
     }

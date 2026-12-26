@@ -161,7 +161,7 @@ describe('a netlist written in a process’s form', () => {
     ]);
     expect(text).toContain('*   set sourcepath = ( /path/to/PDK_ROOT )');
     const xs = lines(text).filter((l) => l.startsWith('X'));
-    expect(xs).toHaveLength(net.devices.reduce((n, d) => n + d.placements.length, 0));
+    expect(xs).toHaveLength(net.devices.length);
     for (const d of net.devices) {
       const x = xs.find((l) => l.startsWith(`XM${d.path.replace('.', '_')} `))!.split(/\s+/);
       expect(x.slice(5)).toEqual([

@@ -87,12 +87,11 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   nominal:
     'The condition this bench means by “nominal”, starred on its chip. Sheets evaluate there by default and the topology picker always searches there. Marked as chosen by the rule when the tt-at-27\u00a0°C rule picked it and nothing has been designated — designate it to pin that choice, so a later import cannot move it; clear a designation to hand the choice back to the rule.',
   cornerSelection:
-    'Which corners every sheet on this bench is asked about — one selection, shared by the corner run, the sweep, the map and the range of each choice, so they never disagree about what a corner is. A corner is a condition, alone or at one point of the sheet’s operating range. Every run fixes ONE condition and evaluates the whole composition there — the primary device and every named block — because a verdict assembled from a fast input pair and a slow tail describes a chip that does not exist. sizing condition only = the condition the design is sized at; chosen conditions = the ones you tick (a condition no longer loaded stays listed, and is answered as not evaluated); all conditions = every condition loaded for this device. With several it is one design: sized at one condition and checked, unchanged, at the others. Untick an operating axis to keep its parameter at its design value at every corner, or a named end to leave it out.',
+    'Which corners every sheet on this bench is asked about — one selection, shared by the corner run, the sweep, the map and the range of each choice, so they never disagree about what a corner is. A corner is a condition, alone or at one point of the sheet’s operating range. Every run fixes ONE condition and evaluates the whole composition there — the primary device and every named block — because a verdict assembled from a fast input pair and a slow tail describes a chip that does not exist. sizing condition only = the condition the design is sized at; chosen conditions = the ones you tick (a condition no longer loaded stays listed, and is answered as not evaluated); all conditions = every condition loaded for this device. With several it is one design: sized at one condition and checked, unchanged, at the others. Untick an operating axis to keep its parameter at its design value at every corner.',
   cornerBase:
     'Where the design is sized — the nominal condition unless you pick another. At every other condition the selection asks about, that same hardware is checked — widths, lengths, currents and gate biases fixed, the operating point re-settled — and the panel reports whether it still complies there.',
   cornerAxes:
     'An operating axis: the design is asked at both of its ends. Untick it to keep the parameter at its design value at every corner — two of four axes give 4 corners in place of 16.',
-  cornerEnds: 'A named range end of this sheet. Untick it to leave it out of the corners asked.',
   sweepRange:
     'Also check each design along the sweep at every corner of the operating range the selection counts. Off by default: it multiplies the evaluations by one plus the number of corners. With it off, the chart says those quantities stay at their design values.',
   rangeEditor:
@@ -110,13 +109,9 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'Where the engine looked for this solved value, and why there: the range its node can take, between the nodes on either side of it; the lengths or the gm/ID that the device’s table holds; for a voltage that no node limits, 0 V to the largest V_DS in the tables; or the range you gave. Your range is searched first where you gave one; a value found outside it is marked.',
   sweepPlot:
     'What the sweep draws. “margins” draws every check’s margin against the swept value. A named result (one of the sheet’s equations, a value it solves for, or a value one of its blocks provides) is drawn against it. The curve has a gap where the result has no value. The sentences under the chart give the reason. A result that the reason does not touch keeps its value there.',
-  wiringState: `This checks that the run's voltages close around every loop and its currents balance at every node. “wiring clean” has nothing to report, and the findings behind “3 wiring findings” are listed below. “wiring partly checked” means that it found nothing, but it could not compare the placements of a device. The notes on the Details tab name the device and the reason. “wiring not checked” means the run had no sized design to check.`,
+  wiringState: `This checks that the run's voltages close around every loop and its currents balance at every node. “wiring clean” has nothing to report, and the findings behind “3 wiring findings” are listed below. “wiring not checked” means the run had no sized design to check.`,
   sheet:
     'Load a design sheet — a small example or a curated library topology — with variables, author equations, and pass/fail checks with margins, sized on the active device.',
-  assumptions:
-    'Voltages this design was sized under rather than solved for: the ones the sheet marks “assumed” — an internal stack node, a guessed gate-source drop — that feed at least one device’s sizing. The sheet’s own components determine each of them, but the sheet types a value for now instead of deriving it. The verdict holds only while those typed values are right, so they are listed with it. A voltage nothing on the sheet determines — a supply, an input voltage, an output held by a feedback loop outside the sheet, a voltage across a device whose surroundings are not on the sheet — is one you state, and is not listed here.',
-  holdValues:
-    'What this design keeps fixed in a corner check, at a range end or another condition. For a node under a transistor’s gate (a cascode’s source, a pair’s tail) it is the gate voltage that puts the node where the sheet states it, and the node is re-solved under it. For a current the design point types (an inverter’s bias), it is the balance of the two currents it sets, zero here, and the current is re-solved to keep it. A gate fixed this way stands in for a bias line that never moves, where a real bias branch would move it with the corner, so every such run says its figures are approximate there (the ≈ on a range-end chip or on the row of a condition checked with hardware sized elsewhere).',
   feasBadge: `The verdict of the sheet follows the worst point that is checked: the design point, each corner of the operating range, and each condition that you check at. The sheet is ${VERDICT_WORDS.feasible} where every critical requirement and every physical limit holds at all of them. It is ${VERDICT_WORDS['non-compliant']} where one fails at any point, or where the sized design has ${VERDICT_WORDS['no-operating-point']} at a corner or can't hold a required voltage there. It is ${VERDICT_WORDS.borderline} where the worst miss is smaller than the error of the table, so the table can't tell. It is ${VERDICT_WORDS.undetermined} where nothing fails and the tool has no answer at some point.`,
   analysisUndetermined: `The verdict is ${VERDICT_WORDS.undetermined}, so no design stands to measure here. The lines under the verdict say why, and what to change.`,
   voltages:
@@ -199,7 +194,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'The tool finds this value, so you cannot type it or sweep it. At this value the constraint of the parameter holds. For example, the tail voltage puts the input common mode at CM_dc. Where the constraint gives the value directly, the tool calculates it. Otherwise it searches between the minimum and the maximum first. For a node voltage, it then searches the rest of the range that the node can take. To move this value, change the other side of the constraint.',
   constraintNotMet:
     'The engine found no value for this parameter, so none is shown. The lines under the verdict say why, and what to change.',
-  operatingRange: `Each chip checks this fixed design at one corner of the operating range: a corner of its axes, or a named end. A ${VERDICT_WORDS.compliant} corner meets every critical requirement and every physical limit. A ${VERDICT_WORDS['non-compliant']} corner fails one, and the chip names it. At a ${VERDICT_WORDS.borderline} corner the miss is smaller than the error of the table. At an ${VERDICT_WORDS.undetermined} corner the engine has no answer, and a corner that is ${VERDICT_WORDS['not-calculated']} was not run. The chip says why.`,
+  operatingRange: `Each chip checks this fixed design at one corner of the operating range. A ${VERDICT_WORDS.compliant} corner meets every critical requirement and every physical limit. A ${VERDICT_WORDS['non-compliant']} corner fails one, and the chip names it. At a ${VERDICT_WORDS.borderline} corner the miss is smaller than the error of the table. At an ${VERDICT_WORDS.undetermined} corner the engine has no answer, and a corner that is ${VERDICT_WORDS['not-calculated']} was not run. The chip says why.`,
   paramRole:
     'spec = the requirement (supply, load, targets) an adopter retargets freely; choice = the author’s decisions (gm/ID, L, bias current) tuned to meet it.',
   foundGroup:
@@ -278,11 +273,6 @@ export const SOLVER_HELP: Readonly<
     label: 'current-balance tolerance',
     unit: '',
     text: 'How large the currents meeting at a node may fail to add up to zero, as a fraction of the largest of them, before the wiring check reports it. A stated drain current may differ from the one that its node gives by the same fraction.',
-  },
-  closureTol: {
-    label: 'loop-closure tolerance',
-    unit: 'V',
-    text: 'How far apart two statements of one voltage may be — around a wiring loop, or between two placements of one device — before the wiring check reports that they disagree.',
   },
   nearMiss: {
     label: 'near-miss margin',

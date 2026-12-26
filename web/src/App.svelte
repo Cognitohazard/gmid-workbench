@@ -240,7 +240,7 @@
     type StoredPicks,
     UNDECLARED,
   } from './processswitch';
-  import { devicesNamed, withDevice, type KeptSheet, type PartPath } from './parts';
+  import { devicesNamed, withDevice, type PartPath } from './parts';
 
   // The device-level core is the single source of truth. Devices are loaded at runtime by
   // importing a mostab file; the app boots EMPTY (no built-in data) and shows a load prompt
@@ -2144,8 +2144,8 @@
     })),
   );
   /** Every sheet on the bench. */
-  const sheetPanels = (): { id: string; doc: KeptSheet }[] =>
-    (dashboard?.sheets ?? []).flatMap(({ id, pair }) => (pair ? [{ id, doc: pair }] : []));
+  const sheetPanels = (): { id: string; pair: sheetFile.Pair }[] =>
+    (dashboard?.sheets ?? []).flatMap(({ id, pair }) => (pair ? [{ id, pair }] : []));
   let switchPlan = $state.raw<Plan | null>(null);
   /** The open plan re-asks the last switch ("change mapping"): confirming it undoes that switch
    *  first, cancelling it leaves the switch as it is. */
@@ -2187,7 +2187,7 @@
   }
   function planTo(to: Process, prefer?: Record<string, string>): Plan | undefined {
     if (!primaryDevice || !activeProcess) return undefined;
-    const slots = sheetPanels().flatMap((p) => slotsOf(p.id, p.doc));
+    const slots = sheetPanels().flatMap(({ id, pair }) => slotsOf(id, pair));
     const remembered = prefer ?? picks[pairKey(activeProcess.key, to.key)] ?? {};
     return planSwitch(
       devices,
@@ -2362,11 +2362,11 @@
 
   /** Moves each part that is still on its device `before` to `after`. */
   function moveParts(writes: SwitchRecord['writes']): void {
-    const moved = <S extends KeptSheet>(sheet: S, mine: SwitchRecord['writes']): S =>
+    const moved = (pair: sheetFile.Pair, mine: SwitchRecord['writes']): sheetFile.Pair =>
       mine.reduce((now, { path, before, after }) => {
         const part = devicesNamed(now).find((x) => x.path.join() === path.join());
         return part?.device === before ? withDevice(now, path, after) : now;
-      }, sheet);
+      }, pair);
     for (const p of dashboard?.sheets ?? []) {
       const mine = writes.filter((w) => w.panelId === p.id);
       if (p.pair && mine.length) p.pair = moved($state.snapshot(p.pair) as sheetFile.Pair, mine);
@@ -2529,7 +2529,7 @@
     const from = rec && deviceOf(rec.activeBefore);
     if (!rec || !from) return;
     const slots = sheetPanels()
-      .flatMap((p) => slotsOf(p.id, p.doc))
+      .flatMap(({ id, pair }) => slotsOf(id, pair))
       .map((s) => {
         const w = rec.writes.find(
           (x) =>

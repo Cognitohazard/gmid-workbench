@@ -110,8 +110,7 @@ describe('the named results a sweep follows', () => {
 
   it('are the decisions view’s: equations, solved values, then what the parts have', () => {
     const names = sw.values.map((c) => c.name);
-    const design = runSheet(doc, table);
-    const fromDesign = namedResults(doc, design).map((n) => n.name);
+    const fromDesign = namedResults(doc).map((n) => n.name);
     expect(names.slice(0, fromDesign.length)).toEqual(fromDesign);
     // The tail voltage the engine solves for is a curve, and so is a quantity of a transistor.
     expect(names).toContain('V(tail)');
@@ -120,7 +119,7 @@ describe('the named results a sweep follows', () => {
   });
 
   it('hold the size and the bias of each transistor, each with its unit', () => {
-    const results = namedResults(doc, runSheet(doc, table)).map((r) => r.name);
+    const results = namedResults(doc).map((r) => r.name);
     for (const { name } of doc.transistors)
       for (const q of ['W', 'id', 'gm_id', 'vgs']) expect(results).toContain(`${name}__${q}`);
     expect(at('in__gm').unit).toBe('S');
@@ -176,7 +175,6 @@ describe('the named results a sweep follows', () => {
       device,
       { corner: 'ss', temp: 27 },
       () => undefined,
-      undefined,
       {
         base: { corner: 'tt', temp: 27 },
         points: 4,
@@ -197,7 +195,7 @@ describe('a corner sweep names why a sample has no design', () => {
   const [both] = groupDevices([at('tt'), at('ss')]);
   const ss = { corner: 'ss', temp: 27 };
   const sweep = (doc: LinedSheet) =>
-    sweepAtCondition(doc, 'VD', both, ss, () => undefined, undefined, {
+    sweepAtCondition(doc, 'VD', both, ss, () => undefined, {
       base: { corner: 'tt', temp: 27 },
       points: 14,
     });

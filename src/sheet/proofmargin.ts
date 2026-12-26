@@ -6,8 +6,10 @@
 // those (read/shift.ts). Between two stored lengths, the tables hold nothing that settles it: this is an
 // estimate, and wide enough for a kink at a stored length. Pure; zero DOM.
 
-import type { CircuitGraph } from './structure';
-import { partsOf, reach, relationsOf, type SheetTree } from './structure';
+import type { CircuitGraph } from './graph';
+import { partsOf } from './meaning';
+import { reach, relationsOf } from './graph';
+import { type SheetTree } from './structure';
 import { blockPath, OWN_DEVICE, PATH_SEP } from './types';
 import type { Pass } from './calculate';
 import type { Circuit } from './circuit';

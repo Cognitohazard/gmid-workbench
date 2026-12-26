@@ -5,16 +5,13 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
-import { evaluateSheet, runSheet, withheldIn, withParams } from './index';
-import { table } from './library.fixtures';
-import { wholeOlder } from './file/older.fixtures';
+import { evaluateSheet, runSheet, withheldIn } from './index';
 import { lineText, textOf, verdictText } from './describe';
 import type { FileSheet } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile, m1Of, oneTransistor, searching, sought } from './file/file.fixtures';
-import { olderForm } from './lines.fixtures';
 import type { LinedSheet } from './lines';
-import type { SheetDoc, SheetResult, SheetVar } from './types';
+import type { SheetResult } from './types';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
 
@@ -341,7 +338,10 @@ describe('a failed top-level search withholds what it did not find', () => {
       evaluateSheet(rangeless)
         .warnings.filter((w) => w.severity === 'error')
         .map((w) => w.message),
-    ).toEqual(['x has no range to search. Give it a range, with its minimum below its maximum.']);
+    ).toEqual([
+      'x has no range to search. Give it a range, with its minimum below its maximum. ' +
+        "No range is known for x: it is no voltage, and it sets no device's length or gm/ID.",
+    ]);
     // Its own item says the same: no range to search, and how to give it one.
     const own = runSheet(rangeless).items?.find(
       (i) => i.kind === 'search' && i.name === 'x' && i.status === 'failed',
@@ -394,38 +394,6 @@ describe('withheldIn — the structured guard a display blanks a field by', () =
 });
 
 describe('what a failed search does not touch is still searched', () => {
-  const tail = wholeOlder('otas/differential-pair-tail');
-  const kk: SheetVar = {
-    name: 'kk',
-    value: 0,
-    min: 0,
-    max: 10,
-    designConstraint: { lhs: 'kk*2', rhs: '3' },
-  };
-  /** The tail pair at a common mode its tail node cannot reach, with kk declared before or after
-   *  V_tail. */
-  const withKk = (before: boolean): SheetDoc => {
-    const params = withParams(tail, { CM_dc: 1.75 }).params;
-    const i = params.findIndex((p) => p.name === 'V_tail');
-    return {
-      ...tail,
-      params: before
-        ? [...params.slice(0, i), kk, ...params.slice(i)]
-        : [...params.slice(0, i + 1), kk, ...params.slice(i + 1)],
-    };
-  };
-
-  it.each([true, false])(
-    'finds a param that reads nothing unfound, declared first: %s',
-    (first) => {
-      const res = runSheet(withKk(first), table);
-      expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_tail' });
-      expect(res.withheld?.V_tail).toBe('V_tail');
-      expect(res.values.kk).toBeCloseTo(1.5, 6);
-      expect(withheldIn(res, 'kk')).toBe(false);
-    },
-  );
-
   it('searches a later set that reads nothing unfound, and withholds one that does, by its cause', () => {
     // c is found; p reads c and has no root; q reads only c; r reads p.
     const doc = linesOfFile({
@@ -459,23 +427,6 @@ describe('what a failed search does not touch is still searched', () => {
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'malformed', unknowns: ['b'] });
     expect(res.values.a).toBeCloseTo(1.5, 6);
     expect(res.withheld).toEqual({ b: 'b', d: 'b' });
-  });
-
-  it('searches the rest where one range lies outside the wiring', () => {
-    // The tail node's author's range lies above the supply: it is refused, and kk is still found.
-    const doc = withKk(false);
-    const refused: SheetDoc = {
-      ...doc,
-      params: doc.params.map((p) => (p.name === 'V_tail' ? { ...p, min: 2.5, max: 3 } : p)),
-    };
-    const res = runSheet(refused, table);
-    expect(res.solve).toMatchObject({
-      kind: 'not-settled',
-      why: 'malformed',
-      unknowns: ['V_tail'],
-    });
-    expect(res.withheld?.V_tail).toBe('V_tail');
-    expect(res.values.kk).toBeCloseTo(1.5, 6);
   });
 });
 
@@ -579,52 +530,6 @@ describe('a transistor waits on an equation that it reads and that has no number
     expect(listed(runSheet(max, dev))).toEqual([
       '1 transistor is not calculated, because max gives no number.',
       'max gives no number. max reads max, which gives no number.',
-    ]);
-  });
-
-  it("reads the transistor's own value in an equation of the same name, and finds a loop through it", () => {
-    // The width of the transistor and the temperature of its table have the names w and T. A sheet of
-    // the older form reads both under the same names as its own values.
-    const small = (doc: Partial<SheetDoc>): SheetDoc =>
-      olderForm({
-        title: 'one transistor',
-        polarity: 'n',
-        params: [
-          { name: 'L', value: 0.5e-6 },
-          { name: 'I', value: 2e-5 },
-        ],
-        givens: { L: 'L', id: 'I', gm_id: '10', vds: '0.6' },
-        equations: [],
-        checks: [],
-        nodes: 'none',
-        formatVersion: 2,
-        ...doc,
-      });
-    for (const name of ['w', 'T', 'gm']) {
-      const plain = runSheet(small({ equations: [{ name: 'copy', expr: name }] }), dev);
-      const twice = runSheet(small({ equations: [{ name, expr: `2*${name}` }] }), dev);
-      expect(twice.values[name]).toBe(2 * plain.values.copy);
-    }
-    // The current reads the width of the block, whose current reads w.
-    const child: SheetDoc = olderForm({
-      title: 'child',
-      polarity: 'n',
-      params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'I', value: 1e-5 },
-      ],
-      givens: { L: 'L', id: 'I', gm_id: '12', vds: '0.6' },
-      equations: [],
-      checks: [],
-      provides: ['W'],
-    });
-    const doc = small({
-      equations: [{ name: 'w', expr: '2*w' }],
-      blocks: [{ name: 'b', doc: child, params: { I: 'I + 0*w' } }],
-      givens: { L: 'L', id: 'I + 0*b__W', gm_id: '10', vds: '0.6' },
-    });
-    expect(waiting(runSheet(doc, dev))).toEqual([
-      '1 value, 1 requirement and 1 block are not calculated, because the statements do not determine the device of this sheet.',
     ]);
   });
 });

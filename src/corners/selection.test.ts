@@ -1,6 +1,6 @@
-// The corner selection: one record that says which conditions, which operating axes and which
-// named range ends a bench asks about, and cornersOf, the one function that lists the corners it
-// names. The corner run, the sweep, the map and the sensitivity view all read it.
+// The corner selection: one record that says which conditions and which operating axes a bench asks
+// about, and cornersOf, the one function that lists the corners it names. The corner run, the sweep,
+// the map and the sensitivity view all read it.
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, toMostabCsv } from '../demo';
@@ -8,8 +8,7 @@ import { importMostab } from '../import';
 import { sheetSensitivities } from '../sheet';
 import type { FileSheet } from '../sheet/file';
 import { linesOfFile, sought } from '../sheet/file/file.fixtures';
-import { olderForm } from '../sheet/lines.fixtures';
-import { rangePoints, type SheetDoc } from '../sheet/types';
+import { rangePoints } from '../sheet/types';
 import type { ConditionKey, DeviceTable } from '../types';
 import {
   groupDevices,
@@ -50,25 +49,6 @@ const file = (slack?: { min: number; max: number }): FileSheet => ({
 });
 const doc = linesOfFile(file());
 
-/** The same sheet in the older form, with a range end that has a name and sets the floor. */
-const named: SheetDoc = olderForm({
-  title: 'selection',
-  polarity: 'n',
-  params: [
-    { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'y', rhs: 'V' } },
-    { name: 'V', value: 5 },
-    { name: 'S', value: 0.5 },
-    { name: 'x_floor', value: 0.5, min: 0, max: 1.6 },
-  ],
-  equations: [{ name: 'y', expr: '2*x + 1' }],
-  checks: [{ id: 'node-floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
-  operatingAxes: [
-    { param: 'V', lo: '3', hi: '7' },
-    { param: 'S', lo: '0', hi: '1' },
-  ],
-  operatingRange: [{ name: 'high-floor', set: { x_floor: '1.2' } }],
-});
-
 const TT: ConditionKey = { corner: 'tt', temp: 27 };
 const SS: ConditionKey = { corner: 'ss', temp: 125 };
 const FF: ConditionKey = { corner: 'ff', temp: -40 };
@@ -95,7 +75,6 @@ describe('the corner selection', () => {
     const sel: CornerSelection = {
       conditions: [SS, TT],
       excludeAxes: ['S'],
-      excludeEnds: [],
     };
     const corners = cornersOf(device, doc, sel);
     expect(corners.map((c) => `${label(c.key)} ${c.point?.name ?? ''}`)).toEqual([
@@ -113,13 +92,13 @@ describe('the corner selection', () => {
     // The corner run: the same six points, sized at the nominal and held at ss.
     const run = selectionRun(device, doc, sel);
     expect(run.base).toEqual(TT);
-    const runs = runConditions(run.doc, device, run.keys, () => undefined, undefined, run.base);
+    const runs = runConditions(run.doc, device, run.keys, () => undefined, run.base);
     expect(runs.flatMap((r) => r.points.map((p) => `${label(r.key)} ${p.rangeEnd ?? ''}`))).toEqual(
       corners.map((c) => `${label(c.key)} ${c.point?.name ?? ''}`),
     );
 
     // The sweep with its switch on asks the same two range points at a condition, and no other.
-    const sweep = sweepAtCondition(run.doc, 'x_floor', device, SS, () => undefined, undefined, {
+    const sweep = sweepAtCondition(run.doc, 'x_floor', device, SS, () => undefined, {
       base: TT,
       points: 3,
       range: 'checked',
@@ -146,21 +125,11 @@ describe('the corner selection', () => {
     ]);
   });
 
-  it('lists a range end with a name after the axes, and a selection can leave it out', () => {
-    const points = (excludeEnds: string[]) =>
-      cornersOf(device, named, { conditions: [TT], excludeAxes: ['S'], excludeEnds }).map(
-        (c) => c.point?.name ?? '',
-      );
-    expect(points([])).toEqual(['', 'V=lo', 'V=hi', 'high-floor']);
-    expect(points(['high-floor'])).toEqual(['', 'V=lo', 'V=hi']);
-  });
-
   it('a condition no table holds is listed as absent, and the others run', () => {
     const gone: ConditionKey = { corner: 'sf', temp: 27 };
     const sel: CornerSelection = {
       conditions: [TT, gone, SS],
       excludeAxes: ['V', 'S'],
-      excludeEnds: [],
     };
     const { held, absent } = selectedConditions(device, sel);
     expect(held).toEqual([TT, SS]);
@@ -168,7 +137,7 @@ describe('the corner selection', () => {
     expect(cornersOf(device, doc, sel).map((c) => label(c.key))).toEqual(['tt@27', 'ss@125']);
     const run = selectionRun(device, doc, sel);
     expect(run.absent).toEqual([gone]);
-    const runs = runConditions(run.doc, device, run.keys, () => undefined, undefined, run.base);
+    const runs = runConditions(run.doc, device, run.keys, () => undefined, run.base);
     const design = (r: (typeof runs)[number]) => (r.state === 'evaluated' ? r.design : r.state);
     expect(runs.map((r) => [label(r.key), design(r)])).toEqual([
       ['tt@27', 'sized'],
@@ -178,30 +147,22 @@ describe('the corner selection', () => {
   });
 
   it('an empty list of conditions asks about the base alone; a base of its own sizes there', () => {
-    const only = selectionRun(device, doc, { conditions: [], excludeAxes: [], excludeEnds: [] });
+    const only = selectionRun(device, doc, { conditions: [], excludeAxes: [] });
     expect(only.keys).toEqual([TT]);
     expect(only.base).toEqual(TT);
     const there = selectionRun(device, doc, {
       conditions: [SS],
       excludeAxes: [],
-      excludeEnds: [],
       base: SS,
     });
     expect(there.keys).toEqual([SS]);
     expect(there.base).toEqual(SS);
-    const [r] = runConditions(
-      there.doc,
-      device,
-      there.keys,
-      () => undefined,
-      undefined,
-      there.base,
-    );
+    const [r] = runConditions(there.doc, device, there.keys, () => undefined, there.base);
     expect(r.state === 'evaluated' && r.design).toBe('sized');
   });
 
   it('the run takes its corners from cornersOf: the same list, and keys in the named order', () => {
-    const sel: CornerSelection = { conditions: [FF, SS], excludeAxes: ['V'], excludeEnds: [] };
+    const sel: CornerSelection = { conditions: [FF, SS], excludeAxes: ['V'] };
     const run = selectionRun(device, doc, sel);
     expect(run.corners).toEqual(cornersOf(device, doc, sel));
     expect(run.keys).toEqual([FF, SS]);
@@ -209,7 +170,7 @@ describe('the corner selection', () => {
 
   it('an axis the designer did not leave out counts, even one declared after the choice', () => {
     // One exclusion stored on the bench; the sheet then gains a third axis.
-    const sel: CornerSelection = { conditions: [TT], excludeAxes: ['S'], excludeEnds: [] };
+    const sel: CornerSelection = { conditions: [TT], excludeAxes: ['S'] };
     const grown = linesOfFile(file({ min: 0, max: 1 }));
     expect(selectedRange(grown, sel).operatingAxes?.map((a) => a.param)).toEqual(['V', 'slack']);
     // 1 alone + 4 corners of two axes.
@@ -228,19 +189,11 @@ describe('the corner selection', () => {
     const sel: CornerSelection = {
       conditions: [FF, TT],
       excludeAxes: ['V'],
-      excludeEnds: [],
     };
     const script = selectionRun(read, doc, sel);
-    const scripted = runConditions(
-      script.doc,
-      read,
-      script.keys,
-      () => undefined,
-      undefined,
-      script.base,
-    );
+    const scripted = runConditions(script.doc, read, script.keys, () => undefined, script.base);
     const app = selectionRun(device, doc, sel);
-    const direct = runConditions(app.doc, device, app.keys, () => undefined, undefined, app.base);
+    const direct = runConditions(app.doc, device, app.keys, () => undefined, app.base);
     const facts = (rs: typeof direct) =>
       rs.map((r) => ({
         key: label(r.key),
@@ -256,7 +209,7 @@ describe('the corner selection', () => {
 });
 
 describe('a nominal condition more than one table claims', () => {
-  const NOMINAL_ONLY: CornerSelection = { conditions: [], excludeAxes: [], excludeEnds: [] };
+  const NOMINAL_ONLY: CornerSelection = { conditions: [], excludeAxes: [] };
   const at = (corner: string, temp: number, gds = 1): DeviceTable => {
     const t = generateDemoDevice({});
     return {

@@ -151,7 +151,6 @@ describe('planSwitch', () => {
     panelId: 'p',
     sheet: 'S',
     path: [name],
-    kind: 'block',
     binding,
   });
   // A binding to one table names its device, as the bench's lookup reads it.

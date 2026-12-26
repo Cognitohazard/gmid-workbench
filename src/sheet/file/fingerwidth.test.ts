@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { countStatements } from '../count';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { sweepSheet } from '../index';
 import { sheetSensitivities } from '../sensitivity';
 import { withFingers } from '../fingers';
@@ -44,7 +44,7 @@ const fingers = (file: FileSheet): Record<string, unknown> => {
 const calculated = (file: FileSheet) => {
   const read = readSheet(file);
   expect(read.findings).toEqual([]);
-  return evaluateLines(read.lines!, table, undefined, { settings });
+  return evaluateSheet(read.lines!, table, undefined, { settings });
 };
 
 const SELECTS = "selects a table, so it can't depend on a";

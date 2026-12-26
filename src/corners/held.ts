@@ -3,10 +3,9 @@
 // Pure; zero DOM.
 
 import type { ConditionKey } from '../types';
-import type { RunOptions, SheetDoc, SheetRefIndex } from '../sheet';
+import type { RunOptions } from '../sheet';
 import type { HeldDesign } from '../sheet/held';
 import type { LinedSheet } from '../sheet/lines';
-import { openedSheet } from '../sheet/resolve';
 import { hasDesign } from '../sheet/states';
 import { sameCondition } from '../condition';
 import {
@@ -17,6 +16,7 @@ import {
   type ConditionRun,
   type DeviceLookup,
 } from './index';
+import { withFound } from '../sheet/types';
 
 /** What holding a design takes besides the sheet, its devices and the condition. */
 export interface HeldOptions extends Pick<RunOptions, 'settings'> {
@@ -34,18 +34,17 @@ const isWaiting = ({ verdict }: CompliancePoint): boolean => verdict?.notCompare
 /** The sized design of a sheet, held for its evaluation at `key`, with the condition's own run and
  *  the run that sized the design. Undefined design: there is none. */
 export function heldAt(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
-  refs: SheetRefIndex | undefined,
   base: ConditionKey,
   options: HeldOptions,
 ): { readonly run: ConditionRun; readonly sized: ConditionRun; readonly design?: HeldDesign } {
   const { settings, partly } = options;
   const runs =
     options.runs ??
-    runConditions(doc, primaryDevice, [key], deviceOf, refs, base, {
+    runConditions(doc, primaryDevice, [key], deviceOf, base, {
       settings,
       trial: true,
     });
@@ -53,7 +52,7 @@ export function heldAt(
   const [run, sized] = [at(key), at(base)];
   const isHeld = hasDesign(sized.result?.items ?? []) || (partly && run.points.some(isWaiting));
   if (!sized.result?.items || !isHeld) return { run, sized };
-  const sheet = openedSheet(doc, refs).doc;
+  const sheet = withFound(doc);
   return {
     run,
     sized,

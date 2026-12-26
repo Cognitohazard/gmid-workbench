@@ -328,7 +328,7 @@ shows millivolts for the saturation of a transistor. See
 
 The app matches the parts of a sheet with the parts of a SPICE netlist by type and connections, and
 lists what differs. The result never changes the verdict of the sheet. The screen calls the action
-`compare with a netlist`, or `a netlist…` in the list of `Compare`. See
+`a netlist…`, in the list of `Compare`. See
 [The comparison with a netlist](ui.md#the-comparison-with-a-netlist).
 
 ## Nominal condition

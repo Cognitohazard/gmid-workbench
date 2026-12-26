@@ -368,10 +368,9 @@ export interface Dashboard {
 export const DEFAULT_CORNERS: CornerSelection = {
   conditions: [],
   excludeAxes: [],
-  excludeEnds: [],
 };
 
-/** Coerce an untrusted stored list of names (axes or named ends left out); absent is none. */
+/** Coerce an untrusted stored list of axis names; absent is none. */
 function sanitizeNames(v: unknown): string[] | undefined {
   if (v === undefined) return [];
   if (!Array.isArray(v)) return undefined;
@@ -397,14 +396,11 @@ function sanitizeCorners(v: unknown, lost?: string[]): CornerSelection {
   if (conditions === undefined) lost?.push('corners.conditions');
   const excludeAxes = sanitizeNames(o.excludeAxes);
   if (excludeAxes === undefined) lost?.push('corners.excludeAxes');
-  const excludeEnds = sanitizeNames(o.excludeEnds);
-  if (excludeEnds === undefined) lost?.push('corners.excludeEnds');
   const base = o.base === undefined ? undefined : sanitizeConditionKey(o.base);
   if (o.base !== undefined && !base) lost?.push('corners.base');
   return {
     conditions: conditions ?? DEFAULT_CORNERS.conditions,
     excludeAxes: excludeAxes ?? [],
-    excludeEnds: excludeEnds ?? [],
     ...(base ? { base } : {}),
   };
 }

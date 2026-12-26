@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../../demo';
+import { ekvTable } from '../../demo/ekv.fixtures';
 import { lineText, runSheet, verdictReason } from '..';
 import type { SheetResult } from '../types';
 import { evaluatePartly, holdDesign } from '../held';
@@ -129,6 +130,172 @@ const loaded = (P1: number, m1: object = {}): FileSheet => ({
   elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 5e4 }],
   equations: [{ name: 'P1', expr: 'V(out)*M1.id', unit: 'W' }],
   required: { P1 },
+});
+
+describe('the typed range of a quantity of a transistor', () => {
+  // The gate is above each source of the circuit, so only the gm/ID of the table limits it. The table has
+  // gm/IDs on both sides of 8 and 16, and lengths on both sides of 0.6 µm.
+  const amplifier = (name: string, unit: string, range: object, over: object): FileSheet => ({
+    formatVersion: 3,
+    title: 'one transistor',
+    params: [{ name, owner: 'choice', value: 'find', unit, range }],
+    imposed: { out: 0.4, in: 'find' },
+    transistors: [
+      {
+        ...wired('M1', 'n', 'out in gnd gnd'),
+        L: 5e-7,
+        id: 1e-5,
+        gm_id: 12,
+        [unit === 'm' ? 'L' : 'gm_id']: name,
+      },
+    ],
+    ...over,
+  });
+  const twice = (range: object): SheetResult =>
+    run(amplifier('g', '1/V', range, { required: { '(M1.gm/M1.id - 8)*(M1.gm/M1.id - 16)': 0 } }));
+
+  it.each([
+    [{ max: 12 }, 8],
+    [{ min: 12 }, 16],
+    [{ min: 5, max: 12 }, 8],
+  ])('holds the values that the designer accepts: %j', (range, found) => {
+    const res = twice(range);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.values.g).toBeCloseTo(found, 4);
+  });
+
+  it.each([
+    [{ min: 18 }, /needs g = 16\s\/V, but its range starts at 18\s\/V\.$/],
+    [{ min: 18, max: 25 }, /needs g = 16\s\/V, but its range starts at 18\s\/V\.$/],
+    [{ min: 9, max: 12 }, /needs g = 16\s\/V, but its range ends at 12\s\/V\.$/],
+    [{ min: 50, max: 60 }, /needs g = 16\s\/V, but its range starts at 50\s\/V\.$/],
+  ])('of a gm/ID goes on across the table where %j holds no solution', (range, text) => {
+    const res = twice(range);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.g).toBeCloseTo(16, 4);
+    expect(reason(res)[0]).toMatch(text);
+  });
+
+  it.each([
+    [{ min: 1.5e-6 }, /needs L1 = 600\snm, but its range starts at 1\.5\s.m\.$/],
+    [{ min: 1.5e-6, max: 2e-6 }, /needs L1 = 600\snm, but its range starts at 1\.5\s.m\.$/],
+    [{ min: 3e-6, max: 5e-6 }, /needs L1 = 600\snm, but its range starts at 3\s.m\.$/],
+  ])('of a length goes on across the table where %j holds no solution', (range, text) => {
+    const res = run(amplifier('L1', 'm', range, { required: { 'L1*L1': 3.6e-13 } }));
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.L1).toBeCloseTo(6e-7, 12);
+    expect(reason(res)[0]).toMatch(text);
+  });
+
+  it('of a length ends where the table ends', () => {
+    const ending = (range: object): SheetResult =>
+      run(amplifier('L1', 'm', range, { required: { 'M1.gds': gds } }));
+    const { M1__gds: gds } = run(
+      amplifier(
+        'L1',
+        'm',
+        {},
+        { params: [{ name: 'L1', owner: 'choice', value: 2e-6, unit: 'm' }] },
+      ),
+    ).values;
+    for (const range of [{}, { max: 4e-6 }, { min: 1e-6, max: 4e-6 }]) {
+      const res = ending(range);
+      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.values.L1).toBe(2e-6);
+    }
+  });
+
+  it('of a width needs both ends, because no table and no circuit gives them', () => {
+    const wide = (range: object): SheetResult =>
+      run(
+        amplifier('W1', 'm', range, {
+          required: { 'M1.gm': 1e-4 },
+          transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, id: 1e-5, W: 'W1' }],
+        }),
+      );
+    const why = 'because the tool has no range of its own for a width.';
+    expect(reason(wide({ max: 1e-5 }))).toEqual(['W1 has no minimum.', `Type one, ${why}`]);
+    expect(reason(wide({ min: 1e-6 }))).toEqual(['W1 has no maximum.', `Type one, ${why}`]);
+    expect(reason(wide({}))[0]).toBe('W1 has no range to search.');
+    // A range that holds no solution is not widened either.
+    const small = wide({ min: 1e-9, max: 2e-9 });
+    expect(small.verdict?.verdict).toBe('undetermined');
+    expect(small.values.W1).toBeUndefined();
+    expect(reason(small)[0]).toMatch(/at any W1 that it tried, from 1\snm to 2\snm\.$/);
+  });
+});
+
+describe('the typed range of a gm/ID that the width and the current of its transistor give', () => {
+  const file = (range: object, over: object = {}): FileSheet => ({
+    formatVersion: 3,
+    title: 'transistor with a load resistor',
+    params: [{ name: 'g', owner: 'choice', value: 'find', unit: '1/V', range }],
+    imposed: { vdd: 1.8, in: 'find' },
+    transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), W: 4e-6, L: 5e-7, gm_id: 'g' }],
+    elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 5e4 }],
+    equations: [{ name: 'Av', expr: 'M1.gm/(M1.gds + 1/RL)' }],
+    required: { Av: 8 },
+    ...over,
+  });
+  const free = run(file({}));
+  const { g } = free.values;
+
+  it.each([[{ max: 25 }], [{ min: 15 }], [{ min: 15, max: 25 }]])(
+    'takes no search where %j holds it',
+    (range) => {
+      const res = run(file(range));
+      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.values).toEqual(free.values);
+      expect(Object.keys(res.solved ?? {})).toEqual(['V(out)']);
+    },
+  );
+
+  it.each([[{ max: 12 }], [{ min: 25 }], [{ min: 12, max: 15 }]])(
+    'shows the value outside %j',
+    (range) => {
+      const res = run(file(range));
+      expect(res.verdict?.verdict).toBe('undetermined');
+      expect(res.values.g / g).toBeCloseTo(1, 2);
+      expect(reason(res)[0]).toMatch(/^Av = 8 needs g = 20\s\/V, but its range (starts|ends) at/);
+    },
+  );
+});
+
+describe('a gain that a stage has at two gm/IDs', () => {
+  // The gain rises with the gate voltage, and falls again where the transistor gets near its triode region. V(out)
+  // and the gm/ID depend on each other.
+  const stage = (range: object): SheetResult =>
+    runSheet(
+      linesOfFile({
+        formatVersion: 3,
+        title: 'transistor with a load resistor',
+        params: [{ name: 'g', owner: 'choice', value: 'find', unit: '1/V', range }],
+        imposed: { vdd: 1.8, in: 'find' },
+        transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), W: 1.9e-6, L: 5e-7, gm_id: 'g' }],
+        elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 4.5e4 }],
+        equations: [{ name: 'Av', expr: 'M1.gm/(M1.gds + 1/RL)' }],
+        required: { Av: 6.3 },
+      }),
+      ekvTable(),
+    );
+
+  it.each([
+    [{ max: 12 }, 8.9],
+    [{ min: 6, max: 12 }, 8.9],
+    [{ min: 12 }, 15.6],
+    [{ min: 13, max: 19 }, 15.6],
+  ])('takes the one inside %j', (range, found) => {
+    const res = stage(range);
+    expect(Math.abs(res.values.g - found)).toBeLessThan(0.2);
+    expect(res.values.Av).toBeCloseTo(6.3, 4);
+  });
+
+  it('shows one of them outside a range that holds neither', () => {
+    const res = stage({ min: 11.5, max: 12.5 });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(Math.abs(res.values.g - 15.6)).toBeLessThan(0.2);
+    expect(reason(res)[0]).toMatch(/, but its range ends at 12\.5\s\/V\.$/);
+  });
 });
 
 describe('a current that a target meets twice', () => {

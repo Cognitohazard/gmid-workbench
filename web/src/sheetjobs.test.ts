@@ -16,7 +16,6 @@ import {
   spiceCircuit,
   spiceText,
   tableContentHash,
-  withPreferred,
   DEFAULT_SETTINGS as settings,
   type AnyTable,
   type ConditionRun,
@@ -24,7 +23,7 @@ import {
   type PointTableErrors,
 } from '@gmid/mostab-core';
 import { generateEkvDevice } from '../../src/demo/ekv';
-import { amplifier } from '../../src/sheet/file/file.fixtures';
+import { amplifier, linesOfFile } from '../../src/sheet/file/file.fixtures';
 import { readSheet } from '../../src/sheet/file/read';
 import {
   jobRunner,
@@ -56,12 +55,20 @@ const doc = lines;
 const ask = <K extends JobKind>(
   job: Extract<SheetJob, { kind: K }>,
   runs?: readonly ConditionRun[],
-) => runJob(job, { primary, deviceOf, refs: new Map(), runs }) as JobResults[K];
+) => runJob(job, { primary, deviceOf, runs }) as JobResults[K];
 
 const all = { doc, keys: [at], base: at, settings };
 const one = { doc, at, base: at, settings };
 const runs = ask<'run'>({ kind: 'run', ...all });
-const wanted = { ...all, doc: withPreferred(doc, 'L_in', 'min') };
+/** The same sheet with one length to find, the shortest that passes. */
+const wantsLength = (params = amplifier().params!) =>
+  linesOfFile(
+    amplifier({
+      params: params.map((p) => (p.name === 'L_in' ? { ...p, value: 'find' } : p)),
+      goal: { min: 'L_in' },
+    }),
+  );
+const wanted = { ...all, doc: wantsLength() };
 
 /** What each job answers, as far as it shows that the lines were read. */
 const ANSWERS: Record<JobKind, () => void> = {
@@ -73,14 +80,9 @@ const ANSWERS: Record<JobKind, () => void> = {
     ]);
   },
   find: () => {
-    const { lengths } = ask<'find'>({ kind: 'find', ...wanted });
-    expect(lengths.map((l) => l.name)).toEqual(['L_in']);
+    const { length } = ask<'find'>({ kind: 'find', ...wanted });
     // At 180 nm, the next length in the table, the gain fails.
-    expect(lengths[0]).toMatchObject({ value: 5e-7, by: { id: 'gain' } });
-  },
-  findwhy: () => {
-    const [length] = ask<'findwhy'>({ kind: 'findwhy', ...wanted }).lengths;
-    expect(length.by).toMatchObject({ id: 'gain' });
+    expect(length).toMatchObject({ name: 'L_in', value: 5e-7, by: { id: 'gain' } });
   },
   searched: () => {
     const ranges = ask<'searched'>({ kind: 'searched', ...all });
@@ -112,6 +114,7 @@ const ANSWERS: Record<JobKind, () => void> = {
   sweep: () => {
     const sweep = ask<'sweep'>({
       ...{ kind: 'sweep', ...one, param: 'gm_id_in', points: 3, range: 'checked' },
+      ends: { min: 6, max: 18 },
     });
     expect(sweep?.x).toEqual([6, 12, 18]);
     expect(sweep?.complete).toEqual([true, true, true]);
@@ -135,8 +138,6 @@ const ANSWERS: Record<JobKind, () => void> = {
     // Every value is at a stored point of the table, so no transistor causes an error.
     expect(ask<'errordevice'>({ ...job, of: { value: 'A0' } }, runs)).toBeUndefined();
   },
-  // The input of this amplifier is no voltage of the sheet, so there is no range of it.
-  inputrange: () => expect(ask<'inputrange'>({ kind: 'inputrange', ...one }, runs)).toEqual([]),
 };
 
 describe('a sheet file in the tabs', () => {
@@ -188,7 +189,6 @@ describe('jobRunner', () => {
     deviceOf: Object.assign((name: string) => (name === 'pmos' ? p : undefined), {
       byPolarity: deviceOf.byPolarity,
     }),
-    refs: new Map(),
   };
   /** The request for `job`, with what the tables `without` their values say. */
   const request = (id: number, job: SheetJob, without: readonly DeviceTable[]): ToWorker => ({
@@ -288,12 +288,11 @@ describe('jobRunner', () => {
 
     it('keeps nothing of a search that a failed read ended', () => {
       const asked = JOBS['a search for a length'];
-      const reasons = { ...asked, kind: 'findwhy' } as SheetJob;
-      const whole = answersOf(reasons).at(-1);
+      const whole = answersOf(asked).at(-1);
       const all = reads;
       for (let failing = 0; failing < all; failing += 5) {
         answersOf(asked, failing);
-        expect(answersOf(reasons).at(-1)).toEqual(whole);
+        expect(answersOf(asked).at(-1)).toEqual(whole);
       }
     });
   });

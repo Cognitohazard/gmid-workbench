@@ -6,15 +6,16 @@
 
 import { isTyped } from './depends';
 import type { OutsideTable } from '../types';
-import { additiveCoefficient, namesOf, nodeOfName, nodeVoltageName, scalarScope } from '../expr';
+import { namesOf, nodeOfName, nodeVoltageName, scalarScope } from '../expr';
 import {
+  missingEnd,
+  ranged,
+  type Relation,
   GROUND,
   OWN_DEVICE,
   PATH_SEP,
   childPath,
-  constraintIssue,
   failedParams,
-  declarationWhy,
   SIMPLIFICATION_NAMES,
   firstSimplification,
   engineSolved,
@@ -28,20 +29,18 @@ import {
   type SheetVar,
   type SourceRead,
 } from './types';
+import { circuitGraph, type SheetTree } from './structure';
+import { partsOf, sheetOf } from './meaning';
 import {
-  circuitGraph,
-  partsOf,
   relationsOf,
   restsOn,
   searchPlan,
   searchedBehind,
-  sheetOf,
   solvedReadBy,
   type SearchInside,
   type SearchStep,
   type StructureRelation,
-  type SheetTree,
-} from './structure';
+} from './graph';
 import {
   Calculation,
   missingBehind,
@@ -77,10 +76,10 @@ import {
   type Cause,
   type HeldVoltage,
   type NoPointDirection,
+  type NotDeterminedData,
   type ItemRef,
   type Law,
   type RelationData,
-  type RelationField,
   type SearchData,
   type SearchEnd,
   type UnevaluableAt,
@@ -90,12 +89,11 @@ import {
 import { causeMessage, stepsOf } from './describe';
 import { sideText } from './quantity';
 import { evalFinite } from './scalar';
-import { paramsOfTree } from './validate';
 import { problemAt, unitOfRelation } from './units';
 import { failOn } from './derived';
-import { itemsOf, structureCause, withFindings, withStatements } from './items';
+import { itemsOf, structureCause, withFindings } from './items';
 import { isRatio, lawIn, namesAt } from './laws';
-import { isLine, membersOf, solvedRelation, type LinedSheet, type SolvedStatement } from './lines';
+import { isLine, membersOf, type LinedSheet } from './lines';
 import { oneWayOf } from './driven';
 import { rangeOf, type Range, type Span } from './span';
 import {
@@ -118,8 +116,8 @@ import {
 } from './proofmargin';
 import { slopesAt, stepped, type Slopes } from './step';
 import type { TableShift } from './tableshift';
-import type { OnePointReason } from './onepoint';
 import {
+  paramsOfTree,
   endMissed,
   rangesOfTree,
   readWiringRanges,
@@ -145,6 +143,7 @@ import {
   type PointVoltages,
   type StartIn,
 } from './severalpoints';
+import { andList } from '../units';
 
 /** What a caller asks of the solve of a sheet. */
 export interface SolveOptions {
@@ -152,7 +151,7 @@ export interface SolveOptions {
    *  that follow from known sizes are found together, and their ranges say which operating point is meant. A run
    *  that is given one looks for no other solution (chosenSolution). */
   parts?: StartIn;
-  /** The document is a sized design (see cornerCheckDoc) asked about at another condition: its
+  /** The document is a sized design (see sizedDesign) asked about at another condition: its
    *  verdict is a sized design's, written as a range end's is (endVerdict). */
   cornerCheck?: boolean;
   /** Solved params imposed at given values, so the evaluation is one pass with no search: by name for
@@ -245,14 +244,6 @@ export function declaresSimplification(doc: LinedSheet): boolean {
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The least a held expression may move across its range, as a fraction of what its own param's
- *  term moves. For a node under a gate the rest of the expression is a gate-source voltage, which
- *  moves the same way as the node, and for a current balance (`I_bias - p__id`) it is the other
- *  branch's current, which moves against the param's own: either way the true ratio is at least
- *  one, and a cancelled or unresponsive relation leaves rounding error, some ten orders below
- *  this. */
-const HOLD_SLOPE_MIN = 1e-6;
-
 /** Probes one search may spend, approximately — a backstop far above what a search needs on a
  *  finite range (the interpolation steps fall back to halving whenever they stop gaining, so
  *  twenty-odd halvings bound it in practice); the shared budget is the real ceiling. It is checked
@@ -298,9 +289,6 @@ export interface Unknown extends Solved {
   /** Its relation as the sheet writes it: `lhs - rhs` reads zero at the answer. */
   readonly lhs: string;
   readonly rhs: string;
-  /** A node under a gate, re-solved in a corner check (see SheetVar.hold). */
-  readonly field: RelationField;
-  readonly fromHold: boolean;
   /** The stretch one search runs over: the author's range, or a stage's (see searchStaged). */
   readonly lo: number;
   readonly hi: number;
@@ -322,16 +310,19 @@ export function unknownOf(
 ): Unknown {
   const id = `${path}${p.name}`;
   const read = ranges.get(id);
-  const { lhs, rhs, field } = solvedRelation(p) as SolvedStatement;
-  const fromHold = field === 'hold';
-  const what = `${fromHold ? 'hold' : 'solved'} param "${p.name}"`;
+  const { lhs, rhs } = p.relation as Relation;
+  const what = `solved param "${p.name}"`;
   // One that states no range and has none to read never reaches here (constraintIssue refuses it).
   const range = searchRangeOf(p, what, read);
-  const [lo, hi] = range.author ?? range.range;
+  const [first, last] = range.range;
+  const [from, to] = range.author ?? range.range;
+  // A table holds nothing beyond its ends.
+  const [lo, hi] =
+    range.from === 'table' ? [Math.max(from, first), Math.min(to, last)] : [from, to];
   const span = hi - lo;
   const least = lo > 0 || hi < 0 ? Math.min(Math.abs(lo), Math.abs(hi)) : span;
   const permits = read && 'range' in read && read.from === 'wiring' ? read.range : undefined;
-  return { id, path, doc, p, lhs, rhs, field, fromHold, what, lo, hi, span, least, range, permits };
+  return { id, path, doc, p, lhs, rhs, what, lo, hi, span, least, range, permits };
 }
 
 /**
@@ -483,6 +474,9 @@ interface SearchedEnds {
   endsRead: boolean;
   /** The value was found by a search of its own, and not in a pair or a group. */
   alone: boolean;
+  /** The point between the two where the relation comes closer to zero than at both, if a proof read one
+   *  (closestBetween). */
+  between?: Probe;
 }
 
 /**
@@ -575,7 +569,7 @@ function proofOnTable(
     const proof = sizedProofOf(ctx, u, ctx.searchedEnds.get(u.id) as SearchedEnds);
     return aboutFull(ctx, proof.shown ? { ...proof, ...bySource } : proof);
   }
-  const { why, parts } = nest ? readParts(ctx, u, nest, nest.range.range) : partsIn(ctx, u);
+  const { why, parts } = partsIn(ctx, u, nest, nest?.range.range);
   if (why) return not(why);
   // How far the inner node of a pair has to go beyond a source is not read, so nothing compares it with the
   // error of the tables.
@@ -598,8 +592,8 @@ function proofOnTable(
   });
 }
 
-/** What the error of the tables says of the proof of the search of `u`. The miss of a ratio is taken on its
- *  logarithm. A ratio of two currents can be a million, and still be off by a small part of itself alone. */
+/** What the error of the tables says of the proof of the search of `u`: at the end of the range where the relation
+ *  is closest to zero, and at a point between the ends where it is closer still (closestBetween). */
 function marginOf(
   ctx: SolveContext,
   u: Unknown,
@@ -607,34 +601,75 @@ function marginOf(
   { outside = [] }: Extract<ProofDirection, { shown: true }>,
   relation: RelationData,
 ): ReturnType<typeof withinTableError> {
-  const { lo, hi } = ctx.searchedEnds.get(u.id) as SearchedEnds;
+  const ends = ctx.searchedEnds.get(u.id) as SearchedEnds;
+  const { lo, hi } = ends;
   const [closest, other] =
     Math.abs(lo.g as number) <= Math.abs(hi.g as number) ? [lo, hi] : [hi, lo];
-  const devices = devicesBehind(ctx.run.circuit, [`p:${u.id}`], closest.pass, other.pass);
   // A part of the proof can be that a transistor is outside its region, which the relation need not read.
   const regions = outside.map(({ device }) => device && device + PATH_SEP);
-  // A ratio that is not positive has no logarithm. One of its sides is then off by all of itself.
-  const onLog = isRatio(relation) && (closest.g as number) > -1;
-  const read = (g: number): number => (onLog ? Math.log1p(Math.max(g, -1)) : g);
-  const margin = withinTableError(
-    read(closest.g as number),
-    devices,
-    (shift, onlyMiss) => {
-      const ends = { closest: closest.x, other: other.x, regions };
-      const g = missOnShifted(ctx, u, nest, shift, ends, onlyMiss);
-      return typeof g === 'number' ? read(g) : g;
-    },
-    (of) => withOwnLength(ctx.run.circuit.tree, of),
-  );
   // A sized design can be simulated as it is. A design without sizes needs a larger table.
   const isSized = ctx.run.options.cornerCheck;
-  const { open } = margin;
-  const source = open?.kind === 'table-error' ? open.source : margin.source;
-  const hint = source &&
-    isSized && { source: source.simulate ? source : { ...source, simulate: 'design' as const } };
-  if (open?.kind !== 'table-error') return { ...margin, ...hint };
-  const miss = isRatio(relation) && !onLog ? { miss: Infinity, error: undefined } : {};
-  return { open: { ...open, ...miss, ...hint } };
+  // The miss of a ratio is taken on its logarithm. A ratio of two currents can be a million, and still be off
+  // by a small part of itself alone.
+  const marginAt = (at: Probe, between?: number): ReturnType<typeof withinTableError> => {
+    // A ratio that is not positive has no logarithm. One of its sides is then off by all of itself.
+    const onLog = isRatio(relation) && (at.g as number) > -1;
+    const read = (g: number): number => (onLog ? Math.log1p(Math.max(g, -1)) : g);
+    const margin = withinTableError(
+      read(at.g as number),
+      devicesBehind(ctx.run.circuit, [`p:${u.id}`], at.pass, other.pass),
+      (shift, onlyMiss) => {
+        const where = { closest: closest.x, other: other.x, between, regions };
+        const g = missOnShifted(ctx, u, nest, shift, where, onlyMiss);
+        return typeof g === 'number' ? read(g) : g;
+      },
+      (of) => withOwnLength(ctx.run.circuit.tree, of),
+    );
+    const { open } = margin;
+    const source = open?.kind === 'table-error' ? open.source : margin.source;
+    const hint = source &&
+      isSized && { source: source.simulate ? source : { ...source, simulate: 'design' as const } };
+    if (open?.kind !== 'table-error') return { ...margin, ...hint };
+    const miss = isRatio(relation) && !onLog ? { miss: Infinity, error: undefined } : {};
+    return { open: { ...open, ...miss, ...hint } };
+  };
+  const margin = marginAt(closest);
+  const between = closestBetween(ctx, u, nest, relation, ends);
+  const inside = between && marginAt(between, between.x);
+  if (!inside || (margin.open && !inside.open)) return margin;
+  ends.between = between;
+  return inside;
+}
+
+/** The point between the ends of the range of `u` where its relation is closest to zero, of those at which the
+ *  proof divided the range (Part.inside), if an end is not closer. A relation that only rises or only falls is
+ *  closest at an end, and a part where a transistor is outside its region says nothing about the relation. */
+function closestBetween(
+  ctx: SolveContext,
+  u: Unknown,
+  nest: Unknown | undefined,
+  relation: RelationData,
+  { lo, hi }: SearchedEnds,
+): Probe | undefined {
+  // At fixed sizes, the proof does not divide the range.
+  if (ctx.run.options.cornerCheck) return undefined;
+  const { parts } = partsIn(ctx, u, nest, nest?.range.range);
+  if (parts[0].way && parts.every(({ way }) => way === parts[0].way)) return undefined;
+  const { probe } = searcher(ctx, u, { also: [], ...(nest ? { nest } : {}) });
+  const missOf = (g = Infinity): number =>
+    Math.abs(isRatio(relation) ? Math.log1p(Math.max(g, -1)) : g);
+  let best: Probe | undefined;
+  let least = Math.min(missOf(lo.g), missOf(hi.g));
+  for (const { at, inside = [], outside } of parts) {
+    if (outside !== undefined) continue;
+    for (const x of [...at, ...inside]) {
+      const p = probe(x);
+      if (missOf(p?.g) >= least) continue;
+      best = p;
+      least = missOf(p?.g);
+    }
+  }
+  return best;
 }
 
 /**
@@ -643,14 +678,20 @@ function marginOf(
  * undefined where the relation has no number there. What the search rests on is found first, because it
  * moves with the table too. The proof makes the relation go one way or keep its sign from there on, so the
  * other end is not looked for: a point on the way to it stands for it. With `onlyMiss`, the proof is not
- * repeated.
+ * repeated. With `between`, the relation is read at that point and nothing is repeated, because the proof is
+ * about the whole range.
  */
 function missOnShifted(
   { run }: SolveContext,
   { id }: Unknown,
   nest: Unknown | undefined,
   shift: TableShift,
-  { closest, other, regions }: { closest: number; other: number; regions: readonly string[] },
+  {
+    closest,
+    other,
+    between,
+    regions,
+  }: { closest: number; other: number; between?: number; regions: readonly string[] },
   onlyMiss = false,
 ): number | 'unproved' | undefined {
   const circuit = onShiftedTable(run.circuit, shift);
@@ -669,6 +710,7 @@ function missOnShifted(
   const u = { ...open, lo: lowest, hi: highest };
   const how: How = { also: [], ...(inner ? { nest: inner } : {}) };
   const s = searcher(ctx, u, how);
+  if (between !== undefined) return s.probe(between)?.g;
   const bound = s.probe(closest < other ? u.lo : u.hi);
   if (onlyMiss && bound?.g !== undefined) return bound.g;
   let within = s.probe((closest + other) / 2);
@@ -845,22 +887,25 @@ interface PartsRead {
   readonly parts: readonly Part[];
   /** Where each value that was searched before can be (knownBefore). */
   readonly known: ReadonlyMap<string, Span>;
+  /** The parts follow the inner value of a pair. */
+  readonly isPair: boolean;
   /** Why the parts are no proof, whatever they show. */
   readonly why?: ProofReason;
 }
 
 /** What is shown of the roots of the search of `u`, read once for each search. With `nest`, the inner value
  *  of a pair, `u` is the outer one. Its relation waits on the inner value, so only a transistor outside its
- *  region shows that a part holds no root. */
-function partsIn(ctx: SolveContext, u: Unknown, nest?: Unknown): PartsRead {
-  let read = ctx.parts.get(u.id);
-  if (!read) ctx.parts.set(u.id, (read = readParts(ctx, u, nest)));
+ *  region shows that a part holds no root. With `inner`, the range of the inner value, the parts follow it as
+ *  `u` moves, and the first one that shows nothing stands for all. */
+function partsIn(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range): PartsRead {
+  const known = ctx.parts.get(u.id);
+  if (known && known.isPair === !!inner) return known;
+  const read = readParts(ctx, u, nest, inner);
+  ctx.parts.set(u.id, read);
   return read;
 }
 
-/** Reads what is shown of the roots of the search of `u` over the range that the wiring allows. With
- *  `inner`, the range of the inner value `nest`, the parts follow it as `u` moves, and the first one that
- *  shows nothing stands for all. */
+/** Reads what is shown of the roots of the search of `u` over the range that the wiring allows (partsIn). */
 function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range): PartsRead {
   const before = knownBefore(ctx, u, nest);
   const asked: PartsAsked = {
@@ -871,7 +916,7 @@ function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range)
   };
   const why = freeNodeOf(ctx, u) ?? (nest && freeNodeOf(ctx, nest)) ?? before.why;
   const parts = rootParts(asked, u.range.range, !!inner);
-  return { known: before.known, parts, ...(why ? { why } : {}) };
+  return { known: before.known, parts, isPair: !!inner, ...(why ? { why } : {}) };
 }
 
 /** The node that lets the voltage `u` pass an end of the range that its wiring gives, if there is one: the
@@ -880,7 +925,7 @@ function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range)
 function freeNodeOf(
   ctx: SolveContext,
   { p, range: { wires = [], wiring } }: Unknown,
-  sourcesHold = !!ctx.run.circuit.tree.isFromFile,
+  sourcesHold = true,
 ): Extract<ProofReason, { kind: 'free-node' }> | undefined {
   if (!wiring || ctx.run.repeats) return undefined;
   const pass = anyPass(ctx);
@@ -986,86 +1031,16 @@ const aboutFull = ({ run }: SolveContext, proof: ProofDirection): ProofDirection
 const besideSimplified = ({ asked }: Run): boolean =>
   !asked.circuit && declaresSimplification(asked.doc);
 
-/** A proof that fails on a param it reads where another search landed (the `landed` reason). */
-const notLanded = (
-  name: string,
-  why: Extract<ProofReason, { kind: 'landed' }>['why'],
-  circuit?: OnePointReason,
-): ProofDirection => ({
-  shown: false,
-  reason: { kind: 'landed', name, why, ...(circuit ? { circuit } : {}) },
-});
-
-/** The most params read where they landed whose brackets a proof reads the corners of: each one
- *  more doubles the corners. */
-const LANDED_MAX = 3;
-
-/**
- * The params of the node that a proof reads where a search of each alone landed, each with the
- * bracket its search closed on, or why one cannot be read across its bracket. A param whose root
- * the search hit exactly is left out, because it is the root. A param whose own relation reads
- * other params found before it is refused: their tolerance moves its root by an amount that its
- * bracket does not cover.
- */
-function landedBrackets(
-  ctx: SolveContext,
-  names: readonly string[],
-  readsOthers: (rec: SearchedEnds) => boolean,
-): { name: string; at: Bracket }[] | ProofDirection {
-  const out: { name: string; at: Bracket }[] = [];
-  for (const name of names) {
-    const rec = ctx.searchedEnds.get(name);
-    if (!ctx.brackets.has(name) || !rec || readsOthers(rec)) return notLanded(name, 'chain');
-    const at = ctx.brackets.get(name);
-    if (!at) return notLanded(name, 'end');
-    if (at[0] !== at[1]) out.push({ name, at });
-  }
-  return out;
-}
-
-/** The circuit calculated at `at` for a proof, or why it gives nothing to read: the budget ran out,
- *  or a device is read beyond its table or refused. */
-function proofRead(ctx: SolveContext, at: Record<string, number>): Pass | 'budget' | 'corner' {
-  if (ctx.budget.left <= 0) return 'budget';
-  const pass = evaluate(ctx, at);
-  return offTable(pass) ? 'corner' : pass;
-}
-
 /**
  * The proof of a single search at fixed sizes: the circuit shows that its relation only rises or only
- * falls (oneWayOf), so the same sign at both ends leaves no root between them.
- *
- * The search read each value of an earlier search where that search landed, which is off its exact root
- * by up to the tolerance. The relation moves one way with each of them too. Its least and greatest
- * values over their brackets are then at the corners, and the sign must be the same at each corner.
+ * falls (oneWayOf), so the same sign at both ends leaves no root between them. A search lands near its root
+ * and not on it, so nothing is proved for a relation that reads a value found before it.
  */
 function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): ProofDirection {
-  const relation = oneWayOf(ctx.run.circuit, `p:${u.id}`);
-  const { earlier, across } = relation;
-  if (!across.shown) return { shown: false, reason: { kind: 'circuit', why: across.reason } };
-  const names = earlier.map((id) => id.slice('p:'.length));
-  const members = landedBrackets(
-    ctx,
-    names,
-    (rec) => oneWayOf(ctx.run.circuit, `p:${rec.u.id}`).earlier.length > 0,
-  );
-  if (!Array.isArray(members)) return members;
-  if (members.length > LANDED_MAX) return notLanded(members[0].name, 'many');
-  for (const { name } of members) {
-    const one = relation.with(`p:${name}`);
-    if (!one.shown) return notLanded(name, 'circuit', one.reason);
-  }
-  const sign = Math.sign(lo.g as number);
-  for (let k = 0; members.length > 0 && k < 1 << (members.length + 1); k++) {
-    const at: Record<string, number> = { ...ctx.at, [u.id]: k & 1 ? hi.x : lo.x };
-    members.forEach((m, i) => (at[m.name] = m.at[(k >> (i + 1)) & 1]));
-    const pass = proofRead(ctx, at);
-    const [{ name }] = members;
-    if (typeof pass === 'string') return notLanded(name, pass);
-    const g = relationAt(pass, u);
-    if (g === undefined) return notLanded(name, 'corner');
-    if (Math.sign(g) !== sign) return notLanded(name, 'tolerance');
-  }
+  const { earlier, across } = oneWayOf(ctx.run.circuit, `p:${u.id}`);
+  const not = (reason: ProofReason): ProofDirection => ({ shown: false, reason });
+  if (!across.shown) return not({ kind: 'circuit', why: across.reason });
+  if (earlier.length) return not({ kind: 'earlier', name: earlier[0].slice('p:'.length) });
   const way = (hi.g as number) > (lo.g as number) ? 'rising' : 'falling';
   return { shown: true, way, checks: across.checks };
 }
@@ -1080,7 +1055,9 @@ function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): 
  * at once; nothing a second stage does can give it back. Where the value is known on almost the same sheet
  * (SolveOptions.near), a stretch around it comes before both stages.
  */
-function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
+function searchStaged(ctx: SolveContext, given: Unknown, how: How): Found {
+  const [least, most] = given.range.range;
+  const u = ctx.isBeyondTyped && hasMore(given) ? { ...given, lo: least, hi: most } : given;
   ctx.parts.delete(u.id);
   const part = ctx.run.options.parts?.get(u.id);
   if (part) return search(ctx, { ...u, lo: part[0], hi: part[1] }, how);
@@ -1098,6 +1075,10 @@ function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   }
   return searchPhysical(ctx, u, u.range.range, how);
 }
+
+/** Whether the table holds values of a param beyond the range that is typed for it. */
+const hasMore = ({ range: { range, from }, lo, hi }: Unknown): boolean =>
+  from === 'table' && (range[0] < lo || range[1] > hi);
 
 /** The search of the stretch around a value `x` of almost the same sheet. Nothing where its two ends show
  *  no root. Another search follows then, so nobody reads the reason, which takes several reports of the
@@ -1192,8 +1173,7 @@ function searchTyped(ctx: SolveContext, u: Unknown, how: How): Found {
 }
 
 /** Whether a search ended because its relation does not depend on its unknown. */
-const isFlat = (c: Cause): boolean =>
-  c.kind === 'no-crossing' && (c.data.ended.kind === 'flat' || c.data.ended.kind === 'hold-flat');
+const isFlat = (c: Cause): boolean => c.kind === 'no-crossing' && c.data.ended.kind === 'flat';
 
 /** The cause of a search that found nothing, with the points that it read between its two ends. */
 function withBetween(c: Cause, between: readonly SearchEnd[]): Cause {
@@ -1311,7 +1291,6 @@ function outsideOfRegion(
  *  reads it. */
 interface OpenSheet extends Solving {
   unknowns: readonly Unknown[];
-  outside: readonly Unknown[];
   calculated: readonly Unknown[];
 }
 
@@ -1339,6 +1318,9 @@ interface SolveContext extends Standing {
   readonly others: Map<string, readonly OtherValue[]>;
   /** Whether this is one trial of another search (runInside). */
   readonly isTrial?: true;
+  /** Whether the typed ranges held no solution of the step that is searched, so that its params are searched
+   *  for in all values of their tables (runSteps). */
+  isBeyondTyped?: boolean;
   /** The slope of each param's relation at its root, as its search read it: what the tolerance of
    *  that relation is taken from where it is read again (tolOf). */
   readonly slope: Record<string, number>;
@@ -1450,19 +1432,16 @@ function stageOf(u: Unknown): SearchData['stage'] {
 function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): SearchData {
   const unit = unitOfRelation(u.doc, u.lhs, u.rhs);
   const { tree } = ctx.run.circuit;
-  const law = lawIn(ctx.run.circuit, u.path, u.p.name);
   const { wires } = u.range;
   const level = tree.levels.get(u.path);
   return {
     path: [],
     unknown: u.p.name,
-    fromHold: u.fromHold,
     ...(u.p.unit !== undefined ? { unit: u.p.unit } : {}),
     relation: {
-      ...(law ? { law } : {}),
+      law: lawIn(ctx.run.circuit, u.path, u.p.name) as Law,
       lhs: u.lhs,
       rhs: u.rhs,
-      field: u.field,
       reads: { lhs: [...namesOf(u.lhs)], rhs: [...namesOf(u.rhs)] },
       ...(unit !== undefined ? { unit } : {}),
       ...(fixedIn(tree, u, u.rhs) ? { rhsFixed: true as const } : {}),
@@ -1738,9 +1717,16 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     const data = s.data();
     const proof = proofOf(ctx, u, { also, nest }, { data, endsRead });
     const { held } = (data.stage === 'physical' && ctx.noneFromSizes.get(u.id)) || {};
+    const { between } = ctx.searchedEnds.get(u.id) as SearchedEnds;
     return s.fail(
       noSolutionCause(
-        { ...data, ...(held?.length ? { held } : {}), ends: stretch(), ended: { kind: 'sign' } },
+        {
+          ...data,
+          ...(held?.length ? { held } : {}),
+          ends: stretch(),
+          ...(between ? { between: [s.endOf(between)] } : {}),
+          ended: { kind: 'sign' },
+        },
         endsRead,
         proof,
       ),
@@ -1979,7 +1965,7 @@ function searcher(
   }
   return {
     u,
-    parts: ctx.run.asked.doc.fromFile ? PARTS : PARTS.slice(0, 1),
+    parts: PARTS,
     tol,
     probe,
     probes: () => probes,
@@ -2121,33 +2107,12 @@ function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Str
   return { lo, hi, whole: !badLo && !badHi, stretch };
 }
 
-/** A relation that singles out no value of its unknown across `lo`..`hi` (quoted as `range`): a
- *  held expression whose rest cancels its own param's term, or one that reads the same at both
- *  ends and the middle. Undefined when the relation does tell values apart. */
+/** A relation that singles out no value of its unknown across `lo`..`hi` (quoted as `range`), because it
+ *  reads the same at both ends and the middle. Undefined when the relation does tell values apart. */
 function degenerate(s: Searcher, lo: Probe, hi: Probe, stretch: Stretch): Found | undefined {
-  const { u } = s;
   const gLo = lo.g as number;
   const gHi = hi.g as number;
-  if (u.fromHold) {
-    // A held expression is its own param's term plus the rest (see SheetVar.hold), so across the
-    // range it has to move about as far as that term does. When it does not, the rest cancels the
-    // term — on a table that does not respond, or by rounding alone — and no value of the param is
-    // singled out. Checked before either end can be taken as a root, because a cancelled relation
-    // reads zero-to-rounding everywhere.
-    const own = Math.abs(additiveCoefficient(u.lhs, u.p.name) ?? 0) * (hi.x - lo.x);
-    if (!(Math.abs(gHi - gLo) >= HOLD_SLOPE_MIN * own))
-      return s.fail(
-        noSolutionCause(
-          {
-            ...s.data(),
-            ends: stretch(),
-            ended: { kind: 'hold-flat', moves: Math.abs(gHi - gLo), own },
-          },
-          false,
-        ),
-        hi,
-      );
-  } else if (gLo === gHi) {
+  if (gLo === gHi) {
     // The same number, to the last bit, at both ends — and at the middle too — is what a relation
     // that does not read its param gives (a constraint on a param it never mentions, a param
     // solving for an alias of itself). Taken as found it would land on `min` with no warning. A
@@ -2582,9 +2547,35 @@ function nestedSearch(
   return { ok: true, pass: found.pass, ...(at.inside ? { inside: at.inside } : {}) };
 }
 
+/** That some params have no range to search, with why no range could be read for each where that is known.
+ *  Where each typed range has only one end, it names the missing ones. */
+function noRange(of: readonly { p: SheetVar; why?: string }[]): NotDeterminedData {
+  const names = of.map(({ p }) => p.name);
+  // Where the tables or the circuit would give a range and could not, the reason says more.
+  const missing = of.flatMap(({ p, why }) => (why ? [] : missingEnd(p)));
+  if (missing.length === of.length)
+    return {
+      why: 'range-missing',
+      names,
+      message: missing.map(({ name, end }) => `${name} has no ${end}. Type one.`).join(' '),
+      missing,
+    };
+  const many = of.length > 1;
+  return {
+    why: 'range-missing',
+    names,
+    message:
+      `${andList(names)} ${many ? 'have' : 'has'} no range to search. ` +
+      `Give ${many ? 'each of them' : 'it'} a range, with its minimum below its maximum.` +
+      of
+        .flatMap(({ p, why }) => (why ? [` No range is known for ${p.name}: ${why}.`] : []))
+        .join(''),
+  };
+}
+
 /**
  * The params of the sheet at `path` that no search can find, and the failures that say why, added to
- * `ctx.unfound` and `ctx.failed`: each param whose declaration cannot be solved as written, each whose
+ * `ctx.unfound` and `ctx.failed`: each param with no range to search, each whose
  * relation is not read (problemAt), and each whose relation does not read it. What the structure gate
  * withholds fails with the sheet.
  */
@@ -2608,49 +2599,26 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
         [...new Set(doc.params.map((p) => p.name))].filter((n) => gate.params.has(n)),
       ),
     );
-  // One home for the structural checks (validateSheet raises the same words as errors); checked
-  // BEFORE filtering by the engineSolved() shape guard, because the guard rejects a half-written
-  // constraint — which would otherwise sail past as "nothing to solve" and freeze the param.
-  // A param whose declaration cannot be solved as written is not found, and is its own cause:
-  // the first such problem is the failure the solve reports, in validation's words, and a problem
-  // with the params left is looked for in turn, so that none of them is searched either. Every
-  // other solved param is searched where its relation reads none of them.
-  // An imposed param takes its value and is not searched: no declaration of it is read, so none can
-  // be a problem (a missing range touches nothing).
-  let rest = doc.params.filter((p) => !imposed(p.name));
-  const nextIssue = (): ReturnType<typeof constraintIssue> =>
-    constraintIssue(rest, (p) => {
-      const f = ranges.get(`${path}${p.name}`);
-      return f && 'range' in f ? { ok: true } : f ? { ok: false, why: f.why } : { ok: false };
-    });
-  let first = !gate?.design;
-  for (let issue = nextIssue(); issue; issue = nextIssue()) {
-    const { params: names, message } = issue;
+  // An imposed param takes its value and is not searched, so a missing range touches nothing there.
+  const rangeless = doc.params.flatMap((p) => {
+    if (!p.relation || ranged(p) || imposed(p.name)) return [];
+    const read = ranges.get(`${path}${p.name}`);
+    return read && 'range' in read ? [] : [{ p, why: read?.why }];
+  });
+  if (rangeless.length) {
+    const names = rangeless.map(({ p }) => p.name);
     for (const n of names) {
       notFound(n);
-      unsearched.set(n, issue.range ? 'no-range' : 'declaration');
+      unsearched.set(n, 'no-range');
     }
-    // A param with no range fails on its own item, as validation's finding about it does: each one
-    // says it has nowhere to be searched. Any other declaration problem is the sheet's.
-    if (first && issue.range)
-      fail(
-        { kind: 'not-determined', data: { why: 'range-missing', names, message } },
-        { params: names },
-      );
-    else if (first)
-      fail(
-        withStatements(
-          { kind: 'not-determined', data: { why: declarationWhy(doc, names), names, message } },
-          doc,
-        ),
-      );
-    first = false;
-    rest = rest.filter((p) => !names.includes(p.name));
+    // Each one says on its own item that it has nowhere to be searched.
+    if (!gate?.design)
+      fail({ kind: 'not-determined', data: noRange(rangeless) }, { params: names });
   }
   // A param whose relation is not read is not searched either: no trial value would give a number.
   for (const p of doc.params) {
     if (ctx.unfound.has(`${path}${p.name}`) || imposed(p.name)) continue;
-    const relation = solvedRelation(p);
+    const relation = p.relation;
     for (const expression of relation ? [relation.lhs, relation.rhs] : []) {
       const syntax = problemAt(ctx.run.circuit.tree, expression, path);
       if (!syntax) continue;
@@ -2676,39 +2644,6 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
     unsearched.set(name, 'not-read');
     fail(structureCause([undeterminedBy(name)]), { param: name });
   }
-}
-
-/** Refuses each param of the top sheet that is searched and whose author's range lies wholly outside
- *  the range that its wiring gives it: it is not found. */
-function refuseOutside(ctx: SolveContext, solving: OpenSheet): void {
-  const outside = solving.unknowns.filter(({ range }) => range.wiring && range.from === 'author');
-  if (!outside.length) return;
-  solving.outside = outside;
-  const names = outside.map((u) => u.p.name);
-  for (const n of names) ctx.unfound.set(n, { level: '', name: n });
-  ctx.failed.push({
-    path: '',
-    ...failOn({
-      kind: 'not-determined',
-      data: {
-        why: 'range-outside',
-        names,
-        message: outside.map((u) => u.range.note).join('; '),
-        ranges: outside.flatMap(({ p, range }) =>
-          range.author && range.wiring
-            ? [
-                {
-                  name: p.name,
-                  ...(p.unit !== undefined ? { unit: p.unit } : {}),
-                  search: range.author,
-                  wires: range.wiring.range,
-                },
-              ]
-            : [],
-        ),
-      },
-    }),
-  });
 }
 
 /**
@@ -2765,8 +2700,8 @@ interface Before {
  *  proof reads, and a node beside it can be held by something else, so the whole circuit is calculated. */
 function calculatedBefore(run: Run, { sides }: Calculation['order']): Before {
   const { circuit, options } = run;
-  const searched = paramsOfTree(circuit.top.at as LinedSheet).flatMap(({ p, id }) =>
-    solvedRelation(p) && !isImposed(options.imposed, id) && !sides.get(id)?.calculated ? [id] : [],
+  const searched = paramsOfTree(circuit.top.at).flatMap(({ p, id }) =>
+    p.relation && !isImposed(options.imposed, id) && !sides.get(id)?.calculated ? [id] : [],
   );
   let known: Pass | undefined;
   const pass = (): Pass =>
@@ -2805,6 +2740,9 @@ function withholdReaders(ctx: SolveContext, among: Iterable<string>, blocks = fa
  * of one is one search; a step of two is a search inside a search (nestedPair); a larger one is
  * settled by a fixed number of sweeps (settle).
  *
+ * All params of a step are searched for in their typed ranges first. Where these hold no solution of the
+ * step, each param of a table is searched for in all values of its table.
+ *
  * A step that fails is not found, each of its params its own cause, and the search goes on. A later
  * one is then searched only where its relations read nothing that was not found, because what reads
  * such a value has nothing to steer by; otherwise it is not found either, as following from what it
@@ -2833,8 +2771,9 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
       }
     }
     const members = names.map((id) => ctx.unknowns.get(id) as Unknown);
-    let outcome: Outcome;
-    if (members.length === 1) {
+    const search = (): Outcome => {
+      if (members.length === 2) return nestedPair(ctx, members, inside);
+      if (members.length > 2) return settle(ctx, members, inside);
       const [u] = members;
       const found = searchStaged(ctx, u, { also: [], inside });
       if (found.ok) {
@@ -2842,9 +2781,23 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
         ctx.brackets.set(u.id, found.bracket);
         if (found.others) ctx.others.set(u.id, found.others);
       }
-      outcome = found;
-    } else if (members.length === 2) outcome = nestedPair(ctx, members, inside);
-    else outcome = settle(ctx, members, inside);
+      return found;
+    };
+    const start = { at: { ...ctx.at }, seeded: [...ctx.seeded] };
+    let outcome = search();
+    const all = [...names, ...(inside ? namesIn(inside.steps) : [])];
+    // A search inside another one that left its typed range at one trial would hide a solution inside all of
+    // these ranges, so no trial leaves one.
+    const canLeave = !ctx.isTrial && all.some((id) => hasMore(ctx.unknowns.get(id) as Unknown));
+    if (!outcome.ok && canLeave && !outOfBudget(outcome.failure)) {
+      Object.assign(ctx.at, start.at);
+      for (const id of start.seeded) ctx.seeded.add(id);
+      ctx.isBeyondTyped = true;
+      ctx.again.clear();
+      outcome = search();
+      ctx.isBeyondTyped = false;
+      ctx.again.clear();
+    }
     if (!outcome.ok) {
       const { failure, cause, pass, on, u } = outcome;
       const { path } = u;
@@ -3074,7 +3027,6 @@ function openSolve(run: Run): OpenSolve {
   for (const { path } of levels)
     sheets.set(path, {
       unknowns: [],
-      outside: [],
       calculated: [],
       unsearched: new Map(),
       together: new Set(),
@@ -3086,7 +3038,7 @@ function openSolve(run: Run): OpenSolve {
       .filter((p) => {
         const id = `${path}${p.name}`;
         return (
-          solvedRelation(p) &&
+          p.relation &&
           !ctx.unfound.has(id) &&
           !gates.withheld.has(`p:${id}`) &&
           !isImposed(options.imposed, id)
@@ -3111,7 +3063,6 @@ function openSolve(run: Run): OpenSolve {
       return open;
     });
   const top = sheets.get('') as OpenSheet;
-  refuseOutside(ctx, top);
   ctx.calc = calculationOf(run, ctx.unfound.keys());
 
   // A param held at the simplified circuit's value while the others of its group are searched only
@@ -3140,7 +3091,6 @@ function openSolve(run: Run): OpenSolve {
  */
 function findFromSizes(ctx: SolveContext, steps: readonly SearchStep[]): readonly SearchStep[] {
   const { circuit } = ctx.run;
-  if (!circuit.tree.isFromFile) return steps;
   const names = [...namesIn(steps)].filter((name) => !ctx.unfound.has(name));
   const without = (given: (name: string) => boolean): readonly SearchStep[] =>
     steps.filter((step) => [...namesIn([step])].some((name) => !given(name)));
@@ -3452,13 +3402,12 @@ function requiredVoltagesIn(
 }
 
 /**
- * Finds every solved param of a circuit: every param of a sheet or of a block that carries a
- * `designConstraint` (a `hold` becomes one in a corner check) or a `solveFor`. One whose relation says
- * what it equals is calculated with everything else (see calculate in structure.ts). Each other one
- * has a relation that must read zero and a range the author states, and, on the top sheet, where it
- * is a wire's level, the range the wiring puts its wire in (searchRangeOf). It is found by
- * one-unknown searches: the author's range first, then the rest of the wiring's (searchStaged,
- * searchWith). An author's range wholly outside the wiring's is refused before anything is searched.
+ * Finds every value to find of a circuit: every param of a sheet or of a block that has a `relation`.
+ * One whose relation says what it equals is calculated with everything else (calculate.ts). Each other one
+ * has a relation that must read zero. The range that the author states is searched first, and then the
+ * rest of what the table or the circuit allows (searchRangeOf, searchStaged, searchWith). Where the
+ * author's range lies wholly outside that, only what the circuit allows is searched, and the result says
+ * that the value is outside the range.
  *
  * There is one list of searches for the circuit, because a block is a part of it like any other:
  * which value is found before which follows from what reads what, not from the sheet that holds it.

@@ -58,7 +58,8 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
     await expect(badge(sheet)).toHaveAttribute('data-verdict', verdict);
     await expect(line).toHaveText(text, { useInnerText: true });
     await expect(row('checks.1')).toContainText(mark);
-    const final = (await seen()).filter((w) => w !== 'calculating');
+    // Between two verdicts, the badge can say that the next one is on its way.
+    const final = (await seen()).filter((w) => !['updating', 'calculating'].includes(w));
     expect(final).toEqual(verdict === 'feasible' ? [] : [verdict]);
   }
 

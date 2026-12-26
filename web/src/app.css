@@ -789,12 +789,14 @@ table.ct tr.hl {
      margin below zero, so it takes no failure colour.
    - v-near (borderline): tinted fill, solid edge, and the half-filled glyph that no other verdict has.
    - v-open (undetermined): grey, dashed border, no fill. It is an open question, not a warning.
-   - v-none (not calculated): no border, faint italic, no verdict word. */
+   - v-none (not calculated): no border, faint italic, no verdict word.
+   - v-old (the verdict of the present values is being calculated): grey, the border of a neutral chip. */
 .v-ok,
 .v-fail,
 .v-proved,
 .v-near,
-.v-open {
+.v-open,
+.v-old {
   display: inline-block;
   padding: 0.04rem 0.45rem;
   border-radius: 0.6rem;
@@ -834,6 +836,10 @@ table.ct tr.hl {
 .v-open {
   border: 1px dashed currentColor;
   color: var(--und);
+}
+.v-old {
+  border: 1px solid var(--rule);
+  color: var(--muted);
 }
 .v-none {
   font-style: italic;

@@ -67,8 +67,9 @@ function failedMiss({ kind, path, name }: ItemRef, data: FailsData): Miss {
   return { kind: 'requirement', at: { kind, path, name }, data };
 }
 
-const placeOf = ({ path, name }: ItemRef): string => childPath(path.join(PATH_SEP), name);
-const keyOf = (i: ItemRef): string => `${i.kind} ${placeOf(i)}`;
+/** The path of what an item is about. */
+export const itemPath = ({ path, name }: ItemRef): string => childPath(path.join(PATH_SEP), name);
+const keyOf = (i: ItemRef): string => `${i.kind} ${itemPath(i)}`;
 
 /** How a design stands. `missed` has the keys of the items that miss. */
 function standingOf(items: readonly Item[]): Standing & { readonly missed: ReadonlySet<string> } {
@@ -76,7 +77,7 @@ function standingOf(items: readonly Item[]): Standing & { readonly missed: Reado
   const open = new Set<string>();
   for (const i of items) {
     if (i.status === 'ok' || decidesNothing(i)) continue;
-    const place = placeOf(i);
+    const place = itemPath(i);
     const key = keyOf(i);
     const cause = i.status === 'failed' ? i.cause : undefined;
     if (cause?.kind === 'fails') found.push({ place, key, miss: failedMiss(i, cause.data) });

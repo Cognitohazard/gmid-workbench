@@ -21,8 +21,10 @@ import type { SizedCircuit } from './onepoint';
 import type { ProofGap } from './proof';
 import type { NoPointDirection, OpenLoop } from './states';
 import { sourceNodes } from './sources';
-import { sheetOf, solvedReadBy } from './structure';
+import { sheetOf } from './meaning';
+import { solvedReadBy } from './graph';
 import { shiftsOfSized } from './tableshift';
+import { nodesOn } from './types';
 
 /** The operating points of a sheet with the searched voltages that they give. */
 export interface SizedVoltages extends Pick<OperatingPoints, 'isAll'> {
@@ -156,13 +158,11 @@ function outsideOf(
   if (!inTable?.isAll || inTable.points.length) return undefined;
   const at = open.oneLeft(nodes);
   if (!at) return undefined;
-  const reads = devices.flatMap(({ device, wires, polarity, table }) =>
-    wires.flatMap((on): OutsideTable[] => {
-      const [d, g, s, b] = [on.d, on.g, on.s, on.b].map((w) => at.get(w) ?? NaN);
-      const read = farthestOutside({ polarity, table }, { d, g, s, b });
-      return read ? [{ device, ...read }] : [];
-    }),
-  );
+  const reads = devices.flatMap(({ device, on, polarity, table }): OutsideTable[] => {
+    const [d, g, s, b] = nodesOn(on).map((w) => at.get(w) ?? NaN);
+    const read = farthestOutside({ polarity, table }, { d, g, s, b });
+    return read ? [{ device, ...read }] : [];
+  });
   return reads[0];
 }
 

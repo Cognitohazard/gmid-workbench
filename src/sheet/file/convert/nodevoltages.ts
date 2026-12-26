@@ -2,16 +2,16 @@
 // is the voltage of a node, which typed node voltage a source has to hold, and which port a feedback
 // loop drives to keep one. It reads names and signs, and it calculates no design. Pure; zero DOM.
 
-import { scalarScope } from '../../expr';
-import { currentsAt, flowsOneWay, type NodeCurrent } from '../balances';
-import { flatCircuit, portsOf, REF, type FlatElement } from '../flat';
-import { formsOf, signsOf, valueIn } from '../forms';
-import { add, atomPoly, canon, linearForm, rankOf, reducedBy, type Poly } from '../linear';
-import { unionFind } from '../nodes';
-import type { SheetTree } from '../structure';
-import { GROUND, PROVIDE_SEP } from '../types';
-import { nodeId, statementsOf } from '../voltages';
-import { nodeVoltage } from './names';
+import { scalarScope } from '../../../expr';
+import { currentsAt, flowsOneWay, type NodeCurrent } from '../../balances';
+import { flatCircuit, portsOf, REF, type FlatDevice, type FlatElement } from '../../flat';
+import { formsOf, signsOf, valueIn } from '../../forms';
+import { add, atomPoly, canon, linearForm, rankOf, reducedBy, type Poly } from '../../linear';
+import { unionFind } from '../../nodes';
+import type { SheetTree } from '../../structure';
+import { GROUND, PROVIDE_SEP } from '../../types';
+import { nodeId, statementsOf } from '../../voltages';
+import { nodeVoltage } from '../names';
 
 const isZero = (node: string): boolean => node === REF || node === GROUND;
 
@@ -105,7 +105,7 @@ export function heldOutside(
   const flat = flatCircuit(tree.levels.values());
   const { find, union } = unionFind();
   for (const node of held) union(GROUND, node);
-  for (const { wires } of flat.devices) for (const { d, s } of wires) union(d, s);
+  for (const { on } of flat.devices) union(on.d, on.s);
   for (const { element, from, to } of flat.elements)
     if (element.kind === 'R' || element.kind === 'V') union(from, to);
   // The current of a part that is not supported is not known, so it can set a level.
@@ -131,6 +131,8 @@ export const currentCount = (tree: SheetTree, node: string): number =>
  * A rise of the gate of a transistor lowers its drain and raises its source, and a rise of its source
  * raises its drain.
  *
+ * Of two gates that are equally near, it is the one of the transistor `own`, which the sheet is about.
+ *
  * Each loop needs a port of its own. Where the loops don't get one each, the result has only the stated
  * ones, because two outputs that share an input need a loop that the circuit doesn't show.
  */
@@ -138,10 +140,14 @@ export function loopPorts(
   tree: SheetTree,
   loops: readonly (readonly string[])[],
   imposed: ReadonlyMap<string, unknown>,
+  own: string,
   stated: Readonly<Record<string, string>> = {},
 ): Record<string, string> {
   const flat = flatCircuit(tree.levels.values());
-  const placed = flat.devices.flatMap(({ wires }) => wires);
+  const isOwn = ({ line, inst }: FlatDevice): boolean =>
+    inst === '' && (line.placed ?? line.name) === own;
+  const others = flat.devices.filter((device) => !isOwn(device));
+  const placed = [...flat.devices.filter(isOwn), ...others].map(({ on }) => on);
   const currents = currentsAt(flat);
   const open = new Set(
     portsOf(flat.sheets[0]).filter((node) => !imposed.has(node) && !currents.has(node)),
@@ -167,9 +173,9 @@ export function loopPorts(
     return steps.filter(({ node }) => open.has(node));
   };
   const stands = new Map(Object.entries(stated));
-  const others = loops.filter((nodes) => !nodes.some((node) => stands.has(node)));
+  const toFind = loops.filter((nodes) => !nodes.some((node) => stands.has(node)));
   const boosted = new Map(
-    others.flatMap(([node, second]) => {
+    toFind.flatMap(([node, second]) => {
       const on = second === undefined ? placed.filter(({ s }) => s === node) : [];
       return on.length === 1 && open.has(on[0].g) ? [[node, on[0].g] as const] : [];
     }),
@@ -182,7 +188,7 @@ export function loopPorts(
     return gatesOf(node).find((x) => ofSecond.some((y) => y.node === x.node && y.rises === x.rises))
       ?.node;
   };
-  const found = others.map((nodes) => [nodes, portOf(nodes)] as const);
+  const found = toFind.map((nodes) => [nodes, portOf(nodes)] as const);
   const ports = new Set([...stands.values(), ...found.map(([, port]) => port)]);
   const isWhole = !ports.has(undefined) && ports.size === stands.size + found.length;
   const all = found.flatMap(([nodes, port]) => nodes.map((node) => [node, port] as const));

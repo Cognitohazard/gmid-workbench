@@ -2,17 +2,16 @@
 // each sheet of the library and each damaged sheet comes through.
 
 import { describe, expect, it } from 'vitest';
-import { countStatements, type StatementCount } from '../count';
-import { linesOf, ownLine } from '../lines';
-import { versionOf } from './compare';
+import { countStatements, type StatementCount } from '../../count';
+import { versionOf } from '../compare';
 import { convertSheet, OWN_NAMES, type ConvertOptions } from './convert';
-import { numbersFrom } from './file.fixtures';
-import { FIND, type FileSheet, type FileSized } from './form';
-import { copyOf } from './library';
+import { numbersFrom } from '../file.fixtures';
+import { FIND, type FileSheet, type FileSized } from '../form';
+import { copyOf } from '../library';
 import { OLDER_LIBRARY as LIBRARY } from './older.fixtures';
-import { readSheet } from './read';
-import { writeSheet } from './write';
-import type { SheetCheck } from '../types';
+import { readSheet } from '../read';
+import { writeSheet } from '../write';
+import type { SheetCheck } from '../../types';
 
 const entries = [...LIBRARY].map(([path, doc]) => ({ path, doc }));
 
@@ -142,7 +141,7 @@ describe('the sheets of the library', () => {
   });
 
   it('has a name for the own transistor of each sheet that has one', () => {
-    const having = entries.filter(({ doc }) => ownLine(linesOf(doc))).map((e) => e.path);
+    const having = entries.filter(({ doc }) => doc.givens).map((e) => e.path);
     expect(Object.keys(OWN_NAMES).sort()).toEqual(having.sort());
   });
 
@@ -352,7 +351,7 @@ describe('the statements of a transistor', () => {
       return { required: file!.required, toSet: report.toSet };
     };
     const gate = (is: unknown) => ({ required: { 'V(vdd) - V(in)': is }, toSet: [] });
-    expect(typed('vgs', 'abs(V_ds)')).toEqual(gate('abs((V_out))'));
+    expect(typed('vgs', 'abs(V_ds)')).toEqual(gate('abs(V_out)'));
     expect(typed('vgs', 'V_ds')).toEqual(gate('abs(V_out)'));
     expect(typed('vgs', '-0.6')).toEqual(gate(0.6));
     expect(typed('vsb', '0')).toEqual({ required: { 'V(well) - V(vdd)': 0 }, toSet: [] });
@@ -405,6 +404,28 @@ describe('the node voltages that a sheet types', () => {
     expect(file.feedback).toBeUndefined();
     // Nothing drives the last gate, and it is not a port.
     expect(toSet).toEqual(['feedback.out', 'V(bias)'].map((what) => ({ what, why: 'not set' })));
+  });
+
+  it('stay through the transistor of the sheet itself where a load has its gate equally near', () => {
+    const over = { nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' }, polarity: 'n' };
+    const givens = { L: '1e-6', gm_id: '10', id: 'I1', vds: 'V_out' };
+    expect(circuit([load], { ...over, givens }).file.feedback).toEqual({ out: 'in' });
+  });
+
+  it('are stated once where the gate of a cascode in the sheet itself holds one', () => {
+    const value = { name: 'V_x', value: 0.3, unit: 'V', role: 'choice', hold: 'V_x + vgs' };
+    const input = on('m', 'x in gnd');
+    const { file, toSet } = circuit([{ ...input, params: { I_d: 'I1', V_ds: 'V_x' } }], {
+      params: [...old().params, value],
+      ports: ['in'],
+      polarity: 'n',
+      nodes: { d: 'out', g: 'vcn', s: 'x', b: 'gnd' },
+      givens: { L: '1e-6', gm_id: '10', id: 'm__id', vds: 'V_out - V_x', vsb: 'V_x' },
+      levels: { out: 'V_out', vcn: 'V_x + vgs' },
+    });
+    expect(file.required).toEqual({ 'V(x)': 'V_x' });
+    expect(file.imposed).toEqual({ out: 'V_out', in: FIND, vcn: FIND });
+    expect(toSet).toEqual([]);
   });
 
   it('keep the input that the sheet names', () => {
@@ -804,7 +825,7 @@ describe('what comes in', () => {
     const { toSet } = convert(old(notes)).report;
     // A damaged note is named by the entry that it is about.
     const damaged = toSet.filter((t) => t.why === 'damaged').map((t) => t.what);
-    expect(damaged).toEqual(['description', 'I1.note']);
+    expect(damaged).toEqual(['I1.note', 'description']);
   });
 
   it('names an end that moved several values, and the nodes of a block, which have no place', () => {

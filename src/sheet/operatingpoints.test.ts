@@ -6,7 +6,7 @@ import { generateEkvDevice } from '../demo/ekv';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { openCircuit, withSearches, type Circuit } from './circuit';
 import { describe as textOf, lineText, noPointLine, textOf as reasonOf } from './describe';
-import { evaluateLines, type EvaluateOptions } from './eval';
+import { evaluateSheet, type EvaluateOptions } from './eval';
 import { runSheet } from './index';
 import { blockLists, runVerdict } from './items';
 import { wired } from './file/circuits.fixtures';
@@ -72,7 +72,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     const found = pointsOf(follower(0.9));
     expect(found).toMatchObject({ isAll: true, points: [{}] });
     // The normal calculation finds the same voltages, and an output close to the input.
-    const { values } = evaluateLines(linesOf(follower(0.9)), n, byName);
+    const { values } = evaluateSheet(linesOf(follower(0.9)), n, byName);
     for (const name of ['x', 'tail'])
       expect(valuesOf(found, name)[0]).toBeCloseTo(values[`V(${name})`], 6);
     expect(values['V(out)']).toBeCloseTo(0.9, 1);
@@ -117,7 +117,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(points).toHaveLength(3);
     // The first point has one output at the supply. The balanced one lies between the two others.
     expect(points[0].get('V(a)')!.at).toBeGreaterThan(0.59);
-    expect(evaluateLines(linesOf(file), n, byName).values['V(a)']).toBeCloseTo(0.3123, 3);
+    expect(evaluateSheet(linesOf(file), n, byName).values['V(a)']).toBeCloseTo(0.3123, 3);
   });
 
   it('are left to the searches where not every range could be tried', () => {
@@ -147,7 +147,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(found).toMatchObject({ isAll: false, points: [{}] });
     // The voltage could be another one, so this one is not used, and the result says it.
     expect(onlyPoint(found)).toBeUndefined();
-    const { values, warnings } = evaluateLines(doc, table, byItsName);
+    const { values, warnings } = evaluateSheet(doc, table, byItsName);
     expect(values['V(out)']).toBeDefined();
     expect(warnings).toContainEqual({
       rule: 'sheet-operating-points',
@@ -157,7 +157,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     // A voltage that was not tried can meet a requirement that the found one misses.
     const required = (lhs: string, rhs: number) => {
       const checks = [{ id: 'c', kind: 'critical' as const, lhs, op: '>=' as const, rhs }];
-      return evaluateLines(linesOf({ ...inverter, checks }), table, byItsName);
+      return evaluateSheet(linesOf({ ...inverter, checks }), table, byItsName);
     };
     expect(required('V(out)', values['V(out)'] - 1e-3).designPoint!.verdict).toBe('compliant');
     const open = required('V(out)', 1);
@@ -272,7 +272,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     const names = circuit.graph.searched.flat();
     expect(sizedVoltages(circuit, names)!.isAll).toBe(false);
     expect(sizedVoltages(circuit, names, 'in-table')).toMatchObject({ isAll: true, points: [{}] });
-    const { values, warnings } = evaluateLines(doc, high, pick);
+    const { values, warnings } = evaluateSheet(doc, high, pick);
     expect(values['V(a)']).toBeCloseTo(0.9, 0);
     expect(warnings.filter(({ rule }) => rule === 'sheet-operating-points')).toEqual([]);
   });
@@ -280,7 +280,7 @@ describe('the operating points of a circuit with typed sizes', () => {
   it('compare the voltage across a source with the error of the tables, where it rests on several', () => {
     // The gate of M6 is above the output of the follower by a V_GS, and so above the 1.2 V of the source.
     const file = follower(0.9);
-    const { verdict } = evaluateLines(
+    const { verdict } = evaluateSheet(
       linesOf({
         ...file,
         imposed: { ...file.imposed, low: 1.2 },
@@ -311,12 +311,12 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(values.get('V(out)')!.at).toBeCloseTo(out, 9);
     expect(source!.element.name).toBe('I1');
     // The search for V(out) stays between the supplies, and it shows that no such voltage is there.
-    const { verdict } = evaluateLines(linesOf(lowered(0.7)), n, byName);
+    const { verdict } = evaluateSheet(linesOf(lowered(0.7)), n, byName);
     expect(verdict).toMatchObject({ verdict: 'infeasible', failed: [{ name: 'V(out)' }] });
   });
 
   it('give the numbers of a sheet in which an ideal source takes a gate above the supply', () => {
-    const { values, verdict } = evaluateLines(
+    const { values, verdict } = evaluateSheet(
       linesOf({
         imposed: { vdd: 1, in: 0.6 },
         transistors: [
@@ -339,7 +339,7 @@ describe('the operating points of a circuit with typed sizes', () => {
 
   it('take the input of a loop above the supply, where the circuit needs it there', () => {
     // M2 is much narrower than M1 and has to carry the same current.
-    const { values, verdict } = evaluateLines(
+    const { values, verdict } = evaluateSheet(
       linesOf({
         imposed: { vdd: 1.8, inp: 1.7, vb: 0.55 },
         required: { 'V(out)': 1.3 },
@@ -398,7 +398,7 @@ describe('the operating points of a circuit with typed sizes', () => {
       transistors: [...stage('a', 'M1'), ...stage('b', 'M2')],
     } as Partial<FileSheet>;
     const run = (notFound: readonly string[]): (number | undefined)[] => {
-      const { values } = evaluateLines(linesOf(file), n, byName, { notFound });
+      const { values } = evaluateSheet(linesOf(file), n, byName, { notFound });
       return ['V(a)', 'V(b)'].map((name) => values[name]);
     };
     const [a, b] = run([]);
@@ -454,7 +454,7 @@ describe('a circuit without an operating point', () => {
     const pick = Object.assign((name: string) => ({ n: table, p })[name], {
       byPolarity: byName.byPolarity,
     });
-    const result = evaluateLines(linesOf(file), table, pick, options);
+    const result = evaluateSheet(linesOf(file), table, pick, options);
     const { items, verdict, designPoint, values, solve } = result;
     const failed = items!.flatMap((i) => (i.status === 'failed' ? [i] : []));
     const line = noPointLine(verdict!);
@@ -800,7 +800,7 @@ describe('a circuit without an operating point', () => {
       sheets: [{ name: 'part', sheet: inside }],
     } as unknown as Partial<FileSheet>);
     const at = (cornerCheck: boolean) => {
-      const { blocks, designPoint, verdict } = evaluateLines(sheet, n, byName, { cornerCheck });
+      const { blocks, designPoint, verdict } = evaluateSheet(sheet, n, byName, { cornerCheck });
       return [blocks![0].verdict!.verdict, designPoint!.verdict, verdict!.verdict];
     };
     expect(at(true)).toEqual(['non-compliant', 'non-compliant', 'non-compliant']);

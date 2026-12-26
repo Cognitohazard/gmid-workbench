@@ -10,12 +10,11 @@ import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { lineText, runSheet, withParams } from '../sheet';
-import type { SheetDoc, SheetResult } from '../sheet';
+import type { SheetResult } from '../sheet';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import { readSheet, type FileCheck, type FileParam, type FileSheet } from '../sheet/file';
 import { block, partOf, sheet, table } from '../sheet/library.fixtures';
 import type { LinedSheet } from '../sheet/lines';
-import { olderForm } from '../sheet/lines.fixtures';
 import type { DeviceTable } from '../types';
 import {
   choiceMap,
@@ -77,21 +76,6 @@ const scaledFile = (checks: FileCheck[], params: FileParam[] = [K, GMID]): FileS
   );
 const scaled = (checks: FileCheck[], params?: FileParam[]): LinedSheet =>
   linesOfFile(scaledFile(checks, params));
-/** The transistor with its length as a choice in the older form, with the keys of `over`. */
-const older = (over: Partial<SheetDoc> = {}): SheetDoc =>
-  olderForm({
-    formatVersion: 2,
-    nodes: 'none',
-    title: 'amp',
-    params: [
-      { name: 'L_x', value: nm(400), unit: 'm', role: 'choice' },
-      { name: 'gmid', value: 12, unit: '1/V', role: 'choice', range: { min: 8, max: 20 } },
-    ],
-    givens: { gm_id: 'gmid', id: '20u', L: 'L_x', vds: String(VDS), region: 'none' },
-    equations: [{ name: 'Av', expr: 'gm/gds' }],
-    checks: [],
-    ...over,
-  });
 /** The gate area of the transistors of a sheet. */
 const areaOf = ({ blocks }: SheetResult): number =>
   blocks!.reduce((sum, { sizing }) => sum + sizing!.W * sizing!.L, 0);
@@ -102,8 +86,7 @@ const kFor = (target: number, gmid: number): number => lengthFor(target, gmid) *
 const gmidFor = (target: number, L: number): number => target / (VA_PER_L * L + VDS);
 
 type Names = [string, string];
-const map = (doc: SheetDoc | LinedSheet, names: Names = ['gmid', 'k']): ChoiceMap =>
-  choiceMap(names, doc, tt);
+const map = (doc: LinedSheet, names: Names = ['gmid', 'k']): ChoiceMap => choiceMap(names, doc, tt);
 const spans = (r: MapRow): Span[] => r.pieces.map(({ ends: [lo, hi] }) => [lo.at, hi.at]);
 const rowAt = (m: Pick<ChoiceMap, 'rows'>, x: number): MapRow =>
   m.rows.find((r) => Math.abs(r.at / x - 1) < 1e-9)!;
@@ -462,7 +445,6 @@ describe('what decides a map', () => {
       both,
       keys,
       () => undefined,
-      undefined,
       TT,
     );
     for (const p of runs.flatMap((r) => r.points))
@@ -535,7 +517,7 @@ describe('the axes', () => {
     }
   });
 
-  const empty = (doc: SheetDoc | LinedSheet, second: string): void => {
+  const empty = (doc: LinedSheet, second: string): void => {
     const m = map(doc, ['gmid', second]);
     expect(m.rows, second).toEqual([]);
     expect(m.y).toEqual({ name: second });
@@ -626,7 +608,7 @@ describe('the designs of a map', () => {
 
   it('come with each row as it is done, and the two that need every row come last', () => {
     const seen: ChoiceMap[] = [];
-    const last = choiceMap(['gmid', 'k'], doc, tt, undefined, undefined, undefined, undefined, {
+    const last = choiceMap(['gmid', 'k'], doc, tt, undefined, undefined, undefined, {
       onRow: (r) => seen.push(r),
     });
     // The axes come first, before any row. The last row goes through the design of the sheet.
@@ -675,15 +657,6 @@ describe('the gate area of a design', () => {
       return sum + W * L;
     }, 0);
     expect(gateArea(doc, res)! / all).toBeCloseTo(1, 12);
-  });
-
-  it('counts the transistor of the sheet itself as often as its nodes are written', () => {
-    const one = older();
-    const nodes = { d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
-    const pair: SheetDoc = { ...one, nodes: [nodes, { ...nodes, d: 'out2' }] };
-    const res = runSheet(one, tt);
-    expect(gateArea(pair, res)! / gateArea(one, res)!).toBeCloseTo(2, 12);
-    expect(gateArea(older(), { ...res, sizing: undefined })).toBeUndefined();
   });
 
   it('is not known where a transistor has no size', () => {

@@ -3,16 +3,24 @@
 // so it is known before anything is calculated. Pure; zero DOM.
 
 import {
+  valuesSet,
   FINGER,
   isLine,
   mapMembers,
   type LineEntry,
   type LinedSheet,
-  type LinedVar,
   type TransistorLine,
 } from './lines';
-import { treeOf, type Level, type SheetTree } from './structure';
-import { IDENTIFIER, PATH_SEP, PROVIDE_SEP, sameStructure, splitProvide } from './types';
+import { treeOf, type SheetTree } from './structure';
+import { type Level } from './meaning';
+import {
+  type SheetVar,
+  IDENTIFIER,
+  PATH_SEP,
+  PROVIDE_SEP,
+  sameStructure,
+  splitProvide,
+} from './types';
 import { duplicateNames } from './validate';
 
 /** The finger width [m] of a transistor, or the one that a sheet gives to those without one, in a sheet
@@ -22,7 +30,7 @@ export const fingerOf = (at: LinedSheet | TransistorLine | undefined): number | 
   at?.Wf === undefined || typeof at.Wf === 'number' ? at?.Wf : NaN;
 
 /** What a sheet file says in place of a number that the tool finds. */
-const FIND: LinedVar['open'] = 'find';
+const FIND: SheetVar['open'] = 'find';
 
 /** Why a finger width has no number. It reads a `result`, such as an equation, or a `spec`. The tool can't
  *  `find` one yet. In a `loop`, each finger width is that of another transistor. A choice can be `open`,
@@ -151,7 +159,7 @@ function follow(
     return no('twice', own);
   if (p.role === 'spec') return no('spec');
   const { member, parent } = lv;
-  const given = member?.params?.[text];
+  const given = member && valuesSet(member)[text];
   if (given !== undefined && parent) {
     const from: LineEntry = { sheet: parent.path, list: 'blocks', name: member!.name, key: text };
     return follow(tree, parent.path, given, from, passed);

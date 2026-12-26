@@ -14,7 +14,7 @@ const [tt, ss] = [TYPICAL, SLOW];
 const ff: ConditionKey = { corner: 'ff', temp: 27 };
 const sheetOf = (file: FileSheet): LinedSheet => readSheet(file).lines!;
 const runsOf = (file: FileSheet, keys = [tt, ss]): ConditionRun[] =>
-  runConditions(sheetOf(file), devices.n, keys, deviceOf, undefined, tt);
+  runConditions(sheetOf(file), devices.n, keys, deviceOf, tt);
 const at = (runs: readonly ConditionRun[], key: ConditionKey, k: number): CornerCell =>
   cornerTable(runs).rows.find((r) => r.key === key)!.cells[k];
 
@@ -77,21 +77,6 @@ describe('the columns of the corner table', () => {
       [1.2, 1.6],
       [1.2, 1.9],
     ]);
-  });
-
-  it('puts a named range end, which is no corner of the axes, after them', () => {
-    const lines = sheetOf(amplifier());
-    const named = { ...lines, operatingRange: [{ name: 'hot-supply', set: { VDD: '1.9' } }] };
-    const runs = runConditions(named, devices.n, [tt], deviceOf, undefined, tt);
-    const { columns, rows } = cornerTable(runs);
-    expect(columns.map((c) => c.rangeEnd)).toEqual([
-      'V_out=lo',
-      undefined,
-      'V_out=hi',
-      'hot-supply',
-    ]);
-    expect(columns[3].axes).toEqual([]);
-    expect(rows[0].cells.map((c) => c.index)).toEqual([1, 0, 2, 3]);
   });
 
   it('has one column where the sheet has no range', () => {
@@ -177,7 +162,7 @@ describe('the full result at one corner', () => {
     (file: FileSheet, key: ConditionKey, runs: readonly ConditionRun[]) => (k: number) => {
       const { rangeEnd } = at(runs, key, k);
       const point = { key, ...(rangeEnd === undefined ? {} : { rangeEnd }) };
-      return resultAt(sheetOf(file), devices.n, point, deviceOf, undefined, tt, { runs });
+      return resultAt(sheetOf(file), devices.n, point, deviceOf, tt, { runs });
     };
 
   it('is the calculation of the run, with every value of the sheet', () => {
@@ -225,9 +210,9 @@ describe('the full result at one corner', () => {
     const lines = sheetOf(amplifier());
     const axes = [{ param: 'V_out', lo: '1.0', hi: '1.1' }];
     const sheet = { ...lines, operatingAxes: axes };
-    const runs = runConditions(sheet, devices.n, [tt], deviceOf, undefined, tt);
+    const runs = runConditions(sheet, devices.n, [tt], deviceOf, tt);
     expect(at(runs, tt, 0).verdict).toBe('undetermined');
     const point = { key: tt, rangeEnd: 'V_out=lo' };
-    expect(resultAt(sheet, devices.n, point, deviceOf, undefined, tt, { runs })).toBeUndefined();
+    expect(resultAt(sheet, devices.n, point, deviceOf, tt, { runs })).toBeUndefined();
   });
 });

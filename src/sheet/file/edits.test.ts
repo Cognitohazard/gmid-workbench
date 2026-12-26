@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { runConditions } from '../../corners';
+import { lineText, verdictReason } from '../describe';
 import { sheet, withNumbers } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import type { SheetResult } from '../types';
@@ -10,12 +11,14 @@ import { sizedDesign } from '../sized';
 import { structureOrigin, withParams } from '../types';
 import { wired } from './circuits.fixtures';
 import { linesOfFile } from './file.fixtures';
+import type { FileDesign, FileSheet } from './form';
+import { readSheet } from './read';
 import { device } from './sized.fixtures';
 
 const [typical] = device.keys;
 /** The result at each condition, with the table errors of what a sheet misses. */
 const run = (lines: LinedSheet, keys = device.keys): SheetResult[] =>
-  runConditions(lines, device, keys, () => device, undefined, typical).map(({ result }) => result!);
+  runConditions(lines, device, keys, () => device, typical).map(({ result }) => result!);
 
 describe('a sheet that misses a requirement', () => {
   it.each<[string, Record<string, number>, Record<string, number>]>([
@@ -61,6 +64,26 @@ const pair = (k2: number): LinedSheet =>
       { name: 'R2', kind: 'R', between: ['vdd', 'on'], value: 'k2/M3.gm' },
     ],
   });
+
+describe('a target that no gate voltage meets', () => {
+  it('is named with its number in the edited design', () => {
+    const file: FileSheet = {
+      formatVersion: 3,
+      title: 'one transistor',
+      transistors: [wired('M1', 'n', 'out in gnd gnd')],
+      imposed: { out: null, in: 'find' },
+      required: { 'M1.gm': null },
+    };
+    const said = [0.5, 0.9].map((gm) => {
+      const values = { 'M1.L': 5e-7, 'M1.W': 1e-5, 'V(out)': 0.9, 'M1.gm': gm };
+      const design: FileDesign = { formatVersion: 3, title: 'design', sheet: file.title, values };
+      const { verdict, items } = run(readSheet(file, design).lines!, [typical])[0];
+      return verdictReason(verdict!, items!).map(lineText).join(' ');
+    });
+    expect(said[0]).toMatch(/M1\.gm = 0\.5\sS/);
+    expect(said[1]).toMatch(/M1\.gm = 0\.9\sS/);
+  });
+});
 
 describe('an edit that changes what follows from what in the sized design', () => {
   it.each([

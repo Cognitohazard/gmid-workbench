@@ -34,8 +34,6 @@ import {
   type CornerSelection,
   type SpiceModelFacts,
   type LinedSheet,
-  type SheetDoc,
-  type SheetRefIndex,
 } from '@gmid/mostab-core';
 import { formerUid, tableUid } from './dashboard';
 import { TEMP_DIMENSION, dimensionRefusal } from './importscreen';
@@ -203,15 +201,13 @@ export interface SheetDevices {
 /** The devices that a sheet reads: the primary one, each that a block names, and each that a block of
  *  a declared channel type is bound to. */
 export function devicesOf(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   {
     primary,
     deviceOf,
-    refs,
   }: {
     primary: CharacterizedDevice;
     deviceOf: DeviceLookup;
-    refs: SheetRefIndex;
   },
 ): SheetDevices {
   const devices = new Map([[primary.deviceUid, primary]]);
@@ -222,7 +218,7 @@ export function devicesOf(
     bindings.push([binding, d.deviceUid]);
     devices.set(d.deviceUid, d);
   };
-  for (const { binding } of namedBindings(doc, refs).bindings) add(binding);
+  for (const { binding } of namedBindings(doc)) add(binding);
   // The devices of each channel type in the primary's process, for a block bound by its declared
   // type (bindDeclaredPolarity). Only one that answers alone can be bound, so only it is added.
   const byType = deviceOf.byPolarity;

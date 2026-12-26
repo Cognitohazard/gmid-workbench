@@ -80,7 +80,7 @@ const amp = (over: Partial<FileSheet> = {}, states: object = STATES) =>
 const doc = amp();
 const none = (): undefined => undefined;
 const runsOf = (values: Record<string, number>) =>
-  runConditions(withParams(doc, values), device, [tt, ss], none, undefined, tt);
+  runConditions(withParams(doc, values), device, [tt, ss], none, tt);
 const words: MapWords = {
   doc,
   keys: [tt],
@@ -167,7 +167,7 @@ describe('a calculated place', () => {
 
 describe('the whole map', () => {
   const mapOf = (sheet = doc): ChoiceMap =>
-    choiceMap(['L_x', 'gmid'], sheet, device, [tt], none, undefined, tt);
+    choiceMap(['L_x', 'gmid'], sheet, device, [tt], none, tt);
   const choices = [doc.params[1], doc.params[2]] as const;
 
   it('is spoken as the values of both choices and what limits them', () => {

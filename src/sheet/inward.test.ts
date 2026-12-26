@@ -12,14 +12,14 @@ import { sheet, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { DEFAULT_SETTINGS } from './settings';
 import type { Item } from './states';
-import type { SheetDoc, SheetResult } from './types';
+import type { SheetResult } from './types';
 
 const NONE = 'sqrt(-1)';
 
 /** A run that may spend at most `n` evaluations on its searches. A count is the same on every
  *  machine, so it stands for the time that a search takes. */
-const within = (n: number, doc: SheetDoc | LinedSheet, t: DeviceTable = table): SheetResult =>
-  runSheet(doc, t, undefined, undefined, {
+const within = (n: number, doc: LinedSheet, t: DeviceTable = table): SheetResult =>
+  runSheet(doc, t, undefined, {
     settings: { ...DEFAULT_SETTINGS, solveEvaluations: n },
   });
 

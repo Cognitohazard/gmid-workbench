@@ -3,18 +3,12 @@
 
 import { scalarScope } from '../expr';
 import { valueIn } from './forms';
-import { inNamesOfSheet, passedTo, type LinedSheet } from './lines';
+import { passedTo, type LinedSheet } from './lines';
 import { NO_WARN, evalScalar } from './scalar';
-import {
-  partsOf,
-  relationsOf,
-  restsOn,
-  treeOf,
-  type Level,
-  type RelationKind,
-  type SheetTree,
-} from './structure';
-import { IDENTIFIER, engineSolved, finds, holds } from './types';
+import { partsOf, type Level } from './meaning';
+import { relationsOf, restsOn, type RelationKind } from './graph';
+import { treeOf, type SheetTree } from './structure';
+import { IDENTIFIER, engineSolved, finds } from './types';
 
 /** A param that a transistor's line states a quantity by. */
 export interface StatedBy {
@@ -26,7 +20,7 @@ export interface StatedBy {
 /** The param whose value alone the transistor of `lv` states as its `quantity`, read through what each
  *  sheet above sets for it. Undefined where the transistor states an expression. */
 export function statedBy(tree: SheetTree, lv: Level, quantity: string): StatedBy | undefined {
-  let expr = lv.line?.states[quantity]?.written;
+  let expr = lv.line?.states[quantity]?.expr;
   let path = lv.path;
   while (typeof expr === 'string' && IDENTIFIER.test(expr.trim())) {
     const { kind, at, name } = tree.meaning(expr.trim(), path, false);
@@ -42,7 +36,7 @@ export function statedBy(tree: SheetTree, lv: Level, quantity: string): StatedBy
 /** The number that a sheet file types in a transistor itself, by the name that the sheet reads it by
  *  (`M1.L`). */
 function typedIn(tree: SheetTree, { line, parent }: Level, quantity: string): StatedBy | undefined {
-  const written = line && inNamesOfSheet(line) ? line.states[quantity]?.written : undefined;
+  const written = line ? line.states[quantity]?.expr : undefined;
   if (!line || !parent || !written || tree.meanings(written, parent.path).size) return undefined;
   return { at: parent, param: `${line.name}.${quantity}` };
 }
@@ -63,7 +57,7 @@ export function setterOf(tree: SheetTree, lv: Level, quantity: string): SetterOf
   const stated = quantity === 'l' ? 'L' : quantity;
   const by = statedBy(tree, lv, stated);
   const p = by?.at.params.find((q) => q.name === by.param);
-  const typed = p && !engineSolved(p) && !holds(p) && !finds(p) ? by : undefined;
+  const typed = p && !engineSolved(p) && !finds(p) ? by : undefined;
   const id = `d:${lv.path}${quantity}`;
   const nodes = tree.endsOf(id);
   const relation = nodes && relationsOf(tree.graph).get(id);
@@ -89,9 +83,9 @@ export function lengthSource(
   passed: readonly Level[] = [],
 ): LengthSource | undefined {
   const { line, parent } = lv;
-  const written = line?.states.L?.written;
+  const written = line?.states.L?.expr;
   if (!line || typeof written !== 'string' || passed.includes(lv)) return undefined;
-  return parent && inNamesOfSheet(line)
+  return parent
     ? sourceOf(written, lv, { at: parent, param: `${line.name}.L` })
     : sourceOf(written, lv, { at: lv, param: 'L' });
 
@@ -111,7 +105,7 @@ export function lengthSource(
     if (set !== undefined && above)
       return sourceOf(set, above, { at: above, param: `${member!.name}.${name}` });
     const p = at.params.find((q) => q.name === name)!;
-    if (engineSolved(p) || holds(p) || finds(p) || p.open === 'find') return { at, param: name };
+    if (engineSolved(p) || finds(p) || p.open === 'find') return { at, param: name };
     return Number.isFinite(p.value) ? { at, param: name, typed: p.value } : undefined;
   }
 }

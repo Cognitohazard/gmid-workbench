@@ -29,16 +29,16 @@ function negativeAt(circuit: SmallSignalCircuit | undefined): Solved | undefined
 }
 
 /**
- * Whether the conductances of a sheet file show that its circuit leaves the operating point that its searches
+ * Whether the conductances of a sheet show that its circuit leaves the operating point that its searches
  * found, with the reads of the tables as they are.
  *
  * They never show it where a feedback loop outside the sheet holds a node. The loop can keep the circuit at the
  * point, and the sheet gives neither its gain nor the way that it moves its port.
  */
 export function leavesPoint(circuit: Circuit, found: Readonly<Record<string, number>>): boolean {
-  const { isFromFile, top } = circuit.tree;
+  const { top } = circuit.tree;
   const hasLoop = Object.keys((top.at as LinedSheet).feedback ?? {}).length > 0;
-  return isFromFile && !hasLoop && !!negativeAt(conductancesAt(circuit, found));
+  return !hasLoop && !!negativeAt(conductancesAt(circuit, found));
 }
 
 /**

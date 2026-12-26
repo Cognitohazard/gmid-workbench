@@ -122,10 +122,8 @@ Why these bands:
   sheet reads a smooth curve through the stored points. The largest difference in the last run is
   1.8 %, where a pinned gate magnifies a small error. 5 % admits that, and nothing a wiring or
   sizing mistake would produce.
-- **Voltages, 10 mV.** The tolerance the sheet's own wiring check closes loops to (the
-  setting `closureTol` in "Solver settings" of docs/sheet-format.md): the resolution its
-  bias plans are written to. The largest difference in the last run is 1.5 mV, at the same pinned
-  gate. Every other voltage is within 0.3 mV.
+- **Voltages, 10 mV.** The largest difference in the last run is 1.5 mV, at the same pinned gate.
+  Every other voltage is within 0.3 mV.
 - **Gain and output resistance, 10 %.** Each rests on output conductances, a derivative that a table
   resolves less well than the current. 10 % admits an interpolation error, and not a term missing
   from a formula (the body effect is 15 to 25 % of a cascode's transconductance here).

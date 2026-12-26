@@ -9,7 +9,7 @@ import { amplifier } from './file.fixtures';
 import type { FileSheet } from './form';
 import { asValue } from './held';
 import { copyOf } from './library';
-import { OLDER_LIBRARY as OLDER } from './older.fixtures';
+import { OLDER_LIBRARY as OLDER } from './convert/older.fixtures';
 import { openSheet, type Examples } from './open';
 import { projectOf } from './pair';
 import { readSheet } from './read';

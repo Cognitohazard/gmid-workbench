@@ -239,7 +239,8 @@ is `formatQuantity` and `formatDisplay` in `src/units/`, and `valueText` and `fi
 - A value has four significant figures and an SI prefix on its unit, for example `750 mV` or
   `3.168 MHz`.
 - A no-break space (`UNIT_SPACE`) joins a number to its unit, so a line never breaks between `20`
-  and `mV`. A field uses an ordinary space, because you type and copy its text.
+  and `mV`. A field uses an ordinary space, because you type and copy its text. A unit never breaks
+  either, also after the slash in `nV/√Hz`.
 - A negative number on the screen uses the true minus sign U+2212 (`MINUS`). A netlist or an export
   uses the ASCII hyphen, because a program reads it.
 - A pure number has no prefix, so it reads `0.5179` and not `517.9 m`. A prefix with no unit after
@@ -416,6 +417,12 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   numbers, the ✗ and the red margin of the row show at once, because they are calculated. Only a miss that the
   error can still change waits, so a final verdict never changes by itself. A screen reader hears only the final
   one, because the badge is marked busy until then. If the calculation of the error fails, the number decides.
+- **A verdict on the screen always belongs to the values on the screen.** After a change, the badge reads
+  `updating…` in grey until the design with the new values is calculated, whatever the last verdict was. It keeps
+  its width, so the row of the title doesn't move. The count of the corners and the verdict line keep their words
+  in grey, and so do the verdicts of the corners below the equations. This starts after 200 ms, so a faster result
+  replaces the last one directly. If the calculation stops on an error, the badge reads `— not calculated`, and
+  the last verdict doesn't come back.
 - **An undetermined or infeasible design** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
 
@@ -447,6 +454,7 @@ glyph, border and fill, so you can tell them apart without colour:
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate, or whose verdict waits for the table error.
+- `.v-old` has no glyph and a plain grey border. It reads `updating…` while the verdict of new values is calculated.
 
 ### The table error
 
@@ -596,7 +604,9 @@ these groups:
 
 - `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
   Transistors that take their sizes from one another stand together, under `matched pair`,
-  `current mirror` or the like. A row then says `as M1` in place of a field, also while the length of M1
+  `current mirror` or the like. Where the connections show neither, the words are `same size`, or
+  `tied widths` where one width is a multiple of another. The column of the names is as wide as the
+  longest one, up to 6.5rem, so a name stays on one line. A row then says `as M1` in place of a field, also while the length of M1
   is empty or an expression. `untie` gives each of them a length and a size of its own. Where the
   circuit already gives the gm/ID, that size is a width, which is then left to set or follows from the
   rest. A transistor that takes only its length from another one gets its own with a click on `as M1`.
@@ -611,7 +621,8 @@ these groups:
   `untie` gives the second input a value of its own, with the same number. In the row of the second
   input, `tie` gives it the value of the first one, so the two have one row again.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
-- `Blocks` has the values that the sheet gives to each block. A value has one field, so the row of a block
+- `Blocks` has the values that the sheet gives to each block, by the name of the quantity, as in
+  `gm/ID of ref`. A value has one field, so the row of a block
   leaves out each one that has its field elsewhere, such as the supply.
 
 Below the equations, the left column can also ignore the drain effects of the transistors and show the
@@ -2016,14 +2027,11 @@ They close with it. Stored data in the settings lists each of them.
 
 ### The comparison with a netlist
 
-The line under the checks that says `wiring clean` also has the action `compare with a netlist`
-(`[data-netlist-compare]`). A sheet with a circuit in format version 3 has this action in the list of
-[`Compare`](#two-designs-side-by-side) instead. A sheet that is not a circuit has no such line, so it has
-no action. The action opens the file picker at once, and the dialog behind it also takes pasted text
-(`NetlistDialog.svelte`).
+The list of [`Compare`](#two-designs-side-by-side) has the action `a netlist…`. It opens the file picker at
+once, and the dialog behind it also takes pasted text (`NetlistDialog.svelte`).
 
-After a comparison, its result stands on the line that says `wiring clean`, and it opens the dialog
-again:
+After a comparison, its result stands on the line that says `wiring clean` (`[data-netlist-compare]`), and it
+opens the dialog again:
 
 - `✓ same circuit as ota.spice` uses `--ok`. It shows only when nothing differs, each port and each
   device type is checked, each size could be compared and each line of the file was read.
@@ -2358,7 +2366,7 @@ a line under the header names the table and asks you to load its file again. Unt
 the table as not loaded, so it never uses another table in its place.
 Appearance sets the theme to follow the system, or to light or dark.
 
-The Solver section lists the seven settings of the engine and the two bounds of the Picker, each
+The Solver section lists the six settings of the engine and the two bounds of the Picker, each
 with its default (`SolverSettings.svelte`). The browser stores only a value that differs from its
 default, so a bench at its defaults stores nothing (`solver.svelte.ts`). Each setting has its own
 Reset button, and one more button resets them all. The settings of the engine are counts and
@@ -2452,9 +2460,7 @@ A sheet that is not imported gives its first error. An error of the netlist, of 
 sizing of a device has its cause and its fix, in the words that the panel uses for the same error
 (`inWordsOfCause` in `src/sheet/items.ts`).
 
-The wiring line says `wiring clean` only when the wiring check made every comparison. If it found
-nothing but could not compare the placements of a device, the line says `wiring partly checked` in
-the neutral style of `wiring not checked`. The notes then name the device and the reason.
+The wiring line says `wiring clean` where the wiring check has nothing to report.
 
 A check row names its check. If the check has no number, the reason in the row starts with `Not
 calculated, because` and does not repeat the name.

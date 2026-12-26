@@ -6,7 +6,7 @@ import { apart, settings } from './circuits.fixtures';
 import type { FileSheet } from './form';
 import { readSheet } from './read';
 import type * as Currents from '../currents';
-import { evaluateLines } from '../eval';
+import { evaluateSheet } from '../eval';
 import { table, wholeFile } from '../library.fixtures';
 import type { SheetResult } from '../types';
 
@@ -25,7 +25,7 @@ vi.mock('../currents', async (original) => {
 beforeEach(() => void (tried.count = 0));
 
 const calculated = (file: FileSheet): SheetResult =>
-  evaluateLines(readSheet(file).lines!, table, undefined, { settings, rangePoint: 'none' });
+  evaluateSheet(readSheet(file).lines!, table, undefined, { settings, rangePoint: 'none' });
 /** A file whose choices are empty where `isEmpty` says so. */
 const without = (file: FileSheet, isEmpty: (name: string, i: number) => boolean): FileSheet => ({
   ...file,

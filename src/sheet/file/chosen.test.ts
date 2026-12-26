@@ -98,7 +98,7 @@ describe('of two values that meet the same target', () => {
 
   it('gives the same value as a run that is one of many, which has no table error', () => {
     const file = loaded({ checks: [limit('V(out)', '<=', 1)] });
-    const trial = runSheet(linesOfFile(file), table, undefined, undefined, { trial: true });
+    const trial = runSheet(linesOfFile(file), table, undefined, { trial: true });
     expect(trial.values).toEqual(run(file).values);
   });
 

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { boundsOf } from './bounds';
 import { readSheet, type FileSheet } from './file';
-import { evaluateLines } from './eval';
+import { evaluateSheet } from './eval';
 import { ota, settings, sizesOf, wired } from './file/circuits.fixtures';
 import { LIBRARY, table, wholeFile } from './library.fixtures';
 
@@ -88,7 +88,7 @@ describe('the rounding of the bounds', () => {
     );
   const outcomeOf = (file: FileSheet) => {
     const by = { rangePoint: 'none' as const, settings };
-    const { verdict } = evaluateLines(readSheet(file).lines!, table, undefined, by);
+    const { verdict } = evaluateSheet(readSheet(file).lines!, table, undefined, by);
     return {
       verdict: verdict!.verdict,
       outside: verdict!.failed.filter(({ cause }) => cause.kind === 'outside-range'),
@@ -152,7 +152,7 @@ describe('an empty value', () => {
     'never rules out the design that it was taken from: %s',
     (path) => {
       const file = wholeFile(path);
-      const res = evaluateLines(readSheet(file).lines!, table, undefined, {
+      const res = evaluateSheet(readSheet(file).lines!, table, undefined, {
         settings,
         rangePoint: 'none',
       });

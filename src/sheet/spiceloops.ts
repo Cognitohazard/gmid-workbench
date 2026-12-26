@@ -51,8 +51,8 @@ function movesIn(
   // The body of a transistor only adds to what its source does, so a table without gmb gives the same
   // direction.
   const terms = [
-    ...net.devices.flatMap(({ path, placements, quantities }) =>
-      placements.flatMap((on) => transistorTerms(path, on, { gmb: 0, ...quantities })),
+    ...net.devices.flatMap(({ path, on, quantities }) =>
+      transistorTerms(path, on, { gmb: 0, ...quantities }),
     ),
     ...net.elements.flatMap(({ name, kind, between, value }) =>
       kind === 'R' ? componentTerms(name, kind, between, value ?? NaN) : [],

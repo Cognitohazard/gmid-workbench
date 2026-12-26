@@ -121,12 +121,10 @@ export interface Design {
   readonly verdict?: AnyVerdict;
 }
 
-/** A sheet and its design with the lines, the count and the rows, or undefined where they can't be read. */
-export function countedDesign(
-  pair: sheetFile.Pair,
-): { readonly counted: CountedFile; readonly rows: FileRows } | undefined {
+/** A sheet and its design with the lines, the count and the rows. */
+export function countedDesign(pair: sheetFile.Pair): Pick<Design, 'counted' | 'rows'> {
   const counted = countedOf(pair);
-  return counted && { counted, rows: fileRows(counted) };
+  return { counted, rows: fileRows(counted) };
 }
 
 /** The verdict of a design beside another one, whose misses are not compared with the error of the table. */
@@ -349,13 +347,8 @@ export function resultRows(one: Design, other: Design, isOneSheet: boolean): Res
  *  have one row. */
 export function widthRows(one: Design, other: Design): ResultRow[] {
   const [a, b] = [one, other].map(
-    ({ result, counted }) =>
-      new Map(
-        (result ? sizedDevices(counted.lines, result) : []).map((t: SizedTransistor) => [
-          t.device,
-          t.W,
-        ]),
-      ),
+    ({ result }) =>
+      new Map((result ? sizedDevices(result) : []).map((t: SizedTransistor) => [t.device, t.W])),
   );
   const names = new Map<string, string[]>();
   for (const name of new Set([...a.keys(), ...b.keys()])) {

@@ -13,9 +13,6 @@ import { libraryEntries } from './library.fixtures';
 import type { FileSheet } from './file';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
-import { olderForm } from './lines.fixtures';
-import { sanitizeSheet } from './load';
-import type { SheetDoc } from './types';
 
 const file: FileSheet = {
   formatVersion: 3,
@@ -137,48 +134,6 @@ describe('labels and units of a sheet', () => {
     expect(checkLabelOf(outer, 'tail.M1.region')).toBe('saturation of tail.M1');
     expect(checkSideText(tail('saturation'), 'M1.region', 0.1589)).toBe('158.9\u00a0mV');
     expect(checkSideText(outer, 'tail.M1.region', 0.2695)).toBe('269.5\u00a0mV');
-  });
-
-  describe('a sheet of the older form', () => {
-    const inner = olderForm({
-      title: 'inner',
-      params: [{ name: 'Av_target', label: 'gain', value: 15, unit: 'V/V', displayUnit: 'dB' }],
-      equations: [{ name: 'Av', expr: '20', unit: 'V/V' }],
-      checks: [
-        { id: 'gain-spec', label: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_target' },
-        { id: 'margin', kind: 'advisory', lhs: 'Av - 1', op: '>=', rhs: '0.1', unit: 'V' },
-      ],
-    } satisfies SheetDoc as SheetDoc);
-
-    it('can state the unit of a check', () => {
-      expect(checkUnit(inner, inner.checks[1])).toBe('V');
-      expect(checkSideText(inner, 'margin', 0.1)).toBe('100\u00a0mV');
-    });
-
-    it('keeps labels and display units through the loader', () => {
-      const lost: string[] = [];
-      const out = sanitizeSheet(JSON.parse(JSON.stringify(inner)), 0, lost);
-      expect(lost).toEqual([]);
-      expect(out?.params[0]).toMatchObject({ label: 'gain', displayUnit: 'dB' });
-      expect(out?.checks[0]).toMatchObject({ label: 'gain' });
-      expect(out?.checks[1]).toMatchObject({ unit: 'V' });
-    });
-
-    it('names the region of a block, and reads a block that only refers to a sheet', () => {
-      const outer = olderForm({
-        title: 'outer',
-        params: [],
-        equations: [],
-        checks: [],
-        blocks: [
-          { name: 'amp', doc: inner },
-          { name: 'lib', ref: 'x/y' },
-        ],
-      } satisfies SheetDoc as SheetDoc);
-      expect(checkLabelOf(outer, 'amp.region')).toBe('region of amp');
-      expect(checkLabelOf(outer, 'lib.gain-spec')).toBe('lib.gain-spec');
-      expect(checkLabelOf(outer, 'lib.gain-spec', () => inner)).toBe('gain of lib');
-    });
   });
 
   it('gives every field and check of every shipped sheet a label', () => {

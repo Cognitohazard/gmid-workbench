@@ -13,13 +13,11 @@ import {
   checkUnitOf,
   runSheet,
   sweepSheet,
-  validateSheet,
   widthsNotCheckedText,
   widthsOf,
 } from './index';
 import { linesOfFile, linesOnTables, m1Of, oneTransistor } from './file/file.fixtures';
 import type { FileSheet } from './file';
-import { olderForm } from './lines.fixtures';
 
 const nm = 1e-9;
 /** The width that the table is simulated at. */
@@ -168,27 +166,6 @@ describe('the smallest width of a transistor', () => {
       'It is 310 nm wide, and the smallest width of its table is 420 nm.',
     ]);
     expect(said(one(310 * nm))[0]).toBe('Transistor M1 is too narrow to be drawn.');
-  });
-
-  it('keeps its name for itself', () => {
-    const own = olderForm({
-      title: 'one',
-      formatVersion: 2,
-      nodes: 'none',
-      params: [],
-      givens: { gm_id: '12', W: '0.8u', L: '0.5u', vds: '0.6' },
-      equations: [],
-      checks: [{ id: MIN_WIDTH_CHECK_ID, kind: 'spec', lhs: 'W', op: '>=', rhs: '1u' }],
-    });
-    expect(validateSheet(own).find((w) => w.severity === 'error')?.message).toMatch(
-      /^check id "min-width" is the id of the check/,
-    );
-    // In a sheet file, the check belongs to the transistor, so the name is free.
-    const none = linesOfFile({
-      ...one(800 * nm),
-      checks: [{ id: MIN_WIDTH_CHECK_ID, kind: 'critical', lhs: 'M1.W', op: '>=', rhs: 1e-6 }],
-    });
-    expect(validateSheet(none).filter((w) => w.severity === 'error')).toEqual([]);
   });
 
   it('has a curve in a sweep, where the table gives the width', () => {

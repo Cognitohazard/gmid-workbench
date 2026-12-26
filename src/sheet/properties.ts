@@ -10,28 +10,25 @@ import { DERIVED_FORMS } from '../derive';
 import { SMALL_SIGNAL_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import type { DeviceResolver } from './circuit';
-import { evaluateLines } from './eval';
-import { placedDevices } from './flat';
-import { operatingPointOf } from './report';
+import { evaluateSheet } from './eval';
 import { namedResults } from './sensitivity';
 import type { Settings } from './settings';
 import { incompleteReason, outsideMessage } from './describe';
 import {
+  withFound,
   childPath,
   devicesIn,
-  OWN_DEVICE,
   outsideIn,
   solvedValuesIn,
   treeCheckResults,
   withoutRange,
-  type SheetDoc,
   type SheetBlockReport,
   type SheetResult,
-  type SizingReport,
 } from './types';
-import { asLines, type LinedSheet } from './lines';
-import { partsOf, reach, relationsOf, treeOf, type StructureRelation } from './structure';
-import { openedSheet, type SheetRefIndex } from './resolve';
+import { type LinedSheet } from './lines';
+import { partsOf } from './meaning';
+import { reach, relationsOf, type StructureRelation } from './graph';
+import { treeOf } from './structure';
 import { givesValue } from './items';
 import { isComplete } from './states';
 import { validateSheet } from './validate';
@@ -40,7 +37,6 @@ import { validateSheet } from './validate';
 export const PROPERTY_FACTOR = 1.01;
 
 export interface PropertyOptions {
-  refs?: SheetRefIndex;
   settings?: Settings;
 }
 
@@ -59,10 +55,6 @@ export interface PropertyColumn {
   key: string;
   /** The property at the design, where the sheet reads it as a value; absent otherwise. */
   base?: number;
-  /** How many places one sizing of this device stands in, where its block places it more than once
-   *  (a matched pair written once, see SheetNodes): the property moves in all of them together, so
-   *  the column cannot answer for one side of the pair. */
-  placements?: number;
   results: ({ name: string } & PropertyCell)[];
   /** A requirement's cell is for its left side, or for its right side (`side: 'right'`) where only
    *  that side moves with the property. */
@@ -91,12 +83,9 @@ export interface PropertySensitivities {
  * central difference of two evaluations with the property `PROPERTY_FACTOR` times larger and
  * smaller, every solved value of the design imposed (EvaluateOptions.imposed) so nothing is searched
  * again. Two evaluations per column on top of the base one; an on-demand readout.
- *
- * One sizing placed twice is one device here: its property moves in both placements together, so
- * the view cannot answer for one side of a pair.
  */
 export function devicePropertySensitivities(
-  doc: SheetDoc | LinedSheet,
+  doc: LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: PropertyOptions = {},
@@ -108,15 +97,12 @@ export function devicePropertySensitivities(
     solvedReads: [],
     error,
   });
-  const r = openedSheet(doc, opts.refs);
-  if (
-    r.warnings.some((w) => w.severity === 'error') ||
-    validateSheet(r.doc).some((w) => w.severity === 'error')
-  )
+  const sheet = withFound(doc);
+  if (validateSheet(sheet).some((w) => w.severity === 'error'))
     return empty('The sheet does not validate, so it has no formulas to read.');
-  const probeDoc = withoutRange(r.doc);
+  const probeDoc = withoutRange(sheet);
   const settings = opts.settings;
-  const base = evaluateLines(probeDoc, table, resolveDevice, { settings, operatingPoint: true });
+  const base = evaluateSheet(probeDoc, table, resolveDevice, { settings, operatingPoint: true });
   const baseOutside = outsideIn(base);
   if (baseOutside.length)
     return empty(
@@ -130,7 +116,7 @@ export function devicePropertySensitivities(
   // property moves is a requirement on voltages or regions, refused below once the probes show it.
   const refused: { name: string; why: string }[] = [];
   const results: string[] = [];
-  for (const { name } of namedResults(r.doc, base)) {
+  for (const { name } of namedResults(sheet)) {
     if (Object.hasOwn(imposed, name))
       refused.push({
         name,
@@ -143,24 +129,22 @@ export function devicePropertySensitivities(
 
   const columns: PropertyColumn[] = [];
   const moved = new Set<string>();
-  for (const { device, point, placements } of sizedDevices(r.doc, base)) {
+  for (const { device, point } of sizedDevices(base)) {
     if (!point) continue;
-    const placed = placements > 1 ? { placements } : {};
     for (const key of SMALL_SIGNAL_KEYS) {
       if (!(key in point)) {
         columns.push({
           device,
           key,
-          ...placed,
           results: [],
           checks: [],
-          error: `The table of ${deviceWords(device)} holds no ${key} column.`,
+          error: `The table of ${device} holds no ${key} column.`,
           notInTable: true,
         });
         continue;
       }
       const at = (factor: number): SheetResult =>
-        evaluateLines(probeDoc, table, resolveDevice, {
+        evaluateSheet(probeDoc, table, resolveDevice, {
           settings,
           imposed,
           perturb: { device, key, factor },
@@ -172,10 +156,9 @@ export function devicePropertySensitivities(
         columns.push({
           device,
           key,
-          ...placed,
           results: [],
           checks: [],
-          error: `The sheet does not evaluate with ${key} of ${deviceWords(device)} moved.`,
+          error: `The sheet does not evaluate with ${key} of ${device} moved.`,
         });
         continue;
       }
@@ -188,16 +171,15 @@ export function devicePropertySensitivities(
         columns.push({
           device,
           key,
-          ...placed,
           results: [],
           checks: [],
-          error: `${key} of ${deviceWords(device)} could not be moved, so this column is not read.`,
+          error: `${key} of ${device} could not be moved, so this column is not read.`,
         });
         continue;
       }
       const cell = (v0: number, v1?: number, v2?: number, what = ''): PropertyCell => {
         if (v1 === undefined || v2 === undefined)
-          return { why: `${what} has no value with ${key} of ${deviceWords(device)} moved.` };
+          return { why: `${what} has no value with ${key} of ${device} moved.` };
         if (v1 === v0 && v2 === v0) return { relPerPct: 0 };
         if (!Number.isFinite(v0) || v0 === 0)
           return { why: `${what} is zero at the design, so it has no relative change.` };
@@ -208,7 +190,6 @@ export function devicePropertySensitivities(
       const col: PropertyColumn = {
         device,
         key,
-        ...placed,
         ...(Number.isFinite(point[key]) ? { base: point[key] } : {}),
         results: results.map((name) => {
           if (!givesValue(base, name)) return { name, why: `${name} is withheld at the design.` };
@@ -261,38 +242,28 @@ export function devicePropertySensitivities(
       });
   }
   for (const c of columns) c.checks = c.checks.filter((k) => moved.has(k.id));
-  return { columns, rows: { results, checks }, refused, solvedReads: solvedReads(r.doc) };
+  return { columns, rows: { results, checks }, refused, solvedReads: solvedReads(sheet) };
 }
 
-/** A device path as a sentence names it: the sheet's own device, or a block by its path. */
-export const deviceWords = (device: string): string =>
-  device === OWN_DEVICE ? 'the sheet’s own device' : device;
-
-/** A transistor that a run sized, by path as findings name it: one width and length, in as many places
- *  as its nodes are written. */
+/** A transistor that a run sized, by path as findings name it. */
 export interface SizedTransistor {
   readonly device: string;
   readonly W: number;
   readonly L: number;
-  readonly placements: number;
-  /** The quantities its table gave (see operatingPointOf). Absent for a block of a run that did not
+  /** The quantities that its table gave (SheetBlockReport.point). Absent for a block of a run that did not
    *  keep them (RunOptions.operatingPoint). */
   readonly point?: Record<string, number>;
 }
 
-/** Every transistor that the run `base` of `doc` sized. `doc` has its blocks resolved. */
-export function sizedDevices(doc: SheetDoc | LinedSheet, base: SheetResult): SizedTransistor[] {
-  const placed = placedDevices(treeOf(asLines(doc)).levels.values());
-  const places = new Map(placed.map((d) => [d.name, d.placements?.length]));
+/** Every transistor that the run `base` sized. */
+export function sizedDevices(base: SheetResult): SizedTransistor[] {
   const out: SizedTransistor[] = [];
-  const add = (device: string, { W, L }: SizingReport, point: SizedTransistor['point']): void => {
-    out.push({ device, W, L, placements: places.get(device) ?? 1, ...(point ? { point } : {}) });
-  };
-  if (base.sizing?.ok) add(OWN_DEVICE, base.sizing, operatingPointOf(base.values, base.sizing));
   const walk = (reports: readonly SheetBlockReport[] | undefined, path: string): void => {
     for (const rep of reports ?? []) {
       const at = childPath(path, rep.name);
-      if (rep.sizing?.ok) add(at, rep.sizing, rep.point);
+      const { sizing, point } = rep;
+      if (sizing?.ok)
+        out.push({ device: at, W: sizing.W, L: sizing.L, ...(point ? { point } : {}) });
       walk(rep.blocks, at);
     }
   };
