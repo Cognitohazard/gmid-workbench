@@ -171,11 +171,15 @@ function feedsThroughResistors(
  */
 export type NodeRule = 'held' | 'fed' | 'stuck' | 'balanced' | 'idle' | 'part';
 
+interface NodeCurrents {
+  readonly currents: readonly NodeCurrent[];
+  readonly rule: NodeRule;
+  /** The currents of all the nodes that count as one with a `stuck` node. */
+  readonly together?: readonly NodeCurrent[];
+}
+
 /** The nodes that direct current can reach, each with its currents and how they are read. */
-export function nodeRules(
-  flat: FlatCircuit,
-  currentOf: SourceValue,
-): Map<string, { readonly currents: readonly NodeCurrent[]; readonly rule: NodeRule }> {
+export function nodeRules(flat: FlatCircuit, currentOf: SourceValue): Map<string, NodeCurrents> {
   const at = currentsAt(flat);
   const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
   const oneWay = oneWayNodes(flat, at, currentOf);
@@ -196,8 +200,13 @@ export function nodeRules(
     if (ports.has(w)) return 'fed';
     return currents.every(eitherWay) || nodes.some((x) => ports.has(x)) ? 'balanced' : 'stuck';
   };
-  const rules = new Map<string, { currents: readonly NodeCurrent[]; rule: NodeRule }>();
-  for (const [w, currents] of at) rules.set(w, { currents, rule: ruleOf(w, currents) });
+  const rules = new Map<string, NodeCurrents>();
+  for (const [w, currents] of at) {
+    const rule = ruleOf(w, currents);
+    const nodes = rule === 'stuck' && oneWay.get(w);
+    const together = nodes && [...at].flatMap(([x, all]) => (nodes.includes(x) ? all : []));
+    rules.set(w, { currents, rule, ...(together && { together }) });
+  }
   for (const w of nodesOf(voltagesJoined(flat)))
     if (!at.has(w) && !held.has(w) && !parts.has(w))
       rules.set(w, { currents: [], rule: flat.feeds.has(w) ? 'fed' : 'idle' });

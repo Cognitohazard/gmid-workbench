@@ -523,7 +523,7 @@ export class Relations {
         (isSupply(w, transistors) ||
           (portsOf(flat.sheets[0]).includes(w) &&
             !currents.some((c) => 'device' in c && c.device.on.d === w))));
-    for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
+    for (const [w, { currents, rule, together = currents }] of nodeRules(flat, () => 1)) {
       if (w === GROUND) continue;
       if (rule === 'idle') {
         enter(w, rule);
@@ -533,9 +533,9 @@ export class Relations {
       const kind = isFed || loose.has(w) ? 'fed' : rule === 'part' ? 'part' : 'balanced';
       enter(w, kind);
       const { sheet, name } = this.nodes.get(w)!;
-      if (rule === 'stuck' && !loose.has(w) && !currents.some(isAgainst))
+      if (rule === 'stuck' && !loose.has(w) && !together.some(isAgainst))
         this.stuck.set(w, {
-          about: oneWayAt(`${sheet}${name}`, currents),
+          about: oneWayAt(`${sheet}${name}`, together),
           ...(currents.some((c) => 'device' in c && c.device.on.g === w) && {
             currents: currents.map(currentId),
           }),

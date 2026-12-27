@@ -42,10 +42,15 @@ function turnedBy(cause: Cause, path: readonly string[]): readonly string[] {
   }
 }
 
-/** The transistors that leave a calculation without a design, because their current would flow against their
- *  drawing. */
-const turnedIn = (items: readonly Item[]): string[] => [
-  ...new Set(items.flatMap((i) => (i.status === 'failed' ? turnedBy(i.cause, i.path) : []))),
+/** The transistors that leave an item without a value, because their current would flow against their drawing. A
+ *  search does not always name them, so `known` has those that the circuit shows. */
+const stopping = (i: Item, known: readonly string[] = []): readonly string[] =>
+  i.status === 'failed'
+    ? [...turnedBy(i.cause, i.path), ...(i.kind === 'search' ? known : [])]
+    : [];
+
+const turnedIn = (items: readonly Item[], known?: readonly string[]): string[] => [
+  ...new Set(items.flatMap((i) => stopping(i, known))),
 ];
 
 /** A value from outside that is at an end of its operating range. */
@@ -62,6 +67,8 @@ export interface TurnsAsked {
   readonly items: readonly Item[];
   /** Each value from outside that is at an end of its range there. */
   readonly ends: readonly EndOfRange[];
+  /** The transistors whose current is known to flow against their drawing at that end. */
+  readonly known: readonly string[];
   /** The sheet at that end, or with another value of its only `ends`, where some transistors may conduct both
    *  ways. */
   readonly calculate: (marked: readonly string[], value?: number) => SheetResult;
@@ -70,15 +77,15 @@ export interface TurnsAsked {
 /** The items of an end of an operating range. Where an item fails because the current of a transistor turns round on
  *  the way from the design point, its cause says so. */
 export function withTurns(asked: TurnsAsked): readonly Item[] {
-  const { items } = asked;
-  const stoppedBy = turnedIn(items);
+  const { items, known } = asked;
+  const stoppedBy = turnedIn(items, known);
   if (!stoppedBy.length) return items;
   const turns = turnsAt(asked, stoppedBy);
   const isTurned = (device: string): boolean => turns.some((turn) => turn.device === device);
   const cause: Cause = { kind: 'turns-round', data: turns };
   const changed = new Map(
     items.flatMap((i) =>
-      i.status === 'failed' && turnedBy(i.cause, i.path).some(isTurned)
+      i.status === 'failed' && stopping(i, known).some(isTurned)
         ? [[keyOf(i), { ...i, cause }] as const]
         : [],
     ),

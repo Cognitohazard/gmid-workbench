@@ -32,6 +32,8 @@ export interface DirectionNote {
   /** What helps: the other drawing of the transistor, where it is right for the whole sheet, and the mark that its
    *  current flows both ways. Empty for a transistor that has the mark. */
   readonly helps: readonly ('swap' | 'mark')[];
+  /** The note says why the transistor has no size, as the finding about it does. */
+  readonly isReason?: true;
 }
 
 type SearchRead = SearchData & Partial<Pick<NoSolutionRead, 'ends'>>;
@@ -92,9 +94,11 @@ export function directionNotes(
 
   const notesIn = (cause: Cause, path: readonly string[]): DirectionNote[] => {
     const own = path.join(PATH_SEP);
+    const asReason = (notes: readonly DirectionNote[]): DirectionNote[] =>
+      notes.map((note) => ({ ...note, isReason: true }));
     switch (cause.kind) {
       case 'exchanged':
-        return against(own, ['swap', 'mark'], true);
+        return asReason(against(own, ['swap', 'mark'], true));
       case 'no-solution':
       case 'no-crossing':
       case 'none-in-range':
@@ -122,14 +126,14 @@ export function directionNotes(
           ),
         );
       case 'outside-table':
-        return onBody(own, cause.data, true);
+        return asReason(onBody(own, cause.data, true));
       case 'cannot-evaluate': {
         const { sizing, unevaluable } = cause.data;
         if (unevaluable) return atPoints(unevaluable.at, path);
         // The line states the current with a minus sign, so the other drawing would not help.
         const isAgainst =
           sizing?.isGiven && !sizing.flows && sizing.quantity === 'id' && sizing.value < 0;
-        return isAgainst ? against(own, ['mark'], true) : [];
+        return isAgainst ? asReason(against(own, ['mark'], true)) : [];
       }
       default:
         return [];

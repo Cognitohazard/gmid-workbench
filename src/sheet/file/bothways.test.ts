@@ -1,12 +1,13 @@
 // Transistors that may conduct in both directions. A MOSFET is symmetric, so no number of the circuit may depend on
 // which end the sheet draws as the drain. The sheets are calculated on the synthetic device.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { drainCapacitances, signedMirrorDemo, withColumns } from '../../demo';
 import { generateEkvDevice } from '../../demo/ekv';
 import { columnOf } from '../../read';
 import type { DeviceTable } from '../../types';
 import { UNIT_SPACE } from '../../units';
+import { Calculation } from '../calculate';
 import type { DeviceResolver } from '../circuit';
 import {
   describe as textOf,
@@ -446,6 +447,7 @@ describe('a current that turns round inside an operating range', () => {
     const found = withTurns({
       ...{ tree: treeOf(doc), items: items! },
       ends: [{ param: 'V_in', unit: 'V', design: 0.6, end: 0.4, size: 0.3 }],
+      known: [],
       calculate: (marked, value = 0.4) => {
         const res = run(at(marked.length ? {} : unmarked, value));
         return value > 0.45 && value < 0.55 ? { ...res, blocks: [] } : res;
@@ -602,6 +604,84 @@ describe('the note at a transistor', () => {
     expect(notesOf(circuit(IN, switches, { elements }))).toEqual([
       ['M1 out in', says('below 0 V', 'goes below 0 V')],
     ]);
+  });
+
+  it('has the reason that a transistor has no size, or only says what was not tried', () => {
+    const reasons = (file: FileSheet) =>
+      directionNotes(linesOfFile(file), read(file)).map(({ device, isReason }) => [
+        device,
+        !!isReason,
+      ]);
+    const at = (levels: object, over: object, nodes = 'in ck out gnd') =>
+      circuit({ in: 0.45, ck: VDD, ...levels }, [sw('M1', 'n', nodes, over)]);
+    const known = { out: 0.5 };
+    expect(reasons(at(known, plainly))).toEqual([['M1', true]]);
+    expect(reasons(at(known, {}, 'in ck out out'))).toEqual([['M1', true]]);
+    const typed = { ...plainly, W: undefined, id: -1e-5, region: 'none' };
+    expect(reasons(at(known, typed))).toEqual([['M1', true]]);
+    const meeting = ['in ck out gnd', 'ref ck out gnd'].map((x, i) =>
+      sw(`M${i + 1}`, 'n', x, plainly),
+    );
+    expect(reasons(circuit(IN, meeting))).toEqual([
+      ['M1', false],
+      ['M2', false],
+    ]);
+  });
+
+  describe('in a chain of three switches', () => {
+    /** The switches from `in` over `a` and `b` to `ref`. Those of `flipped` have their drain and source swapped. */
+    const chain = (V_in: unknown, flipped: string, marked: string, more: object = {}) =>
+      circuit(
+        { in: V_in, ck: VDD, ref: 0.5 },
+        ['in a', 'a b', 'b ref'].map((ends, i) => {
+          const [from, to] = flipped.includes(`${i + 1}`)
+            ? ends.split(' ').reverse()
+            : ends.split(' ');
+          const over = marked.includes(`${i + 1}`) ? {} : plainly;
+          return sw(`M${i + 1}`, 'n', `${from} ck ${to} gnd`, { W: 5e-6, ...over });
+        }),
+        {
+          elements: [part('C', 'C1', 'a', 'gnd', 1e-12), part('C', 'C2', 'b', 'gnd', 1e-12)],
+          ...more,
+        },
+      );
+    const named = (file: FileSheet): string[] => notesOf(file).map(([at]) => at.split(' ')[0]);
+
+    it.each([
+      { marked: '1', names: ['M2', 'M3'] },
+      { marked: '2', names: ['M1', 'M3'] },
+      { marked: '13', names: ['M2'] },
+    ])(
+      'names $names where the current is against them and $marked have the mark',
+      ({ marked, names }) => {
+        expect(named(chain(0.4, '', marked))).toEqual(names);
+      },
+    );
+
+    it.each(['1', '3', '12', '23'])(
+      'names both ends where only M2 has the mark, with %s swapped',
+      (flipped) => {
+        expect(named(chain(0.4, flipped, '2')).sort()).toEqual(['M1', 'M3']);
+      },
+    );
+
+    it.each([
+      { marked: '13', names: ['M2'] },
+      { marked: '23', names: ['M1'] },
+    ])('names $names at the end of a range where $marked have the mark', ({ marked, names }) => {
+      const V_in = { name: 'V_in', owner: 'spec', value: 0.6, unit: 'V' };
+      const params = [{ ...V_in, operatingRange: { min: 0.4, max: 0.7 } }];
+      const notes = notesOf(chain('V_in', '', marked, { params }));
+      expect(notes.map(([at]) => at.split(' ')[0])).toEqual(names);
+      expect(notes[0][1]).toContain('turns round at V_in = 500 mV');
+    });
+
+    it('is not searched where the circuit shows a current against its drawing', () => {
+      const calculated = vi.spyOn(Calculation.prototype, 'run');
+      expect(verdictOf(run(chain(0.4, '', '1')))).toBe('undetermined');
+      expect(calculated.mock.calls.length).toBeLessThan(10);
+      calculated.mockRestore();
+    });
   });
 
   it('says nothing where each current flows as drawn, or has the mark', () => {
