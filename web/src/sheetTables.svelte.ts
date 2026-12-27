@@ -6,6 +6,7 @@
 import {
   boundForRun,
   fingersAsked,
+  isFingerProblem,
   lengthsBetween,
   namesOnTable,
   typedOutside,
@@ -116,17 +117,17 @@ export function sheetTables(o: {
       });
     },
   );
-  /** The verdict as the panel reads it under the load prompt: the blocks the prompt names are
-   *  said there once, so their own sentences are not repeated here. */
+  /** Whether the load prompt names the transistor that failed, or the message at a finger width does. */
+  const isPrompted = (f: Verdict['failed'][number]): boolean => {
+    const problem = unresolvedDevice(f)?.problem;
+    if (problem && isFingerProblem(problem)) return true;
+    const hasPrompt = missingDevices.length || missingTypes.length || unchosenTypes.length;
+    return !!hasPrompt && (!!unloadedDevice(f) || problem === 'unchosen');
+  };
+  /** The verdict without the transistors that the panel names already, so that no sentence about them stands
+   *  there two times. */
   const promptedVerdict = <V extends Verdict | undefined>(v: V): V =>
-    v && (missingDevices.length || missingTypes.length || unchosenTypes.length)
-      ? ({
-          ...v,
-          failed: v.failed.filter(
-            (f) => !unloadedDevice(f) && unresolvedDevice(f)?.problem !== 'unchosen',
-          ),
-        } as V)
-      : v;
+    v && ({ ...v, failed: v.failed.filter((f) => !isPrompted(f)) } as V);
   /** The typed values that the run found outside a table where the design is sized, for the designer
    *  to correct. One that was typed again since that run waits for the next one. */
   const toCorrect = $derived(

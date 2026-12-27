@@ -1196,8 +1196,9 @@ function corrections(
 ): Pick<FileRows, 'toCorrect' | 'messages'> {
   const messages = new Map<string, Message>();
   const toCorrect: Item[] = [];
-  const add = (item: Item, message: Message): void => {
-    if (!toCorrect.some(({ to }) => to === item.to)) toCorrect.push(item);
+  const isNamed = (item: Item | undefined): boolean => toCorrect.some(({ to }) => to === item?.to);
+  const add = (item: Item, message: Message, isKnown = isNamed(item)): void => {
+    if (!isKnown) toCorrect.push(item);
     const said = messages.get(item.to);
     messages.set(
       item.to,
@@ -1264,7 +1265,9 @@ function corrections(
       to: block,
     };
     const item = inBlock ?? lead;
-    if (item) add(item, { html: escapeHtml(text), fixes: [], ...(inBlock ? { lead } : {}) });
+    const message = { html: escapeHtml(text), fixes: [], ...(inBlock ? { lead } : {}) };
+    // One correction of the field that gives the finger width is one for the block too.
+    if (item) add(item, message, isNamed(item) || isNamed(lead));
   }
   for (const { statements, balances, find } of tooMany) {
     const items = distinct(statements.map((place) => itemOf(file, fields, place)));

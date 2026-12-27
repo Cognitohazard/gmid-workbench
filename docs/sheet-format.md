@@ -322,7 +322,7 @@ If the sheet and the design state more than the circuit can take, the result nam
 
 A process gives slightly different currents per micron to a narrow finger and to a wide one. A table is made with one finger width, and `Wf` says which one a transistor uses.
 
-Write `Wf` on a transistor, or once for the whole sheet or design. It can be a number, the name of a choice, or the finger width of another transistor, such as `"M1.Wf"`. The tool takes the first one of these that is there:
+Write `Wf` on a transistor, or once for the whole sheet or design. It can be a number above 0, the name of a choice, or the finger width of another transistor, such as `"M1.Wf"`. The tool takes the first one of these that is there:
 
 1. the finger width of the transistor itself
 2. the finger width of the transistor that it matches

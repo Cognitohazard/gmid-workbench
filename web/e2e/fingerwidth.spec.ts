@@ -238,7 +238,7 @@ test('finger widths: a sheet has one, and a transistor that differs has its own'
 });
 
 test('finger widths: a problem with one stands at its place', async ({ page }) => {
-  const { panel, design, line, type } = await open(page, whole(), [N, N_WIDE, P]);
+  const { panel, design, line, field, type } = await open(page, whole(), [N, N_WIDE, P]);
   // The p-channel table has fingers of 500 nm alone.
   await type('finger width', '2u');
   await expect(line).toContainText('1 to correct: finger width');
@@ -248,8 +248,23 @@ test('finger widths: a problem with one stands at its place', async ({ page }) =
   await expect(panel.locator('[data-warnings]')).toHaveCount(0);
   await design.getByRole('button', { name: 'Canvas' }).click();
   await expect(design).toContainText(message);
+  // Neither device has a table for this one, and the line under the title repeats nothing of the message.
+  await type('finger width', '3u');
+  await expect(design).toContainText(/M1, M2, M6 and M5 have a finger width of 3\sµm/);
+  await expect(line).toContainText('1 to correct: finger width');
+  await expect(line.locator('[data-why]')).toHaveCount(0);
+  // A refused text leaves nothing at the field once a right one takes its place.
+  for (const [text, reason] of [
+    ['abc', /abc/],
+    ['-1u', 'The finger width of the sheet must be above 0.'],
+  ] as const) {
+    await type('finger width', text);
+    await expect(page.locator('.field-reason')).toContainText(reason);
+  }
   await type('finger width', '500n');
   await expect(line).toContainText('Compliant at tt');
+  await expect(field('finger width')).not.toHaveAttribute('aria-invalid');
+  await expect(field('finger width')).not.toHaveAttribute('aria-describedby');
   await design.getByRole('button', { name: 'Rows' }).click();
 });
 
@@ -278,6 +293,12 @@ test('finger widths: a pair with two of them, and a W below one finger, have a m
   await mark('fingers of M2').click();
   await expect(reason).toContainText('M2 is narrower than one finger of the table nmos_demo, 2');
   await page.screenshot({ path: `${SCREENS}/finger-widths-marks.png` });
+  // On a phone, the reason stands under the number of fingers too, so the mark stays where it is.
+  await page.setViewportSize({ width: 400, height: 800 });
+  const [above, below] = [mark('fingers of M2'), reason].map((of) => of.boundingBox());
+  expect((await above)!.y).toBeLessThan((await below)!.y);
+  await reason.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SCREENS}/finger-widths-marks-400.png` });
   await expect(panel.locator('[data-warnings]')).toHaveCount(0);
 });
 
@@ -289,7 +310,8 @@ test('finger widths: the message of a transistor in a block leads to the field o
     design.Wf = 2e-6;
   });
   const { line, field, row } = await open(page, sheet as { title: string }, [N, P, P_WIDE]);
-  await expect(line).toContainText(/2 to correct: finger width\s·\sfinger width of bias\.ref/);
+  // One number corrects the transistors of the sheet and the one in the block.
+  await expect(line).toContainText(/1 to correct: finger width\s*$/);
   await expect(field('finger width')).toHaveClass(/wrong/);
   const message = row('blocks.0').locator('[data-file-message]');
   await expect(message).toContainText(/bias\.ref has a finger width of 2\sµm/);

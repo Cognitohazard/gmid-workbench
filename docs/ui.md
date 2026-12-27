@@ -1034,7 +1034,8 @@ only the number of fingers stands under each W.
 - A width without a table makes the field red. The message names the transistors, the widths that are loaded for
   them, and what to do. It stands at the field that gives the width.
 - A transistor in a block has no field, because it follows the finger width of the sheet. Its message stands
-  under the row of the block and leads to the field of the sheet.
+  under the row of the block and leads to the field of the sheet. Where that field has a message too, the line
+  under the title names only the field, because one number corrects both.
 - A `!` after the number of fingers tells that W is less than one finger. A click opens the reason.
 - A `!` after the name of a group, such as `matched pair`, tells that its transistors have different finger
   widths. A click opens the reason.
@@ -2230,7 +2231,8 @@ The columns of the table are the other design, `now` and `difference`. The rows 
   columns stand one below the other.
 - `choices` has everything else that differs, such as a length, a limit or a component. Transistors with
   the same difference share one row, as in `L of M3, M4`. A tie says `as M1`, as in the rows of the
-  Design tab. Every entry of the two sheets that differs has a row (`differences.ts`).
+  Design tab. A transistor without a finger width of its own shows the one that it follows. Every entry of the
+  two sheets that differs has a row (`differences.ts`).
 - `Verdict` has the word of each design in its colour, and it is the verdict that the design has when it is open.
   It says `calculating` while that design is calculated, and while the verdict
   [waits for the table error](#the-checks-and-the-verdict).

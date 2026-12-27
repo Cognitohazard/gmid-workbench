@@ -38,8 +38,9 @@ const FIND: SheetVar['open'] = 'find';
 
 /** Why a finger width has no number. It reads a `result`, such as an equation, or a `spec`. The tool can't
  *  `find` one yet. In a `loop`, each finger width is that of another transistor. A choice can be `open`,
- *  and a name `unknown` or declared `twice`. */
-export type NoFinger = 'result' | 'spec' | 'find' | 'loop' | 'open' | 'unknown' | 'twice';
+ *  and a name `unknown` or declared `twice`. A number that is not above 0 is `no-width`. */
+export type NoFinger =
+  'result' | 'spec' | 'find' | 'loop' | 'open' | 'unknown' | 'twice' | 'no-width';
 
 /** A finger width without a number. */
 export interface FingerFault {
@@ -211,7 +212,9 @@ function follow(
 ): Followed {
   const text = String(written).trim();
   const no = (why: NoFinger, by = at): FingerFault => ({ why, of: nameOf(passed.at(-1)!), at: by });
-  if (text !== '' && Number.isFinite(Number(text))) return { value: Number(text), at };
+  const width = (value: number, by: LineEntry): Followed =>
+    value > 0 ? { value, at: by } : no('no-width', by);
+  if (text !== '' && Number.isFinite(Number(text))) return width(Number(text), at);
   if (text === FIND) return no('find');
   const lv = tree.levels.get(path);
   if (!lv || !IDENTIFIER.test(text)) return no('result');
@@ -244,5 +247,5 @@ function follow(
   if (p.expr === text && from !== undefined) return follow(tree, from, text, at, passed);
   if (p.open === 'find') return no('find', own);
   if (p.expr !== undefined) return no('result', own);
-  return Number.isFinite(p.value) ? { value: p.value, at: own } : no('open', own);
+  return Number.isFinite(p.value) ? width(p.value, own) : no('open', own);
 }

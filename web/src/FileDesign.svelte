@@ -1587,7 +1587,9 @@
       grid-column: 2 / -1;
     }
     /* The numbers come after everything that belongs to a field. */
-    .trow .value {
+    .trow .value,
+    .trow .terrwhy,
+    .trow .below:has(> :global(.terrwhy)) {
       order: 1;
     }
     .trow .value {

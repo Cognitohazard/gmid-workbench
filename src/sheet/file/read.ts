@@ -629,7 +629,7 @@ const fingerOfWords = (of: string): string => `The finger width of ${of || 'the 
 export const fingerToFind = (of = ''): string =>
   `${fingerOfWords(of)} can't be found yet. Type one.`;
 
-/** What is wrong with a finger width that has no number. `said` is what the file says for it. */
+/** What is wrong with a finger width that can't be used. `said` is what the file says for it. */
 function fingerMessage({ of, why, loop = [] }: FingerFault, said: string): string {
   const width = fingerOfWords(of);
   switch (why) {
@@ -637,6 +637,8 @@ function fingerMessage({ of, why, loop = [] }: FingerFault, said: string): strin
       return fingerToFind(of);
     case 'unknown':
       return `${width} reads ${said}, and the sheet does not define it.`;
+    case 'no-width':
+      return `${width} must be above 0.`;
     case 'loop':
       return loop.length > 1
         ? `${andList(loop)} take their finger width from each other. Type one of them.`

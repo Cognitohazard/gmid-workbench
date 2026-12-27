@@ -159,9 +159,10 @@ describe('the finger width on the screen', () => {
       ),
     });
     expect(rows.messages.get('blocks.0')!.lead).toMatchObject({ to: 'Wf' });
-    // The field of the sheet stands above the blocks, and so does its message in the line under the title.
     const both = rowsOf(pair, [N1, N4, table('pch', 'p', 1), table('nlvt', 'n', 1)]);
-    expect(both.toCorrect.map(({ to }) => to)).toEqual(['Wf', 'blocks.0']);
+    expect(Object.keys(messagesOf(both))).toEqual(['Wf', 'blocks.0']);
+    // One number corrects both, so the line names it once.
+    expect(both.toCorrect.map(({ to }) => to)).toEqual(['Wf']);
     // Another finger width for it is one for the sheet, and the transistors of the sheet get their own.
     expect(rowsOf(typed(placed, [WF, '1u']), tables).toCorrect.map(({ to }) => to)).toEqual(['Wf']);
   });

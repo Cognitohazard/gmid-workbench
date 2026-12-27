@@ -158,6 +158,16 @@ describe('the finger width in a sheet file', () => {
     ]);
   });
 
+  it('is refused where it is not above 0, also as a choice', () => {
+    expect(found(otaWith({ M1: { Wf: 0 } }, { Wf: -1e-6 }))).toEqual([
+      'Wf: The finger width of the sheet must be above 0.',
+      'transistors/0/Wf: The finger width of M1 must be above 0.',
+    ]);
+    expect(found(otaWith({ M1: { Wf: 'Wf_n' } }, choice(-1e-6)))).toEqual([
+      'params/1/value: The finger width of M1 must be above 0.',
+    ]);
+  });
+
   it('is read and named where the tool has to find it', () => {
     const read = readSheet(otaWith({ M1: { Wf: 'M2.Wf' }, M2: { Wf: 'find' } }, { Wf: 1e-6 }));
     expect(read.findings).toEqual([]);
@@ -290,7 +300,8 @@ describe('a finger width that is typed', () => {
     expect(filled(cleared).params).toEqual(filled(named).params);
   });
 
-  it('is refused where the tool has to find it, or where it depends on a result', () => {
+  it('is refused where the tool has to find it, or where it is no width of its own', () => {
+    expect(refusal(start, 'Wf', '-1u')).toBe('The finger width of the sheet must be above 0.');
     expect(refusal(start, 'M1.Wf', 'find')).toBe(
       "The finger width of M1 can't be found yet. Type one.",
     );
