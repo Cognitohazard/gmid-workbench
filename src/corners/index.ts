@@ -128,6 +128,8 @@ import {
   voltsOf,
   withEnds,
   withParams,
+  sameStructure,
+  solvedValuesIn,
   withoutRange,
   validateSheet,
   withCheck,
@@ -170,11 +172,13 @@ import {
   type HoldOptions,
   type SizedHardware,
 } from '../sheet/sized';
-import { holdDesign, openDesign, type HeldDesign } from '../sheet/held';
+import { holdDesign, type HeldDesign } from '../sheet/held';
+import type { Solution } from '../sheet/search';
 import { unwalkedReport } from '../sheet/wiring';
 import {
   evaluateSheet,
   loadedFingers,
+  solveSheet,
   tableWarnings,
   whyUnmeasured,
   type EvaluateOptions,
@@ -1164,16 +1168,22 @@ export const designAt = (
 ): HeldDesign =>
   holdDesign(sheet, sized, ...projectedAt(sheet, primaryDevice, key, deviceOf), settings, options);
 
-/** The same design at the condition that it was sized at, with its sizes open (openDesign). */
-export const openDesignAt = (
+/** The solution that the run `sized` found of a resolved sheet, at the condition that it was sized at. A result has
+ *  no solution, so the sheet is calculated once more, beside the values that the run found. */
+export function solutionAt(
   sheet: LinedSheet,
   sized: SheetResult,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
   settings: Settings | undefined,
-): HeldDesign =>
-  openDesign(sheet, sized, ...projectedAt(sheet, primaryDevice, key, deviceOf), settings);
+): Solution | undefined {
+  const [table, resolve] = projectedAt(sheet, primaryDevice, key, deviceOf);
+  const doc = withoutRange(sheet);
+  // The ends of the operating range change nothing about what depends on what.
+  sameStructure(doc, sheet);
+  return solveSheet(doc, table, resolve, { settings, near: solvedValuesIn(sized) }).solution;
+}
 
 /** runConditions on a sheet already prepared — the one place a design is sized at one condition
  *  and held at the others, shared by the condition runs and the held sweep (sweepAtCondition). */

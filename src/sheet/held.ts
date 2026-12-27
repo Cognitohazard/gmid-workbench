@@ -30,7 +30,7 @@ export interface HeldDesign {
   /** The sheet as it was sized, before its hardware was held. */
   readonly written: LinedSheet;
   /** The sheet with its hardware held, without its operating range. Each device is bound by its own
-   *  block path. The sizes are not held where the design is open (openDesign). */
+   *  block path. */
   readonly sheet: LinedSheet;
   /** The table of each device, by block path. */
   readonly tables: ReadonlyMap<string, DeviceTable>;
@@ -55,21 +55,6 @@ export function holdDesign(
   const complete = held.unrecorded.length === 0;
   return { written: doc, ...withTables(held.doc, primary, resolve), sized, complete, settings };
 }
-
-/** The same design with its sheet as it was written, so its sizes follow from the typed values again. */
-export const openDesign = (
-  doc: LinedSheet,
-  sized: SheetResult,
-  primary: DeviceTable | undefined,
-  resolve: DeviceResolver,
-  settings: Settings | undefined,
-): HeldDesign => ({
-  written: doc,
-  ...withTables(doc, primary, resolve),
-  sized,
-  complete: true,
-  settings,
-});
 
 /** A sheet without its operating range and with the table of each of its devices. */
 function withTables(
