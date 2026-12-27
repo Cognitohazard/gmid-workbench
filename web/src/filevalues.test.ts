@@ -6,7 +6,17 @@ import { describe, expect, it } from 'vitest';
 import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
 import { inWords, type RequirementResult } from './filerows';
-import { linesOf, ota, shown, table, withSpaces, words, wired } from './filevalues.fixtures';
+import {
+  linesOf,
+  ota,
+  shown,
+  switches,
+  table,
+  triodeTable,
+  withSpaces,
+  words,
+  wired,
+} from './filevalues.fixtures';
 import { htmlPlain, nameHtml } from './labels';
 
 type FileSheet = sheetFile.FileSheet;
@@ -469,6 +479,14 @@ describe('a sheet file with something missing', () => {
         "V(tail): waits for M1",
         "M3.W: waits for M1",
         "V(vdd): 1.8 V",
+      ]
+    `);
+    // A typed width keeps its unit where its own transistor has the mistake.
+    const marked = switches(0.6, { region: 'saturation', bidirectional: true });
+    expect(cells(shown(marked, triodeTable), 'M1.W', 'M1.id')).toMatchInlineSnapshot(`
+      [
+        "M1.W: 1 µm",
+        "M1.id: not calculated",
       ]
     `);
     const noValue = [{ name: 'R1', kind: 'R', between: ['out', 'gnd'], value: '' }];

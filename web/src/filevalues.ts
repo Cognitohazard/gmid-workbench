@@ -310,16 +310,18 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const { unit, displayUnit } = sheetFile.unitsIn(
       sheetFile.at(file, sheetFile.entryOf(file, 'value', name) ?? []),
     );
-    // No expression of this sheet can read each quantity inside a block: that of a transistor, or a node.
+    // No expression of this sheet can read each quantity inside a block: that of a transistor, or a node. The
+    // same holds for a transistor of this sheet that has a mistake.
     const path = name.split('.');
     const quantity = path.pop()!;
-    const inBlock =
+    const isOfTransistor = path.length > 1 || file.transistors?.some((t) => t.name === path[0]);
+    const unread =
       nodeOfName(quantity) !== undefined
         ? 'V'
-        : path.length > 1
+        : isOfTransistor
           ? namespaceUnit(quantity)
           : undefined;
-    return { unit: unit ?? rows.reader.unitOf(name) ?? inBlock, displayUnit };
+    return { unit: unit ?? rows.reader.unitOf(name) ?? unread, displayUnit };
   }
 
   const evaluated = (expr: unknown): number | undefined => sheetFile.numberIn(expr, values);
