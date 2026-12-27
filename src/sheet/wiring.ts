@@ -302,8 +302,10 @@ function nodesCheck(
     },
     stepOf: (c) => {
       if ('device' in c) {
-        const { gm = 0, gds = 0 } = pass.sized.get(c.device.at.path)?.quantities ?? {};
-        return least * (Math.abs(gds) + (c.end === 's' ? Math.abs(gm) : 0));
+        const { report, quantities } = pass.sized.get(c.device.at.path) ?? {};
+        const { gm = 0, gds = 0 } = quantities ?? {};
+        const isSource = c.end === (report?.channel ? 'd' : 's');
+        return least * (Math.abs(gds) + (isSource ? Math.abs(gm) : 0));
       }
       const R = resistanceOf(c.element);
       return R ? least / R : 0;

@@ -36,7 +36,6 @@ import type {
   SheetSweepCheck,
   SweepCurve,
   SweepEnds,
-  SweepWindow,
 } from './types';
 import { comparedWithTable, errorsOfDesign } from './borderline';
 import { holdDesign, type HeldDesign } from './held';
@@ -74,10 +73,10 @@ import {
 import {
   isComplete,
   stopOf,
-  trialVerdict,
   type DesignVerdict,
   type Item,
   type SampleStop,
+  hasDesign,
 } from './states';
 import { endMeasured, ownChecks, readableIn, type RunChecks } from './readable';
 import { namedResults } from './sensitivity';
@@ -91,7 +90,7 @@ export * from './headroom';
 // calls. A public function takes a sheet as its document or as its lines (LinedSheet), and a script needs
 // nothing more of the lines.
 export { leastHeadroomsOf, type LinedSheet } from './lines';
-export { namesOnTable } from './transistor';
+export { namesOnTable, ofChannel } from './transistor';
 export type { Blocker } from './gate';
 export {
   AMBER_BAND,
@@ -130,6 +129,7 @@ export { KCL_TOL_REL, composedWiringProblems, unwiredDevices, wiringRefusal } fr
 export * from './states';
 export * from './verdict';
 export * from './describe';
+export { directionNotes, type DirectionNote } from './directionnotes';
 export * from './pointstext';
 export * from './hinttext';
 export {
@@ -145,6 +145,7 @@ export type { HeldNodes, LooseNode, MovedNode } from './loose';
 export type { TypedMove, WeakValue } from './weak';
 export { CURRENT_ERROR, type Move, type NodeMoves } from '../smallsignal/moves';
 export * from './sensitivity';
+export { gateArea, supplyCurrent } from './goal';
 export * from './properties';
 export * from './spice';
 export { SIMULATORS, spiceNumber, type Simulator } from './simulators';
@@ -165,13 +166,8 @@ export interface RunOptions {
 
 /** What a one-parameter sweep takes besides a run's options. */
 export interface SweepOptions extends RunOptions {
-  /** Also find where the knob passes, each edge located between samples (SheetSweep.windows): a
-   *  few more evaluations per edge, so asked for by a caller that shows the answer, and left off
-   *  by one that scans many knobs. */
-  readonly windows?: boolean;
-  /** Whether each sample is also asked at every point of the operating range (rangePoints), its
-   *  window then reading them all. Not checked by default: each sample is the design point alone
-   *  (SheetSweep.range). */
+  /** Whether each sample is also asked at every point of the operating range (rangePoints). Not checked by
+   *  default: each sample is the design point alone (SheetSweep.range). */
   readonly range?: SheetSweep['range'];
   /** The two ends that the sweep moves the value between. Left out, they are the `min` and the `max` of
    *  the value in the sheet. A sheet file has none for a value that is typed. */
@@ -203,18 +199,27 @@ export function runSheet(
   const pre = validateSheet(sheet);
   const res = evaluateSheet(sheet, table, resolveDevice, {
     settings: opts.settings,
-    ...(opts.operatingPoint ? { operatingPoint: true, calculated: true } : {}),
+    ...(opts.operatingPoint ? { operatingPoint: true, calculated: true, turns: true } : {}),
     ...(opts.trial ? { trial: true } : {}),
   });
   // What the tables of the transistors give is said once for the run, and not by every evaluation
   // inside it.
   const bound = tableWarnings(sheet, table, resolveDevice);
-  const result = withCheck(sheet, res, pre, bound);
-  if (opts.trial) return result;
-  const hold = (): HeldDesign =>
-    holdDesign(sheet, result, table, resolveDevice ?? (() => undefined), opts.settings);
-  const compared = comparedWithTable(sheet, result, false, errorsOfDesign(hold));
-  return withLengthNotes(sheet, compared, table, resolveDevice);
+  const run = comparedRun(sheet, withCheck(sheet, res, pre, bound), table, resolveDevice, opts);
+  return opts.trial ? run : withLengthNotes(sheet, run, table, resolveDevice);
+}
+
+/** The result of a sheet that was sized here, with its misses compared with the error of the table, unless the run
+ *  is a trial. */
+function comparedRun(
+  sheet: LinedSheet,
+  res: SheetResult,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver = () => undefined,
+  { trial, settings }: RunOptions,
+): SheetResult {
+  const hold = (): HeldDesign => holdDesign(sheet, res, table, resolveDevice, settings);
+  return trial ? res : comparedWithTable(sheet, res, false, errorsOfDesign(hold));
 }
 
 /** An evaluation of a sheet with what the check of the sheet found, `pre`, on its items, and with the verdict
@@ -223,7 +228,7 @@ export function withCheck(
   sheet: LinedSheet,
   res: SheetResult,
   pre: readonly QAWarning[],
-  bound: readonly QAWarning[],
+  bound: readonly QAWarning[] = [],
   held = false,
 ): SheetResult {
   const { items, ...verdicts } = judged(sheet, res, pre, held);
@@ -468,14 +473,26 @@ export function limitingCheck(res: RunChecks): NamedMargin | undefined {
  *  nothing was evaluated), its verdict and whether it is complete. */
 export interface SweepSample {
   readonly res?: SheetResult;
-  /** The sample's verdict (SheetSweep.verdicts); null where the engine calculated nothing. A pass
-   *  window is where it is compliant and the sample is complete. */
+  /** The sample's verdict (SheetSweep.verdicts); null where the engine calculated nothing. */
   readonly verdict: DesignVerdict | null;
   /** Why the sample has no design to measure, where it has none (see SampleStop). */
   readonly stop?: SampleStop | null;
   /** Whether every number of the sample is there (isComplete). */
   readonly complete: boolean;
 }
+
+/** Evaluates a sheet at one value of what is swept. */
+type TakeSample = (doc: LinedSheet, findings: readonly QAWarning[], hasOne: boolean) => SweepSample;
+
+/** Into how many parts of the range the samples of a sweep are put, to look for other solutions at the ends of each
+ *  part first (sweepOf). */
+const SWEEP_PARTS = 10;
+
+/** Whether a sheet has one solution at a sample: each value was found, and no search has another one. */
+const hasOneSolution = ({ res }: SweepSample): boolean =>
+  !!res &&
+  hasDesign(res.items ?? []) &&
+  !res.warnings.some(({ rule }) => rule === 'sheet-other-value');
 
 /**
  * The one way a sheet is traced across one parameter's slider range: at each of some evenly spaced
@@ -488,13 +505,17 @@ export interface SweepSample {
  * sample the verdict that `runSheet` gives it. Returns an empty sweep with the reason (SheetSweep.none)
  * where `param` cannot be swept. `withEnds` gives it other ends. `sample` receives the resolved sheet
  * with the sample's value written in, its transistors as lines.
+ *
+ * To look for the other solutions of a sheet takes about a quarter of the time of a sample. So the samples at the
+ * ends of each part of the range come first (SWEEP_PARTS). If the sheet has one solution at both ends of a part, it
+ * is taken to have one between them too, and `sample` receives that as `hasOne`. If this one misses something, the
+ * sheet still looks for others.
  */
 export function sweepOf(
   doc: LinedSheet,
   param: string,
   samples: number | readonly number[],
-  sample: (doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample,
-  probe: ((doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample) | undefined,
+  sample: TakeSample,
   range: SheetSweep['range'],
 ): SheetSweep {
   const v = doc.params.find((p) => p.name === param);
@@ -527,7 +548,6 @@ export function sweepOf(
   // every sample undetermined for a value no sample ever uses. Any finite stand-in works
   // structurally; min is one.
   const findings = validateSheet(withParams(sheet, { [param]: v.min }));
-  const passes = (s: SweepSample): boolean => s.verdict === 'compliant' && s.complete;
   const checks: SheetSweepCheck[] = [];
   // Read as the evaluation reads it: a device its wires connect as a diode has no region check.
   collectTreeChecks(sheet, '', checks);
@@ -541,7 +561,6 @@ export function sweepOf(
     marginPct: [],
     rangeEnd: e.name,
   }));
-  const passed: boolean[] = [];
   const verdicts: (DesignVerdict | null)[] = [];
   const complete: boolean[] = [];
   const beyond: OutsideTable[][] = [];
@@ -581,11 +600,24 @@ export function sweepOf(
   /** Each sample's items, which say why a curve has a gap there. */
   const itemsAt: (readonly Item[])[] = [];
 
-  for (const t of x) {
-    const s = sample(withParams(sheet, { [param]: t }), findings);
+  const take = (t: number, hasOne: boolean): SweepSample =>
+    sample(withParams(sheet, { [param]: t }), findings, hasOne);
+  // Given values can be loaded finger widths, and these are apart from each other.
+  const step =
+    typeof samples === 'number' ? Math.max(1, Math.floor((x.length - 1) / SWEEP_PARTS)) : 1;
+  const last = x.length - 1;
+  const isEnd = (i: number): boolean => i % step === 0 || i === last;
+  const ends = x.map((t, i) => (isEnd(i) ? take(t, false) : undefined));
+  /** Whether the sheet has one solution at both ends of the part that holds the sample `i`, or what follows it. */
+  const isOneFrom = (i: number): boolean => {
+    const from = i - (i % step);
+    return [from, Math.min(from + step, last)].every((end) => hasOneSolution(ends[end]!));
+  };
+
+  for (const [i, t] of x.entries()) {
+    const s = ends[i] ?? take(t, isOneFrom(i));
     const { res } = s;
-    passed.push(passes(s));
-    verdicts.push(s.verdict && trialVerdict(s.verdict));
+    verdicts.push(s.verdict);
     complete.push(s.complete);
     beyond.push(res ? outsideIn(res) : []);
     stops.push(s.stop ?? null);
@@ -609,7 +641,7 @@ export function sweepOf(
   }
   for (const c of curves.values())
     c.on = c.y.map((y, i) => (y === null ? (noValueOn(itemsAt[i], c.name) ?? null) : null));
-  const out: SheetSweep = {
+  return {
     param,
     unit: v.unit ?? '',
     range,
@@ -626,83 +658,6 @@ export function sweepOf(
     failing: failedAt,
     values: [...curves.values()],
   };
-  // Between two given values there is nothing to find an edge at.
-  if (!probe || typeof samples !== 'number') return out;
-  const past = x.map((_, i): PastEdge => ({
-    failing: failedAt[i],
-    outside: beyond[i],
-    stop: stops[i],
-  }));
-  const at = (t: number): PastEdge & { ok: boolean } => {
-    const s = probe(withParams(sheet, { [param]: t }), findings);
-    return {
-      ok: passes(s),
-      failing: s.res ? failingAt(s.res) : [],
-      outside: s.res ? outsideIn(s.res) : [],
-      stop: s.stop ?? null,
-    };
-  };
-  return { ...out, windows: windowsOf(x, passed, past, at) };
-}
-
-/** Halvings that pin a window's edge between two samples: 2^-8 of their spacing, about a
- *  ten-thousandth of the range on a sweep of SWEEP_POINTS samples. */
-export const WINDOW_EDGE_STEPS = 8;
-
-/** What stops a stretch of passing samples at one value past its edge: the hard checks that fail
- *  there, the reads beyond a table, and why there is no design. */
-interface PastEdge {
-  readonly failing: string[];
-  readonly outside: OutsideTable[];
-  readonly stop: SampleStop | null;
-}
-
-/** Every run of passing samples as a window, each edge that lies between two samples located by
- *  halving the gap (see SweepWindow). */
-function windowsOf(
-  x: readonly number[],
-  ok: readonly boolean[],
-  pastAt: readonly PastEdge[],
-  at: (t: number) => PastEdge & { ok: boolean },
-): SweepWindow[] {
-  /** The edge between the passing sample `good` and the failing one `bad`: the passing end of the
-   *  last bracket, and what stops the other end — the failing sample's own, where no value
-   *  between them failed. */
-  const pin = (good: number, bad: number): { at: number; past: PastEdge } => {
-    let g = x[good];
-    let b = x[bad];
-    let past = pastAt[bad];
-    for (let k = 0; k < WINDOW_EDGE_STEPS; k++) {
-      const m = (g + b) / 2;
-      const s = at(m);
-      if (s.ok) g = m;
-      else {
-        b = m;
-        past = s;
-      }
-    }
-    return { at: g, past };
-  };
-  const out: SweepWindow[] = [];
-  for (let i = 0; i < ok.length; i++) {
-    if (!ok[i]) continue;
-    let j = i;
-    while (j + 1 < ok.length && ok[j + 1]) j++;
-    const lo = i === 0 ? undefined : pin(i, i - 1);
-    const hi = j === ok.length - 1 ? undefined : pin(j, j + 1);
-    out.push({
-      lo: lo?.at ?? x[i],
-      hi: hi?.at ?? x[j],
-      ...(lo ? { below: lo.past.failing } : {}),
-      ...(hi ? { above: hi.past.failing } : {}),
-      ...(lo?.past.outside.length ? { belowOutside: lo.past.outside } : {}),
-      ...(hi?.past.outside.length ? { aboveOutside: hi.past.outside } : {}),
-      ...(lo?.past.stop ? { belowStop: lo.past.stop } : {}),
-      ...(hi?.past.stop ? { aboveStop: hi.past.stop } : {}),
-    });
-    i = j;
-  }
-  return out;
 }
 
 /**
@@ -726,20 +681,20 @@ export function sweepSheet(
   const range = opts.range ?? 'not-checked';
   const over = withEnds(doc, param, opts.ends);
   const swept = range === 'checked' ? over : withoutRange(over);
-  const sample = (d: LinedSheet, findings: readonly QAWarning[]): SweepSample => {
-    const res = evaluateSheet(d, table, resolveDevice, { settings: opts.settings });
-    const { items, rangeEnds, verdict } = judged(d, res, findings);
+  const sample: TakeSample = (d, findings, hasOne) => {
+    const run = evaluateSheet(d, table, resolveDevice, { settings: opts.settings, hasOne });
+    const res = comparedRun(d, withCheck(d, run, findings), table, resolveDevice, opts);
+    const { items, verdict } = res;
     return {
-      res: rangeEnds ? { ...res, rangeEnds } : res,
+      res,
       verdict: verdict?.verdict ?? null,
       stop: stopOf(verdict),
       complete: isComplete({ items }),
     };
   };
   const samples = loadedFingers(doc, param, table, resolveDevice) ?? n;
-  const windows = opts.windows ? sample : undefined;
   return {
-    ...sweepOf(swept, param, samples, sample, windows, range),
+    ...sweepOf(swept, param, samples, sample, range),
     ...endsLeftOut(doc, range),
     param: at,
   };

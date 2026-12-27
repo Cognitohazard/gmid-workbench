@@ -16,13 +16,12 @@ import type { Settings } from './settings';
 import { incompleteReason, outsideMessage } from './describe';
 import {
   withFound,
-  childPath,
   devicesIn,
   outsideIn,
+  sizedDevices,
   solvedValuesIn,
   treeCheckResults,
   withoutRange,
-  type SheetBlockReport,
   type SheetResult,
 } from './types';
 import { type LinedSheet } from './lines';
@@ -243,32 +242,6 @@ export function devicePropertySensitivities(
   }
   for (const c of columns) c.checks = c.checks.filter((k) => moved.has(k.id));
   return { columns, rows: { results, checks }, refused, solvedReads: solvedReads(sheet) };
-}
-
-/** A transistor that a run sized, by path as findings name it. */
-export interface SizedTransistor {
-  readonly device: string;
-  readonly W: number;
-  readonly L: number;
-  /** The quantities that its table gave (SheetBlockReport.point). Absent for a block of a run that did not
-   *  keep them (RunOptions.operatingPoint). */
-  readonly point?: Record<string, number>;
-}
-
-/** Every transistor that the run `base` sized. */
-export function sizedDevices(base: SheetResult): SizedTransistor[] {
-  const out: SizedTransistor[] = [];
-  const walk = (reports: readonly SheetBlockReport[] | undefined, path: string): void => {
-    for (const rep of reports ?? []) {
-      const at = childPath(path, rep.name);
-      const { sizing, point } = rep;
-      if (sizing?.ok)
-        out.push({ device: at, W: sizing.W, L: sizing.L, ...(point ? { point } : {}) });
-      walk(rep.blocks, at);
-    }
-  };
-  walk(base.blocks, '');
-  return out;
 }
 
 /** The device quantities that read a small-signal property: the properties themselves and every

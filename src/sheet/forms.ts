@@ -131,8 +131,9 @@ export function sourceOf(src: string, at: Level): VoltageSource {
 
 /** What the line of a transistor types for one of its quantities, as its table states it. A sheet file
  *  gives the gate and drain voltages of a p-channel transistor by their size, with either sign, because
- *  the transistor never conducts backwards. The V_DS that a simplification types is a size for a transistor
- *  of either type, so one number holds for a whole sheet. */
+ *  the transistor never conducts backwards. One that conducts both ways has them with their sign, from the drawn
+ *  source. The V_DS that a simplification types is a size for a transistor of either type, so one number holds for a
+ *  whole sheet. */
 export function typedOf(
   line: TransistorLine,
   key: string,
@@ -141,6 +142,7 @@ export function typedOf(
   const { expr, at } = line.states[key] ?? {};
   const isSize = (key === 'vgs' || key === 'vds') && (line.polarity === 'p' || at !== undefined);
   if (!isSize || !axis || !expr?.trim()) return expr;
+  if (line.bothWays && at === undefined) return axis < 0 ? expr : `-(${expr})`;
   return `${axis < 0 ? '-' : ''}abs(${expr})`;
 }
 

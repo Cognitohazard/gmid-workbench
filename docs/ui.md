@@ -527,8 +527,8 @@ narrower one. So each number that a failing requirement compares shows the wider
 in the line, in the row of its equation and in a copied result. Where a part of the estimate gave no result,
 the reason says that the error is `at least` so large.
 
-The sweep, the map and the Picker don't calculate the error of each point. So a point there never reads
-borderline, and its number decides. [Two designs side by side](#two-designs-side-by-side) and
+The sweep, the feasible range, the map and the Picker don't calculate the error of each point. So a point there
+never reads borderline, and its number decides. [Two designs side by side](#two-designs-side-by-side) and
 [a newer version of the sheet](#a-newer-version-of-the-sheet) compare each requirement that a design misses with
 its error, so the verdict there can be borderline.
 
@@ -793,12 +793,26 @@ Below the equations, the left column can also ignore the drain effects of the tr
 values of [the simplified circuit](#the-simplified-circuit).
 
 The name of a transistor opens [its curves in the Viewer](#a-transistor-of-a-sheet-in-the-viewer). The
-`⋯` beside it opens the form with its name, its connections and its table. The two are apart, because
-you look at curves often and change a connection rarely. The name of a node, a component or a value from
-outside opens its form. The name of a block opens a form with the table of each transistor in it, for
+`⋯` beside it opens the form with its name, its connections, its region, the direction of its current and its
+table. The two are apart, because you look at curves often and change a connection rarely. The name of a node,
+a component or a value from outside opens its form. The name of a block opens a form with the table of each transistor in it, for
 example `table of ref`. The cursor returns to the button when the form closes. Where a transistor has a
 connection or a table left to set, the line under the title leads to its form. Undo takes back each
 change of the sheet.
+
+Two fields in the form of a transistor belong together, because a current turns round only in triode:
+
+- `region` has `saturation`, `triode` and `none`. The tooltip of `none` says `works in either region, so none is
+required`. A second placement has no such field, because it has the region of the first one.
+- `conducts` has `drain to source` and `both ways`. For a p-channel transistor, the first entry is `source to
+drain`. A closed row shows no sign of it, but the tooltip of `⋯` says `conducts both ways` after the nodes.
+- `both ways` is in the list with every region. If you choose it with `saturation`, the field goes back. A red
+  line in the form says `A current turns round only in triode. Set the region of M1 to triode or none first.`
+- If you choose `saturation` for a transistor that conducts both ways, the line says `M1 conducts both ways, and
+a current turns round only in triode. Set it to one way first.`
+- A file can have both. The message then stands under the row and counts as 1 to correct: `M1 conducts both ways,
+so it can't be required in saturation.` Its buttons are `require triode` and `remove the mark`. With the
+  gate on the drain or on the source, `remove the mark` is the only button.
 
 The note of a transistor, a block, a requirement, an equation or a value shows where you open its row to
 change it. The row itself has no sign for it. These rules hold:
@@ -832,15 +846,25 @@ A grey line under the row of a found value, or of a node, says that another valu
 because the tool takes only one of them:
 
 - It names the target, as `P1 sets it` does, for example `27.2 µA meets P1 too. Narrow the range to take
-it.` The balance of the currents at a node reads `0.7 V meets KCL at node out too.`
+it.` The balance of the currents at a node reads `With other sizes, 0.7 V meets KCL at node out too.`
+- In the row of a node, the line starts with `With other sizes,`, because one circuit can also have several
+  operating points, and the line under the title names those. The row of W, I_D or gm/ID does not need it.
+- It names three values at most, the nearest to the found one first: `1.5, 2.5, 3.5 and 5 more meet y too. Narrow
+  the range to take one of them.` If the tool did not compare them all, it reads `1.5, 2.5, 3.5 and more meet y too.`
 - It has no button. The two fields of the range stand in the same row, and the designer says there which
   value is meant. A row without these two fields, such as that of an inner node, has another advice, because
-  a requirement decides there: `0.7 V meets KCL at node out too. Add a requirement on V(out) to take it.`
+  a requirement decides there: `With other sizes, 0.7 V meets KCL at node out too. Add a requirement on V(out) to
+  take it.`
 - Only a value that would do in full stands there with this advice. If the one other value takes a transistor
   out of its region, another found value out of its range, or a critical requirement past its limit, the line
   gives that reason and no advice: `33.6 µA meets P1 too, but M1 is not in saturation there.` A requirement
   reads `20 µA meets Rin too, but noise is 5.2 nV there, and its limit is 5 nV.` An ideal current source reads
   `8.83 µA meets P1 too, but the source i2 would need less than 0 V across it there.`
+- The line also names what has no number at the other value. It reads `2.77 µA meets Pq too, but the tool finds
+  no V(o) there.` or `5.67 µA meets P1 too, but M1 is outside its table there.` If the circuit can be
+  at more than one operating point there, the line ends with `but the circuit has several operating points there.`
+- The tool compares up to 8 other combinations of values. With more, the notes of the sheet say `More than 8 other
+  combinations of the found values meet the targets. 8 of them were compared.`
 - It never says that there is no further value, because the tool reads only some points of the range.
 - For a value in a block, the line stands in the notes of the sheet and names the value:
   `Narrow the range of I1 to take it.` A copied result names it at the start of its note.
@@ -978,6 +1002,42 @@ the rules of the calculation. These rules hold on the screen:
   source and can move V(out) by up to 4.83 mV. The current into the body is not included. Load a table with V_GS
   down to −600 mV.` Several switches that move one node have one warning together. It names three of them at most.
 
+**A transistor has a note where its current flows, or may flow, against the drawing** (`directionnotes.ts` in the
+core). The note stands under the row in the warning colour, with a button for each correction:
+
+| Case                                                           | Note                                                                      | Buttons                                                    |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| The current turns round inside an operating range.             | `Its current turns round at V(in) = 500 mV.`                              | `mark as conducting both ways`                             |
+| A search found nothing, and it tried only the drawn direction. | `Its current may also flow from out to in, and that was not tried.`       | `mark as conducting both ways`                             |
+| The current flows against the drawing.                         | `Its current flows from out to in, and the sheet draws it the other way.` | `swap drain and source` and `mark as conducting both ways` |
+
+These rules hold:
+
+- In the first case, the line under the title and the entry of the corner give the cause, for example
+  `Undetermined at V(in) = 400 mV · the currents of M1 and M2 turn round`. There is no `swap`, because the other
+  end of the range would then fail.
+- The tool searches for the value where a current turns. If the sheet has no numbers near that value, the note
+  names the points on both sides: `Its current turns round between V(in) = 400 mV and 600 mV.` With two
+  operating ranges, it names the corner: `Its current flows from out to in at V(in) = 400 mV, V(vdd) = 1.62 V.`
+- A button changes one transistor, and one `Undo` takes it back. If the transistor has to be in saturation, the
+  button reads `mark as conducting both ways, in triode` and sets both. A second placement has no button then,
+  because its region belongs to the first one.
+- A transistor in a block has its note under the row of the block, for example `The current of sw.M1 turns round
+at V(in) = 500 mV.` It has no button, because the mark belongs to the sheet of the block. The line under the
+  title, the entry of the corner and `why` have the same name: `the currents of M2 and sw.M1 turn round`.
+- If a note says why a transistor has no size, the warnings under the tabs don't say it again.
+- A typed current with a minus sign needs the mark. Its note is that of the last case, without `swap`.
+- A transistor with its gate on its drain or on its source can't have the mark, because it is off in the other
+  direction. `swap drain and source` is then the only button.
+- A transistor with the mark and its body on one end can need a V_SB below its table. The note has no button:
+  `With its current from out to in, M1 needs a V_SB of −24 mV. Its table starts at 0 V. Connect the body to
+another node, or load a table that reaches −24 mV.`
+
+**A transistor that conducts both ways keeps the signs of its drawing.** If the current flows against the
+drawing, I_D and V_DS have a minus sign for an n-channel transistor. The numbers keep their normal colour,
+because nothing is wrong. gm and gm/ID stay positive. On the canvas, the pointer on the transistor says `flows
+from out to in`.
+
 **A press on a calculated number opens how it was calculated** (`FileValue.svelte`, `sumlist.ts`). The list
 stands just below the number (`SumList.svelte`). W of `M1`, for example, reads:
 
@@ -1009,6 +1069,9 @@ These rules hold:
   fourth digit, because the row has gm/ID × I<sub>D</sub>. I<sub>D</sub>/W shows I<sub>D</sub> and W of the
   transistor in the table, because the width of the design follows from it.
 - A current density reads in µA/µm, in a list and under `Details`.
+- If a current flows against the drawing, a sentence in its list says `The current flows from out to in.` If the
+  list shows a read of the table, the sentence goes on with `so the drain and the source are exchanged in the
+  table.`
 - The list of a requirement is about the point that the row shows, and the head names that point where it is not
   the design on the screen, for example `at ss · −40 °C`. Numbers of two points never stand in one list.
 - Only a press opens the list of a number, because the numbers of a row stand close together and the pointer
@@ -1164,7 +1227,8 @@ opens the row with the cursor in its first field, or in the first one that is le
 the line under the title also opens the row of its field.
 
 **Each transistor shows one number,** and `show` picks it: the headroom, gm/ID, I_D, W, or `off`.
-Every choice has the same room, so no part moves when you change it. A diode-connected transistor
+Every choice has the same room, so no part moves when you change it. A transistor that conducts both ways
+also has room for a minus sign. A diode-connected transistor
 shows no headroom, because it is always in saturation. A component shows its value, and a node with
 a name shows its voltage, as in `VOUT 1.503 V`. The canvas calculates nothing, so each number is one
 of the result. `/////` stands for a number that is not calculated.
@@ -1173,6 +1237,7 @@ of the result. `/////` stands for a number that is not calculated.
 
 - A blue part has something that is left to set.
 - A red part has a value to correct. The pointer on it shows the message of its row.
+- An amber transistor has a note about the direction of its current. The pointer on it shows the note.
 - A grey part stands outside the circuit, for example a load. It has the word of its row, such as
   `output capacitor`.
 - A red number alone tells that the transistor has less headroom than the sheet requires. Without
@@ -1226,6 +1291,9 @@ boxes with a headroom stand out:
   current and its voltage. A capacitor is not drawn, because it carries no direct current.
 - A transistor that must be in triode says how far inside it is, for example `triode, 120 mV inside`. It does not
   count for the least headroom.
+- A transistor whose current flows against the drawing has its higher node on top too. V_DSAT and the headroom
+  are those of the end that acts as the source, so both drawings give the same box. The pointer on it shows V_DS
+  with its sign, and `flows from out to in`.
 - A transistor below V_DSAT is red, and red dots cover the voltage that is missing. With less headroom
   than the sheet requires, only its number is red.
 - A transistor without V_DSAT in its table is an open box with `V_DSAT not in table`.
@@ -1410,6 +1478,18 @@ one requirement that decided:
 - Where no requirement limits the length, one row reads `the shortest in the table` or `the end of your range`.
   Where the design has no answer at the next length, that row gives the reason in place of the numbers.
 
+**A found length can be [borderline](terms.md#verdict).** No length passes then, and this one misses by less than
+the [table error](terms.md#table-error). The line under the field reads `◐ gain sets it` in amber. Its list
+shows the smallest miss, and under it the length with the next smallest one:
+
+| L of in, the smallest miss | | 2 µm |
+|-|-|-|
+| 2 µm | gain 38.02 dB ± 0.15 dB ≥ 38.1 dB | ◐ −1 % |
+| 1.4 µm | gain 36.91 dB ≥ 38.1 dB | −13 % |
+
+The last line reads `No length in your range passes.`, or `in the table` where you typed no range. The circle has
+the font of the numbers, because the other font cuts it off.
+
 **The search starts by itself**, because one change must take one click (`lengthSearch.svelte.ts`).
 It starts when you finish an edit, and when the tables or the checked conditions change. A new edit cancels
 the running search. A design that you open starts no search while its stored length belongs to its inputs.
@@ -1427,9 +1507,8 @@ the screen, and the sentence under the head row says that this length is out of 
 
 **A chart says at which found length it is.** A sweep and a map keep the found length, because a
 search at each point takes seconds. An edit finds it again, so the design after the edit can differ
-from the chart. A line above the chart gives the length and says so (`[data-kept-lengths]`). The first
-sentence of the result starts with it, for example `With L of ld at 345 nm, the design is compliant for …`. A
-sweep or a map of the length itself has neither, because it keeps no length.
+from the chart. A line above the chart gives the length and says so (`[data-kept-lengths]`). A sweep or a map
+of the length itself has no such line, because it keeps no length.
 
 **When no length passes, the value reads `none` and the verdict is undetermined.** The verdict line names the
 requirements that conflict. Each value that needs the length says `Not calculated, because no L of ld was
@@ -1525,24 +1604,24 @@ lines. Leader lines run in lanes above the plot. When room is short, requirement
 lines first, and the other lines end in a tick mark. The chart hatches and labels each span that
 the engine did not calculate, so a gap never looks like a margin.
 
+The bar of [the feasible range](#the-feasible-range-of-each-choice) stands under the axis of the chart, above
+the key (`ChoiceRange.svelte`). It tells which values pass, so no sentence does.
+
+- The bar has the width and the scale of the chart, so its bracket stands under the place on the axis that it
+  means. A length has a linear scale here, as the chart has.
+- One line under it holds the words `Feasible range`, the lower limit, the numbers and the upper limit. With
+  several conditions it starts `Feasible range at 9 conditions`, because the chart shows one of them.
+- The range starts without a click. While it is calculated, the bar is hatched.
+- A sweep of a target or of another value from outside has this bar too. Without a typed range, it covers the
+  values of the sweep.
+
 The sentences under the chart come from one file (`sweepwords.ts`), and their reasons are clauses
-that the engine builds from the result. The first sentence says where the design is compliant, for
-example `The design is compliant for VD from 400 mV to 1.2 V.` The word compliant needs every point of
-the sheet. When the box for the corners is off, or the panel checks several conditions, the sentence
-names what the sweep asked instead. An example is `At its design values, the sheet meets every
-critical requirement for VD from 400 mV to 1.2 V.` A sentence for each edge inside the
-range then says what stops the design there. It names the requirements that fail, or the reason for
-no design, for example `Above 1.2 V, the device of this sheet is outside its table.` The marker
-`why` after a reason opens the text of the item that failed, with its fix. That text is set in from
-the sentences, and the next sentence starts on its own line.
-
-An edge is one point, but a hatched span, a gap or a count covers several. The text behind their
-`why` describes one of these points, so it starts with that point, for example `This is the reason
-at VD = 1.225 V.`
-
-If no value gives a compliant design, the sentences name the requirement that fails at the most values, with its
-count. A hatched span gets a sentence of its own only where no edge beside it gives the reason. The
-caption of a named result gives each gap in its curve that the hatch does not cover.
+that the engine builds from the result. A hatched span gets one, for example `The chart is hatched from 1.2 V to
+1.6 V, because transistor M1 is outside its table.` The marker `why` after a reason opens the text of the item that
+failed, with its fix. That text is set in from the sentences, and the next sentence starts on its own line. A span or
+a gap covers several samples, and the text describes one of them. So it starts with that sample, for example
+`This is the reason at VD = 1.3 V.` The caption of a named result gives each gap in its curve that the hatch does not
+cover.
 
 ### The map
 
@@ -1694,7 +1773,9 @@ the first transistor.
 
 **The numbers are those of the sheet.** The table, its condition, V_DS and V_SB come from the result of
 the sheet, and the charts are held there. The point then lies on the curve, because both are one read of
-the table. The charts of a diode-connected transistor are held at its V_GS, because its drain is there. The
+the table. The charts of a diode-connected transistor are held at its V_GS, because its drain is there. If a
+current flows against the drawing, the fields and the charts have the voltages from the end that acts as the
+source. A grey line says `The current flows from out to in, so the drain and the source are exchanged here.` The
 name of the table stands beside the list, with its one condition, and with its finger width where the
 device has several. The device that the header selects stays as it is, because a change of it would change
 the sheets. The line under the title of the sheet stands above the charts too (`VerdictLine.svelte`), so you see what a change does to the requirements.
@@ -2104,7 +2185,8 @@ and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) takes
 - The diamond is the present value. It is open for a value that you typed and filled for a found
   length.
 - A length, a current and a range of a decade or more have a logarithmic scale. gm/ID has a linear
-  one, because a designer thinks of it in equal steps.
+  one, because a designer thinks of it in equal steps. Under the chart of a sweep, the bar takes
+  [the scale of the chart](#the-margin-chart).
 
 **A limit says where it fails when you point at it,** for example
 `swing ≥ 2·swing_target · CM_dc = 950 mV`. A sheet with a circuit shows no names of targets, so there it
@@ -2852,7 +2934,8 @@ and not by its rule, because one rule can carry several findings (`tellsFinding`
 `src/sheet/items.ts`). When the panel checks several conditions, the
 verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full
 on the card of that block, so its finding stays in the banner. A block with an input that the sheet
-gives no number is told in the verdict, because the reason is an expression of the sheet.
+gives no number is told in the verdict, because the reason is an expression of the sheet. The finding that a
+transistor has no size stays out of the banner too, if the note under its row gives the reason.
 
 Typed values that contradict each other are told in full under the line of the top sheet, because they
 can be in different blocks. A search that found no value then stands with the notes under `Details`, and

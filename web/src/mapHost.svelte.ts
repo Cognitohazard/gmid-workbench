@@ -29,6 +29,8 @@ export interface MapHostOpts {
   readonly axes: () => MapAxes | undefined;
   /** The sheet as the designer wrote it. */
   readonly sheet: () => LinedSheet;
+  /** The sheet with the ends that a sweep has, on each value that has no range of its own. */
+  readonly withSweepEnds: (doc: LinedSheet) => LinedSheet;
   /** Types numbers in place of values of the sheet, and gives what puts back the ones before. */
   readonly write: (values: Readonly<Record<string, number>>) => () => void;
 }
@@ -180,7 +182,7 @@ export function mapHost(o: MapHostOpts): MapHost {
       running = true;
       answered('map');
       evaluator.request<'map'>(
-        { ...job, kind: 'map', param: axes[0], param2: axes[1] },
+        { ...job, doc: o.withSweepEnds(job.doc), kind: 'map', param: axes[0], param2: axes[1] },
         { bench, primary, onProgress: (m) => (map = m) },
         (m) => {
           map = m;

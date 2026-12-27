@@ -168,7 +168,7 @@ export function resultNotes(o: {
     shownVerdict?.failed.some(({ cause }) => cause.kind === 'no-point' && isProof(cause)) ?? false,
   );
   /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
-   *  at a field, the mark ≈ of a value or the ! at a transistor tells it, or it says how much waits on a
+   *  at a field, the note or the ! at a transistor or the mark ≈ of a value tells it, or it says how much waits on a
    *  finding. */
   const isRestated = (w: QAWarning): boolean =>
     w.rule === 'sheet-follow-on' ||
@@ -177,6 +177,8 @@ export function resultNotes(o: {
     w.rule === 'sheet-find' ||
     (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
     (w.about?.kind === 'entry' && w.about.field === 'vds') ||
+    (w.rule === 'sheet-givens' &&
+      rows.directionNotes.some((n) => n.isReason && `${n.part}.givens` === w.location)) ||
     (w.rule === 'sheet-param' && toCorrect.some((o) => !o.path.length && o.param === w.location)) ||
     values.tellsFingers(w) ||
     isAtFinger(w) ||

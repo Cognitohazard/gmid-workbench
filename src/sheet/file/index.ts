@@ -6,12 +6,15 @@ export { biasSources } from './bias';
 export {
   add,
   hold,
+  regionOf,
   remove,
   rename,
   replaceMissing,
+  setBothWays,
   setKey,
   setTable,
   setNumbers,
+  swapEnds,
   takeExample,
   takeWidths,
   tieInputs,
@@ -35,7 +38,14 @@ export {
 } from '../count';
 export { differencesOf, versionOf, type Difference } from './compare';
 export { fingersFrom } from '../fingers';
-export { FINGER, type LineEntry, type LinedSheet } from '../lines';
+export {
+  FINGER,
+  VOLTAGES_AGAINST,
+  againstDrawing,
+  conductsOneWay,
+  type LineEntry,
+  type LinedSheet,
+} from '../lines';
 export { at, entryOf, listOf, nodesOf, readsOf, withEntry } from './entries';
 export { fieldAt, fieldsOf, isFinger, ownName, unitsIn, unitsOfNumber } from './fields';
 export {

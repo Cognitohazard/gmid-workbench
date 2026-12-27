@@ -158,7 +158,9 @@ const free = (gmId?: number, more: object = {}, width = 'M1.W') => ({
 test('the line names the other operating points of the sizes that the tool found', async ({
   page,
 }) => {
-  const { line, panel, row } = await open(page, free(14), [tableOf()]);
+  // Another width gives the same gm/ID at a higher V(a) and costs less, so a requirement leaves it out.
+  const checks = [{ id: 'c1', kind: 'critical', lhs: 'V(a)', op: '<=', rhs: 0.6 }];
+  const { line, panel, row } = await open(page, free(14, { checks }), [tableOf()]);
   await expect(line).toContainText('Compliant at tt');
   await expect(line.locator('[data-leaves-point]')).toHaveText(LEAVES);
   await expect(line.locator('[data-operating-points]')).toHaveText(/^2 more: V\(a\) = /);

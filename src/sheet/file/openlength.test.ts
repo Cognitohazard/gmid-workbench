@@ -60,7 +60,14 @@ describe('an open length in the lines of a sheet file', () => {
     expect(longest.lines!.params.find((p) => p.name === 'L_in')!.prefer).toBe('max');
   });
 
-  it.each([['none'], [{ min: 'M1.W' }], [{ max: '2*L_in' }], [{ min: 'I1' }]])(
+  it('is searched from the short end where the sheet has no goal', () => {
+    const { lines, notYet } = readSheet(open(['L_in'], { goal: 'none' }));
+    expect(notYet).toEqual([]);
+    expect(lines!.goal).toBe('none');
+    expect(lines!.params.find((p) => p.name === 'L_in')!.prefer).toBe('min');
+  });
+
+  it.each([[{ min: 'M1.W' }], [{ max: '2*L_in' }], [{ min: 'I1' }]])(
     'keeps the message for another goal: %j',
     (goal) => {
       const messages = readSheet(open(['L_in'], { goal })).notYet.map((x) => x.message);

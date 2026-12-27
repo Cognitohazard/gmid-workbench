@@ -23,7 +23,7 @@
   import { GM_ID } from './dashboard';
   import type { DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
-  import { idOf, nodeRowId, type FieldView } from './filefields';
+  import { idOf, nodeRowId, type FieldView, type Message } from './filefields';
   import { inWords, passedHtml } from './fileitems';
   import {
     ELEMENT_WORDS,
@@ -267,9 +267,11 @@
   }
   const make = (change: sheetFile.Change): string | undefined => host.make(change);
   /** Makes the correction of a message. Its button goes with the message, so the cursor goes to the
-   *  field. */
+   *  field, or to the button that opens the form of the row. */
   function correct(id: string, change: sheetFile.Change): void {
-    if (make(change) === undefined && element('data-field', id)) void focusField(id);
+    if (make(change) !== undefined) return;
+    if (element('data-field', id)) void focusField(id);
+    else if (element('data-opens', id)) void focusOpener(id);
   }
 
   // ── The forms of the parts
@@ -481,7 +483,7 @@
         type="button"
         class="formof"
         aria-label="form of {row.name}"
-        title="{row.name}: {row.circuit}. Change the name, the connections or the table"
+        title="{row.name}: {row.circuit}. Change the name, the connections, the region or the table"
         data-opens={id}
         aria-expanded={editing === id}
         onclick={() => toggleForm(id)}>⋯</button
@@ -595,7 +597,8 @@
 {/snippet}
 
 <!-- The message of a row or a field, on a line of its own under the row. Units that don't fit are a
-     warning, because the value stays. So is a length that the table doesn't store. -->
+     warning, because the value stays. So is a length that the table doesn't store, and a current against the
+     drawing of its transistor. -->
 {#snippet below(id: string, isSaid = false)}{#if !isSaid}{#if rows.messages.get(id)?.html}<div
         class="below"
       >
@@ -604,9 +607,17 @@
         {rows.unitNotes.get(id)}
       </p>{/if}{#if rows.heldNotes.has(id)}<p class="below hint" data-held-note>
         {rows.heldNotes.get(id)}
-      </p>{/if}{@const note = rows.lengthNotes.get(id)}{#if note}<div class="below">
-        <FileMessage message={note} isNote onMake={(change) => correct(id, change)} />
-      </div>{/if}{/if}{/snippet}
+      </p>{/if}{#each rows.directionNotes.filter(({ row }) => row === id) as note (note.part)}{@render noteOf(
+        id,
+        note.message,
+      )}{/each}{@const note = rows.lengthNotes.get(id)}{#if note}{@render noteOf(
+        id,
+        note,
+      )}{/if}{/if}{/snippet}
+
+{#snippet noteOf(id: string, message: Message)}<div class="below">
+    <FileMessage {message} isNote onMake={(change) => correct(id, change)} />
+  </div>{/snippet}
 
 {#snippet reason(mark: ErrorMarkOf)}{#if mark?.open}<div class="below">
       <ErrorReason {mark} />

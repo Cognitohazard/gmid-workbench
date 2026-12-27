@@ -5,12 +5,9 @@
   export interface SweepWords {
     /** Whose hardware a design has that is checked at another condition. */
     readonly hardware: string;
-    readonly checkText: (id: string) => string;
     /** One line of the chart: a check, or the worst margin at an end of the operating range. */
     readonly seriesLabel: (r: { id: string; rangeEnd?: string }) => string;
     readonly sizedWords: (r: ConditionRun) => string;
-    /** The name of a condition as it stands in a sentence. */
-    readonly inLine: (text: string) => string;
   }
 </script>
 
@@ -26,7 +23,6 @@
     isPureNumberUnit,
     displayConversion,
     type SheetCheck,
-    type SweepWindow,
     paramLabelOf,
     formatDisplay,
     paramLabel,
@@ -48,13 +44,8 @@
   import { CONTROL_HELP } from './help';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import ResultOptions from './ResultOptions.svelte';
-  import {
-    gapSentences,
-    hatchedSentences,
-    whyLines,
-    windowSentences,
-    type Sentence,
-  } from './sweepwords';
+  import type { UnderChart } from './ChoiceRange.svelte';
+  import { gapSentences, hatchedSentences, whyLines, type Sentence } from './sweepwords';
   import type { Snippet } from 'svelte';
   import type { Calculation } from './calculationHost.svelte';
   import type { SweepHost } from './sweepHost.svelte';
@@ -71,6 +62,7 @@
     pointLines,
     links,
     styleVersion,
+    feasible,
     mapControls,
     choiceMap,
   }: {
@@ -90,16 +82,18 @@
     /** What the names in a line lead to. */
     links: ItemLinks;
     styleVersion: number;
+    /** The feasible range of the choice that is swept, under the chart. */
+    feasible: Snippet<[Omit<UnderChart, 'lead'>]>;
     /** The map of two choices, which takes the place of the chart when a second one is picked: its
      *  controls, and the map itself. */
     mapControls: Snippet;
     choiceMap: Snippet;
   } = $props();
 
-  const { busy, condText, multi, rrCut, runs, several } = $derived(calculation);
+  const { busy, condText, multi, rrCut, runs } = $derived(calculation);
   const { sweepable, sweepable2, active, active2 } = $derived(host.choices);
   const { key: sweepKey, run: sweepRun, ready: sweepReady, swept } = $derived(host);
-  const { hardware, checkText, seriesLabel, sizedWords, inLine } = $derived(words);
+  const { hardware, seriesLabel, sizedWords } = $derived(words);
   const twoD = $derived(active2 !== ''); // active2 is only ever set while `active` is
 
   const fmt = (v: number | undefined): string =>
@@ -246,39 +240,28 @@
       (swept?.checks ?? []).flatMap((r, i) => (r.kind === kind ? [i] : []));
     return [...(physical.length ? (['limits'] as const) : []), ...of('advisory'), ...of('spec')];
   });
-  /** Where along the knob the engine did not calculate the design: each run of samples whose
-   *  verdict is undetermined (or absent) and where none of the sheet's requirements has a margin,
-   *  from the last calculated sample before it to the first after it — or to a window edge pinned
-   *  between them. A sample where only some requirement could not be evaluated is not hatched. A
+  /** Where along the knob the engine did not calculate the design: each run of samples with no proved verdict
+   *  and where none of the sheet's requirements has a margin, from the last calculated sample before it to
+   *  the first after it. A sample where only some requirement could not be evaluated is not hatched. A
    *  check the problem does not touch (a block sized apart from it) keeps its line across the
-   *  hatch, as the engine keeps its value. A run where a device is read beyond its table is named
-   *  so, the words the window sentence uses for it. */
+   *  hatch, as the engine keeps its value. A run where a device is read beyond its table is named so. */
   const uncalculated = $derived.by((): (ChartSpan & { from: number; to: number })[] => {
     if (!swept || swept.x.length === 0) return [];
     const x = swept.x;
     const reqs = swept.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
     const off = swept.verdicts.map(
-      (v, k) => (v == null || v === 'undetermined') && reqs.every((c) => c.marginPct[k] == null),
+      (v, k) =>
+        (v == null || v === 'undetermined' || v === 'borderline') &&
+        reqs.every((c) => c.marginPct[k] == null),
     );
     const out: (ChartSpan & { from: number; to: number })[] = [];
     for (let i = 0; i < x.length; i++) {
       if (!off[i]) continue;
       let j = i;
       while (j + 1 < x.length && off[j + 1]) j++;
-      let lo = i > 0 ? x[i - 1] : x[i];
-      let hi = j + 1 < x.length ? x[j + 1] : x[j];
-      let beyond = swept.outside.slice(i, j + 1).some((o) => o.length > 0);
-      for (const w of swept.windows ?? []) {
-        // A window that ends between the samples because the design is not calculated past it.
-        if (i > 0 && w.above?.length === 0 && w.hi > lo && w.hi < x[i]) {
-          lo = w.hi;
-          beyond ||= (w.aboveOutside?.length ?? 0) > 0;
-        }
-        if (j + 1 < x.length && w.below?.length === 0 && w.lo < hi && w.lo > x[j]) {
-          hi = w.lo;
-          beyond ||= (w.belowOutside?.length ?? 0) > 0;
-        }
-      }
+      const lo = i > 0 ? x[i - 1] : x[i];
+      const hi = j + 1 < x.length ? x[j + 1] : x[j];
+      const beyond = swept.outside.slice(i, j + 1).some((o) => o.length > 0);
       if (hi > lo)
         out.push({
           lo,
@@ -378,51 +361,15 @@
       ? `border-top: ${l.width}px ${l.dash ? 'dashed' : 'solid'} ${l.color}`
       : 'border-top: 2px solid var(--ink)';
 
-  // The contiguous spans of the swept param where the design is compliant, or, on a held sweep, where the
-  // sized design is.
-  // The core pins each window's edges between samples and names the checks that close them
-  // (SheetSweep.windows), which the panel's sweeps always ask for.
-  const sweepWindows = $derived.by((): readonly SweepWindow[] | null => {
-    if (!swept || swept.x.length === 0) return null;
-    // A sweep that carries no pinned windows still says where its samples pass, to the spacing.
-    return (
-      swept.windows ??
-      sampledWindows(
-        swept.x,
-        swept.verdicts.map((v) => v === 'compliant'),
-      )
-    );
-  });
-  /** Each run of passing samples as a window, its edges at the samples themselves. */
-  const sampledWindows = (x: readonly number[], ok: readonly boolean[]): SweepWindow[] => {
-    const out: SweepWindow[] = [];
-    for (let i = 0; i < ok.length; i++) {
-      if (!ok[i]) continue;
-      let j = i;
-      while (j + 1 < ok.length && ok[j + 1]) j++;
-      out.push({ lo: x[i], hi: x[j] });
-      i = j;
-    }
-    return out;
-  };
   /** How the sentences under the chart name what the sweep holds. */
   const sweepNames = $derived({
     param: activeLabel,
     value: sweptText,
-    check: checkText,
-    hardware,
     sizedAt: swept ? condText(swept.base) : '',
-    kept: host.kept.length,
-    at: several && swept ? inLine(condText(swept.key)) : undefined,
   });
-  const windowNote = $derived(
-    swept && sweepWindows ? windowSentences(swept, sweepWindows, uncalculated, sweepNames) : [],
-  );
-  const hatchedNote = $derived(
-    swept ? hatchedSentences(swept, sweepWindows ?? [], uncalculated, sweepNames) : [],
-  );
+  const hatchedNote = $derived(swept ? hatchedSentences(swept, uncalculated, sweepNames) : []);
   const gapNote = $derived(
-    swept && curve ? gapSentences(swept, curve, sweepWindows ?? [], uncalculated, sweepNames) : [],
+    swept && curve ? gapSentences(swept, curve, uncalculated, sweepNames) : [],
   );
   /** Why there is no design to sweep at the chart's condition, as its corner says it. */
   const noSweepLines = $derived(
@@ -432,11 +379,24 @@
   // The embedded uPlot chart, owned outside Svelte via the shared host: destroyed on
   // leaving sweep mode, refit in place on data edits, restyled on a theme/font change.
   let el: HTMLDivElement | undefined = $state();
+  /** Where the plot of the chart starts and ends across, in CSS px. */
+  let plot = $state.raw({ from: 0, to: 0 });
+  /** The place of a value along the axis of the chart, in percent. */
+  const along = (v: number): number => {
+    const x = chartData?.x ?? [];
+    const [first, last] = [x[0], x[x.length - 1]];
+    return last > first ? (100 * (shownX(v) - first)) / (last - first) : 50;
+  };
   const sweepChart = chartHost({
     el: () => el,
     data: () => chartData,
     active: () => active !== '' && !twoD && shown,
     styleVersion: () => styleVersion,
+    // The chart can draw inside the callback that watches its size. The bar changes its width in the next
+    // frame, because the browser reports a second change of size in that callback as an error.
+    onPlot: (from, to) => {
+      if (plot.from !== from || plot.to !== to) requestAnimationFrame(() => (plot = { from, to }));
+    },
   });
 </script>
 
@@ -585,6 +545,9 @@
       <div class="scx" data-axis-title="x">
         {axisTitle(paramLabelOf(doc, active), spellUnit(sweptUnit || '1'))}
       </div>
+      <div class="srange" data-sweep-range-of={addressOf(active)}>
+        {@render feasible({ ...plot, along })}
+      </div>
     </div>
     <!-- Colour key: every line, with its own colour, width and dash, grouped by what it is, so
          a line the chart does not label at its end is still named. The chart labels the
@@ -656,9 +619,6 @@
         {/if}
       {/if}
     </div>
-    {#if windowNote.length}
-      <div class="feas" data-sweep-window>{@render sentences(windowNote)}</div>
-    {/if}
     {#if hatchedNote.length}
       <div class="feas" data-uncalculated-note>{@render sentences(hatchedNote)}</div>
     {/if}
@@ -690,6 +650,12 @@
     align-items: center;
     gap: var(--s-1);
     color: var(--muted);
+  }
+  .srange {
+    grid-column: 2;
+    grid-row: 3;
+    min-width: 0;
+    font: var(--t-row);
   }
   /* The sweep chart with its axis titles, laid out like the map: y title left, x title below. */
   .schart {

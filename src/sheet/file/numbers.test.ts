@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../../demo';
 import { generateEkvDevice } from '../../demo/ekv';
 import { groupDevices, runConditions } from '../../corners';
-import { gateArea } from '../../find';
+import { gateArea } from '../goal';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
 import { describe as textOf, lineText, notSupportedLine, verdictText } from '../describe';

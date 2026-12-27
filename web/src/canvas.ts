@@ -13,7 +13,13 @@ import {
   type SheetElement,
 } from '@gmid/mostab-core';
 import { idOf, nodeRowId, type FieldView, type Item } from './filefields';
-import { noValueWords, type FileRows, type OutsideRow, type ShownValue } from './filerows';
+import {
+  flowsText,
+  noValueWords,
+  type FileRows,
+  type OutsideRow,
+  type ShownValue,
+} from './filerows';
 import type { FileValues } from './filevalues';
 import { escapeHtml, htmlPlain } from './labels';
 
@@ -21,9 +27,12 @@ import { escapeHtml, htmlPlain } from './labels';
 export const SHOWS = ['headroom', 'gm_id', 'id', 'W', 'off'] as const;
 export type Show = (typeof SHOWS)[number];
 
-/** The most letters of a number at a part and at a node, such as `762.8 nm` and `900 mV`. They have the
- *  mean width of a letter, and a point and a space are narrower. */
-const ROOM = { part: 7, node: 6 } as const;
+/** The most letters of a number at a part and at a node, such as `762.8 nm` and `900 mV`, and at a transistor
+ *  that conducts both ways, whose current can have a sign, such as `−112.3 µA`. They have the mean width of a
+ *  letter, and a point and a space are narrower. */
+const ROOM = { part: 7, node: 6, signed: 9 } as const;
+
+type TransistorPart = Extract<Part, { readonly g: string }>;
 
 export interface CanvasCircuit extends Circuit {
   /** The current sources that stand as a value at their port, each by the name of that port. A bias current
@@ -41,6 +50,8 @@ export interface CanvasLook {
   readonly isLeft: boolean;
   /** Whether something of it is to correct. */
   readonly isWrong: boolean;
+  /** Whether its row has a note about the direction of its current. */
+  readonly isNoted: boolean;
   /** Whether it stands outside the circuit, as a load does. */
   readonly isOutside: boolean;
   /** The number at it. Absent where no number belongs there. */
@@ -51,6 +62,12 @@ export interface CanvasLook {
   readonly name: string;
   readonly notes: readonly string[];
 }
+
+/** The transistors that conduct both ways, also those inside a block. */
+const bothWaysIn = ({ transistors, blocks }: sheetFile.LinedSheet): string[] => [
+  ...transistors.filter((t) => t.bothWays).map((t) => t.name),
+  ...blocks.flatMap(({ name, doc }) => (doc ? bothWaysIn(doc).map((t) => `${name}.${t}`) : [])),
+];
 
 /** Whether a part shows a number. A part without a law and a box have none. */
 const hasValue = (p: Part): boolean => 'g' in p || ('between' in p && p.kind !== 'D');
@@ -71,6 +88,7 @@ export function canvasCircuit(lines: sheetFile.LinedSheet, rows: FileRows): Canv
     if (!others.length && ports.includes(port) && !fed.has(port)) fed.set(port, p.name);
   }
   const atPort = new Set(fed.values());
+  const signed = new Set(bothWaysIn(lines));
   return {
     parts: parts
       .filter((p) => !atPort.has(p.name))
@@ -79,7 +97,7 @@ export function canvasCircuit(lines: sheetFile.LinedSheet, rows: FileRows): Canv
         const word = outside.get(p.name)?.word;
         return {
           ...p,
-          ...(hasValue(p) ? { room: ROOM.part } : {}),
+          ...(hasValue(p) ? { room: signed.has(p.name) ? ROOM.signed : ROOM.part } : {}),
           ...(word === undefined ? {} : { label: word }),
         };
       }),
@@ -202,16 +220,21 @@ export function canvasLooks(
   ): CanvasLook => {
     const left = place?.fields.filter((f) => f?.isLeft).map((f) => htmlPlain(f!.labelHtml)) ?? [];
     const mistakes = place ? mistakesAt(place) : [];
+    const own = rows.directionNotes
+      .filter(({ part }) => part === name)
+      .map(({ message }) => htmlPlain(message.html));
     return {
       row: place?.row,
       isLeft: left.length > 0,
       isWrong: mistakes.length > 0,
+      isNoted: own.length > 0,
       isOutside: place?.outside?.part !== undefined,
       value,
       isShort,
       name,
       notes: [
         ...mistakes.filter(Boolean),
+        ...own,
         ...(left.length
           ? [`left to set: ${left.join(', ')}`]
           : value && !('html' in value)
@@ -223,7 +246,11 @@ export function canvasLooks(
   };
 
   /** What stands at a transistor. One that is short of headroom says so with every choice of `show`. */
-  const transistorLook = (name: string, isDiode: boolean): CanvasLook => {
+  const transistorLook = ({ name, kind, d, g, s }: TransistorPart): CanvasLook => {
+    const flows =
+      values.voltages.saturationOf(name)?.isAgainst &&
+      sheetFile.againstDrawing({ nodes: { d, s }, polarity: kind === 'p' ? 'p' : 'n' });
+    const isDiode = d === g;
     const headroom = isDiode ? undefined : values.headroomFor(name);
     const short = headroom?.shortOfHtml;
     const quantity = show === 'off' && short !== undefined ? 'headroom' : show;
@@ -240,12 +267,13 @@ export function canvasLooks(
       notes: [
         ...(short === undefined ? [] : [`headroom ${has}, and it needs ${htmlPlain(short)}`]),
         ...(isDiode && show === 'headroom' ? ['diode-connected, so it is in saturation'] : []),
+        ...(flows ? [flowsText(flows)] : []),
       ],
     });
   };
 
   const partLooks = parts.map((p): [string, CanvasLook] => {
-    if ('g' in p) return [p.name, transistorLook(p.name, p.d === p.g)];
+    if ('g' in p) return [p.name, transistorLook(p)];
     const place = partAt(p.name);
     const outside = place?.outside;
     // The row of a block has no field for the value of a component inside it.

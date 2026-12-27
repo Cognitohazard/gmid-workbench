@@ -108,7 +108,7 @@ describe('a transistor whose current flows against its line', () => {
   const swapped = [
     'The current of transistor M1 flows from node vdd to node out.',
     'The sheet draws it the other way.',
-    'Swap the drain and the source of M1.',
+    'Swap the drain and the source of M1, or mark it as conducting both ways.',
   ];
 
   const toFind = (unit: string, min: number, max: number) => ({
@@ -132,7 +132,7 @@ describe('a transistor whose current flows against its line', () => {
     expect(res.verdict?.verdict).toBe('no-operating-point');
     expect(reasonOf(res)).toEqual([
       'V(out) = −0.4 V, but node out can take only 0 V to 1.8 V.',
-      'Swap the drain and the source of M1.',
+      'Swap the drain and the source of M1, or mark it as conducting both ways.',
     ]);
   });
 });

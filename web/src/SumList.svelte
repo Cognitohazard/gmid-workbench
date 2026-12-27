@@ -215,7 +215,8 @@
     padding: var(--s-1) 0;
     color: var(--muted);
   }
-  p.near {
+  p.near,
+  td :global(.near) {
     color: var(--near);
   }
   .link {

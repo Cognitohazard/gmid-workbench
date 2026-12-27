@@ -868,6 +868,10 @@ export type CalculatedValue = {
   readonly parts: readonly CalculatedPart[];
   /** The lesser forms that a read of the table uses. */
   readonly fallbacks?: readonly FallbackNote[];
+  /** For the current of a transistor and for a read of its table: the nodes that the current flows between, where
+   *  it flows against the drawing. The table then has the source at the drain of the drawing. It holds a positive
+   *  current, and the capacitances of the two ends change places. */
+  readonly flows?: CurrentPath;
 } & CalculatedBy;
 
 /** How a value was calculated. */
@@ -1300,6 +1304,12 @@ export interface CurrentPath {
   readonly to: string;
 }
 
+/** The nodes that the current of a transistor flows between, where that is against the way that the sheet draws it. */
+export interface AgainstPath extends CurrentPath {
+  /** The transistor can't have the mark that lets its current flow both ways (conductsOneWay). */
+  readonly isOneWay?: true;
+}
+
 /**
  * The headline of the sized operating point for display, or an error when the sizing
  * could not be solved (out-of-range gm/ID, missing characterization width, no device).
@@ -1331,6 +1341,10 @@ export interface SizingReport {
    *  axis, signed) — declared in the givens, or defaulted for body bias. Absent when the
    *  table needed no reduction. Makes the sizing bias visible in reports. */
   bias?: Record<string, number>;
+  /** The drain of the drawing is the source of the channel, because the current flows the other way than it is
+   *  drawn (TransistorLine.bothWays). These are the voltages of the channel, at which its table is read. `vgs`,
+   *  `id` and `bias` are as drawn. */
+  channel?: Pick<SizingReport, 'vgs' | 'bias'>;
   /** Bias axes this block must declare: `vds` where its givens state neither a drain voltage
    *  nor a diode connection, on any table (it varies per device and has no default), and `vsb`
    *  where the table does not answer for its default of 0, body-grounded. Present only on a
@@ -1339,8 +1353,16 @@ export interface SizingReport {
   needs?: string[];
   /** A sizing that failed because a quantity is not a positive finite number: which, and its value.
    *  It is one that the sizing derives at the operating point the table gives, or one of the two that
-   *  it was given (`isGiven`). */
-  notPositive?: { quantity: string; value: number; isGiven?: true };
+   *  it was given (`isGiven`), by its line (`isStated`) or by the circuit. `flows` is where the given current of a
+   *  transistor that conducts both ways flows from and to: from the node of the lower voltage, which no transistor
+   *  does. */
+  notPositive?: {
+    quantity: string;
+    value: number;
+    isGiven?: true;
+    isStated?: true;
+    flows?: CurrentPath;
+  };
   /** No table was given to size on, and the caller said why (DeviceResolver.ownDevice): the
    *  device, and the one fix (see UnresolvedDevice). */
   unresolved?: {
@@ -1359,7 +1381,7 @@ export interface SizingReport {
   loop?: readonly string[];
   /** A device that is not read, because its current flows against the direction that its line draws: the nodes
    *  that it flows between. */
-  exchanged?: CurrentPath;
+  exchanged?: AgainstPath;
   /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see
@@ -1769,10 +1791,11 @@ export interface SolveRange {
   /** Where the param landed, where that is outside the author's range: a root the wiring's range
    *  holds and the author's does not. */
   outside?: number;
-  /** The other values in the author's range at which its relation holds, the lowest first. They are known
-   *  only where the two ends of the range did not bracket a solution, so that the search read values
-   *  between them. There can be more, because it reads only some. */
+  /** The other values in its range at which its relation holds, the nearest to the found one first. There can be
+   *  more, because only some points of the range are read. */
   others?: OtherValue[];
+  /** There are more such values, and the sheet was not calculated at them. */
+  hasMoreOthers?: true;
   /** What the other values meet: a law, or the two sides of the relation in a sheet that writes it itself.
    *  It is there where they are. */
   target?: Law | readonly [lhs: string, rhs: string];
@@ -1785,9 +1808,30 @@ export interface OtherValue {
   value: number;
   /** What does not hold there: a transistor is outside the region that it must be in, an ideal current source
    *  has less than 0 V across it, a value that follows from this one misses its range, or a critical
-   *  requirement fails. The device, the source and the param
-   *  go by their paths in the circuit. */
-  breaks?: Miss;
+   *  requirement fails. The device, the source and the param go by their paths in the circuit. Where all of
+   *  this holds, something has no number there that has one in the design, or the circuit can also be at
+   *  another operating point. */
+  breaks?: Miss | NoNumberAt | { kind: 'several-points' };
+  /** A transistor has another size there. */
+  hasOtherSizes?: true;
+}
+
+/** What has no number at one of several solutions. */
+export interface NoNumberAt {
+  kind: 'no-number';
+  at: ItemRef;
+  /** It is a transistor outside its table. */
+  isOutside?: true;
+}
+
+/** The other solutions of a sheet, as one of them is calculated. */
+export interface OtherSolutions {
+  /** The other values of each search, by the path of its param. */
+  readonly values: ReadonlyMap<string, readonly OtherValue[]>;
+  /** There are more of them than this number, which is how many were calculated. */
+  readonly moreThan?: number;
+  /** The searches that have values among those that were not calculated. */
+  readonly moreOf?: ReadonlySet<string>;
 }
 
 /** What does not hold in a design. */
@@ -1997,6 +2041,32 @@ export function devicesIn<T>(
   return out;
 }
 
+/** A transistor that a run sized, by path as findings name it. */
+export interface SizedTransistor {
+  readonly device: string;
+  readonly W: number;
+  readonly L: number;
+  /** The quantities that its table gave (SheetBlockReport.point). Absent for a block of a run that did not
+   *  keep them (RunOptions.operatingPoint). */
+  readonly point?: Record<string, number>;
+}
+
+/** Every transistor that the run `base` sized. */
+export function sizedDevices(base: SheetResult): SizedTransistor[] {
+  const out: SizedTransistor[] = [];
+  const walk = (reports: readonly SheetBlockReport[] | undefined, path: string): void => {
+    for (const rep of reports ?? []) {
+      const at = childPath(path, rep.name);
+      const { sizing, point } = rep;
+      if (sizing?.ok)
+        out.push({ device: at, W: sizing.W, L: sizing.L, ...(point ? { point } : {}) });
+      walk(rep.blocks, at);
+    }
+  };
+  walk(base.blocks, '');
+  return out;
+}
+
 /** Every solved value of one evaluation's tree, keyed as EvaluateOptions.imposed reads them: the
  *  top sheet's own by name, a block's by its path (`amp.V_x`). Imposing them all keeps that design
  *  while something else moves, with no search. */
@@ -2196,33 +2266,6 @@ export interface SheetSweepCheck {
 }
 
 /**
- * One stretch of a swept knob's range where every hard check passes at each point that the samples
- * were asked at (SheetSweep.range), with the knob's other params where they are. An edge between two samples
- * is located by halving the gap between them (WINDOW_EDGE_STEPS times) and is the last passing
- * value found, so the window never claims a value that fails. `below` and `above` name the hard
- * checks that fail just past each edge, by tree path; empty where none does — the design did not
- * size or a solve did not land there — and absent where the window runs to the end of the range.
- * A stretch narrower than the sample spacing between two failing samples is not seen.
- */
-export interface SweepWindow {
-  lo: number;
-  hi: number;
-  below?: string[];
-  above?: string[];
-  /** Where the stretch ends because the next value reads a device beyond its table (see
-   *  OutsideTable): those reads, just past the lower or the upper edge. The window ends where the
-   *  table ends there, not where a requirement fails — `below`/`above` is then empty, and nothing
-   *  is known about the knob past that edge. Absent where no read past the edge was beyond a
-   *  table. */
-  belowOutside?: OutsideTable[];
-  aboveOutside?: OutsideTable[];
-  /** Where the stretch ends because the next value gives no design: why, just past the lower or the
-   *  upper edge (see SampleStop). */
-  belowStop?: SampleStop;
-  aboveStop?: SampleStop;
-}
-
-/**
  * A leaf sheet evaluated across a grid of one parameter's [min,max] range: the X samples, each
  * check's relative-margin curve, and the verdict at each point. The classic gm/ID
  * chart of margins — wherever every hard check's curve sits at or above zero, the design
@@ -2233,7 +2276,7 @@ export interface SheetSweep {
   unit: string;
   /** Whether each sample was asked at every point of the operating range (rangePoints) as well
    *  as at the design point (SweepOptions.range). Not checked, each sample is the design point
-   *  alone and its window is the design point's. */
+   *  alone. */
   range: 'checked' | 'not-checked';
   /** The sheet has an operating range, and no sample was asked at its ends. Each verdict is then about the
    *  design point alone. */
@@ -2242,20 +2285,16 @@ export interface SheetSweep {
   none?: NoSweep;
   x: number[];
   checks: SheetSweepCheck[];
-  /** Where the knob passes, its edges located between samples — present only when asked for (see
-   *  SweepOptions.windows), since each edge costs a few more evaluations. */
-  windows?: SweepWindow[];
   /** Whether every number of each sample is there (isComplete), parallel to `x`. The margins of a
    *  sample that is not complete were read wherever a solve stopped, so a reader that compares
    *  samples never takes them for a design that merely misses a spec. */
   complete: boolean[];
   /** Each sample's verdict over the points that it was asked at, parallel to `x`; null where the sampler
-   *  gives none. A pass window is where it is compliant and the sample is complete. */
+   *  gives none. It is the one that the finished design has with that value (RunOptions.trial). */
   verdicts: (DesignVerdict | null)[];
   /** Each sample's reads beyond a table (see OutsideTable, outsideIn), parallel to `x`: empty where
    *  every device was read on its table. A sample with any is the mark of a point the table does
-   *  not answer for — its device is not sized, the margins that read it are null, and it is never
-   *  part of a passing stretch. */
+   *  not answer for — its device is not sized, and the margins that read it are null. */
   outside: OutsideTable[][];
   /** Why each sample has no design to measure, parallel to `x`; null where it has one. */
   stops: (SampleStop | null)[];

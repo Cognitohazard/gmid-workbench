@@ -69,11 +69,39 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     perWidth: true,
     magnitude: true,
   },
-  { key: 'cgs', label: 'Gate–source capacitance', unit: 'F', required: false, perWidth: true },
-  { key: 'cgd', label: 'Gate–drain capacitance', unit: 'F', required: false, perWidth: true },
+  {
+    key: 'cgs',
+    label: 'Gate–source capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'cgd',
+  },
+  {
+    key: 'cgd',
+    label: 'Gate–drain capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'cgs',
+  },
   { key: 'cgb', label: 'Gate–body capacitance', unit: 'F', required: false, perWidth: true },
-  { key: 'cdb', label: 'Drain–body capacitance', unit: 'F', required: false, perWidth: true },
-  { key: 'csb', label: 'Source–body capacitance', unit: 'F', required: false, perWidth: true },
+  {
+    key: 'cdb',
+    label: 'Drain–body capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'csb',
+  },
+  {
+    key: 'csb',
+    label: 'Source–body capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'cdb',
+  },
   {
     key: 'cdd',
     label: 'Drain capacitance',
@@ -81,9 +109,24 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     required: false,
     perWidth: true,
     magnitude: true,
+    otherEnd: 'css',
   },
-  { key: 'cdg', label: 'Drain–gate capacitance', unit: 'F', required: false, perWidth: true },
-  { key: 'cds', label: 'Drain–source capacitance', unit: 'F', required: false, perWidth: true },
+  {
+    key: 'cdg',
+    label: 'Drain–gate capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'csg',
+  },
+  {
+    key: 'cds',
+    label: 'Drain–source capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'csd',
+  },
   {
     key: 'css',
     label: 'Source capacitance',
@@ -91,9 +134,24 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     required: false,
     perWidth: true,
     magnitude: true,
+    otherEnd: 'cdd',
   },
-  { key: 'csg', label: 'Source–gate capacitance', unit: 'F', required: false, perWidth: true },
-  { key: 'csd', label: 'Source–drain capacitance', unit: 'F', required: false, perWidth: true },
+  {
+    key: 'csg',
+    label: 'Source–gate capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'cdg',
+  },
+  {
+    key: 'csd',
+    label: 'Source–drain capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'cds',
+  },
   {
     key: 'cbb',
     label: 'Body capacitance',
@@ -103,8 +161,22 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     magnitude: true,
   },
   { key: 'cbg', label: 'Body–gate capacitance', unit: 'F', required: false, perWidth: true },
-  { key: 'cbd', label: 'Body–drain capacitance', unit: 'F', required: false, perWidth: true },
-  { key: 'cbs', label: 'Body–source capacitance', unit: 'F', required: false, perWidth: true },
+  {
+    key: 'cbd',
+    label: 'Body–drain capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'cbs',
+  },
+  {
+    key: 'cbs',
+    label: 'Body–source capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    otherEnd: 'cbd',
+  },
   // Junction capacitances: the drain- and source-to-body diodes, apart from the intrinsic
   // matrix above. Not cbd/cbs, which are transcapacitances in BSIM's own output.
   {
@@ -114,6 +186,7 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     required: false,
     perWidth: true,
     magnitude: true,
+    otherEnd: 'cjs',
   },
   {
     key: 'cjs',
@@ -122,11 +195,12 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     required: false,
     perWidth: true,
     magnitude: true,
+    otherEnd: 'cjd',
   },
   // Terminal charges, kept as exported (see BaseQuantity.magnitude).
   { key: 'qg', label: 'Gate charge', unit: 'C', required: false, perWidth: true },
-  { key: 'qd', label: 'Drain charge', unit: 'C', required: false, perWidth: true },
-  { key: 'qs', label: 'Source charge', unit: 'C', required: false, perWidth: true },
+  { key: 'qd', label: 'Drain charge', unit: 'C', required: false, perWidth: true, otherEnd: 'qs' },
+  { key: 'qs', label: 'Source charge', unit: 'C', required: false, perWidth: true, otherEnd: 'qd' },
   { key: 'qb', label: 'Body charge', unit: 'C', required: false, perWidth: true },
   { key: 'vth', label: 'Threshold voltage', unit: 'V', required: false },
   { key: 'vdsat', label: 'Saturation voltage', unit: 'V', required: false },
@@ -154,11 +228,40 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
   // slope of the flicker noise, S(f) = sfl/f^ef: a stored column wins, then the table's `# EF:`
   // header, then FLICKER_SLOPE_DEFAULT (see the `ef` definition below).
   { key: 'ef', unit: '1', required: false },
-  { key: 'igd', label: 'Gate–drain current', unit: 'A', required: false, perWidth: true },
-  { key: 'igs', label: 'Gate–source current', unit: 'A', required: false, perWidth: true },
+  {
+    key: 'igd',
+    label: 'Gate–drain current',
+    unit: 'A',
+    required: false,
+    perWidth: true,
+    otherEnd: 'igs',
+  },
+  {
+    key: 'igs',
+    label: 'Gate–source current',
+    unit: 'A',
+    required: false,
+    perWidth: true,
+    otherEnd: 'igd',
+  },
 ];
 
 export const BASE_KEYS: ReadonlySet<string> = new Set(BASE_QUANTITIES.map((q) => q.key));
+
+/** The same quantity of the other end, for each one of the drain or of the source. */
+export const OTHER_END: ReadonlyMap<string, string> = new Map(
+  BASE_QUANTITIES.flatMap(({ key, otherEnd }) => (otherEnd ? [[key, otherEnd]] : [])),
+);
+
+/** The column of a table that gives the quantity `key` of a transistor. Where the channel has its source at the
+ *  drain of the drawing, a quantity of one end is in the column of the other end. */
+export const columnRead = (key: string, isExchanged: boolean): string =>
+  (isExchanged && OTHER_END.get(key)) || key;
+
+/** The base quantities of a transistor with its drain and its source exchanged: each quantity of one end takes
+ *  the place of the same one of the other end, with its sign. */
+export const withEndsExchanged = <T>(bases: Readonly<Record<string, T>>): Record<string, T> =>
+  Object.fromEntries(Object.entries(bases).map(([key, v]) => [OTHER_END.get(key) ?? key, v]));
 
 /**
  * The small-signal properties of a device: its transconductances, output conductance, every

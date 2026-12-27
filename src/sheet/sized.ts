@@ -164,6 +164,26 @@ export function sizedDesign(
   return out;
 }
 
+/** Two sizes of a design are the same where they are closer than this, as a part of a whole. A search finds each
+ *  value to 1e-6. */
+const SAME = 1e-5;
+
+/** Whether two designs of a sheet are one circuit with the same sizes and the same bias. */
+export const isSameHardware = (a: SizedHardware, b: SizedHardware): boolean =>
+  holdsSame(a.doc, b.doc);
+
+function holdsSame(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number')
+    return Math.abs(a - b) <= SAME * Math.max(Math.abs(a), Math.abs(b));
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return a === b;
+  const [of, other] = [a, b] as Readonly<Record<string, unknown>>[];
+  const names = Object.keys(of);
+  return (
+    names.length === Object.keys(other).length &&
+    names.every((name) => holdsSame(of[name], other[name]))
+  );
+}
+
 // ---------------------------------------------------------------------------------------------
 // What stays and what moves
 // ---------------------------------------------------------------------------------------------

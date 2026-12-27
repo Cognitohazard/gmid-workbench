@@ -1097,8 +1097,19 @@ export function runConditions(
   base?: ConditionKey,
   opts: RunOptions = {},
 ): ConditionRun[] {
+  return runsOf(prepareRun(doc), primaryDevice, keys, deviceOf, base, opts);
+}
+
+/** runConditions on a sheet already prepared, which a sample of a sweep shares. */
+function runsOf(
+  prepared: PreparedRun,
+  primaryDevice: CharacterizedDevice,
+  keys: readonly ConditionKey[],
+  deviceOf: DeviceLookup,
+  base: ConditionKey | undefined,
+  opts: RunOptions,
+): ConditionRun[] {
   const { settings } = opts;
-  const prepared = prepareRun(doc);
   const runs = runSet(
     prepared,
     primaryDevice,
@@ -1111,14 +1122,31 @@ export function runConditions(
   const sized = runs.find((r) => r.design === 'sized')?.result;
   if (opts.trial) return runs;
   const compared = sized
-    ? withTableErrors(prepared.doc, runs, ({ key }) =>
-        errorsOfDesign(() => designAt(prepared.doc, sized, primaryDevice, key, deviceOf, settings)),
-      )
+    ? comparedRuns(prepared.doc, runs, sized, primaryDevice, deviceOf, settings)
     : runs;
   return compared.map((run): ConditionRun => {
     if (!run.result) return run;
     const at = projectedAt(prepared.doc, primaryDevice, run.key, deviceOf);
     return { ...run, result: withLengthNotes(prepared.doc, run.result, ...at) };
+  });
+}
+
+/** Runs of the design that `sized` has the sizes of, with the misses compared with the error of the table
+ *  (withTableErrors). With `asked`, only the misses at that point are compared. */
+function comparedRuns(
+  doc: LinedSheet,
+  runs: ConditionRun[],
+  sized: SheetResult,
+  primaryDevice: CharacterizedDevice,
+  deviceOf: DeviceLookup,
+  settings: Settings | undefined,
+  asked?: Pick<PointAt, 'rangeEnd'>,
+): ConditionRun[] {
+  return withTableErrors(doc, runs, ({ key }) => {
+    const errors = errorsOfDesign(() =>
+      designAt(doc, sized, primaryDevice, key, deviceOf, settings),
+    );
+    return (point, end) => (asked && asked.rangeEnd !== end ? undefined : errors(point, end));
   });
 }
 
@@ -1224,7 +1252,7 @@ function runSet(
     deviceOf,
     undefined,
     settings,
-    operatingPoint ? { operatingPoint: true, calculated: true } : {},
+    operatingPoint ? { operatingPoint: true, calculated: true, turns: true } : {},
   );
   const asked = keys.some((k) => sameCondition(k, at)) ? keys : [at, ...keys];
   if (asked.length === 1) return [sized];
@@ -1289,6 +1317,9 @@ export interface PointProbe {
   tables(chain: readonly { readonly name: string }[]): AnyTable[];
   /** The design with the params in `set` at those values, asked at `point` alone. */
   at(set: Readonly<Record<string, number>>, point: PointAt): ProbedPoint;
+  /** The same with each miss at `point` compared with the error of the table, as in the finished design. It
+   *  is not for a value from outside the circuit. */
+  compared(set: Readonly<Record<string, number>>, point: PointAt): ProbedPoint;
 }
 
 /** How many sets of values a pointProbe keeps the design of. */
@@ -1360,7 +1391,14 @@ export function pointProbe(
       const design = held();
       return 'issue' in design ? own : run(here, key, design, end);
     };
-    return { at, held };
+    const compared = (point: PointAt): ConditionRun => {
+      const own = at(point);
+      const sized = centre(sizedAt).result;
+      return sized
+        ? comparedRuns(here.doc, [own], sized, primaryDevice, deviceOf, opts.settings, point)[0]
+        : own;
+    };
+    return { at, held, compared };
   };
   // The sizes are those with the number that the sheet has for the value from outside.
   const sheet = outside === undefined ? undefined : designAt({});
@@ -1376,6 +1414,14 @@ export function pointProbe(
   /** The designs at the last sets of values, the oldest first: a search asks one value about one
    *  point, tries others, and comes back to it for the other points. */
   const designs = new Map<string, ReturnType<typeof designAt>>();
+  const keptDesign = (set: Readonly<Record<string, number>>): ReturnType<typeof designAt> => {
+    const id = JSON.stringify(set);
+    const design = designs.get(id) ?? designOf(set);
+    designs.delete(id);
+    designs.set(id, design);
+    if (designs.size > DESIGNS_KEPT) designs.delete(designs.keys().next().value as string);
+    return design;
+  };
 
   // The device and the finger width of every part, and no table of it: a page asks which tables a design
   // is on before it has read their values.
@@ -1394,34 +1440,29 @@ export function pointProbe(
       const finger = fingerOf(levels.get(path)?.at);
       return asked.flatMap((key) => (device && tableAt(device, key, finger)) ?? []);
     },
-    at: (set, point) => {
-      const id = JSON.stringify(set);
-      const design = designs.get(id) ?? designOf(set);
-      designs.delete(id);
-      designs.set(id, design);
-      if (designs.size > DESIGNS_KEPT) designs.delete(designs.keys().next().value as string);
-      const made = design.at(point);
-      const { rangeEnd } = point;
-      const end = made.result?.rangeEnds?.find((e) => e.name === rangeEnd);
-      const report = rangeEnd === undefined ? made.result : end;
-      const measured =
-        rangeEnd === undefined
-          ? made.result !== undefined && whyUnmeasured(made.result) === undefined
-          : end !== undefined && rangeEndFinished(end);
-      // A miss that another operating point can meet says nothing about the design.
-      const isOpen = !!report?.items?.some((i) => i.status === 'failed' && i.openBy);
-      const answered = measured && !isOpen;
-      const { verdict } = made.points.find((p) => p.rangeEnd === rangeEnd)?.verdict ?? {};
-      return {
-        answered,
-        decided: answered && verdict !== undefined && verdict !== 'undetermined',
-        checks: report
-          ? treeCheckResults({ checks: report.checks, blocks: report.blocks })
-          : new Map(),
-        run: made,
-        ...(report ? { report } : {}),
-      };
-    },
+    at: (set, point) => probedIn(keptDesign(set).at(point), point),
+    compared: (set, point) => probedIn(keptDesign(set).compared(point), point),
+  };
+}
+
+/** What the run that was made for one checked point gives there. */
+function probedIn(run: ConditionRun, { rangeEnd }: PointAt): ProbedPoint {
+  const end = run.result?.rangeEnds?.find((e) => e.name === rangeEnd);
+  const report = rangeEnd === undefined ? run.result : end;
+  const measured =
+    rangeEnd === undefined
+      ? run.result !== undefined && whyUnmeasured(run.result) === undefined
+      : end !== undefined && rangeEndFinished(end);
+  // A miss that another operating point can meet says nothing about the design.
+  const isOpen = !!report?.items?.some((i) => i.status === 'failed' && i.openBy);
+  const answered = measured && !isOpen;
+  const { verdict } = run.points.find((p) => p.rangeEnd === rangeEnd)?.verdict ?? {};
+  return {
+    answered,
+    decided: answered && verdict !== undefined && verdict !== 'undetermined',
+    checks: report ? treeCheckResults({ checks: report.checks, blocks: report.blocks }) : new Map(),
+    run,
+    ...(report ? { report } : {}),
   };
 }
 
@@ -1475,14 +1516,7 @@ export function sweepAtCondition(
   // sheet, which differs from it only in the swept value.
   const prepared = prepareRun(sweepable(v) ? withParams(swept, { [param]: v.min }) : swept);
   const sample = (d: LinedSheet): SweepSample => {
-    const runs = runSet(
-      { ...prepared, doc: d },
-      primaryDevice,
-      [key],
-      deviceOf,
-      base,
-      opts.settings,
-    );
+    const runs = runsOf({ ...prepared, doc: d }, primaryDevice, [key], deviceOf, base, opts);
     const run = runs.find((r) => sameCondition(r.key, key));
     if (!run) return { verdict: null, complete: false };
     const over = run.result?.verdict;
@@ -1501,7 +1535,6 @@ export function sweepAtCondition(
     param,
     fingers ?? opts.points ?? SWEEP_POINTS,
     sample,
-    opts.windows ? sample : undefined,
     range,
   );
   return { ...sweep, ...endsLeftOut(doc, range), param: at, key, base, design };
@@ -1564,7 +1597,7 @@ function runPrepared(
   deviceOf: DeviceLookup,
   held?: SizedHardware,
   settings?: Settings,
-  keep: Pick<EvaluateOptions, 'operatingPoint' | 'calculated'> = {},
+  keep: Pick<EvaluateOptions, 'operatingPoint' | 'calculated' | 'turns'> = {},
   end?: EndAsked,
 ): ConditionRun {
   const design = held ? 'checked' : 'sized';

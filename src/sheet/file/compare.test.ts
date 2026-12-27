@@ -111,7 +111,10 @@ describe('two sheets with the same version', () => {
       simplifications: ['no-clm', { name: 'no-clm', vds: 'V(out)/2' }],
       sheets: [{ name: 'bias', libraryVersion: '1-0', sheet: inner }],
     } as unknown as FileSheet;
-    expect(readSheet(sheet).findings).toEqual([]);
+    // The version holds every key, also one that the sheet has to lose before it can be calculated.
+    expect(readSheet(sheet).findings.map(({ message }) => message)).toEqual([
+      'The gate of M2 is on its drain, so M2 conducts one way only.',
+    ]);
     expect(versionOf(sheet)).toBe('1-9bbdbd38159c5bf6');
     const spaced = {
       ...sheet,

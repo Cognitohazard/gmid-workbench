@@ -108,7 +108,7 @@ describe('a read beyond the table at the design point', () => {
 });
 
 describe('a sweep across the edge of the table', () => {
-  const sw = sweepSheet(device(), 'VD', dev, 14, undefined, { windows: true });
+  const sw = sweepSheet(device(), 'VD', dev, 14);
 
   it('marks each sample read beyond the table, with its record', () => {
     for (let i = 0; i < sw.x.length; i++) {
@@ -133,17 +133,13 @@ describe('a sweep across the edge of the table', () => {
     });
   });
 
-  it('ends a passing stretch where the table ends, and says so', () => {
-    const last = sw.windows![sw.windows!.length - 1];
-    expect(last.hi).toBeLessThanOrEqual(1.2 + 1e-12);
-    expect(last.above).toEqual([]);
-    expect(last.aboveOutside?.map((r) => r.quantity)).toEqual(['vds']);
-    expect(last.aboveOutside![0].asked).toBeGreaterThan(1.2);
-    expect(lineText(stopClause(last.aboveStop!)!)).toBe('transistor M1 is outside its table');
-    // The fix names the drain voltage just past the edge.
-    expect(stopLines(last.aboveStop!).map(lineText)).toContainEqual(
+  it('says at the first sample beyond the table what stops the design', () => {
+    const stop = sw.stops[sw.outside.findIndex((r) => r.length)]!;
+    expect(lineText(stopClause(stop)!)).toBe('transistor M1 is outside its table');
+    // The fix names the drain voltage.
+    expect(stopLines(stop).map(lineText)).toContainEqual(
       expect.stringMatching(
-        /^Change VD, or load a table .* that holds a drain-source voltage above 1\.2\sV\.$/,
+        /^Change VD, or load a table .* that holds a drain-source voltage of 1\.3\sV\.$/,
       ),
     );
   });
