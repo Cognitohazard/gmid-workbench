@@ -615,6 +615,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
                 unit: 'V',
                 region: required.region,
                 ...(r.byDefault ? { regionByDefault: true as const } : {}),
+                ...(r.needsLoadAt !== undefined ? { needsLoadAt: r.needsLoadAt } : {}),
               }
             : added === MIN_WIDTH_CHECK_ID
               ? { unit: 'm', minWidth: true as const }
@@ -869,6 +870,13 @@ function readerOf(
       ? { ...sizing.slopeEnd, vgs: sizing.vgs, device: blocks.join('.') }
       : undefined;
   };
+  /** The transistor that has no value for `n` because it carries no current. */
+  const noCurrentOf = (n: string): CannotEvaluateData['noCurrent'] => {
+    const { kind, blocks } = meaning(n);
+    const { sizing } = (kind !== 'capacitance' && blockIn(blocks)) || res;
+    if (kind === 'capacitance' || !sizing?.ok || (sizing.id !== 0 && !sizing.off)) return undefined;
+    return { device: blocks.join('.'), isBelowTable: !Number.isFinite(sizing.id) };
+  };
   return {
     undeclared,
     notDefined: (name, other = name) => ({
@@ -888,8 +896,10 @@ function readerOf(
       for (const n of missing) {
         const slopeEnd = slopeEndOf(n);
         if (slopeEnd) return { why: 'not-finite', notFinite: [n], slopeEnd };
-        const column = lacking(n);
+        const noCurrent = noCurrentOf(n);
+        const column = noCurrent?.isBelowTable ? undefined : lacking(n);
         if (column) return { why: 'no-column', ...column };
+        if (noCurrent) return { why: 'not-finite', notFinite: [n], noCurrent };
       }
       if (missing.length) return { why: 'not-finite', notFinite: missing };
       for (const x of exprs) {
@@ -1556,6 +1566,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-polarity-bound': 'never-an-error',
   'sheet-mixed-process': 'never-an-error',
   'sheet-finger-width': 'never-an-error',
+  'sheet-leakage': 'never-an-error',
   'sheet-display-unit': 'never-an-error',
   'sheet-provide': 'never-an-error',
   'sheet-provide-coverage': 'never-an-error',

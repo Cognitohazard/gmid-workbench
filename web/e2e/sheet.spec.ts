@@ -520,7 +520,7 @@ test('operating range: each end has a chip with its verdict, and an end without 
   // On these tables the offset misses its target at all three.
   for (const chip of await sp.locator('.sedge').all())
     await expect(chip).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 0 of 3 corners');
+  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 0 of 3 corners');
 
   // The sweep reads the ends when its switch is on, and then draws the worst margin.
   await sheetTab(sp, 'sweep');
@@ -538,7 +538,7 @@ test('operating range: each end has a chip with its verdict, and an end without 
   await expect(chips.nth(0)).not.toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(0)).toContainText('KCL has no solution with V(out) at 0.9 V.');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    /^Complies at 0 of 3 corners · 1 (undetermined|without an operating point)$/,
+    /^complies at 0 of 3 corners · 1 (undetermined|without an operating point)$/,
   );
 });
 

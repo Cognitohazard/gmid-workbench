@@ -113,6 +113,7 @@ interface Words {
 
 function transistorWords(b: TransistorBox): Words {
   const { name, saturation } = b;
+  if (saturation?.isOff) return { name, note: 'off' };
   const vds = b.upper - b.lower;
   if (vds < 0) return { name, value: voltText(vds), isFail: true };
   if (!saturation) return { name, isWaiting: true };
@@ -341,7 +342,9 @@ const marksOf = (b: VoltageBox): Pick<PlacedText, 'isWaiting' | 'isFail'> => {
  *  the colour in its number. */
 const isFailed = (b: VoltageBox): boolean => {
   if (b.kind === 'unknown') return false;
-  return b.upper < b.lower || (b.kind === 'transistor' && !!b.saturation?.region?.isOutside);
+  const { isOff, region } = (b.kind === 'transistor' && b.saturation) || {};
+  // A switch that is off can have a voltage of either sign across it.
+  return !isOff && (b.upper < b.lower || !!region?.isOutside);
 };
 
 /** The voltages at the ends of the scale. A branch whose upper or lower voltage is not known goes to the

@@ -7,11 +7,15 @@ import {
   type Compared,
   type CompliancePoint,
   type DesignVerdict,
+  type TopologyVerdict,
 } from '@gmid/mostab-core';
 
 /** What stands in the place of a verdict: a verdict that is still compared with the error of the table reads
  *  as calculating, because it can change. */
 export type ShownVerdict = DesignVerdict | 'calculating' | 'not-calculated';
+
+/** What stands in the place of the verdict of a topology. */
+export type ShownTopology = TopologyVerdict | 'calculating' | 'not-calculated';
 
 /** What a verdict shows. */
 export const shownAs = (
@@ -19,7 +23,8 @@ export const shownAs = (
 ): ShownVerdict => (!v ? 'not-calculated' : v.notCompared ? 'calculating' : v.verdict);
 
 /** The word of a verdict. */
-export const wordOf = (v: ShownVerdict): string => (v === 'calculating' ? v : VERDICT_WORDS[v]);
+export const wordOf = (v: ShownVerdict | ShownTopology): string =>
+  v === 'calculating' ? v : VERDICT_WORDS[v];
 
 /** The look of one verdict. */
 export interface VerdictLook {
@@ -47,13 +52,15 @@ export function checkMark(status: CheckStatus, isWithin: boolean): CheckMark {
   return status === 'fail' ? 'borderline' : status === 'pass' ? 'amber' : status;
 }
 
-/** The five looks. */
-export const LOOK: Readonly<Record<DesignVerdict, VerdictLook>> = {
+/** The look of each verdict of a design and of a topology. */
+export const LOOK: Readonly<Record<DesignVerdict | TopologyVerdict, VerdictLook>> = {
   compliant: { cls: 'v-ok', glyph: '✓', word: 'ok', row: 'ok' },
   'non-compliant': { cls: 'v-fail', glyph: '✗', word: 'fail', row: 'no' },
   'no-operating-point': { cls: 'v-proved', glyph: '⊘', word: 'proved', row: 'no' },
   borderline: { cls: 'v-near', glyph: NEAR_MISS, word: 'near', row: 'near' },
   undetermined: { cls: 'v-open', glyph: '?', word: 'und', row: 'skip' },
+  feasible: { cls: 'v-ok', glyph: '✓', word: 'ok', row: 'ok' },
+  infeasible: { cls: 'v-fail', glyph: '✗', word: 'fail', row: 'no' },
 };
 
 /** The look of a value or a point that was not calculated, or not yet: no verdict, an em dash, dimmed. */
@@ -65,7 +72,7 @@ export const NOT_CALCULATED_LOOK: VerdictLook = {
 };
 
 /** The look of a verdict, or the not-calculated look where there is none. */
-export const lookOf = (v: ShownVerdict | null | undefined): VerdictLook =>
+export const lookOf = (v: ShownVerdict | ShownTopology | null | undefined): VerdictLook =>
   !v || v === 'calculating' || v === 'not-calculated' ? NOT_CALCULATED_LOOK : LOOK[v];
 
 /** One checked point of a run. A miss counts as one before it is compared with its table error. */

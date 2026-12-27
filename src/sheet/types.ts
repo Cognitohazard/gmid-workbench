@@ -19,7 +19,7 @@ import type {
 } from './states';
 import type { Blocker, StructureFinding } from './gate';
 import type { ErrorSource } from './tableshift';
-import type { LinedSheet, Place, TransistorLine } from './lines';
+import type { LinedSheet, OffSwitch, Place, TransistorLine } from './lines';
 import {
   compileExpr,
   metaScalars,
@@ -125,6 +125,11 @@ export interface SheetVar {
   found?: { value: number; for: string };
 }
 
+/** Whether a value lies in the range that the designer accepts for it. An end that is left out sets no
+ *  limit. */
+export const isInRange = (value: number, { min, max }: NonNullable<SheetVar['range']>): boolean =>
+  !(value < (min ?? -Infinity) || value > (max ?? Infinity));
+
 /** The unit of a relation's or a check's two sides: that of the first side that is a single name
  *  the sheet declares a unit for, a param or an equation. Absent where neither is. */
 export function unitOfSides(
@@ -187,15 +192,15 @@ export const SOURCE_CHECK_ID = 'voltage across ';
 
 /**
  * The region a transistor must operate in, and whether the sheet left it to the default, which is
- * saturation. Undefined where nothing is required: no transistor, `region: "none"`, or a transistor
- * with its gate on its drain that states no region. The one reading of `region` that the evaluation,
- * the sweep, the result's items and validation share. A word that validation refuses is returned as
- * written, so that its check reads `na` and never passes.
+ * saturation. Undefined where nothing is required: no transistor, `region: "none"`, a transistor with its
+ * gate on its drain that states no region, or a switch that is off (TransistorLine.off). The one reading of
+ * `region` that the evaluation, the sweep, the result's items and validation share. A word that validation
+ * refuses is returned as written, so that its check reads `na` and never passes.
  */
 export function regionRequirement(
-  givens: Pick<TransistorLine, 'region' | 'diode'> | undefined,
+  givens: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
 ): { region: Region; byDefault: boolean } | undefined {
-  if (!givens || givens.region === 'none') return undefined;
+  if (!givens || givens.off || givens.region === 'none') return undefined;
   if (givens.region !== undefined) return { region: givens.region, byDefault: false };
   return givens.diode === true ? undefined : { region: 'saturation', byDefault: true };
 }
@@ -212,7 +217,7 @@ export type EngineCheckId = typeof REGION_CHECK_ID | typeof MIN_WIDTH_CHECK_ID;
  * list the evaluation, the sweep's check collection and validation read.
  */
 export function engineChecks(
-  givens: Pick<TransistorLine, 'region' | 'diode'> | undefined,
+  givens: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
 ): { id: EngineCheckId; kind: CheckKind }[] {
   if (!givens) return [];
   return [
@@ -224,7 +229,7 @@ export function engineChecks(
 /** Which of the checks that the engine adds to a sheet with these givens has this id, if any. */
 export const engineCheck = (
   id: string,
-  givens: Pick<TransistorLine, 'region' | 'diode'> | undefined,
+  givens: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
 ): EngineCheckId | undefined => engineChecks(givens).find((c) => c.id === id)?.id;
 
 /** The bias axes the givens may declare — every namespace sweep axis except the inversion
@@ -484,6 +489,11 @@ export const withEnds = <D extends { readonly params: readonly { readonly name: 
       }
     : doc;
 
+/** The choices of a sheet: each value that the designer decides, also one that is left to the tool. A given
+ *  value, such as a supply, a load or a target, is none. */
+export const choicesIn = (doc: Pick<LinedSheet, 'params'>): SheetVar[] =>
+  doc.params.filter((p) => p.role === 'choice');
+
 /** The author's implementation knobs: the params declared 'choice' that the engine does not
  *  solve — the set a designer re-balances, as opposed to 'spec' params, which state the
  *  requirement. The ONE definition, so the sensitivity readout and any search that ranks knobs
@@ -491,7 +501,7 @@ export const withEnds = <D extends { readonly params: readonly { readonly name: 
  *  a knob with no authored range is still a choice, and only a caller that needs a slider
  *  range (a sweep, a scan) adds that filter. */
 export function choiceKnobs(doc: Pick<LinedSheet, 'params'>): SheetVar[] {
-  return doc.params.filter((p) => p.role === 'choice' && !engineSolved(p));
+  return choicesIn(doc).filter((p) => !engineSolved(p));
 }
 
 /** The separator joining a block's name to a provided key. The engine has no member
@@ -881,9 +891,11 @@ export type CalculatedBy =
   | { readonly kind: 'margin'; readonly equation: string };
 
 /** What says that an equation holds, where the sheet does not: a law of Kirchhoff, with the node of the
- *  currents where they are all at one, or the two halves of the circuit that are equal. */
+ *  currents where they are all at one, the two halves of the circuit that are equal, or a part that carries
+ *  no current. */
 export type CircuitLaw =
-  { readonly law: 'KCL'; readonly node?: string } | { readonly law: 'KVL' | 'equal-halves' };
+  | { readonly law: 'KCL'; readonly node?: string }
+  | { readonly law: 'KVL' | 'equal-halves' | 'no-current' };
 
 /** One side of the relation that a search meets. */
 export interface CalculatedSide {
@@ -1003,8 +1015,8 @@ export interface NodesReport {
   state: NodesState;
   /** Every wire reached from a seed (`gnd` and each imposed wire), with the
    *  level it is reported at and the relations it was derived along. A seed is reported at its
-   *  authored level. */
-  levels: Record<string, { level: number; seed: boolean; via: string[] }>;
+   *  authored level. A wire that no current flows into names the wire that gives its level (`from`). */
+  levels: Record<string, { level: number; seed: boolean; via: string[]; from?: string }>;
   /** Wires whose voltage follows from a value with no number. */
   tainted: string[];
   /**
@@ -1186,6 +1198,9 @@ export interface CheckResult {
   /** On the check of a device's region requirement: the region. Both its sides are voltages, so its
    *  margin is one, and text gives it in millivolts (checkMarginText). */
   region?: Region;
+  /** The transistor of a region check has no current, although it has to be saturated: the node where the
+   *  circuit has no load for it. */
+  needsLoadAt?: string;
   /** This is the check of the smallest width that the engine adds. Its left side is the width of the
    *  device, its right side the smallest width that its table gives, in metres. */
   minWidth?: true;
@@ -1308,6 +1323,10 @@ export interface SizingReport {
   /** The lowest and the highest gm/ID that the table gives at this length and at the voltages the
    *  device is read at. Present on a sizing that succeeded. */
   gmIds?: readonly [number, number];
+  /** The transistor is a switch that is off, so it counts as an open circuit. `ohms` is its on-resistance [Ω].
+   *  It is absent where the gate voltage is below the ones that the table holds, and the leakage current has
+   *  no number there either. */
+  off?: OffSwitch;
   /** The operating-point coordinates the table was sliced at before sizing (per bias
    *  axis, signed) — declared in the givens, or defaulted for body bias. Absent when the
    *  table needed no reduction. Makes the sizing bias visible in reports. */

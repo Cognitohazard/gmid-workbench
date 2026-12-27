@@ -5,6 +5,7 @@
 export { biasSources } from './bias';
 export {
   add,
+  hold,
   remove,
   rename,
   replaceMissing,
@@ -23,6 +24,7 @@ export {
   untieInputs,
   type Change,
 } from './change';
+export { choicesOf, type Choice } from './choices';
 export { circuitOf } from './circuit';
 export {
   countStatements,

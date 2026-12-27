@@ -175,9 +175,9 @@ const outsideAmong = (
   devices: CircuitPart['devices'],
   at: ReadonlyMap<string, number>,
 ): OutsideTable[] =>
-  devices.flatMap(({ device, on, polarity, table }): OutsideTable[] => {
+  devices.flatMap(({ device, on, ...of }): OutsideTable[] => {
     const [d, g, s, b] = nodesOn(on).map((w) => at.get(w) ?? NaN);
-    const read = farthestOutside({ polarity, table }, { d, g, s, b });
+    const read = farthestOutside(of, { d, g, s, b });
     return read ? [{ device, ...read }] : [];
   });
 

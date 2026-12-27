@@ -21,6 +21,7 @@ import {
   noValueText,
   sameCondition,
   sheetFile,
+  textOf,
   treeCheckResults,
   waitsText,
   worstPointByCheck,
@@ -97,7 +98,12 @@ export interface FileValues {
   /** What a transistor misses, by its name, or what the transistors inside a block miss, by that of the
    *  block. */
   readonly missesOf: (part: string) => readonly TransistorMiss[];
+  /** What the row of a transistor says where it is a switch that is off, "off", and the row of a block, "M1 is off". */
+  readonly offIn: (part: string) => readonly string[];
   readonly voltages: CircuitVoltages;
+  /** The node that has the same voltage as this one, because no current flows between the two and a part that
+   *  conducts, or a voltage of the design, holds it. */
+  readonly restsOn: (node: string) => string | undefined;
   readonly leastHeadroom?: LeastHeadroom;
   /** What adds up to the capacitance of a node that an expression reads. Absent for each other name. */
   readonly listOf: ListOf;
@@ -128,6 +134,8 @@ export interface CircuitVoltages {
 
 /** Where a sized transistor is between triode and saturation, in volts. */
 export interface Saturation {
+  /** Whether it is a switch that is off. It has no region then. */
+  readonly isOff?: true;
   /** Absent where the table has none. */
   readonly vdsat?: number;
   /** The region that it must be in. */
@@ -170,11 +178,13 @@ export interface TransistorHeadroom {
   readonly shortOfHtml?: string;
 }
 
-/** A transistor that leaves its region or is narrower than its table allows, at its worst point. */
+/** A transistor that leaves its region, is narrower than its table allows or lacks a load, at its worst point. */
 export interface TransistorMiss {
   /** What it misses: "saturation", or "saturation of ref" for a transistor inside a block. */
   readonly what: string;
   readonly status: 'fail' | 'borderline';
+  /** What to do about it, where no margin tells that: the transistor lacks a load. */
+  readonly says?: string;
   /** The width and the smallest one of the table. A headroom is its own margin. */
   readonly valueHtml?: string;
   readonly marginHtml: string;
@@ -203,11 +213,13 @@ export const NO_VALUES: FileValues = {
   componentFor: () => undefined,
   headroomFor: () => ({}),
   missesOf: () => [],
+  offIn: () => [],
   voltages: {
     voltageOf: () => undefined,
     currentOf: () => undefined,
     saturationOf: () => undefined,
   },
+  restsOn: () => undefined,
   rowOf: () => undefined,
   listOf: () => undefined,
   howOf: () => undefined,
@@ -475,6 +487,14 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return at && (at.rangeEnd !== undefined || !sameCondition(at.key, key)) ? at : undefined;
   }
 
+  /** What a check that fails says at a point, with its fix. */
+  function saidOf(id: string, at: ErrorPoint): string {
+    const item = resultAt(runs, at)?.items?.find((i) => [...i.path, i.name].join(PATH_SEP) === id);
+    if (item?.status !== 'failed') return '';
+    const { lines, fixText = '' } = textOf(item.cause, item);
+    return [...lines, fixText].join(' ');
+  }
+
   function missesOf(part: string): readonly TransistorMiss[] {
     return [...checks].flatMap(([id, { region, minWidth }]): TransistorMiss[] => {
       const path = id.split(PATH_SEP).slice(0, -1);
@@ -486,6 +506,10 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       if (check?.status !== 'fail') return [];
       const inside = path.slice(1).join(PATH_SEP);
       const what = inside ? `${name} of ${inside}` : name;
+      // A width is the same at every point.
+      const where = elsewhere && !minWidth ? { whereHtml: escapeHtml(pointName(elsewhere)) } : {};
+      if (check.needsLoadAt !== undefined)
+        return [{ what, status: 'fail', says: saidOf(id, at), marginHtml: '', ...where }];
       const { within } = errors.check(`file:${id}`, at, check, {
         what,
         unit: minWidth ? 'm' : 'V',
@@ -500,12 +524,13 @@ export function fileValues(calculated: CalculatedFile): FileValues {
             : {}),
           marginHtml: escapeHtml(within?.margin ?? checkMarginText(check)),
           ...(within ? { error: within.error } : {}),
-          // A width is the same at every point.
-          ...(elsewhere && !minWidth ? { whereHtml: escapeHtml(pointName(elsewhere)) } : {}),
+          ...where,
         },
       ];
     });
   }
+
+  const off = switchesOff(result);
 
   function leastOf(all: readonly DeviceHeadroom<ErrorPoint>[]): LeastHeadroom | undefined {
     const found = all.find((h) => h.worst);
@@ -543,6 +568,12 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return result.nodes?.levels[node.replaceAll(PATH_SEP, PROVIDE_SEP)]?.level;
   }
 
+  const restsOn = (node: string): string | undefined =>
+    result.nodes?.levels[node.replaceAll(PATH_SEP, PROVIDE_SEP)]?.from?.replaceAll(
+      PROVIDE_SEP,
+      PATH_SEP,
+    );
+
   function currentOf(source: string): number | undefined {
     const path = source.split(PATH_SEP);
     const name = path.pop()!;
@@ -553,12 +584,14 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   }
 
   function saturationOf(transistor: string): Saturation | undefined {
+    const report = reportAt(transistor.split(PATH_SEP));
+    if (report?.sizing?.off) return { isOff: true };
     const check = checks.get(`${transistor}${PATH_SEP}${REGION_CHECK_ID}`);
     const is = check?.region;
     const margin = is === 'saturation' ? headrooms.get(transistor)?.here?.headroom : check?.margin;
     const shortOfHtml = headroomFor(transistor)?.shortOfHtml;
     // The design at another condition has the numbers of the check only.
-    const point = reportAt(transistor.split(PATH_SEP))?.point;
+    const point = report?.point;
     const vdsat = point ? point.vdsat : is && check.rhsValue;
     if (!point && !Number.isFinite(vdsat)) return undefined;
     return {
@@ -719,11 +752,16 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     componentFor,
     headroomFor,
     missesOf,
+    offIn: (part) =>
+      off.flatMap(([name, ...inside]) =>
+        name === part ? [inside.length ? `${inside.join(PATH_SEP)} is off` : 'off'] : [],
+      ),
     voltages: {
       voltageOf,
       currentOf,
       saturationOf,
     },
+    restsOn,
     leastHeadroom,
     listOf,
     howOf,
@@ -733,5 +771,15 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     marksAll,
   };
 }
+
+/** The path of each switch that is off in a result. */
+const switchesOff = (
+  { blocks = [] }: Pick<SheetBlockReport, 'blocks'>,
+  above: readonly string[] = [],
+): (readonly string[])[] =>
+  blocks.flatMap((block) => {
+    const path = [...above, block.name];
+    return [...(block.sizing?.off ? [path] : []), ...switchesOff(block, path)];
+  });
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;

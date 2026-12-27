@@ -494,7 +494,7 @@ describe('a sheet file with something missing', () => {
     `);
     const extra = ['M6', 'M7'].map((name) => ({
       ...wired(name, 'n', 'z vb gnd gnd'),
-      ...{ L: 1e-6, W: 1e-6 },
+      ...{ L: 1e-6, id: 1e-6 },
     }));
     const oneWay = shown(ota({ transistors: [...ota().transistors!, ...extra] }));
     expect(cells(oneWay, 'V(z)', 'M6.vds', 'gain')).toMatchInlineSnapshot(`

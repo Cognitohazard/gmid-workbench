@@ -43,7 +43,7 @@ import {
 } from './graph';
 import { Calculation, missingBehind, valuesAt, type Pass, type Reading } from './calculate';
 import type { Circuit } from './circuit';
-import { freeNodes, nodesWithoutCurrent, type DirectionOf, type SourceValue } from './balances';
+import { freeNodes, type DirectionOf, type SourceValue } from './balances';
 import type { Direction } from './bounds';
 import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
@@ -123,6 +123,9 @@ import {
   calculationOf,
   evaluate,
   failAll,
+  isOneValue,
+  agreesAt,
+  isWithoutCurrent,
   failuresOf,
   largestIn,
   namesIn,
@@ -1379,6 +1382,14 @@ export function search(ctx: SolveContext, u: Unknown, how: How, s = searcher(ctx
 function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found {
   const { u, tol } = s;
 
+  if (isOneValue(u)) {
+    const only = s.probe(u.lo);
+    if (!only) return s.exhausted();
+    // Where the inner search of a pair found nothing, the calculation is its last trial and tells nothing.
+    const isFound = !nest || only.inner !== undefined;
+    if (only.g === 0 || (isFound && isWithoutCurrent(only.pass, u)))
+      return landedOn(only, 0, [u.lo, u.lo]);
+  }
   const found = ends(s);
   if ('ok' in found) return found;
   const { lo, hi, whole, stretch } = found;
@@ -2018,16 +2029,9 @@ export function tolOf(
 const solvedAt = ({ of, values }: Pass, { id }: Pick<Unknown, 'id'>): number | undefined =>
   values[of.order.cell.get(`p:${id}`) as number];
 
-/** Whether the two sides of an unknown's relation agree to the tolerance (Searcher.isMet). At a node without a direct
- *  current, both sides are zero at the solution. No size follows from them, so there the value alone counts. */
-function isMetAt({ run, settings }: SolveContext, u: Unknown, pass: Pass): boolean {
-  const { lhs = NaN, rhs = NaN } = relationSides(pass, u);
-  if (Math.abs(lhs - rhs) <= settings.solveTolRel * largestIn(pass, u)) return true;
-  const { tree } = run.circuit;
-  const law = tree.lawOf(`p:${u.id}`);
-  if (law?.kind !== 'currents' || law.node === undefined) return false;
-  return nodesWithoutCurrent(flatCircuit(tree.levels.values())).has(law.node);
-}
+/** Whether an unknown's relation holds to the tolerance (Searcher.isMet). */
+const isMetAt = ({ settings }: SolveContext, u: Unknown, pass: Pass): boolean =>
+  isWithoutCurrent(pass, u) || agreesAt(pass, u, settings.solveTolRel);
 
 /** Whether a relation has something that its miss can be compared with. An equation that has to be zero shows none. */
 const hasScale = (u: Unknown, pass: Pass): boolean =>
@@ -2042,7 +2046,8 @@ function holdsAt(
   tolRel: number,
 ): boolean {
   const g = relationAt(pass, u);
-  return g !== undefined && Math.abs(g) <= tolOf(u, pass, slope, tolRel);
+  if (g === undefined) return isWithoutCurrent(pass, u);
+  return Math.abs(g) <= tolOf(u, pass, slope, tolRel);
 }
 
 /** A param where its search landed: its value and its slope, and those of every param found with it

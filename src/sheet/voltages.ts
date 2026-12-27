@@ -4,7 +4,7 @@
 // V_SB and V_GS of each transistor are then differences of node voltages. A statement that gives no node
 // is left over, and the check of the wiring compares it with the two nodes. Pure; zero DOM.
 
-import { REF, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
+import { REF, prefixAt, voltagesJoined, type FlatCircuit, type FlatDevice } from './flat';
 import { sourceOf, typedOf, type Forms } from './forms';
 import { componentId } from './currents';
 import { add, atomPoly, constPoly, factorsOf, mul, scale, type Poly } from './linear';
@@ -173,12 +173,20 @@ export function statementsOf(
   for (const e of flat.elements) {
     const { sheet, element, from, to, idle } = e;
     const { name, kind, value } = element;
-    if (kind !== 'V' && kind !== 'R') continue;
-    source(from, to, idle ? 0 : value, sheet, {
+    if ((kind !== 'V' && kind !== 'R') || idle) continue;
+    source(from, to, value, sheet, {
       kind: STATEMENT_KINDS.element,
       tie: String(name),
       label: where(sheet.inst, String(name)),
-      ...(kind === 'R' && !idle ? { through: componentId(e) } : {}),
+      ...(kind === 'R' ? { through: componentId(e) } : {}),
+    });
+  }
+  for (const { part, between } of voltagesJoined(flat)) {
+    const [inst, name] =
+      'element' in part ? [part.sheet.inst, part.element.name] : [part.inst, part.name];
+    say({
+      ...{ a: between[0], b: between[1], sign: 1, kind: STATEMENT_KINDS.element, inst },
+      ...{ tie: String(name), label: 'element' in part ? where(inst, String(name)) : name },
     });
   }
   const placed = flat.devices.flatMap(({ on }) => nodesOn(on));

@@ -14,7 +14,7 @@ import { CURRENT_ROUNDING } from './checks';
 import { asStated, type Circuit } from './circuit';
 import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
-import type { LinedSheet } from './lines';
+import { flowsEitherWay, type LinedSheet } from './lines';
 import { Relations } from './relations';
 import { freeNodesWithSources } from './sources';
 import { GROUND } from './types';
@@ -25,7 +25,7 @@ export interface SheetBounds extends Bounds {
   /** Which way the current of a transistor flows, where that is known. */
   readonly directionOf: DirectionOf;
   /** Each transistor whose current is known to flow against its line, by its path, with the nodes that the
-   *  current flows between. */
+   *  current flows between. The line of a switch that is off says no direction. */
   readonly exchanged: ReadonlyMap<string, readonly [from: string, to: string]>;
   /** The nodes that the current of a transistor flows between, as its line draws it. */
   readonly drawnBetween: (path: string) => readonly [from: string, to: string] | undefined;
@@ -122,8 +122,8 @@ function made(sheet: LinedSheet, sources: Directions): SheetBounds {
     }
   const drawnBetween: SheetBounds['drawnBetween'] = (path) => places.get(currentOf(path))?.[0];
   const exchanged = new Map(
-    flat.devices.flatMap(({ at: { path } }) => {
-      const [from, to] = drawnBetween(path) ?? [];
+    flat.devices.flatMap(({ at: { path }, line }) => {
+      const [from, to] = (!flowsEitherWay(line) && drawnBetween(path)) || [];
       const isKnown = from !== undefined && to !== undefined && directionOf(path) === -1;
       return isKnown ? [[path, [to, from] as const] as const] : [];
     }),

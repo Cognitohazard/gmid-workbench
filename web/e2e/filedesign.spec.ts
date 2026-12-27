@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { inPanel, OTA, type Opened } from './circuit';
-import { loadDemo, loadSheetFile, openAddMenu, openList, pickQuantity } from './helpers';
+import { loadDemo, loadSheetFile, onDesign, openAddMenu, openList, pickQuantity } from './helpers';
 
 // The Design tab of a sheet that has its circuit: each value has a field in the row of its part, and the
 // line under the title names what is left to set and what is wrong.
@@ -11,9 +11,7 @@ async function openOta(page: Page, sheet: object = OTA): Promise<Opened> {
   await page.goto('/');
   await loadDemo(page);
   await loadSheetFile(page, sheet);
-  const opened = inPanel(page);
-  await expect(opened.design).toBeVisible();
-  return opened;
+  return onDesign(page);
 }
 
 test('each part has a row, and a typed value goes into the sheet', async ({ page }) => {

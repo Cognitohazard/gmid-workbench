@@ -1,15 +1,14 @@
 // Which values have their field in a row of the Design tab, what the author of the sheet wrote about them, and
 // the ranges of those that the designer chooses.
 
-import { sheetFile } from '@gmid/mostab-core';
+import { choicesIn, sheetFile } from '@gmid/mostab-core';
 import { Fields, idOf, nodeRowId, valueOf, type FieldView } from './filefields';
 import type { CountedFile, FileRows } from './filerows';
 import { mathPlain, qLabel } from './labels';
 
-const { at, fieldAt, statedAt } = sheetFile;
+const { at, statedAt } = sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
-type Pair = sheetFile.Pair;
 type Path = sheetFile.EntryPath;
 
 /** What the author of the sheet wrote about a row, or about a value that has its field in the row. */
@@ -124,14 +123,17 @@ export function authorNotesOf(
 }
 
 /** The range of each choice that has a typed number in one of the rows. */
-export function typedRangesOf(pair: Pair, inRows: readonly InRow[]): TypedRange[] {
+export function typedRangesOf(
+  { pair, lines }: Pick<CountedFile, 'pair' | 'lines'>,
+  inRows: readonly InRow[],
+): TypedRange[] {
+  const choices = new Set(choicesIn(lines).map(({ name }) => name));
   // These fields aren't in the row, so they are not among those that show a place of the sheet.
   const fields = new Fields(pair);
   return inRows.flatMap(({ row, entry, view, stated, ofHtml }) => {
     if (!view || !stated || view.state !== 'typed') return [];
-    const { param, value, name } = stated;
-    const { owner } = param ?? fieldAt(pair.sheet, entry) ?? {};
-    if (owner !== 'choice' || typeof value !== 'number') return [];
+    const { value, name } = stated;
+    if (!choices.has(name) || typeof value !== 'number') return [];
     const end = (key: 'min' | 'max', word: string): FieldView =>
       fields.add([...entry, 'range', key], `${word} ${view.labelHtml}`);
     return [{ row, param: name, ofHtml, min: end('min', 'Lowest'), max: end('max', 'Highest') }];

@@ -2,7 +2,7 @@
 // supplies and the ports. Nothing marks a part by hand.
 
 import { describe, expect, it } from 'vitest';
-import { circuitToDraw, railsIn, sidesOf, type CircuitToDraw } from './circuit';
+import { circuitToDraw, partsIn, railsIn, sidesOf, type CircuitToDraw } from './circuit';
 import { circuitOf } from './circuits.fixtures';
 
 const runs = (all: readonly { readonly name: string }[][]): string[] =>
@@ -32,6 +32,29 @@ const turned = (parts: Record<string, string>): Record<string, string> =>
         return [name, /^[RLC]$/.test(kind) ? [kind, b, a, ...rest].join(' ') : part];
       }),
   );
+
+describe('the parts without direct current in a drawing', () => {
+  it.each(['V a b', 'I a b', 'D a b'])('are none on either side of %s', (part) => {
+    const parts = {
+      R1: 'R in a',
+      X1: part,
+      R2: 'R b c',
+      R3: 'R c gnd',
+      R4: 'R c d',
+      C1: 'C d gnd',
+    };
+    const { passed, idle } = partsIn(circuitOf(parts, ['in']));
+    expect(passed.map(({ name }) => name)).toEqual(['R1', 'X1', 'R2', 'R3']);
+    expect(idle.map(({ name }) => name)).toEqual(['R4', 'C1']);
+  });
+
+  it('are the resistors behind a node that only capacitors join besides', () => {
+    const parts = { R1: 'R in a', R2: 'R a b', C1: 'C a gnd', C2: 'C b gnd', V1: 'V in gnd' };
+    const { passed, idle } = partsIn(circuitOf(parts));
+    expect(passed.map(({ name }) => name)).toEqual(['V1']);
+    expect(idle.map(({ name }) => name)).toEqual(['R1', 'R2', 'C1', 'C2']);
+  });
+});
 
 describe('the columns of a circuit', () => {
   const stage = { M1: 'n out in gnd gnd', M2: 'p out vb vdd vdd' };

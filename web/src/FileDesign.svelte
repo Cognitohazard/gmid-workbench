@@ -49,6 +49,7 @@
   import Reach from './Reach.svelte';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
+  import UndoButton from './UndoButton.svelte';
   import Voltages, { type Effects } from './Voltages.svelte';
 
   let {
@@ -636,6 +637,8 @@
         {@render message(id)}
       </div>{/if}{#if rows.unitNotes.has(id)}<p class="below near" data-unit-note>
         {rows.unitNotes.get(id)}
+      </p>{/if}{#if rows.heldNotes.has(id)}<p class="below hint" data-held-note>
+        {rows.heldNotes.get(id)}
       </p>{/if}{@const note = rows.lengthNotes.get(id)}{#if note}<div class="below">
         <FileMessage message={note} isNote onMake={(change) => correct(id, change)} />
       </div>{/if}{/if}{/snippet}
@@ -644,17 +647,28 @@
       <ErrorReason {mark} />
     </div>{/if}{/snippet}
 
-<!-- A transistor out of its region, or narrower than its table allows. One that passes says nothing. -->
-{#snippet misses(part: string)}{#each values.missesOf(part) as miss (miss.what)}
+<!-- A transistor out of its region, without a load, or narrower than its table allows. One that passes says
+     nothing, except that a switch is off. -->
+{#snippet misses(part: string)}{#each values.offIn(part) as says (says)}<p
+      class="below hint"
+      data-switch-off
+    >
+      {says}
+    </p>{/each}{#each values.missesOf(part) as miss (miss.what)}
     {@const [look, glyph, words] = MARKS[miss.status]}
-    <p class="below miss" data-miss={miss.what}>
-      <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
-      {miss.what}
-      {#if miss.valueHtml}{@html miss.valueHtml}{/if}
-      <span class:neg={look === 'fail'} class:near={look === 'near'}>{@html miss.marginHtml}</span
-      >{@html miss.whereHtml ? ` at ${miss.whereHtml}` : ''}{#if miss.error}, within its table error
-        of {miss.error}{/if}
-    </p>{/each}{/snippet}
+    {#if miss.says}
+      <p class="below miss" data-miss={miss.what}>
+        <span class="neg">{miss.says}</span>{@html miss.whereHtml ? ` At ${miss.whereHtml}.` : ''}
+      </p>
+    {:else}
+      <p class="below miss" data-miss={miss.what}>
+        <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
+        {miss.what}
+        {#if miss.valueHtml}{@html miss.valueHtml}{/if}
+        <span class:neg={look === 'fail'} class:near={look === 'near'}>{@html miss.marginHtml}</span
+        >{@html miss.whereHtml ? ` at ${miss.whereHtml}` : ''}{#if miss.error}, within its table
+          error of {miss.error}{/if}
+      </p>{/if}{/each}{/snippet}
 
 <!-- What the designer has to know of a value that was found, under its row. -->
 {#snippet foundHint(param: string, isUnderField = false)}{@const hintHtml =
@@ -835,13 +849,7 @@
             onclick={() => showView(view)}>{label}</button
           >{/each}
       </div>
-      <button
-        type="button"
-        class="btn"
-        aria-disabled={!host.canUndo}
-        data-file-undo
-        onclick={() => host.undo()}>Undo</button
-      >
+      <UndoButton {host} />
       {@render tools?.()}
     </div>
     {#if isOnCanvas}
@@ -948,6 +956,8 @@
           {@const id = nodeRowId(row.name)}
           {@const voltage = nodeVoltageName(nodeName(row.name))}
           {@const value = valueFor(nodeVoltageName(row.name))}
+          {@const giver = value && 'html' in value ? values.restsOn(row.name) : undefined}
+          {@const from = giver && nodeVoltageName(nodeName(giver))}
           <div class="row nrow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             {@render nameButton(id, escapeHtml(row.name), 'Rename', nodeVoltageName(row.name))}
             {#if row.field}{@render field(row.field)}
@@ -968,7 +978,11 @@
                 /></span
               >
             {/if}
-            <span class="gives">{row.outside?.word ?? ''}</span>
+            <span
+              class="gives"
+              title={from && `No current flows into ${voltage}, so ${voltage} = ${from}.`}
+              >{row.outside?.word ?? (from ? `${from}, no current` : '')}</span
+            >
             {#if row.field}{@render under(row.field)}{/if}
             {@render foundHint(nodeVoltageName(row.name))}
             {#if editing === id}
@@ -1178,7 +1192,7 @@
     gap: var(--s-2);
     margin-bottom: var(--s-3);
   }
-  .tools > .btn {
+  .tools > :global([data-file-undo]) {
     margin-left: auto;
   }
   .drawing {

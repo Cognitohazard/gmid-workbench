@@ -202,11 +202,15 @@ export const isOutsideRegion = (
  * A stated voltage that points against the table's own vds axis is a device with its drain and source the
  * other way round (isOutsideRegion). Neither it nor a voltage beyond the sweep gets here, because the
  * device is not sized on it (SizingReport.outside).
+ *
+ * A transistor without a current has no drain-source voltage, so it isn't saturated, whatever its size and
+ * its table are. `needsLoadAt` is then the node where the circuit has no load for it.
  */
 function regionCheck(
   line: TransistorLine,
   { report: sizing, point }: Partial<Sized>,
   nearMiss: number,
+  needsLoadAt?: string,
 ): CheckResult {
   const required = regionRequirement(line);
   const region = required?.region;
@@ -227,6 +231,8 @@ function regionCheck(
   });
   if (region !== 'saturation' && region !== 'triode')
     return na(`region "${String(region)}" is neither saturation nor triode`);
+  if (region === 'saturation' && needsLoadAt !== undefined)
+    return { ...classify(check, 0, point?.vdsat, nearMiss), status: 'fail', needsLoadAt };
   if (!sizing?.ok) return na('the device was not sized');
   if (point?.vds === undefined || !Number.isFinite(point.vds))
     return na('the drain-source voltage the givens state is not known');
@@ -312,15 +318,18 @@ function widthCheck(
   return width === undefined ? { ...result, detail: 'the device was not sized' } : result;
 }
 
-/** The checks that the engine adds to the device of a line (engineChecks), on its table. */
+/** The checks that the engine adds to the device of a line (engineChecks), on its table. `needsLoadAt` is as
+ *  for regionCheck. */
 export const addedChecks = (
   line: TransistorLine,
   table: DeviceTable | undefined,
   sized: Partial<Sized>,
   nearMiss: number,
+  needsLoadAt?: string,
 ): CheckResult[] =>
-  engineChecks(line).flatMap(({ id }) =>
-    id === REGION_CHECK_ID
-      ? regionCheck(line, sized, nearMiss)
-      : (widthCheck(table?.meta.minWidth, sized.report, nearMiss) ?? []),
-  );
+  engineChecks(line).flatMap(({ id }) => {
+    if (id !== REGION_CHECK_ID)
+      return widthCheck(table?.meta.minWidth, sized.report, nearMiss) ?? [];
+    // An open switch has a voltage across it, and no region describes it.
+    return sized.report?.off ? [] : regionCheck(line, sized, nearMiss, needsLoadAt);
+  });

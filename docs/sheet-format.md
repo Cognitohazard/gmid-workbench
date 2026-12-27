@@ -236,6 +236,7 @@ The tool gives each node its voltage in one of these ways:
 - The node is ground, or a source holds it.
 - `required` states it, or `feedback` drives it.
 - It follows from another node. The gate-source voltage of a transistor connects its gate and its source, and a resistor or a voltage source connects its two ends.
+- No current flows into it, so it has the voltage of the node behind its switch or its resistor. [Switches](#switches) gives the rule.
 - The transistors at the node and Kirchhoff's current law decide it together. An example is the tail node of a differential pair. The tool then [searches](#searches) for the voltage.
 
 `vds`, `vsb` and `vgs` of a transistor are the differences between the voltages of its nodes. They have signs, so they are negative for a p-channel transistor in normal use. You state none of them in a circuit.
@@ -249,6 +250,33 @@ A capacitor carries no DC current. A resistor carries the current that its volta
 Two transistors with one width that share their gate and source nodes carry currents in the ratio of their current densities. The table gives the density of each at its own drain voltage. So a mirror of two equal widths copies a current with the error that a real mirror has.
 
 If every current at a node flows in, or every current flows out, no value can balance the node. The result names the node, and the verdict is undetermined. The tool also adds up the currents at each node of the finished design. It gives the warning `sheet-nodes` where they differ by more than 0.1 %.
+
+### Switches
+
+Set `"region": "triode"` on a switch, and give it a length and a width. In a track-and-hold, the switch is closed, and only a capacitor and gates are at its output. Nothing there can bring a current, so `V(out)` equals `V(in)`, and you state no voltage for it.
+
+The tool applies this rule to each transistor and each resistor. It carries no current if nothing behind it can bring one, and then its two ends have one voltage. Two switches in series, a transmission gate, a switch with a resistor and a switch in a block all follow the rule. If you hold the output with an entry in `imposed`, your voltage counts, and a current can flow.
+
+The table gives the values of a closed switch at `V_DS = 0`:
+
+- `ro` is the on-resistance. `gds` and the capacitances come from the table too.
+- `id` and `gm` are 0.
+- gm/ID, V* and the noise that follows from a current have no value. If an equation reads one of them, the result says that the transistor carries no current.
+- Only the width gives the size. A `gm` or a gm/ID needs a current, so the result asks for `W` instead.
+
+A transistor that has to be in saturation needs a current. If nothing brings one, the design is non-compliant, and the result asks you to connect a load.
+
+**A switch that is off.** The on-resistance at `V_DS = 0` decides whether a switch is off. It must be more than 10,000 times the least one that the table has at the same length and body voltage. A switch with a stated current is never off. Three things change with a switch that is off:
+
+- If only such switches reach a node, the node holds its charge. The circuit then gives it no voltage, so the voltage is left to set. Give it an entry in `imposed`.
+- The switch has no requirement on its region.
+- Its voltage can have either sign. So it does not matter which end you call the drain, and the switch sets no limit on the voltage of a node.
+
+Inside its table, a switch that is off keeps the leakage current that the table gives. Below the lowest V_GS of its table, the tool continues the on-resistance at half the slope between the last two stored points. It does this only where the table ends in weak inversion. A switch that is off there counts as an open circuit, so its current and its capacitances have no value.
+
+The tool also calculates the largest leakage from drain to source that such a switch can have. If this leakage could move a node by more than 1 mV, the warning `sheet-leakage` names the switch and the node. Where several switches leak into one node, the warning gives what they do together. The warning also says down to which V_GS the tables have to go. The leakage from the drain into the body is not included, because the tables do not have it. Where the gate is far below the source, this leakage can be the larger one.
+
+With `"region": "none"`, a transistor is off only below the V_GS of its table. At the end of the table, it must then have more than 1 GΩ and less than 1 pA.
 
 ## Transistors (`transistors`)
 
@@ -310,7 +338,7 @@ The tool adds one critical requirement to each transistor. It compares `abs(vds)
 | `triode` | `abs(vds) <= vdsat` |
 | `none` | no requirement |
 
-The id of the requirement is `region`, and the result names it with the transistor, as in `M1.region`. A diode-connected transistor has this requirement only if you write its region. If the table has no `vdsat`, the requirement gives no answer.
+The id of the requirement is `region`, and the result names it with the transistor, as in `M1.region`. A diode-connected transistor has this requirement only if you write its region. [A switch that is off](#switches) has none. If the table has no `vdsat`, the requirement gives no answer.
 
 A search for a node voltage also uses the region. If two voltages balance the currents, the tool takes the one at which each transistor is in its region.
 
@@ -694,6 +722,7 @@ An entry is a number, the word `find`, or an object with these keys:
 | `value` | the number, or `find` for a choice or the voltage of a node |
 | `range` | the values that you accept for a choice, as the numbers `min` and `max` |
 | `operatingRange` | the ends at which a value from outside must also work, as `min` and `max` |
+| `held` | `true` for a choice that keeps its number when the tool looks at [other values](#choices-that-keep-their-number-held) |
 | `note` | an explanation |
 
 What an entry does depends on the place:
@@ -722,6 +751,21 @@ These mistakes have a message each:
 - The sheet has nothing at the address. The tool warns you and does not use the number.
 - The sheet already sets the place, for example by `"W": "bias.ref.W"`. The message is `The sheet sets the width of M2 by bias.ref.W. The design's value for it is not used.`
 - The address is the voltage of a port of a block. The sheet around the block sets that voltage.
+
+### Choices that keep their number (`held`)
+
+The side `This topology` of a sheet asks what the circuit can do with other values of the choices, each in its `range`. A choice with `"held": true` keeps its number there. For example, this design lets the current of `I_tail` change, and the length of the input pair stays at 500 nm:
+
+```json
+{
+  "values": {
+    "I_tail": { "value": 2e-5, "range": { "min": 1e-6, "max": 1e-4 } },
+    "L_in": { "value": 5e-7, "held": true }
+  }
+}
+```
+
+The result of the design is the same with and without the key. A value on `find` and an empty value have no number to keep, so the tool warns you about the key there and does not use it.
 
 ### The entries of `requirements`
 
@@ -765,6 +809,7 @@ You can count the statements of a circuit yourself. A circuit needs this many:
 - one for each resistor and each ideal source, for its value
 - one for each node that only gates connect to. A node in `imposed` counts once, as a source.
 - one for each current that enters through a port
+- one for each node that only [switches that are off](#switches) reach
 - one for each value in `params` that the tool finds
 
 Then count the places that have a statement. These are each quantity stated on a transistor, each value of a resistor or a source, each voltage in `imposed`, and each entry of `required`. It does not matter if the sheet or the design gives the number. A number for a node voltage or an equation in the design counts like an entry of `required`.
@@ -783,6 +828,7 @@ The tool reports these problems:
 - A name is not defined, or it is there twice.
 - Two equations define each other in a loop.
 - A node has only one terminal.
+- A `gm` or a gm/ID is stated for a transistor that carries no current.
 
 The tool withholds everything that a problem touches, and it still calculates the rest. The result says what each missing value waits for. The verdict is undetermined, unless a requirement that the problem does not touch fails.
 
@@ -1103,7 +1149,7 @@ result.calculated.find((c) => c.name === 'GBW');
 | `kind` | How the number was calculated |
 |---|---|
 | `expression` | by an `equation` of the sheet or the design. An entry of `required` is solved for the number. |
-| `law` | by an `equation` that follows from the connections. `law` is `KCL`, `KVL` or `equal-halves`, and `node` names the node of the currents. |
+| `law` | by an `equation` that follows from the connections. `law` is `KCL`, `KVL`, `equal-halves` or `no-current`, and `node` names the node of the currents. A part that carries no current, such as a closed switch at a capacitor, gives `no-current`. |
 | `size` | by the relation between a current, a width and the current density, such as `M1.id/M1.id_w` |
 | `search` | by a search for the value at which the two `sides` are equal |
 | `table` | as a read of the table at the point in `read.at`. A quantity that no column holds, such as f_T, also has its definition as the `equation`, by the names of the table. Its `parts` are the numbers of the table that went into it, for the width of the transistor. For gm/ID and I_D/W they are for the width of the table, in `read.width`. |

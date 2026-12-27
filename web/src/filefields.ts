@@ -61,6 +61,8 @@ export interface FieldView {
 export interface Message {
   readonly html: string;
   readonly fixes: readonly { readonly html: string; readonly change: () => Change }[];
+  /** Whether all of it is about the range of a value, and not about the value. */
+  readonly isOfRange?: boolean;
 }
 
 /** A number as `show` writes it. Without a unit, a number that is long as a plain one has its prefix, as
@@ -77,7 +79,7 @@ export const numberText = (
 };
 
 /** A number with its unit as it is read, and not typed: "120 kΩ". */
-const readText = (v: number, unit?: string, display?: string): string =>
+export const readText = (v: number, unit?: string, display?: string): string =>
   formatDisplay(v, unit, display, true, true);
 
 /** Where the file keeps the number that the field at `path` reads by its name. */

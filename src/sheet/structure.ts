@@ -21,7 +21,7 @@ import { nodeCapacitanceName, nodeOfName, nodeVoltageName } from '../expr';
 import { BINDABLE, EXTENSIVE, OP_SELECTORS } from '../device';
 import { FINGERS } from '../namespace';
 import { GROUND, structureOrigin, type SheetVar, type StructureAssumption } from './types';
-import { isOpenLine, type LinedSheet, type TransistorLine } from './lines';
+import { flowsEitherWay, isOpenLine, type LinedSheet, type TransistorLine } from './lines';
 import { capacitanceOn } from '../smallsignal/terms';
 import type { NodePart } from './capacitance';
 import { componentId, currentLaws, type CurrentStatement, type SizedLine } from './currents';
@@ -567,6 +567,7 @@ function netlistOf(b: Builder, relations: Relations): Netlist {
       density,
       placed: placingOf(line),
       isAsked: isOpenLine(line),
+      isEitherWay: flowsEitherWay(line),
       isScaled:
         isOpenLine(line) && BINDABLE.some((k) => k !== 'id' && EXTENSIVES.has(k) && line.states[k]),
       ...form,
