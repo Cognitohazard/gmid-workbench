@@ -3,7 +3,7 @@
   // makes a correction by itself. A note says what the designer should know about a value that can stay.
   import type { sheetFile } from '@gmid/mostab-core';
   import type { Message } from './filefields';
-  import { inWords } from './filerows';
+  import { inWords } from './fileitems';
 
   let {
     message,

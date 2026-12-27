@@ -33,10 +33,6 @@ export interface FingerView {
   readonly field?: FieldView;
 }
 
-/** Whether the path of a field leads to a finger width. */
-export const isFinger = (path: Path): boolean =>
-  path.at(-1) === FINGER && ['transistors', FINGER].includes(String(path[0]));
-
 /** Whether there is something to do about the finger widths: a choice between several, or one that no table has.
  *  With tables of one finger width there is nothing to choose. */
 export const hasFingers = (asked: readonly FingerAsked[]): boolean =>

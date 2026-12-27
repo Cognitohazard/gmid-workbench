@@ -5,12 +5,11 @@
 
 import { formatDisplay, isInRange, sheetFile, shortList, verdictClause } from '@gmid/mostab-core';
 import type { SheetSide } from './dashboard';
-import { Fields, idOf, type FieldView, type Message } from './filefields';
+import { Fields, idOf, type FieldView, type Message, type Item } from './filefields';
 import {
   openEntries,
   type CountedFile,
   type FileRows,
-  type Item,
   type OpenEntries,
   type RequirementRow,
 } from './filerows';

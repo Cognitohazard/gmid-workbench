@@ -10,7 +10,8 @@ import { generateDemoDevice } from '../../src/demo';
 import { ota } from '../../src/sheet/file/circuits.fixtures';
 import { wholeFile } from '../../src/sheet/library.fixtures';
 import type { FieldView } from './filefields';
-import { countedOf, fileRows, type FileRows, type Item, type Opened } from './filerows';
+import { type Item } from './filefields';
+import { countedOf, fileRows, type FileRows, type Opened } from './filerows';
 import { htmlPlain } from './labels';
 import { made, pairOf } from './pairs.fixtures';
 

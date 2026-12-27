@@ -21,34 +21,42 @@
   import FileValue from './FileValue.svelte';
   import FingerField from './FingerField.svelte';
   import { GM_ID } from './dashboard';
-  import { bindingWords, listedBinding, type DeviceOption } from './families';
+  import type { DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
   import { idOf, nodeRowId, type FieldView } from './filefields';
+  import { inWords, passedHtml } from './fileitems';
   import {
     ELEMENT_WORDS,
     hasList,
-    inWords,
     MARKS,
     markOf,
-    nodeName,
-    passedHtml,
-    type BlockRow,
     type FieldOffer,
     type FileRows,
-    type OutsideRow,
     type TransistorRow,
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
-  import { escapeHtml, htmlPlain, mathText, qLabel } from './labels';
+  import { escapeHtml, htmlPlain, mathText, nodeName, qLabel } from './labels';
   import { isNarrow } from './narrow';
-  import PartForm, { type PartField } from './PartForm.svelte';
+  import PartForm from './PartForm.svelte';
+  import {
+    addComponent,
+    addTransistor,
+    blockFields,
+    endFields,
+    endsOf,
+    freeName,
+    nodeOf,
+    setElement,
+    setTransistor,
+    transistorFields,
+  } from './partforms';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
   import { notesText } from './rownotes';
   import { setByOptions } from './setbyoptions';
   import SimplifiedCircuit from './SimplifiedCircuit.svelte';
   import OtherFingers from './OtherFingers.svelte';
-  import Reach from './Reach.svelte';
+  import OutsideRows from './OutsideRows.svelte';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
   import UndoButton from './UndoButton.svelte';
@@ -99,7 +107,7 @@
     simplified?: Pick<ComponentProps<typeof SimplifiedCircuit>, 'report' | 'noReport' | 'decides'>;
     effects: Effects;
     /** How far each value from outside the circuit can go. */
-    reach?: ComponentProps<typeof Reach>['reach'];
+    reach?: ComponentProps<typeof OutsideRows>['reach'];
     /** What stands under the field of a value that the search finds, by the name of the value and the
      *  label of the field. */
     searched?: Snippet<[name: string, labelHtml: string]>;
@@ -169,15 +177,6 @@
     host.open(path);
     void focusField(idOf(field));
   }
-  /** Types an end of the operating range. Without both ends the range closes. */
-  function typeEnd(path: Path, text: string): string | undefined {
-    const refused = host.type(path, text);
-    const id = idOf(path.slice(0, -1));
-    const isOpen = rows.outside.some((r) => r.range && idOf(r.rangePath!) === id);
-    if (refused === undefined && !isOpen) void focusOpener(id);
-    return refused;
-  }
-
   // ── The canvas and the voltages
   const VIEWS = [
     ['rows', 'Rows'],
@@ -243,119 +242,6 @@
   }
 
   // ── The forms of the parts
-  /** The node that a typed name stands for. */
-  const nodeOf = (text: string): string => (text.toLowerCase() === GROUND ? GROUND : text);
-  const TERMINALS = [
-    ['d', 'drain'],
-    ['g', 'gate'],
-    ['s', 'source'],
-    ['b', 'body'],
-  ] as const;
-  const TYPES = [
-    ['n', 'n-channel'],
-    ['p', 'p-channel'],
-  ] as const;
-
-  /** The devices that a transistor can have. Without one, the calculation takes the active device or the
-   *  one device of its type. */
-  function deviceField(type: unknown, stored: string, of?: string): PartField {
-    const binding = listedBinding(stored, deviceOf);
-    const loaded = devices.filter((d) => d.type === undefined || d.type === type);
-    const isListed = !binding || loaded.some((d) => d.binding === binding);
-    return {
-      key: of ?? 'device',
-      label: of === undefined ? 'table' : `table of ${of}`,
-      value: binding,
-      options: [
-        ['', 'automatic'],
-        ...loaded.map((d) => [d.binding, d.label] as const),
-        ...(isListed ? [] : [[binding, bindingWords(binding, deviceOf)] as const]),
-      ],
-    };
-  }
-  const transistorFields = (t: Partial<Record<string, unknown>>): PartField[] => [
-    { key: 'name', label: 'name', value: String(t.name) },
-    { key: 'type', label: 'type', value: String(t.type), options: TYPES },
-    ...TERMINALS.map(([key, label]) => ({
-      key,
-      label,
-      value: typeof t[key] === 'string' ? nodeName(t[key]) : '',
-      isNode: true,
-    })),
-    // A second placement has the device of the first one.
-    ...('placed' in t ? [] : [deviceField(t.type, typeof t.device === 'string' ? t.device : '')]),
-  ];
-  const blockFields = ({ tables }: BlockRow): PartField[] =>
-    tables.map(({ way, type, device }) => deviceField(type, device, way));
-  const endsOf = (path: Path): readonly string[] =>
-    (sheetFile.at(file, [...path.slice(0, 2), 'between']) ?? []) as string[];
-  const endFields = ([a, b]: readonly string[]): PartField[] => [
-    { key: '0', label: 'from', value: a && nodeName(a), isNode: true },
-    { key: '1', label: 'to', value: b && nodeName(b), isNode: true },
-  ];
-
-  /** The first name with this letter that no part has. */
-  function freeName(letter: string): string {
-    const taken = new Set(
-      (['transistors', 'elements', 'blocks'] as const).flatMap((list) =>
-        sheetFile.listOf(file, list).map(({ name }) => name),
-      ),
-    );
-    let i = 1;
-    while (taken.has(`${letter}${i}`)) i++;
-    return `${letter}${i}`;
-  }
-
-  function setTransistor(row: TransistorRow, key: string, text: string): string | undefined {
-    if (key === 'name') return make(sheetFile.rename(pair, 'part', row.name, text));
-    if (key === 'device') return make(sheetFile.setTable(pair, [row.name], text));
-    if (key !== 'type') return make(sheetFile.setKey(pair, [...row.path, key], nodeOf(text)));
-    // A device of the other type can't stay.
-    const without = sheetFile.setTable(pair, [row.name], '');
-    return make(
-      'pair' in without ? sheetFile.setKey(without.pair, [...row.path, key], text) : without,
-    );
-  }
-
-  function setElement(path: Path, name: string, key: string, text: string): string | undefined {
-    if (key === 'name') return make(sheetFile.rename(pair, 'part', name, text));
-    return make(sheetFile.setKey(pair, [...path, 'between', Number(key)], nodeOf(text)));
-  }
-
-  function setOutside(row: OutsideRow, key: string, text: string): string | undefined {
-    if (key !== 'word') return setElement(row.path.slice(0, 2), row.part!, key, text);
-    return make(sheetFile.typeWord(pair, row.path, text));
-  }
-
-  function addTransistor({
-    name,
-    type,
-    d,
-    g,
-    s,
-    b,
-    device,
-  }: Readonly<Record<string, string>>): string | undefined {
-    const added = sheetFile.add(pair, 'transistors', {
-      name,
-      type: type === 'p' ? 'p' : 'n',
-      d: nodeOf(d),
-      g: nodeOf(g),
-      s: nodeOf(s),
-      b: nodeOf(b),
-    });
-    return make('pair' in added && device ? sheetFile.setTable(added.pair, [name], device) : added);
-  }
-  const addComponent = ({ name, kind, 0: from, 1: to, place }: Readonly<Record<string, string>>) =>
-    make(
-      sheetFile.add(pair, 'elements', {
-        name,
-        kind: kind as sheetFile.FileElement['kind'],
-        between: [nodeOf(from), nodeOf(to)],
-        ...(place === 'outside' ? { testbench: true } : {}),
-      }),
-    );
-
   function removePart(path: Path): void {
     close();
     host.canvas.row = undefined;
@@ -408,35 +294,6 @@
   function untie(indices: readonly number[]): void {
     make(sheetFile.untie(pair, indices));
     void focusField(idOf(['transistors', indices[0], 'L']));
-  }
-
-  /** The values from outside whose range is not calculated yet, in the order of their rows. */
-  const unreached = $derived(
-    reach
-      ? rows.outside.flatMap(({ param }) => param ?? []).filter((p) => !reach.ranges.range(p))
-      : [],
-  );
-  const reachButton = () => design?.querySelector<HTMLElement>('[data-find-reach]');
-  // The button goes on to the next row while the search runs, and keeps the cursor. The last range takes
-  // the place of the button, and so its row gets the cursor.
-  $effect.pre(() => {
-    void unreached;
-    const button = reachButton();
-    if (!button || document.activeElement !== button) return;
-    const cell = button.closest<HTMLElement>('[data-works-over]');
-    void tick().then(() => (reachButton() ?? cell)?.focus({ preventScroll: true }));
-  });
-
-  /** Gives each input of a pair a value of its own, and goes to the field of the second one. */
-  function untieInputs([first, second]: readonly string[]): void {
-    make(sheetFile.untieInputs(pair, first));
-    void focusField(idOf(['imposed', second]));
-  }
-
-  /** Gives an input the value of the other one of its pair, and goes to the field that is left. */
-  function tieInputs(node: string, other: string): void {
-    make(sheetFile.tieInputs(pair, node));
-    void focusField(idOf(['imposed', other]));
   }
 
   const optionsFor = (row: TransistorRow, quantity: string) => () =>
@@ -676,9 +533,9 @@
       <div class="below">
         <PartForm
           label={row.name}
-          fields={transistorFields(row.entry)}
+          fields={transistorFields(row.entry, { devices, deviceOf })}
           {nodes}
-          onSet={(key, text) => setTransistor(row, key, text)}
+          onSet={(key, text) => make(setTransistor(pair, row, key, text))}
           onRemove={() => removePart(row.path)}
           onClose={close}
         />
@@ -751,77 +608,6 @@
   {@render below(id)}
   {#if range}{@render below(range.min.id)}{@render below(range.max.id)}{/if}
   {@render reason(values.foundFor(view)?.mark)}
-{/snippet}
-
-{#snippet outsideRow(row: OutsideRow)}
-  {@const id = `outside.${idOf(row.path)}`}
-  {@const rowId = idOf(row.path.slice(0, 2))}
-  <div class="row orow" data-row={rowId} data-is-picked={isPicked(rowId) || undefined}>
-    <span class="what">
-      {#if row.canRename || row.part}
-        {@render nameButton(
-          id,
-          `${escapeHtml(row.word)}${row.nameHtml ? ` ${row.nameHtml}` : ''}`,
-          row.part ? `${row.part} in the netlist` : 'Type another word',
-          row.part ?? nodeVoltageName(String(row.path[1])),
-        )}
-      {:else}<span class="name plain">{row.word}</span>{/if}
-      {#if row.nodes && row.nodes.length > 1}<button
-          type="button"
-          class="link of-pair"
-          title="Give each input a voltage of its own"
-          onclick={() => untieInputs(row.nodes!)}>untie</button
-        >{/if}
-      {#if row.nodes && row.tieTo}<button
-          type="button"
-          class="link of-pair"
-          title="Give both inputs the voltage of {row.tieTo}"
-          onclick={() => tieInputs(row.nodes![0], row.tieTo!)}>tie</button
-        >{/if}
-      <span class="ends">{row.between}</span>
-    </span>
-    {@render field(row.field)}
-    <span class="range">
-      {#if row.rangePath}<span class="narrow">must work over</span>{/if}
-      {#if row.range}
-        {@const { min, max } = row.range}
-        {@const hint = row.field.text}
-        {@render field(min, { hint, hasUnit: false, onType: (text) => typeEnd(min.path, text) })} to
-        {@render field(max, { hint, onType: (text) => typeEnd(max.path, text) })}
-      {:else if row.rangePath}<button
-          type="button"
-          class="link"
-          data-opens={idOf(row.rangePath)}
-          onclick={() => open(row.rangePath!, [...row.rangePath!, 'min'])}>+ range</button
-        >{/if}
-    </span>
-    {#if reach && row.param !== undefined}<Reach
-        param={row.param}
-        word={row.word}
-        {reach}
-        {unreached}
-        lines={host.counted!.lines}
-      />{/if}
-    {@render under(row.field, true)}
-    {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
-    {#if editing === id}
-      <div class="below">
-        <PartForm
-          label={row.word}
-          fields={[
-            ...(row.canRename ? [{ key: 'word', label: 'what it is', value: row.word }] : []),
-            ...(row.part ? [{ key: 'name', label: 'name', value: row.part }] : []),
-            ...(row.part ? endFields(endsOf(row.path)) : []),
-          ]}
-          {nodes}
-          onSet={(key, text) => setOutside(row, key, text)}
-          onRemove={row.part ? () => removePart(row.path.slice(0, 2)) : undefined}
-          onClose={close}
-        />
-      </div>
-      {@render whenOpen(rowId)}
-    {/if}
-  </div>
 {/snippet}
 
 <div
@@ -1000,9 +786,12 @@
       {#if editing === 'transistors'}
         <PartForm
           label="New transistor"
-          fields={transistorFields({ name: freeName('M'), type: 'n', s: GROUND, b: GROUND })}
+          fields={transistorFields(
+            { name: freeName(file, 'M'), type: 'n', s: GROUND, b: GROUND },
+            { devices, deviceOf },
+          )}
           {nodes}
-          onAdd={addTransistor}
+          onAdd={(texts) => make(addTransistor(pair, texts))}
           onClose={close}
         />
       {/if}
@@ -1011,12 +800,24 @@
     {#if rows.outside.length}
       <section aria-label="Outside the circuit">
         <h3>Outside the circuit</h3>
-        <div class="row orow head" aria-hidden="true">
-          <span></span><span>design point</span><span>must work over</span>{#if reach}<span
-              class="reach">works over, with these sizes</span
-            >{/if}
-        </div>
-        {#each rows.outside as row (idOf(row.path))}{@render outsideRow(row)}{/each}
+        <OutsideRows
+          {host}
+          {rows}
+          {reach}
+          {nodes}
+          {editing}
+          {isPicked}
+          {field}
+          {under}
+          {below}
+          {whenOpen}
+          {nameButton}
+          onOpen={open}
+          onFocusField={(id) => void focusField(id)}
+          onFocusOpener={(id) => void focusOpener(id)}
+          onClose={close}
+          onRemove={removePart}
+        />
       </section>
     {/if}
 
@@ -1096,10 +897,10 @@
                   label={row.name}
                   fields={[
                     { key: 'name', label: 'name', value: row.name },
-                    ...(row.field ? endFields(endsOf(row.path)) : []),
+                    ...(row.field ? endFields(endsOf(file, row.path)) : []),
                   ]}
                   {nodes}
-                  onSet={(key, text) => setElement(row.path, row.name, key, text)}
+                  onSet={(key, text) => make(setElement(pair, row.path, row.name, key, text))}
                   onRemove={() => removePart(row.path)}
                   onClose={close}
                 />
@@ -1112,7 +913,7 @@
           <PartForm
             label="New component"
             fields={[
-              { key: 'name', label: 'name', value: freeName('R') },
+              { key: 'name', label: 'name', value: freeName(file, 'R') },
               { key: 'kind', label: 'kind', value: 'R', options: ELEMENT_WORDS },
               ...endFields(['', GROUND]),
               {
@@ -1126,7 +927,7 @@
               },
             ]}
             {nodes}
-            onAdd={addComponent}
+            onAdd={(texts) => make(addComponent(pair, texts))}
             onClose={close}
           />
         {/if}
@@ -1163,7 +964,7 @@
               <div class="below">
                 <PartForm
                   label={row.name}
-                  fields={blockFields(row)}
+                  fields={blockFields(row, { devices, deviceOf })}
                   nodes={[]}
                   onSet={(way, text) =>
                     make(sheetFile.setTable(pair, [`${row.name}.${way}`], text))}
@@ -1276,15 +1077,15 @@
   /* Under the canvas stands only the row of the part that was clicked. A transistor comes with those that
      it shares its sizes with. */
   .canvas h3,
-  .canvas section:not(:has([data-is-picked])),
+  .canvas section:not(:has(:global([data-is-picked]))),
   .canvas .group:not(:has([data-is-picked])),
-  .canvas .row[data-row]:not(.trow, [data-is-picked]) {
+  .canvas :global(.row[data-row]:not(.trow, [data-is-picked])) {
     display: none;
   }
   .voltages > :is(section:not([data-voltages]), .pair) {
     display: none;
   }
-  .canvas [data-is-picked] {
+  .canvas :global([data-is-picked]) {
     background: var(--accent-tint);
   }
   .link {
@@ -1320,7 +1121,7 @@
   button.name:hover {
     color: var(--accent);
   }
-  :is(.orow, .vrow) .name {
+  .vrow .name {
     font-weight: 400;
   }
   h4 {
@@ -1388,10 +1189,6 @@
   .formof[aria-expanded='true'] {
     color: var(--accent);
   }
-  .of-pair {
-    margin-left: var(--s-1);
-    font: var(--t-note);
-  }
   .trow {
     /* As wide as the longest name and the button beside it, so that a name stays on one line. */
     --name-width: clamp(4.25rem, var(--longest-name) * 1ch + 2rem, 6.5rem);
@@ -1427,10 +1224,6 @@
   }
   .overdrawing {
     margin-bottom: var(--s-2);
-  }
-  .orow {
-    --field-width: 3.75rem;
-    grid-template-columns: minmax(6.5rem, 1fr) 5.5rem 11.5rem minmax(13rem, 1.75fr);
   }
   .vrow {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1470,12 +1263,6 @@
     font: var(--t-note);
     white-space: pre-line;
     color: var(--muted);
-  }
-  .orow .underfield {
-    grid-column: 2 / -1;
-  }
-  .head .reach {
-    text-align: center;
   }
   .trow .underfield {
     grid-column: 3 / -1;
@@ -1612,14 +1399,6 @@
     .trow .vgs,
     .trow .vds {
       display: none;
-    }
-    .orow {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-    .orow .range,
-    .orow > :global([data-works-over]),
-    .orow .underfield {
-      grid-column: 1 / -1;
     }
   }
 </style>

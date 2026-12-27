@@ -4,7 +4,7 @@
   // expression that is too wide for its column gives both forms the full width, one below the other,
   // each with the head of its column.
   import Equation from './Equation.svelte';
-  import { inWords } from './filerows';
+  import { inWords } from './fileitems';
   import type { DifferenceGroup, DifferenceRow, Form } from './differences';
 
   let {

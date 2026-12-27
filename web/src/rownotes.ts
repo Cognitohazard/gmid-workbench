@@ -4,10 +4,9 @@
 import { choicesIn, sheetFile } from '@gmid/mostab-core';
 import { Fields, idOf, nodeRowId, valueOf, type FieldView } from './filefields';
 import type { CountedFile, FileRows } from './filerows';
-import { isFinger } from './fingerrows';
 import { mathPlain, qLabel } from './labels';
 
-const { at, statedAt } = sheetFile;
+const { at, isFinger, statedAt } = sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
 type Path = sheetFile.EntryPath;

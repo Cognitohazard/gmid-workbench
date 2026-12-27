@@ -11,7 +11,6 @@ import {
   shownUnit,
 } from '@gmid/mostab-core';
 import { fieldText } from './eng';
-import type { Item } from './filerows';
 
 const { at, entryOf, fieldAt, ownName, pathOf, statedAt, unitsIn } = sheetFile;
 
@@ -55,6 +54,15 @@ export interface FieldView {
   readonly param?: string;
   /** Between which values the tool looks for one that it finds. */
   readonly range?: { readonly min: FieldView; readonly max: FieldView };
+}
+
+/** A field that is left to set or to correct. Items of one quantity stand together in the line under
+ *  the title, such as "gm/ID of M0, M1". */
+export interface Item {
+  readonly quantityHtml?: string;
+  readonly nameHtml: string;
+  /** The id of the field or the row that it leads to. */
+  readonly to: string;
 }
 
 /** A message at a field, and the buttons that correct it. The field is wrong without words where the

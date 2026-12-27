@@ -4,17 +4,9 @@ import { example } from '../../src/sheet/file/file.fixtures';
 import { ldoPair, otaNetlist } from '../../src/sheet/file/fromnetlist.fixtures';
 import { designOf, fileOf, LIBRARY } from '../../src/sheet/library.fixtures';
 import { htmlPlain } from './labels';
-import { idOf, type FieldView } from './filefields';
-import {
-  countedOf,
-  fileRows,
-  itemLine,
-  lineValue,
-  type FileRows,
-  type Item,
-  type Opened,
-  passedHtml,
-} from './filerows';
+import { idOf, type FieldView, type Item } from './filefields';
+import { itemLine, passedHtml } from './fileitems';
+import { countedOf, fileRows, lineValue, type FileRows, type Opened } from './filerows';
 import { made, pairOf } from './pairs.fixtures';
 import { setByOptions } from './setbyoptions';
 

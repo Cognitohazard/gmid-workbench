@@ -5,7 +5,8 @@ import type { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
-import { inWords, type RequirementResult } from './filerows';
+import { inWords } from './fileitems';
+import { type RequirementResult } from './filerows';
 import {
   linesOf,
   ota,

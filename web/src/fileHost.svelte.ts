@@ -10,11 +10,10 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Show } from './canvas';
 import type { Drawings } from './drawaside';
 import { idOf } from './filefields';
-import { isFinger } from './fingerrows';
+import { placeAt } from './fileitems';
 import {
   countedOf,
   fileRows,
-  placeAt,
   type CountedFile,
   type FileRows,
   type Known,
@@ -217,7 +216,7 @@ export function fileHost({
       if ('pair' in change && RANGES.has(String(range.at(-1))) && !hasRange(change.pair, range))
         places.delete(idOf(range));
       // A transistor without a finger width of its own follows another one, and its row shows which.
-      if ('pair' in change && text === '' && isFinger(path)) places.delete(idOf(path));
+      if ('pair' in change && text === '' && sheetFile.isFinger(path)) places.delete(idOf(path));
       return refused;
     },
     keepFound({ values, ...others }) {

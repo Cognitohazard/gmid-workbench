@@ -12,9 +12,7 @@ import {
   lengthText,
   lineText,
   nodeVoltageName,
-  placeWords,
   sheetFile,
-  shortList,
   structureMessage,
   type FingerAsked,
   type LengthBetween,
@@ -32,18 +30,19 @@ import {
   numberText,
   valueOf,
   type FieldView,
+  type Item,
   type Message,
 } from './filefields';
+import { FINGER_WORDS, distinct, inWords, itemFor, itemNamed, itemOf } from './fileitems';
 import {
   fingerFaults,
   fingerOffers,
   followed,
   hasFingers,
-  isFinger,
   isFingerOpen,
   type FingerView,
 } from './fingerrows';
-import { escapeHtml, htmlPlain, qLabel } from './labels';
+import { escapeHtml, htmlPlain, nodeName, qLabel, voltageHtml } from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import {
   authorNotesOf,
@@ -64,6 +63,7 @@ const {
   entryOf,
   fieldAt,
   fieldsOf,
+  isFinger,
   listOf,
   ownName,
   pathOf,
@@ -90,9 +90,6 @@ export const ELEMENT_WORDS = [
   ['V', 'voltage source'],
 ] as const;
 
-/** The name of a node as the screen writes it. The file has the reference node in lower case. */
-export const nodeName = (node: string): string => (node === GROUND ? 'GND' : node);
-export const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(node))})`;
 const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${nodeName(b)}`;
 const toGround = (nodes: readonly string[]): string =>
   between([andList(nodes.map(nodeName)), GROUND]);
@@ -289,15 +286,6 @@ export interface RequirementResult {
   readonly worst?: RequirementPoint & { readonly whereHtml: string };
 }
 
-/** A field that is left to set or to correct. Items of one quantity stand together in the line under
- *  the title, such as "gm/ID of M0, M1". */
-export interface Item {
-  readonly quantityHtml?: string;
-  readonly nameHtml: string;
-  /** The id of the field or the row that it leads to. */
-  readonly to: string;
-}
-
 export interface FileRows {
   readonly reader: sheetFile.LineReader;
   /** The finger width of the sheet. Absent while there is none to choose (hasFingers). */
@@ -457,7 +445,6 @@ export const heldNodes = ({ structure = [] }: Pick<SheetResult, 'structure'>): H
     f.off ? (f.statements ?? []).map((at) => ({ at, says: structureMessage([f]) })) : [],
   );
 
-const FINGER_WORDS = 'finger width';
 /** The place of the finger width of the sheet. The count of the statements doesn't name it, because only the
  *  loaded tables tell whether a sheet needs one. */
 const SHEET_FINGER: sheetFile.LineEntry = { sheet: '', list: FINGER, name: '' };
@@ -774,10 +761,6 @@ function simplifiedRow(file: FileSheet, fields: Fields, place: CoveredPlace): Si
   const isNegative = Number(at(file, path)) < 0;
   return { place, held: isNegative ? { ...held, text: held.text.slice(1) } : held };
 }
-
-export const distinct = (items: readonly Item[]): Item[] => [
-  ...new Map(items.map((item) => [`${item.quantityHtml} ${item.nameHtml}`, item])).values(),
-];
 
 function transistorRow(
   { pair, file }: Pick<CountedFile, 'pair' | 'file'>,
@@ -1151,50 +1134,6 @@ export const isTypedStill = (file: FileSheet, { param, value }: TypedOutside): b
   return path !== undefined && at(file, path) === value;
 };
 
-/** The item that leads to `to`, with the name that the core has for the place. */
-function itemNamed(place: Place, to: string): Item {
-  const { sheet, list, name, key } = place;
-  if (key === undefined && ['transistors', 'elements', 'blocks'].includes(list))
-    return { nameHtml: escapeHtml(name ? sheet + name : `an entry of ${list}`), to };
-  const { what, of } = placeWords(place);
-  if (of !== undefined)
-    return {
-      quantityHtml: what === FINGER ? FINGER_WORDS : qLabel(what),
-      nameHtml: escapeHtml(of),
-      to,
-    };
-  const node = sheetFile.nodeOfVoltage(what);
-  return { nameHtml: node === undefined ? qLabel(what) : voltageHtml(node), to };
-}
-
-/** The item for a field. The screen shows the values of a transistor and of a block in its row, and each
- *  other field has a name of its own there. */
-function itemFor(file: FileSheet, { path, id, labelHtml }: FieldView): Item {
-  const isInRow =
-    ['transistors', 'blocks'].includes(String(path[0])) && path[2] !== 'simplifications';
-  const place = isInRow && placeInRow(file, path);
-  return place ? itemNamed(place, id) : { nameHtml: labelHtml, to: id };
-}
-
-/** The item for a place of the file. A place without a field leads to its row. One field can show several
- *  places, and a row can show another quantity than the count names. */
-export function itemOf(file: FileSheet, fields: Fields, place: Place): Item {
-  const { sheet } = place;
-  // The sheet of a block has no rows here, so the item leads to the block.
-  const block = sheet && { sheet: '', list: 'blocks', name: sheet.split('.')[0] };
-  const path = pathOf(file, block ? (block as Place) : place);
-  const field = block ? undefined : fields.at(path);
-  return field ? itemFor(file, field) : itemNamed(place, idOf(path?.slice(0, 2) ?? []));
-}
-
-/** An item in words, such as "gm/ID of M1". */
-export const inWords = ({ quantityHtml, nameHtml }: Item): string =>
-  quantityHtml ? `${quantityHtml} of ${nameHtml}` : nameHtml;
-
-/** The name of a value that a block passes to its sheet, such as "gm/ID of ref". */
-export const passedHtml = (param: string): string =>
-  inWords(itemNamed({ sheet: '', list: 'params', name: param }, ''));
-
 /** What is wrong with the sheet: an item for each place, and the message that stands there. */
 function corrections(
   pair: Pair,
@@ -1493,54 +1432,3 @@ const biasOffers = (file: FileSheet, lines: sheetFile.LinedSheet, node: string):
     const way = to === node ? 'into' : 'out of';
     return [{ nameHtml: `a current ${way} ${escapeHtml(node)}`, source }];
   });
-
-// ---------------------------------------------------------------------------------------------
-// The line under the title
-// ---------------------------------------------------------------------------------------------
-
-/** Items of one quantity, which the line names once. */
-export interface ItemGroup {
-  readonly quantityHtml?: string;
-  readonly items: readonly Item[];
-}
-
-/** The items as the line under the title shows them: in groups, and how many it leaves out. */
-export function itemLine(
-  items: readonly Item[],
-  isOpen = false,
-): { groups: readonly ItemGroup[]; more: number } {
-  const { shown, more } = isOpen ? { shown: items, more: 0 } : shortList(items);
-  const groups: { quantityHtml?: string; items: Item[] }[] = [];
-  for (const item of shown) {
-    const same = item.quantityHtml && groups.find((g) => g.quantityHtml === item.quantityHtml);
-    if (same) same.items.push(item);
-    else groups.push({ quantityHtml: item.quantityHtml, items: [item] });
-  }
-  return { groups, more };
-}
-
-// ---------------------------------------------------------------------------------------------
-// The place of a value
-// ---------------------------------------------------------------------------------------------
-
-/** The place of a value in the row of a transistor or of a block. */
-function placeInRow(sheet: FileSheet, [list, index, key, param]: Path): Place | undefined {
-  const name = at(sheet, [list, index, 'name']);
-  const own = list === 'blocks' ? param : key;
-  if ((list !== 'transistors' && list !== 'blocks') || typeof name !== 'string') return undefined;
-  return { sheet: '', list, name, key: own === undefined ? own : String(own) };
-}
-
-/** The place of a statement at `path`, as the count names it. */
-export function placeAt(pair: Pair, path: Path): Place | undefined {
-  const [list, index] = path;
-  if (list === 'imposed' || list === 'required') return { sheet: '', list, name: String(index) };
-  const name = at(pair.sheet, [list, index, 'name']);
-  if (typeof name !== 'string') return undefined;
-  if (list !== 'elements' && list !== 'params') return placeInRow(pair.sheet, path);
-  const { param, held, name: own } = statedAt(pair, path);
-  const isNamed = list === 'elements' && (param || held.value !== undefined);
-  return isNamed
-    ? { sheet: '', list: 'params', name: own, key: 'value' }
-    : { sheet: '', list, name, key: 'value' };
-}
