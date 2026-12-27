@@ -13,7 +13,6 @@ import type { PointProbe, ProbedPoint } from '../corners';
 import { pointReason } from '../corners/describe';
 import {
   isHardCheck,
-  isWithinTableError,
   marginOf,
   type CornerKey,
   type Line,
@@ -37,9 +36,9 @@ export type Searched = 'design' | 'length';
 export interface Reading {
   readonly answered: boolean;
   readonly margins: ReadonlyMap<string, RequirementRead>;
-  /** The table error of each requirement that misses by less than it. Only a point that was compared has one
+  /** The table error of each requirement that misses. Only a point that was compared has one
    *  (Readings.compared). */
-  readonly near: ReadonlyMap<string, TableError>;
+  readonly errors: ReadonlyMap<string, TableError>;
   /** The voltage of every node, where the wiring of the sheet gives all of them. */
   readonly nodes?: readonly number[];
   readonly corner?: CornerKey;
@@ -76,9 +75,9 @@ function readingOf(got: ProbedPoint, atRangeEnd: boolean, of: Searched): Reading
       margins.set(id, { ...marginOf(c), op, lhsValue, rhsValue });
     }
   }
-  const near = (got.report?.items ?? []).flatMap((i): [string, TableError][] => {
+  const errors = (got.report?.items ?? []).flatMap((i): [string, TableError][] => {
     const cause = i.kind === 'requirement' && i.status === 'failed' ? i.cause : undefined;
-    const error = cause?.kind === 'fails' && isWithinTableError(cause) && cause.data.tableError;
+    const error = cause?.kind === 'fails' && cause.data.tableError;
     return error ? [[checkKey(i), error]] : [];
   });
   const index = atRangeEnd ? 1 : 0;
@@ -87,7 +86,7 @@ function readingOf(got: ProbedPoint, atRangeEnd: boolean, of: Searched): Reading
   return {
     answered,
     margins,
-    near: new Map(near),
+    errors: new Map(errors),
     ...(nodes ? { nodes } : {}),
     ...(corner ? { corner } : {}),
     ...(answered ? {} : { reason: pointReason({ run: got.run, index }).lines }),

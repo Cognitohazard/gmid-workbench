@@ -606,10 +606,17 @@ describe('the designs of a map', () => {
     expect(seen[0]).toMatchObject({ rows: [], rowsLeft: 10, x: { searched: { lo: 8, hi: 20 } } });
     expect(seen[1].rows.map((r) => r.at)).toEqual([12.5]);
     expect(seen[1].rowsLeft).toBe(9);
-    expect(seen.every((s) => !s.smallest && !s.roomiest)).toBe(true);
-    expect(seen.map((s) => s.rows.length)).toEqual(seen.map((_, i) => i));
-    expect(seen[seen.length - 1].rowsLeft).toBe(0);
-    expect(last.rows.map((r) => r.at)).toEqual(seen[seen.length - 1].rows.map((r) => r.at));
+    const edges = seen.filter((s) => s.smallest);
+    const rows = seen.slice(0, -edges.length);
+    expect(rows.every((s) => !s.smallest && !s.roomiest)).toBe(true);
+    expect(rows.map((s) => s.rows.length)).toEqual(rows.map((_, i) => i));
+    expect(rows[rows.length - 1].rowsLeft).toBe(0);
+    expect(last.rows.map((r) => r.at)).toEqual(rows[rows.length - 1].rows.map((r) => r.at));
+    // What lies beyond the edges comes after all of them.
+    expect(edges.map((s) => s.edgesLeft)).toEqual(edges.map((_, i) => edges.length - i));
+    expect(edges.length).toBe(last.rows.length);
+    expect(edges[0]).toMatchObject({ smallest: last.smallest, roomiest: last.roomiest });
+    expect(last.edgesLeft).toBe(0);
   });
 });
 

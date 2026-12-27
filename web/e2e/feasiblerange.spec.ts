@@ -5,7 +5,7 @@
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { requirement, typeValue, valueField } from './circuit';
-import { addSheet, loadDemoPair, sheetTab } from './helpers';
+import { addSheet, libraryFile, loadDemoPair, LONG_WAIT, open, sheetTab } from './helpers';
 
 const row = (sp: Locator, name: string) => sp.locator(`[data-choices] tr[data-choice="${name}"]`);
 const range = (sp: Locator, name: string) => sp.locator(`[data-choices] [data-range="${name}"]`);
@@ -135,7 +135,7 @@ test('a feasible range stands between the requirements that set it, and the desi
   // A click on one hatched bar finds the range of that choice only.
   const gmId = row(sp, 'in.gm_id');
   await gmId.locator('[data-feasible-bar] button').click();
-  await expect(range(sp, 'in.gm_id')).toHaveText(/^[\d.]+ to [\d.]+$/);
+  await expect(range(sp, 'in.gm_id')).toHaveText(/^[\d.]+ to [\d.]+◐\sfrom [\d.]+$/);
   await expect(range(sp, 'I_tail')).toBeEmpty();
   await expect(find(sp)).toHaveText('Find how far each can go');
   await expect(gmId.locator('[data-limit="low"]')).toHaveText('offset');
@@ -154,7 +154,7 @@ test('a feasible range stands between the requirements that set it, and the desi
 
   // Just beyond each end, a requirement misses at a corner of the operating range, by less than the error
   // of the table. At the end, the design passes.
-  const [low, high] = (await range(sp, 'in.gm_id').innerText()).split(' to ').map(Number);
+  const [low, high] = (await range(sp, 'in.gm_id').innerText()).match(/[\d.]+/g)!.map(Number);
   const field = gmId.locator('.num');
   const corners = sp.locator('[data-compliance]');
   const verdict = sp.locator('[data-feasibility]');
@@ -187,6 +187,52 @@ test('the range of a length ends at a length of the table, with a hatched piece 
   await expect(spans).toHaveCount(2);
   await expect(spans.first()).toHaveAttribute('data-span', 'open');
   await expect(spans.last()).toHaveAttribute('data-span', 'allowed');
+});
+
+test('beyond a limit the colour fades as far as the table error reaches, and a borderline length has a spot', async ({
+  page,
+}) => {
+  // The length of the load lies between two stored ones, so the gain has a table error of some percent.
+  const path = 'stages/cs-amp-current-source-load';
+  const sheet = await open(
+    page,
+    libraryFile(path, 'Stage', () => {}),
+  );
+  const { panel } = sheet;
+  await sheet.type('L of load', '300n');
+  await sheet.type('gain', '25.34');
+  await sheet.type('L of in', '1u');
+  await sheet.type('gm/ID of in', '12');
+  await sheet.type('gm/ID of load', '8');
+  const badge = panel.locator('[data-feasibility]');
+  await expect(badge).toHaveText('✓ compliant');
+  await sheetTab(panel, 'sensitivity');
+  await find(panel).click();
+  await expect(find(panel)).toHaveCount(0, { timeout: LONG_WAIT });
+
+  const mark = (name: string) => row(panel, name).locator('[data-near-range]');
+  const length = row(panel, 'L');
+  await expect(mark('L')).toHaveText('◐\u00a0500\u00a0nm');
+  await expect(length.locator('[data-near-spot]')).toHaveCount(1);
+  await expect(length.locator('[data-near-fade]')).toHaveCount(0);
+
+  const gmId = row(panel, 'gm_id');
+  await expect(gmId.locator('[data-near-fade]')).toHaveCount(1);
+  await expect(mark('gm_id')).toHaveText(/^◐\u00a0from [\d.]+$/);
+  const from = Number((await mark('gm_id').innerText()).match(/[\d.]+$/)![0]);
+  const lowest = Number((await range(panel, 'gm_id').innerText()).split(' ')[0]);
+  expect(from).toBeLessThan(lowest);
+
+  // The verdict of the design changes where the mark says it, and the diamond is amber with it.
+  const field = gmId.getByRole('textbox');
+  await type(field, String(lowest - 0.01));
+  await expect(badge).toHaveText('◐ borderline');
+  await expect(gmId.locator('[data-feasible-bar] .near')).toHaveCount(1);
+  await type(field, String(from));
+  await expect(badge).toHaveText('◐ borderline');
+  await type(field, String(from - 0.2));
+  await expect(badge).toHaveText('✗ non-compliant');
+  await expect(gmId.locator('[data-feasible-bar] .near')).toHaveCount(0);
 });
 
 test('where the design fails, the choices that repair it come first', async ({ page }) => {
@@ -244,7 +290,7 @@ test('a choice whose two limits cross shows both, and stands before those with n
 
   // Two limits that cross show both. Neither text says that no value exists.
   await expect(range(sp, 'in.gm_id')).toHaveText(
-    /^none found\s·\s\u2264\s[\d.]+,\s\u2265\s[\d.]+$/,
+    /^none found\s·\s\u2264\s[\d.]+,\s\u2265\s[\d.]+◐\s[\d.]+ to [\d.]+$/,
   );
   const [most, least] = (await range(sp, 'in.gm_id').innerText()).match(/[\d.]+/g)!.map(Number);
   expect(most).toBeLessThan(least);

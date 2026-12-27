@@ -1163,6 +1163,7 @@
                 cfg.params.find((p) => p.name === active2),
               ]}
               misses={missedLabel}
+              isNear={choices.isNear}
               onOpen={openLimit}
               {styleVersion}
             />

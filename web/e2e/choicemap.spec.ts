@@ -3,8 +3,10 @@ import { requirement, typeValue, valueField } from './circuit';
 import {
   addSheet,
   drawMap,
+  libraryFile,
   loadDemo,
   loadDemoPair,
+  open,
   pickSweep,
   reloadDemo,
   sheetTab,
@@ -162,7 +164,7 @@ test('a map of two lengths has a dot at each crossing that passes, and writes on
 }) => {
   const { sp, map } = await otaMap(page, 'L_in', 'L_ld');
   await expect(map.locator('[data-map-clear]')).toHaveCount(1);
-  await expect(map.locator('[data-map-key]')).toHaveText('at lengths in the table');
+  await expect(map.locator('[data-map-key="stored"]')).toHaveText('at lengths in the table');
   await expect(map.locator('[data-map-line]')).toHaveCount(0);
   await expect(map.locator('[data-tick="x"]')).toHaveText(['0.18', '0.5', '1', '2']);
 
@@ -223,7 +225,7 @@ test('a map with one length has a line along each, and names the same designs wi
   const { sp, map } = await otaMap(page, 'in.gm_id', 'L_ld');
   const cells = async (kind: string) =>
     (await design(map, kind).locator('td').allInnerTexts()).slice(0, 4);
-  await expect(map.locator('[data-map-key]')).toHaveText('at a length in the table');
+  await expect(map.locator('[data-map-key="stored"]')).toHaveText('at a length in the table');
   await expect(map.locator('[data-map-dot]')).toHaveCount(0);
   const lines = await map.locator('[data-map-line]').count();
   expect(lines).toBeGreaterThan(1);
@@ -235,12 +237,46 @@ test('a map with one length has a line along each, and names the same designs wi
   expect(across).toEqual(up.map(([gmId, length, ...rest]) => [length, gmId, ...rest]));
 });
 
+test('the colour fades out beyond an edge, as far as the table cannot tell a miss from a pass', async ({
+  page,
+}) => {
+  // The length of the load lies between two stored ones, so the gain has a table error of some percent.
+  const path = 'stages/cs-amp-current-source-load';
+  const sheet = await open(
+    page,
+    libraryFile(path, 'Stage', () => {}),
+  );
+  const { panel: sp } = sheet;
+  await sheet.type('L of load', '300n');
+  await sheet.type('gain', '25.34');
+  const map = await drawMap(sp, 'L', 'gm_id');
+  await expect(map.locator('[data-map-fade]')).toHaveCount(1);
+  await expect(map.locator('[data-map-key="near"]')).toHaveText('borderline');
+  await expect(map.locator('[data-map-key="stored"]')).toHaveText('at a length in the table');
+  await expect(map.locator('[data-map-near]')).toHaveCount(0);
+
+  // The design on the sheet stands there: 500 nm and a gm/ID of 12.
+  await expect(design(map, 'yours')).toContainText('◐\u00a0gain');
+  const plot = (await map.locator('[data-map-plot]').boundingBox())!;
+  const mark = (await map.locator('[data-map-mark="yours"]').boundingBox())!;
+  const x = mark.x + mark.width / 2 - plot.x;
+  const outcome = map.locator('[data-map-tip="place"] .outcome');
+  await map
+    .locator('[data-map-plot]')
+    .hover({ position: { x, y: mark.y + mark.height / 2 - plot.y } });
+  await expect(outcome).toHaveText(/^◐\u00a0gain −\d+\u00a0% · /);
+  await map.locator('[data-map-plot]').hover({ position: { x, y: 0.95 * plot.height } });
+  await expect(outcome).toHaveText(/^✗\u00a0gain −\d+\u00a0% · /);
+});
+
 test('a map without a length has no marks, because every value there is calculated', async ({
   page,
 }) => {
   const { map } = await otaMap(page, 'in.gm_id', 'I_tail');
   await expect(map.locator('[data-map-clear]')).toHaveCount(1);
-  await expect(map.locator('[data-map-line], [data-map-dot], [data-map-key]')).toHaveCount(0);
+  await expect(map.locator('[data-map-line], [data-map-dot], [data-map-key="stored"]')).toHaveCount(
+    0,
+  );
 });
 
 test('an edge names its requirement under the pointer, and its label opens it', async ({

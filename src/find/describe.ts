@@ -30,6 +30,7 @@ import {
   type LinedSheet,
   type SheetVar,
 } from '../sheet';
+import { readsOn } from './room';
 import {
   type AllowedBy,
   type FeasibleRange,
@@ -546,4 +547,33 @@ export function feasibleText(r: FeasibleRange, p: SheetVar | undefined): string 
   if (!r.ends) return 'no range given';
   const [lo, hi] = r.ends.map((e) => choiceText(e.at, p));
   return lo === hi ? lo : withSharedUnit([lo, hi]).join(' to ');
+}
+
+/** The part of the range that was searched, below which nearText leaves a side of the feasible range out. */
+const NARROW = 0.01;
+
+/** The values outside the feasible range at which every miss is smaller than the error of the table:
+ *  "from 10.32" below the range, "up to 8.5" above it, "0.002 to 1" where nothing passes, and each such length.
+ *  Empty where there is none, or where they reach less than a hundredth of the way over the range that was
+ *  searched. */
+export function nearText(
+  { near = [], ends, searched }: FeasibleRange,
+  p: SheetVar | undefined,
+): string {
+  if (!searched) return '';
+  const text = (v: number): string => choiceText(v, p);
+  const values = near.flatMap((s) => s.filter(({ share }) => share < 1).map(({ at }) => at));
+  if (searched.lengths) return withSharedUnit(values.map(text)).join(', ');
+  if (!values.length) return '';
+  const [least, most] = [Math.min(...values), Math.max(...values)];
+  if (!ends)
+    return least === most ? text(least) : withSharedUnit([least, most].map(text)).join(' to ');
+  const { to } = readsOn(searched.scale);
+  const reaches = (from: number, v: number): boolean =>
+    Math.abs(to(v) - to(from)) > NARROW * (to(searched.hi) - to(searched.lo));
+  const [lo, hi] = ends;
+  return [
+    ...(least < lo.at && reaches(lo.at, least) ? [`from ${text(least)}`] : []),
+    ...(most > hi.at && reaches(hi.at, most) ? [`up to ${text(most)}`] : []),
+  ].join(' and ');
 }

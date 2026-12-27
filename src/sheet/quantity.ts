@@ -111,6 +111,21 @@ export const MARGIN_PCT_CAP = 1e4;
 export const sameMargin = (a: number, b: number): boolean =>
   Math.abs(a - b) <= MARGIN_SNAP_REL * Math.max(1, Math.abs(a), Math.abs(b));
 
+/** Two misses that are closer than this, as a part of a whole, are the same. A search finds a value less exactly than a
+ *  margin is calculated from it. */
+const SAME_MISS = 1e-6;
+
+/** Compares two designs by how much each one misses its requirements: the largest misses first, then the next ones, so a
+ *  miss that is the same at both decides nothing. Below zero where `a` misses by less. */
+export function compareMisses(a: readonly number[], b: readonly number[]): number {
+  const [ofA, ofB] = [a, b].map((sizes) => [...sizes].sort((x, y) => y - x));
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const by = (ofA[i] ?? 0) - (ofB[i] ?? 0);
+    if (Math.abs(by) > SAME_MISS * Math.max(1, ofA[i] ?? 0, ofB[i] ?? 0)) return by;
+  }
+  return 0;
+}
+
 /**
  * A check's relative margin (a fraction of its limit) as a signed percentage, as the mock writes
  * it: a true minus, and a space before the percent sign ("−59 %", "+30 %"). Whole percents, and
