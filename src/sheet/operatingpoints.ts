@@ -24,12 +24,14 @@ import {
   type Sum,
   type Term,
 } from './cut';
+import { VOLTAGE_ROUNDING } from './checks';
 import { polarityOf, voltagesJoined, type FlatDevice, type FlatElement } from './flat';
-import { add, atomPoly, constPoly, rankOf, replaced, scale, type Poly } from './linear';
+import { add, atomPoly, constantOf, constPoly, rankOf, replaced, scale, type Poly } from './linear';
 import { isSwitch } from './lines';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './graph';
+import { followersOf, pulledUp } from './sources';
 import type { DeviceTable } from '../types';
 import { nodesOn, GROUND, type DeviceNodes } from './types';
 
@@ -112,8 +114,8 @@ export interface OpenVoltages {
   readonly given: ReadonlySet<string>;
   /** The lowest and the highest voltage of the sources. */
   readonly range: Range;
-  /** The sheet leaves the voltage of a supply open. It can lie above this range too. */
-  readonly isOpen: boolean;
+  /** Whether the voltages of the nodes `asked` need a node that can lie outside this range (sourceRange). */
+  readonly isOpenAt: (asked: readonly string[]) => boolean;
   /** The part of the circuit that sets the voltage of a given node. */
   readonly partOf: (node: string) => CircuitPart;
   /** Every operating point, as far as the voltages of the nodes `asked` need it. Each has to be given. */
@@ -187,9 +189,15 @@ export function openVoltages(
     const terms = new TermList(circuit, volts, names, limitsBy);
     const known = sumsWith(needed);
     const own = names.map((x) => known.indexOf(sumOf(x)));
+    const apart = (circuit.ordered ?? [])
+      .map(([high, low]) => add(formOf(high), formOf(low), -1))
+      .filter((form) => [...form.keys()].every((x) => x === '' || needed.has(x)));
     const problem: Problem = {
       values,
-      sums: known.map(({ sum }) => terms.sumOf(sum)),
+      sums: [
+        ...known.map(({ sum }) => terms.sumOf(sum)),
+        ...apart.map((form) => terms.notBelowZero(form)),
+      ],
       terms: terms.all,
       // As many other sums say the same. Those with the smallest conductances are exact, because the current of a
       // small resistor is a small difference of two large numbers.
@@ -233,7 +241,10 @@ export function openVoltages(
   return {
     given: new Set([...volts.nodes].filter((w) => valuesIn(w).every(isGiven))),
     range: volts.range,
-    isOpen: volts.isOpen,
+    isOpenAt: (asked) => {
+      const needed = byNodes.neededFor(asked);
+      return [...volts.open].some((w) => valuesIn(w).some((x) => needed.has(x)));
+    },
     partOf: (node) => {
       const values = byNodes.neededFor([node]);
       const of = [...values].map((x) => byNodes.sumOf(x).sum);
@@ -282,8 +293,8 @@ interface Voltages {
   readonly formOf: (node: string) => Poly;
   /** The lowest and the highest voltage that a node can have. */
   readonly range: Range;
-  /** The sheet leaves the voltage of a supply open. It can lie above this range too. */
-  readonly isOpen: boolean;
+  /** The nodes that can lie outside this range (sourceRange). */
+  readonly open: ReadonlySet<string>;
   /** The full range of a value to find. */
   readonly reach: (value: string) => { readonly low: number; readonly high: number };
 }
@@ -292,7 +303,7 @@ interface Voltages {
  *  others, so that they move together. `isBeyond` lets each node lie beyond the sources by the largest voltage of
  *  a table, because an ideal current source can take it there. */
 function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefined {
-  const { flat, held, lines, reach, ohmsOrVolts, currentOf, sizedOn } = circuit;
+  const { flat, lines, reach, ohmsOrVolts, currentOf, sizedOn } = circuit;
   const nodes = new Set([
     GROUND,
     ...flat.devices.flatMap(({ on }) => nodesOn(on)),
@@ -303,51 +314,31 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
     const [lo, hi] = w === GROUND ? [0, 0] : (reach(w) ?? [NaN, NaN]);
     forms.set(w, lo === hi ? constPoly(lo) : atomPoly(w));
   }
-  const known = [...forms.values()].flatMap((f) => (f.size && !f.has('') ? [] : [f.get('') ?? 0]));
-  let [lowest, highest] = [Math.min(...known), Math.max(...known)];
-  // A supply whose voltage the sheet leaves out can be above all the others. The voltages below it then start
-  // with as much more as a table holds.
-  const most = Math.max(0, ...flat.devices.map((dev) => largestIn(sizedOn(dev).table)));
-  const rules = nodeRules(flat, currentOf);
-  const isOpen = [...held].some((w) => rules.get(w)?.rule === 'fed' && !reach(w));
-  if (isOpen) highest += most;
-  if (isBeyond) [lowest, highest] = [lowest - most, highest + most];
-
   const stated = lines.filter((line) => [...line.keys()].every((x) => x === '' || nodes.has(x)));
-  for (const { between } of voltagesJoined(flat))
-    stated.push(add(atomPoly(between[0]), atomPoly(between[1]), -1));
+  const apart = (a: string, b: string, volts: number): Join => ({
+    line: add(add(atomPoly(a), atomPoly(b), -1), constPoly(volts), -1),
+    ...{ at: a, volts },
+  });
+  const joins = voltagesJoined(flat).map(({ between: [a, b] }) => apart(a, b, 0));
   for (const e of flat.elements) {
     if (e.element.kind !== 'V') continue;
-    const value = ohmsOrVolts(e);
-    if (value === undefined) return undefined;
-    stated.push(add(add(atomPoly(e.from), atomPoly(e.to), -1), constPoly(value), -1));
-    // Such a source can hold a node beyond the other sources.
-    if ([e.from, e.to].every((w) => forms.get(w)!.has(w))) {
-      lowest -= Math.abs(value);
-      highest += Math.abs(value);
-    }
+    const volts = ohmsOrVolts(e);
+    if (volts === undefined) return undefined;
+    joins.push(apart(e.from, e.to, volts));
   }
-  for (const line of stated) {
-    const row = replaced(line, (x) => forms.get(x));
-    const [pivot] = [...row.keys()]
-      .filter((x) => x !== '')
-      .sort((a, b) => Math.abs(row.get(b)!) - Math.abs(row.get(a)!));
-    if (pivot === undefined) continue;
-    const k = row.get(pivot)!;
-    const by = new Map([[pivot, scale(add(row, atomPoly(pivot), -k), -1 / k)]]);
-    for (const [w, form] of forms)
-      if (form.has(pivot))
-        forms.set(
-          w,
-          replaced(form, (x) => by.get(x)),
-        );
-  }
-  if ([...forms.values()].some((f) => Number.isNaN(f.get('') ?? 0))) return undefined;
+  const rules = nodeRules(flat, currentOf);
+  const most = Math.max(0, ...flat.devices.map((dev) => largestIn(sizedOn(dev).table)));
+  const { isAbove, open, ...range } = sourceRange(circuit, forms, joins, rules);
+  let [lowest, highest] = [range.low, range.high];
+  // The nodes below a supply with no value start with as much more as a table holds.
+  if (isAbove) highest += most;
+  if (isBeyond) [lowest, highest] = [lowest - most, highest + most];
+  put([...stated, ...joins.map(({ line }) => line)], forms);
   return {
     nodes,
     formOf: (w) => forms.get(w)!,
     range: { low: lowest, high: highest },
-    isOpen,
+    open,
     // Each node that follows from this value alone has to stay between the sources too. No current keeps a node
     // there that only gates connect to, so it can lie as far past them as a table goes.
     reach: (x) => {
@@ -362,6 +353,83 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
       }
       return { low, high };
     },
+  };
+}
+
+/** Two nodes that a voltage source or a part without a current keeps `volts` apart, with one of them, and the line
+ *  that says so. */
+interface Join {
+  readonly line: Poly;
+  readonly at: string;
+  readonly volts: number;
+}
+
+/** Puts what some lines say into the voltages of the nodes. Each line gives one value by the others in it. */
+function put(lines: readonly Poly[], forms: Map<string, Poly>): void {
+  for (const line of lines) {
+    const row = replaced(line, (x) => forms.get(x));
+    const [pivot] = [...row.keys()]
+      .filter((x) => x !== '')
+      .sort((a, b) => Math.abs(row.get(b)!) - Math.abs(row.get(a)!));
+    if (pivot === undefined) continue;
+    const k = row.get(pivot)!;
+    const by = new Map([[pivot, scale(add(row, atomPoly(pivot), -k), -1 / k)]]);
+    for (const [w, form] of forms)
+      if (form.has(pivot))
+        forms.set(
+          w,
+          replaced(form, (x) => by.get(x)),
+        );
+  }
+}
+
+/**
+ * The lowest and the highest voltage that the sources of a sheet give. The current of each part flows from a higher
+ * node to a lower one, so every other node lies between the two. That no voltage in this range fits proves something
+ * only where no node can lie outside it. So each source of the sheet counts, also one that no part is on.
+ *
+ * `open` has the nodes that can lie outside it all the same. A source without a value can take a node there, and so
+ * can a part whose currents are not known, because it can be a source too. A current source of the test bench can do
+ * so where the sheet has no supply. The other nodes that currents join to such a node can follow it. `isAbove` says
+ * that one of them can be above the range because the sheet does not give the voltage of a supply.
+ */
+function sourceRange(
+  { flat, held, reach: rangeAt, currentOf }: SizedCircuit,
+  forms: ReadonlyMap<string, Poly>,
+  joins: readonly Join[],
+  rules: ReturnType<typeof nodeRules>,
+): Range & { readonly isAbove: boolean; readonly open: ReadonlySet<string> } {
+  const bySources = new Map(forms);
+  put(
+    joins.map(({ line }) => line),
+    bySources,
+  );
+  const voltsAt = (w: string): number | undefined => {
+    const form = bySources.get(w);
+    return form ? constantOf(form) : rangeAt(w)?.[0];
+  };
+  const known = [...bySources.keys(), ...held].flatMap((w) => voltsAt(w) ?? []);
+  // A voltage source between two nodes that no other source gives takes one of them beyond the other sources.
+  const beyond = joins.reduce(
+    (sum, { at, volts }) => sum + (voltsAt(at) === undefined ? Math.abs(volts) : 0),
+    0,
+  );
+  const above = [
+    ...[...rules].flatMap(([w, { rule }]) =>
+      (rule === 'fed' || held.has(w)) && !rangeAt(w) ? [w] : [],
+    ),
+    ...pulledUp(flat, currentOf, (w) => rangeAt(w)?.[0]),
+  ];
+  const open = followersOf(
+    flat,
+    [...above, ...flat.unsupported.flatMap(({ currentAt }) => currentAt)],
+    (w) => voltsAt(w) !== undefined,
+  );
+  return {
+    low: Math.min(...known) - beyond,
+    high: Math.max(...known) + beyond,
+    isAbove: above.length > 0,
+    open: new Set([...open].filter((w) => forms.has(w))),
   };
 }
 
@@ -658,6 +726,19 @@ class TermList {
         ...[...line].map(([x, times]) => ({ term: this.#value(x), times })),
       ],
     };
+  }
+
+  /** What is zero where a line is at least 0 V: the line without all that it can be above that. */
+  notBelowZero(line: Poly): Sum {
+    const above = this.#termOf('above 0', () => ({
+      reads: [],
+      limits: (_low, _high, out) => {
+        out.low = -Infinity;
+        out.high = VOLTAGE_ROUNDING;
+      },
+    }));
+    const { terms } = this.sumOf({ devices: new Map(), line });
+    return { terms: [...terms, { term: above, times: 1 }] };
   }
 
   /** The term of a value alone, or 1 for the constant part of a line. */

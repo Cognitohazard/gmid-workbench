@@ -5,6 +5,7 @@ import { isSupply } from '@gmid/circuit-drawing';
 import { freeNodes, type DirectionOf, type FreeFrom } from './balances';
 import { VOLTAGE_ROUNDING } from './checks';
 import { sizedAt, transistorsOf, type FlatCircuit, type FlatElement } from './flat';
+import { reach } from './graph';
 import { isLine } from './lines';
 import type { Level } from './meaning';
 import { GROUND, type SetsGate } from './types';
@@ -35,6 +36,46 @@ export function sourceNodes(
   if (!load) return [high, low];
   if (load.node === high) return [high, load.lowest];
   return load.highest === undefined ? undefined : [load.highest, low];
+}
+
+/** Whether a current source can pull a node up without a limit, because it stands for a part outside a circuit that
+ *  has no supply (sourceNodes). A source whose current is not known can have either sign. */
+const canPullUp = (
+  flat: FlatCircuit,
+  source: FlatElement,
+  current: number | undefined,
+  voltageOf: (wire: string) => number | undefined,
+): boolean =>
+  (current === undefined ? [1, -1] : [current]).some(
+    (amps) => amps !== 0 && !sourceNodes(flat, source, amps, voltageOf),
+  );
+
+/** The two nodes of each source that can pull a node up without a limit (canPullUp). */
+export const pulledUp = (
+  flat: FlatCircuit,
+  currentOf: (source: FlatElement) => number | undefined,
+  voltageOf: (wire: string) => number | undefined,
+): string[] =>
+  flat.elements.flatMap((e) =>
+    e.element.kind === 'I' && canPullUp(flat, e, currentOf(e), voltageOf) ? [e.from, e.to] : [],
+  );
+
+/** Some nodes, with each node that currents join to one of them. No current moves a node that a source holds, so
+ *  none follows another one across it. */
+export function followersOf(
+  { devices, elements, unsupported }: FlatCircuit,
+  nodes: readonly string[],
+  isHeld: (wire: string) => boolean,
+): Set<string> {
+  const joined = [
+    ...devices.map(({ on }) => [on.d, on.s]),
+    ...elements.map(({ from, to }) => [from, to]),
+    ...unsupported.map(({ currentAt }) => currentAt),
+  ].map((of) => of.filter((w) => !isHeld(w)));
+  return reach(
+    nodes.filter((w) => !isHeld(w)),
+    (w) => joined.flatMap((of) => (of.includes(w) ? of : [])),
+  );
 }
 
 /** The two ends of a source, with the one first that its current leaves the circuit at. */

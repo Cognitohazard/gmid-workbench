@@ -211,6 +211,8 @@ To calculate a circuit at one moment of a slow or stepped waveform, hold the mov
 
 Each statement here takes one decision away from the designer. For example, `in.id` equal to `tail.id/2` fixes a current, so the design can't also type that current. The result lists each statement with the value that it reached.
 
+If you type every size, the circuit exists without these statements. They are then what you ask of it. If no operating point has the voltages and the currents that you require, the design is non-compliant, and the result names the ones that the circuit can't give. For example, a tail transistor that is 5 µm wide can't carry 10 mA. If the circuit has no operating point without them either, the verdict is no operating point. A size can also follow from a required value, such as a width from a required current. No circuit exists without that value, so the verdict is then no operating point too.
+
 ### A loop outside the sheet (`feedback`)
 
 An amplifier is often used inside a loop that keeps its output at a voltage by its input. `feedback` states this. The key is the node that the loop holds, and the value is the node that the loop drives:
@@ -325,7 +327,13 @@ If the sheet and the design state more than the circuit can take, the result nam
 
 A process gives slightly different currents per micron to a narrow finger and to a wide one. A table is made with one finger width, and `Wf` says which one a transistor uses.
 
-Write `Wf` on a transistor, or once for the whole sheet or design. The tool uses the one of the transistor first, then the one of the nearest sheet around it. It can be a number, the name of a choice, or the finger width of another transistor, such as `"M1.Wf"`.
+Write `Wf` on a transistor, or once for the whole sheet or design. It can be a number above 0, the name of a choice, or the finger width of another transistor, such as `"M1.Wf"`. The tool takes the first one of these that is there:
+
+1. the finger width of the transistor itself
+2. the finger width of the transistor that it matches
+3. the finger width of the nearest sheet around it
+
+`M2` matches `M1` if both are on one device and the width of `M2` reads the width of `M1` and of no other transistor, such as `2*M1.W`. If `M2` states no width, its operating point counts in the same way, such as `M1.gm_id`. So you write the finger width of a matched pair or of a mirror once.
 
 If only one finger width is loaded for a device, you can leave out `Wf`. If tables of several finger widths are loaded, the tool needs `Wf`. It reads only the table of that width, and never one of a near width.
 
@@ -870,7 +878,12 @@ Some values have no formula. An example is the tail node of a pair, because its 
 
 ### The range a node voltage is searched in
 
-The nodes around it limit a node voltage. A transistor or a resistor does not take a node above the highest or below the lowest of its neighbours. The tail node of an n-channel pair is therefore between ground and the drains above it. A current source can take a node further, so the range then ends at the supplies. The tool gets this range from the circuit, so you type none.
+The nodes around it limit a node voltage. A transistor or a resistor does not take a node above the highest or below the lowest of its neighbours. The tail node of an n-channel pair is therefore between ground and the drains above it. A current source can take a node further, so the range then ends at the supplies. It ends at a voltage source on top of a supply if this gives a higher voltage. The tool gets this range from the circuit, so you type none.
+
+Two kinds of source can take a node further still:
+
+- In a sheet without a supply, a current source of the test bench can pull a node up. An example is the reference current of a mirror that you check alone. This node is searched up to the largest V_DS in the tables.
+- A voltage source between two nodes can take both past the supplies. The search ends at the supplies all the same. If the equations of the circuit give a voltage past them, this voltage stands.
 
 To say which voltages you accept, give the node a range in the design:
 
@@ -986,8 +999,8 @@ A verdict is about the design with the values that it has. It does not say if ot
 
 | Verdict | Meaning |
 |---|---|
-| `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. It is also the verdict where all sizes are typed and the circuit can't give a required current. |
-| `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't hold a required voltage, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
+| `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. This holds whatever the sheet requires. |
+| `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't give a required voltage or current, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
 | `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio. |
 | `borderline` | What fails misses by less than the [table error](#table-error), or [another operating point](#several-operating-points) does. |
 | `compliant` | Every critical requirement holds. |
@@ -1019,7 +1032,7 @@ The result lists every value, transistor, search, requirement and part under `it
 | `no-solution` | It is proved that no value exists. |
 | `no-crossing` | No value was found, and nothing is proved. |
 | `none-in-range` | No value exists in the range that you typed. |
-| `no-point` | No operating point is left. |
+| `no-point` | No operating point is left. `held` lists the required voltages and currents without which the circuit can have one. |
 | `several-points` | The circuit has several operating points, and nothing chooses one. |
 | `did-not-settle` | Values that depend on one another still move. |
 | `limit` | The run used all its calculations. |
@@ -1115,7 +1128,7 @@ At another condition, the tool reports each required voltage that has moved by m
 
 Two typed values can say almost the same thing. In a current mirror, the ratio of the widths and the ratio of the currents are almost equal. Only the output conductances make up for the difference. If you type the ratio and both currents, 1 % of one of them can move the gate voltage by 100 mV. It is better to type the gate voltage in place of one of the three.
 
-The tool takes each typed number 1 % larger, one after the other, and follows the design along the slopes of its relations. It reports a node of the sheet that moves by more than 50 mV, or an open width that changes by more than 1.5 times. The nodes and the widths inside a block are not reported. A typed voltage counts only if a node moves more than twice as far as this voltage does.
+The tool takes each typed number 1 % larger, one after the other, and follows the design along the slopes of its relations. It reports a node of the sheet that moves by more than 50 mV, or an open width that changes by more than 1.5 times. The nodes and the widths inside a block are not reported. A typed voltage counts only if a node moves more than twice as far as this voltage does. Near the largest gm/ID of a table, gm/ID alone hardly sets the width. The transistor then has a warning of its own, and its width is not reported here.
 
 The typed numbers are those of the design. In a sheet that has its numbers in place, only the entries of `params` count as typed.
 

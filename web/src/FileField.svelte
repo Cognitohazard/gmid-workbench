@@ -158,7 +158,7 @@
       offers={list.offers.map((offer, i) => ({
         ...offer,
         key: String(i),
-        isApart: i > 0 && !offer.instead && !offer.source,
+        isApart: i > 0 && !offer.instead && !offer.source && offer.typed === undefined,
       }))}
       {chosen}
       onPick={(key) => pick(Number(key))}

@@ -2,7 +2,9 @@
   // The part of the line under the title that names what stops the numbers: what is left to set or to
   // correct, a choice that is open, a value that no search found, a part that is not supported, or a range
   // that lacks an end. Each name leads to its field or its row.
-  import { countText, itemLine, type Item } from './filerows';
+  import { type Item } from './filefields';
+  import { itemLine } from './fileitems';
+  import { countText } from './filerows';
 
   let {
     items,

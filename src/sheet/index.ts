@@ -694,8 +694,8 @@ function windowsOf(
 }
 
 /**
- * Trace a leaf sheet across one parameter's slider range: at each of `n` evenly spaced samples,
- * override that parameter, evaluate — the design sized afresh at that value — and collect every
+ * Trace a leaf sheet across one parameter's slider range: at each of `n` evenly spaced samples, or at each value of
+ * the list `n`, override that parameter, evaluate — the design sized afresh at that value — and collect every
  * check's relative margin plus its verdict (see sweepOf). A choice that is a finger width takes only
  * the loaded ones (loadedFingers). `at` is the name of the parameter, or its address in the design, such as
  * `M1.gm_id`, and the result has it as `param`. Pure; never throws.
@@ -704,7 +704,7 @@ export function sweepSheet(
   doc: LinedSheet,
   at: string,
   table?: DeviceTable,
-  n = SWEEP_POINTS,
+  n: number | readonly number[] = SWEEP_POINTS,
   resolveDevice?: DeviceResolver,
   opts: SweepOptions = {},
 ): SheetSweep {

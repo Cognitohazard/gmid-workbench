@@ -1168,6 +1168,9 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
   expect(overflow.past).toEqual([]);
   expect(overflow.scrolls).toBe(false);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
+  // The hidden head of the table does not make the page around the sheet scroll.
+  const around = page.locator('.sheetsgrid');
+  expect(await around.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
 
   // The detail is readable: on a line of its own, not squeezed to a word per line or clipped.
   for (const row of await rows.all()) {

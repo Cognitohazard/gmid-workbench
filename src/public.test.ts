@@ -32,6 +32,7 @@ const CALLS: Record<string, () => unknown> = {
   evaluateSheet: () => core.evaluateSheet(doc, table),
   findLength: () => core.findLength(doc, device, [key], none, undefined, key),
   findableLengths: () => core.findableLengths(doc),
+  fingersAsked: () => core.fingersAsked(doc, device, none),
   foundFor: () => core.foundFor(doc, device, [key], none, key),
   lengthsBetween: () => core.lengthsBetween(doc, device, [key], none, { result: res }),
   namedBindings: () => core.namedBindings(doc),

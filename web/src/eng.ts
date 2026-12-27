@@ -85,9 +85,11 @@ export function markInvalid(el: HTMLInputElement, reason: string | null): void {
   const marked = reasons.get(el);
   if (reason === null) {
     if (!marked) return;
+    // The page can set or remove its own mark at the field in the meantime, and that one stays.
+    const isOurs = WRONG.every((name, i) => el.getAttribute(name) === ['true', marked.note.id][i]);
     WRONG.forEach((name, i) => {
-      const was = marked.before[i];
-      if (was === null) el.removeAttribute(name);
+      const was = isOurs ? marked.before[i] : el.getAttribute(name);
+      if (was === null || was === marked.note.id) el.removeAttribute(name);
       else el.setAttribute(name, was);
     });
     marked.note.remove();

@@ -15,8 +15,8 @@ import { circuitOfSheet, type SheetCircuit } from '../smallsignal/sheet';
 import type { Pass } from './calculate';
 import { headroomAt } from './checks';
 import { flatCircuit } from './flat';
-import { foundPoint, missesIn, searchedIn, toleranceOf } from './foundpoint';
-import { conductancesOf, type HeldDesign } from './held';
+import { conductancesOf, foundPoint, missesIn, searchedIn, toleranceOf } from './foundpoint';
+import type { HeldDesign } from './held';
 import { atRangeEnd } from './sized';
 import { slopesAt, stepped } from './step';
 import { treeOf } from './structure';
@@ -74,13 +74,18 @@ export function heldNodes(design: HeldDesign): HeldNodes | undefined {
   return { nodes: Object.fromEntries(nodes), loose };
 }
 
-/** The required voltages of a design that have moved at a point because only output resistances hold them there. */
+/** The required voltages of a design that have moved at a point because only output resistances hold them there.
+ *  A circuit with several operating points, such as a latch, gives none. Its voltages can be those of another state
+ *  at the point, and no feedback loop would change that. */
 export function movedNodes(
   design: HeldDesign,
-  point: Pick<SheetResult, 'nodes' | 'solved' | 'blocks'> & Pick<RangeEndReport, 'set'>,
+  point: Pick<SheetResult, 'nodes' | 'solved' | 'blocks' | 'operatingPoints'> &
+    Pick<RangeEndReport, 'set'>,
 ): MovedNode[] {
   const { set } = point;
   const { written, sized } = design;
+  if ([sized, point].some(({ operatingPoints }) => (operatingPoints?.points.length ?? 0) > 1))
+    return [];
   const { required = {} } = atRangeEnd(design.sheet, set);
   // A requirement stays where a loop holds the voltage, and at an end of its own range.
   const freed = Object.keys(written.required ?? {}).filter(
@@ -241,10 +246,12 @@ function leavesFirst({ pass, circuit, nodes }: Calculated, node: string): LooseN
       const error = missAt(x) / slope;
       const rooms = new Map(roomsIn(at).map(({ device, room }) => [device, room]));
       const all = saturated.map(({ device }) => ({ device, room: rooms.get(device) ?? NaN }));
-      const first = all.reduce((a, b) => (b.room < a.room ? b : a));
-      return [error, ...all.map(({ room }) => room)].every(Number.isFinite)
-        ? { ...first, error }
-        : undefined;
+      const room = Math.min(...all.map((of) => of.room));
+      if (!Number.isFinite(error) || !Number.isFinite(room)) return undefined;
+      // The two halves of an amplifier can reach their edge together. The one that comes first by name then stands
+      // for both, because the order in which the sheet lists them must not change the result.
+      const [device] = all.flatMap((of) => (of.room <= room + EDGE ? [of.device] : [])).sort();
+      return { device, room, error };
     };
     const least = Math.min(...saturated.map(({ room }) => room));
     return [edgeOf(leastAt, least, guess) ?? []].flat();

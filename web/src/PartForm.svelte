@@ -54,8 +54,8 @@
     const why = field.value.trim() === value ? undefined : onSet(key, field.value.trim());
     refused = undefined;
     if (field instanceof HTMLInputElement) markInvalid(field, why ?? null);
-    else if (why) {
-      field.value = value;
+    else {
+      if (why) field.value = value;
       refused = why;
     }
   }

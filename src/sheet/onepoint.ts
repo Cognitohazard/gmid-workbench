@@ -49,6 +49,9 @@ export interface SizedCircuit extends DrivenCircuit {
   /** The voltages that a node can have here, ground included: equal ends where its voltage is known, and
    *  undefined where nothing bounds it. The answer holds inside these voltages. */
   readonly reach: (node: string) => readonly [number, number] | undefined;
+  /** Pairs of nodes, of which the first one can't be below the second one. A current source keeps its two nodes
+   *  so (sourceNodes). */
+  readonly ordered?: readonly (readonly [high: string, low: string])[];
 }
 
 /** Why a circuit isn't shown to have at most one operating point. */

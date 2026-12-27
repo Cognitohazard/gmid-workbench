@@ -13,7 +13,8 @@ import {
 } from '@gmid/mostab-core';
 import { LENGTH_AXIS } from './dashboard';
 import { idOf, type FieldView } from './filefields';
-import { nodeName, type CountedFile, type FileRows, type TransistorRow } from './filerows';
+import type { CountedFile, FileRows, TransistorRow } from './filerows';
+import { nodeName } from './labels';
 import { sourceText } from './sumlist';
 
 /** Transistors of a sheet that have one entry in the Viewer, because their length and their gm/ID are the

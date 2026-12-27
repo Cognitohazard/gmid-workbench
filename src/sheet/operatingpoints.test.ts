@@ -820,20 +820,26 @@ describe('a circuit without an operating point', () => {
   });
 
   it('is undetermined, where a width comes from a table', () => {
-    const { imposed, transistors, elements } = pair(3e-3);
-    const { W: _, ...bias } = { ...sized('MB', 'n', 'vb2 vb2 gnd gnd', 1e-6), gm_id: 10 };
-    const { verdict, texts } = run({
-      imposed,
-      transistors: [
-        ...transistors!.map((t, i) => (i ? t : { ...t, g: 'vb2' })),
-        bias as (typeof transistors & object)[number],
-      ],
-      elements: [...elements!, { name: 'I2', kind: 'I', between: ['vdd', 'vb2'], value: 1e-5 }],
-    });
+    // The gate of M1 has the voltage of the diode MB, whose width follows from its gm/ID.
+    const biased = (id: number) => {
+      const { imposed, transistors, elements } = pair(id);
+      const { W: _, ...bias } = { ...sized('MB', 'n', 'vb2 vb2 gnd gnd', 1e-6), gm_id: 10 };
+      return run({
+        imposed,
+        transistors: [
+          ...transistors!.map((t, i) => (i ? t : { ...t, g: 'vb2' })),
+          bias as (typeof transistors & object)[number],
+        ],
+        elements: [...elements!, { name: 'I2', kind: 'I', between: ['vdd', 'vb2'], value: 1e-5 }],
+      });
+    };
+    const { verdict, texts } = biased(1e-4);
     expect(verdict).toBe('undetermined');
     expect(texts[0]).toContain(
       'The width of transistor MB comes from a table, so it can be off too.',
     );
+    // No voltage of that gate up to the supply is enough for 3 mA, so the width doesn't matter.
+    expect(biased(3e-3).verdict).toBe('no-operating-point');
   });
 
   it('leaves a single voltage to its own search, and proves that it has none', () => {
@@ -917,6 +923,24 @@ describe('a circuit without an operating point', () => {
       'Where every transistor is inside its table, KCL has no solution. ' +
         'The source-body voltage of transistor M0 may have to be above 0.9 V, where its table ends.',
     );
+  });
+
+  it('names the transistor that is the farthest outside its table, in any order of the file', () => {
+    const short = generateEkvDevice({ vgs: { min: 0.6, max: 1.8, step: 0.01 } });
+    const latch = [
+      { ...sized('M1', 'n', 'a b gnd gnd', 1e-5), region: 'none' as const },
+      { ...sized('M2', 'n', 'b a gnd gnd', 2e-5), region: 'none' as const },
+    ];
+    const elements = resistors(['a', 'vdd', 1e5], ['b', 'vdd', 1e5]);
+    const named = [latch, [...latch].reverse()].map((transistors) => {
+      const { verdict, failed } = run({ imposed: { vdd: 0.8 }, transistors, elements }, {}, short);
+      expect(verdict).toBe('undetermined');
+      return failed.map(({ cause }) =>
+        'outside' in cause.data && cause.data.outside ? cause.data.outside : cause.kind,
+      );
+    });
+    expect(named[0]).toEqual(named[1]);
+    expect(named[0]![0]).toMatchObject({ device: 'M1', quantity: 'vgs' });
   });
 
   it('says that there can be other points where no searched voltage tells two of them apart', () => {

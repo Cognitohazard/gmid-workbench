@@ -69,7 +69,7 @@ import type {
   WithNearPoint,
   SeveralPointsData,
   FailsData,
-  HeldVoltage,
+  HeldValue,
   Item,
   ItemRef,
   Law,
@@ -1041,11 +1041,34 @@ function tableCanHelp(d: SearchData & NoSolutionRead, law: Law): boolean {
 /** The advice about a node that only output resistances hold. */
 export const ADD_FEEDBACK = t`Add feedback.`;
 
+/** The search for the voltage of such a node, where a cause says that it found none. */
+function withoutLoop(c: Cause): Pick<SearchData, 'path' | 'unknown'> | undefined {
+  switch (c.kind) {
+    case 'no-solution':
+    case 'no-crossing':
+    case 'none-in-range':
+      return c.data.needsFeedback && c.data;
+    case 'no-point':
+      return c.data.members.find(({ needsFeedback }) => needsFeedback);
+    default:
+      return undefined;
+  }
+}
+
+/** The node of the top sheet that needs a feedback loop, where a verdict rests on a search that found no voltage
+ *  for it. A node inside a block is not given, because the sheet can't state its loop. */
+export function nodeWithoutLoop({ failed }: Verdict): string | undefined {
+  for (const { path, cause } of failed) {
+    const search = withoutLoop(cause);
+    if (search && !path.length && !search.path.length) return nodeOfName(search.unknown);
+  }
+  return undefined;
+}
+
 /** What the designer can change where no value of a sheet file is found, and undefined where the reason
  *  names no one change. Where the search held other voltages at trial values, these can be what took a
  *  transistor past the end of its table, so a wider table is no advice. */
 function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line | undefined {
-  if (d.needsFeedback) return ADD_FEEDBACK;
   if (d.ended.kind === 'flat') return undefined;
   if (d.direction?.shown)
     return smallerGates(d.direction.currentSource?.takes, [], d.direction.source, ref);
@@ -1260,8 +1283,10 @@ function noErrorLines(gap: ProofGap | undefined): Line[] {
       ];
     case 'size':
       return [t`The width of ${partName(gap.device)} comes from a table, so it can be off too.`];
-    case 'supply':
-      return [t`The sheet does not give the voltage of a supply.`];
+    case 'source':
+      return [
+        t`The sheet does not give every source, so a node can lie outside the searched range.`,
+      ];
     case 'limit':
       return [t`The tool reached its calculation limit before it could check this.`];
     default:
@@ -1379,8 +1404,9 @@ export function noPointLine(v: Verdict): Line | undefined {
   const several = causes.find((c) => c.kind === 'several-points');
   if (several) return several.data.near ? undefined : severalPointsClause(several.data);
   const point = causes.find((c) => c.kind === 'no-point' || heldIn(c).length);
-  if (!point || !v.failed.every((f) => f.kind === 'search' && f.cause.kind !== 'outside-range'))
-    return undefined;
+  const isOfPoint = ({ kind, cause: c }: Verdict['failed'][number]): boolean =>
+    c.kind === 'no-point' || (kind === 'search' && c.kind !== 'outside-range');
+  if (!point || !v.failed.every(isOfPoint)) return undefined;
   // A part of the circuit that has no solution by itself says more than one that has to hold a voltage.
   const held = causes.every((c) => heldIn(c).length) ? heldIn(point) : [];
   const isShown = isProof(point);
@@ -1393,16 +1419,16 @@ export function noPointLine(v: Verdict): Line | undefined {
   return t`no ${by} ${isShown ? 'gives' : 'found for'} ${heldText([one], '=')}${but}`;
 }
 
-/** Some node voltages with their values, for example "V(out) at 0.4 V". */
-const heldText = (
-  of: readonly Pick<HeldVoltage, 'path' | 'name' | 'value'>[],
-  is: 'at' | '=' = 'at',
-): Line =>
+/** Some values with their numbers, for example "V(out) at 0.4 V" or "M5.id = 100 µA". Without a number, it is the
+ *  other value that each one has to equal, or the value that the sheet requires. */
+const heldText = (of: readonly HeldValue[], is: 'at' | '=' = 'at'): Line =>
   andLines(
-    of.map(
-      ({ path, name, value }) =>
-        t`${unknownName({ path, unknown: name })} ${is} ${quantityText(value, 'V')}`,
-    ),
+    of.map(({ path, name, value, unit, equals }) => {
+      const own = unknownName({ path, unknown: name });
+      if (equals !== undefined) return t`${own} = ${unknownName({ path, unknown: equals })}`;
+      if (value === undefined) return t`the required ${own}`;
+      return t`${own} ${unit === 'V' ? is : '='} ${quantityText(value, unit)}`;
+    }),
   );
 
 /** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
@@ -1422,8 +1448,13 @@ function noPointText(d: NoPointData): Line[] {
   const tried = [
     held.length
       ? t`KCL has no solution with ${heldText(held)}.`
-      : t`KCL has no solution for ${andLines(names)} together.`,
-    t`The tool went through every value${held.length ? t` of ${andLines(names)}` : []} from ${low} to ${high}.`,
+      : t`KCL has no solution for ${andLines(names)}${names.length > 1 ? ' together' : ''}.`,
+    // With a value for every node, nothing is left to go through.
+    ...(names.length
+      ? [
+          t`The tool went through every value${held.length ? t` of ${andLines(names)}` : []} from ${low} to ${high}.`,
+        ]
+      : []),
     ...others,
   ];
   const reached = held.length === 1 ? atEndsLine(held[0]) : undefined;
@@ -1431,7 +1462,7 @@ function noPointText(d: NoPointData): Line[] {
     ...(reached ? [reached] : tried),
     ...(past
       ? [
-          t`With ${heldText(past.values)} there is a solution, but the source ${unknownName({ path: past.source.path, unknown: past.source.name })} would then need less than 0 V across it.`,
+          t`With ${heldText(past.values.map((v) => ({ ...v, unit: 'V' })))} there is a solution, but the source ${unknownName({ path: past.source.path, unknown: past.source.name })} would then need less than 0 V across it.`,
         ]
       : []),
     ...(direction?.shown ? [] : allowedLines(direction?.reason)),
@@ -3253,6 +3284,7 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
  *  finds one. Where the error of the table leaves a miss open, or a proof rests on a length between
  *  two stored ones, the fix is what settles it (simulateHint). */
 export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
+  if (withoutLoop(c)) return ADD_FEEDBACK;
   switch (c.kind) {
     case 'no-solution':
     case 'no-crossing':
@@ -3273,8 +3305,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
     case 'no-point': {
-      const { members, direction, outside } = c.data;
-      if (members.some(({ needsFeedback }) => needsFeedback)) return ADD_FEEDBACK;
+      const { direction, outside } = c.data;
       if (outside) {
         const { device, quantity, held, asked } = outside;
         const isBelow = asked < held[0];
@@ -3637,7 +3668,6 @@ const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
     case 'other-type':
       return t`${n} has a table of the other channel type`;
     case 'finger-open':
-    case 'several-fingers':
       return t`${n} has no finger width`;
     case 'finger-not-loaded':
       return t`${n} has no table for its finger width`;
@@ -4347,7 +4377,6 @@ const UNRESOLVED_TEXT: Record<
     t`Give ${blocks > 1 ? 'them' : 'it'} a device of ${blocks > 1 ? 'their' : 'its'} own channel type.`,
   ],
   'finger-open': fingerProblemText,
-  'several-fingers': (d, of) => fingerProblemText(d, of, false),
   'finger-not-loaded': fingerProblemText,
 };
 
@@ -4359,12 +4388,10 @@ interface UnresolvedOf extends Pick<Unresolved, 'candidates' | 'finger'> {
   readonly has?: Line;
 }
 
-/** Why no table is that of the finger width of some transistors, and the fix. `hasKey` says whether the
- *  sheet states a finger width, with or without a value. The app has no field to add one. */
+/** Why no table is that of the finger width of some transistors, and the fix. */
 export function fingerProblemText(
   device: Segment,
   { candidates = [], finger, has = t`it has` }: UnresolvedOf,
-  hasKey = true,
 ): [what: Line, fix: Line] {
   const loaded = t`${device} has tables for ${andLines(candidates.map((c) => t`${c}`))}`;
   if (finger === undefined) {
@@ -4372,9 +4399,7 @@ export function fingerProblemText(
     const remove = candidates.length > 1 ? t`, or remove the tables of the other widths` : t``;
     return [
       t`${has} no finger width, and ${loaded}`,
-      hasKey
-        ? t`Type the finger width of the sheet or of each transistor${remove}.`
-        : t`Remove the tables of the other widths.`,
+      t`Type the finger width of the sheet or of each transistor${remove}.`,
     ];
   }
   const width = quantityText(finger, 'm');

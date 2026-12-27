@@ -15,6 +15,7 @@
 
 import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
+import { lengthsTried, type SheetOnTables } from '../find/places';
 import { noiseLabel } from '../derive';
 import { endMeasured, type RunChecks } from '../sheet/readable';
 import { isComplete, trialVerdict } from '../sheet/states';
@@ -63,6 +64,8 @@ import type {
   SheetVar,
   Settings,
 } from '../sheet';
+import { devicesOf } from '../sheet/devices';
+import { boundTo } from '../sheet/eval';
 import { fingerChoices } from '../sheet/fingers';
 import {
   heldAt,
@@ -73,6 +76,7 @@ import {
   type Pair,
 } from '../sheet/file';
 import { type LinedSheet } from '../sheet/lines';
+import { blockPath } from '../sheet/types';
 
 /** A sheet to search, as its document or as its lines. */
 type Sheet = LinedSheet;
@@ -910,6 +914,25 @@ function rankKnobs(
   return { ranked, evals };
 }
 
+/** What the scan of a knob tries: a number of values over its range. For a length, it is a list of the stored lengths in
+ *  the range, as in the search for a length, because the tables hold nothing between two of them. */
+function scanOf(
+  doc: Sheet,
+  k: Knob,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+): number | readonly number[] {
+  const on = devicesOf(boundTo(doc, table, resolveDevice).doc, { table }, resolveDevice);
+  const tables: SheetOnTables['tables'] = (chain) => {
+    const at = on.get(blockPath(chain.map(({ name }) => name + PATH_SEP).join('')))?.table;
+    return at ? [at] : [];
+  };
+  const stored = lengthsTried({ doc, tables }, k);
+  if (!stored || stored.length <= PICKER_SCAN_POINTS) return stored ?? PICKER_SCAN_POINTS;
+  const step = (stored.length - 1) / (PICKER_SCAN_POINTS - 1);
+  return Array.from({ length: PICKER_SCAN_POINTS }, (_, i) => stored[Math.round(i * step)]);
+}
+
 /** The best sample of one knob scan: one that closes first, then the objective, first-wins on
  *  ties. Returns `undefined` for an empty sweep (a knob the sweep refused). */
 function bestSample(sw: SheetSweep): { x: number; closes: boolean; score: number } | undefined {
@@ -1025,9 +1048,8 @@ function repair(
     let move: { name: string; x: number; closes: boolean; score: number } | undefined;
     for (const k of candidates) {
       if (!afford(meter, PICKER_SCAN_POINTS)) break;
-      const sw = sweepSheet(doc, k.name, table, PICKER_SCAN_POINTS, resolveDevice, {
-        settings,
-      });
+      const samples = scanOf(doc, k, table, resolveDevice);
+      const sw = sweepSheet(doc, k.name, table, samples, resolveDevice, { settings });
       meter.evals += sw.x.length; // what the sweep actually evaluated, not what it was asked for
       tried.add(k.name);
       const b = bestSample(sw);

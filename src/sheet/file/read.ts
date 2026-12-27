@@ -648,14 +648,23 @@ function searchedLength(sheet: LinedSheet): string | undefined {
   return choices === 1 && !others.length ? lengths[0] : undefined;
 }
 
-/** What is wrong with a finger width that has no number. `said` is what the file says for it. */
+/** What a finger width is called. `of` is the transistor that states it, and nothing for the sheet. */
+const fingerOfWords = (of: string): string => `The finger width of ${of || 'the sheet'}`;
+
+/** Why the tool finds no finger width. */
+export const fingerToFind = (of = ''): string =>
+  `${fingerOfWords(of)} can't be found yet. Type one.`;
+
+/** What is wrong with a finger width that can't be used. `said` is what the file says for it. */
 function fingerMessage({ of, why, loop = [] }: FingerFault, said: string): string {
-  const width = `The finger width of ${of || 'the sheet'}`;
+  const width = fingerOfWords(of);
   switch (why) {
     case 'find':
-      return `${width} can't be found yet. Type one.`;
+      return fingerToFind(of);
     case 'unknown':
       return `${width} reads ${said}, and the sheet does not define it.`;
+    case 'no-width':
+      return `${width} must be above 0.`;
     case 'loop':
       return loop.length > 1
         ? `${andList(loop)} take their finger width from each other. Type one of them.`

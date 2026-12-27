@@ -12,7 +12,7 @@ import { linesWithLibrary, loadLibrary, sheet, table } from './library.fixtures'
 import { linesOfFile, sought } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import type { FileSheet } from './file';
-import type { SheetResult } from './types';
+import type { SheetElement, SheetResult } from './types';
 
 /** Every device's width in a result, by block path. */
 const widths = (r: { sizing?: { W: number }; blocks?: readonly unknown[] }, at = ''): string[] => [
@@ -90,6 +90,54 @@ describe('a node voltage that states no range', () => {
     expect(block.solve).toEqual({ kind: 'settled' });
     expect(block.values!['V(tail)']).toBeCloseTo(pair.values['V(tail)'], 6);
     expect(widths(block)).toEqual(widths(pair));
+  });
+});
+
+describe('a node that a source can take above the supplies', () => {
+  const nmos = (name: string, nodes: string) => ({
+    ...wired(name, 'n', `${nodes} gnd`),
+    ...{ L: 5e-7, W: 1e-6, region: 'none' as const },
+  });
+  const diodes = [nmos('M1', 'top top mid'), nmos('M2', 'mid mid gnd')];
+  const part = (kind: SheetElement['kind'], from: string, to: string, value: number) => ({
+    ...{ name: `${kind}_${from}`, kind, value },
+    between: [from, to] as [string, string],
+  });
+  /** The voltage of a node of two diodes in series, with other parts. */
+  const levelIn = (node: string, circuit: Partial<FileSheet>): number => {
+    const file: FileSheet = {
+      ...{ formatVersion: 3, title: 'two diodes', transistors: diodes },
+      ...circuit,
+    };
+    const { verdict, nodes } = runSheet(linesOfFile(file), table);
+    expect(verdict?.verdict).toBe('compliant');
+    return nodes!.levels[node]!.level;
+  };
+
+  it('has the same voltage under a current of the test bench with a supply and without one', () => {
+    const load = { ...part('I', 'gnd', 'top', 1e-6), testbench: true };
+    // The typed gate voltage of M3 is no supply.
+    const transistors = [...diodes, nmos('M3', 'top low gnd')];
+    const alone = levelIn('top', { transistors, imposed: { low: 0.3 }, elements: [load] });
+    expect(alone).toBeGreaterThan(0.6);
+    const supplied = levelIn('top', {
+      ...{ transistors, imposed: { low: 0.3, vdd: 1.8 } },
+      elements: [load, part('R', 'vdd', 'gnd', 1e6)],
+    });
+    expect(supplied).toBeCloseTo(alone, 6);
+  });
+
+  it('can be above the supply where a voltage source stands on it', () => {
+    const elements = [part('V', 'x', 'vdd', 0.3), part('R', 'x', 'top', 100)];
+    expect(levelIn('top', { imposed: { vdd: 1.2 }, elements })).toBeGreaterThan(1.2);
+  });
+
+  it('can be beyond the supplies where a voltage source is between two nodes', () => {
+    const elements = [
+      ...[part('R', 'vdd', 'top', 1e4), part('V', 'a', 'b', 2)],
+      ...[part('R', 'a', 'vdd', 1e4), part('R', 'b', 'gnd', 1e5)],
+    ];
+    expect(levelIn('b', { imposed: { vdd: 1.2 }, elements })).toBeLessThan(0);
   });
 });
 

@@ -654,9 +654,10 @@ describe('no length', () => {
     const tables = ekvTablesFrom0V6();
     const [n, p] = [tables.n, tables.p].map((t) => groupDevices([t])[0]);
     const { none } = findLength(doc, n, [TT], lookupOf({ n, p })).length!;
+    // With both transistors off, V_GS of M2 is almost 0 V. M1 can be much nearer to the end of its table.
     expect(none?.why === 'no-answer' && none.by.reason?.map(lineText)).toContainEqual(
       expect.stringMatching(
-        /^Another operating point is possible .* above −0\.6\sV, outside its table\.$/,
+        /^Another operating point is possible where V_GS of M2 is below 0\.6\sV, outside its table\.$/,
       ),
     );
   });

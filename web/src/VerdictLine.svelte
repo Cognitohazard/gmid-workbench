@@ -5,6 +5,8 @@
   // verdictWords.svelte.ts.
 
   import {
+    looseNodeText,
+    movedText,
     stopOf,
     IGNORED_HERE,
     SEPARATED_TEXT,
@@ -25,6 +27,7 @@
   import type { FileHost } from './fileHost.svelte';
   import { MARKS } from './filerows';
   import { CONTROL_HELP, NOT_YET, PARTIAL_VALUES } from './help';
+  import { FEEDBACK_LINK } from './hints';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import { escapeHtml } from './labels';
   import MissValues from './MissValues.svelte';
@@ -47,6 +50,7 @@
     onRow,
     onExample,
     onReach,
+    onFeedback,
     onSimplified,
     onIgnore,
     onSimulate,
@@ -68,6 +72,8 @@
     onExample?: () => void;
     /** Shows where the tool finds how far a value from outside the circuit can go. */
     onReach: () => void;
+    /** Opens the field that states a feedback loop around a node. */
+    onFeedback: (node: string) => void;
     /** Shows the section of the simplified circuit. */
     onSimplified: () => void;
     /** Ignores the drain effects in the whole sheet. */
@@ -90,11 +96,22 @@
   /** Where the line gives a miss of another operating point, with the voltage that names it. */
   const otherAt = $derived(verdict.byValues && missed[0]?.otherPoint ? lineAt(missed[0].at) : null);
   const { lineMarks, points, byValues, lineReasons, partialRun, openPoints } = $derived(verdict);
-  const { noPointAt, mayGiveOne, canFindReach, nearProof, nearHint, verdictPlace } =
+  const { noPointAt, nodeToLoop, mayGiveOne, canFindReach, nearProof, nearHint, verdictPlace } =
     $derived(verdict);
   const { isStopped, noPoint, noValueFor, verdictParts, tightest, leastHeadroom } =
     $derived(verdict);
   const { waitingText, outdatedText, isUpdating } = $derived(verdict);
+
+  /** The node that only output resistances hold, where the missing loop is the reason for the verdict. No voltage was
+   *  found for it, or its voltage has moved where the first miss of the line stands. */
+  const loose = $derived.by(() => {
+    if (nodeToLoop !== undefined) return { node: nodeToLoop, line: looseNodeText(nodeToLoop) };
+    if (!byValues) return undefined;
+    const [first] = missed;
+    const where = first && lineAt(first.at);
+    const [node] = (where && calculation.errors.at(first.at)?.moved) || [];
+    return node && { node: node.node, line: movedText(node, `at ${where}`) };
+  });
 
   /** What stands between two parts of the line. */
   const SEP = ' · ';
@@ -337,12 +354,21 @@
       {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
           {mark}
         />{/each}
+      {#if loose}
+        <p class="shint" data-loose>
+          <ItemLine line={loose.line} {links} />
+          <button type="button" class="lact" onclick={() => onFeedback(loose.node)}
+            >{FEEDBACK_LINK}</button
+          >.
+        </p>
+      {/if}
       {#if mayGiveOne}
         <p class="shint" data-may-give-one>
           <ItemLine line={mayGiveOne} {links} />
           {#if canFindReach}<button type="button" class="lact" onclick={onReach}
               >Find how far each can go</button
-            > looks for it.{/if}
+            >
+            looks for {noPointAt?.isOfSizes ? 'such a voltage' : 'it'}.{/if}
         </p>
       {/if}
       {#if shownVerdict?.circuit}

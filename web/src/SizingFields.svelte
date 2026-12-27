@@ -18,6 +18,7 @@
   import FeasibleBar from './FeasibleBar.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
+  import FingerField from './FingerField.svelte';
   import Help from './Help.svelte';
   import ReaderMark from './ReaderMark.svelte';
   import LimitName from './LimitName.svelte';
@@ -285,6 +286,34 @@
   {/if}
 {/snippet}
 
+<!-- The finger width, where the sheet has one to choose. -->
+{#snippet ofFinger()}
+  {@const { host, goTo } = sheet!}
+  {@const { row } = entry!}
+  {@const { finger: ofSheet, messages } = host.rows}
+  {#if ofSheet && row.finger}
+    {@const { field, follows } = row.finger}
+    {@const message = field && messages.get(field.id)}
+    <div class="row" data-of="finger">
+      <span>finger</span>
+      <span class="choice"
+        >{#if field || follows !== undefined}<FingerField
+            {host}
+            {row}
+            finger={row.finger}
+          />{:else}<button
+            type="button"
+            class="set"
+            title="The finger width of the sheet is left to set."
+            onclick={() => goTo(ofSheet.id)}><span class="hatch"></span></button
+          >{/if}</span
+      >
+      <span class="u">m</span>
+    </div>
+    {#if message?.html}<FileMessage {message} onMake={(change) => void host.make(change)} />{/if}
+  {/if}
+{/snippet}
+
 <!-- The note of the sheet at a length that its table doesn't store. -->
 {#snippet lengthNote(q: string)}
   {@const { host } = sheet!}
@@ -342,7 +371,9 @@
         Operating point {#if [GM_ID, LENGTH_AXIS].some(isChosen)}<span class="x">· your choice</span
           >{/if}
       </h3>
-      {#each pointRows as q (q)}{@render ofSheet(q)}{/each}
+      {#each pointRows as q (q)}{@render ofSheet(
+          q,
+        )}{#if q === LENGTH_AXIS}{@render ofFinger()}{/if}{/each}
       {#if !point.isSized}
         <p class="said quiet" data-default-bias>
           {row.name} has no size yet, so the curves are at {Object.entries(point.bias ?? {})

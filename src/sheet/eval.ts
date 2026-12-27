@@ -14,10 +14,10 @@ import {
   type ChannelLookup,
 } from './polarity';
 import { CONSTANTS } from '../constants';
-import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
+import { fingerText, fingerWidthOf, isSameFinger, partFingerText } from '../finger';
 import { scalarScope, namesOf } from '../expr';
 import { matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
-import { andList, fewNames } from '../units';
+import { andList } from '../units';
 import {
   OWN_DEVICE,
   devicesIn,
@@ -68,6 +68,7 @@ import { fingerChoices, withFingers } from './fingers';
 import { lawIn, namesAt } from './laws';
 import { boundsIn, boundsOf } from './directions';
 import { withItems } from './report';
+import { withRequired } from './required';
 import {
   chosenSolution,
   itemPath,
@@ -270,7 +271,7 @@ function mixedProcessWarnings(
 
 /** One warning for each two transistors that are drawn to match and have different finger widths. The
  *  current of a transistor for each metre of its width depends on its finger width, so the ratio of
- *  their widths does not give the ratio of their currents. */
+ *  their widths does not give the ratio of their currents. `location` and `symbol` are the two. */
 function unequalFingerWarnings(
   doc: LinedSheet,
   table: DeviceTable | undefined,
@@ -308,8 +309,9 @@ function unequalFingerWarnings(
       `${x.name} and ${y.name} are drawn to match, and their finger widths are ` +
       `${fingerText(x.finger)} and ${fingerText(y.finger)}. So the ratio of their currents is not ` +
       `the ratio of their widths. Give both the same finger width.`;
+    const [location, symbol] = [y.name, x.name];
     return [
-      [message, { rule: 'sheet-finger-width', severity: 'warning', message, location: y.name }],
+      [message, { rule: 'sheet-finger-width', severity: 'warning', message, location, symbol }],
     ];
   });
   return [...new Map(said).values()];
@@ -329,17 +331,12 @@ function partFingerWarnings(doc: LinedSheet, res: TreeSizings): QAWarning[] {
     known.on.push(on);
   }
   return [...found.values()].map(({ table, finger, on }) => {
-    const [is, a, it] =
-      on.length > 1 ? ['are', 'wider transistors', 'them'] : ['is', 'a wider transistor', 'it'];
-    const fix = `Give ${it} a narrower finger, or load a table for one.`;
     // What the sheet itself sizes comes first, before its blocks.
     const names = on.map((name) => (name === OWN_DEVICE ? 'The transistor of the sheet' : name));
     return {
       rule: 'sheet-finger-width',
       severity: 'warning',
-      message:
-        `${fewNames(names)} ${is} narrower than one finger of the table ${table}, ` +
-        `${fingerText(finger)}. The table describes ${a}. ${fix}`,
+      message: partFingerText(names, table, finger),
       location: on[0],
     };
   });
@@ -752,13 +749,17 @@ function resultOfSolution(
   const { asked, circuit, settings } = run;
   const opts: EvaluateOptions = run.options;
   const { doc } = asked;
-  const simplified = simple ? withFullCircuit(run, simple, solution) : undefined;
+  const simplified = simple
+    ? withRequired(withFullCircuit(run, simple, solution), circuit, true)
+    : undefined;
   const solved = solution.report.at('').res;
   // A corner check asks a design that was sized elsewhere, so its design point is read as a range
   // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = (of: SheetResult): SheetResult => {
-    const r = withOtherPoints(of, solution);
+    // A run that holds values is no design, so it has nothing to give.
+    const isDesign = !opts.imposed && !opts.perturb;
+    const r = withOtherPoints(isDesign ? withRequired(of, circuit, stands(of)) : of, solution);
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };
     const lists = blockLists(doc, r.items, r.blocks, asked);

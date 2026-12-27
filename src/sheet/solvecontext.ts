@@ -23,7 +23,7 @@ import type { ProofReason } from './proof';
 import type { Settings } from './settings';
 import type {
   Cause,
-  HeldVoltage,
+  HeldValue,
   ItemRef,
   Law,
   NoPointDirection,
@@ -112,7 +112,8 @@ export interface Unknown extends Solved {
   /** The smallest magnitude the param takes in its range, which the tolerance is never finer
    *  than a fraction of: the span where the range reaches zero (see tolAt). */
   readonly least: number;
-  /** For the voltage of a node, the range that the nodes around it permit (rangesOfTree). */
+  /** For the voltage of a node, the range that the nodes around it permit (rangesOfTree). Undefined where a source
+   *  can take it past them. */
   readonly permits?: readonly [number, number];
 }
 
@@ -240,7 +241,7 @@ export interface SolveContext extends Standing {
    *  with, and whether this holds with the error of the tables. Absent where it was not compared (findFromSizes). */
   readonly noneFromSizes: Map<
     string,
-    { readonly held: readonly HeldVoltage[]; readonly direction?: NoPointDirection }
+    { readonly held: readonly HeldValue[]; readonly direction?: NoPointDirection }
   >;
   /** The most repetitions a set of the top sheet's own params took to settle (settle); 0 where it
    *  has none. */

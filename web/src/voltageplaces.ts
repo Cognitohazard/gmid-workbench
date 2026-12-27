@@ -5,7 +5,7 @@
 // the names of two nodes at almost one voltage move apart.
 
 import { formatDisplay, millivoltText } from '@gmid/mostab-core';
-import { nodeName } from './filerows';
+import { nodeName } from './labels';
 import {
   bottom,
   top,

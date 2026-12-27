@@ -295,6 +295,11 @@ describe('the voltage of a transistor that is outside its table', () => {
   it('is the one that is the farthest outside', () => {
     expect(farthestOutside(sized, above(0.3))).toMatchObject({ quantity: 'vgs', asked: -0.3 });
     expect(farthestOutside(sized, { ...above(1), g: 1.8 })).toMatchObject({ quantity: 'vsb' });
+    // The table of a p-channel transistor writes its voltages with a minus sign.
+    const p = { ...sized, polarity: 'p', table: signedMirrorDemo(table) } as const;
+    const off = farthestOutside(p, { d: 0, g: 1.8, s: 1.5, b: 1.5 });
+    expect(off).toMatchObject({ quantity: 'vgs', asked: expect.closeTo(0.3, 9) as number });
+    expect(off!.held[1]).toBeCloseTo(0, 9);
   });
 
   it('is not the gate voltage of a switch that is off', () => {

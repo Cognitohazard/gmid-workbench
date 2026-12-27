@@ -1416,6 +1416,8 @@ export interface SizingReport {
   /** The table this device was sized on, where the device is narrower than one finger of it
    *  (SizeResult.partFinger). */
   partFinger?: string;
+  /** Whether a note says that gm/ID hardly sets the width (SizeResult.steep). Present only where it does. */
+  isSteep?: true;
   /** The small-signal property this sizing took larger for a sensitivity reading (see
    *  EvaluateOptions.perturb): present only where it was applied. */
   perturbed?: { key: string; factor: number };
@@ -1765,8 +1767,9 @@ export interface SolveRange {
    *  that is no wire's level, whose range can only be its author's. */
   wires?: string[];
   /** The wiring's range, where one was read: its ends, and the wire that sets each — the highest
-   *  of the wires below the param's wire and the lowest of those above it. */
-  wiring?: { range: [number, number]; below: string; above: string };
+   *  of the wires below the param's wire and the lowest of those above it. `isPassed` says that a voltage source can
+   *  take the param's wire past an end. */
+  wiring?: { range: [number, number]; below: string; above: string; isPassed?: true };
   /** Why no wiring range was read, where none was. */
   why?: string;
   /** Where the param landed, where that is outside the author's range: a root the wiring's range

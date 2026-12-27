@@ -662,11 +662,11 @@ export function conditionIssueText(
         t`so the engine runs none of its conditions`,
       );
     case 'finger-width': {
-      const { transistors = [], loaded, finger, hasNoKey } = issue;
+      const { transistors = [], loaded, finger } = issue;
       const who = transistors.length ? andLines(transistors.map((at) => [nm(at)])) : t`The sheet`;
       const has = t`${who} ${transistors.length > 1 ? 'have' : 'has'}`;
-      const of = { ...fingerProblem(finger, loaded, !hasNoKey), has };
-      const [what, fix] = fingerProblemText(nm(issue.device), of, !hasNoKey);
+      const of = { ...fingerProblem(finger, loaded), has };
+      const [what, fix] = fingerProblemText(nm(issue.device), of);
       return said([t`${what}.`, t`So the engine did not run this condition.`, fix]);
     }
     case 'no-design':

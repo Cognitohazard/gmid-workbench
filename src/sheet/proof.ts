@@ -17,8 +17,8 @@ export type ProofGap =
   | { readonly why: 'size'; readonly device: string }
   /** The table of this transistor does not have this axis. */
   | { readonly why: 'no-axis'; readonly axis: string; readonly device: string }
-  /** The sheet leaves the voltage of a supply open. */
-  | { readonly why: 'supply' }
+  /** The sheet leaves a source or a part open, so a node can lie outside the voltages that were tried. */
+  | { readonly why: 'source' }
   /** The calculation limit came first. */
   | { readonly why: 'limit' };
 

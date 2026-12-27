@@ -11,7 +11,8 @@ import {
   type CurrentPath,
   type DrawnPart,
 } from '@gmid/mostab-core';
-import { nodeName, noValueWords } from './filerows';
+import { noValueWords } from './filerows';
+import { nodeName } from './labels';
 import type { CircuitVoltages, FileValues, Saturation } from './filevalues';
 
 /** From the first to the last slot that something covers. A slot has the width of one branch. */

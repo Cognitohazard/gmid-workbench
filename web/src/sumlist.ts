@@ -25,8 +25,7 @@ import {
   type RequirementRead,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
-import { nodeName } from './filerows';
-import { escapeHtml, htmlPlain, nameHtml, qLabel } from './labels';
+import { escapeHtml, htmlPlain, nameHtml, nodeName, qLabel } from './labels';
 import { equationHtml } from './mathml';
 
 /** How the cells of a column stand: a name in bold, words in grey that can take several lines, a typeset

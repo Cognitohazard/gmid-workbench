@@ -37,22 +37,20 @@ const searchedIn = ({ graph }: Circuit): string[] =>
 /** The unknowns of a sheet as forms over what moves. */
 type SheetForms = ReturnType<typeof formsFor>;
 
-function formsFor(circuit: Circuit, free: readonly string[], hasNumbers: boolean) {
+function formsFor(circuit: Circuit, free: readonly string[]) {
   const { graph, levels } = circuit;
   const relations = relationsOf(graph);
   const readers = readersIn(graph);
   const searched = new Set(searchedIn(circuit));
   /** The unknowns that `is` picks, with all that reads them, up to the searched values. */
-  const readersOf = (is: (id: string, by?: StructureRelation) => boolean): ReadonlySet<string> => {
+  const readersOf = (is: (id: string) => boolean): ReadonlySet<string> => {
     const ids = graph.unknowns.map(({ id }) => id);
-    const all = new Set(ids.filter((id) => is(id, relations.get(id))));
+    const all = new Set(ids.filter(is));
     for (const id of all)
       for (const reader of readers.get(id) ?? []) if (!searched.has(reader)) all.add(reader);
     return all;
   };
-  const moves = readersOf((id, by) =>
-    hasNumbers ? searched.has(id) : !by || by.kind === 'table' || free.includes(id),
-  );
+  const moves = readersOf((id) => searched.has(id));
   /** What waits for another searched value. */
   const outside = readersOf((id) => searched.has(id) && !free.includes(id));
   const fixed = new Calculation(circuit, { withheld: searched }).run({});
@@ -221,17 +219,12 @@ interface CircuitOfSheet extends SizedCircuit {
 }
 
 /** A sheet as the circuit in which the searched voltages `names` are to be found. What waits for another
- *  searched value is left out. A proof takes no number from a table (`hasNumbers`), because the table can be
- *  off there. A voltage that a table gives is then found with the others, and a width that a table gives is not
- *  known. */
-export function circuitOfVoltages(
-  circuit: Circuit,
-  names: readonly string[],
-  hasNumbers: boolean,
-): CircuitOfSheet {
+ *  searched value is left out. It takes the widths and the voltages that a table gives, so nothing is proved on it.
+ *  A proof has another circuit, which takes no number from a table (statedcircuit.ts). */
+export function circuitOfVoltages(circuit: Circuit, names: readonly string[]): CircuitOfSheet {
   const searched = names.map((name) => `p:${name}`);
   const flat = flatCircuit(circuit.tree.levels.values());
-  const sheet = formsFor(circuit, searched, hasNumbers);
+  const sheet = formsFor(circuit, searched);
   const { formOf, said: saidBy, moving, valued, volt, isOutAt, numberOf } = sheet;
   const valueOf = ({ element, sheet: { statedAt } }: FlatElement): Poly => {
     const [expr, at] = [String(element.value), statedAt.path];
