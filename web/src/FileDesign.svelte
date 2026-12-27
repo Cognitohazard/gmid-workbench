@@ -30,7 +30,6 @@
     markOf,
     nodeName,
     passedHtml,
-    setByOptions,
     type BlockRow,
     type FieldOffer,
     type FileRows,
@@ -44,6 +43,7 @@
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
   import { notesText } from './rownotes';
+  import { setByOptions } from './setbyoptions';
   import SimplifiedCircuit from './SimplifiedCircuit.svelte';
   import OtherFingers from './OtherFingers.svelte';
   import Reach from './Reach.svelte';

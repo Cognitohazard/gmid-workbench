@@ -9,7 +9,6 @@ import {
   countedOf,
   fileRows,
   itemLine,
-  setByOptions,
   lineValue,
   type FileRows,
   type Item,
@@ -17,6 +16,7 @@ import {
   passedHtml,
 } from './filerows';
 import { made, pairOf } from './pairs.fixtures';
+import { setByOptions } from './setbyoptions';
 
 type FileSheet = sheetFile.FileSheet;
 type Pair = sheetFile.Pair;

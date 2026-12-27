@@ -710,7 +710,7 @@ function simplifiedRow(file: FileSheet, fields: Fields, place: CoveredPlace): Si
   return { place, held: isNegative ? { ...held, text: held.text.slice(1) } : held };
 }
 
-const distinct = (items: readonly Item[]): Item[] => [
+export const distinct = (items: readonly Item[]): Item[] => [
   ...new Map(items.map((item) => [`${item.quantityHtml} ${item.nameHtml}`, item])).values(),
 ];
 
@@ -1099,7 +1099,7 @@ function itemFor(file: FileSheet, { path, id, labelHtml }: FieldView): Item {
 
 /** The item for a place of the file. A place without a field leads to its row. One field can show several
  *  places, and a row can show another quantity than the count names. */
-function itemOf(file: FileSheet, fields: Fields, place: Place): Item {
+export function itemOf(file: FileSheet, fields: Fields, place: Place): Item {
   const { sheet } = place;
   // The sheet of a block has no rows here, so the item leads to the block.
   const block = sheet && { sheet: '', list: 'blocks', name: sheet.split('.')[0] };
@@ -1275,7 +1275,11 @@ function lengthNotes(
 
 /** Why a statement is one too many. The current balance of a node gives the value, or the other
  *  statements do. */
-function givenBy(what: string, balances: readonly string[], others: readonly string[]): string {
+export function givenBy(
+  what: string,
+  balances: readonly string[],
+  others: readonly string[],
+): string {
   if (balances.length || !others.length) {
     const law = kclLine(balances.length === 1 ? nodeName(balances[0]) : undefined);
     return `${escapeHtml(lineText(law))} already gives ${what}.`;
@@ -1425,66 +1429,8 @@ export function itemLine(
 }
 
 // ---------------------------------------------------------------------------------------------
-// What can set a transistor
+// The place of a value
 // ---------------------------------------------------------------------------------------------
-
-/** The quantities that a designer sets a transistor by, beside its length. */
-const SET_BY = ['gm_id', 'vstar', 'ft', 'gm', 'W', 'id'] as const;
-
-export interface SetByOption {
-  readonly quantity: string;
-  /** Why the quantity can't be stated, because the sheet gives it already. */
-  readonly givenHtml?: string;
-}
-
-/** The statements that a number for the quantity `q` of a transistor would disagree with, because they give
- *  it already. */
-function conflictWith(
-  { sheet, design }: Pair,
-  { path, name }: Pick<TransistorRow, 'path' | 'name'>,
-  q: string,
-): StatementCount['tooMany'][number] | undefined {
-  const { address } = statedAt({ sheet, design }, [...path, q]);
-  const { lines } = sheetFile.readSheet(sheet, sheetFile.withHeld(design, address, { value: 1 }));
-  const last = { sheet: '', list: 'transistors', name, key: q } as const;
-  return (
-    lines &&
-    sheetFile
-      .countStatements(lines, { last })
-      .tooMany.find(({ statements: [first] }) => first.name === name && first.key === q)
-  );
-}
-
-/** The quantities that can take the place of `quantity` in the row of a transistor, with the reason for
- *  each one that the sheet gives already. */
-export function setByOptions(
-  pair: Pair,
-  { path, name }: TransistorRow,
-  quantity: string,
-): SetByOption[] {
-  const field = [...path, quantity];
-  const { param, address } = statedAt(pair, field);
-  const without: Pair = {
-    sheet: sheetFile.withEntry(pair.sheet, field, undefined),
-    design: param ? pair.design : sheetFile.withHeld(pair.design, address, {}),
-  };
-  const file = sheetFile.filled(without);
-  const others = SET_BY.filter((q) => q !== quantity && at(file, [...path, q]) === undefined);
-  const options = [quantity, ...others].map((q): SetByOption => {
-    const conflict = q === quantity ? undefined : conflictWith(without, { path, name }, q);
-    if (!conflict) return { quantity: q };
-    const fields = new Fields(pair);
-    const others = distinct(
-      conflict.statements.slice(1).map((p) => itemOf(sheetFile.filled(pair), fields, p)),
-    );
-    return {
-      quantity: q,
-      givenHtml: givenBy(qLabel(q), conflict.balances, others.map(inWords)),
-    };
-  });
-  const order = (q: string): number => [...SET_BY, q].indexOf(q);
-  return options.sort((a, b) => order(a.quantity) - order(b.quantity));
-}
 
 /** The place of a value in the row of a transistor or of a block. */
 function placeInRow(sheet: FileSheet, [list, index, key, param]: Path): Place | undefined {
