@@ -9,40 +9,18 @@ import { idOf, partsOf, sheetOf, type Level } from './meaning';
 import { relationsOf } from './graph';
 import { type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
-import {
-  flatCircuit,
-  nodeWithoutLoad,
-  nodesIn,
-  statedAt as firstPlaced,
-  type FlatElement,
-} from './flat';
+import { flatCircuit, nodesIn, statedAt as firstPlaced, type FlatElement } from './flat';
 import { componentId } from './currents';
 import type { OutsideTable, QAWarning } from '../types';
 import { statedAt, valuesAt, type Pass, type Reading } from './calculate';
 import { calculatedAt, checkCalculated } from './calculated';
 import { capacitancesIn } from './capacitance';
-import {
-  addedChecks,
-  CURRENT_ROUNDING,
-  evalCheck,
-  headroomAt,
-  headroomCheck,
-  sourceCheck,
-  VOLTAGE_ROUNDING,
-  type SourceMiss,
-} from './checks';
-import {
-  asStated,
-  providesOf,
-  type Circuit,
-  type CircuitLevel,
-  type UnreadMember,
-} from './circuit';
+import { VOLTAGE_ROUNDING, type SourceMiss } from './checks';
+import { providesOf, type Circuit, type CircuitLevel, type UnreadMember } from './circuit';
 import { lineText, otherValueLines, structureMessage, textOf, untriedLine } from './describe';
 import { boundsIn, type SheetBounds } from './directions';
 import { gatesTo, lawBehind, namesAt } from './laws';
 import { turnedAt } from './against';
-import { levelPrefix } from './depends';
 import { isOfPoint } from './relations';
 import {
   STRUCTURE,
@@ -70,10 +48,8 @@ import {
 import {
   valuesSet,
   belowOf,
-  coveredBy,
   partWord,
   isLine,
-  leastHeadroomsOf,
   passedTo,
   placeOf,
   type LinedSheet,
@@ -81,20 +57,13 @@ import {
   type TransistorLine,
   isBeforeSizing,
 } from './lines';
-import { capacitanceId, nodeId } from './voltages';
+import { capacitanceId } from './voltages';
 import type { ProofMargin } from './proofmargin';
-import {
-  differenceText,
-  loadOn,
-  nodesBeyond,
-  sourceNodes,
-  vgsBy,
-  type SourceNodes,
-} from './sources';
+import { nodesBeyond, vgsBy, type SourceNodes } from './sources';
 import { withWiring, withoutWiring } from './wiring';
 import { noNumberIn, type NoNumber } from './nonumber';
 import { quantityText, rangeText } from './quantity';
-import { endMissed } from './ranges';
+import { acceptedMissed, checksAt, openChoices, valueIn, voltageIn } from './readings';
 import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
 import { problemAt } from './units';
@@ -113,12 +82,10 @@ import {
   DEVICE_NAMES,
   GROUND,
   PATH_SEP,
-  childPath,
   engineSolved,
   failedParams,
   finds,
   isConstantName,
-  isOfSource,
   joinProvide,
   prefixBlockPath,
   blockMessage,
@@ -135,7 +102,6 @@ import {
   type SheetVar,
   type SizingReport,
   type SolveFailure,
-  type SourceCheck,
   type SolveRange,
   type Unsearched,
   type VoltageFrom,
@@ -144,7 +110,6 @@ import {
   type TransistorSizing,
   type TreeReports,
 } from './types';
-import type { Sized } from './transistor';
 
 // ---------------------------------------------------------------------------------------------
 // How the searches of a circuit stand
@@ -381,8 +346,7 @@ export class Report {
   }
 
   private value(id: string): number | undefined {
-    const cell = this.pass.of.order.cell.get(id);
-    return cell === undefined ? undefined : this.pass.values[cell];
+    return valueIn(this.pass, id);
   }
 
   /** The block that a failed search of the sheet at `path` follows from, where the relation of one of
@@ -633,16 +597,6 @@ export class Report {
     return Object.keys(out).length ? { waitsFor: out } : {};
   }
 
-  /** A transistor as its table gives it: with its size, or else, in a sheet file, at its operating
-   *  point alone. */
-  private placedAt(path: string): Partial<Sized> {
-    const { sized, points } = this.pass;
-    const own = sized.get(path);
-    const line = this.levelAt(path)?.line;
-    const point = !own?.report.ok && line ? points.get(path) : undefined;
-    return point ?? own ?? {};
-  }
-
   // The findings of one level -------------------------------------------------------------------
 
   /** Raises the findings of a level in the order of its file, and gives its checks. `below` stands for
@@ -700,31 +654,11 @@ export class Report {
 
     if (!isLine(at)) this.componentFindings(level, values, say);
 
-    const { nearMiss } = this.on.settings;
-    const checks: CheckResult[] = [];
-    const scope = sheetScope(this.pass.of.circuit.tree, level, values);
-    const warn = (w: QAWarning): void => say(w, names);
-    if (!isLine(at))
-      for (const c of at.checks) {
-        const result = isOfSource(c)
-          ? this.sourceCheck(level, c, warn)
-          : evalCheck(c, values, scope, warn, nearMiss);
-        if (result) checks.push(result);
-      }
-    if (place.line) {
-      const flat = flatCircuit(this.pass.of.circuit.tree.levels.values());
-      const loadless = nodeWithoutLoad(flat, path);
-      checks.push(...addedChecks(place.line, table, this.placedAt(path), nearMiss, loadless));
-    }
-    for (const least of leastHeadroomsOf(at)) {
-      const covered = coveredBy(at as LinedSheet, least).map(({ device, line }) => ({
-        device,
-        headroom: line && headroomAt(line, this.placedAt(path + levelPrefix(device))),
-      }));
-      const limit = evalScalar(least.min, values, scope, warn, least.id);
-      const check = headroomCheck(least, covered, limit, nearMiss);
-      if (check) checks.push(check);
-    }
+    const checks = checksAt(this.pass, level, {
+      nearMiss: this.on.settings.nearMiss,
+      warn: (w) => say(w, names),
+      missOf: (source, nodes) => this.missOf(path, source, nodes),
+    });
 
     // A temperature the table did not state, read by this sheet's own math. A device sized on the
     // table carries the note on its sizing (SizingReport.fallbacks). A sheet that sizes none here
@@ -769,60 +703,6 @@ export class Report {
         about: { kind: 'netlist', problem: 'not-finite', devices: [name], value: written },
       });
     }
-  }
-
-  /** The check of a current source at the current that it has. Undefined where nothing limits it
-   *  (sourceNodes), and where nothing in the sheets gives the voltage of one of its nodes, which is then
-   *  said. */
-  private sourceCheck(
-    { path }: CircuitLevel,
-    check: SourceCheck,
-    warn: (w: QAWarning) => void,
-  ): CheckResult | undefined {
-    const { order, circuit } = this.pass.of;
-    const { tree } = circuit;
-    const flat = flatCircuit(tree.levels.values());
-    const source = flat.elements.find(
-      ({ sheet, element }) => childPath(sheet.inst, element.name) === path + check.currentSource,
-    );
-    if (!source) return undefined;
-    const voltageOf = (w: string): number | undefined => (w === GROUND ? 0 : this.value(nodeId(w)));
-    const current = this.value(componentId(source));
-    if (current !== undefined && Math.abs(current) <= this.roundingOf('A')) return undefined;
-    // Without a number for its current, the check waits for it.
-    const nodes = sourceNodes(flat, source, current ?? 1, voltageOf);
-    if (!nodes) return undefined;
-    const { node } = namesAt(tree.levels.get(path) ?? tree.top);
-    const [high, low] = nodes.map((w) => (w === GROUND ? w : node(w)));
-    const open = nodes.find((w) => w !== GROUND && !order.cell.has(nodeId(w)));
-    if (open !== undefined) {
-      warn({
-        rule: 'sheet-source-voltage',
-        severity: 'warning',
-        message: `V(${node(open)}) has no value, so the voltage across ${check.currentSource} is not checked`,
-        location: check.currentSource,
-      });
-      return undefined;
-    }
-    const [upper, lower] = nodes.map(voltageOf);
-    const isKnown = current !== undefined && upper !== undefined && lower !== undefined;
-    const load = loadOn(flat, source, current ?? 1, voltageOf);
-    const range = load && {
-      node: node(load.node),
-      volts: voltageOf(load.node) ?? NaN,
-      least: voltageOf(load.lowest),
-      most: load.highest === undefined ? undefined : voltageOf(load.highest),
-    };
-    return sourceCheck(
-      check,
-      differenceText(high, low),
-      isKnown ? upper - lower : undefined,
-      () => ({
-        ...(current !== undefined && current < 0 ? { current } : {}),
-        ...(range ? { range } : {}),
-        ...this.missOf(path, source, nodes),
-      }),
-    );
   }
 
   /** Why a current source has less than 0 V across it, between its `nodes` in the direction of its current, and
@@ -1486,25 +1366,17 @@ export class Report {
    *  that the circuit cannot take, such as a negative current of a transistor. At another condition, the
    *  sizes stay and a node voltage or a gm/ID moves, so neither says anything there. */
   private missedValues(level: CircuitLevel, res: SheetResult): MissedValue[] {
-    const { at, path, place } = level;
-    const { circuit, held } = this.pass.of;
+    const { at, path } = level;
+    const { circuit } = this.pass.of;
     const { at: top } = circuit.top;
     if (isLine(top) || top.sized) return [];
     if (isLine(at))
       return this.isSized(level)
         ? []
         : (this.negativeCurrent(path, top) ?? this.negativeDrain(path, top));
-    const { imposed = {} } = held;
-    // The structure says what the file leaves open, also where a line gives the value.
-    const stated = asStated(circuit.tree.levels.get(path)?.at as LinedSheet);
-    const open = new Set(stated.params.flatMap((p) => (p.open ? [p.name] : [])));
-    const choices = place.params.flatMap((p): MissedValue[] => {
-      const { name, unit, range } = p;
-      if (!range || !open.has(name) || own(imposed, path + name) !== undefined) return [];
-      // A search ends beside its root, and a value at an end of the range is inside. A value that others
-      // leave has their rounding.
-      const rounding = this.roundingOf(unit);
-      const missed = (x: number): 'min' | 'max' | undefined => endMissed(range, x, rounding);
+    const choices = openChoices(this.pass, level).flatMap((p): MissedValue[] => {
+      const { name, unit, range = {} } = p;
+      const missed = (x: number): 'min' | 'max' | undefined => acceptedMissed(this.pass, p, x);
       const value = own(res.values, name);
       if (value !== undefined && !missed(value)) return [];
       const [least, most] = this.bounds.of(`p:${path}${name}`);
@@ -1521,24 +1393,6 @@ export class Report {
     // A line that the reader left out can say that a current flows both ways.
     return path === '' && !top.leftOut ? [...choices, ...this.beyondWiring()] : choices;
   }
-
-  /** How far off a value of this unit can be that a sum of others leaves. */
-  private roundingOf(unit: string | undefined): number {
-    if (unit === 'V') return VOLTAGE_ROUNDING;
-    return unit === 'A' ? CURRENT_ROUNDING * this.largestCurrent : 0;
-  }
-
-  /** The largest current of the circuit [A]. */
-  private get largestCurrent(): number {
-    const { order } = this.pass.of;
-    return (this.ownLargest ??= [...order.cell.keys()].reduce((most, id) => {
-      const { kind, name } = partsOf(id);
-      const isCurrent = kind === 'component' || (kind === 'device' && name === 'id');
-      const size = isCurrent ? Math.abs(this.value(id) ?? 0) : 0;
-      return size > most && Number.isFinite(size) ? size : most;
-    }, 0));
-  }
-  private ownLargest?: number;
 
   /** That the typed values contradict each other, on the transistor that would need a negative current. A
    *  line that the reader left out can say that its current flows both ways. */
@@ -1664,7 +1518,7 @@ export class Report {
   }
 
   private voltageOf(wire: string): number | undefined {
-    return wire === GROUND ? 0 : this.value(nodeId(wire));
+    return voltageIn(this.pass, wire);
   }
 
   /** Whether the sheet types the voltage of a node, so that an ideal voltage source holds it. */

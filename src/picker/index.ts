@@ -889,9 +889,9 @@ function rankKnobs(
     params: knobs.map((k) => k.name),
     check: target,
   });
-  // Charge what was spent, not what was reserved: a knob the readout refused (its step reads
-  // NaN) cost no probes, and a readout that refused the whole sheet cost only its base
-  // evaluation. Over-charging would make a budget report describe work never done. One
+  // Charge each probe as one evaluation, which is the most that it can cost (sheetSensitivities): a knob
+  // the readout refused (its step reads NaN) cost no probes, and a readout that refused the whole sheet
+  // cost only its base evaluation. Over-charging would make a budget report describe work never done. One
   // residual, not worth string-matching an error message to close: a readout that refused
   // because the DOC does not validate returns before evaluating anything, and is charged 1.
   const evals = 1 + 2 * sens.filter((s) => Number.isFinite(s.step)).length;

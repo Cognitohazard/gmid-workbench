@@ -18,7 +18,7 @@ import {
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { heldNodes, movedNodes } from '../sheet/loose';
-import { weakValues } from '../sheet/weak';
+import { weakValues, type WeakValue } from '../sheet/weak';
 import {
   changeWith,
   errorOf,
@@ -43,7 +43,7 @@ import type { HeldDesign } from '../sheet/held';
 import { heldAt, type HeldOptions } from './held';
 import {
   designAt,
-  openDesignAt,
+  solutionAt,
   type CharacterizedDevice,
   type ConditionRun,
   type DeviceLookup,
@@ -92,8 +92,10 @@ export function tableErrors(
   // A bias that follows would hide an error of its own transistor.
   const heldStill = ({ written, sized }: HeldDesign): HeldDesign =>
     designAt(written, sized, primaryDevice, key, deviceOf, settings, { gatesStay: true });
-  const open = ({ written, sized }: HeldDesign): HeldDesign =>
-    openDesignAt(written, sized, primaryDevice, key, deviceOf, settings);
+  const weakIn = ({ written, sized }: HeldDesign, except: ReadonlySet<string>): WeakValue[] => {
+    const solution = solutionAt(written, sized, primaryDevice, key, deviceOf, settings);
+    return solution ? weakValues(written, solution, except) : [];
+  };
   const asked = run.points.filter(
     ({ rangeEnd }) =>
       options.points === undefined || (options.points === 'centre') === (rangeEnd === undefined),
@@ -106,7 +108,7 @@ export function tableErrors(
     const isDesignPoint = rangeEnd === undefined && sameCondition(key, base);
     const held = isDesignPoint ? heldNodes(heldStill(design)) : undefined;
     const noted = new Set(held?.loose.map(({ node }) => node));
-    const weak = isDesignPoint ? weakValues(open(design), noted) : [];
+    const weak = isDesignPoint ? weakIn(design, noted) : [];
     const moved = movedNodes(design, point);
     return {
       ...at,

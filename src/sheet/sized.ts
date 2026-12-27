@@ -28,6 +28,7 @@
 import { nodeVoltageName, scalarScope } from '../expr';
 import type { QAWarning } from '../types';
 import { takesBias } from './bias';
+import { valuesAt, type Pass, type Trial } from './calculate';
 import { countStatements } from './count';
 import { withFingers } from './fingers';
 import { flatCircuit, statedAt } from './flat';
@@ -61,7 +62,8 @@ import {
   withDots,
   type RangeEndReport,
   type TransistorReport,
-  type TreeReports,
+  type SheetBlockReport,
+  type SizingReport,
 } from './types';
 import { nodeId } from './voltages';
 
@@ -79,8 +81,33 @@ export interface SizedHardware {
 }
 
 /** One sheet of a design point. The top sheet and each block have this form. */
-interface DesignPoint extends TreeReports {
+interface DesignPoint {
   readonly values?: Readonly<Record<string, number>>;
+  readonly transistors?: readonly TransistorPoint[];
+  readonly blocks?: readonly (DesignPoint & Pick<SheetBlockReport, 'name'>)[];
+}
+type TransistorPoint = Pick<TransistorReport, 'name' | 'values'> & {
+  readonly sizing?: Pick<SizingReport, 'ok'>;
+};
+
+/** The design point that a calculation gives, in the form of a result of it. */
+export function designPointOf(pass: Pass, path = ''): DesignPoint {
+  const { levels } = pass.of.circuit;
+  const level = levels.get(path);
+  if (!level) return {};
+  const { members } = level.place;
+  const under = (name: string): string => `${path}${name}${PATH_SEP}`;
+  return {
+    values: valuesAt(pass, path),
+    transistors: members.filter(isLine).map(({ name }) => {
+      const sizing = pass.sized.get(under(name))?.report;
+      const { W = NaN, L = NaN, id = NaN } = sizing ?? {};
+      return { name, values: { W, L, id }, ...(sizing ? { sizing } : {}) };
+    }),
+    blocks: members.flatMap((m) =>
+      isLine(m) ? [] : [{ name: m.name, ...designPointOf(pass, under(m.name)) }],
+    ),
+  };
 }
 
 /** What stays and what moves, which the wiring decides for every design of a sheet. A node, a requirement
@@ -579,7 +606,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
   const lineOf = (
     line: TransistorLine,
     sheet: string,
-    report: TransistorReport | undefined,
+    report: TransistorPoint | undefined,
     numberOf: (expr: string) => number | undefined,
     numbers: Numbers,
   ): TransistorLine => {
@@ -778,6 +805,19 @@ function withRequired(
   const out = holdsAgain(sheet);
   sameStructure(out, first);
   return out;
+}
+
+/** The numbers in which a sheet differs from another one of the same structure, by the paths of their values. */
+export function numbersApart(sheet: LinedSheet, other: LinedSheet, path = ''): Trial {
+  const known = new Map(other.params.map((p) => [p.name, p.value]));
+  const own = sheet.params.flatMap(({ name, value }) =>
+    known.has(name) && !Object.is(known.get(name), value) ? [[`${path}${name}`, value]] : [],
+  );
+  const below = sheet.blocks.map(({ name, doc }, i) => {
+    const there = other.blocks[i]?.doc;
+    return doc && there ? numbersApart(doc, there, `${path}${name}${PATH_SEP}`) : {};
+  });
+  return Object.assign(Object.fromEntries(own), ...below) as Trial;
 }
 
 /** What a sized design says about each gate that stays at its voltage of the design point. */

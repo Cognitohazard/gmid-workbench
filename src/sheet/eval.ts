@@ -38,6 +38,8 @@ import {
   stands,
   splitProvide,
   rangePoints,
+  structureOrigin,
+  withParams,
   type SimplificationCost,
   type SimplificationRead,
   type SimplifiedReport,
@@ -51,7 +53,7 @@ import { preferredOf, supplyCurrent } from './goal';
 import { givenBy, type CircuitGraph } from './graph';
 import { lengthsNotStored, storedBeside } from './lengths';
 import { treeOf } from './structure';
-import { valuesAt, type Pass } from './calculate';
+import { valuesAt, type Pass, type Trial } from './calculate';
 import {
   openCircuit,
   asStated,
@@ -79,6 +81,7 @@ import {
   standingOf,
   withOtherPoints,
   type Sized,
+  type Taken,
 } from './chosen';
 import { statementsMissed } from './stated';
 import {
@@ -96,7 +99,9 @@ import {
   sizedDesign,
   idealGateWarnings,
   atRangeEnd,
+  designPointOf,
   keptWarnings,
+  numbersApart,
   valueAt,
 } from './sized';
 import { typedReadWarnings } from './typedreads';
@@ -510,12 +515,35 @@ export const SOLVE_SWEEPS = DEFAULT_SETTINGS.solveSweeps;
  * asked about at another condition, and `opts.settings` gives the tolerances and caps that the whole
  * evaluation runs under (see EvaluateOptions).
  */
-export function evaluateSheet(
+export const evaluateSheet = (
   authored: LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: EvaluateOptions = {},
-): SheetResult {
+): SheetResult => solveSheet(authored, table, resolveDevice, opts).res;
+
+/** The result of a sheet with the solutions that it is of. */
+interface SolvedSheet extends Taken {
+  /** The sized design at each end of the operating range that was calculated, by the name of the end. */
+  readonly ends?: ReadonlyMap<string, SolvedEnd>;
+}
+
+/** The sized design at one end of the operating range. */
+export interface SolvedEnd {
+  readonly solution: Solution;
+  /** The numbers of its circuit that differ where the design point is `design`, with other numbers for the typed
+   *  values `typed`. Undefined where the circuit has another form there. */
+  readonly numbersAt: (design: Pass, typed: Trial) => Trial | undefined;
+}
+
+/** The same with the solutions, for a caller that changes the design a little (besideOf). The design point has none
+ *  where the caller gave its result (EvaluateOptions.centre). */
+export function solveSheet(
+  authored: LinedSheet,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+  opts: EvaluateOptions,
+): SolvedSheet {
   // A choice given to the search is evaluated at the value found for it.
   const sheet = withFound(authored);
   // A transistor that names no device and is of the other type than the table of the sheet is bound to
@@ -531,25 +559,30 @@ export function evaluateSheet(
   // A given result has its warnings already, and a run that holds values is only read for its numbers.
   const isWhole = !(opts.centre ?? opts.imposed ?? opts.perturb ?? opts.near ?? opts.parts);
   const circuitOf = (doc: LinedSheet): Circuit => openCircuit({ doc, table, resolveDevice });
-  const { doc, centre } = inTypedRanges(polar.doc, opts, (read) =>
+  const { doc, centre, solution } = inTypedRanges(polar.doc, opts, (read) =>
     withSwitches(
       read,
       (stated) => {
         // The wiring of a sheet from a file says what is searched for (withSearches).
         const doc = withSearches({ doc: stated, table, resolveDevice });
-        const centre = opts.centre ?? evaluateNode(doc, table, resolveDevice, asked, stated);
-        return { doc, centre };
+        if (opts.centre) return { doc, centre: opts.centre };
+        const { res, solution } = evaluateNode(doc, table, resolveDevice, asked, stated);
+        return { doc, centre: res, solution };
       },
       isWhole ? circuitOf : undefined,
     ),
   );
-  const res = rangePoints(doc).length
+  const { res, ends } = rangePoints(doc).length
     ? evaluateWithRange(centre, doc, polar.doc, table, resolveDevice, asked)
-    : centre;
+    : { res: centre };
   notes.push(...readerWarnings(doc, res));
   // A sized design keeps its widths at each condition it is checked at.
   if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
-  return { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) };
+  return {
+    res: { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) },
+    solution,
+    ends,
+  };
 }
 
 /**
@@ -559,16 +592,16 @@ export function evaluateSheet(
  * number that has one with the values that were read, those stand. A run beside a known design reads what that
  * design did not search for.
  */
-function inTypedRanges(
+function inTypedRanges<T extends Calculated>(
   sheet: LinedSheet,
   { imposed, perturb, near }: EvaluateOptions,
-  calculate: (stated: LinedSheet) => Calculated,
-): Calculated {
+  calculate: (stated: LinedSheet) => T,
+): T {
   const given = Object.keys(imposed ?? {});
   const read = withPointsRead(sheet, given);
   const typed = typedPoints(read);
   if (!typed.length) return calculate(read);
-  const searched = (names: readonly string[]): Calculated =>
+  const searched = (names: readonly string[]): T =>
     calculate(withPointsRead(sheet, [...given, ...names]));
   const beside = near ?? (perturb && imposed);
   if (beside) return searched(typed.filter((name) => Object.hasOwn(beside, name)));
@@ -621,7 +654,7 @@ function evaluateNode(
   resolveDevice: DeviceResolver | undefined,
   opts: EvaluateOptions = {},
   stated: LinedSheet = doc,
-): SheetResult {
+): Taken {
   const asked: Asked = { doc, table, resolveDevice };
   const run = openRun(asked, opts);
   // A sheet that declares a simplification is solved on its simplified circuit first, and reported
@@ -639,8 +672,10 @@ function evaluateNode(
   const from: Run = start ? { ...run, start } : run;
   const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
   const canLeaveOut = !opts.cornerCheck && !opts.imposed;
-  const without = (exchanged: Exchanged): SheetResult =>
-    resultOf(solveTree({ ...from, gates: gatesOf(run, exchanged) }));
+  const without = (exchanged: Exchanged): Taken => {
+    const solution = solveTree({ ...from, gates: gatesOf(run, exchanged) });
+    return { res: resultOf(solution), solution };
+  };
   const early = canLeaveOut ? exchangedBefore(run.circuit) : undefined;
   if (early?.size) return without(early);
   const first = solveTree(from);
@@ -649,7 +684,7 @@ function evaluateNode(
   // A run that holds values, or that is told where to search, keeps the solution it finds. So does one that holds
   // hardware, except where this has several operating points.
   if (opts.imposed || opts.perturb || opts.near || opts.parts)
-    return { ...resultOf(first), ...listedIn(first) };
+    return { res: { ...resultOf(first), ...listedIn(first) }, solution: first };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
   const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
   const supplied = (res: SheetResult): number | undefined => supplyCurrent(stated, res);
@@ -681,11 +716,11 @@ function evaluateNode(
   };
   const preferred = (of: readonly SheetResult[]): number[] => preferredOf(stated, of);
   const isOneCircuit = isOneCircuitIn(stated);
-  const res = chosenSolution(
+  const { res, ...taken } = chosenSolution(
     { first, resultOf, solve, leaves, supplied, withSizes, preferred, isOneCircuit },
     { isHeld: opts.cornerCheck, isTrial: opts.trial, hasOne: opts.hasOne },
   );
-  return leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res;
+  return { res: leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res, ...taken };
 }
 
 /** Whether two results of a sheet are one circuit with the same sizes. */
@@ -1143,7 +1178,7 @@ function evaluateWithRange(
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   opts: EvaluateOptions,
-): SheetResult {
+): SolvedSheet {
   const rangeEnds = rangePoints(doc).filter(
     (e) => opts.rangePoint === undefined || e.name === opts.rangePoint,
   );
@@ -1159,7 +1194,7 @@ function evaluateWithRange(
   if (opts.cornerCheck !== true && !hasDesign(base.items ?? [])) {
     // No `set`: no end is asked about hardware the base run did not land on.
     const items = notCalculated(base.items ?? []);
-    return withEnds(rangeEnds.map((e) => unrunEnd(e, { items })));
+    return { res: withEnds(rangeEnds.map((e) => unrunEnd(e, { items }))) };
   }
   const held: SizedHardware =
     opts.cornerCheck === true
@@ -1167,10 +1202,13 @@ function evaluateWithRange(
       : sizedDesign(stated, base);
   const settings = opts.settings ?? DEFAULT_SETTINGS;
   const isRead = opts.turns === true && !opts.imposed;
-  const reports = rangeEnds.map((e) =>
-    runRangeEnd(e, held, base, table, resolveDevice, settings, opts, isRead),
+  const ran = rangeEnds.map((e) =>
+    runRangeEnd(e, held, stated, base, table, resolveDevice, settings, opts, isRead),
   );
-  return withEnds(reports);
+  const ends = ran.flatMap(({ report, solved }) =>
+    solved ? [[report.name, solved] as const] : [],
+  );
+  return { res: withEnds(ran.map(({ report }) => report)), ends: new Map(ends) };
 }
 
 /** A range end's verdict from its list (endVerdict), where the engine calculated the end. */
@@ -1285,62 +1323,39 @@ function rangeEndCause(
   };
 }
 
-/** One range end: resolve its `set` expressions against the base result, re-evaluate the
- *  FIXED-HARDWARE form of the doc with those values (through evaluateNode, so the run cannot
- *  recurse into range ends), and report it with the verdict of its own items (endVerdict). Where the
- *  end's own entry gives no values to run at, nothing is evaluated: the end's one item is the
- *  failure of that entry, so its verdict is undetermined, and `error` says why. */
-function runRangeEnd(
+/** The values that the axes take at a point of the operating range, by the values of the design point. Where one of
+ *  its entries gives none, it is the failure of that entry. */
+function setAt(
   rangeEnd: RangePoint,
-  held: SizedHardware,
-  base: SheetResult,
-  table: DeviceTable | undefined,
-  resolveDevice: DeviceResolver | undefined,
-  settings: Settings,
-  { imposed, calculated }: Pick<EvaluateOptions, 'imposed' | 'calculated'>,
-  isRead: boolean,
-): RangeEndReport {
-  // Copied per report rather than shared: the transformation allocates one list for the whole
-  // document, and a consumer that sorted or de-duplicated one report's copy in place would be
-  // rewriting every sibling's at the same time.
-  const assumed = held.assumedSource.length
-    ? { assumedSource: [...held.assumedSource] }
-    : undefined;
-  const over: Record<string, number> = {};
+  doc: LinedSheet,
+  base: Readonly<Record<string, number>>,
+): {
+  readonly set: Record<string, number>;
   /** The value of each axis param here and at the design point. */
+  readonly ends: readonly EndOfRange[];
+  readonly failed?: { error: string; cause: Cause };
+} {
+  const set: Record<string, number> = {};
   const ends: EndOfRange[] = [];
-  /** The wiring report of an end that nothing was evaluated at. */
-  const unwalked = unwalkedReport(held.doc);
-  // The error has no item of its own, so it is the failed sheet item of the end's own list.
-  const unanswered = (error: string, cause: Cause): RangeEndReport => {
-    const items: Item[] = [{ kind: 'sheet', path: [], name: '', status: 'failed', cause }];
-    return unrunEnd(rangeEnd, {
-      set: over,
-      error,
-      ...(unwalked ? { nodes: unwalked } : {}),
-      ...assumed,
-      items,
-      ...withVerdict(items),
-    });
-  };
+  const failed = (error: string, cause: Cause) => ({ set, ends, failed: { error, cause } });
   // Each expression reads the base result, with each axis param at its value at this corner. They are set
   // in the order the axes read each other: an axis param not yet set is no value at all, never its design
   // value.
-  const values: Record<string, number> = { ...base.values };
+  const values: Record<string, number> = { ...base };
   for (const { param } of rangeEnd.corner) delete values[param];
   const scope = scalarScope(values);
   const evalAt = (expr: string): number | undefined =>
-    expressionProblem(held.doc, expr)
+    expressionProblem(doc, expr)
       ? undefined
       : evalFinite(expr, values, scope, NO_WARN, `range end ${rangeEnd.name}`);
-  const axes = new Map((held.doc.operatingAxes ?? []).map((a) => [a.param, a]));
+  const axes = new Map((doc.operatingAxes ?? []).map((a) => [a.param, a]));
   for (const [param, expr] of Object.entries(rangeEnd.set)) {
     const v = evalAt(expr);
     if (v === undefined)
-      return unanswered(
+      return failed(
         `range end "${rangeEnd.name}": set ${addressOf(param)} = "${withAddresses(expr)}" did not evaluate to a finite ` +
           `number against the base result`,
-        rangeEndCause(held.doc, rangeEnd.name, param, expr, values),
+        rangeEndCause(doc, rangeEnd.name, param, expr, values),
       );
     // At a corner the axis's two ends are read together: an axis whose low end lies above its high
     // end here claims no range at this corner, and the corner is not asked.
@@ -1349,26 +1364,20 @@ function runRangeEnd(
     const other = atLo ? axis.hi : axis.lo;
     const w = evalAt(other);
     if (w === undefined)
-      return unanswered(
+      return failed(
         `range end "${rangeEnd.name}": the ${addressOf(param)} axis's ${atLo ? 'high' : 'low'} end "${withAddresses(other)}" ` +
           `did not evaluate to a finite number against the base result`,
-        rangeEndCause(
-          held.doc,
-          axisEndName({ param, end: atLo ? 'hi' : 'lo' }),
-          param,
-          other,
-          values,
-        ),
+        rangeEndCause(doc, axisEndName({ param, end: atLo ? 'hi' : 'lo' }), param, other, values),
       );
     const [lo, hi] = atLo ? [v, w] : [w, v];
-    const unit = held.doc.params.find((p) => p.name === param)?.unit;
+    const unit = doc.params.find((p) => p.name === param)?.unit;
     // A sheet file claims the design point as a point of its range. An end that it leaves out is at the
     // design point, so there the other end is the wrong one, whatever the order of the two.
-    const value = base.values[param];
+    const value = base[param];
     const reversed = lo > hi && value !== lo && value !== hi;
     if (!reversed && (value < lo || value > hi)) {
       const message = `the operating range of ${addressOf(param)} does not hold its value, ${quantityText(value, unit)}`;
-      return unanswered(`range end "${rangeEnd.name}": ${message}`, {
+      return failed(`range end "${rangeEnd.name}": ${message}`, {
         kind: 'not-determined',
         data: {
           why: 'operating-range',
@@ -1380,7 +1389,7 @@ function runRangeEnd(
     }
     if (lo > hi) {
       const message = `the ${addressOf(param)} axis runs from ${quantityText(lo)} down to ${quantityText(hi)} at this corner: its low end lies above its high end`;
-      return unanswered(`range end "${rangeEnd.name}": ${message}`, {
+      return failed(`range end "${rangeEnd.name}": ${message}`, {
         kind: 'not-determined',
         data: {
           why: 'operating-range',
@@ -1395,11 +1404,53 @@ function runRangeEnd(
         },
       });
     }
-    over[param] = v;
+    set[param] = v;
     ends.push({ param, ...(unit ? { unit } : {}), design: value, end: v, size: hi - lo });
     // A later axis reads this one's value at the corner.
     values[param] = v;
   }
+  return { set, ends };
+}
+
+/** One range end: resolve its `set` expressions against the base result, re-evaluate the
+ *  FIXED-HARDWARE form of the doc with those values (through evaluateNode, so the run cannot
+ *  recurse into range ends), and report it with the verdict of its own items (endVerdict). Where the
+ *  end's own entry gives no values to run at, nothing is evaluated: the end's one item is the
+ *  failure of that entry, so its verdict is undetermined, and `error` says why. */
+function runRangeEnd(
+  rangeEnd: RangePoint,
+  held: SizedHardware,
+  stated: LinedSheet,
+  base: SheetResult,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+  settings: Settings,
+  { imposed, calculated }: Pick<EvaluateOptions, 'imposed' | 'calculated'>,
+  isRead: boolean,
+): { readonly report: RangeEndReport; readonly solved?: SolvedEnd } {
+  // Copied per report rather than shared: the transformation allocates one list for the whole
+  // document, and a consumer that sorted or de-duplicated one report's copy in place would be
+  // rewriting every sibling's at the same time.
+  const assumed = held.assumedSource.length
+    ? { assumedSource: [...held.assumedSource] }
+    : undefined;
+  const { set: over, ends, failed } = setAt(rangeEnd, held.doc, base.values);
+  /** The wiring report of an end that nothing was evaluated at. */
+  const unwalked = unwalkedReport(held.doc);
+  // The error has no item of its own, so it is the failed sheet item of the end's own list.
+  const unanswered = (error: string, cause: Cause): { readonly report: RangeEndReport } => {
+    const items: Item[] = [{ kind: 'sheet', path: [], name: '', status: 'failed', cause }];
+    const report = unrunEnd(rangeEnd, {
+      set: over,
+      error,
+      ...(unwalked ? { nodes: unwalked } : {}),
+      ...assumed,
+      items,
+      ...withVerdict(items),
+    });
+    return { report };
+  };
+  if (failed) return unanswered(failed.error, failed.cause);
   // A gate with no recorded voltage has nothing to be held at. Unreachable while the base run
   // stands, because it calculates each node voltage, so this is the closed door behind that.
   if (held.unrecorded.length)
@@ -1416,22 +1467,23 @@ function runRangeEnd(
         },
       },
     );
-  const calculate = (sheet: LinedSheet, set: Readonly<Record<string, number>>): SheetResult =>
+  const calculate = (sheet: LinedSheet, set: Readonly<Record<string, number>>) =>
     withSwitches(
       atRangeEnd(sheet, set),
-      (stated) => {
-        const doc = withSearches({ doc: stated, table, resolveDevice });
+      (lines) => {
+        const doc = withSearches({ doc: lines, table, resolveDevice });
         const asked = {
           cornerCheck: true,
           settings,
           ...(imposed ? { imposed } : {}),
           ...(calculated ? ({ calculated: 'checks' } as const) : {}),
         };
-        return { doc, centre: evaluateNode(doc, table, resolveDevice, asked) };
+        const { res, solution } = evaluateNode(doc, table, resolveDevice, asked);
+        return { doc, centre: res, solution };
       },
       imposed ? undefined : (doc) => openCircuit({ doc, table, resolveDevice }),
-    ).centre;
-  const res = calculate(held.doc, over);
+    );
+  const { doc: atEnd, centre: res, solution } = calculate(held.doc, over);
   const err = whyUnmeasured(res);
   const items =
     isRead && err !== undefined && res.items
@@ -1446,13 +1498,13 @@ function runRangeEnd(
             calculate(
               withBothWays(held.doc, marked),
               value === undefined ? over : { ...over, [ends[0].param]: value },
-            ),
+            ).centre,
         })
       : res.items;
   const outside = outsideIn(res);
   // The run's warnings ride the report VERBATIM (never merged into the parent's), so the base
   // result's warning contract stays untouched.
-  return {
+  const report: RangeEndReport = {
     name: rangeEnd.name,
     corner: cornerOf(rangeEnd, over),
     set: over,
@@ -1471,4 +1523,13 @@ function runRangeEnd(
     ...(res.nodes ? { nodes: res.nodes } : {}),
     ...assumed,
   };
+  const numbersAt = (design: Pass, typed: Trial): Trial | undefined => {
+    const point = designPointOf(design);
+    const { doc } = sizedDesign(withParams(stated, typed), point);
+    const { set, failed } = setAt(rangeEnd, doc, point.values ?? {});
+    // Two numbers that are equal have one name, so the lines can read other names there.
+    const isSame = structureOrigin(doc) === structureOrigin(held.doc);
+    return isSame && !failed ? numbersApart(atRangeEnd(doc, set), atEnd) : undefined;
+  };
+  return { report, ...(solution ? { solved: { solution, numbersAt } } : {}) };
 }
