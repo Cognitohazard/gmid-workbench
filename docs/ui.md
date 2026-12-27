@@ -409,10 +409,12 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   `Another supply or V(vinp) may give one.` It names the other input of a differential pair, and in other circuits it
   says `Another supply or input voltage may give one.` A link to `Find how far each can go` follows where the
   sheet has a named value that this search can change.
+- **A corner without a result because a feedback loop is missing** has another hint in its place:
+  `Only output resistances hold V(out). Add feedback.` It also shows where the corner leaves the verdict
+  undetermined. The two hints never stand together. `Add feedback` leads to the field `feedback to` of the node.
 - **A required voltage that has moved at the point of the first miss** has a line of its own below the verdict, for
   example `V(out) is 1.669 V at ff, not 0.9 V. Add feedback.` It shows only where output resistances alone hold the
-  node, because the loop that is missing is then the reason for the miss. `Add feedback` leads to the field
-  `feedback to` of the node.
+  node, because the loop that is missing is then the reason for the miss. Its link is the same.
 - **A typed value outside its table** is counted as `to correct`, for example
   `Undetermined at tt · 2 to correct: L of in · L of ld`. The count and the names come from the engine
   (`typedOutside`). Each name leads to its field and puts the cursor there. A value that a block holds

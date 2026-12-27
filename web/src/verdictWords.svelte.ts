@@ -15,6 +15,7 @@ import {
   stopOf,
   PREFERRED,
   noPointLine,
+  nodeWithoutLoop,
   VERDICT_WORDS,
   paramLabel,
   lineText,
@@ -195,21 +196,35 @@ export function verdictWords(o: {
   /** The first point where it is proved that the design has no operating point, or none with a voltage that the
    *  sheet requires, which `text` then gives. The line names it where no requirement fails with a value. */
   const noPointAt = $derived.by(
-    (): { at: ErrorPoint; text?: Line; lines: readonly Line[] } | undefined => {
+    ():
+      | {
+          at: ErrorPoint;
+          text?: Line;
+          lines: readonly Line[];
+          verdict: CompliancePoint['verdict'];
+        }
+      | undefined => {
       for (const r of runs)
         for (const pt of r.points) {
-          if (!fails(pt) || !stopOf(pt.verdict)) continue;
-          const text = noPointLine(pt.verdict!);
-          if (text || pt.verdict?.verdict === 'no-operating-point')
-            return { at: { key: r.key, rangeEnd: pt.rangeEnd }, text, lines: pointLines(r, pt) };
+          const { verdict, rangeEnd } = pt;
+          if (!fails(pt) || !stopOf(verdict)) continue;
+          const text = noPointLine(verdict!);
+          if (text || verdict?.verdict === 'no-operating-point')
+            return { at: { key: r.key, rangeEnd }, text, lines: pointLines(r, pt), verdict };
         }
       return undefined;
     },
   );
+  /** The node that needs a feedback loop, where the corner that decides the verdict has no voltage for it. */
+  const nodeToLoop = $derived.by((): string | undefined => {
+    const at = sheetVerdict === 'non-compliant' ? noPointAt : openPoints[0];
+    return byValues || !at?.verdict ? undefined : nodeWithoutLoop(at.verdict);
+  });
   /** What else can give such a corner an operating point, in a sheet file. The input that has to hold a voltage
-   *  can't, so another one is named. */
+   *  can't, so another one is named. Where a feedback loop is missing, the advice is to add it. */
   const mayGiveOne = $derived.by((): Line | undefined => {
     if (!noPointAt || sheetVerdict !== 'non-compliant' || byValues) return undefined;
+    if (nodeToLoop !== undefined) return undefined;
     const text = (text: string) => ({ kind: 'text', text }) as const;
     // The other input of a differential pair has a name that says enough. Other voltages have none.
     const [input, ...others] = files.rows.outside.filter((row) => row.use === 'input' && row.nodes);
@@ -413,6 +428,9 @@ export function verdictWords(o: {
     },
     get noPointAt() {
       return noPointAt;
+    },
+    get nodeToLoop() {
+      return nodeToLoop;
     },
     get mayGiveOne() {
       return mayGiveOne;

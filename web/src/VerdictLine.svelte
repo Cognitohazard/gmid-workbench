@@ -5,6 +5,7 @@
   // verdictWords.svelte.ts.
 
   import {
+    looseNodeText,
     movedText,
     stopOf,
     IGNORED_HERE,
@@ -95,15 +96,17 @@
   /** Where the line gives a miss of another operating point, with the voltage that names it. */
   const otherAt = $derived(verdict.byValues && missed[0]?.otherPoint ? lineAt(missed[0].at) : null);
   const { lineMarks, points, byValues, lineReasons, partialRun, openPoints } = $derived(verdict);
-  const { noPointAt, mayGiveOne, canFindReach, nearProof, nearHint, verdictPlace } =
+  const { noPointAt, nodeToLoop, mayGiveOne, canFindReach, nearProof, nearHint, verdictPlace } =
     $derived(verdict);
   const { isStopped, noPoint, noValueFor, verdictParts, tightest, leastHeadroom } =
     $derived(verdict);
   const { waitingText, outdatedText, isUpdating } = $derived(verdict);
 
-  /** A required voltage that has moved where the first miss of the line stands, because only output resistances
-   *  hold it there. */
-  const moved = $derived.by(() => {
+  /** The node that only output resistances hold, where the missing loop is the reason for the verdict. No voltage was
+   *  found for it, or its voltage has moved where the first miss of the line stands. */
+  const loose = $derived.by(() => {
+    if (nodeToLoop !== undefined) return { node: nodeToLoop, line: looseNodeText(nodeToLoop) };
+    if (!byValues) return undefined;
     const [first] = missed;
     const where = first && lineAt(first.at);
     const [node] = (where && calculation.errors.at(first.at)?.moved) || [];
@@ -351,10 +354,10 @@
       {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
           {mark}
         />{/each}
-      {#if byValues && moved}
-        <p class="shint" data-moved>
-          <ItemLine line={moved.line} {links} />
-          <button type="button" class="lact" onclick={() => onFeedback(moved.node)}
+      {#if loose}
+        <p class="shint" data-loose>
+          <ItemLine line={loose.line} {links} />
+          <button type="button" class="lact" onclick={() => onFeedback(loose.node)}
             >{FEEDBACK_LINK}</button
           >.
         </p>

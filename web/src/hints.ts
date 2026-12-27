@@ -9,6 +9,7 @@ import {
   CURRENT_ERROR,
   errorShareText,
   lineText,
+  looseNodeText,
   looseText,
   moveText,
   nodeOfName,
@@ -18,6 +19,7 @@ import {
   weakMoveText,
   weakText,
   type Hint,
+  type Line,
   type LooseNode,
   type Move,
   type NodeMoves,
@@ -77,16 +79,21 @@ function valueHtml(name: string): string {
   return own.split('.').length > 2 ? nameHtml(own) : qLabel(sheetFile.withJoinedNames(own));
 }
 
-/** The three parts of a hint, with its names as their rows have them. The name of a transistor stays as it is
- *  written. */
-function partsOf(hint: Hint, transistor?: string) {
-  const html = (line: Hint['before']): string =>
-    line
-      .map(({ kind, text }) =>
-        kind === 'text' || text === transistor ? escapeHtml(text) : valueHtml(text),
-      )
-      .join('');
-  return { beforeHtml: html(hint.before), number: hint.number, afterHtml: html(hint.after) };
+/** A line of the core with its names as their rows have them. The name of a transistor stays as it is written. */
+const htmlOf = (line: Line, transistor?: string): string =>
+  line
+    .map(({ kind, text }) =>
+      kind === 'text' || text === transistor ? escapeHtml(text) : valueHtml(text),
+    )
+    .join('');
+
+/** The three parts of a hint. */
+function partsOf({ before, number, after }: Hint, transistor?: string) {
+  return {
+    beforeHtml: htmlOf(before, transistor),
+    number,
+    afterHtml: htmlOf(after, transistor),
+  };
 }
 
 function looseHint(loose: LooseNode, moves: NodeMoves): RowHint {
@@ -101,7 +108,6 @@ function looseHint(loose: LooseNode, moves: NodeMoves): RowHint {
         row(device, leaves.error / error, errorShareText(error)),
       )
     : moves.moves.flatMap(({ device, by }) => row(device, Math.abs(by / most.by), moveText(by)));
-  const held = `Only output resistances hold ${voltage}.`;
   return {
     ...partsOf(looseText(loose, moves), leaves?.device),
     list: () => ({
@@ -112,7 +118,7 @@ function looseHint(loose: LooseNode, moves: NodeMoves): RowHint {
         : `for ${errorShareText(CURRENT_ERROR)} of a current`,
       columns: ['name', 'number'],
       rows,
-      notes: [{ html: held }],
+      notes: [{ html: htmlOf(looseNodeText(node)) }],
     }),
     feedback: node,
   };

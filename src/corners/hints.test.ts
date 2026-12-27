@@ -7,8 +7,8 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import type { FileSheet } from '../sheet/file';
 import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, ratioMirror } from '../sheet/file/file.fixtures';
-import { sheet, table } from '../sheet/library.fixtures';
-import { ADD_FEEDBACK, fixOf } from '../sheet/describe';
+import { sheet, table, wholeFile } from '../sheet/library.fixtures';
+import { ADD_FEEDBACK, fixOf, nodeWithoutLoop } from '../sheet/describe';
 import type { LinedSheet } from '../sheet/lines';
 import type { DeviceTable } from '../types';
 import { shiftedThreshold, TYPICAL } from './conditions.fixtures';
@@ -136,10 +136,13 @@ describe('the hints about a node that only output resistances hold', () => {
     const bench = benchWith({ p: current(0.8) });
     const fixesOf = (doc: LinedSheet) => {
       const [, slow] = runConditions(doc, bench.n, [TYPICAL, SLOW], bench.deviceOf, TYPICAL);
-      const { verdict, failed } = slow.result!.designPoint!;
-      return { verdict, fixes: failed.map((f) => fixOf(f.cause, f)) };
+      const { designPoint } = slow.result!;
+      const { verdict, failed } = designPoint!;
+      const fixes = failed.map((f) => fixOf(f.cause, f));
+      return { verdict, node: nodeWithoutLoop(designPoint!), fixes };
     };
-    expect(fixesOf(openStage())).toEqual({ verdict: 'undetermined', fixes: [ADD_FEEDBACK] });
+    const missing = { verdict: 'undetermined', fixes: [ADD_FEEDBACK] };
+    expect(fixesOf(openStage())).toEqual({ ...missing, node: 'out' });
     expect(fixesOf(sheet(STAGE)).fixes).not.toContainEqual(ADD_FEEDBACK);
     // In a cascode stage, the voltages of two nodes have no solution together.
     const cascode = 'stages/cascode-cs-amp.json';
@@ -147,7 +150,19 @@ describe('the hints about a node that only output resistances hold', () => {
       ...file,
       imposed: { ...imposed, [feedback!.out]: 'find' },
     }));
-    expect(fixesOf(open)).toEqual({ verdict: 'undetermined', fixes: [ADD_FEEDBACK] });
+    expect(fixesOf(open)).toEqual({ ...missing, node: 'out' });
+    // The node of a block has no row in the sheet that holds the block.
+    const { feedback: _, imposed: __, ...stage } = wholeFile('stages/cs-amp-current-source-load');
+    const ports = { in: 'in', vbp: 'vbp', vdd: 'vdd' };
+    const parent = linesOfFile({
+      formatVersion: 3,
+      title: 'Parent',
+      imposed: { vdd: 1.8, in: 'find', vbp: 'find' },
+      blocks: [{ name: 'a', ref: 'stage', ports }],
+      sheets: [{ name: 'stage', sheet: { ...stage, ports: Object.keys(ports) } }],
+      params: [],
+    });
+    expect(fixesOf(parent)).toEqual({ ...missing, node: undefined });
   });
 });
 

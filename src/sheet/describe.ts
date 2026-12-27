@@ -1029,11 +1029,34 @@ function tableCanHelp(d: SearchData & NoSolutionRead, law: Law): boolean {
 /** The advice about a node that only output resistances hold. */
 export const ADD_FEEDBACK = t`Add feedback.`;
 
+/** The search for the voltage of such a node, where a cause says that it found none. */
+function withoutLoop(c: Cause): SearchData | undefined {
+  switch (c.kind) {
+    case 'no-solution':
+    case 'no-crossing':
+    case 'none-in-range':
+      return c.data.needsFeedback && c.data;
+    case 'no-point':
+      return c.data.members.find(({ needsFeedback }) => needsFeedback);
+    default:
+      return undefined;
+  }
+}
+
+/** The node of the top sheet that needs a feedback loop, where a verdict rests on a search that found no voltage
+ *  for it. A node inside a block is not given, because the sheet can't state its loop. */
+export function nodeWithoutLoop({ failed }: Verdict): string | undefined {
+  for (const { path, cause } of failed) {
+    const search = withoutLoop(cause);
+    if (search && !path.length && !search.path.length) return nodeOfName(search.unknown);
+  }
+  return undefined;
+}
+
 /** What the designer can change where no value of a sheet file is found, and undefined where the reason
  *  names no one change. Where the search held other voltages at trial values, these can be what took a
  *  transistor past the end of its table, so a wider table is no advice. */
 function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line | undefined {
-  if (d.needsFeedback) return ADD_FEEDBACK;
   if (d.ended.kind === 'flat') return undefined;
   if (d.direction?.shown)
     return smallerGates(d.direction.currentSource?.takes, [], d.direction.source, ref);
@@ -3158,6 +3181,7 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
  *  finds one. Where the error of the table leaves a miss open, or a proof rests on a length between
  *  two stored ones, the fix is what settles it (simulateHint). */
 export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
+  if (withoutLoop(c)) return ADD_FEEDBACK;
   switch (c.kind) {
     case 'no-solution':
     case 'no-crossing':
@@ -3178,8 +3202,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
     case 'no-point': {
-      const { members, direction, outside } = c.data;
-      if (members.some(({ needsFeedback }) => needsFeedback)) return ADD_FEEDBACK;
+      const { direction, outside } = c.data;
       if (outside) {
         const { device, quantity, held, asked } = outside;
         const isBelow = asked < held[0];

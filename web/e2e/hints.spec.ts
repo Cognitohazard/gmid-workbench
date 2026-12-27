@@ -6,9 +6,9 @@ import { libraryFile, open, openList } from './helpers';
 // The grey lines that say how far a small error moves a value: a node that only output resistances hold, and
 // typed values that fix a node only weakly. Each has a list and advice that a press follows.
 
-/** The common-source stage of the library without the loop around its output, with a supply from 1.19 V. Its output
- *  then leaves its limit at that end. */
-const stage = () =>
+/** The common-source stage of the library without the loop around its output, with a supply from `least`. At 1.19 V,
+ *  its output leaves its limit. */
+const stage = (least = 1.19) =>
   libraryFile('stages/cs-amp-current-source-load', 'Stage', ({ sheet, design }) => {
     Object.assign(sheet, {
       feedback: undefined,
@@ -18,7 +18,7 @@ const stage = () =>
     Object.assign(design, {
       values: {
         ...design.values,
-        VDD: { value: 1.2, operatingRange: { min: 1.19, max: 1.2 } },
+        VDD: { value: 1.2, operatingRange: { min: least, max: 1.2 } },
         'V(out)': 0.6,
       },
       requirements: { swing: 0.55 },
@@ -41,12 +41,12 @@ test('a node that only output resistances hold leads to its feedback', async ({ 
   await page.keyboard.press('Escape');
 
   // The line under the verdict says where the voltage has gone, and its link opens the same field.
-  const moved = design.page().locator('.sheet:visible [data-moved]');
+  const under = design.page().locator('.sheet:visible [data-loose]');
   await expect(line).toContainText('Non-compliant');
-  await expect(moved).toHaveText(
+  await expect(under).toHaveText(
     /^V\(out\) is [\d.]+\sm?V at .*1\.19\sV, not 0\.6\sV\.\s+Add feedback\.\s*$/,
   );
-  await moved.getByRole('button', { name: 'Add feedback' }).click();
+  await under.getByRole('button', { name: 'Add feedback' }).click();
   const field = out.getByLabel('feedback to');
   await expect(field).toBeFocused();
   await expect(field.locator('option')).toHaveText(['nothing', 'in', 'vbp']);
@@ -67,11 +67,32 @@ test('a node that only output resistances hold leads to its feedback', async ({ 
   await expect(out.locator('.gives')).toHaveText('feedback to in');
   await expect(line).toContainText('Compliant');
   await expect(hint).toHaveCount(0);
-  await expect(moved).toHaveCount(0);
+  await expect(under).toHaveCount(0);
 
   await design.getByRole('button', { name: /^Undo/ }).click();
   await expect(out.locator('.gives')).toHaveText('');
   await expect(hint).toBeVisible();
+});
+
+test('a corner without an operating point asks for the feedback too, and a phone shows its field', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 760 });
+  const { design, row, line } = await open(page, stage(1.1));
+  await expect(line).toContainText('no operating point at VDD = 1.1');
+  const sheet = design.page().locator('.sheet:visible');
+  const under = sheet.locator('[data-loose]');
+  await expect(under).toHaveText(/^Only output resistances hold V\(out\)\.\s+Add feedback\.\s*$/);
+  await expect(sheet.locator('[data-may-give-one]')).toHaveCount(0);
+  await under.getByRole('button', { name: 'Add feedback' }).click();
+  const field = row('node.out').getByLabel('feedback to');
+  await expect(field).toBeFocused();
+  // The head of the sheet stays at the top, and the field has to stand below it.
+  const isOnTop = (el: HTMLElement): boolean => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return document.elementFromPoint(left + width / 2, top + height / 2) === el;
+  };
+  expect(await field.evaluate(isOnTop)).toBe(true);
 });
 
 test('a press on a typed value leaves it open and types the weakly fixed one', async ({ page }) => {
