@@ -5,6 +5,7 @@ import { nameAt, type sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { OTA } from '../e2e/circuit';
 import { countedOf, fileRows } from './filerows';
+import { linesOf, shown } from './filevalues.fixtures';
 import { pairOf } from './pairs.fixtures';
 import { viewedTransistors, viewedValue } from './transistorview';
 
@@ -13,14 +14,21 @@ type FileSheet = sheetFile.FileSheet;
 const FILE = { ...OTA, imposed: { ...OTA.imposed, vinn: 'V_vinp' } } as unknown as FileSheet;
 
 function opened(change: (file: FileSheet) => FileSheet = (file) => file) {
-  const counted = countedOf(pairOf(change(structuredClone(FILE))))!;
-  const rows = fileRows(counted);
+  const { counted, rows, values } = shown(change(structuredClone(FILE)));
   const rowOf = (name: string) =>
     rows.groups.flatMap((g) => g.rows).find((row) => row.name === name)!;
   return {
     entries: (gmIdOf: (name: string) => number | undefined = () => undefined) =>
       viewedTransistors(rows, gmIdOf).map(({ names }) => names.join(', ')),
-    value: (name: string, quantity: string) => viewedValue(counted, rows, rowOf(name), quantity),
+    value: (name: string, quantity: string) =>
+      viewedValue(counted, rows, rowOf(name), quantity, values.howOf),
+    /** The list of a number, one line for each row and sentence. */
+    listOf: (name: string): string => {
+      const shownValue = values.valueFor(name);
+      return shownValue && 'html' in shownValue && shownValue.list
+        ? linesOf(shownValue.list()).join('\n')
+        : '';
+    },
   };
 }
 /** The file with other statements in one transistor. */
@@ -61,38 +69,62 @@ describe('a value', () => {
     expect(value('M1', 'l')).toMatchObject({ number: 5e-7, choice: 'L_M1' });
   });
 
-  it('names the nodes that set a voltage, without the ground', () => {
+  it('names what the calculation read, and leads to the node that it names', () => {
     const { value } = opened();
-    expect(value('M1', 'vds')).toEqual({ setBy: 'V(net1) and V(tail) set it', to: 'node.net1' });
-    expect(value('M1', 'vsb')).toEqual({ setBy: 'V(tail) sets it', to: 'node.tail' });
-    expect(value('M6', 'vgs')).toEqual({ setBy: 'V(ibias) sets it', to: 'node.ibias' });
-    expect(value('M6', 'vsb').setBy).toBe('V(GND) sets it');
+    expect(value('M1', 'vsb')).toEqual({ setBy: 'V(tail) sets it.', to: 'node.tail' });
+    expect(value('M1', 'vds').setBy).toBe('VDD, VGS of M3 and V(tail) set it.');
+    expect(value('M6', 'vsb').setBy).toBe('The source and the body are on one node.');
+    expect(value('M1', 'id')).toEqual({ setBy: 'KCL at node tail sets it.', to: 'node.tail' });
+    expect(value('M6', 'id')).toEqual({ setBy: 'KCL at node ibias sets it.', to: 'node.ibias' });
+    expect(value('M1', 'W')).toEqual({ setBy: 'ID and ID/W set it.', to: 'transistors.0' });
+    expect(value('M1', 'gm').setBy).toBe('gm/ID and ID set it.');
   });
 
-  it('names what sets the current and the width', () => {
+  it('names the table for a gate voltage that follows from a typed gm/ID', () => {
     const { value } = opened();
-    expect(value('M6', 'id')).toEqual({ setBy: 'KCL at ibias sets it', to: 'node.ibias' });
-    expect(value('M1', 'id')).toEqual({ setBy: 'KCL sets it', to: 'transistors.0' });
-    expect(value('M1', 'W').setBy).toBe('L, gm/ID and ID set it');
-    expect(value('M1', 'gm').setBy).toBe('L, gm/ID and ID set it');
+    expect(value('M1', 'vgs')).toEqual({
+      setBy: 'The table at gm/ID, L, VDS and VSB sets it.',
+      to: 'transistors.0',
+    });
+  });
+
+  it('names the same source as the list of the number', () => {
+    const { value, listOf } = opened();
+    for (const name of ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'])
+      for (const quantity of ['W', 'id', 'gm', 'gm_id', 'vgs', 'vds', 'vsb', 'vstar', 'ft']) {
+        const { field, setBy } = value(name, quantity);
+        // A width that another transistor gives names the tie.
+        if (field || (quantity === 'W' && ['M2', 'M4', 'M5'].includes(name))) continue;
+        const list = listOf(`${name}.${quantity}`);
+        const of = `${name}.${quantity}: ${setBy}`;
+        if (setBy!.startsWith('The table'))
+          expect(list, of).toMatch(/^(Read|Its parts are read) from the table/m);
+        else if (/^KCL|node\.$/.test(setBy!)) expect(list, of).toContain(setBy);
+        else
+          for (const part of setBy!.replace(/ sets? it\.$/, '').split(/, | and /))
+            expect(
+              list.split('\n').map((line) => line.split(' | ')[0]),
+              of,
+            ).toContain(part);
+      }
   });
 
   it('names the transistor that another one takes its size from', () => {
     const { value } = opened();
-    expect(value('M2', 'l')).toEqual({ setBy: 'M1 sets it', to: 'transistors.0' });
-    expect(value('M2', 'W')).toEqual({ setBy: 'M1 sets it', to: 'transistors.0' });
-    expect(value('M5', 'W')).toEqual({ setBy: 'M6 sets it: W is 2 × M6', to: 'transistors.5.W' });
+    expect(value('M2', 'l')).toEqual({ setBy: 'M1 sets it.', to: 'transistors.0' });
+    expect(value('M2', 'W')).toEqual({ setBy: 'M1 sets it.', to: 'transistors.0' });
+    expect(value('M5', 'W')).toEqual({ setBy: 'M6 sets it: W is 2 × M6.', to: 'transistors.5.W' });
   });
 
   it('has no field for an equation or a value that the tool finds', () => {
     const equation = opened(stating('M3', { gm_id: '2*gm_id_M1' })).value('M3', 'gm_id');
     expect(equation).toEqual({
-      setBy: 'The equation 2*gm_id_M1 sets it',
+      setBy: 'gm/ID,M1 sets it.',
       to: 'transistors.2.gm_id',
     });
     const found = opened(stating('M3', { gm_id: 'find' })).value('M3', 'gm_id');
     expect(found.field).toBeUndefined();
-    expect(found.setBy).toMatch(/(finds|sets) it$/);
+    expect(found.setBy).toMatch(/(finds|sets) it\.$/);
   });
 
   it('keeps a text with a mistake in its field', () => {
@@ -107,31 +139,14 @@ describe('a value', () => {
     expect(value('M1', 'gm_id').number).toBeUndefined();
   });
 
-  it('names what the row states where that is not gm/ID', () => {
+  it('names the table where the row states the width and not gm/ID', () => {
     const { value } = opened(stating('M6', { gm_id: undefined, W: 1e-6 }));
     expect(value('M6', 'W')).toMatchObject({ number: 1e-6 });
-    expect(value('M6', 'gm_id').setBy).toBe('L, W and ID set it');
+    expect(value('M6', 'gm_id').setBy).toBe('The table at ID/W, L and VSB sets it.');
   });
 
-  it('names the gate voltage where the row states only the length', () => {
-    // The n-channel transistor of an inverter sets the voltage of the common gate.
-    const { value } = opened((file) => {
-      const lengthOnly = stating('M3', { gm_id: undefined })(file);
-      const [M1, , M3] = lengthOnly.transistors!;
-      return {
-        ...file,
-        imposed: { vdd: 'VDD' },
-        required: { 'V(out)': 0.9 },
-        transistors: [
-          { ...M1, d: 'out', g: 'in', s: 'gnd', id: 'IB' },
-          { ...M3, d: 'out', g: 'in' },
-        ],
-        elements: [],
-        equations: [],
-        checks: [],
-      };
-    });
-    expect(value('M3', 'gm_id').setBy).toBe('L and VGS set it');
-    expect(value('M3', 'W').setBy).toBe('L, VGS and ID set it');
+  it('names nothing for a value that has no number', () => {
+    const { value } = opened(stating('M3', { gm_id: undefined }));
+    expect(value('M3', 'W')).toEqual({ to: 'transistors.2' });
   });
 });

@@ -142,6 +142,24 @@ export function pointScope(values: Record<string, number>): Scope {
   return scope;
 }
 
+/** How the values at one operating point give a derived quantity: the form that they can compute (derivedForm),
+ *  and the number of each name in it that is no constant. Undefined for a quantity that they hold. */
+export function definitionAt(
+  values: Readonly<Record<string, number>>,
+  key: string,
+): { readonly expr: string; readonly reads: Readonly<Record<string, number>> } | undefined {
+  const has = (n: string): boolean => Object.hasOwn(values, n);
+  const form = has(key) ? undefined : derivedForm(key, has);
+  if (!form) return undefined;
+  const { src: expr } = form.compiled;
+  const scope = pointScope(values);
+  const reads = namesOf(expr).flatMap((n) => {
+    const value = scope.resolve(n);
+    return typeof value === 'number' ? [[n, value] as const] : [];
+  });
+  return { expr, reads: Object.fromEntries(reads) };
+}
+
 /**
  * A derived quantity a table computes by a fallback rather than its definition: the quantity, the
  * column(s) it lacks, the form used instead, and what that costs. A result evaluated on the table
@@ -184,14 +202,25 @@ export function derivedFallbacks(
   scalars: Record<string, number> = {},
 ): FallbackNote[] {
   const has = tableHolds(grid, scalars);
-  const out: FallbackNote[] = [];
-  for (const quantity of DERIVED_FORMS.keys()) {
-    if (BASE_KEYS.has(quantity) && grid.quantities.has(quantity)) continue;
-    const f = derivedForm(quantity, has)?.fallback;
-    if (f && !f.whereRead) out.push({ quantity, missing: f.without, form: f.expr, says: f.says });
-  }
-  return out;
+  return fallbacksWith(has, (q) => BASE_KEYS.has(q) && grid.quantities.has(q), false);
 }
+
+/** The fallbacks at one operating point whose note is owed only where something reads the quantity, such as
+ *  the stand-in for the slope of the flicker noise. `has` tells what the point holds (see derivedForm). */
+export const fallbacksWhereRead = (has: (name: string) => boolean): FallbackNote[] =>
+  fallbacksWith(has, has, true);
+
+const fallbacksWith = (
+  has: (name: string) => boolean,
+  isStored: (name: string) => boolean,
+  whereRead: boolean,
+): FallbackNote[] =>
+  [...DERIVED_FORMS.keys()].flatMap((quantity) => {
+    const f = isStored(quantity) ? undefined : derivedForm(quantity, has)?.fallback;
+    return f && !!f.whereRead === whereRead
+      ? [{ quantity, missing: f.without, form: f.expr, says: f.says }]
+      : [];
+  });
 
 /**
  * The notes a table owes every figure read on it for the identity fields its file did not

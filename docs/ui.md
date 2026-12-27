@@ -415,9 +415,11 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   leads to the card of that block, and the cursor stays where it is. More than six values show the first five and `3 more`, which opens
   the rest.
 - **A borderline design** shows its miss in the same form, with ◐ in place of the ✗. One hint follows after
-  the last dot, and it says what to simulate (`nearHint`). The hint names one transistor where the length of
+  the last dot, and it says what settles the verdict, mostly what to simulate (`nearHint`). The hint names one transistor where the length of
   that transistor gives most of the error. In `simulate the design to find out`, the words `the design` open the
-  netlist export. After a value that misses its typed range, the hint is a sentence of its own. A design without sizes gets the point to add to the table instead. Where the tool found no
+  netlist export. After a value that misses its typed range, the hint is a sentence of its own. A design without
+  sizes gets the point to add to the table instead. A miss at another operating point gets a requirement that chooses
+  one of the points (see [several operating points](#several-operating-points)). Where the tool found no
   node voltage or no operating point, the line says so, for example
   `Borderline at tt · ◐ no V(tail) found, but the table error allows one`.
 - **A verdict that waits for the table error** reads `Calculating`, and the badge reads `— calculating`. The
@@ -610,9 +612,11 @@ transistors in the Design tab. The fields are the ones of the Design tab, so a c
 other. A gm/ID has no unit here either. `Undo` stands at the right end of the heading `Choices`, because a range has
 no field in the Design tab. The choices get more width than the targets, because each has two fields.
 
-- **The tick under `may change`** lets a choice take each value of its range. Every tick is on at first. Without its tick, the choice
-  keeps its number. The row then shows this number in one field, with `stays` behind it, and no range. The tick
-  is [stored in the design](sheet-format.md#the-entries-of-values).
+- **The tick under `may change`** lets a choice take each value of its range. Every tick is on at first. Without its
+  tick, the choice keeps its number. The row then shows this number in one field, with `stays` behind it, and no
+  range. The tick is [stored in the design](sheet-format.md#the-entries-of-values). It stays off while you clear the
+  number and type another one. The line counts the empty field as `1 left to set`, because the question needs the
+  number.
 - **A tick that has to stay** gives the reason under its row on a click. A value on `find` has no number that could
   stay. One choice has to change, because with none the question is that of `This design`.
 - **`now`** is the number of the open design. It is no field here, because it belongs to `This design`.
@@ -836,9 +840,10 @@ One length can be left to the requirements. [The search](#a-length-found-from-th
 shortest length at which they pass, or the longest where the design has the goal `{ "max": "L_in" }`. It
 starts by itself, and these rules hold:
 
-- Under the field stands the requirement that sets the length, for example `Av sets it`. The name leads to
-  its row. While the search runs, the line reads `6 tried · stop`, and after a stop `out of date · find
-again`. After a reload it reads `found`, because the design holds the length and not its reason.
+- Under the field stands the requirement that sets the length, for example `Av sets it`. A press on these
+  words opens [the reason](#a-length-found-from-the-requirements). While the search runs, the line reads
+  `6 tried · stop`, and after a stop `out of date · find again`. After a reload it reads `found`, because the
+  design holds the length and not its reason.
 - A grey line under the row can say that a length between two of the table could pass too, for example
   `A length near 850 nm could pass too. Simulate it to find out.` Nothing is wrong there, so it has no
   warning colour. It has no button, because a simulator makes the table. Where a length of another
@@ -904,14 +909,13 @@ V_GS and V_DS, `Nodes` has the voltages, and a requirement has its value and its
 hold:
 
 - A value that the tool finds stands on the sunk ground of its field, in place of `find`.
-- A number that is not calculated is a hatch. On hover, on focus and for a screen reader, it says what
-  it waits for, for example `waits for gm/ID of M1`. With more than two reasons, it gives the first two
-  and a count, such as `and 2 more`. Where a search finds no solution, it names the node, as in
-  `waits for V(tail)`. Where nothing defines a name, it names it, as in `waits for nope`. Where the entry
-  of a part has a mistake, it names the part, as in `waits for M1`. Without a
-  table it says `not calculated, because transistor M3 has no table`. Where currents only leave a node,
-  it says `not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it
-there`.
+- A number that is not calculated is a hatch. A press on it opens a list with one sentence, which says what it
+  waits for, for example `This waits for gm/ID of M1.` A screen reader reads the same words. With more than
+  two reasons, it gives the first two and a count, such as `and 2 more`. Where a search finds no solution, it
+  names the node, as in `This waits for V(tail).` Where nothing defines a name, it names it, as in `This waits
+  for nope.` Where the entry of a part has a mistake, it names the part, as in `This waits for M1.` Without a
+  table it says `Not calculated, because transistor M3 has no table.` Where currents only leave a node, it
+  says `Not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it there.`
 - A number of the design has its address as its name, such as `M1.gm_id`. The Sensitivity tab and the Sweep
   tab say `gm/ID of M1`.
 - A sentence names a value that the tool found as its row does. If the row of an input shows V(in) and not
@@ -938,8 +942,53 @@ the rules of the calculation. These rules hold on the screen:
   source and can move V(out) by up to 4.83 mV. The current into the body is not included. Load a table with V_GS
   down to −600 mV.` Several switches that move one node have one warning together. It names three of them at most.
 
-**The capacitance of a node opens the list of its parts.** `C(mir)` has a dotted underline in an equation
-(`Equation.svelte`), and its list stands just below it (`SumList.svelte`). These rules hold:
+**A press on a calculated number opens how it was calculated** (`FileValue.svelte`, `sumlist.ts`). The list
+stands just below the number (`SumList.svelte`). W of `M1`, for example, reads:
+
+| W of M1 | | 1.587 µm |
+|-|-|-|
+| I<sub>D</sub> / (I<sub>D</sub>/W) | | |
+| I<sub>D</sub> | KCL at node tail | 10 µA |
+| I<sub>D</sub>/W | table at gm/ID 15, L 500 nm, V<sub>DS</sub> 692.6 mV, V<sub>SB</sub> 486.3 mV | 6.3 µA/µm |
+
+These rules hold:
+
+- **The list shows the calculation that gave the number.** Its equation and its parts come
+  [with the result](sheet-format.md#the-calculation-of-a-number), and the screen never writes an equation of
+  its own. Otherwise a list could show a correct equation that the tool did not use.
+- **A new calculated number comes with its list.** These have one now: W, I_D, V_GS and V_DS of a transistor,
+  the voltage of a node, the value and the margin of a requirement, the result of an equation, and each number
+  of an operating point under `Details`. A number that you typed has none.
+- The head has the name and the number as the row shows it. A gain in dB also has its ratio, for example
+  `= 30.54`, because the equation reads the ratio.
+- Each part has one row with its name and its number. A transistor in the head is not named again in the rows,
+  as long as every part belongs to it.
+- A sentence below the rows says what the equation does not say: `KCL at node tail sets it.`, `V(out) is the
+  voltage where KCL holds.` or `Read from the table of nch at this point.` The list of a read of the table has
+  no equation. Its rows are the point of the read. For a closed switch, the sentence is `No current flows into
+  V(out).` at the node behind it, and `M1 carries no current.` at its I<sub>D</sub> and gm.
+- A quantity that no column of the table holds, such as f_T or r_o, shows its definition as the equation, in the
+  form that the tool used. The sentence then gives the point, for example `Its parts are read from the table of
+  nch at gm/ID 15, L 500 nm, VDS 692.6 mV, VSB 486.3 mV.` The gm there can differ from that of the row in the
+  fourth digit, because the row has gm/ID × I<sub>D</sub>. I<sub>D</sub>/W shows I<sub>D</sub> and W of the
+  transistor in the table, because the width of the design follows from it.
+- A current density reads in µA/µm, in a list and under `Details`.
+- The list of a requirement is about the point that the row shows, and the head names that point where it is not
+  the design on the screen, for example `at ss · −40 °C`. Numbers of two points never stand in one list.
+- Only a press opens the list of a number, because the numbers of a row stand close together and the pointer
+  crosses many of them. A number has no mark at rest. A dotted underline shows under the pointer and with the
+  focus.
+- A second press, a press elsewhere and Escape close the list. The focus then stays on the number. Only one
+  list is open at a time.
+- The Tab key goes to the first number of a row, and the left and right arrow keys go to the others. A sheet
+  has many numbers, and the Tab key would otherwise stop at each one.
+- The last line of the list of a node is `type a value` where the node takes one. It opens the field.
+- The list stays inside the window. Its words wrap, and its numbers do not.
+- ± and its reason stay a press of their own beside the number (`ErrorReason.svelte`), because they say how
+  exact the number is and not where it comes from.
+
+**The capacitance of a node in an equation opens the list of its parts.** `C(mir)` has a dotted underline
+there (`Equation.svelte`), because nothing else on the screen has its number. These rules hold:
 
 - The focus opens the list, and so does the pointer after 150 ms on the name. So the list stays closed
   while the pointer only crosses the name. It closes when they leave. A click or a tap keeps it open
@@ -962,9 +1011,6 @@ no Cdg. Cgd stands in its place.`
   the reason names the part or the column.
 - A part below 1 fF still reads in femtofarads, for example `0.6102 fF`, because the formatter has no
   smaller prefix.
-
-The list takes its columns as data (`sumlist.ts`), so another list of what makes up a number uses the same
-component.
 
 **The line under the title always says what stops the numbers.** It gives the first of these that the sheet
 has, and each name leads to its field or its row:
@@ -1176,18 +1222,40 @@ the line under the title names the others:
 - `2 more operating points` opens a list under the line. The list is closed at first, because the verdict does not
   depend on it.
 - One or two sentences above the list say why the sheet shows this point, for example `The sheet shows the one with
-every transistor in its stated region.` If each point misses something, they are `None of them meets every
-requirement. The sheet shows the one that misses the least.`
+  every transistor in its stated region.` If each point misses something, they are `None of them passes. The
+  sheet shows the one that misses the least.`
 - The list has one row for each node whose voltage differs by more than 1 mV, with the largest difference first. The
   column `shown` stands first. A row `supply current` follows where that current differs by more than a factor
   of 10, as it does in a bias circuit that can stay off.
 - Where the sheet is checked at several conditions, the condition follows the voltages, for example `at ss, −40 °C`.
   In the table of the conditions, the detail of a row gives the number of the points.
 
-Where the sheet permits more than one point, it shows none of them. The line says how many there are, the list has no
-column `shown`, and the sentence above it says what chooses one: `Add a requirement on V(outn) to choose one.` If
-several nodes differ by the same amount, the list begins with the node that this sentence names. The reasons under
-`why` don't repeat this, and the line has no `why` where nothing else stands there.
+Where a sheet with typed sizes permits more than one point, it shows none of them. The line says how many there are,
+the list has no column `shown`, and the sentence above it says what chooses one: `Add a requirement on V(outn) to
+choose one.` If several nodes differ by the same amount, the list begins with the node that this sentence names. The
+reasons under `why` don't repeat this, and the line has no `why` where nothing else stands there.
+
+Where the tool found the sizes, the sheet shows the point at which it found them. Its numbers stay also where several
+points pass, because the sizes are of that point. The sentence above the list is `The sheet shows the one at which the
+tool found the sizes.` If only a different point passes, the tool finds the sizes again there, and the sheet shows that
+point. If the tool can't find them there, the next sentence names the point: `Only the one at V(a) = 157.9 mV passes.`
+
+Where another point misses by less than its table error, the verdict is borderline. The line gives the miss of that
+point with its numbers, and the voltage that names the point:
+
+`Borderline at tt · ◐ V(b) 17.19 mV ± 57 % / 22 mV −22 % at another operating point, V(a) = 1.2 V · add a requirement on
+V(a) to choose one · 2 more operating points`
+
+- The hint names no simulation, because a simulation can also show that both points pass. The sheet is then
+  undetermined. A requirement settles it in each case.
+- The count has no voltages here, because the miss names the point. The list under the line has them.
+- With several conditions, the condition follows the voltage, for example `V(a) = 1.2 V, at ss, −40 °C`.
+- The row of the requirement shows ✓, because the numbers in the panel are of the point that passes.
+
+A value that you typed can miss there too, for example a gm/ID that gives a width. The line then has the word `typed` in
+place of a limit, and no percentage, because the value can be off to both sides:
+`gm/ID of M6 11.98 ± 12 % / typed 12 at another operating point, V(b) = 1.67 V`. The two numbers never read the same, so the
+first one gets as many digits as it needs. A typed current reads `drain current of M6`, and a required voltage reads `V(c)`.
 
 A requirement does not choose a point in two cases, and this sentence is then left out. The line gives the reason:
 
@@ -1201,9 +1269,10 @@ one of several that passes. The error of the tables is not compared for this, so
 - With one point found, the line says `Undetermined at tt · another operating point is possible`. The sheet still
   shows the numbers there, with a missed requirement in red.
 - With several, it says `Undetermined at tt · 3 operating points, and another one is possible`, and the sheet shows
-  none of them. The sentence above the list is `None of them meets every requirement.` or `Only the 1st meets every
-requirement, and the circuit can leave it.` The point that passes then stands first in the list.
-- The reason opens from `why`. It names the voltages that were not tried.
+  none of them. The sentence above the list is `None of them passes.` or `Only the 1st passes, and the circuit can
+  leave it.` The point that passes then stands first in the list.
+- The reason opens from `why`. It names the voltages that were not tried. If a transistor would be outside its table
+  there, it says so: `Another operating point is possible where V_SB of M2 is above 0.9 V, outside its table.`
 
 **A point that the circuit leaves.** At the balanced point of a latch, the smallest disturbance grows. The sheet still
 shows the numbers there, because a designer sizes a latch with them. The line says so in place of the headroom:
@@ -1219,7 +1288,7 @@ shows the numbers there, because a designer sizes a latch with them. The line sa
   calculation](sheet-format.md#several-operating-points) cannot show that.
 
 If the tool could not try every voltage, a note under Details says that another operating point is possible. It stands
-there if the shown point meets every requirement, and the calculation does not show that the circuit leaves it.
+there if the shown point passes, and the calculation does not show that the circuit leaves it.
 
 ### How far a value from outside can go
 
@@ -1268,6 +1337,23 @@ A found length on its limit takes no warning colour, because the preferred end p
 range sets the length, the line under the field reads `your range sets it`. When the table ends first, it
 reads `no requirement limits it`. The texts never say that a length is the shortest possible, because one
 between two lengths of the table could pass.
+
+**A press on that line opens why the search took this length** (`foundList` in `sumlist.ts`). The field takes
+the press on the number itself, because you can type there. The list compares two lengths of the table by the
+one requirement that decided:
+
+| L of ldr, the shortest that passes | | 1 µm |
+|-|-|-|
+| 1 µm | offset 9.211 mV ≤ 10 mV | +8 % |
+| 700 nm | offset 10.23 mV ≤ 10 mV | −2 % |
+
+- The first row is the found length, and the second one is the next length toward the shortest, or toward the
+  longest where the design asks for that. The numbers are those of the search, so the list starts no
+  calculation.
+- The name of the requirement leads to its row. Where several conditions are checked, the row also names the one
+  that decided.
+- Where no requirement limits the length, one row reads `the shortest in the table` or `the end of your range`.
+  Where the design has no answer at the next length, that row gives the reason in place of the numbers.
 
 **The search starts by itself**, because one change must take one click (`lengthSearch.svelte.ts`).
 It starts when you finish an edit, and when the tables or the checked conditions change. A new edit cancels
@@ -1341,7 +1427,9 @@ gives the margin of the requirement that binds. Where no margin was read, it giv
 detail lines of the reason and its fix open from `why`. A row with nothing more to say has no `why`.
 For a circuit without an operating point, the detail has the words of the line under the title, and
 `why` holds the whole reason. Where the circuit has several operating points at a condition, their number follows
-the margin, for example `saturation of M1 +193 mV · 3 operating points`.
+the margin, for example `saturation of M1 +193 mV · 3 operating points`. Where a requirement is missed at a point that
+the sheet does not show, the detail gives that margin, as in `V(b) −22 % at another of 3 operating points`. For a typed
+value it gives both numbers, as in `gm/ID of M6 11.98 / typed 12 at another of 3 operating points`.
 
 A block card shows the worst verdict of its own block over every point that is checked (`blockOver` in
 `src/corners/index.ts`). It counts only the requirements of that block, so the card that fails shows
@@ -1557,7 +1645,10 @@ device has several. The device that the header selects stays as it is, because a
 the sheets. The line under the title of the sheet stands above the charts too (`VerdictLine.svelte`), so you see what a change does to the requirements.
 
 **Only a choice has a field** (`transistorview.ts`). Each other value is sunk. When you point at it, it
-names what sets it, for example `V(net1) and V(tail) set it.` A click on it leads there in the sheet. The
+names what sets it, for example `KCL at node tail sets it.` or `The table at gm/ID, L, VDS and VSB sets it.`
+A click on it leads there in the sheet. The sentence comes from the same record as
+[the list of the number](#the-design-tab-of-a-sheet-with-a-circuit), so the two always name one source. A
+length or a width that follows another transistor names that one. The
 fields are those of the sheet, so they take the same expressions and give the same messages. A text with a
 mistake stays in its field, in red. An equation such as `M3.gm_id` takes the field away, because the value
 is then no choice.

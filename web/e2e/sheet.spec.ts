@@ -950,7 +950,7 @@ test('design sheet: a value whose search fails has no number, nor has what reads
   await expect(outcome(requirement(sp, 'z'))).toHaveAccessibleName('not calculated');
   const equation = (i: number) => sp.locator(`[data-row="equations.${i}"]`);
   for (const i of [0, 1])
-    await expect(equation(i).getByRole('img', { name: /waits for x$/ })).toBeVisible();
+    await expect(equation(i).getByRole('button', { name: /waits for x$/ })).toBeVisible();
   await expect(equation(2)).toContainText('20\u00a0µ');
 
   // Each point of a sweep is a design of its own, so the failed search does not stop it.

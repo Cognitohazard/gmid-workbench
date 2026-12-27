@@ -27,7 +27,7 @@ export interface Choice {
   readonly value?: number | typeof FIND;
   /** The values that the designer accepts. An end that is left out sets no limit. */
   readonly range: FileRange<number>;
-  /** Whether the design holds the number. */
+  /** Whether the design holds the number, also while its field is empty. */
   readonly isHeld: boolean;
   /** Whether the number lies in the range. One that is held has no range to be in, and a value that is still to
    *  set or to find is not outside. */
@@ -68,7 +68,7 @@ export function choicesOf(
     const { by, value, range: ends, held } = statedAt(pair, path);
     if (by === FIND) return [];
     const range = numbersIn(ends);
-    const isHeld = held.held === true && typeof value === 'number';
+    const isHeld = held.held === true && value !== FIND;
     const isOpen = isEndless(count, at);
     const of = quantityOf(name);
     return [

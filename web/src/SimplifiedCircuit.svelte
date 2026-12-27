@@ -14,8 +14,8 @@
   import FileValue from './FileValue.svelte';
   import { idOf, type FieldView } from './filefields';
   import type { CountedFile, SimplifiedRow } from './filerows';
-  import { nameHtml, type FileValues } from './filevalues';
-  import { asTool, htmlPlain, qLabel } from './labels';
+  import type { FileValues } from './filevalues';
+  import { asTool, nameHtml, qLabel } from './labels';
   import {
     drainOfDesign,
     freePlaces,
@@ -218,7 +218,7 @@
                     >{formatDisplay(value, report.units?.[name], undefined, false, true)}</span
                   >{/if}</td
               >
-              <td><FileValue what={htmlPlain(what)} value={values.valueFor(name)} /></td>
+              <td><FileValue {what} value={values.valueFor(name)} /></td>
             </tr>
             {#if value === undefined}
               <tr data-why={name}>

@@ -348,7 +348,7 @@ export function join(
     const held = asValue(values[address]);
     if (held.value === undefined && !held.range && !held.operatingRange) continue;
     const place = placeIn('values', address);
-    if (held.held && typeof held.value !== 'number')
+    if (held.held && held.value === FIND)
       report(
         { ...place, path: [...place.path, 'held'] },
         `${wordsOf(address)} has no number to hold. ${unused('mark for it')}`,

@@ -221,7 +221,7 @@ function accepted(before: Pair, after: Pair, path: EntryPath): Change {
 }
 
 /** The change from `before` to `after`, with the limits that follow it, or why it is not made. */
-function changed(before: Pair, after: Pair | Refused, path: EntryPath): Change {
+export function changed(before: Pair, after: Pair | Refused, path: EntryPath): Change {
   const next = 'refused' in after ? after : withLimits(before, after);
   return 'refused' in next ? next : accepted(before, next, path);
 }
@@ -442,22 +442,33 @@ function withoutNumber(pair: Pair, path: EntryPath): Pair {
       param.value === undefined ? pair : inSheet(pair, [...paramAt!, 'value'], undefined);
     return inDesign(from, address, others);
   }
-  if (list === 'required' || (list === 'transistors' && key !== 'L'))
-    return withoutStatement(pair, path);
+  if (list === 'required') return withoutStatement(pair, path);
+  if (list === 'transistors' && key !== 'L') {
+    // The range stays where the transistor still needs a quantity, because a number comes back to this one.
+    const free = withoutStatement(pair, path);
+    const isOwn = (place: StatementPlace): boolean =>
+      place.list === list && place.name === at(sheet, [list, name, 'name']) && place.key !== 'L';
+    return isLeftIn(free, isOwn) ? inDesign(free, address, others) : free;
+  }
   if (list === 'imposed') {
     // The inputs of a pair stay together, and a node that has no other voltage stays held. Only the number is
     // left to set then.
     if (hasFollowers(pair, String(name)))
       return inDesign(inSheet(pair, path, null), address, others);
     const free = withoutStatement(pair, path);
-    const { lines } = readSheet(free.sheet, free.design);
-    const isMissed = ({ at: place }: { at: StatementPlace }): boolean =>
-      !place.sheet && place.list === 'imposed' && place.name === name;
-    if (!lines || !countStatements(lines).left.some(isMissed)) return free;
+    if (!isLeftIn(free, (place) => place.list === list && place.name === name)) return free;
     return inDesign(inSheet(pair, path, null), address, others);
   }
   const from = by === undefined ? pair : inSheet(pair, path, undefined);
   return { ...from, design: withHeld(design, address, others) };
+}
+
+/** Whether one of these places of the sheet itself is left to set. */
+function isLeftIn({ sheet, design }: Pair, isOne: (place: StatementPlace) => boolean): boolean {
+  const { lines } = readSheet(sheet, design);
+  return (
+    !!lines && countStatements(lines).left.some(({ at: place }) => !place.sheet && isOne(place))
+  );
 }
 
 /** Whether another held node has the voltage of `node`. */

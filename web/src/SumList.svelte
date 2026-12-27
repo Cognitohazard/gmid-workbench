@@ -4,11 +4,12 @@
 </script>
 
 <script lang="ts">
-  // A small list that opens under a word: what it is about with its number, one row for each part, and
-  // what a number marked ≈ rests on. It stands in the top layer, so no panel cuts it off. Escape and a
-  // press outside it close it.
+  // A small list that opens under a name or a number: what it is about with its number, the equation that
+  // gave the number, one row for each part, and sentences such as what a number marked ≈ rests on. It stands
+  // in the top layer, so no panel cuts it off. Escape and a press outside it close it.
+  import Equation from './Equation.svelte';
   import { placeUnder } from './popover';
-  import type { SumList } from './sumlist';
+  import type { SumLink, SumList } from './sumlist';
 
   let {
     list,
@@ -19,7 +20,7 @@
     onLeave,
   }: {
     list: SumList;
-    /** The word that it opens under. */
+    /** The word or the number that it opens under. */
     anchor: HTMLElement;
     label: string;
     onClose: () => void;
@@ -48,19 +49,37 @@
       if (closeOpen === close) closeOpen = undefined;
     };
   });
-  // A new number can change the width of the list.
+  // A new number can change the size of the list, and so does its equation when it takes several lines.
+  // The list moves in the next frame, because a change of size inside the observer's callback is reported
+  // as an error of the page.
   $effect(() => {
-    void list;
+    if (!box) return;
     place();
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(place);
+    });
+    observer.observe(box);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   });
 
   function onKey(e: KeyboardEvent): void {
     if (e.key !== 'Escape') return;
     e.stopPropagation();
+    // The focus goes back to the number from a link of the list.
+    if (box?.contains(document.activeElement)) anchor.focus();
     onClose();
   }
   function onDown({ target }: PointerEvent): void {
     if (!box?.contains(target as Node) && !anchor.contains(target as Node)) onClose();
+  }
+  function go(e: MouseEvent, { open }: SumLink): void {
+    onClose();
+    open(e);
   }
 </script>
 
@@ -70,6 +89,12 @@
   onscrollcapture={place}
   onresize={place}
 />
+
+{#snippet words(cell: string | SumLink)}{#if typeof cell === 'string'}{@html cell}{:else}<button
+      type="button"
+      class="link"
+      onclick={(e) => go(e, cell)}>{@html cell.html}</button
+    >{#if cell.restHtml}&nbsp;{@html cell.restHtml}{/if}{/if}{/snippet}
 
 <!-- What the list stands in can open on a click, and a click on the list is not for it. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -83,27 +108,37 @@
   onpointerenter={onEnter}
   onpointerleave={onLeave}
 >
-  <table>
-    <thead>
-      <tr>
-        <th scope="col" colspan={list.columns.length - 1}
-          >{@html list.nameHtml} <span class="words">{@html list.wordsHtml}</span></th
-        >
-        <td class="number">{@html list.totalHtml}</td>
-      </tr>
-    </thead>
+  <table class="head">
     <tbody>
-      {#each list.rows as cells, i (i)}
-        <tr>
-          {#each list.columns as column, k (k)}
-            {#if column === 'name'}<th scope="row">{@html cells[k]}</th>
-            {:else}<td class={column}>{@html cells[k]}</td>{/if}
-          {/each}
-        </tr>
-      {/each}
+      <tr>
+        <th scope="col"
+          >{@html list.nameHtml}{#if list.wordsHtml}<span class="words"
+              >{@html ` ${list.wordsHtml}`}</span
+            >{/if}</th
+        >
+        {#if list.totalHtml !== undefined}<td class="number">{@html list.totalHtml}</td>{/if}
+      </tr>
     </tbody>
   </table>
-  {#each list.notes as note (note)}<p>{@html note}</p>{/each}
+  {#if list.equation !== undefined}
+    <div class="equation"><Equation expr={list.equation} title="" /></div>
+  {/if}
+  {#if list.rows.length}
+    <table class="parts">
+      <tbody>
+        {#each list.rows as cells, i (i)}
+          <tr>
+            {#each list.columns as column, k (k)}
+              {#if column === 'name'}<th scope="row">{@render words(cells[k])}</th>
+              {:else}<td class={column}>{@render words(cells[k])}</td>{/if}
+            {/each}
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  {#each list.notes as { html, isNear } (html)}<p class:near={isNear}>{@html html}</p>{/each}
+  {#if list.link}<p>{@render words(list.link)}</p>{/if}
 </div>
 
 <style>
@@ -112,10 +147,13 @@
     position: fixed;
     inset: auto;
     box-sizing: border-box;
-    max-width: calc(100vw - var(--s-2));
+    max-width: min(32rem, 100vw - var(--s-2));
+    max-height: calc(100dvh - var(--s-2));
     margin: 0;
     padding: var(--s-1) var(--s-3) var(--s-2);
+    overflow: hidden auto;
     font: var(--t-row);
+    text-align: left;
     white-space: normal;
     cursor: auto;
     color: var(--ink);
@@ -125,14 +163,22 @@
     box-shadow: 0 4px 16px var(--shadow);
   }
   table {
+    width: 100%;
     border-collapse: collapse;
   }
+  .head {
+    border-bottom: 1px solid var(--ink);
+  }
   tr + tr,
+  .equation + .parts,
   p {
     border-top: 1px solid var(--rule);
   }
-  thead tr {
-    border-bottom: 1px solid var(--ink);
+  .head + p {
+    border-top: 0;
+  }
+  .equation {
+    padding: var(--s-1) 0;
   }
   th,
   td {
@@ -144,17 +190,19 @@
     font-weight: 600;
   }
   .words {
-    font-weight: 400;
     color: var(--muted);
   }
-  thead .words {
+  .head .words {
     margin-left: var(--s-1);
+    font-weight: 400;
   }
-  /* The room that the head leaves goes to the last columns, so the first ones stay together. */
-  tbody th,
-  td.words {
-    width: 1px;
+  /* The names and the sums keep their width, and the words take several lines. */
+  .parts th,
+  td.sum {
     white-space: nowrap;
+  }
+  .parts th:not(:last-child) {
+    width: 1px;
   }
   .number {
     padding-right: 0;
@@ -164,7 +212,22 @@
   }
   p {
     margin: 0;
-    padding-top: var(--s-1);
+    padding: var(--s-1) 0;
+    color: var(--muted);
+  }
+  p.near {
     color: var(--near);
+  }
+  .link {
+    padding: 0;
+    font: inherit;
+    color: var(--accent);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.3em;
   }
 </style>

@@ -3,6 +3,7 @@
 
 import { MARGIN_SNAP_REL } from '../constants';
 import {
+  BARE_UNITS,
   UNIT_SPACE,
   formatDisplay,
   formatQuantity,
@@ -177,6 +178,21 @@ export interface WithinError extends Pick<CheckMargin, 'region' | 'transistor'> 
   readonly limit: number;
   readonly error: { readonly error: number };
   readonly unit?: string;
+}
+
+/** The two sides of a typed value that does not hold, `792.6 mV` and `790 mV`. The value has as many digits as tell it
+ *  apart from the typed one. */
+export function typedTexts({ lhs, rhs, unit }: { lhs: number; rhs: number; unit?: string }): {
+  value: string;
+  typed: string;
+} {
+  const isBare = unit === undefined || BARE_UNITS.has(unit);
+  const text = (v: number, digits: number): string =>
+    withMinus(isBare ? plainNumber(v, digits) : formatQuantity(v, spellUnit(unit), digits));
+  let digits = 4;
+  const typed = text(rhs, digits);
+  while (digits < 15 && text(lhs, digits) === typed) digits++;
+  return { value: text(lhs, digits), typed };
 }
 
 /** The two as a reader sees them, `+0.4 %` and `1.1 %`, or `+4 mV` and `6 mV` for the headroom of a

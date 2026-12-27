@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { slopesAt, stepped, type Misses } from './step';
+import { slopesAt, slopeTolerance, stepped, type Misses } from './step';
 
 /** A tolerance of 1e-6 of the size of a value. */
 const tolerance = (x: number): number => 1e-6 * Math.abs(x);
@@ -42,6 +42,19 @@ describe('the solution of relations that changed by very little', () => {
     expect(found![0]).toBeCloseTo(1.002, 8);
     expect(found![1]).toBeCloseTo(1.997, 8);
     expect(reads).toBeLessThanOrEqual(10);
+  });
+
+  it('is found for a node that sits a few nV below its supply', () => {
+    // The ratio of a leakage to the current of a transistor, which grows with its V_DS. The supply is 1 V.
+    const off = 3e-9;
+    const misses: Misses = ([x]) => (x < 1 ? [off / (1 - x) - 1] : undefined);
+    const known = [1 - 1.0001 * off];
+    const at = (forSlope: (x: number) => number) =>
+      stepped(known, misses, slopesAt(known, misses, forSlope)!, tolerance);
+    const [found] = at((x) => slopeTolerance(x, [0, 1], tolerance(x)))!;
+    expect((1 - found) / off).toBeCloseTo(1, 6);
+    // The slope over 1 mV is about 300,000 times smaller than the one at 3 nV.
+    expect(at((x) => -tolerance(x))).toBeUndefined();
   });
 
   it('is left to a search where both relations have the same slopes', () => {

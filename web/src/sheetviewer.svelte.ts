@@ -145,8 +145,8 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
   let tried = $state<number>();
 
   const valueOf = (quantity: string): ViewedValue => {
-    const { host } = now!.sheet;
-    return viewedValue(host.counted, host.rows, row!, quantity);
+    const { host, values } = now!.sheet;
+    return viewedValue(host.counted, host.rows, row!, quantity, values.howOf);
   };
   /** The number that the sheet calculated for a quantity of the transistor. */
   const numberOf = (quantity: string, name = row?.name): number | undefined =>
@@ -167,8 +167,8 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
       at = rows.find((r) => r.name === length);
     }
     if (!at || typeof at.length === 'string') return undefined;
-    const { host } = now.sheet;
-    return viewedValue(host.counted, host.rows, at, LENGTH_AXIS).number;
+    const { host, values } = now.sheet;
+    return viewedValue(host.counted, host.rows, at, LENGTH_AXIS, values.howOf).number;
   });
   const statedGmId = $derived(now && valueOf(GM_ID).number);
   const isOfNow = $derived(!!now?.sheet.isCurrent && tried === undefined);

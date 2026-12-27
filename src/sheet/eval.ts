@@ -23,6 +23,7 @@ import {
   devicesIn,
   blockPath,
   withFound,
+  withoutRange,
   MAX_BLOCK_DEPTH,
   outsideIn,
   PATH_SEP,
@@ -66,7 +67,15 @@ import { fingerChoices, withFingers } from './fingers';
 import { lawIn, namesAt } from './laws';
 import { boundsIn } from './directions';
 import { withItems } from './report';
-import { chosenSolution, itemPath, listedIn, standingOf, withOpenMisses } from './chosen';
+import {
+  chosenSolution,
+  itemPath,
+  listedIn,
+  standingOf,
+  withOtherPoints,
+  type Sized,
+} from './chosen';
+import { statementsMissed } from './stated';
 import {
   structureGates,
   type StructureFinding,
@@ -82,6 +91,7 @@ import {
   idealGateWarnings,
   atRangeEnd,
   keptWarnings,
+  valueAt,
 } from './sized';
 import { typedReadWarnings } from './typedreads';
 import { type Law, hasDesign, isImposed, type Cause, type Item, type Verdict } from './states';
@@ -594,11 +604,14 @@ export interface EvaluateOptions extends SolveOptions {
   operatingPoint?: boolean;
   /** Keep how each value and each margin was calculated (SheetResult.calculated, CheckResult.calculated).
    *  Asked for by the run that a designer reads. It is apart from `operatingPoint` because the many runs
-   *  that measure the error of the tables read points, and would take about 50 % longer with it. */
-  calculated?: boolean;
+   *  that measure the error of the tables read points, and would take about 50 % longer with it. `checks`
+   *  keeps it for the checks alone, as each end of the operating range and each held condition does. */
+  calculated?: boolean | 'checks';
   /** Ask only this point of the operating range, by its name in rangePoints: a probe that reads one check
    *  living on one point need not run the others. Absent: every point is asked. */
   rangePoint?: string;
+  /** This is one trial of many, such as those of a search for a length (chosenSolution). */
+  trial?: boolean;
   /** What this same call returned for the document's own operating point, where the caller has it:
    *  the ends of the range are then asked of that result, and the point is not evaluated again. */
   centre?: SheetResult;
@@ -622,13 +635,8 @@ function evaluateNode(
   opts: EvaluateOptions = {},
   stated: LinedSheet = doc,
 ): SheetResult {
-  const settings = opts.settings ?? DEFAULT_SETTINGS;
   const asked: Asked = { doc, table, resolveDevice };
-  const opened = { asked, circuit: openCircuit(asked), settings, options: opts };
-  const run: Run = {
-    ...opened,
-    gates: gatesOf(opened),
-  };
+  const run = openRun(asked, opts);
   // A sheet that declares a simplification is solved on its simplified circuit first, and reported
   // beside the result (simplifiedReport); never where the run holds hardware or solved values.
   // Where the simplified circuit found every solved param, the full circuit starts from there.
@@ -645,15 +653,50 @@ function evaluateNode(
   const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
   const first = solveTree(from);
   const exchanged = opts.cornerCheck || opts.imposed ? undefined : exchangedIn(run, first);
-  if (exchanged?.size) return resultOf(solveTree({ ...from, gates: gatesOf(opened, exchanged) }));
+  if (exchanged?.size) return resultOf(solveTree({ ...from, gates: gatesOf(run, exchanged) }));
   // A run that holds values, or that is told where to search, keeps the solution it finds. So does one that holds
   // hardware, except where this has several operating points.
   if (opts.imposed || opts.perturb || opts.near || opts.parts)
     return { ...resultOf(first), ...listedIn(first) };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
   const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
-  const res = chosenSolution({ first, resultOf, solve, leaves }, opts.cornerCheck);
+  const withSizes = (design: SheetResult): Sized | undefined => {
+    if (!hasDesign(design.items ?? [])) return undefined;
+    const held = sizedDesign(stated, design);
+    if (!held.hasFound || held.unrecorded.length) return undefined;
+    const again = { ...asked, doc: withoutRange(held.doc) };
+    const sized = openRun({ ...again, doc: withSearches(again) }, { ...opts, cornerCheck: true });
+    const open = new Set(paramsOfTree(held.doc).flatMap(({ p, id }) => (p.open ? [id] : [])));
+    return {
+      first: solveTree(sized),
+      resultOf: (solution) => resultOfSolution(sized, undefined, solution),
+      solve: (parts) => solveTree({ ...sized, options: { ...sized.options, parts } }),
+      leaves: (res) => leavesPoint(sized.circuit, solvedValuesIn(res)),
+      missedAt: (res, own) => statementsMissed(stated, own, res),
+      beside: (point) => {
+        const near = Object.fromEntries(
+          Object.entries(solvedValuesIn(design)).map(([id, own]) => {
+            const there = valueAt(point, id);
+            return [id, Number.isFinite(there) ? there : own];
+          }),
+        );
+        return solveTree({ ...from, options: { ...opts, near } });
+      },
+      isSize: (param) => !open.has(param),
+    };
+  };
+  const res = chosenSolution(
+    { first, resultOf, solve, leaves, withSizes },
+    { isHeld: opts.cornerCheck, isTrial: opts.trial },
+  );
   return leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res;
+}
+
+/** A circuit that is ready to be calculated. */
+function openRun(asked: Asked, options: EvaluateOptions): Run {
+  const settings = options.settings ?? DEFAULT_SETTINGS;
+  const opened = { asked, circuit: openCircuit(asked), settings, options };
+  return { ...opened, gates: gatesOf(opened) };
 }
 
 /** What the result of an evaluation says of the operating point that it stands at. */
@@ -678,7 +721,7 @@ function resultOfSolution(
   // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = (of: SheetResult): SheetResult => {
-    const r = withOpenMisses(of, solution);
+    const r = withOtherPoints(of, solution);
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };
     const lists = blockLists(doc, r.items, r.blocks, asked);
@@ -1101,11 +1144,11 @@ function evaluateWithRange(
   }
   const held: SizedHardware =
     opts.cornerCheck === true
-      ? { doc: stated, assumedSource: [], unrecorded: [] }
+      ? { doc: stated, hasFound: true, assumedSource: [], unrecorded: [] }
       : sizedDesign(stated, base);
   const settings = opts.settings ?? DEFAULT_SETTINGS;
   const reports = rangeEnds.map((e) =>
-    runRangeEnd(e, held, base, table, resolveDevice, settings, opts.imposed),
+    runRangeEnd(e, held, base, table, resolveDevice, settings, opts),
   );
   return withEnds(reports);
 }
@@ -1234,7 +1277,7 @@ function runRangeEnd(
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   settings: Settings,
-  imposed: EvaluateOptions['imposed'],
+  { imposed, calculated }: Pick<EvaluateOptions, 'imposed' | 'calculated'>,
 ): RangeEndReport {
   // Copied per report rather than shared: the transformation allocates one list for the whole
   // document, and a consumer that sorted or de-duplicated one report's copy in place would be
@@ -1353,7 +1396,12 @@ function runRangeEnd(
     atRangeEnd(held.doc, over),
     (stated) => {
       const doc = withSearches({ doc: stated, table, resolveDevice });
-      const asked = { cornerCheck: true, settings, ...(imposed ? { imposed } : {}) };
+      const asked = {
+        cornerCheck: true,
+        settings,
+        ...(imposed ? { imposed } : {}),
+        ...(calculated ? ({ calculated: 'checks' } as const) : {}),
+      };
       return { doc, centre: evaluateNode(doc, table, resolveDevice, asked) };
     },
     imposed ? undefined : (doc) => openCircuit({ doc, table, resolveDevice }),

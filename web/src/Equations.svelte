@@ -10,6 +10,7 @@
   import { lineValue, markOf, type CountedFile, type EquationRow, type FileRows } from './filerows';
   import type { ListOf } from './filevalues';
   import { qLabel } from './labels';
+  import Listed from './Listed.svelte';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type NumberFor, type ValueFor } from './sheetnames';
 
@@ -105,7 +106,13 @@
             >{@html qLabel(row.name)}</button
           >
           =
-          <Equation expr={sheetFile.withJoinedNames(equation.expr)} title="" {listOf} /></span
+          <Listed {listOf} labelOf={(name) => `parts of ${name}`} isOnPointing
+            ><Equation
+              expr={sheetFile.withJoinedNames(equation.expr)}
+              title=""
+              hasList={(name) => listOf(name) !== undefined}
+            /></Listed
+          ></span
         >
       {:else}
         <span class="equation"
@@ -127,7 +134,7 @@
         >{/if}
       {#if !row.isWrong && open !== row.key}
         {@const value = lineValue(row.name, row.waitsFor, valueFor(row.name))}
-        <span class="value"><FileValue what={row.name} {value} /></span>
+        <span class="value"><FileValue what={qLabel(row.name)} {value} /></span>
         <ErrorReason mark={markOf(value)} />
       {/if}
       {@render below(row.id)}

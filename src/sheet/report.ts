@@ -18,7 +18,7 @@ import {
 } from './flat';
 import { componentId } from './currents';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
-import type { QAWarning } from '../types';
+import type { OutsideTable, QAWarning } from '../types';
 import { statedAt, valuesAt, type Pass, type Reading } from './calculate';
 import { calculatedAt, checkCalculated } from './calculated';
 import { capacitancesIn } from './capacitance';
@@ -213,7 +213,7 @@ export interface Standing {
   /** The other values that a search found for a param (SolveRange.others). */
   readonly others: ReadonlyMap<string, readonly OtherValue[]>;
   /** The voltages of known sizes for which not every value could be tried. */
-  readonly untried?: readonly string[];
+  readonly untried?: Untried;
   /** Why the operating point that was found is not the design. Its voltages keep their values. */
   readonly oneOf?: readonly Failed[];
   readonly settings: Settings;
@@ -228,8 +228,16 @@ export interface Standing {
   readonly marginOfDirection?: (pass: Pass, source: FlatElement) => ProofMargin | undefined;
 }
 
+/** Voltages of known sizes, by their paths, for which not every value could be tried. */
+export interface Untried {
+  readonly names: readonly string[];
+  /** The voltage of a transistor that lies outside its table at a place where another operating point is not ruled
+   *  out, if nothing else keeps the tool from trying every value. */
+  readonly outside?: OutsideTable;
+}
+
 /** That a circuit can have another operating point than the one that was found. */
-function untriedNote(names: readonly string[]): QAWarning {
+function untriedNote({ names, outside }: Untried): QAWarning {
   const of = names.map((name) => {
     const path = name.split(PATH_SEP);
     return { unknown: path.pop()!, path };
@@ -237,7 +245,7 @@ function untriedNote(names: readonly string[]): QAWarning {
   return {
     rule: 'sheet-operating-points',
     severity: 'info',
-    message: lineText(untriedLine(of)),
+    message: lineText(untriedLine(of, outside)),
   };
 }
 
@@ -1378,7 +1386,7 @@ export class Report {
       out = withRanges(out, path, solving, (u) => this.othersOf(path, u));
       out = this.withOtherValues(out, level, solving);
     }
-    if (!path && !oneOf.length && untried?.length && untried.every((name) => !all.has(name)))
+    if (!path && !oneOf.length && untried?.names.every((name) => !all.has(name)))
       out = { ...out, warnings: [...out.warnings, untriedNote(untried)] };
     const typed = outside.filter(isPassed).map(({ ref, cause }): QAWarning => {
       const message = textOf(cause, ref).body.map(lineText).join(' ');
@@ -1616,13 +1624,13 @@ export class Report {
     return held.length ? withImposedMarks(at, { ...out, imposed: held }, held) : out;
   }
 
-  /** How each number in `values` of a level and each of its checks was calculated. */
+  /** How each of the checks of a level was calculated, and each number in `values`. */
   private calculatedOf(
     { path }: CircuitLevel,
     { checks }: Pick<SheetResult, 'checks'>,
-    values: Readonly<Record<string, number>>,
+    values?: Readonly<Record<string, number>>,
   ): Pick<SheetResult, 'calculated' | 'checks'> {
-    const own = calculatedAt(this.pass, path, values);
+    const own = values ? calculatedAt(this.pass, path, values) : [];
     return {
       ...(own.length ? { calculated: own } : {}),
       checks: checks.map((c) => {
@@ -1642,18 +1650,20 @@ export class Report {
    * unwalkedReport). A block's findings are attributed to its path and follow the circuit's own warnings.
    * Each one also fails an item of the block, which every block above it lists. `keep` asks for the full
    * operating point of each sized transistor (SheetBlockReport.point), and for how each value was calculated
-   * (SheetResult.calculated).
+   * (EvaluateOptions.calculated).
    */
   withWiring(
     res: SheetResult,
     sized: boolean,
     settings: Settings,
-    keep: { readonly operatingPoint?: boolean; readonly calculated?: boolean } = {},
+    keep: { readonly operatingPoint?: boolean; readonly calculated?: boolean | 'checks' } = {},
   ): SheetResult {
     const { top } = this.pass.of.circuit;
     const own = (r: SheetResult): SheetResult =>
       sized ? withWiring(this.pass, top, r, settings) : withoutWiring(top, r);
-    if (keep.calculated) res = { ...res, ...this.calculatedOf(top, res, res.values) };
+    const ofValues = keep.calculated === true;
+    if (keep.calculated)
+      res = { ...res, ...this.calculatedOf(top, res, ofValues ? res.values : undefined) };
     if (!res.blocks?.length) return own(res);
     const extra: QAWarning[] = [];
     const visit = (
@@ -1672,7 +1682,7 @@ export class Report {
         if (keep.operatingPoint && at && out.sizing?.ok)
           out = { ...out, point: operatingPointOf(at.res.values, out.sizing) };
         if (keep.calculated && at && level)
-          out = { ...out, ...this.calculatedOf(level, out, at.res.values) };
+          out = { ...out, ...this.calculatedOf(level, out, ofValues ? at.res.values : undefined) };
         // The report the check would have written, saying it did not run: none where the parent's
         // walk covers the block, or where the block is read only for its device point.
         if (level && !sized) out = withoutWiring(level, out);

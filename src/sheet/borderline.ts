@@ -12,7 +12,14 @@
 import type { HeldDesign } from './held';
 import { blockLists, endVerdict, runVerdict } from './items';
 import type { LinedSheet } from './lines';
-import type { Item, MarginError } from './states';
+import { mostApartFirst } from './severalpoints';
+import {
+  isToCompare,
+  isWithinTableError,
+  type Item,
+  type MarginError,
+  type SeveralPointsData,
+} from './states';
 import {
   checkKey,
   errorsAt,
@@ -22,7 +29,8 @@ import {
   type PointTableErrors,
 } from './tableerror';
 import type { TableError } from './tableshift';
-import type { SheetResult } from './types';
+import { PATH_SEP, type SheetResult } from './types';
+import { failedItems } from './verdict';
 
 /** The table errors at one point of a result: its design point, or the range end `end`. */
 export type ErrorsOfPoint = (point: PointRun, end?: string) => PointTableErrors | undefined;
@@ -55,7 +63,9 @@ export function comparedWithTable(
     if (!errors) return undefined;
     return {
       leavesPoint: errors.leavesPoint,
-      ...(notCompared ? { items: withMargins(point.items, errors) } : {}),
+      ...(notCompared
+        ? { items: withOthers(withMargins(point.items, errors), point, errors) }
+        : {}),
     };
   };
   const own = compared({ ...res, set: {} }, res.designPoint);
@@ -104,6 +114,40 @@ function withMargins(items: readonly Item[], { checks, ranges, source }: PointTa
     const data = { ...range, tableError: errorOf(i, ranges[checkKey(i)]) };
     return { ...i, status: 'failed', cause: { kind: 'outside-range', data } };
   });
+}
+
+/** The items of a point that is the only one at which everything holds, with another operating point that misses by
+ *  less than its error on each item. The tables do not say then which of the two the design has. */
+function withOthers(
+  items: readonly Item[],
+  { operatingPoints: list }: PointRun,
+  { others }: PointTableErrors,
+): Item[] {
+  const own = items.map((i): Item =>
+    isToCompare(i) ? { ...i, attributes: { kind: 'sheet' } } : i,
+  );
+  if (!others || !list || list.shown === undefined) return own;
+  for (const errors of others) {
+    const { voltages, toCompare = [] } = list.points[errors.listed];
+    const misses = failedItems(withMargins(toCompare, errors));
+    if (!misses.length || !misses.every((m) => isWithinTableError(m.cause))) continue;
+    const shown = list.points[list.shown].voltages;
+    const [name] = mostApartFirst(Object.keys(voltages), (v) => [voltages[v], shown[v]]);
+    const path = name.split(PATH_SEP);
+    const unknown = path.pop()!;
+    const { points, shown: _, sizesAt: _s, ...standing } = list;
+    const data: SeveralPointsData = {
+      ...{ ...standing, members: [{ path, unknown }], points: points.length, hasNumbers: true },
+      near: { point: errors.listed, at: voltages[name], misses },
+    };
+    const at = { kind: 'search' as const, path, name: unknown };
+    const isAt = (i: Item): boolean => checkKey(i) === name && i.kind === at.kind;
+    return [
+      ...own.filter((i) => !isAt(i)),
+      { ...at, status: 'failed', cause: { kind: 'several-points', data } },
+    ];
+  }
+  return own;
 }
 
 /** Where the held design gives no number, nothing is known of its error, and the miss decides. */

@@ -3,20 +3,37 @@
 // (search.ts) and the voltages that follow from known sizes (fromsizes.ts) both read and change it. Zero DOM.
 
 import { isTyped } from './depends';
-import { namesOf } from '../expr';
-import { OWN_DEVICE, PATH_SEP, type SolveFailure, type OtherValue, type RegionMiss } from './types';
+import { namesOf, nodeOfName } from '../expr';
+import { flatCircuit, isDrainsOnly, wireAt } from './flat';
+import {
+  OWN_DEVICE,
+  PATH_SEP,
+  type OtherValue,
+  type PointsStanding,
+  type RegionMiss,
+  type SolveFailure,
+} from './types';
 import type { SheetTree } from './structure';
 import { relationsOf, restsOn, type SearchInside, type SearchStep } from './graph';
 import { Calculation, valueOf, type Pass, type Reading } from './calculate';
 import type { Asked, Circuit } from './circuit';
-import type { Failed, PairNames, Solved, Solving, Standing } from './report';
+import type { Failed, PairNames, Solved, Solving, Standing, Untried } from './report';
 import type { Origin, StructureGates } from './gate';
 import type { ProofReason } from './proof';
 import type { Settings } from './settings';
-import type { Cause, HeldVoltage, NoPointDirection, ItemRef, Law, SearchData } from './states';
+import type {
+  Cause,
+  HeldVoltage,
+  ItemRef,
+  Law,
+  NoPointDirection,
+  SearchData,
+  SeveralPointsData,
+} from './states';
 import { unitOfRelation } from './units';
 import { failOn } from './derived';
 import { lawIn, namesAt } from './laws';
+import { sheetOf } from './meaning';
 import type { LinedSheet } from './lines';
 import type { Range, Span } from './span';
 import type { Part } from './stretches';
@@ -37,9 +54,8 @@ export interface SolveOptions {
    *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
    *  result (see solvedValuesIn) holds that design while something else is moved. */
   imposed?: Readonly<Record<string, number>>;
-  /** Where almost the same sheet has its solved values, keyed as `imposed`. In a sized design (`cornerCheck`),
-   *  these are its values on almost the same tables, and the params are found beside them without a search
-   *  (nearby). Everywhere else, and where that does not succeed, a search looks there first (aroundOf), so it
+  /** Where almost the same sheet has its solved values, keyed as `imposed`. The params are found beside them
+   *  without a search (nearby). Where that does not succeed, a search looks there first (aroundOf), so it
    *  finds the same root and takes a third of the evaluations. No other solution is looked for
    *  (chosenSolution). */
   near?: Readonly<Record<string, number>>;
@@ -211,7 +227,7 @@ export interface SolveContext extends Standing {
   /** The regions that are missed at the operating point that was asked for (Solution.missedRegions). */
   missedRegions?: readonly RegionMiss[];
   /** The voltages of known sizes for which not every value could be tried. */
-  untried?: readonly string[];
+  untried?: Untried;
   /** Why the operating point that was found is not the design (Standing.oneOf). */
   readonly oneOf?: readonly Failed[];
   /** Those of them that are searched alone, because Kirchhoff's current law does not give them. Such a search tries
@@ -383,6 +399,9 @@ export function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unkno
   const { tree } = ctx.run.circuit;
   const { wires } = u.range;
   const level = tree.levels.get(u.path);
+  const node = ctx.run.options.cornerCheck ? nodeOfName(u.p.name) : undefined;
+  const needsFeedback =
+    level && node && isDrainsOnly(flatCircuit(tree.levels.values()), wireAt(level, node));
   return {
     path: [],
     unknown: u.p.name,
@@ -400,6 +419,7 @@ export function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unkno
     searched: [u.lo, u.hi],
     stage: stageOf(u),
     ...(ctx.run.asked.circuit ? { circuit: ctx.run.asked.circuit } : {}),
+    ...(needsFeedback ? { needsFeedback } : {}),
     ...(also.length
       ? {
           given: also.map((o) => ({
@@ -424,29 +444,67 @@ export type CauseOf = (
 
 /** Fails some params together, with one cause. Each sheet that has some of them fails. */
 export function failAll(ctx: SolveContext, names: readonly string[], causeOf: CauseOf): void {
+  leaveOpen(ctx, names, failuresOf(ctx, names, causeOf));
+}
+
+/** Leaves some params without a value, with the failures that say why. */
+export function leaveOpen(
+  ctx: SolveContext,
+  names: readonly string[],
+  failed: readonly Failed[],
+): void {
   for (const name of names) {
     const { id, path, p } = ctx.unknowns.get(name)!;
     ctx.unfound.set(id, { level: path, name: p.name });
   }
-  ctx.failed.push(...failuresOf(ctx, names, causeOf));
+  ctx.failed.push(...failed);
 }
 
 /** The failure of some params together, for each sheet that has some of them. */
-export function failuresOf(
-  ctx: SolveContext,
+const failuresOf = (ctx: SolveContext, names: readonly string[], causeOf: CauseOf): Failed[] =>
+  failuresIn(names, (levels, blockOf) => {
+    const all = names.map((name) => ctx.unknowns.get(name)!);
+    const members = all.map((u) => ({ ...searchDataOf(ctx, u, []), path: blockOf(u.path) }));
+    return causeOf(members, levels, blockOf);
+  });
+
+/** One failure about some values, by their paths, for each sheet that has some of them. */
+function failuresIn(
   names: readonly string[],
-  causeOf: CauseOf,
+  causeOf: (levels: readonly string[], blockOf: (path: string) => string[]) => Cause,
 ): Failed[] {
-  const all = names.map((name) => ctx.unknowns.get(name)!);
-  const levels = [...new Set(all.map((u) => u.path))];
-  const blockOf = blockFor(levels);
-  const members = all.map((u) => ({ ...searchDataOf(ctx, u, []), path: blockOf(u.path) }));
-  const { cause, failure } = failOn(causeOf(members, levels, blockOf));
+  const levels = [...new Set(names.map(sheetOf))];
+  const { cause, failure } = failOn(causeOf(levels, blockFor(levels)));
   return levels.map((path) => {
-    const unknowns = all.filter((u) => u.path === path).map((u) => u.p.name);
+    const own = names.filter((name) => sheetOf(name) === path);
+    const unknowns = own.map((name) => name.slice(path.length));
     return { path, cause, failure: { ...(failure as NotSettled), unknowns } };
   });
 }
+
+/** How the operating points of a circuit stand (SeveralPointsData), with each voltage by its path. */
+export interface PointsFound
+  extends
+    Omit<PointsStanding, 'isUntried'>,
+    Pick<SeveralPointsData, 'points' | 'hasNumbers' | 'onlyAt'> {
+  readonly untried?: Untried;
+}
+
+/** That a circuit can have several values of the voltages `names`. Some of these need no search. */
+export const severalValues = (
+  names: readonly string[],
+  { untried: { names: open, ...outside } = { names: [] }, ...of }: PointsFound,
+): Failed[] =>
+  failuresIn(names, (_, blockOf) => {
+    const placeOf = (name: string): { path: string[]; unknown: string } => {
+      const path = sheetOf(name);
+      return { path: blockOf(path), unknown: name.slice(path.length) };
+    };
+    const others = open.length
+      ? { isUntried: true as const, untried: open.map(placeOf), ...outside }
+      : {};
+    return { kind: 'several-points', data: { members: names.map(placeOf), ...of, ...others } };
+  });
 
 /** The block that a name is in, for a reader of the sheets at `levels`. */
 export const blockFor =

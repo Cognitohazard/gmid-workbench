@@ -22,6 +22,7 @@ import {
 import { fileValues } from './filevalues';
 import { htmlPlain } from './labels';
 import { pairOf } from './pairs.fixtures';
+import type { SumList } from './sumlist';
 
 type FileSheet = sheetFile.FileSheet;
 
@@ -32,7 +33,7 @@ export const tableOf = (W: number): DeviceTable =>
     vds: { min: 0, max: 1.5, step: 0.05 },
     vsb: { min: 0, max: 0.9, step: 0.05 },
   });
-export const table = tableOf(1e-5);
+export const table = tableOf(5e-7);
 const tt: ConditionKey = { corner: 'tt', temp: 27 };
 
 export const wired = (name: string, type: 'n' | 'p', nodes: string) => {
@@ -103,3 +104,19 @@ export function shown(file: FileSheet | sheetFile.Pair, ...tables: readonly Devi
 export const withSpaces = (text: string): string => text.replaceAll('\u00a0', ' ');
 export const words = (value: ShownValue | undefined): string =>
   withSpaces(value && 'html' in value ? htmlPlain(value.html) : noValueWords(value));
+
+/** A list as plain text: its head, its equation, its rows, its sentences and its link. */
+export function linesOf(list: SumList): string[] {
+  const plain = (html = ''): string => withSpaces(htmlPlain(html));
+  const row = (cells: SumList['rows'][number]): string =>
+    cells
+      .map((c) => (typeof c === 'string' ? plain(c) : plain(`[${c.html}] ${c.restHtml ?? ''}`)))
+      .join(' | ');
+  return [
+    [list.nameHtml, list.wordsHtml, list.totalHtml].map(plain).join(' | '),
+    ...(list.equation === undefined ? [] : [list.equation]),
+    ...list.rows.map(row),
+    ...list.notes.map(({ html }) => plain(html)),
+    ...(list.link ? [row([list.link])] : []),
+  ];
+}

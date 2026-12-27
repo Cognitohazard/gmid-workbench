@@ -771,7 +771,7 @@ The side `This topology` of a sheet asks what the circuit can do with other valu
 }
 ```
 
-The result of the design is the same with and without the key. A value on `find` and an empty value have no number to keep, so the tool warns you about the key there and does not use it.
+The result of the design is the same with and without the key. If you clear the number, the key and the range wait for the next one. A value on `find` has no number to keep, so the tool warns you about the key there and does not use it.
 
 ### The entries of `requirements`
 
@@ -884,8 +884,9 @@ At a corner or at the end of an operating range, all sizes are known. The tool t
 
 What is left is every operating point within these limits. If nothing is left, also with the table error, the design has no operating point there. If one point is left, the tool takes it. If several are left, [the sheet chooses one](#several-operating-points). If a transistor is outside its table at each of them, the verdict is undetermined, and the reason names the transistor.
 
-In three cases, the tool can't show that it found every operating point. A note then says that another one is possible.
+In four cases, the tool can't show that it found every operating point. A note then says that another one is possible.
 
+- A transistor can be outside its table. For example, V_SB ends at 0.9 V, and a source node can reach 1.1 V. The tool can't try the part above 0.9 V.
 - The tool stops after 400,000 readings of the limits of a current. It then uses the points that it found.
 - The current of a table jumps over zero, for example because of noise. The currents then balance at no voltage there.
 - KCL does not give the voltages. An example is a tail transistor that gets its gate voltage from a required `M5.gm`. A voltage source whose value is a formula of a node voltage is another example. The tool then searches for the voltages one after another.
@@ -894,13 +895,15 @@ If each point that the tool found misses a requirement or a typed range, another
 
 ### Several operating points
 
-With known sizes, a latch or a Schmitt trigger can have several operating points. The tool finds them and calculates the sheet at each one. A point passes if each critical requirement holds there and each transistor is in its region:
+With known sizes, a latch or a Schmitt trigger can have several operating points. If the tool finds a size, for example from a typed gm/ID, it looks for the other points of the same sizes too. It calculates the sheet at each one. A point passes if each critical requirement holds there and each transistor is in its region.
+
+At the design point, each value that you type must hold there too. That is a gm/ID, a current, a ratio, a range or a node voltage. It says which operating point you mean. At a corner these values move, so only the requirements and the regions count there.
 
 | Points that pass | Result |
 |---|---|
-| one | The sheet shows this point. |
-| two or more | No voltage is shown, and the verdict is undetermined. Add a requirement on one of the voltages to choose a point. |
-| none | The sheet shows the point that misses the least. The tool first compares the number of transistors outside their region, and then the largest miss of a requirement. |
+| one | The sheet shows this point. If another one misses by less than the [table error](#table-error), the verdict is borderline. |
+| two or more | The verdict is undetermined. Add a requirement on one of the voltages to choose a point. If you typed the sizes, no voltage is shown. If the tool found them, the sheet shows the point at which it found them. |
+| none | The sheet shows the point that misses the least. The tool first compares the number of transistors outside their region, and then the largest miss of a requirement. If the tool found the sizes, the sheet shows the point at which it found them. |
 
 If the sheet could not be calculated at a point that could pass, the verdict is undetermined too. The tool compares 32 points at most.
 
@@ -960,7 +963,7 @@ A verdict is about the design with the values that it has. It does not say if ot
 | `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. It is also the verdict where all sizes are typed and the circuit can't give a required current. |
 | `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't hold a required voltage, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
 | `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio. |
-| `borderline` | What fails misses by less than the [table error](#table-error). |
+| `borderline` | What fails misses by less than the [table error](#table-error), or [another operating point](#several-operating-points) does. |
 | `compliant` | Every critical requirement holds. |
 
 The points are the design point, each end of the operating range, and each corner that you select. The verdict of the design has the same words, and the first line that applies gives it:
@@ -1046,7 +1049,7 @@ A gate that no transistor drives follows the way in which you give its voltage:
 | `find` | It moves so that its transistor keeps its current. A bias circuit with a constant reference current does this. |
 | driven by [`feedback`](#a-loop-outside-the-sheet-feedback) | It moves so that the loop keeps its node at the required voltage. |
 
-If no `feedback` holds a required voltage, the gate that set it stays, and the voltage moves. The result then says so.
+If no `feedback` holds a required voltage, the gate that set it stays, and the voltage moves. The result then says so, and [`tableErrors`](#values-that-small-errors-move-far) says if only output resistances hold the node.
 
 ### Process corners and temperatures
 
@@ -1062,9 +1065,46 @@ The error along each axis adds to the others. Transistors with the same length a
 
 A critical requirement that misses by less than its table error makes the verdict `borderline`. Take a gain of 23.69 dB with a limit of 23.75 dB and a table error of 0.44 dB. The table can't tell this miss from a pass. The result says what to simulate, for example one transistor at its length. A found value that misses its typed range by less than its table error is borderline too.
 
+A circuit can have [several operating points](#several-operating-points), of which one passes. If another one misses by less than its table error, the table can't tell whether that one passes too. With two that pass, the verdict is undetermined. The sheet keeps the numbers of the point that passes, and the verdict is borderline. For example, `V(b)` of a latch must be at least 73 mV. It is 1.2 V in one state, and 72 mV with an error of 30 mV in the other. A requirement that `V(b)` is above `V(a)` chooses the first state, and the verdict is then compliant. A value that you typed counts in the same way. For example, a width follows from a typed gm/ID of 12, and the gm/ID is 11.98 in the other state, with an error of 1.5.
+
 A requirement that fails takes a wider estimate between two stored lengths, and so does a proof. A real device can change its behaviour between two lengths, and the stored curves do not show it. So the error of the same number can be larger where its requirement fails.
 
 A proof that the design has no operating point must also hold with the table error. The smallest miss in the range of the searched value has to be larger than this error. The error of a proof adds the errors of transistors at two voltages too, because nothing shows that they cancel. If the error is not known, the proof does not count, and the verdict is undetermined. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
+
+## Values that small errors move far
+
+A design can meet every requirement while a small error in one current or in one typed number moves it far. `tableErrors` reports such values beside the table errors. They change no verdict.
+
+### A node that only output resistances hold
+
+Take a common-source stage with a current source as its load. You require `V(out)` to be 0.9 V, and the tool finds the gate voltage that gives it. Only the output resistances of the two transistors hold this node. On sky130, 1 % more current in one of them moves `V(out)` by 52 mV. Such a node needs a feedback loop, which you state in [`feedback`](#a-loop-outside-the-sheet-feedback).
+
+The tool takes the drain current of each transistor 1 % larger, one after the other. The sizes stay, and so does each gate voltage that no transistor and no loop drives. The small-signal circuit at zero frequency then gives how far each node moves. A node is reported if it moves by more than 10 mV and more than half of this follows from output conductances. If one cause moves several nodes, only one of them is reported.
+
+In a telescopic OTA, a cascode transistor leaves saturation long before the error reaches 1 %. The tool then reports this transistor and the error that takes it there, for example 0.2 %. It also reports this error for every other transistor that moves the node.
+
+At another condition, the tool reports each required voltage that has moved by more than 10 mV for the same reason.
+
+### Typed values that fix a design only weakly
+
+Two typed values can say almost the same thing. In a current mirror, the ratio of the widths and the ratio of the currents are almost equal. Only the output conductances make up for the difference. If you type the ratio and both currents, 1 % of one of them can move the gate voltage by 100 mV. It is better to type the gate voltage in place of one of the three.
+
+The tool takes each typed number 1 % larger, one after the other, and follows the design along the slopes of its relations. It reports a node of the sheet that moves by more than 50 mV, or an open width that changes by more than 1.5 times. The nodes and the widths inside a block are not reported. A typed voltage counts only if a node moves more than twice as far as this voltage does.
+
+The typed numbers are those of the design. In a sheet that has its numbers in place, only the entries of `params` count as typed.
+
+### These values in a script
+
+The result of `tableErrors` at a point has these keys:
+
+| Key | Where it stands | Meaning |
+|---|---|---|
+| `held.nodes` | the design point | how far each transistor moves each node, and the share of the output conductances |
+| `held.loose` | the design point | the nodes that only output resistances hold |
+| `weak` | the design point | the values that the typed numbers fix only weakly, each with the numbers that move it |
+| `moved` | another condition or a range end | the required voltages that have moved, with both voltages |
+
+`looseText`, `movedText` and `weakText` give the sentence for each of them. In a script, `sheetFile.setFeedback` states a loop, and `sheetFile.typeInPlace` types a value in place of another one.
 
 ## Sweeps
 
@@ -1158,11 +1198,11 @@ result.calculated.find((c) => c.name === 'GBW');
 | `law` | by an `equation` that follows from the connections. `law` is `KCL`, `KVL`, `equal-halves` or `no-current`, and `node` names the node of the currents. A part that carries no current, such as a closed switch at a capacitor, gives `no-current`. |
 | `size` | by the relation between a current, a width and the current density, such as `M1.id/M1.id_w` |
 | `search` | by a search for the value at which the two `sides` are equal |
-| `table` | as a read of the table at the point in `read.at` |
+| `table` | as a read of the table at the point in `read.at`. A quantity that no column holds, such as f_T, also has its definition as the `equation`, by the names of the table. Its `parts` are the numbers of the table that went into it, for the width of the transistor. For gm/ID and I_D/W they are for the width of the table, in `read.width`. |
 | `sum` | as the sum of the capacitances on a node |
 | `margin` | as the distance from the limit of a requirement |
 
-The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A number that you typed has no entry. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
+The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A result at another condition, or at an end of an operating range, has only those of its requirements and the capacitances `C(x)`. A number that you typed has no entry. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
 
 ### Several corners
 

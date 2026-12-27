@@ -87,6 +87,8 @@
   const { missingDevices, missingTypes, unchosenTypes, toCorrect } = $derived(tables);
   const { lineAt, atPoint, worstAt, withinAt, ofWidth } = $derived(words);
   const { missed } = $derived(words);
+  /** Where the line gives a miss of another operating point, with the voltage that names it. */
+  const otherAt = $derived(verdict.byValues && missed[0]?.otherPoint ? lineAt(missed[0].at) : null);
   const { lineMarks, points, byValues, lineReasons, partialRun, openPoints } = $derived(verdict);
   const { noPointAt, mayGiveOne, canFindReach, nearProof, nearHint, verdictPlace } =
     $derived(verdict);
@@ -130,8 +132,8 @@
   >{/snippet}
 
 <!-- What settles a borderline verdict. The design is simulated from its netlist. -->
-{#snippet toSimulate(text: string, verb: string)}
-  {#if nearHint?.isDesign}{verb}
+{#snippet toSimulate(text: string, isDesign: boolean, verb: string)}
+  {#if isDesign}{verb}
     <button type="button" class="nameref lab" onclick={(e) => onSimulate(e.currentTarget)}
       >the design</button
     > to find out{:else}{text}{/if}
@@ -139,7 +141,11 @@
 
 {#snippet hint()}
   {#if nearHint}<span class="lv" data-near-hint
-      >{@render toSimulate(nearHint.text, 'simulate')}</span
+      >{#if nearHint.choose}<ItemLine line={nearHint.choose} {links} />{:else}{@render toSimulate(
+          nearHint.text,
+          nearHint.isDesign,
+          'simulate',
+        )}{/if}</span
     >{/if}
 {/snippet}
 
@@ -199,7 +205,6 @@
       >
     {/if}
   {/if}
-  {@render pointsTail()}
 {/snippet}
 
 <!-- That the circuit leaves the operating point by itself, and the other points that it has. -->
@@ -210,7 +215,8 @@
   {#if points.several?.isShown}{@render pointsClause(points.several)}{/if}
 {/snippet}
 
-<!-- How many operating points there are, with a voltage of each. The count opens their list. -->
+<!-- How many operating points there are, with a voltage of each unless the miss names one of them. The condition
+     is left out where the miss has it. The count opens their list. -->
 {#snippet pointsClause({ at, isShown, text }: NonNullable<typeof points.several>)}
   <span class="lv" data-operating-points
     >{isShown ? '' : '· '}<button
@@ -221,7 +227,10 @@
       >{text.count}{isShown ? ' more' : ''}{isShown && points.isSame
         ? ''
         : ` operating point${text.count === 1 ? '' : 's'}`}</button
-    ><ItemLine line={text.rest} {links} />{isShown ? atPoint(at) : ''}</span
+    >{#if otherAt === null}<ItemLine line={text.rest} {links} />{/if}{isShown &&
+    otherAt !== lineAt(at)
+      ? atPoint(at)
+      : ''}</span
   >
 {/snippet}
 
@@ -298,7 +307,7 @@
           />{:else if isStopped && !byValues}{@render word()}{@render stops()}{:else if byValues}<span
             class="lv">{@render word()}</span
           >
-          {@render lineValues()}{@render hint()}{#if isStopped}{@render stops()}{/if}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
+          {@render lineValues()}{@render hint()}{@render pointsTail()}{#if isStopped}{@render stops()}{/if}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
             class="lv">{@render word()}</span
           >
           <span class="lv" data-no-operating-point
@@ -316,14 +325,14 @@
               ><ItemLine line={l} {links} /></span
             >{/each}{:else}{@render word()}{#if toCorrect.length}{@render corrections()}{:else if lead.length}:
             {#each lead as l, k (k)}<span class="sl"><ItemLine line={l} {links} /></span
-              >{/each}{:else}.{/if}{#if nearHint}<span class="sl" data-near-hint
-              >{@render toSimulate(capital(nearHint.text), 'Simulate')}.</span
+              >{/each}{:else}.{/if}{#if nearHint && !nearHint.choose}<span class="sl" data-near-hint
+              >{@render toSimulate(capital(nearHint.text), nearHint.isDesign, 'Simulate')}.</span
             >{/if}{/if}
         {@render outdated()}
       </p>
       {#if points.several && verdict.isPointsOpen}
-        {@const { at, isShown, text } = points.several}
-        <OperatingPoints {text} {isShown} where={lineAt(at)} {links} />
+        {@const { at, text } = points.several}
+        <OperatingPoints {text} where={lineAt(at)} {links} />
       {/if}
       {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
           {mark}

@@ -240,7 +240,7 @@ export function fileHost({
     pick(transistor, from, to) {
       const path = ['transistors', transistor];
       quantities.set(String(sheetFile.at(pair.sheet, [...path, 'name'])), to);
-      make(sheetFile.typeValue(pair, [...path, from], ''));
+      make(sheetFile.remove(pair, [...path, from]));
     },
     open: (path) => void places.add(idOf(path)),
     close: (path) => void places.delete(idOf(path)),

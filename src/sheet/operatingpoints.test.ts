@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo, withColumns, withoutColumns } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
-import { ekvTable } from '../demo/ekv.fixtures';
+import { ekvTable, ekvTablesFrom0V6 } from '../demo/ekv.fixtures';
 import { openCircuit, withSearches, type Circuit } from './circuit';
 import {
   describe as textOf,
@@ -15,7 +15,7 @@ import {
 import { evaluateSheet, type EvaluateOptions } from './eval';
 import { runSheet } from './index';
 import { blockLists, runVerdict } from './items';
-import { wired } from './file/circuits.fixtures';
+import { heldOn, wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import { split, type FileElement, type FileSheet } from './file';
 import type { LinedSheet } from './lines';
@@ -193,33 +193,27 @@ describe('the operating points of a circuit with typed sizes', () => {
     const critical = (id: string, lhs: string, op: '<=' | '>=', rhs: number | string) => ({
       ...{ id, kind: 'critical' as const, lhs, op, rhs },
     });
-    // The required gm sets V(bias), so not every value of the other two voltages can be tried.
-    const pair: Partial<FileSheet> = {
-      imposed: { vdd: 1.2, in: 0.8, bias: 'find' },
-      transistors: [
-        sized('M1', 'n', 'out in tail gnd', 1e-5),
-        sized('M2', 'n', 'vdd in tail gnd', 1e-5),
-        sized('M3', 'n', 'tail bias gnd gnd', 1e-5),
-      ].map((m) => ({ ...m, region: 'none' as const })),
-      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 2e4 }],
-      required: { 'M3.gm': 2e-4 },
-    };
-    const run = (file: Partial<FileSheet>) => runSheet(linesOf(file), n, byName);
+    const tables = ekvTablesFrom0V6();
+    const pick = Object.assign((name: string) => tables[name as 'n' | 'p'], {
+      byPolarity: byName.byPolarity,
+    });
+    const pair = heldOn();
+    const run = (file: Partial<FileSheet>) => runSheet(linesOf(file), tables.n, pick);
     const failed = ({ verdict }: { readonly verdict?: Verdict }): [string, string][] =>
       verdict!.failed.map((f) => [f.name, f.cause.kind]);
-    const open = ['V(tail)', 'V(out)'].map((name) => [name, 'several-points']);
+    const open = ['V(b)', 'V(a)'].map((name) => [name, 'several-points']);
 
     it('leave the verdict to what fails at every point', () => {
       // The length of M9 is not a stored one, so its gm has an error.
-      const beside = sized('M9', 'n', 'vdd bias9 gnd gnd', 2e-6, 3.3e-7);
+      const beside = sized('M9', 'n', 'vdd bias9 gnd gnd', 2e-6, 7e-7);
       const both = {
         ...pair,
-        imposed: { ...pair.imposed, bias9: 0.6 },
-        transistors: [...pair.transistors!, { ...beside, region: 'none' as const }],
+        imposed: { ...pair.imposed, bias9: 0.8 },
+        transistors: [...pair.transistors, { ...beside, region: 'none' as const }],
       };
       const { values, verdict } = run(both);
       expect(verdict!.verdict).toBe('compliant');
-      const out = critical('out', 'V(out)', '<=', 1);
+      const out = critical('out', 'V(b)', '<=', 1);
       const gm = (times: number) => critical('gm', 'M9.gm', '>=', values['M9__gm'] * times);
       // Within the error of the table alone, and with the other one that is open.
       expect(run({ ...both, checks: [gm(1.0002)] }).verdict!.verdict).toBe('borderline');
@@ -234,55 +228,53 @@ describe('the operating points of a circuit with typed sizes', () => {
         ['out', 'fail'],
         ['gm', 'fail'],
       ]);
-      expect(clear.values['V(out)']).toBe(values['V(out)']);
+      expect(clear.values['V(b)']).toBe(values['V(b)']);
     });
 
     it('leave the typed range of a voltage open', () => {
       const ranged = (max: number, checks: FileSheet['checks'] = []) => {
         const { sheet, design } = split({ formatVersion: 3, title: 'A', ...pair, checks });
-        const values = { ...design.values, 'V(out)': { value: 'find', range: { max } } } as const;
-        return runSheet(linesOfFile(sheet, { ...design, values }), n, byName);
+        const values = { ...design.values, 'V(b)': { value: 'find', range: { max } } } as const;
+        return runSheet(linesOfFile(sheet, { ...design, values }), tables.n, pick);
       };
-      const wide = ranged(1.2);
+      const wide = ranged(1.8);
       expect(wide.verdict!.verdict).toBe('compliant');
       // The range has the same verdict as a requirement at the same limit.
-      expect(ranged(1.2, [critical('out', 'V(out)', '<=', 1)]).verdict!.verdict).toBe(
-        'undetermined',
-      );
+      expect(ranged(1.8, [critical('out', 'V(b)', '<=', 1)]).verdict!.verdict).toBe('undetermined');
       const narrow = ranged(1);
-      expect([narrow.verdict!.verdict, failed(narrow)]).toEqual(['undetermined', [open[0]]]);
-      expect(narrow.values['V(out)']).toBeCloseTo(wide.values['V(out)'], 6);
+      expect([narrow.verdict!.verdict, failed(narrow)]).toEqual(['undetermined', [open[1]]]);
+      expect(narrow.values['V(b)']).toBeCloseTo(wide.values['V(b)'], 6);
     });
 
     it('leave a requirement open in the sheet of a block and in the sheet above it', () => {
-      const { bias, ...given } = pair.imposed!;
-      const { transistors, elements, required } = pair;
-      const out = [critical('out', 'V(out)', '<=', 1)];
-      const ports = { vdd: 'vdd', in: 'in', out: 'out' };
-      const cell = { ports: Object.keys(ports), transistors, imposed: { bias }, required };
+      const { imposed, transistors, elements } = pair;
+      const out = [critical('out', 'V(b)', '<=', 1)];
+      const ports = { vdd: 'vdd', c: 'c', b: 'b' };
+      const cell = { ports: Object.keys(ports), transistors, elements: elements.slice(0, 1) };
       const above = (sheet: object, over: object) => {
         const block = { formatVersion: 3, title: 'inside', ...sheet };
         return run({ sheets: [{ name: 'inside', sheet: block }], ...over } as Partial<FileSheet>);
       };
-      const around = { imposed: given, elements, blocks: [{ name: 'a', ref: 'inside', ports }] };
+      const blocks = [{ name: 'a', ref: 'inside', ports }];
+      const around = { imposed, elements: elements.slice(1), blocks };
       for (const r of [
         above(cell, { ...around, checks: out }),
         above({ ...cell, checks: out }, around),
       ]) {
         expect(r.verdict!.verdict).toBe('undetermined');
-        expect(failed(r)).toEqual([open[1], open[0]]);
-        expect(r.values['V(out)']).toBeGreaterThan(1);
+        expect(failed(r)).toEqual(open);
+        expect(r.values['V(b)']).toBeGreaterThan(1);
         const a = r.blocks!.find((b) => b.name === 'a')!;
         expect(a.verdict!.verdict).toBe('undetermined');
-        expect(failed(a)).toEqual([open[0]]);
+        expect(failed(a)).toEqual([open[1]]);
       }
       // A block that only reads the voltage has none of the two in its own list.
       const reader = {
         params: [{ name: 'Vx', owner: 'spec', value: 1, unit: 'V' }],
         checks: [critical('low', 'Vx', '<=', 1)],
       };
-      const blocks = [{ name: 'r', ref: 'inside', params: { Vx: 'V(out)' } }];
-      const r = above(reader, { ...pair, blocks }).blocks!.find((b) => b.name === 'r')!;
+      const readers = [{ name: 'r', ref: 'inside', params: { Vx: 'V(b)' } }];
+      const r = above(reader, { ...pair, blocks: readers }).blocks!.find((b) => b.name === 'r')!;
       expect(r.checks.map(({ status }) => status)).toEqual(['fail']);
       expect(r.verdict!.verdict).toBe('undetermined');
       expect(failed(r)).toEqual([['low', 'several-points']]);
@@ -953,7 +945,7 @@ describe('a circuit without an operating point', () => {
       return warnings.map(({ message }) => message);
     };
     // M1 is off at the third one.
-    expect(messagesOf(file)[0]).toContain('The circuit has 3 operating points');
+    expect(messagesOf(file)[0]).toContain('The tool found 3 operating points');
     // Beside a gate voltage that a required gm gives, the sheet searches fewer voltages. Two of the points are the
     // same at all of them.
     const beside: Partial<FileSheet> = {

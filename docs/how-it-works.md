@@ -88,7 +88,7 @@ A designer separates such values with a simplification, for example with no chan
 
 **Known sizes.** At a corner or at an end of the operating range, all widths and lengths are known. The tool then finds the node voltages together. On the OTA, these are `V(tail)` and `V(mir)`. Each one starts with the full range that the sources allow. Over a part of that range, the table gives the smallest and the largest current of each transistor. If these currents cannot add up to zero at a node, the tool removes that part. What is left is every operating point, within the error of the tables.
 
-A latch can have three. The tool then shows the only one at which every transistor is in its region and every critical requirement holds, and it lists the others. If several pass, the verdict is undetermined until a requirement chooses one. [Several operating points](sheet-format.md#several-operating-points) gives the rules.
+A latch can have three. The tool then shows the only one at which every transistor is in its region and every critical requirement holds, and it lists the others. If several pass, the verdict is undetermined until a requirement chooses one. If the tool found the sizes, it lists the other points of these sizes too. A point then passes only if each value that you typed holds there. [Several operating points](sheet-format.md#several-operating-points) gives the rules.
 
 ## Advantages over a starting guess
 

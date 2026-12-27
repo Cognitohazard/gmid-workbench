@@ -2,6 +2,7 @@
 // design holds.
 
 import { describe, expect, it } from 'vitest';
+import { countStatements } from '../count';
 import { designOf, fileOf, LIBRARY, withSheets } from '../library.fixtures';
 import { hold, typeValue, type Change } from './change';
 import { choicesOf, type Choice } from './choices';
@@ -120,6 +121,43 @@ describe('a range without an end', () => {
   });
 });
 
+describe('a number that is cleared', () => {
+  const ota: Pair = {
+    sheet: withSheets(fileOf('otas/five-transistor-ota.json')),
+    design: designOf('otas/five-transistor-ota'),
+  };
+
+  it('leaves its range for the next one, also at a transistor and in a block', () => {
+    const range = { min: 5, max: 20 };
+    const pairs = [holding(stage(), { 'M2.gm_id': { value: 9, range } }), ota];
+    for (const pair of pairs)
+      for (const { address, value, range } of of(pair)) {
+        const cleared = made(typeAt(pair, address, ''));
+        expect(at(cleared, address)).toMatchObject({ range });
+        expect(at(cleared, address).value).toBeUndefined();
+        const again = made(typeAt(cleared, address, String(value)));
+        expect(again).toEqual(pair);
+      }
+  });
+
+  it('goes with its range where something else gives the quantity', () => {
+    const leftIn = ({ sheet, design }: Pair) =>
+      countStatements(readSheet(sheet, design).lines!).left;
+    const M2 = { 'M2.gm_id': { value: 9, range: { min: 5, max: 20 } }, 'M2.W': 5e-6 };
+    const byWidth = holding(stage(), M2);
+    const byFingers = holding(ota, { 'in.nf': 4 });
+    for (const [pair, address] of [
+      [byWidth, 'M2.gm_id'],
+      [byFingers, 'in.gm_id'],
+    ] as const) {
+      expect(pair.design.values![address]).toHaveProperty('range');
+      const cleared = made(typeAt(pair, address, ''));
+      expect(cleared.design.values).not.toHaveProperty([address]);
+      expect(leftIn(cleared)).toEqual([]);
+    }
+  });
+});
+
 describe('a number that is held', () => {
   it('stays outside its range, where one that can change is not in it', () => {
     const range = { min: 3e-5, max: 1e-4 };
@@ -140,12 +178,20 @@ describe('a number that is held', () => {
     expect(made(hold(typed, 'M2.L', false)).design.values!['M2.L']).toBe(5e-7);
   });
 
-  it('keeps the mark when it changes, and loses it with the number', () => {
-    const pair = made(hold(stage(), 'I1', true));
-    const held = (p: Pair): unknown => Object(p.design.values!.I1).held;
-    expect(held(made(typeAt(pair, 'I1', '30u')))).toBe(true);
-    expect(held(made(typeAt(pair, 'I1', '')))).toBeUndefined();
-    expect(held(made(typeAt(pair, 'I1', 'find')))).toBeUndefined();
+  it('keeps the mark for the next number, and loses it where the tool finds the value', () => {
+    for (const address of ['I1', 'M2.L', 'M2.gm_id']) {
+      const pair = made(hold(stage(), address, true));
+      const held = (p: Pair): unknown => Object(p.design.values![address]).held;
+      expect(held(made(typeAt(pair, address, '10')))).toBe(true);
+      const cleared = made(typeAt(pair, address, ''));
+      expect(at(cleared, address)).toMatchObject({ isHeld: true, noEnd: [] });
+      expect(at(cleared, address).value).toBeUndefined();
+      expect(readSheet(cleared.sheet as FileSheet, cleared.design).findings).toEqual([]);
+      expect(at(made(typeAt(cleared, address, '10')), address)).toMatchObject({
+        ...{ isHeld: true, value: 10 },
+      });
+      expect(held(made(typeAt(pair, address, 'find')))).toBeUndefined();
+    }
   });
 
   it('needs a number, and leaves one choice to change', () => {

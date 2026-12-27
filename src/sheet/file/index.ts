@@ -67,8 +67,9 @@ export {
 } from './fromnetlist';
 export { blocksOf, movedValues, type MovedValue } from './moved';
 export { heldAt, withHeld, withRequirement } from './held';
+export { feedbackOf, setFeedback, typeInPlace, type FeedbackField } from './inplace';
 export { nodeOfVoltage, withJoinedNames } from './names';
-export { numberAt, numberIn } from './number';
+export { calculatedAs, numberAt, numberIn } from './number';
 export { withDots } from '../types';
 export { rangeFaults, type RangeFault } from './ranges';
 export {

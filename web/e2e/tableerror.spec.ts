@@ -148,7 +148,7 @@ test('table error: a mark follows its value, and opens its reason under the row'
   // The reason of an operating-point value is under its row, before the values that follow.
   const point = sp.locator('[data-op-point="in"]');
   await point.locator('summary').click();
-  await point.getByRole('button', { name: /^table error of gm, / }).click();
+  await point.getByRole('button', { name: /^table error of gm of in, / }).click();
   const [value, why, last] = await Promise.all(
     ['[aria-expanded="true"]', '[data-table-error-reason]', '.sopv:last-of-type'].map(
       async (s) => (await point.locator(s).last().boundingBox())!,

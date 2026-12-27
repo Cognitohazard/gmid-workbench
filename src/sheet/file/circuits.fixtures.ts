@@ -55,6 +55,20 @@ export const ota = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileS
     ...over,
   }) as FileSheet;
 
+/** Two transistors that keep each other on. The circuit has an operating point with both off too. On tables from
+ *  a V_GS of 0.6 V (ekvTablesFrom0V6), the tool can't calculate that one, and it can't rule it out. */
+export const heldOn = (L: number | string = 5e-7) => ({
+  imposed: { vdd: 1.8, c: 1.1 },
+  transistors: [
+    { ...wired('M1', 'p', 'b a c vdd'), L, W: 5e-6, region: 'none' as const },
+    { ...wired('M2', 'n', 'a b gnd gnd'), L, W: 2e-6, region: 'none' as const },
+  ],
+  elements: [
+    { name: 'Ra', kind: 'R' as const, between: ['a', 'vdd'] as [string, string], value: 1e5 },
+    { name: 'Rb', kind: 'R' as const, between: ['b', 'gnd'] as [string, string], value: 1e6 },
+  ],
+});
+
 /** The transistors without the gm/ID of M3: a required output voltage then gives its gate voltage. */
 export const withoutMirrorBias = (file: FileSheet): FileTransistor[] =>
   file.transistors!.map((t) => {

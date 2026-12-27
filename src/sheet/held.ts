@@ -5,7 +5,7 @@
 // Pure; zero DOM.
 
 import { conductancesAt } from '../smallsignal/leaves';
-import type { SmallSignalCircuit } from '../smallsignal/solve';
+import type { SheetCircuit } from '../smallsignal/sheet';
 import type { DeviceTable } from '../types';
 import { boundTo, evaluateSheet } from './eval';
 import { devicesOf } from './devices';
@@ -19,7 +19,7 @@ import {
 import { isLine, mapMembers, type LinedSheet } from './lines';
 import type { SolveOptions } from './solvecontext';
 import type { Settings } from './settings';
-import { atRangeEnd, sizedDesign } from './sized';
+import { atRangeEnd, sizedDesign, type HoldOptions } from './sized';
 import { hasDesign } from './states';
 import {
   childPath,
@@ -39,11 +39,13 @@ export interface HeldDesign {
   /** The sheet as it was sized, before its hardware was held. */
   readonly written: LinedSheet;
   /** The sheet with its hardware held, without its operating range. Each device is bound by its own
-   *  block path. */
+   *  block path. The sizes are not held where the design is open (openDesign). */
   readonly sheet: LinedSheet;
   /** The table of each device, by block path. */
   readonly tables: ReadonlyMap<string, DeviceTable>;
-  /** The run that sized the design gave a value for each expression a corner check holds. */
+  /** The run that sized the design. */
+  readonly sized: SheetResult;
+  /** That run gave a value for each expression a corner check holds. */
   readonly complete: boolean;
   readonly settings: Settings | undefined;
 }
@@ -56,9 +58,35 @@ export function holdDesign(
   primary: DeviceTable | undefined,
   resolve: DeviceResolver,
   settings: Settings | undefined,
+  options?: HoldOptions,
 ): HeldDesign {
-  const held = sizedDesign(doc, sized);
-  const bound = boundTo(withoutRange(held.doc), primary, resolve).doc;
+  const held = sizedDesign(doc, sized, options);
+  const complete = held.unrecorded.length === 0;
+  return { written: doc, ...withTables(held.doc, primary, resolve), sized, complete, settings };
+}
+
+/** The same design with its sheet as it was written, so its sizes follow from the typed values again. */
+export const openDesign = (
+  doc: LinedSheet,
+  sized: SheetResult,
+  primary: DeviceTable | undefined,
+  resolve: DeviceResolver,
+  settings: Settings | undefined,
+): HeldDesign => ({
+  written: doc,
+  ...withTables(doc, primary, resolve),
+  sized,
+  complete: true,
+  settings,
+});
+
+/** A sheet without its operating range and with the table of each of its devices. */
+function withTables(
+  doc: LinedSheet,
+  primary: DeviceTable | undefined,
+  resolve: DeviceResolver,
+): Pick<HeldDesign, 'sheet' | 'tables'> {
+  const bound = boundTo(withoutRange(doc), primary, resolve).doc;
   const tables = new Map<string, DeviceTable>();
   for (const [device, { table }] of devicesOf(bound, { table: primary }, resolve))
     if (table) tables.set(device, table);
@@ -70,8 +98,8 @@ export function holdDesign(
     });
   const sheet = own(bound, '');
   // The tables of its devices and the ends of its operating range change nothing about what depends on what.
-  if (sheet !== held.doc) sameStructure(sheet, held.doc);
-  return { written: doc, sheet, tables, complete: held.unrecorded.length === 0, settings };
+  if (sheet !== doc) sameStructure(sheet, doc);
+  return { sheet, tables };
 }
 
 /** One evaluation of the held design with the params in `set` at those values, each device on the
@@ -129,15 +157,24 @@ export const circuitOf = ({ sheet, tables }: HeldDesign): Circuit =>
     }),
   });
 
+/** The circuit of a held design with the params in `set` at those values, with the values to find of its wiring. */
+export function searchedCircuit(
+  design: HeldDesign,
+  set: Readonly<Record<string, number>>,
+  tables?: Tables,
+): Circuit {
+  const asked = askedAt(design, set, tables);
+  return openCircuit({ ...asked, doc: withSearches(asked) });
+}
+
 /** The conductances of a held design at the operating point that `run` found, on the tables of that run. */
 export function conductancesOf(
   design: HeldDesign,
   set: Readonly<Record<string, number>>,
-  run: SheetResult,
+  run: Pick<SheetResult, 'solved' | 'blocks'>,
   tables?: Tables,
-): SmallSignalCircuit | undefined {
-  const asked = askedAt(design, set, tables);
-  return conductancesAt(openCircuit({ ...asked, doc: withSearches(asked) }), solvedValuesIn(run));
+): SheetCircuit | undefined {
+  return conductancesAt(searchedCircuit(design, set, tables), solvedValuesIn(run));
 }
 
 /** The evaluation where every device and search of it gave a result, and undefined otherwise. */

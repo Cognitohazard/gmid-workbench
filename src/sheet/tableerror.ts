@@ -11,8 +11,11 @@ import type { Shift } from '../read';
 import type { DeviceTable } from '../types';
 import { sidesOf } from './checks';
 import { answered, conductancesOf, evaluatePartly, type HeldDesign, type Tables } from './held';
+import type { HeldNodes, MovedNode } from './loose';
+import type { WeakValue } from './weak';
 import { withOwnLength } from './proofmargin';
 import { statedBy } from './setters';
+import { numberAt } from './sized';
 import {
   decidesNothing,
   hasNumber,
@@ -43,6 +46,8 @@ import {
   PROVIDE_SEP,
   solvedValuesIn,
   type CheckResult,
+  type ListedPoint,
+  type OperatingPointsReport,
   type RangeEndReport,
   type SheetBlockReport,
   type SheetResult,
@@ -77,18 +82,32 @@ export interface PointTableErrors {
   /** The conductances show that the circuit leaves the point, however far the reads of the tables are off
    *  (SheetResult.leavesPoint). */
   readonly leavesPoint?: true;
+  /** What holds each node. Only at the design point, because the sizes are chosen there. */
+  readonly held?: HeldNodes;
+  /** The nodes and the widths that the typed values fix only weakly. Only at the design point too. */
+  readonly weak?: readonly WeakValue[];
+  /** The required voltages that have moved here, because only output resistances hold them. */
+  readonly moved?: readonly MovedNode[];
+  /** The place of the operating point in its list, where it is not the one that the sheet shows. */
+  readonly listed?: number;
+  /** The errors at the other operating points that wait for them (ListedPoint.toCompare). */
+  readonly others?: readonly (PointTableErrors & { readonly listed: number })[];
 }
 
 /** Every number of one evaluation that can carry an error, by the names PointTableErrors uses. */
 export interface PointNumbers {
   readonly values: ReadonlyMap<string, number>;
-  /** The checks whose two sides both gave a number. */
-  readonly checks: ReadonlyMap<string, CheckResult>;
+  /** The checks whose two sides both gave a number, and each typed value that is compared like one (typedIn). */
+  readonly checks: ReadonlyMap<string, Sides>;
 }
 
-function numbersIn(res: SheetResult): PointNumbers {
+/** What is compared of a check. */
+type Sides = Pick<CheckResult, 'id' | 'text' | 'op' | 'lhsValue' | 'rhsValue' | 'rawMargin'>;
+
+/** The numbers of a result, with those of the typed values `typed`. */
+function numbersIn(res: SheetResult, typed: readonly Item[]): PointNumbers {
   const values = new Map<string, number>();
-  const checks = new Map<string, CheckResult>();
+  const checks = new Map<string, Sides>(typed.map((i) => [checkKey(i), typedIn(res, i)]));
   const put = (name: string, v: number): void => {
     if (Number.isFinite(v)) values.set(name, v);
   };
@@ -110,14 +129,23 @@ function numbersIn(res: SheetResult): PointNumbers {
   return { values, checks };
 }
 
+/** A typed value that does not hold at an operating point (statementsMissed), with its two sides in a result. A side
+ *  that is no expression of the sheet is a size, which is held. */
+function typedIn(res: SheetResult, i: Item): Sides {
+  const { text, lhs, rhs } = failsOf(i)!;
+  const path = i.path.map((name) => name + PATH_SEP).join('');
+  const [l, r] = [numberAt(res, path, text.lhs), numberAt(res, path, text.rhs)];
+  const [lhsValue, rhsValue] = [Number.isNaN(l) ? lhs : l, Number.isNaN(r) ? rhs : r];
+  const said = { text: `${text.lhs} ${text.op} ${text.rhs}`, op: text.op };
+  return { id: i.name, ...said, lhsValue, rhsValue, rawMargin: lhsValue - rhsValue };
+}
+
 /** The key of an item among the checks, the ranges and the values of PointTableErrors. */
 export const checkKey = ({ path, name }: ItemRef): string => childPath(path.join(PATH_SEP), name);
 
-/** What a requirement that fails says of it, and undefined for every other item. */
+/** What a requirement that fails, or a typed value that does not hold, says of it. Undefined for every other item. */
 export const failsOf = (i: Item): FailsData | undefined =>
-  i.kind === 'requirement' && i.status === 'failed' && !i.openBy && i.cause.kind === 'fails'
-    ? i.cause.data
-    : undefined;
+  i.status === 'failed' && !i.openBy && i.cause.kind === 'fails' ? i.cause.data : undefined;
 
 /** What a value that is found outside its range says of it, and undefined for every other item. */
 export const rangeMissOf = (
@@ -178,18 +206,25 @@ const sideName = (path: string, side: string): string =>
  *  RangeEndReport, or a SheetResult with no value set for its design point. */
 export interface PointRun extends Pick<
   RangeEndReport,
-  'set' | 'items' | 'blocks' | 'operatingPoints' | 'leavesPoint'
+  'set' | 'items' | 'blocks' | 'nodes' | 'operatingPoints' | 'leavesPoint'
 > {
   readonly solved?: Readonly<Record<string, number>>;
 }
 
-/** The solved values that a run found, and the paths of those that it searched for and did not find. */
-const besideOf = (run: Pick<SheetResult, 'solved' | 'blocks' | 'items'>) => ({
-  near: solvedValuesIn(run),
+/** The solved values that a run found, and the paths of those that it searched for and did not find. The run that
+ *  found the sizes calculates some of the voltages that the design searches for, and it lists them with its operating
+ *  point. */
+const besideOf = (run: Pick<SheetResult, 'solved' | 'blocks' | 'items' | 'operatingPoints'>) => ({
+  near: { ...pointOf(run.operatingPoints), ...solvedValuesIn(run) },
   notFound: (run.items ?? []).flatMap((i) =>
     i.kind === 'search' && !hasNumber(i) ? [checkKey(i)] : [],
   ),
 });
+
+/** The voltages of the operating point at which a run has its numbers, where it lists several. */
+const pointOf = (
+  { shown, sizesAt = shown, points }: OperatingPointsReport = { points: [] },
+): ListedPoint['voltages'] => (sizesAt === undefined ? {} : points[sizesAt].voltages);
 
 /** The result of a held design at one point, and its calculation with the devices on almost the same tables.
  *  The solved values of the run are known, so each calculation starts beside them. */
@@ -220,10 +255,36 @@ function solvedAt(
  * numbers that it gives.
  */
 export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors {
+  const own = errorsOf(design, point);
+  const others = (point.operatingPoints?.points ?? []).flatMap(({ toCompare }, listed) =>
+    toCompare ? [{ ...errorsOf(design, atListed(point, listed)), listed }] : [],
+  );
+  return others.length ? { ...own, others } : own;
+}
+
+/** A point of a design at the operating point `listed` of its list, in place of the one that the sheet shows. */
+export function atListed({ set, operatingPoints }: PointRun, listed: number): PointRun {
+  const { points = [] } = operatingPoints ?? {};
+  return {
+    set,
+    items: [...(points[listed]?.toCompare ?? [])],
+    operatingPoints: { ...operatingPoints, points, shown: listed, sizesAt: listed },
+  };
+}
+
+/** The typed values that do not hold at a point. Only another operating point can miss one, and no check of the sheet
+ *  is about it. */
+const typedAt = ({ items = [] }: PointRun, { checks }: PointNumbers): readonly Item[] =>
+  items.filter((i) => i.kind === 'value' && failsOf(i) && !checks.has(checkKey(i)));
+
+/** The errors at one operating point (errorsAt). */
+function errorsOf(design: HeldDesign, point: PointRun): PointTableErrors {
   const { items = [] } = point;
   const compared = comparedIn(design, items);
   const { stored, solve } = solvedAt(design, point);
-  const { values, checks } = numbersIn(stored);
+  const own = numbersIn(stored, []);
+  const typed = typedAt(point, own);
+  const { values, checks } = typed.length ? numbersIn(stored, typed) : own;
   const isJudged =
     [...compared.checks].some((key) => checks.has(key)) ||
     [...compared.ranges.values()].flat().some((name) => values.has(name));
@@ -237,6 +298,7 @@ export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors 
       by,
       numbers: numbersIn(
         solve((device, t) => (devices.includes(device) ? shifted(t, { axis, by }) : t)),
+        typed,
       ),
     })),
   }));
@@ -257,7 +319,7 @@ export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors 
     for (const g of e.gaps ?? []) if (g.why === 'no-result') lost.set(g.axis, g);
     return isWide && hasWider ? { ...e, isWide } : e;
   };
-  const checkError = ([key, c]: [string, CheckResult]): [string, CheckTableError] => {
+  const checkError = ([key, c]: [string, Sides]): [string, CheckTableError] => {
     const [path, isWide] = [key.slice(0, -c.id.length - 1), compared.checks.has(key)];
     const [lhs, rhs] = sidesOf(c).map((side) => compared.sides.has(sideName(path, side)));
     const of = (field: 'lhsValue' | 'rhsValue' | 'rawMargin', wide: boolean, scale: number) =>
@@ -370,8 +432,9 @@ export function changeWith(
   shift: Shift,
 ): (devices: readonly string[]) => number {
   const { stored, solve } = solvedAt(design, point);
+  const typed = typedAt(point, numbersIn(stored, []));
   const read = (res: SheetResult): number => {
-    const { values, checks } = numbersIn(res);
+    const { values, checks } = numbersIn(res, typed);
     if ('value' in of) return values.get(of.value) ?? NaN;
     const c = checks.get(of.check);
     return c ? { lhs: c.lhsValue, rhs: c.rhsValue, margin: c.rawMargin }[of.side] : NaN;

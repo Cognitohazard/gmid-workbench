@@ -4,14 +4,27 @@
 
 import { scalarScope } from '../expr';
 import { valuesAt, type Pass } from '../sheet/calculate';
-import { flatCircuit, placedDevices, type FlatCircuit } from '../sheet/flat';
+import { flatCircuit, placedDevices, polarityOf, type FlatCircuit } from '../sheet/flat';
 import { valueIn } from '../sheet/forms';
 import { GROUND, childPath } from '../sheet/types';
 import { withTies, type SmallSignalCircuit } from './solve';
 import { capacitancesOf, componentTerms, transistorTerms, type Optional, type Term } from './terms';
 
+/** The drain current of a transistor [A], which leaves the node `outOf` and enters the node `into`. */
+export interface DrainCurrent {
+  /** The transistor as a message names it. */
+  readonly part: string;
+  readonly outOf: string;
+  readonly into: string;
+  readonly id: number;
+}
+
 /** The small-signal circuit of a sheet. */
 export interface SheetCircuit extends SmallSignalCircuit {
+  /** The drain current of each transistor. */
+  readonly currents: readonly DrainCurrent[];
+  /** The feedback loops outside the sheet: each port that one drives, with the nodes whose mean it holds. */
+  readonly loops: ReadonlyMap<string, readonly string[]>;
   /** The capacitances that a table lacks and that another one stands for, by transistor
    *  (Capacitances.assumed). */
   readonly assumed: ReadonlyMap<string, readonly Optional[]>;
@@ -57,6 +70,7 @@ export function circuitOfSheet(
   if (tree.refused) return { kind: 'no-wiring' };
 
   const terms: Term[] = [];
+  const currents: DrainCurrent[] = [];
   const uncharged: { part: string; quantity: string }[] = [];
   const assumed = new Map<string, readonly Optional[]>();
   for (const device of flat.devices.filter(({ name }) => !without.has(name))) {
@@ -67,6 +81,10 @@ export function circuitOfSheet(
     else if (caps.assumed.length) assumed.set(device.name, caps.assumed);
     const between = 'missing' in caps ? undefined : caps.between;
     terms.push(...transistorTerms(device.name, device.on, quantities, between));
+    const { d, s } = device.on;
+    const [outOf, into] = polarityOf(device) === 'p' ? [s, d] : [d, s];
+    if (quantities.id !== undefined)
+      currents.push({ part: device.name, outOf, into, id: quantities.id });
   }
   for (const { sheet, element, from, to } of flat.elements) {
     const { name, kind } = element;
@@ -78,14 +96,25 @@ export function circuitOfSheet(
   if (open) return { kind: 'no-value', part: open.part, quantity: open.quantity };
   const ties = flat.elements.filter(({ element }) => element.kind === 'V');
   const between = ties.map(({ from, to }) => [from, to] as const);
-  return { terms, uncharged, assumed, ...withTies(between, heldIn(flat)) };
+  const loops = loopsIn(flat);
+  const held = heldIn(flat, loops.keys());
+  return { terms, currents, loops, uncharged, assumed, ...withTies(between, held) };
+}
+
+/** The feedback loops of the top sheet (SheetCircuit.loops). Those of a block say how it is sized alone. */
+function loopsIn({ sheets: [{ doc }] }: FlatCircuit): Map<string, string[]> {
+  const loops = new Map<string, string[]>();
+  for (const [node, port] of Object.entries(doc.feedback ?? {}))
+    loops.set(port, [...(loops.get(port) ?? []), node]);
+  return loops;
 }
 
 /**
- * The nodes that something outside holds: ground, each imposed node, and each node with nothing on it but
- * gates and bodies, which carry no direct current, so an ideal bias sets its voltage.
+ * The nodes that something outside holds: ground, each imposed node, each port that a feedback loop drives
+ * (`driven`), and each node with nothing on it but gates and bodies, which carry no direct current, so an ideal
+ * bias sets its voltage.
  */
-function heldIn(flat: FlatCircuit): Set<string> {
+function heldIn(flat: FlatCircuit, driven: Iterable<string>): Set<string> {
   const wires = flat.devices.map(({ on }) => on);
   const joined = new Set([
     ...wires.flatMap(({ d, s }) => [d, s]),
@@ -93,6 +122,7 @@ function heldIn(flat: FlatCircuit): Set<string> {
   ]);
   return new Set([
     GROUND,
+    ...driven,
     ...flat.levels.map(({ wire }) => wire),
     ...flat.sheets.flatMap(({ doc, rename }) => (doc.toFind ?? []).map(rename)),
     ...wires.flatMap(({ g, b }) => [g, b]).filter((node) => !joined.has(node)),

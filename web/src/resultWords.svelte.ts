@@ -33,6 +33,8 @@ import {
   checkSideText,
   lineText,
   incompleteText,
+  isTypedMiss,
+  typedName,
   type FindWords,
   type RangeEndReport,
   type CheckResult,
@@ -414,6 +416,14 @@ export function resultWords(o: {
   /** The table error of a miss at its point. */
   const missMarks = (m: MissedCheck, place: string): CheckMarks => {
     const id = keyOf(m.ref);
+    if (m.otherPoint && m.fails) {
+      const { lhs: lhsValue, rhs: rhsValue, margin: rawMargin } = m.fails;
+      const check = { ...m.fails, id, lhsValue, rhsValue, rawMargin, status: 'fail' as const };
+      const as = isTypedMiss(m.ref)
+        ? { what: escapeHtml(lineText(typedName(m.ref))), unit: m.fails.unit }
+        : checkAs(id);
+      return errors.check(place, { ...m.at, listed: m.otherPoint.near.point }, check, as);
+    }
     const check = checkAt(m.at, id);
     return check ? errors.check(place, m.at, { ...check, id }, checkAs(id)) : {};
   };

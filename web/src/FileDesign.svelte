@@ -26,12 +26,12 @@
   import { idOf, nodeRowId, type FieldView } from './filefields';
   import {
     ELEMENT_WORDS,
+    hasList,
     inWords,
     MARKS,
     markOf,
     nodeName,
     passedHtml,
-    setByOptions,
     type BlockRow,
     type FieldOffer,
     type FileRows,
@@ -45,6 +45,7 @@
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
   import { notesText } from './rownotes';
+  import { setByOptions } from './setbyoptions';
   import SimplifiedCircuit from './SimplifiedCircuit.svelte';
   import OtherFingers from './OtherFingers.svelte';
   import Reach from './Reach.svelte';
@@ -99,8 +100,9 @@
     effects: Effects;
     /** How far each value from outside the circuit can go. */
     reach?: ComponentProps<typeof Reach>['reach'];
-    /** What stands under the field of a value that the search finds, by the name of the value. */
-    searched?: Snippet<[string]>;
+    /** What stands under the field of a value that the search finds, by the name of the value and the
+     *  label of the field. */
+    searched?: Snippet<[name: string, labelHtml: string]>;
     /** What the designer has to know of a value that was found, by its name: a length that is worth a
      *  simulation beside it, or another value that would do too. */
     hintHtmlOf?: (param: string) => string | undefined;
@@ -490,7 +492,10 @@
             class="link"
             onclick={() => onGo(by.to)}>{@html inWords(by)}</button
           >{/if}{note.by ? ' ' : ''}{note.says}</span
-      >{:else if view.param !== undefined}{@render searched?.(view.param)}{/if}</span
+      >{:else if view.param !== undefined}{@render searched?.(
+        view.param,
+        view.labelHtml,
+      )}{/if}</span
   >
 {/snippet}
 
@@ -558,6 +563,7 @@
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
   {@const fingers = values.fingersFor(row.name)}
+  {@const first = SHOWN.find((q) => hasList(valueFor(`${row.name}.${q}`)))}
   <div class="row trow" data-row={id} data-is-picked={isPicked(id) || undefined}>
     <span class="who"
       ><button
@@ -638,7 +644,11 @@
     {#each SHOWN as q (q)}
       <span class="value {q}"
         ><span class="narrow">{@html qLabel(q)}</span>
-        <FileValue what={`${qLabel(q)} of ${row.name}`} value={valueFor(`${row.name}.${q}`)} />
+        <FileValue
+          what={`${qLabel(q)} of ${row.name}`}
+          value={valueFor(`${row.name}.${q}`)}
+          isNext={q !== first}
+        />
         {#if q === 'W' && fingers}<span class="count" data-fingers
             >{fingers.text}
             {#if fingers.warning}{@render fingerMark(
