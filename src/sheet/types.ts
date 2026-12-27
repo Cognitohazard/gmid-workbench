@@ -1428,9 +1428,6 @@ export interface SizingReport {
   partFinger?: string;
   /** Whether a note says that gm/ID hardly sets the width (SizeResult.steep). Present only where it does. */
   isSteep?: true;
-  /** The small-signal property this sizing took larger for a sensitivity reading (see
-   *  EvaluateOptions.perturb): present only where it was applied. */
-  perturbed?: { key: string; factor: number };
   /** The table's pass-through columns (see passthroughKeys) this sizing put in the sheet's scope,
    *  under the names the sheet reads them by: their own, or `table__<column>` where the sheet or
    *  the engine already means something by their own (a `sheet-passthrough` warning names each).

@@ -553,7 +553,7 @@ export function solveSheet(
   const settings = settingsFrom(opts.settings ?? DEFAULT_SETTINGS);
   const asked = { ...opts, settings };
   // A given result has its warnings already, and a run that holds values is only read for its numbers.
-  const isWhole = !(opts.centre ?? opts.imposed ?? opts.perturb ?? opts.near ?? opts.parts);
+  const isWhole = !(opts.centre ?? opts.imposed ?? opts.near ?? opts.parts);
   const circuitOf = (doc: LinedSheet): Circuit => openCircuit({ doc, table, resolveDevice });
   const { doc, centre, solution } = inTypedRanges(polar.doc, opts, (read) =>
     withSwitches(
@@ -590,7 +590,7 @@ export function solveSheet(
  */
 function inTypedRanges<T extends Calculated>(
   sheet: LinedSheet,
-  { imposed, perturb, near }: EvaluateOptions,
+  { imposed, near }: EvaluateOptions,
   calculate: (stated: LinedSheet) => T,
 ): T {
   const given = Object.keys(imposed ?? {});
@@ -599,8 +599,7 @@ function inTypedRanges<T extends Calculated>(
   if (!typed.length) return calculate(read);
   const searched = (names: readonly string[]): T =>
     calculate(withPointsRead(sheet, [...given, ...names]));
-  const beside = near ?? (perturb && imposed);
-  if (beside) return searched(typed.filter((name) => Object.hasOwn(beside, name)));
+  if (near) return searched(typed.filter((name) => Object.hasOwn(near, name)));
   const first = calculate(read);
   const isMissed = (i: Item): boolean => i.status !== 'ok' && typed.includes(itemPath(i));
   if (!first.centre.items?.some(isMissed)) return first;
@@ -659,7 +658,6 @@ function evaluateNode(
   const simple =
     opts.cornerCheck !== true &&
     opts.imposed === undefined &&
-    opts.perturb === undefined &&
     declaresSimplification(doc) &&
     solvesSomething(doc)
       ? simplifiedReport(run, stated)
@@ -679,7 +677,7 @@ function evaluateNode(
   if (exchanged?.size) return without(exchanged);
   // A run that holds values, or that is told where to search, keeps the solution it finds. So does one that holds
   // hardware, except where this has several operating points.
-  if (opts.imposed || opts.perturb || opts.near || opts.parts)
+  if (opts.imposed || opts.near || opts.parts)
     return { res: { ...resultOf(first), ...listedIn(first) }, solution: first };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
   const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
@@ -757,7 +755,7 @@ function resultOfSolution(
   // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = ({ below: _below, ...of }: LevelResult): SheetResult => {
     // A run that holds values is no design, so it has nothing to give.
-    const isDesign = !opts.imposed && !opts.perturb;
+    const isDesign = !opts.imposed;
     const r = withOtherPoints(isDesign ? withRequired(of, circuit, stands(of)) : of, solution);
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };

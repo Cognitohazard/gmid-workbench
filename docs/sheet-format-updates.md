@@ -142,6 +142,8 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 **Give `noise_rms` and `integratedNoise` five arguments.** The fifth one is the slope of the flicker noise, for example `M1.ef`.
 
+**Give `sizeDevice` the new number of a property in `property`.** It takes `{ key, value }`, for example `{ key: 'gds', value: 2e-6 }`, in place of `perturb` with a factor. `evaluateSheet` does not take `perturb`. `devicePropertySensitivities` gives how each result moves with each property.
+
 **These functions have other names:**
 
 | Earlier name | Current name |

@@ -58,11 +58,6 @@ export interface SolveOptions {
   /** The params, keyed as `near`, for which a run of the same design on almost the same tables found no value.
    *  They are not searched for, because no number of that run can be compared with one that rests on them. */
   notFound?: readonly string[];
-  /** One small-signal property of one device taken `factor` times larger, everything else about
-   *  that device held (see SizeQuery.perturb): `device` is its path, as devicesIn
-   *  gives it. For reading how hard the
-   *  sheet's formulas lean on a property; it never describes the hardware. */
-  perturb?: Readonly<{ device: string; key: string; factor: number }>;
 }
 
 /** A circuit to evaluate, with how its caller asked for it. */
@@ -261,22 +256,13 @@ export function calculationOf(
   { asked, circuit, gates, options }: Run,
   unfound: Iterable<string>,
 ): Calculation {
-  const { imposed, perturb } = options;
+  const { imposed } = options;
   const unresolved = asked.resolveDevice?.ownDevice;
   return new Calculation(circuit, {
     withheld: new Set([...gates.withheld.keys(), ...[...unfound].map((id) => `p:${id}`)]),
     loops: gates.loops,
     exchanged: gates.exchanged,
     ...(imposed ? { imposed } : {}),
-    ...(perturb
-      ? {
-          perturb: {
-            level: `${perturb.device}${PATH_SEP}`,
-            key: perturb.key,
-            factor: perturb.factor,
-          },
-        }
-      : {}),
     ...(unresolved ? { unresolved } : {}),
   });
 }

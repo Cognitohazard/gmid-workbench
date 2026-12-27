@@ -326,10 +326,10 @@ export class SpanPass {
   private quantitiesOf(step: TransistorStep): (name: string) => Span {
     let read = this.placed.get(step);
     if (read) return read;
-    const { circuit, held } = this.pass.of;
+    const { circuit } = this.pass.of;
     const device = deviceAt(step.level);
     const { line, table } = circuit.levels.get(step.level) ?? {};
-    if (!line || !table || line.capacitor || held.perturb)
+    if (!line || !table || line.capacitor)
       read = (quantity) => {
         throw new NoSpan<StretchReason>({ kind: 'no-rule', device, quantity });
       };
