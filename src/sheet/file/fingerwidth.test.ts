@@ -224,6 +224,22 @@ describe('the finger width in a sheet file', () => {
     expect(wf(2e-6)).toBe(2e-6);
   });
 
+  it('stays with a mirror whose width is open once the transistor between goes', () => {
+    // M5 takes its width from M2, and M2 from M1, which has the finger width.
+    const chain = otaWith(
+      { M1: { Wf: 4e-6 }, M5: { gm_id: undefined, W: '2*M2.W' } },
+      { Wf: 1e-6 },
+    );
+    expect(fingers(chain)).toMatchObject({ M1: 4e-6, M2: 4e-6, M5: 4e-6 });
+    const { sheet, design } = without(split(chain), ['transistors', 1]);
+    const left = filled({ sheet, design });
+    expect(left.transistors!.at(-1)).not.toHaveProperty('W');
+    expect(fingers(left)).toMatchObject({ M1: 4e-6, M5: 4e-6 });
+    // Without a finger width of a transistor, nothing is written.
+    const plain = otaWith({ M5: { gm_id: undefined, W: '2*M2.W' } });
+    expect(JSON.stringify(without(split(plain), ['transistors', 1]))).not.toContain('Wf');
+  });
+
   it('has no slope, and a sweep takes only the loaded ones', () => {
     const { lines } = readSheet(
       ota({

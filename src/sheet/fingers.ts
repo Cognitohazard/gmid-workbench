@@ -99,19 +99,21 @@ function readFrom(
   expr: string,
   path: string,
   of: ReadonlySet<string>,
-  passed: ReadonlySet<string> = new Set(),
+  passed = new Set<string>(),
 ): Level[] {
   return [...tree.meanings(expr, path, false).values()].flatMap(({ kind, name, at }): Level[] => {
     const id = at.path + name;
     if (kind === 'device') return of.has(name) ? [at] : [];
     if ((kind !== 'param' && kind !== 'equation') || passed.has(id)) return [];
+    // Several equations can read one value, and it is followed once.
+    passed.add(id);
     const { member, parent } = at;
     const set = kind === 'param' && member ? passedTo(member, name) : undefined;
     const [by, from] =
       set !== undefined && parent
         ? [set, parent]
         : [[...at.params, ...at.equations].find((x) => x.name === name)?.expr, at];
-    return by === undefined ? [] : readFrom(tree, by, from.path, of, new Set([...passed, id]));
+    return by === undefined ? [] : readFrom(tree, by, from.path, of, passed);
   });
 }
 

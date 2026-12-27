@@ -186,6 +186,17 @@ describe('a design with transistors of two finger widths', () => {
     for (const [i, r] of runs.entries()) near(pointOf(r, 'M1').vgs!, pointOf(alone[i], 'M1').vgs!);
   });
 
+  it('keeps the finger width of a matched transistor where the sizes are held', () => {
+    // M2 states no finger width. It has that of M1, because its width reads that of M1.
+    const tables = [...NARROW, ...WIDE, ...PMOS];
+    const matched = run(with_({ M1: { Wf: 4e-6 } }, { Wf: 1e-6 }), tables, KEYS);
+    const stated = run(twoWidths, tables, KEYS);
+    for (const [i, { result }] of matched.entries()) {
+      expect(result?.values).toEqual(stated[i].result?.values);
+      expect(result?.verdict).toEqual(stated[i].result?.verdict);
+    }
+  });
+
   it('is not calculated at a condition that lacks the tables of one finger width', () => {
     const atSlow = (t: DeviceTable): boolean => conditionKeyOf(t.id).corner === 'ss';
     const runs = run(twoWidths, [...NARROW, ...WIDE.filter((t) => !atSlow(t)), ...PMOS], KEYS);

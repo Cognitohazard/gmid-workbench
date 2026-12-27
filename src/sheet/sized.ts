@@ -29,6 +29,7 @@ import { nodeVoltageName, scalarScope } from '../expr';
 import type { QAWarning } from '../types';
 import { takesBias } from './bias';
 import { countStatements } from './count';
+import { withFingers } from './fingers';
 import { flatCircuit, statedAt } from './flat';
 import {
   isLine,
@@ -134,7 +135,9 @@ export function sizedDesign(sheet: LinedSheet, base: DesignPoint, moves?: string
   const key = JSON.stringify([moves, givenIn(base)]);
   let plan = plans.get(key);
   if (!plan) plans.set(key, (plan = planOf(sheet, base, moves)));
-  const out = withSizes(sheet, base, plan);
+  // A transistor can have the finger width of the one that its width reads. A held width reads nothing, so the
+  // finger widths become numbers first.
+  const out = withSizes(withFingers(sheet), base, plan);
   const form = JSON.stringify(out.doc, (_, x: unknown) => (Number.isFinite(x) ? 0 : x));
   const first = plan.designs.get(form);
   if (first) sameStructure(out.doc, first);
