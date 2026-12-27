@@ -3,10 +3,18 @@
 //
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
-import { nodeOfName, nodeVoltageName, sheetFile, type CalculatedValue } from '@gmid/mostab-core';
+import {
+  GROUND,
+  andList,
+  nodeOfName,
+  nodeVoltageName,
+  sheetFile,
+  type CalculatedValue,
+} from '@gmid/mostab-core';
 import { LENGTH_AXIS } from './dashboard';
 import { idOf, type FieldView } from './filefields';
 import type { CountedFile, FileRows, TransistorRow } from './filerows';
+import { nodeName } from './labels';
 import { sourceText } from './sumlist';
 
 /** Transistors of a sheet that have one entry in the Viewer, because their length and their gm/ID are the
@@ -68,13 +76,15 @@ export function viewedTransistors(
 export type HowOf = (name: string) => CalculatedValue | undefined;
 
 /** The value `quantity` of a transistor, by the name that the tables have for it. What sets a value that
- *  the sheet does not state is what the calculation read, as the list of the number has it. */
+ *  the sheet does not state is what the calculation read, as the list of the number has it. With `isAgainst`, its
+ *  current flows against the drawing, and the voltages are those of the channel. */
 export function viewedValue(
   counted: Pick<CountedFile, 'pair' | 'file' | 'lines'>,
   rows: Pick<FileRows, 'messages' | 'itemFor'>,
   row: TransistorRow,
   quantity: string,
   howOf: HowOf,
+  isAgainst = false,
 ): ViewedValue {
   const { file } = counted;
   const { length, width } = row;
@@ -88,6 +98,18 @@ export function viewedValue(
       ...source,
       to: field.id,
     };
+
+  const ends = isAgainst ? sheetFile.VOLTAGES_AGAINST[quantity] : undefined;
+  if (ends) {
+    const nodes = [...new Set(ends.flatMap((end) => row.entry[end] ?? []))].filter(
+      (node) => node !== GROUND,
+    );
+    const names = nodes.map((node) => `V(${nodeName(node)})`);
+    return {
+      setBy: `${andList(names)} ${names.length > 1 ? 'set' : 'sets'} it.`,
+      to: rows.itemFor(nodeVoltageName(nodes[0])).to,
+    };
+  }
 
   if (quantity === LENGTH_AXIS)
     return typeof length === 'string'

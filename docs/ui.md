@@ -793,12 +793,26 @@ Below the equations, the left column can also ignore the drain effects of the tr
 values of [the simplified circuit](#the-simplified-circuit).
 
 The name of a transistor opens [its curves in the Viewer](#a-transistor-of-a-sheet-in-the-viewer). The
-`⋯` beside it opens the form with its name, its connections and its table. The two are apart, because
-you look at curves often and change a connection rarely. The name of a node, a component or a value from
-outside opens its form. The name of a block opens a form with the table of each transistor in it, for
+`⋯` beside it opens the form with its name, its connections, its region, the direction of its current and its
+table. The two are apart, because you look at curves often and change a connection rarely. The name of a node,
+a component or a value from outside opens its form. The name of a block opens a form with the table of each transistor in it, for
 example `table of ref`. The cursor returns to the button when the form closes. Where a transistor has a
 connection or a table left to set, the line under the title leads to its form. Undo takes back each
 change of the sheet.
+
+Two fields in the form of a transistor belong together, because a current turns round only in triode:
+
+- `region` has `saturation`, `triode` and `none`. The tooltip of `none` says `works in either region, so none is
+required`. A second placement has no such field, because it has the region of the first one.
+- `conducts` has `drain to source` and `both ways`. For a p-channel transistor, the first entry is `source to
+drain`. A closed row shows no sign of it, but the tooltip of `⋯` says `conducts both ways` after the nodes.
+- `both ways` is in the list with every region. If you choose it with `saturation`, the field goes back. A red
+  line in the form says `A current turns round only in triode. Set the region of M1 to triode or none first.`
+- If you choose `saturation` for a transistor that conducts both ways, the line says `M1 conducts both ways, and
+a current turns round only in triode. Set it to one way first.`
+- A file can have both. The message then stands under the row and counts as 1 to correct: `M1 conducts both ways,
+so it can't be required in saturation.` Its buttons are `require triode` and `remove the mark`. With the
+  gate on the drain or on the source, `remove the mark` is the only button.
 
 The note of a transistor, a block, a requirement, an equation or a value shows where you open its row to
 change it. The row itself has no sign for it. These rules hold:
@@ -988,6 +1002,42 @@ the rules of the calculation. These rules hold on the screen:
   source and can move V(out) by up to 4.83 mV. The current into the body is not included. Load a table with V_GS
   down to −600 mV.` Several switches that move one node have one warning together. It names three of them at most.
 
+**A transistor has a note where its current flows, or may flow, against the drawing** (`directionnotes.ts` in the
+core). The note stands under the row in the warning colour, with a button for each correction:
+
+| Case                                                           | Note                                                                      | Buttons                                                    |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| The current turns round inside an operating range.             | `Its current turns round at V(in) = 500 mV.`                              | `mark as conducting both ways`                             |
+| A search found nothing, and it tried only the drawn direction. | `Its current may also flow from out to in, and that was not tried.`       | `mark as conducting both ways`                             |
+| The current flows against the drawing.                         | `Its current flows from out to in, and the sheet draws it the other way.` | `swap drain and source` and `mark as conducting both ways` |
+
+These rules hold:
+
+- In the first case, the line under the title and the entry of the corner give the cause, for example
+  `Undetermined at V(in) = 400 mV · the currents of M1 and M2 turn round`. There is no `swap`, because the other
+  end of the range would then fail.
+- The tool searches for the value where a current turns. If the sheet has no numbers near that value, the note
+  names the points on both sides: `Its current turns round between V(in) = 400 mV and 600 mV.` With two
+  operating ranges, it names the corner: `Its current flows from out to in at V(in) = 400 mV, V(vdd) = 1.62 V.`
+- A button changes one transistor, and one `Undo` takes it back. If the transistor has to be in saturation, the
+  button reads `mark as conducting both ways, in triode` and sets both. A second placement has no button then,
+  because its region belongs to the first one.
+- A transistor in a block has its note under the row of the block, for example `The current of sw.M1 turns round
+at V(in) = 500 mV.` It has no button, because the mark belongs to the sheet of the block. The line under the
+  title, the entry of the corner and `why` have the same name: `the currents of M2 and sw.M1 turn round`.
+- If a note says why a transistor has no size, the warnings under the tabs don't say it again.
+- A typed current with a minus sign needs the mark. Its note is that of the last case, without `swap`.
+- A transistor with its gate on its drain or on its source can't have the mark, because it is off in the other
+  direction. `swap drain and source` is then the only button.
+- A transistor with the mark and its body on one end can need a V_SB below its table. The note has no button:
+  `With its current from out to in, M1 needs a V_SB of −24 mV. Its table starts at 0 V. Connect the body to
+another node, or load a table that reaches −24 mV.`
+
+**A transistor that conducts both ways keeps the signs of its drawing.** If the current flows against the
+drawing, I_D and V_DS have a minus sign for an n-channel transistor. The numbers keep their normal colour,
+because nothing is wrong. gm and gm/ID stay positive. On the canvas, the pointer on the transistor says `flows
+from out to in`.
+
 **A press on a calculated number opens how it was calculated** (`FileValue.svelte`, `sumlist.ts`). The list
 stands just below the number (`SumList.svelte`). W of `M1`, for example, reads:
 
@@ -1019,6 +1069,9 @@ These rules hold:
   fourth digit, because the row has gm/ID × I<sub>D</sub>. I<sub>D</sub>/W shows I<sub>D</sub> and W of the
   transistor in the table, because the width of the design follows from it.
 - A current density reads in µA/µm, in a list and under `Details`.
+- If a current flows against the drawing, a sentence in its list says `The current flows from out to in.` If the
+  list shows a read of the table, the sentence goes on with `so the drain and the source are exchanged in the
+  table.`
 - The list of a requirement is about the point that the row shows, and the head names that point where it is not
   the design on the screen, for example `at ss · −40 °C`. Numbers of two points never stand in one list.
 - Only a press opens the list of a number, because the numbers of a row stand close together and the pointer
@@ -1174,7 +1227,8 @@ opens the row with the cursor in its first field, or in the first one that is le
 the line under the title also opens the row of its field.
 
 **Each transistor shows one number,** and `show` picks it: the headroom, gm/ID, I_D, W, or `off`.
-Every choice has the same room, so no part moves when you change it. A diode-connected transistor
+Every choice has the same room, so no part moves when you change it. A transistor that conducts both ways
+also has room for a minus sign. A diode-connected transistor
 shows no headroom, because it is always in saturation. A component shows its value, and a node with
 a name shows its voltage, as in `VOUT 1.503 V`. The canvas calculates nothing, so each number is one
 of the result. `/////` stands for a number that is not calculated.
@@ -1183,6 +1237,7 @@ of the result. `/////` stands for a number that is not calculated.
 
 - A blue part has something that is left to set.
 - A red part has a value to correct. The pointer on it shows the message of its row.
+- An amber transistor has a note about the direction of its current. The pointer on it shows the note.
 - A grey part stands outside the circuit, for example a load. It has the word of its row, such as
   `output capacitor`.
 - A red number alone tells that the transistor has less headroom than the sheet requires. Without
@@ -1236,6 +1291,9 @@ boxes with a headroom stand out:
   current and its voltage. A capacitor is not drawn, because it carries no direct current.
 - A transistor that must be in triode says how far inside it is, for example `triode, 120 mV inside`. It does not
   count for the least headroom.
+- A transistor whose current flows against the drawing has its higher node on top too. V_DSAT and the headroom
+  are those of the end that acts as the source, so both drawings give the same box. The pointer on it shows V_DS
+  with its sign, and `flows from out to in`.
 - A transistor below V_DSAT is red, and red dots cover the voltage that is missing. With less headroom
   than the sheet requires, only its number is red.
 - A transistor without V_DSAT in its table is an open box with `V_DSAT not in table`.
@@ -1715,7 +1773,9 @@ the first transistor.
 
 **The numbers are those of the sheet.** The table, its condition, V_DS and V_SB come from the result of
 the sheet, and the charts are held there. The point then lies on the curve, because both are one read of
-the table. The charts of a diode-connected transistor are held at its V_GS, because its drain is there. The
+the table. The charts of a diode-connected transistor are held at its V_GS, because its drain is there. If a
+current flows against the drawing, the fields and the charts have the voltages from the end that acts as the
+source. A grey line says `The current flows from out to in, so the drain and the source are exchanged here.` The
 name of the table stands beside the list, with its one condition, and with its finger width where the
 device has several. The device that the header selects stays as it is, because a change of it would change
 the sheets. The line under the title of the sheet stands above the charts too (`VerdictLine.svelte`), so you see what a change does to the requirements.
@@ -2874,7 +2934,8 @@ and not by its rule, because one rule can carry several findings (`tellsFinding`
 `src/sheet/items.ts`). When the panel checks several conditions, the
 verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full
 on the card of that block, so its finding stays in the banner. A block with an input that the sheet
-gives no number is told in the verdict, because the reason is an expression of the sheet.
+gives no number is told in the verdict, because the reason is an expression of the sheet. The finding that a
+transistor has no size stays out of the banner too, if the note under its row gives the reason.
 
 Typed values that contradict each other are told in full under the line of the top sheet, because they
 can be in different blocks. A search that found no value then stands with the notes under `Details`, and

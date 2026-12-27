@@ -54,8 +54,8 @@ function movesIn(
   // The body of a transistor only adds to what its source does, so a table without gmb gives the same
   // direction.
   const terms = [
-    ...net.devices.flatMap(({ path, on, quantities }) =>
-      transistorTerms(path, on, { gmb: 0, ...quantities }),
+    ...net.devices.flatMap(({ path, on, quantities, isExchanged }) =>
+      transistorTerms(path, on, { gmb: 0, ...quantities }, undefined, isExchanged),
     ),
     ...net.elements.flatMap((element) => {
       const { name, kind, between, value } = element;

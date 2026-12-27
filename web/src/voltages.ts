@@ -4,7 +4,13 @@
 // It is data in volts, so a test reads it without a browser. `voltageplaces.ts` gives it places on the
 // screen.
 
-import { circuitToDraw, nodeVoltageName, type Circuit, type DrawnPart } from '@gmid/mostab-core';
+import {
+  circuitToDraw,
+  nodeVoltageName,
+  type Circuit,
+  type CurrentPath,
+  type DrawnPart,
+} from '@gmid/mostab-core';
 import { noValueWords } from './filerows';
 import { nodeName } from './labels';
 import type { CircuitVoltages, FileValues, Saturation } from './filevalues';
@@ -246,6 +252,8 @@ export interface TransistorBox extends AnyBox {
   readonly name: string;
   /** Whether its source is at the upper end, as in a p-channel transistor. */
   readonly isSourceUp: boolean;
+  /** Between which nodes its current flows, where that is against the drawing. */
+  readonly flows?: CurrentPath;
   /** Absent where the calculation has no size for it. */
   readonly saturation?: Saturation;
 }
@@ -338,8 +346,10 @@ export function pictureOf(at: Branches, values: CircuitVoltages): VoltagePicture
     if (p.kind !== 'n' && p.kind !== 'p') return { ...span, kind: 'plain' };
     if (isDiode(p)) return { ...span, kind: 'diode', words: diodeWords(p, column, all) };
     const saturation = values.saturationOf(name);
+    const flows = saturation?.isAgainst && { from: p.lower, to: p.upper };
     return {
       ...span,
+      ...(flows ? { flows, upper: span.lower, lower: span.upper } : {}),
       kind: 'transistor',
       isSourceUp: p.kind === 'p',
       ...(saturation ? { saturation } : {}),

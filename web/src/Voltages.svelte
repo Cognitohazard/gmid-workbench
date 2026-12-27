@@ -24,7 +24,7 @@
   import { GM_ID } from './dashboard';
   import { drawAside, type Drawings } from './drawaside';
   import type { FieldView } from './filefields';
-  import type { CountedFile, FileRows } from './filerows';
+  import { flowsText, type CountedFile, type FileRows } from './filerows';
   import type { FileValues } from './filevalues';
   import { CONTROL_HELP } from './help';
   import { escapeHtml, htmlPlain, qLabel } from './labels';
@@ -119,13 +119,19 @@
   const nameOf = (b: VoltageBox): string => (b.kind === 'unknown' ? b.names.join(', ') : b.name);
   const isKnown = (b: VoltageBox): boolean => b.kind !== 'unknown';
 
+  /** V_DS as the sheet draws the part, which is the sign that its row has. */
+  const vdsText = (b: VoltageBox): string =>
+    voltText(b.kind === 'transistor' && b.flows ? b.lower - b.upper : b.upper - b.lower);
+
   /** Everything about a box, for the pointer. */
   function titleOf(b: VoltageBox): string {
     if (b.kind === 'unknown') return reasonsOf(b.nodes, values).join('\n');
     const saturation = saturationOf(b);
     const { margin, shortOfHtml } = saturation?.region ?? {};
+    const flows = b.kind === 'transistor' ? b.flows : undefined;
     return [
-      `V_DS ${voltText(b.upper - b.lower)}`,
+      `V_DS ${vdsText(b)}`,
+      ...(flows ? [flowsText(flows)] : []),
       ...(saturation?.vdsat === undefined ? [] : [`V_DSAT ${voltText(saturation.vdsat)}`]),
       ...(shortOfHtml === undefined || margin === undefined
         ? []
@@ -200,7 +206,7 @@
           onclick={() => press(b)}>{nameOf(b)}</button
         >{:else}{nameOf(b)}{/if}</span
     >
-    <span class="sr" role="cell">{isKnown(b) ? voltText(b.upper - b.lower) : 'not known'}</span>
+    <span class="sr" role="cell">{isKnown(b) ? vdsText(b) : 'not known'}</span>
     <span class="sr" role="cell"
       >{saturation?.vdsat === undefined ? '' : voltText(saturation.vdsat)}</span
     >

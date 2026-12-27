@@ -15,9 +15,11 @@ import type {
   SourceRead,
   VoltageFrom,
   MissingEnd,
+  AgainstPath,
   CurrentPath,
 } from './types';
 import type { ProofDirection, TableErrorReason } from './proof';
+import type { NoRoom } from './ranges';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
 import type { NoMeanings } from './meaning';
@@ -121,6 +123,21 @@ export type OutsideTableData = OutsideTable & {
   readonly setBy?: string;
   readonly setAbove?: number;
   readonly nodes?: readonly string[];
+  /** The nodes that the current flows between, where it flows against the drawing. The voltage is then that of the
+   *  channel (OutsideTable.isExchanged), or the V_DS of a transistor that conducts only as it is drawn. */
+  readonly flows?: AgainstPath;
+};
+
+/** A transistor whose current may flow against the way that the sheet draws it, between the nodes `flows`. */
+export interface TurnedDevice {
+  readonly device: string;
+  readonly flows?: AgainstPath;
+}
+
+/** Why the voltage `name` has no range, where two nodes leave it no room. */
+export type NoRoomAt = Omit<NoRoom, 'devices'> & {
+  readonly name: string;
+  readonly devices: readonly TurnedDevice[];
 };
 
 /** A sheet that does not determine one design, or a choice given to the search with no value found for it
@@ -143,6 +160,9 @@ export interface NotDeterminedData {
   /** For values whose typed range has only one end, and that need both: each value and the end that
    *  is missing. */
   readonly missing?: readonly MissingEnd[];
+  /** For each node voltage that has no range because of the way that the sheet draws some transistors: those, and the
+   *  two nodes that the voltage would have to lie between. */
+  readonly noRoom?: readonly NoRoomAt[];
   /** For a node voltage that its own relation gives beyond the range that the nodes around it permit:
    *  the value, and that range. */
   readonly beyond?: {
@@ -224,6 +244,10 @@ export interface CannotEvaluateData {
   /** For a quantity in `notFinite` that a transistor does not have because it carries no current: the path of
    *  the transistor, empty for the device of this sheet, and whether it is a switch that is off below its table. */
   readonly noCurrent?: { readonly device: string; readonly isBelowTable: boolean };
+  /** For a column of the table in `notFinite` that the engine has no definition of: its name, and the transistor,
+   *  whose current flows against its drawing. Nothing says to which end of the transistor the column belongs, so
+   *  it has no value there. */
+  readonly noEnd?: { readonly device: string; readonly name: string };
   /** For an expression that gives no number though every name it reads has one: the operation
    *  inside it that gives none. */
   readonly operation?: NoNumber;
@@ -232,7 +256,11 @@ export interface CannotEvaluateData {
   readonly inputs?: readonly string[];
   /** For a device whose sizing is given or derives a quantity that is not a positive finite number:
    *  which quantity, and its value. */
-  readonly sizing?: NonNullable<SizingReport['notPositive']>;
+  readonly sizing?: NonNullable<SizingReport['notPositive']> & {
+    /** For a negative current that the line of a transistor states: the nodes that it flows between with the mark
+     *  that lets it. Absent where the transistor can't have the mark, or has it. */
+    readonly against?: AgainstPath;
+  };
   /** For a syntax error, or an expression that the engine refuses: the expression as the sheet writes
    *  it, and why it is not read. */
   readonly syntax?: { readonly expression: string } & SyntaxProblem;
@@ -647,13 +675,16 @@ export interface OutsideRangeData {
 export type ImpossibleData = NegativeData | BeyondData;
 
 /** The typed values that contradict each other, because a transistor would need a negative current with them, or
- *  a negative V_DS where its current is known to flow. */
+ *  a negative V_DS where its current is known to flow. The current of one that conducts both ways would have to flow
+ *  against the voltages of its nodes. */
 export interface NegativeData {
   readonly why: 'negative';
   /** That current or V_DS. */
   readonly value: number;
   readonly unit: 'A' | 'V';
   readonly typed: readonly TypedValue[];
+  /** For a transistor that conducts both ways, the nodes that its current can only flow between. */
+  readonly flows?: CurrentPath;
   /** Those that the sheet only requires (heldIn). */
   readonly held?: readonly HeldValue[];
   /** The circuit that needs it, where it is not the full circuit (SearchData.circuit). */
@@ -684,7 +715,7 @@ export interface NodeBeyond extends NodeInRange {
   readonly source?: ErrorSource;
   /** A transistor whose current has a value as its line draws it, while the circuit can only pass it the other
    *  way. */
-  readonly exchanged?: string;
+  readonly exchanged?: TurnedDevice;
 }
 
 /** A requirement that does not hold: its two sides, the margin, and whether it is hard. */
@@ -729,13 +760,36 @@ export interface MarginError extends TableError {
   readonly source?: ErrorSource;
 }
 
+/** A transistor whose current has the other direction at an end of an operating range than at the design point. The
+ *  sheet draws it for one direction only, so it has no design at that end. */
+export interface CurrentTurn {
+  /** The transistor, by its path. */
+  readonly device: string;
+  /** The nodes that its current flows between at that end. */
+  readonly flows: CurrentPath;
+  /** The value from outside at which it turns on the way from the design point: `at` one value, or `between` two
+   *  calculated ones, the lower one first, where the sheet could not be calculated between them. Where several
+   *  values are at an end together, no single one makes the current turn, so it is `with` all of them. */
+  readonly turns:
+    | (OutsideValue & { readonly at: number })
+    | (OutsideValue & { readonly between: readonly [number, number] })
+    | { readonly with: readonly (OutsideValue & { readonly value: number })[] };
+}
+
+/** A value that the sheet gets from outside the circuit, with an operating range. */
+export interface OutsideValue {
+  readonly param: string;
+  readonly unit?: string;
+}
+
 /** The closed list of causes, each with its data. */
 export type Cause =
   | { readonly kind: 'not-read'; readonly data: NotReadData }
   | { readonly kind: 'not-supported'; readonly data: Readonly<Record<string, never>> }
   | { readonly kind: 'not-determined'; readonly data: NotDeterminedData }
   | { readonly kind: 'outside-table'; readonly data: OutsideTableData }
-  | { readonly kind: 'exchanged'; readonly data: CurrentPath }
+  | { readonly kind: 'exchanged'; readonly data: AgainstPath }
+  | { readonly kind: 'turns-round'; readonly data: readonly CurrentTurn[] }
   | { readonly kind: 'cannot-evaluate'; readonly data: CannotEvaluateData }
   | { readonly kind: 'no-solution'; readonly data: NoSolutionData }
   | { readonly kind: 'no-crossing'; readonly data: NoCrossingData }
@@ -757,6 +811,7 @@ export const CAUSES: readonly CauseName[] = [
   'not-determined',
   'outside-table',
   'exchanged',
+  'turns-round',
   'cannot-evaluate',
   'no-solution',
   'no-crossing',
@@ -786,6 +841,8 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   'outside-table': ['device'],
   // The current of the transistor flows against its line.
   exchanged: ['device'],
+  // At an end of an operating range, on each item that has no result because a current turns round on the way.
+  'turns-round': ['device', 'search'],
   // A block's sheet that is not evaluated because a value its parent sets gives no number.
   'cannot-evaluate': ['sheet', 'value', 'device', 'requirement', 'search'],
   'no-solution': ['search'],

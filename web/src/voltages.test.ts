@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { libraryEntries, table, wholeFile } from '../../src/sheet/library.fixtures';
 import { canvasCircuit } from './canvas';
 import type { CircuitVoltages } from './filevalues';
-import { opened, ota, shown, wired } from './filevalues.fixtures';
+import { opened, ota, shown, switches, triodeTable, wired } from './filevalues.fixtures';
 import { bottom, branchesOf, pictureOf, reasonsOf, top, type VoltageBox } from './voltages';
 
 type FileSheet = sheetFile.FileSheet;
@@ -41,8 +41,8 @@ const branchesOfFile = ({ counted, rows }: ReturnType<typeof opened>) => {
   const x = new Map(drawn.parts.map((p) => [p.part.name, p.x]));
   return branchesOf(sheetFile.circuitOf(counted.lines), (part) => x.get(part));
 };
-const pictureOfFile = (file: FileSheet) => {
-  const calculated = shown(file);
+const pictureOfFile = (file: FileSheet, on = table) => {
+  const calculated = shown(file, on);
   return pictureOf(branchesOfFile(calculated), calculated.values.voltages);
 };
 
@@ -217,5 +217,31 @@ describe('what a box says', () => {
     const { vdsat, region } = q.saturation!;
     expect(region?.is).toBe('triode');
     expect(region?.margin).toBeCloseTo(vdsat! - (q.upper - q.lower), 9);
+  });
+
+  it('has the same headroom for a switch in both drawings, and the nodes of its current', () => {
+    const boxOf = (input: number, first: string) => {
+      const { boxes } = pictureOfFile(switches(input, { first, bidirectional: true }), triodeTable);
+      const box = boxes.find((b) => nameOf(b) === 'M1')!;
+      if (box.kind !== 'transistor') throw new Error('M1 is a transistor');
+      const { upper, lower, flows, saturation } = box;
+      return { upper, lower, flows, region: saturation?.region };
+    };
+    for (const input of [0.6, 0.4]) {
+      const [drawn, other] = ['in ck out gnd', 'out ck in gnd'].map((d) => boxOf(input, d));
+      expect(drawn.upper).toBeGreaterThan(drawn.lower);
+      expect(drawn.region).toMatchObject({ is: 'triode' });
+      expect(drawn.region!.margin).toBeGreaterThan(0);
+      expect(other.region!.margin).toBeCloseTo(drawn.region!.margin!, 9);
+      expect([other.upper, other.lower]).toEqual([
+        expect.closeTo(drawn.upper, 9),
+        expect.closeTo(drawn.lower, 9),
+      ]);
+      // One of the two drawings has the current against it.
+      const against = { from: 'out', to: 'in' };
+      expect([drawn.flows, other.flows]).toEqual(
+        input > 0.5 ? [undefined, { from: 'in', to: 'out' }] : [against, undefined],
+      );
+    }
   });
 });

@@ -81,7 +81,16 @@ function openParams(sheet: LinedSheet, params: readonly TreeParam[]): readonly O
  *  length, a gm/ID and a voltage that no node limits — or why none could be read. */
 export type FoundRange =
   | (Pick<SolveRange, 'range' | 'wires' | 'wiring' | 'quantity'> & { from: 'wiring' | 'table' })
-  | { why: string; wires?: string[] };
+  | { why: string; wires?: string[]; noRoom?: NoRoom };
+
+/** Why a node has no voltage: one node above it is below another one that is below it, as the sheet draws the
+ *  transistors between them. */
+export interface NoRoom {
+  /** The transistors that say so. */
+  readonly devices: readonly string[];
+  readonly below: NodeBound;
+  readonly above: NodeBound;
+}
 
 /** A node that a transistor's channel joins another one to, and the transistor. */
 interface ChannelNeighbour {
@@ -226,7 +235,7 @@ type Reach = readonly [number | undefined, number | undefined];
 
 /** The node that bounds another one on one side, with its voltage, or why there is none. */
 type Bound = NodeBound | { readonly why: string };
-type NodeBound = {
+export type NodeBound = {
   readonly v: number;
   readonly wire: string;
   /** Whether a voltage source can take the node past it. */
@@ -258,8 +267,8 @@ type WiringRead =
   | {
       why: string;
       wires: readonly string[];
-      /** Whether two nodes limit it and leave it no room. */
-      isEmpty?: true;
+      /** The two nodes that limit it and leave it no room. */
+      noRoom?: NoRoom;
     };
 
 /**
@@ -358,7 +367,23 @@ export function readWiringRanges(
           `${wireName(lo.wire)}, below it, is placed at ${quantityText(lo.v, unitOf(name))}, not ` +
           `below ${wireName(hi.wire)}, above it, at ${quantityText(hi.v, unitOf(name))}`,
         wires: sw.wires,
-        isEmpty: true,
+        // The end of a typed range is no voltage of the node there, so it says nothing of the current.
+        ...([lo, hi].every(({ wire }) => voltageOf(wire) !== undefined)
+          ? {
+              noRoom: {
+                devices: [
+                  ...new Set(
+                    [
+                      ...sw.below.filter(({ wire }) => wire === lo.wire),
+                      ...sw.above.filter(({ wire }) => wire === hi.wire),
+                    ].map(({ device }) => device),
+                  ),
+                ].sort(cmp),
+                below: lo,
+                above: hi,
+              },
+            }
+          : {}),
       };
     return {
       ...{ range: [lo.v, hi.v], below: lo.wire, above: hi.wire },
@@ -462,9 +487,12 @@ export function rangesOfTree(
       if (sets) return [id, valuesHeld(circuit, sets)];
       // A voltage that no node limits is a supply, for example, or a drop between two nodes.
       const isVoltage = open.has(id) && (!!wires || units.get(atom) === 'V');
-      const across = isVoltage && !none?.isEmpty ? voltagesHeld(circuit) : undefined;
+      const across = isVoltage && !none?.noRoom ? voltagesHeld(circuit) : undefined;
       if (across) return [id, across];
-      if (none) return [id, { why: none.why, wires }];
+      if (none) {
+        const { why, noRoom } = none;
+        return [id, { why, wires, ...(noRoom ? { noRoom } : {}) }];
+      }
       if (!open.has(id))
         return [
           id,

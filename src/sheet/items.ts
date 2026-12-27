@@ -4,7 +4,7 @@
 
 import { checkUnit, unitOfCheck } from './labels';
 import { DERIVED_FORMS, type FallbackNote } from '../derive';
-import { BASE_KEYS, SLOPES_OF_GM, TABLE_AFFIX } from '../namespace';
+import { BASE_KEYS, SLOPES_OF_GM, TABLE_AFFIX, columnRead, isPassthroughKey } from '../namespace';
 import {
   CHECK_OPS,
   failedParams,
@@ -21,6 +21,7 @@ import {
   engineCheck,
   regionRequirement,
   withoutRestated,
+  type AgainstPath,
   type CheckResult,
   type RangeEndReport,
   type Region,
@@ -36,7 +37,7 @@ import {
   GROUND,
   withDotsAt,
 } from './types';
-import type { EntryAbout, NetlistAbout, QAWarning } from '../types';
+import type { EntryAbout, NetlistAbout, OutsideTable, QAWarning } from '../types';
 import { namesOf } from '../expr';
 import { STRUCTURE, type Blocker, type Origin, type StructureFinding } from './gate';
 import { chainOf } from './depends';
@@ -44,12 +45,15 @@ import { setterOf } from './setters';
 import {
   assignments,
   belowOf,
+  againstDrawing,
+  canTurnRound,
   isLine,
   isSameEntry,
   leastHeadroomsOf,
   membersOf,
   placeOf,
   unsupportedPart,
+  VOLTAGES_AGAINST,
   type LinedSheet,
   type LineEntry,
   type TransistorLine,
@@ -848,9 +852,10 @@ function readerOf(
     if (!blocks.length) {
       if (kind !== 'device') return undefined;
       const column = res.sizing?.ok ? missingColumn(n, has) : undefined;
-      return column === undefined ? undefined : { name: column };
+      return column === undefined ? undefined : { name: columnRead(column, !!res.sizing?.channel) };
     }
-    if ((kind !== 'device' && kind !== 'nothing') || !blockIn(blocks)?.sizing?.ok) return undefined;
+    const { sizing } = blockIn(blocks) ?? {};
+    if ((kind !== 'device' && kind !== 'nothing') || !sizing?.ok) return undefined;
     // The sheet around a transistor of a sheet file has every quantity of it. Of another block, a sheet
     // has only what the block provides.
     const values = blocks.length > 1 ? blockIn(blocks.slice(0, -1))?.values : res.values;
@@ -859,7 +864,10 @@ function readerOf(
     const column = BASE_KEYS.has(name) || isLine(at.at) ? missingColumn(name, isOf) : undefined;
     return column === undefined
       ? undefined
-      : { name: column, by: { kind: 'device', path: blocks, name: OWN_DEVICE } };
+      : {
+          name: columnRead(column, !!sizing.channel),
+          by: { kind: 'device', path: blocks, name: OWN_DEVICE },
+        };
   };
   /** The end of its table that leaves the slope of gm that `n` names without a number. */
   const slopeEndOf = (n: string): CannotEvaluateData['slopeEnd'] => {
@@ -876,6 +884,16 @@ function readerOf(
     const { sizing } = (kind !== 'capacitance' && blockIn(blocks)) || res;
     if (kind === 'capacitance' || !sizing?.ok || (sizing.id !== 0 && !sizing.off)) return undefined;
     return { device: blocks.join('.'), isBelowTable: !Number.isFinite(sizing.id) };
+  };
+  /** The transistor whose current flows against its drawing, where `n` reads a column of its table that the
+   *  engine has no definition of. */
+  const noEndOf = (n: string): CannotEvaluateData['noEnd'] => {
+    const { kind, name, blocks } = meaning(n);
+    const { sizing } = blockIn(blocks) ?? res;
+    const isColumn = (kind === 'device' || kind === 'nothing') && isPassthroughKey(name);
+    return isColumn && sizing?.ok && sizing.channel
+      ? { device: blocks.join('.'), name }
+      : undefined;
   };
   return {
     undeclared,
@@ -900,6 +918,8 @@ function readerOf(
         const column = noCurrent?.isBelowTable ? undefined : lacking(n);
         if (column) return { why: 'no-column', ...column };
         if (noCurrent) return { why: 'not-finite', notFinite: [n], noCurrent };
+        const noEnd = noEndOf(n);
+        if (noEnd) return { why: 'not-finite', notFinite: [n], noEnd };
       }
       if (missing.length) return { why: 'not-finite', notFinite: missing };
       for (const x of exprs) {
@@ -1257,6 +1277,8 @@ function deviceCause(
   if (s?.loop)
     return { kind: 'not-determined', data: { why: 'loop', names: s.loop, message: s.error ?? '' } };
   if (s?.exchanged) return { kind: 'exchanged', data: s.exchanged };
+  const line = place.tree.levels.get(place.path)?.line;
+  const against = line && againstDrawing(line);
   // No table to size on, for a reason the caller named: the device and its fix, as a block's.
   if (s?.unresolved)
     return {
@@ -1272,7 +1294,9 @@ function deviceCause(
     };
   if (s?.outside?.length) {
     const o = s.outside[0];
-    return { kind: 'outside-table', data: { ...o, ...setBy(o.quantity, place) } };
+    const isAgainst = line && (o.isExchanged || isTurnedDrain(o, line));
+    const by = isAgainst && against ? setAgainst(o.quantity, against, line) : undefined;
+    return { kind: 'outside-table', data: { ...o, ...(by ?? setBy(o.quantity, place)) } };
   }
   // A table that does not sweep an axis the givens ask for: the refusal is the error, whatever
   // else the givens still leave to declare.
@@ -1297,16 +1321,19 @@ function deviceCause(
         ...(s.gaps ? { gaps: s.gaps } : {}),
       },
     };
-  if (s?.notPositive)
+  if (s?.notPositive) {
+    const { quantity, value, isStated, flows } = s.notPositive;
+    const canMark = isStated && quantity === 'id' && value < 0 && !flows && !against?.isOneWay;
     return {
       kind: 'cannot-evaluate',
       data: {
         why: 'not-finite',
-        name: s.notPositive.quantity,
+        name: quantity,
         reason: s.error ?? '',
-        sizing: s.notPositive,
+        sizing: { ...s.notPositive, ...(canMark && against ? { against } : {}) },
       },
     };
+  }
   const reason = s?.error ?? 'the device was not sized';
   if (s?.given !== undefined && expression !== undefined) {
     const given = { quantity: s.given, expression };
@@ -1342,6 +1369,26 @@ function setBy(
   }
   const moved = [...new Set(nodes)].filter((w) => w !== GROUND);
   return moved.length ? { nodes: moved } : {};
+}
+
+/** The same for a transistor whose current flows against the drawing, with the nodes that it flows between. */
+function setAgainst(
+  quantity: string,
+  flows: AgainstPath,
+  { nodes }: TransistorLine,
+): Pick<OutsideTableData, 'nodes' | 'flows'> {
+  const ends = VOLTAGES_AGAINST[quantity]?.flatMap((end) => nodes?.[end] ?? []);
+  const moved = [...new Set(ends)].filter((w) => w !== GROUND);
+  return { ...(moved.length ? { nodes: moved } : {}), flows };
+}
+
+/** Whether a read beyond the table is a V_DS on the other side of 0 V, so that the current flows against the drawing.
+ *  The table has to hold it with the drain and the source exchanged. A larger one, such as 900 V for 900 mV, is a
+ *  voltage to change, and so is one of an amplifier whose supply is too low for its transistors. */
+function isTurnedDrain({ quantity, asked, held }: OutsideTable, line: TransistorLine): boolean {
+  if (quantity !== 'vds' || !canTurnRound(line)) return false;
+  const [near, far] = [...held].sort((a, b) => Math.abs(a) - Math.abs(b));
+  return asked * (far - near) < 0 && Math.abs(asked) <= Math.abs(far);
 }
 
 /** The kind of a param's item: a search where one finds the value or a statement holds it. */

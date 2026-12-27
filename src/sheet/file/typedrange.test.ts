@@ -406,7 +406,9 @@ describe('the typed range of a node voltage', () => {
       ],
       elements: [],
     });
-    expect(reason(res)[0]).toMatch(/V_m has no range to search/);
+    expect(reason(res)[0]).toMatch(
+      /M1 and M2, V_m would have to be above V\(out\) .* and below V\(vdd\)/,
+    );
   });
 
   it('of a supply without one is what the tables hold, because nothing in the circuit limits it', () => {

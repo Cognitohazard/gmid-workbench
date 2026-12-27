@@ -448,7 +448,7 @@ test('an empty sheet starts a circuit part by part', async ({ page }) => {
   const { design, line, row } = inPanel(page);
   await design.getByRole('button', { name: '+ transistor' }).click();
   const form = design.getByRole('form', { name: 'New transistor' });
-  await form.getByLabel('drain').fill('d');
+  await form.getByLabel('drain', { exact: true }).fill('d');
   await form.getByLabel('gate').fill('g');
   await form.getByRole('button', { name: 'Add' }).click();
   await expect(row('transistors.0')).toContainText('M1');

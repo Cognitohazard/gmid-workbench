@@ -1252,7 +1252,7 @@ function runSet(
     deviceOf,
     undefined,
     settings,
-    operatingPoint ? { operatingPoint: true, calculated: true } : {},
+    operatingPoint ? { operatingPoint: true, calculated: true, turns: true } : {},
   );
   const asked = keys.some((k) => sameCondition(k, at)) ? keys : [at, ...keys];
   if (asked.length === 1) return [sized];
@@ -1597,7 +1597,7 @@ function runPrepared(
   deviceOf: DeviceLookup,
   held?: SizedHardware,
   settings?: Settings,
-  keep: Pick<EvaluateOptions, 'operatingPoint' | 'calculated'> = {},
+  keep: Pick<EvaluateOptions, 'operatingPoint' | 'calculated' | 'turns'> = {},
   end?: EndAsked,
 ): ConditionRun {
   const design = held ? 'checked' : 'sized';

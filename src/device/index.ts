@@ -41,7 +41,14 @@ import {
   unavailableText,
   type FallbackNote,
 } from '../derive';
-import { AXIS_KEYS, BASE_KEYS, PER_WIDTH_KEYS, SLOPES_OF_GM, isPassthroughKey } from '../namespace';
+import {
+  AXIS_KEYS,
+  BASE_KEYS,
+  PER_WIDTH_KEYS,
+  SLOPES_OF_GM,
+  isPassthroughKey,
+  withEndsExchanged,
+} from '../namespace';
 import { unreadHeader } from '../parse';
 
 /**
@@ -81,6 +88,10 @@ export interface SizeQuery {
    *  holds there. It needs its width and its gate voltage. A quantity that only a current gives, such as
    *  gm/ID, is then not in the result. */
   isAtRest?: boolean;
+  /** The channel has its source at the drain of the drawing. The query and the result are those of the channel, and
+   *  each quantity of one end, such as `cgd`, is that of the end which the drawing calls so. Nothing says which end
+   *  a pass-through column belongs to, so it is not in the result. */
+  isExchanged?: boolean;
 }
 
 /** A solved operating point with the sized width and feasibility against the slice ceiling. */
@@ -387,15 +398,20 @@ function steepNote(gmId: number, { gm, id, dgm }: Record<string, number>): strin
 }
 
 /** What sizeDevice calculates from other quantities and does not read from the table, where it is given the
- *  two quantities `bound`: an equation for each. */
-export function sizingEquations(bound: readonly string[]): ReadonlyMap<string, string> {
+ *  two quantities `bound`: an equation for each. With `isExchanged`, the current flows against the drawing, so it is
+ *  negative while gm and gm/ID stay positive. */
+export function sizingEquations(
+  bound: readonly string[],
+  isExchanged = false,
+): ReadonlyMap<string, string> {
+  const id = isExchanged ? 'abs(id)' : 'id';
   const given = (k: string): boolean => bound.includes(k);
   const hasPoint = OP_SELECTORS.some(given);
   const all: readonly [string, string | false][] = [
     ['W', 'id/id_w'],
-    ['id', given('gm') ? 'gm/gm_id' : 'W*id_w'],
-    ['gm', 'gm_id*id'],
-    ['gm_id', !hasPoint && !given('W') && 'gm/id'],
+    ['id', given('gm') ? `${isExchanged ? '-' : ''}gm/gm_id` : 'W*id_w'],
+    ['gm', `gm_id*${id}`],
+    ['gm_id', !hasPoint && !given('W') && `gm/${id}`],
     ['id_w', !hasPoint && given('W') && given('id') && 'id/W'],
   ];
   return new Map(all.flatMap(([k, by]) => (by && !given(k) ? [[k, by] as const] : [])));
@@ -564,13 +580,15 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // read, at w0, and kept out of the scope the derived layer is re-evaluated in — for the same
   // reason lookup keeps it out of its own (a column named like a constant would shadow it).
   const k = W / Wchar;
-  const stored = (key: string): boolean => BASE_KEYS.has(key) && q.table.grid.quantities.has(key);
-  const bases: Record<string, number> = {};
+  const own: Record<string, number> = {};
   const passthrough: Record<string, number> = {};
   for (const [key, val] of Object.entries(point)) {
-    if (isPassthroughKey(key)) passthrough[key] = val;
-    else bases[key] = PER_WIDTH_KEYS.has(key) ? val * k : val;
+    if (!isPassthroughKey(key)) own[key] = PER_WIDTH_KEYS.has(key) ? val * k : val;
+    else if (!q.isExchanged) passthrough[key] = val;
   }
+  const bases = q.isExchanged ? withEndsExchanged(own) : own;
+  const fromTable = new Set(Object.keys(bases));
+  const stored = (key: string): boolean => BASE_KEYS.has(key) && fromTable.has(key);
   // The meta layer lookup used but did not report: T/UT (temperature) and — when the
   // table has no w column — the width itself, which must reflect the SIZED device.
   for (const [key, val] of Object.entries(metaScalars(q.table.meta))) {

@@ -1,11 +1,15 @@
 // The width of each transistor of a sheet, against the smallest width that its table gives
 // (TableMeta.minWidth). The comparison is the check that the engine adds to every device
 // (widthCheck), so this file calculates nothing: it collects those checks across the blocks of a
-// sheet, and names the tables that give no smallest width.
+// sheet, and names the tables that give no smallest width. It also names the transistors that are
+// narrower than one finger of their table.
 
+import { partFingerText } from '../finger';
+import type { QAWarning } from '../types';
 import { andList } from '../units';
 import type { RunChecks } from './readable';
 import {
+  OWN_DEVICE,
   PATH_SEP,
   devicesIn,
   treeCheckResults,
@@ -70,4 +74,29 @@ export function widthsNotCheckedText({ tables, all }: WidthsNotChecked): string 
   return tables.length > 1
     ? `${andList(tables)} give no smallest width, so their widths are not checked.`
     : `${tables[0]} gives no smallest width, so its widths are not checked.`;
+}
+
+/** One warning for each table that some transistors are narrower than one finger of, which names a few of
+ *  them. A sheet of a format without a key for a finger width is only asked for a table. */
+export function partFingerWarnings(res: TreeSizings): QAWarning[] {
+  const found = new Map<string, { table: string; finger: number; on: string[] }>();
+  const parts = devicesIn(res, ({ partFinger: table, Wf: finger }, on) =>
+    table !== undefined && finger !== undefined ? [{ table, finger, on }] : [],
+  );
+  for (const { table, finger, on } of parts) {
+    const id = `${table} ${finger}`;
+    const known = found.get(id) ?? { table, finger, on: [] };
+    found.set(id, known);
+    known.on.push(on);
+  }
+  return [...found.values()].map(({ table, finger, on }) => {
+    // What the sheet itself sizes comes first, before its blocks.
+    const names = on.map((name) => (name === OWN_DEVICE ? 'The transistor of the sheet' : name));
+    return {
+      rule: 'sheet-finger-width',
+      severity: 'warning',
+      message: partFingerText(names, table, finger),
+      location: on[0],
+    };
+  });
 }

@@ -3,7 +3,7 @@
 import type { LengthFound } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withoutColumns } from '../../src/demo';
-import { linesOf, ota, shown, table } from './filevalues.fixtures';
+import { linesOf, ota, shown, switches, table, triodeTable } from './filevalues.fixtures';
 import { calculatedList, foundList, numberText, waitingList, type FoundWords } from './sumlist';
 
 type Shown = ReturnType<typeof shown>;
@@ -78,6 +78,45 @@ describe('the list of a transistor', () => {
         "KCL at node x sets it.",
       ]
     `);
+  });
+
+  it('says between which nodes a current flows that is against the drawing', () => {
+    const marked = (input: number) => shown(switches(input, { bidirectional: true }), triodeTable);
+    expect(listOf('M1.id', marked(0.45))).toMatchInlineSnapshot(`
+      [
+        "ID | of M1 | −21.83 µA",
+        "W*id_w",
+        "W |  | 1 µm",
+        "ID/W | table at VGS 1.35 V, L 500 nm, VDS 24.47 mV, VSB 450 mV | −21.83 µA/µm",
+        "The current flows from out to in, so the drain and the source are exchanged in the table.",
+      ]
+    `);
+    expect(listOf('M1.gds', marked(0.45))).toMatchInlineSnapshot(`
+      [
+        "gds | of M1 | 877.6 µS",
+        "VGS | 1.35 V",
+        "L | 500 nm",
+        "VDS | 24.47 mV",
+        "VSB | 450 mV",
+        "W | 1 µm",
+        "Read from the table of nmos_ekv at this point.",
+        "The current flows from out to in, so the drain and the source are exchanged in the table.",
+      ]
+    `);
+    expect(listOf('M1.id_w', marked(0.45))).toMatchInlineSnapshot(`
+      [
+        "ID/W | of M1 | −21.83 A/m",
+        "-id/w",
+        "ID | 10.92 µA",
+        "W | 500 nm",
+        "Its parts are read from the table of nmos_ekv at VGS 1.35 V, L 500 nm, VDS 24.47 mV, VSB 450 mV.",
+        "The transistor in the table is 500 nm wide.",
+        "The current flows from out to in, so the drain and the source are exchanged in the table.",
+      ]
+    `);
+    // The two voltages of the drawing have their sign from their equation.
+    expect(listOf('M1.vds', marked(0.45))?.join()).not.toContain('flows');
+    expect(listOf('M1.id', marked(0.6))?.join()).not.toContain('flows');
   });
 
   it('has no equation for a read of the table, but the point of the read', () => {

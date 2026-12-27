@@ -2,6 +2,7 @@
 // a five-transistor OTA on the demo table.
 
 import {
+  directionNotes,
   groupDevices,
   namesOnTable,
   runConditions,
@@ -11,6 +12,7 @@ import {
   type DeviceTable,
 } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
+import { generateEkvDevice } from '../../src/demo/ekv';
 import {
   countedOf,
   fileRows,
@@ -71,13 +73,41 @@ export const ota = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileS
     ...over,
   }) as FileSheet;
 
+/** A table with a triode region, which switches need. */
+export const triodeTable = generateEkvDevice({
+  lengths: [1.8e-7, 5e-7],
+  vgs: { min: 0, max: 1.8, step: 0.02 },
+  vds: { min: 0, max: 1.8, step: 0.05 },
+  vsb: { min: 0, max: 1, step: 0.1 },
+});
+/** Two switches in series between a source at `input` and one at 0.5 V, with a capacitor at the node between them.
+ *  `first` and `second` are the drain, the gate, the source and the body. */
+export const switches = (
+  input: number,
+  {
+    first = 'in ck out gnd',
+    second = 'out ck ref gnd',
+    ...over
+  }: { first?: string; second?: string } & Partial<sheetFile.FileTransistor> = {},
+): FileSheet =>
+  ({
+    formatVersion: 3,
+    title: 'switches',
+    imposed: { in: input, ck: 1.8, ref: 0.5 },
+    transistors: [
+      { ...wired('M1', 'n', first), L: 5e-7, W: 1e-6, region: 'triode', ...over },
+      { ...wired('M2', 'n', second), L: 5e-7, W: 1e-6, region: 'triode', ...over },
+    ],
+    elements: [{ name: 'C1', kind: 'C', between: ['out', 'gnd'], value: 1e-12 }],
+  }) as FileSheet;
+
 const columns = namesOnTable(table);
 const paired = (sheet: FileSheet | sheetFile.Pair): sheetFile.Pair =>
   'design' in sheet ? sheet : pairOf(sheet);
 /** A sheet as it is opened, before the calculation. One with numbers in it gets a design that holds them. */
 export function opened(
   sheet: FileSheet | sheetFile.Pair,
-  known: Pick<Known, 'outside' | 'held'> = {},
+  known: Pick<Known, 'outside' | 'held' | 'directions'> = {},
 ) {
   const counted = countedOf(paired(sheet));
   return { counted, rows: fileRows(counted, {}, { columnsOf: () => columns, ...known }) };
@@ -92,6 +122,7 @@ export function shown(file: FileSheet | sheetFile.Pair, ...tables: readonly Devi
   const { counted, rows } = opened(file, {
     outside: typedOutside(lines, result),
     held: heldNodes(result),
+    directions: directionNotes(lines, result),
   });
   const values = fileValues({
     ...{ counted, rows, result, runs, key: tt },

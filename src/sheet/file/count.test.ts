@@ -839,6 +839,19 @@ describe('a node whose currents all flow one way', () => {
     );
   });
 
+  it('is read together with a node that a resistor joins to it', () => {
+    const [m1, m2] = file.transistors;
+    const R1 = { name: 'R1', kind: 'R', between: ['x', 'y'], value: 1e4 };
+    const apart = { ...file, transistors: [m1, { ...m2, d: 'y' }], elements: [R1] };
+    const { left, oneWay } = counted(apart);
+    expect(left).toEqual([]);
+    const both = { problem: 'one-way', devices: ['m1', 'm2'], way: 'out' };
+    expect(oneWay).toEqual([
+      { ...both, wires: ['x'] },
+      { ...both, wires: ['y'] },
+    ]);
+  });
+
   it('is complete with the part, or with a typed voltage', () => {
     const load = { name: 'I1', kind: 'I', between: ['vdd', 'x'], value: 1e-5 };
     for (const more of [{ elements: [load] }, { imposed: { ...file.imposed, x: 0.9 } }])

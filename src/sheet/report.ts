@@ -42,6 +42,7 @@ import {
 import { lineText, otherValueLines, structureMessage, textOf, untriedLine } from './describe';
 import { boundsIn, type SheetBounds } from './directions';
 import { gatesTo, lawBehind, namesAt } from './laws';
+import { turnedAt } from './against';
 import { levelPrefix } from './depends';
 import { isOfPoint } from './relations';
 import {
@@ -96,7 +97,15 @@ import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
 import { problemAt } from './units';
 import type { Settings } from './settings';
-import type { Cause, Item, ItemRef, MarginError, NodeBeyond, WithheldOn } from './states';
+import type {
+  Cause,
+  Item,
+  ItemRef,
+  MarginError,
+  NodeBeyond,
+  TypedValue,
+  WithheldOn,
+} from './states';
 import {
   DEVICE_NAMES,
   GROUND,
@@ -116,6 +125,7 @@ import {
   splitProvide,
   addressOf,
   type CheckResult,
+  type CurrentPath,
   type OtherSolutions,
   type RequiredValue,
   type SheetBlockReport,
@@ -1513,10 +1523,39 @@ export class Report {
   private negativeCurrent(path: string, { leftOut }: LinedSheet): MissedValue[] | undefined {
     const { contradiction: found } = leftOut ? {} : this.bounds;
     if (found?.path !== path) return undefined;
-    const { most: value, typed } = found;
+    const { nearest: value, typed } = found;
     const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
-    const data = { why: 'negative', value, unit: 'A', typed } as const;
+    const flows = this.flowsAt(path);
+    const ends = flows ? this.typedAt(path, this.bounds.drawnBetween(path)!) : [];
+    const once = new Map([...typed, ...ends].map((x) => [x.name, x]));
+    const data = {
+      ...({ why: 'negative', value, unit: 'A', typed: [...once.values()] } as const),
+      ...(flows ? { flows } : {}),
+    };
     return [{ ref, cause: { kind: 'impossible', data } }];
+  }
+
+  /** The nodes that the current of a transistor that conducts both ways can only flow between. */
+  private flowsAt(path: string): CurrentPath | undefined {
+    const { tree } = this.pass.of.circuit;
+    const level = tree.levels.get(path)!;
+    const drawn = this.bounds.drawnBetween(path);
+    const way = this.bounds.directionOf(path);
+    if (!level.line?.bothWays || !drawn || !way) return undefined;
+    const { node } = namesAt(level.parent ?? tree.top);
+    const [from, to] = way === 1 ? drawn : [drawn[1], drawn[0]];
+    return { from: node(from), to: node(to) };
+  }
+
+  /** The typed voltages among some nodes, as a message names them. */
+  private typedAt(path: string, wires: readonly string[]): TypedValue[] {
+    const { tree } = this.pass.of.circuit;
+    const { node } = namesAt(tree.levels.get(path)!.parent ?? tree.top);
+    return wires.flatMap((w) => {
+      const value = this.voltageOf(w);
+      const isNamed = w !== GROUND && value !== undefined && this.isTyped(w);
+      return isNamed ? [{ name: `V(${node(w)})`, value, unit: 'V' }] : [];
+    });
   }
 
   /** The same for a transistor between two typed voltages that would turn its V_DS round. A node whose voltage
@@ -1527,14 +1566,12 @@ export class Report {
     const ends = this.bounds.drawnBetween(path);
     const [high, low] = (ends ?? []).map((w) => this.voltageOf(w));
     if (!ends?.every((w) => this.isTyped(w)) || high === undefined || low === undefined) return [];
+    if (tree.levels.get(path)!.line?.bothWays) return [];
     const past = low - high;
     if (past <= VOLTAGE_ROUNDING || leftOut || !(this.bounds.of(`d:${path}id`)[0] > 0)) return [];
     const margin = this.on.marginBetween?.(this.pass, [ends[0]], [ends[1]]);
     if (!margin || margin.open) return [];
-    const { node } = namesAt(tree.levels.get(path)!.parent ?? tree.top);
-    const typed = ends.flatMap((w, i) =>
-      w === GROUND ? [] : [{ name: `V(${node(w)})`, value: [high, low][i], unit: 'V' }],
-    );
+    const typed = this.typedAt(path, ends);
     // The message gives V_DS with the sign that the table and the result have.
     const value = tree.endsOf(`d:${path}vds`)?.[0] === ends[0] ? -past : past;
     const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
@@ -1584,7 +1621,9 @@ export class Report {
         from,
         ...(takes.length && isLower !== isHigh ? { takes } : {}),
         ...(source && !open ? { source } : {}),
-        ...(exchanged === undefined ? {} : { exchanged: exchanged.slice(0, -PATH_SEP.length) }),
+        ...(exchanged === undefined
+          ? {}
+          : { exchanged: turnedAt(circuit.tree, exchanged.slice(0, -PATH_SEP.length)) }),
       };
       const tableError = open?.error !== undefined && {
         error: open.error,

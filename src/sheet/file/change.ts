@@ -55,6 +55,7 @@ import {
   withExpression,
 } from './fields';
 import {
+  BOTH_WAYS,
   FIND,
   refusedName,
   unreadableName,
@@ -271,6 +272,35 @@ export function setKey(pair: Pair, path: EntryPath, value: unknown): Change {
   if (path.length === 1 && list === 'title' && typeof value === 'string')
     return changed(pair, withTitle(pair, value), path);
   return changed(pair, inSheet(pair, path, value), path);
+}
+
+/** The region that a transistor of the sheet must be in. A second placement has the one of the first. */
+export function regionOf(sheet: FileSheet, name: string): NonNullable<FileSized['region']> {
+  const entry = (of: string) =>
+    at(sheet, entryOf(sheet, 'part', of) ?? []) as Partial<FileSized & FilePlaced> | undefined;
+  const t = entry(name);
+  return (t?.placed === undefined ? t : entry(t.placed))?.region ?? 'saturation';
+}
+
+/** Marks a transistor to conduct both ways, or takes the mark away. A current turns round only in triode, so a
+ *  transistor that must be in saturation must be in triode then. A second placement keeps the region of the first. */
+export function setBothWays(pair: Pair, name: string, isMarked: boolean): Change {
+  const path = entryOf(pair.sheet, 'part', name);
+  if (!path) return GONE;
+  const marked = inSheet(pair, [...path, BOTH_WAYS], isMarked || undefined);
+  const isSaturated =
+    regionOf(pair.sheet, name) === 'saturation' &&
+    at(pair.sheet, [...path, 'placed']) === undefined;
+  const next = isMarked && isSaturated ? inSheet(marked, [...path, 'region'], 'triode') : marked;
+  return changed(pair, next, path);
+}
+
+/** Exchanges the drain and the source of a transistor. */
+export function swapEnds(pair: Pair, name: string): Change {
+  const path = entryOf(pair.sheet, 'part', name);
+  if (!path) return GONE;
+  const [d, s] = ['d', 's'].map((end) => at(pair.sheet, [...path, end]));
+  return changed(pair, inSheet(inSheet(pair, [...path, 'd'], s), [...path, 's'], d), path);
 }
 
 /** The pair with another title. The design has the one of its sheet until it gets one of its own. A sheet of

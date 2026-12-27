@@ -9,6 +9,7 @@ import type { DeviceTable } from '../types';
 import { balanceChanges, type SlopeName } from './balances';
 import { flatOf } from './circuit.fixtures';
 import { flatCircuit, type FlatCircuit } from './flat';
+import type { FileSheet } from './file';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import { loadLibrary, sheet, table } from './library.fixtures';
 import { atomPoly, factorsOf, normalizeSrc, type Poly } from './linear';
@@ -221,6 +222,40 @@ describe('the wiring', () => {
       );
     expect(reasonOf(atMostOnePoint(sized(loop(2), ['vdd'])))).toMatchObject({ kind: 'both-signs' });
     expect(reasonOf(atMostOnePoint(sized(loop(3), ['vdd'])))).toBe('shown');
+  });
+
+  it('is shown with a switch that conducts both ways only where its gate has a known voltage', () => {
+    const flat = flatCircuit(
+      treeOf(
+        linesOfFile({
+          formatVersion: 3,
+          title: 'a switch between two resistors',
+          imposed: { vdd: VDD },
+          transistors: [
+            {
+              ...{ name: 'm1', type: 'n', d: 'x', g: 'g', s: 'y', b: 'gnd' },
+              L: 1e-6,
+              W: 1e-6,
+              region: 'triode',
+              bidirectional: true,
+            },
+          ],
+          elements: (
+            [
+              ['r1', 'vdd', 'x'],
+              ['r2', 'y', 'gnd'],
+              ['r3', 'vdd', 'g'],
+              ['r4', 'g', 'y'],
+            ] as const
+          ).map(([name, a, b]) => ({ name, kind: 'R', between: [a, b], value: 1e4 })),
+        } as FileSheet),
+      ).levels.values(),
+    );
+    expect(reasonOf(atMostOnePoint(sized(flat, ['vdd', 'g'])))).toBe('shown');
+    expect(reasonOf(atMostOnePoint(sized(flat, ['vdd'])))).toEqual({
+      kind: 'gate-moves',
+      device: 'm1',
+    });
   });
 
   it('gives the state with no current only where the circuit can be in it', () => {
