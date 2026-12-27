@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { sheetFile } from '@gmid/mostab-core';
-import { shown, wired } from './filevalues.fixtures';
+import { linesOf, shown, wired, words } from './filevalues.fixtures';
 import { openEntries } from './filerows';
 import { htmlPlain } from './labels';
 
@@ -36,6 +36,27 @@ describe('a closed switch without a current', () => {
     const { values } = shown(trackAndHold({ ck: 1.5 }));
     expect(values.voltages.voltageOf('out')).toBe(0.6);
     expect(['in', 'ck', 'out'].map(values.restsOn)).toEqual([undefined, undefined, 'in']);
+  });
+
+  it('says in the list of a number that no current flows', () => {
+    const { values } = shown(trackAndHold({ ck: 1.5 }));
+    const listOf = (name: string) => {
+      const value = values.valueFor(name);
+      return value && 'html' in value && value.list ? linesOf(value.list()!) : undefined;
+    };
+    expect(listOf('V(out)')).toEqual([
+      'V(out) |  | 600 mV',
+      'V(in) | 600 mV',
+      'No current flows into V(out).',
+    ]);
+    expect(listOf('M1.id')).toEqual(['ID | of M1 | 0 A', 'M1 carries no current.']);
+    expect(listOf('M1.gm')).toEqual(['gm | of M1 | 0 S', 'M1 carries no current.']);
+    expect(listOf('M1.vds')).toEqual([
+      'VDS | of M1 | 0 V',
+      'V(in) - V(out)',
+      'V(in) | 600 mV',
+      'V(out) | 600 mV',
+    ]);
   });
 
   it('has nothing to name where the voltage of its output is typed', () => {
@@ -80,6 +101,9 @@ describe('a switch that is off', () => {
     expect(openIn(below)).toBeUndefined();
     expect(below.rows.heldNotes.size).toBe(0);
     expect(below.values.offIn('M1')).toEqual(['off']);
+    expect(words(below.values.valueFor('M1.id'))).toBe(
+      'not calculated, because M1 is off and this point is outside its table',
+    );
     const inside = trackAndHold({ ck: 0.05, out: 0.4 });
     const { values } = shown({ ...inside, imposed: { ...inside.imposed, in: 0.4, out: 0 } });
     expect(values.offIn('M1')).toEqual(['off']);

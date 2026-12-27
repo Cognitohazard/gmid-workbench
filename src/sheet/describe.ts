@@ -770,10 +770,14 @@ export function lawLine(law: Exclude<Law, CurrentLaw>, unknown = ''): Line {
   return t`${voltageBetween(law.nodes)} = ${own}`;
 }
 
+/** KCL, with its node where all of its currents are at one: "KCL at node out". */
+export const kclLine = (node?: string): Line =>
+  node === undefined ? t`KCL` : t`KCL at node ${nm(node)}`;
+
 /** What a value has to do to a law, as a verb and its object: "meets KCL at node out". */
 function taskOf(law: Law, d: Pick<SearchData, 'unknown'>): { verb: string; what: Line } {
   if (law.kind !== 'currents') return { verb: 'meet', what: lawLine(law, d.unknown) };
-  if (law.node !== undefined) return { verb: 'meet', what: t`KCL at node ${nm(law.node)}` };
+  if (law.node !== undefined) return { verb: 'meet', what: kclLine(law.node) };
   return law.parts.length > 1
     ? { verb: 'balance', what: currentsOf(law) }
     : { verb: 'give', what: t`${nm(law.parts[0] ?? '')} the current that KCL needs` };
@@ -864,7 +868,7 @@ function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
     law?.kind !== 'currents'
       ? law && !isCopy && lawLine(law)
       : law.node !== undefined
-        ? t`KCL at node ${nm(law.node)}`
+        ? kclLine(law.node)
         : t`KCL for ${currentsOf(law)}`;
   const number = apartText(value ?? proved, limit, unit);
   const size = t`${isLow ? 'at most' : 'at least'} ${number}`;

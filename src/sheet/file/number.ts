@@ -2,7 +2,7 @@
 
 import { createEngine, scalarScope } from '../../expr';
 import { nameAt } from '../types';
-import type { SheetBlockReport } from '../types';
+import type { CalculatedValue, SheetBlockReport } from '../types';
 import { withJoinedNames } from './names';
 
 const engine = createEngine();
@@ -22,7 +22,11 @@ export function numberIn(
   }
 }
 
-type Report = Pick<SheetBlockReport, 'values' | 'sizing' | 'blocks'>;
+type Report = Pick<SheetBlockReport, 'values' | 'sizing' | 'blocks' | 'calculated'>;
+
+/** The report of a block or of a transistor by the names on the way to it. */
+const reportAt = (result: Report, names: readonly string[]): Report | undefined =>
+  names.reduce<Report | undefined>((at, n) => at?.blocks?.find((b) => b.name === n), result);
 
 /**
  * The number that a result has under a name or an address of the file: `GBW`, `M1.W`, `V(out)`, `bias.L_ref`
@@ -34,15 +38,21 @@ export function numberAt(result: Report, name: string): number | undefined {
   const path = name.split('.');
   const quantity = path.pop()!;
   const joined = withJoinedNames([...path.slice(-1), quantity].join('.'));
-  const reportAt = (names: readonly string[]): Report | undefined =>
-    names.reduce<Report | undefined>((at, n) => at?.blocks?.find((b) => b.name === n), result);
   const v =
     result.values?.[withJoinedNames(name)] ??
     result.values?.[nameAt(name)] ??
     (path.length
-      ? (reportAt(path.slice(0, -1))?.values?.[joined] ??
-        reportAt(path)?.values?.[quantity] ??
-        reportAt(path)?.sizing?.bias?.[quantity])
+      ? (reportAt(result, path.slice(0, -1))?.values?.[joined] ??
+        reportAt(result, path)?.values?.[quantity] ??
+        reportAt(result, path)?.sizing?.bias?.[quantity])
       : undefined);
   return Number.isFinite(v) ? v : undefined;
+}
+
+/** How the number that a result has under a name was calculated (numberAt). It is undefined for a number that
+ *  the designer typed, and in a run that did not keep it (EvaluateOptions.calculated). */
+export function calculatedAs(result: Report, name: string): CalculatedValue | undefined {
+  const path = name.split('.');
+  const own = path.pop();
+  return reportAt(result, path)?.calculated?.find((c) => c.name === own);
 }

@@ -8,8 +8,8 @@ import { scalarScope } from '../expr';
 import { fixTable } from '../series';
 import { SOLVE_TOL_REL, evaluateSheet } from './eval';
 import { loadLibrary, sheet, table } from './library.fixtures';
-import { readSheet, type FileSheet } from './file';
-import { wired } from './file/circuits.fixtures';
+import { calculatedAs, readSheet, split, type FileSheet } from './file';
+import { ota, wired } from './file/circuits.fixtures';
 import { evalScalar } from './scalar';
 import { diodeFolded } from './transistor';
 import {
@@ -78,6 +78,9 @@ function wrongIn(records: ReturnType<typeof recordsOf>): string[] {
         ...off(apart(a.value!, b.value!), 10 * SOLVE_TOL_REL),
       ];
     }
+    // A definition has the numbers of the table that went into it.
+    if (c.kind === 'table' && c.equation !== undefined)
+      return off(apart(numberOf(c.equation, c), c.value!), 1e-9);
     const again =
       c.kind === 'table'
         ? readAgain(c.name, c.read)
@@ -117,32 +120,55 @@ describe.each(loadLibrary())('$file', ({ doc, design }) => {
 });
 
 const OTA = 'otas/five-transistor-ota.json';
-/** The record of a number by its address, such as `ld.vgs`, `V(tail)` or `bias.ref.W`. */
-function recordOf(res: SheetResult, address: string): CalculatedValue | undefined {
-  const [name, ...path] = address.split('.').reverse();
-  const at = path
-    .reverse()
-    .reduce<Pick<SheetResult, 'blocks' | 'calculated'>>(
-      (x, block) => x.blocks!.find((b) => b.name === block)!,
-      res,
-    );
-  return at.calculated?.find((c) => c.name === name);
-}
+const partOf = ({ name, unit, value }: CalculatedValue) => ({ name, unit, value });
 const partsIn = (c: CalculatedValue | undefined): Record<string, number | undefined> =>
   Object.fromEntries(c!.parts.map((p) => [p.name, p.value]));
 
 describe('the record of a value', () => {
   const res = evaluateSheet(sheet(OTA), table, undefined, asked);
-  const at = (address: string) => recordOf(res, address);
+  const at = (address: string) => calculatedAs(res, address);
 
   it('is the relation of the size for a width, and the law that gives the current', () => {
     expect(at('in.W')).toMatchObject({ kind: 'size', unit: 'm', equation: 'in.id/in.id_w' });
     expect(at('in.gm')).toMatchObject({ kind: 'size', equation: 'in.gm_id*in.id' });
     expect(at('tail.id')).toMatchObject({ kind: 'size', equation: 'tail.W*tail.id_w' });
     expect(at('ld.id')).toMatchObject({ kind: 'law', law: 'KCL', node: 'out', equation: 'in.id' });
-    // The current source is typed, so no other current shows the node.
-    expect(at('bias.ref.id')).toMatchObject({ kind: 'law', law: 'KCL', equation: 'I_tail' });
-    expect(at('bias.ref.id')).not.toHaveProperty('node');
+    // The current source is typed, and it stands at the same node.
+    expect(at('bias.ref.id')).toMatchObject({
+      kind: 'law',
+      law: 'KCL',
+      node: 'vbn',
+      equation: 'I_tail',
+    });
+  });
+
+  it('names no node that a source holds, because the source takes what is left over there', () => {
+    const lawOf = (path: string, name: string) =>
+      calculatedAs(evaluateSheet(sheet(path), table, undefined, asked), name);
+    const law = { kind: 'law', law: 'KCL' };
+    // The diode is on ground too.
+    expect(lawOf('mirrors-bias/nmos-bias-reference.json', 'ref.id')).toMatchObject({
+      ...law,
+      node: 'vb',
+    });
+    // Both ends of the pair are held, and the tail source is at the third node.
+    expect(lawOf('applications/strongarm-comparator.json', 'in.id')).toMatchObject({
+      ...law,
+      node: 'tail',
+    });
+    // The current of the other transistor is typed, and no source is at the output.
+    const load = lawOf('stages/cmos-inverter-amp.json', 'p.id');
+    expect(load).toMatchObject(law);
+    expect(load).not.toHaveProperty('node');
+  });
+
+  it('has the unit of each side that a search makes equal', () => {
+    const folded = evaluateSheet(sheet('otas/folded-cascode-ota.json'), table, undefined, asked);
+    const fold = calculatedAs(folded, 'V(fold)')!;
+    expect(fold.kind === 'search' && fold.sides).toMatchObject([
+      { expr: 'V(vcp) - V(fold)', unit: 'V' },
+      { expr: '-(pcasc.vgs)', unit: 'V' },
+    ]);
   });
 
   it('has both sides of the relation that a search meets, and the node has that of the found value', () => {
@@ -182,10 +208,10 @@ describe('the record of a value', () => {
     expect(findings).toEqual([]);
     const res = evaluateSheet(lines!, table, undefined, asked);
     const law = { kind: 'law', law: 'KVL' };
-    expect(recordOf(res, 'V(a)')).toMatchObject({ ...law, value: res.values['V(b)'] + 0.1 });
-    expect(recordOf(res, 'V(c)')).toMatchObject({ ...law, value: res.values['V(b)'] + 0.1 });
+    expect(calculatedAs(res, 'V(a)')).toMatchObject({ ...law, value: res.values['V(b)'] + 0.1 });
+    expect(calculatedAs(res, 'V(c)')).toMatchObject({ ...law, value: res.values['V(b)'] + 0.1 });
     // A voltage that the sheet states follows from no law.
-    expect(recordOf(res, 'V(vdd)')).toBeUndefined();
+    expect(calculatedAs(res, 'V(vdd)')).toBeUndefined();
     expect(wrongIn(recordsOf(res))).toEqual([]);
   });
 
@@ -197,7 +223,7 @@ describe('the record of a value', () => {
       ports: ['in', 'ck'],
       imposed: { in: 0.6, ck: 1.8 },
       transistors: [
-        { ...wired('M1', 'n', 'in ck x gnd'), ...size, region: 'triode' },
+        { ...wired('M1', 'n', 'in ck x in'), ...size, region: 'triode' },
         { ...wired('MC', 'n', 'gnd out gnd gnd'), ...size, region: 'none' },
       ],
       elements: [{ name: 'R1', kind: 'R', between: ['x', 'out'], value: 1e4 }],
@@ -206,11 +232,22 @@ describe('the record of a value', () => {
     const res = evaluateSheet(lines!, table, undefined, asked);
     const law = { kind: 'law', law: 'no-current' };
     for (const node of ['x', 'out'])
-      expect(recordOf(res, `V(${node})`)).toMatchObject({ ...law, value: 0.6 });
+      expect(calculatedAs(res, `V(${node})`)).toMatchObject({ ...law, value: 0.6 });
     for (const quantity of ['id', 'gm', 'gmb'])
-      expect(recordOf(res, `M1.${quantity}`)).toMatchObject({ ...law, value: 0, equation: '0' });
-    expect(recordOf(res, 'M1.gds')).toMatchObject({ kind: 'table', read: { at: { vds: 0 } } });
-    expect(recordOf(res, 'MC.cgg')).toMatchObject({ kind: 'table' });
+      expect(calculatedAs(res, `M1.${quantity}`)).toMatchObject({
+        ...law,
+        value: 0,
+        equation: '0',
+      });
+    expect(calculatedAs(res, 'M1.gds')).toMatchObject({ kind: 'table', read: { at: { vds: 0 } } });
+    expect(calculatedAs(res, 'MC.cgg')).toMatchObject({ kind: 'table' });
+    // Two nodes at one voltage are still two nodes. The drain and the source of MC are one.
+    for (const [address, equation] of [
+      ['M1.vds', 'V(in) - V(x)'],
+      ['M1.vsb', 'V(x) - V(in)'],
+      ['MC.vds', '0'],
+    ])
+      expect(calculatedAs(res, address)).toMatchObject({ law: 'KVL', value: 0, equation });
     expect(wrongIn(recordsOf(res))).toEqual([]);
   });
 
@@ -226,6 +263,19 @@ describe('the record of a value', () => {
     expect(diode.kind === 'table' && Object.keys(diode.read.at)).toEqual(['gm_id', 'L', 'vsb']);
   });
 
+  it('is the definition of a quantity that no column holds, with the numbers of the table', () => {
+    const ft = at('in.ft')!;
+    expect(ft).toMatchObject({ kind: 'table', equation: 'gm/(2*pi*cgg)' });
+    expect(partsIn(ft).cgg).toBe(at('in.cgg')!.value);
+    expect(at('in.ro')).toMatchObject({ equation: '1/gds', parts: [at('in.gds')!].map(partOf) });
+    expect(Object.keys(partsIn(at('in.vnth_m')))).toEqual(['T', 'gamma', 'gm', 'gmb']);
+    // The width follows from the current density, so that one has the numbers of the transistor in the table.
+    const { W } = table.meta;
+    expect(at('in.id_w')).toMatchObject({ equation: 'id/w', read: { width: W } });
+    expect(partsIn(at('in.id_w')).w).toBeCloseTo(W!, 18);
+    expect(partsIn(at('in.id_w')).id).toBeCloseTo(at('in.id_w')!.value! * W!, 18);
+  });
+
   it('is there for a number inside a block, with names from the sheet at the top', () => {
     expect(at('bias.ref.W')).toMatchObject({ equation: 'bias.ref.id/bias.ref.id_w' });
     expect(at('bias.V(vb)')).toMatchObject({ law: 'KVL', equation: 'bias.ref.vgs' });
@@ -237,31 +287,71 @@ describe('the record of a value', () => {
     const typed = evaluateSheet(sheet('stages/sampling-switch.json'), table, undefined, asked);
     const [sw] = typed.blocks!;
     expect(sw.sizing?.W).toBeGreaterThan(0);
-    expect(recordOf(typed, `${sw.name}.W`)).toBeUndefined();
-    expect(recordOf(typed, `${sw.name}.id`)).toMatchObject({ kind: 'size' });
+    expect(calculatedAs(typed, `${sw.name}.W`)).toBeUndefined();
+    expect(calculatedAs(typed, `${sw.name}.id`)).toMatchObject({ kind: 'size' });
   });
 
   it('is not there for a number that is withheld', () => {
     const none = evaluateSheet(withParams(sheet(OTA), { CM_dc: 1.75 }), table, undefined, asked);
     expect(none.withheld).toHaveProperty(['V(tail)']);
     for (const name of ['V(tail)', 'Av', 'in.W'])
-      expect(recordOf(none, name), name).toBeUndefined();
-    expect(recordOf(none, 'bias.ref.W')).toMatchObject({ kind: 'size' });
+      expect(calculatedAs(none, name), name).toBeUndefined();
+    expect(calculatedAs(none, 'bias.ref.W')).toMatchObject({ kind: 'size' });
   });
 
   it('is only in a run that asks for it, but for the capacitance of a node', () => {
     const plain = evaluateSheet(sheet(OTA), table, undefined, { operatingPoint: true });
     expect(plain.calculated!.map((c) => c.name)).toEqual(['C(out)', 'C(mir)']);
     expect(plain.checks.some((c) => c.calculated)).toBe(false);
-    expect(recordOf(plain, 'in.W')).toBeUndefined();
+    expect(calculatedAs(plain, 'in.W')).toBeUndefined();
+  });
+
+  it('has the expression of the sheet for the voltage of a node', () => {
+    const { sheet: file, design } = split(
+      ota({ imposed: { ...ota().imposed, inp: 'V(vdd)/3 + 0.3', inn: 'V(inp)' } }),
+    );
+    const res = evaluateSheet(readSheet(file, design).lines!, table, undefined, asked);
+    const said = { kind: 'expression', equation: 'V(vdd)/3 + 0.3' };
+    expect(calculatedAs(res, 'V(inp)')).toMatchObject(said);
+    expect(wrongIn(recordsOf(res))).toEqual([]);
+  });
+
+  it('is that of the checks alone at each end of an operating range', () => {
+    const file = ota({
+      params: [
+        { name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A' },
+        {
+          name: 'VDD',
+          owner: 'spec',
+          value: 1.8,
+          unit: 'V',
+          operatingRange: { min: 1.7, max: 1.9 },
+        },
+      ],
+      imposed: { ...ota().imposed, vdd: 'VDD' },
+      checks: [{ id: 'swing', kind: 'critical', lhs: 'V(vdd) - V(tail)', op: '<=', rhs: 2 }],
+    });
+    const { lines } = readSheet(file);
+    const res = evaluateSheet(lines!, table, undefined, asked);
+    const ends = res.rangeEnds!.map(({ checks }) => checks.find((c) => c.id === 'swing')!);
+    expect(ends.map((c) => partsIn(c.calculated?.value)['V(vdd)'])).toEqual([1.7, 1.9]);
+    expect(ends.map((c) => c.calculated?.margin?.value)).toEqual(ends.map((c) => c.marginPct));
+    for (const end of res.rangeEnds!) expect(end).not.toHaveProperty('calculated');
+    // The region of a transistor is a requirement too.
+    const regions = res.rangeEnds!.flatMap(({ blocks = [] }) => blocks.flatMap((b) => b.checks));
+    expect(regions.length).toBeGreaterThan(0);
+    for (const c of regions) expect(c.calculated?.margin).toMatchObject({ unit: 'V' });
+    const plain = evaluateSheet(lines!, table).rangeEnds!;
+    for (const c of plain.flatMap(({ checks }) => checks))
+      expect(c).not.toHaveProperty('calculated');
   });
 
   it('names the lesser form that a table without a column gives', () => {
     const less = evaluateSheet(sheet(OTA), withoutColumns(table, ['gmb']), undefined, asked);
-    expect(recordOf(less, 'in.vnth_m')?.fallbacks).toMatchObject([
+    expect(calculatedAs(less, 'in.vnth_m')?.fallbacks).toMatchObject([
       { quantity: 'vnth_m', missing: ['gmb'] },
     ]);
-    expect(recordOf(less, 'in.gds')).not.toHaveProperty('fallbacks');
+    expect(calculatedAs(less, 'in.gds')).not.toHaveProperty('fallbacks');
   });
 
   it('keeps the signs of a p-channel table, and compares the size of the voltage', () => {
@@ -272,7 +362,7 @@ describe('the record of a value', () => {
       Object.assign(() => p, { byPolarity: () => ['p'] }),
       asked,
     );
-    const vgs = recordOf(signed, 'ld.vgs')!;
+    const vgs = calculatedAs(signed, 'ld.vgs')!;
     expect(vgs.value).toBeLessThan(0);
     expect(vgs).toMatchObject({ law: 'KVL', equation: 'V(mir) - V(vdd)' });
     const [region] = signed.blocks!.find((b) => b.name === 'ld')!.checks;

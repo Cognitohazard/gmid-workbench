@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { inPanel, OTA, type Opened } from './circuit';
-import { loadDemo, loadSheetFile, onDesign, openAddMenu, pickQuantity } from './helpers';
+import { loadDemo, loadSheetFile, onDesign, openAddMenu, openList, pickQuantity } from './helpers';
 
 // The Design tab of a sheet that has its circuit: each value has a field in the row of its part, and the
 // line under the title names what is left to set and what is wrong.
@@ -300,7 +300,8 @@ test('the line about another voltage stands in the row of its node', async ({ pa
 test('a statement that is one too many has its corrections beside it', async ({ page }) => {
   const { line, field, row, type } = await openOta(page);
   await type('V(vinn)', '1.1');
-  await row('node.out').getByRole('button').nth(1).click();
+  await row('node.out').getByRole('button').last().click();
+  await openList(page).getByRole('button', { name: 'type a value' }).click();
   await type('V(out)', '0.9');
   await expect(line).toContainText('1 to correct: V(out)');
   const message = row('node.out').locator('[data-file-message]');
@@ -320,7 +321,7 @@ test('what sets a transistor is picked in its row, and a tie goes with one click
   // The bias current already sets the current of M6.
   await expect(m6.locator('.qopt[data-value="id"]')).toHaveAttribute('aria-disabled', 'true');
   await expect(m6.locator('.qopt[data-value="id"]')).toContainText(
-    'KCL at ibias already gives ID.',
+    'KCL at node ibias already gives ID.',
   );
   await m6.locator('.qopt[data-value="W"]').click();
   await expect(line).toContainText('W of M6');

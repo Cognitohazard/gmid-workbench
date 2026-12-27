@@ -212,7 +212,7 @@ test('equations that read each other have one message, at the first one', async 
   await expect(page.locator('[data-to-correct] [data-to]')).toHaveText(['a1']);
   // An equation that only reads them waits.
   await expect(typeset(page, 'c1')).toBeVisible();
-  await expect(equations(page).getByRole('img', { name: 'c1 waits for a1' })).toBeVisible();
+  await expect(equations(page).getByRole('button', { name: 'c1 waits for a1' })).toBeVisible();
   await field(page, 'equation of b1').fill('b1 = 2*R1');
   await page.keyboard.press('Enter');
   await expect(message(page)).toHaveCount(0);
@@ -227,7 +227,7 @@ test('an expression in a field has its message under the row', async ({ page }) 
   await expect(message(page)).toContainText('VOUT is not defined.');
   await expect(supply).toHaveClass(/wrong/);
   const nodes = page.getByRole('region', { name: 'Nodes' });
-  await expect(nodes.getByRole('img', { name: 'V(VIN) not calculated' })).toBeVisible();
+  await expect(nodes.getByRole('button', { name: 'V(VIN) not calculated' })).toBeVisible();
   await page.getByRole('button', { name: 'use V(VOUT)' }).click();
   await expect(message(page)).toHaveCount(0);
   await expect(supply).toHaveValue('2*V(VOUT)');
@@ -416,7 +416,9 @@ for (const width of [1280, 400])
     for (const part of [line, message(page), page.getByRole('button', { name: /^use M0/ })])
       await inWindow(part);
     // Only what reads the line has no number now.
-    await expect(row('Iq').getByRole('img', { name: 'I_q waits for its equation' })).toBeVisible();
+    await expect(
+      row('Iq').getByRole('button', { name: 'Iq waits for its equation' }),
+    ).toBeVisible();
     await expect(row('PM').locator('.value')).toHaveText('57.47 °');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });

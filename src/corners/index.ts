@@ -164,7 +164,13 @@ import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/
 import { sizedDesign, withNominalRange, type SizedHardware } from '../sheet/sized';
 import { holdDesign, type HeldDesign } from '../sheet/held';
 import { unwalkedReport } from '../sheet/wiring';
-import { evaluateSheet, loadedFingers, tableWarnings, whyUnmeasured } from '../sheet/eval';
+import {
+  evaluateSheet,
+  loadedFingers,
+  tableWarnings,
+  whyUnmeasured,
+  type EvaluateOptions,
+} from '../sheet/eval';
 import { bindDeclaredPolarity } from '../sheet/polarity';
 import {
   devicesOf,
@@ -1178,7 +1184,8 @@ function runSet(
     return keys.map((key) => declined(key, { kind: 'no-design', reason: 'no-base' }));
 
   // The design's own run alone keeps each device's full operating point and how each value was calculated
-  // (see RunOptions.operatingPoint): a checked condition reads the same devices elsewhere.
+  // (see RunOptions.operatingPoint): a checked condition reads the same devices elsewhere. It keeps how each
+  // check was calculated, because the panel shows a check at the point where it is worst.
   const sized = runPrepared(
     prepared,
     primaryDevice,
@@ -1186,16 +1193,17 @@ function runSet(
     deviceOf,
     undefined,
     settings,
-    operatingPoint,
+    operatingPoint ? { operatingPoint: true, calculated: true } : {},
   );
   const asked = keys.some((k) => sameCondition(k, at)) ? keys : [at, ...keys];
   if (asked.length === 1) return [sized];
 
   const held = heldFrom(prepared, sized, at);
+  const checked = operatingPoint ? ({ calculated: 'checks' } as const) : {};
   return asked.map((key): ConditionRun => {
     if (sameCondition(key, at)) return sized;
     if (!('issue' in held))
-      return runPrepared(prepared, primaryDevice, key, deviceOf, held, settings);
+      return runPrepared(prepared, primaryDevice, key, deviceOf, held, settings, checked);
     return declined(key, held.issue, held.items);
   });
 }
@@ -1285,7 +1293,7 @@ export function pointProbe(
   const ends = rangePoints(prepared.doc).map((e) => e.name);
   const bound = boundForRun(prepared.doc, primaryDevice, deviceOf).doc;
   const run = (p: PreparedRun, key: ConditionKey, held?: SizedHardware, end?: EndAsked) =>
-    runPrepared(p, primaryDevice, key, deviceOf, held, opts.settings, false, end);
+    runPrepared(p, primaryDevice, key, deviceOf, held, opts.settings, {}, end);
 
   /** The design at one set of values: its run where it is sized, the design held from it, and each
    *  condition's own point, each made once and only where it is asked for. With `kept`, the design is
@@ -1525,7 +1533,7 @@ function runPrepared(
   deviceOf: DeviceLookup,
   held?: SizedHardware,
   settings?: Settings,
-  operatingPoint = false,
+  keep: Pick<EvaluateOptions, 'operatingPoint' | 'calculated'> = {},
   end?: EndAsked,
 ): ConditionRun {
   const design = held ? 'checked' : 'sized';
@@ -1585,7 +1593,7 @@ function runPrepared(
   const evaluated = evaluateSheet(toRun, primary, resolve, {
     cornerCheck: held !== undefined,
     settings,
-    ...(operatingPoint ? { operatingPoint: true, calculated: true } : {}),
+    ...keep,
     ...end,
   });
   // As runSheet does: what the tables of the transistors give is said once for this run, with the

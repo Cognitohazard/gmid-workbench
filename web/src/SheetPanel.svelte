@@ -67,8 +67,9 @@
   import InViewer from './InViewer.svelte';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import KeepAndCompare from './KeepAndCompare.svelte';
-  import { escapeHtml, markNames, mathText } from './labels';
-  import LimitName, { type LimitWords } from './LimitName.svelte';
+  import { escapeHtml, htmlPlain, markNames, mathText } from './labels';
+  import type { LimitWords } from './LimitName.svelte';
+  import Listed from './Listed.svelte';
   import MapControls from './MapControls.svelte';
   import { mapHost } from './mapHost.svelte';
   import { comparedText } from './mapwords';
@@ -87,6 +88,7 @@
   import type { SheetViewer } from './sheetviewer.svelte';
   import Sides from './Sides.svelte';
   import { ignoredIn, placesToCover } from './simplifications';
+  import { foundList, type FoundWords } from './sumlist';
   import Sweep from './Sweep.svelte';
   import { sweepHost } from './sweepHost.svelte';
   import { arrowStep } from './tabkeys';
@@ -426,6 +428,13 @@
     const row = values.rowOf(id);
     return row === undefined ? undefined : () => void goToField(row);
   };
+  /** What the list of a found length takes from the panel. */
+  const foundWords = (nameHtml: string): FoundWords => ({
+    nameHtml,
+    find: findWords,
+    compared: values.comparedText,
+    openCheck,
+  });
   const openLimit = ({ id }: Limit) => (id === undefined ? undefined : openCheck(id));
   /** A limit of a choice: the name of what sets it, and on pointing what that compares and where it
    *  fails first. A sheet with a circuit shows the number of a target and not its name. `next` is the
@@ -677,8 +686,9 @@
 {/snippet}
 
 <!-- What stands under a length that a sheet file leaves to the tool: how far the search is, or what sets
-     the length. For one that was found before the file was opened, that is not known. -->
-{#snippet searchedNote(name: string)}
+     the length. For one that was found before the file was opened, that is not known. `labelHtml` is the
+     name of its field. -->
+{#snippet searchedNote(name: string, labelHtml: string)}
   {@const found = name === search.open ? search.found : undefined}
   {@const finding =
     search.state === 'finding'
@@ -692,12 +702,21 @@
       class="rng sfound"
       class:busy={search.state === 'finding'}
       data-found={name}
-      >{#if finding}{finding}{:else if found?.by}<LimitName
-          words={limitWords(found.by)}
-          side="low"
-        /> sets it{:else if found}{lineText(
+      >{#if finding}{finding}{:else if found}{@const { by } = found}{@const label = lineText(
           setByText(found, findWords),
-        )}{/if}{@render searchButton()}</span
+        )}<Listed
+          listOf={() => foundList(found, foundWords(labelHtml))}
+          labelOf={() => `why ${htmlPlain(labelHtml)} has this length`}
+          >{#if found.value === undefined}{label}{:else}<button
+              type="button"
+              class="whylength"
+              data-list-of={found.name}
+              aria-expanded="false"
+              >{by?.id === undefined
+                ? label
+                : `${lineText(limitName(by, findWords))} sets it`}</button
+            >{/if}</Listed
+        >{/if}{@render searchButton()}</span
     >{/if}
 {/snippet}
 
@@ -1086,7 +1105,15 @@
         hidden={tab !== 'details'}
         data-pane="details"
       >
-        <Details {calculation} doc={cfg} {unitOf} {itemKey} {errorLine} {clamp} />
+        <Details
+          {calculation}
+          doc={cfg}
+          howFor={values.howFor}
+          {unitOf}
+          {itemKey}
+          {errorLine}
+          {clamp}
+        />
         {#if imported && unreadLines.length}
           <div data-netlist-unread>
             <div class="gh">
@@ -1280,6 +1307,20 @@
   }
   .sfound.busy {
     font-style: italic;
+  }
+  .whylength {
+    padding: 0;
+    font: inherit;
+    text-align: left;
+    color: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+    text-decoration: underline dotted;
+    text-underline-offset: 0.3em;
+  }
+  .whylength:global([aria-expanded='true']) {
+    background: var(--accent-tint);
   }
   /* ---------- Errors, warnings and notes */
   .pwarn {

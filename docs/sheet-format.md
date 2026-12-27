@@ -1155,11 +1155,11 @@ result.calculated.find((c) => c.name === 'GBW');
 | `law` | by an `equation` that follows from the connections. `law` is `KCL`, `KVL`, `equal-halves` or `no-current`, and `node` names the node of the currents. A part that carries no current, such as a closed switch at a capacitor, gives `no-current`. |
 | `size` | by the relation between a current, a width and the current density, such as `M1.id/M1.id_w` |
 | `search` | by a search for the value at which the two `sides` are equal |
-| `table` | as a read of the table at the point in `read.at` |
+| `table` | as a read of the table at the point in `read.at`. A quantity that no column holds, such as f_T, also has its definition as the `equation`, by the names of the table. Its `parts` are the numbers of the table that went into it, for the width of the transistor. For gm/ID and I_D/W they are for the width of the table, in `read.width`. |
 | `sum` | as the sum of the capacitances on a node |
 | `margin` | as the distance from the limit of a requirement |
 
-The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A number that you typed has no entry. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
+The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A result at another condition, or at an end of an operating range, has only those of its requirements and the capacitances `C(x)`. A number that you typed has no entry. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
 
 ### Several corners
 

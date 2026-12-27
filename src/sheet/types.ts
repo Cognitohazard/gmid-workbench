@@ -884,8 +884,9 @@ export type CalculatedBy =
       readonly kind: 'search';
       readonly sides: readonly [CalculatedSide, CalculatedSide];
     } & Partial<CircuitLaw>)
-  /** As a read of the table. */
-  | { readonly kind: 'table'; readonly read: TableRead }
+  /** As a read of the table. A quantity that no column holds has its definition as the equation, by the names
+   *  of the table: `gm/(2*pi*cgg)`. Its parts are the numbers that the table gives at the point. */
+  | { readonly kind: 'table'; readonly read: TableRead; readonly equation?: string }
   /** As the distance from a limit, which is a part named `limit` where the sheet has no name for it. */
   | { readonly kind: 'margin'; readonly equation: string };
 
@@ -899,6 +900,7 @@ export type CircuitLaw =
 /** One side of the relation that a search meets. */
 export interface CalculatedSide {
   readonly expr: string;
+  readonly unit?: string;
   readonly value?: number;
 }
 
@@ -911,6 +913,9 @@ export interface TableRead {
   readonly at: Readonly<Record<string, number>>;
   /** The drain is on the gate, so V_DS is the V_GS that was read. */
   readonly isDiode?: true;
+  /** The width of the transistor in the table, where the parts have its numbers. The size follows from the
+   *  gm/ID and the current density, so they are read before the transistor has a width of its own. */
+  readonly width?: number;
 }
 
 /** A quantity in the equation of a calculated value. */
