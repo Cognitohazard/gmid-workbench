@@ -394,7 +394,10 @@
     const name = inSheet('data-opens', id);
     if (name?.ariaExpanded === 'false') name.click();
     await tick();
-    inSheet('data-row', id)?.querySelector<HTMLElement>('select[name="feedback"]')?.focus();
+    const field = inSheet('data-row', id)?.querySelector<HTMLElement>('select[name="feedback"]');
+    // On a phone, the form can be higher than the space for it.
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus({ preventScroll: true });
   }
   /** The same as a click in the field, which also opens the list of an empty one. A transistor without a
    *  table or a node has no field for it, so its form opens. */
@@ -628,8 +631,7 @@
   ];
   let tab = $state<Tab>('design');
   const isShown = (t: Tab): boolean => side === 'design' && tab === t;
-  /** The heights of the sheet's scroll box and of the block that stays at its top, for the
-   *  sticky result column. */
+  /** The heights of the sheet's scroll box and of the block that stays at its top. */
   let sheetHeight = $state(0);
   let topHeight = $state(0);
   let sheetWidth = $state(0);
@@ -1264,6 +1266,10 @@
   }
   .spane[hidden] {
     display: none;
+  }
+  /* What a link or the cursor leads to comes into view below the block at the top. */
+  .spane :global(*) {
+    scroll-margin-top: var(--stop-h);
   }
 
   /* The block at the top of the sheet: the head row, the verdict sentence and the tabs. */
