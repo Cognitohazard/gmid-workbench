@@ -62,9 +62,9 @@ const ONE: Known = { ...UNKNOWN, range: [1, 1] };
 export interface Contradiction {
   /** The path of the transistor. */
   readonly path: string;
-  /** The most that its current can be. */
-  readonly most: number;
-  /** The typed values that it follows from, two or more. */
+  /** The current that is the nearest one to its direction. */
+  readonly nearest: number;
+  /** The typed values that it follows from. For a transistor that conducts only as it is drawn, two or more. */
   readonly typed: readonly TypedValue[];
 }
 
@@ -95,11 +95,14 @@ export function typedBounds(
     const from = new Set([id]);
     known.set(id, { range: [x, x], from: [from, from] });
   }
-  /** The direction of a current. A transistor that conducts the way it is drawn has a positive gm too. */
+  const conductsBothWays = (path: string): boolean => !!all.tree.levels.get(path)?.line?.bothWays;
+  /** The direction of a current. A transistor that conducts the way it is drawn has a positive gm too, and so has
+   *  one that conducts both ways, whichever way that is. */
   const directionOf = (id: string): Direction | undefined => {
     const { kind, path, name } = partsOf(id);
     if (kind !== 'device' || name !== 'gm') return directions.get(id);
-    return directions.get(`d:${path}id`) === 1 ? 1 : undefined;
+    const way = directions.get(`d:${path}id`);
+    return way === 1 || (way && conductsBothWays(path)) ? 1 : undefined;
   };
   const BY_DIRECTION = { [1]: POSITIVE, [-1]: NEGATIVE };
   const at = (id: string): Known => {
@@ -116,13 +119,18 @@ export function typedBounds(
     if (kind === 'device' && TERMINAL.has(name)) return false;
     const was = at(id);
     const [least, most] = next.range;
-    if (most < 0 && kind === 'device' && directionOf(id) === 1) {
-      const typed = [...next.from[1]];
-      if (name === 'id' && most < -rounding && typed.length > 1)
+    const way = kind === 'device' ? directionOf(id) : undefined;
+    const isBothWays = conductsBothWays(path);
+    if (way && (way === 1 ? most < 0 : isBothWays && least > 0)) {
+      const end = way === 1 ? 1 : 0;
+      const nearest = next.range[end];
+      const typed = [...next.from[end]];
+      // Where one conducts both ways, the circuit alone gives its direction, so one typed current can contradict it.
+      if (name === 'id' && Math.abs(nearest) > rounding && (typed.length > 1 || isBothWays))
         contradiction ??= {
           path,
-          most,
-          typed: typed.map((x) => typedValue(all, x, at(x).range[0])),
+          nearest,
+          typed: typed.map((x) => typedValue(all, x, x === id ? nearest : at(x).range[0])),
         };
       return false;
     }
@@ -191,7 +199,7 @@ export function typedBounds(
   const statements = all.statements.filter(({ at }) => !isWiring || at?.list === 'imposed');
   const relations = [
     ...[...all.laws, ...all.algebra, ...statements].filter(({ id }) => !all.absent.has(id)),
-    ...efficiencies(all),
+    ...efficiencies(all, directions),
   ];
   for (let pass = 0, moved = true; moved && pass < MAX_PASSES; pass++) {
     moved = false;
@@ -234,11 +242,13 @@ function typedValue({ tree, nodes }: Relations, id: string, number: number): Typ
   return { name: own, value: number, unit };
 }
 
-/** That the gm/ID of each transistor is its gm over its current. */
-const efficiencies = ({ tree }: Relations): Relation[] =>
+/** That the gm/ID of each transistor is its gm over its current. The gm and the gm/ID of one that conducts both ways
+ *  are positive in both directions, so its direction has to be known. */
+const efficiencies = ({ tree }: Relations, directions: Directions): Relation[] =>
   [...tree.levels.values()].flatMap(({ line, path }) => {
     const [gm, id, ratio] = ['gm', 'id', 'gm_id'].map((q) => `d:${path}${q}`);
+    const way = line?.bothWays ? directions.get(id) : 1;
     const product = mul(atomPoly(ratio), atomPoly(id));
-    const form = product && add(atomPoly(gm), product, -1);
+    const form = way && product && add(atomPoly(gm), product, -way);
     return line && form ? [{ id: gm, reads: [gm, id, ratio], form }] : [];
   });

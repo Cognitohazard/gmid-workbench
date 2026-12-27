@@ -109,7 +109,8 @@ function oneWayNodes(
  * The node that feeds each group of one-way nodes which resistors join, by each node of the group. That is
  * the node with resistors and nothing else on it, such as the supply over the load resistors of a pair.
  * A port comes first, and then the end of a chain of resistors. The end of a resistor that joins nothing
- * else feeds itself, such as the rail over a divider, because no current flows there otherwise.
+ * else feeds itself, such as the rail over a divider, because no current flows there otherwise. So does the
+ * end of a transistor that conducts both ways, if something outside can bring a current there.
  */
 function feedsThroughResistors(
   flat: FlatCircuit,
@@ -126,16 +127,19 @@ function feedsThroughResistors(
       .sort((a, b) => rank(a) - rank(b));
     if (feed !== undefined) out.set(w, feed);
   }
+  const gates = new Set(flat.devices.map(({ on }) => on.g));
+  const isEnd = (w: string, c: NodeCurrent): boolean =>
+    'element' in c
+      ? c.element.element.kind === 'R' && !taken.has(w)
+      : !!c.device.line.bothWays && flat.feeds.has(w) && !gates.has(w);
   const apart = new Set([
-    ...taken,
     GROUND,
     ...flat.levels.map(({ wire }) => wire),
     // A resistor into a capacitor is a filter, and both of its ends are at one voltage.
     ...flat.elements.flatMap((e) => (e.element.kind === 'C' ? [e.from, e.to] : [])),
   ]);
   for (const [w, [c, ...others]] of currents)
-    if (!others.length && !apart.has(w) && 'element' in c && c.element.element.kind === 'R')
-      out.set(w, w);
+    if (!others.length && !apart.has(w) && isEnd(w, c)) out.set(w, w);
   return out;
 }
 
@@ -207,7 +211,7 @@ export interface FreeNode {
   readonly source?: FlatElement;
   /** The part on it that is not supported. */
   readonly part?: string;
-  /** A transistor of no known direction that would keep it there if its current flowed as it is drawn. */
+  /** A transistor that would keep it there if its current flowed as it is drawn, which is not known or not so. */
   readonly transistor?: string;
 }
 
@@ -252,6 +256,8 @@ export function freeNodes(
   const rules = nodeRules(flat, currentOf);
   const isUnknown = (c: NodeCurrent): c is ChannelEnd =>
     'device' in c && !eitherWay(c) && !directionOf(c.device.at.path);
+  const isUnsure = (c: NodeCurrent): c is ChannelEnd =>
+    'device' in c && !eitherWay(c) && directionOf(c.device.at.path) !== 1;
   return (wire, side, keeps) => {
     const way = side === 'above' ? 1 : -1;
     const pushes = (c: NodeCurrent): boolean => {
@@ -272,10 +278,10 @@ export function freeNodes(
     const look = (start: string): FreeNode | undefined => {
       /** The nodes that resistors join to it, up to the first ones that something keeps. */
       const joined = new Set([start]);
-      /** The transistors of no known direction on them. */
-      const unknown: ChannelEnd[] = [];
+      /** The transistors on them that conduct only as they are drawn, where the circuit does not show that. */
+      const unsure: ChannelEnd[] = [];
       const asFree = (node: FreeNode): FreeNode => {
-        const as = unknown.find((c) => c.into === way && !freeFrom(otherEnd(c)));
+        const as = unsure.find((c) => c.into === way && !freeFrom(otherEnd(c)));
         return as ? { wire: node.wire, transistor: as.device.name } : node;
       };
       let isKept = false;
@@ -290,7 +296,7 @@ export function freeNodes(
         // A part that is not supported can bring any current, so no transistor keeps its node.
         if (rule === 'part')
           return { wire: w, part: flat.unsupported.find(({ nodes }) => nodes.includes(w))?.name };
-        unknown.push(...currents.filter(isUnknown));
+        unsure.push(...currents.filter(isUnsure));
         const beyond = currents.flatMap((c) => {
           if ('device' in c)
             return c.into * (directionOf(c.device.at.path) ?? 0) === way ? [otherEnd(c)] : [];
@@ -319,8 +325,9 @@ export function freeNodes(
 }
 
 /** The three slopes of the current of a transistor: with V_GS, with V_DS, and with V_SB, which lowers
- *  it. */
-export type SlopeName = 'gm' | 'gds' | 'gmb';
+ *  it. For one that conducts both ways, with its gate and its body at the voltages of sources, there are two: with
+ *  the voltage of its drain, and with that of its source, which lowers it. */
+export type SlopeName = 'gm' | 'gds' | 'gmb' | 'V(d)' | 'V(s)';
 
 /** A slope that the balances read, and the transistor whose it is. */
 export interface Slope {
@@ -389,6 +396,17 @@ export function balanceChanges(
       const { name, on } = device;
       const sign = device.line.polarity === 'p' ? -k : k;
       const has = slopesOf(device);
+      if (device.line.bothWays) {
+        for (const [slope, by, way] of [
+          ['V(d)', on.d, sign],
+          ['V(s)', on.s, -sign],
+        ] as const) {
+          const symbol = `${slope} of ${name}`;
+          slopes.set(symbol, { slope, device });
+          change(row, by, scale(atomPoly(symbol), way));
+        }
+        return;
+      }
       for (const [slope, by] of [
         ['gm', on.g],
         ['gds', on.d],

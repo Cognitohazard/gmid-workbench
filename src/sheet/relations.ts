@@ -121,12 +121,6 @@ export const placeOfValue = (
     ? { sheet: parent.path, list: 'blocks', name: member.name, key: name }
     : { sheet: path, list: 'params', name, key: 'value' };
 
-/** Whether an unknown is a voltage of a transistor that is never negative while it conducts. */
-const isPositive = (id: string): boolean => {
-  const { kind, name } = partsOf(id);
-  return kind === 'device' && (name === 'vgs' || name === 'vds');
-};
-
 /** What the unknowns of a transistor start with. */
 const unknownsOf = ({ at }: FlatDevice): string => `d:${at.path}`;
 
@@ -317,6 +311,14 @@ export class Relations {
     );
   }
 
+  /** Whether an unknown is the gate or the drain voltage of a transistor that conducts only as it is drawn. The size
+   *  of such a voltage is that voltage, because it is never negative. */
+  private isPositive(id: string): boolean {
+    const { kind, path, name } = partsOf(id);
+    const isGateOrDrain = kind === 'device' && (name === 'vgs' || name === 'vds');
+    return isGateOrDrain && !this.tree.levels.get(path)?.line?.bothWays;
+  }
+
   /** What an expression reads, and its form. Each quantity of a transistor gets its table. */
   private read(expr: string, path: string, post = true) {
     const { ids, binds } = this.tree.reads(expr, path, post);
@@ -327,8 +329,7 @@ export class Relations {
     const form = normalizeSrc(
       expr,
       (name) => (Object.hasOwn(binds, name) ? atomPoly(binds[name]) : undefined),
-      // The size of a gate or a drain voltage is that voltage, because the transistor conducts.
-      (name) => (Object.hasOwn(binds, name) && isPositive(binds[name]) ? 1 : undefined),
+      (name) => (Object.hasOwn(binds, name) && this.isPositive(binds[name]) ? 1 : undefined),
     );
     return { reads: ids, form, said: { expr, binds, at: path, post } };
   }

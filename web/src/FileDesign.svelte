@@ -21,7 +21,7 @@
   import { GM_ID } from './dashboard';
   import { bindingWords, listedBinding, type DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
-  import { idOf, nodeRowId, type FieldView } from './filefields';
+  import { idOf, nodeRowId, type FieldView, type Message } from './filefields';
   import {
     ELEMENT_WORDS,
     hasList,
@@ -229,9 +229,11 @@
   }
   const make = (change: sheetFile.Change): string | undefined => host.make(change);
   /** Makes the correction of a message. Its button goes with the message, so the cursor goes to the
-   *  field. */
+   *  field, or to the button that opens the form of the row. */
   function correct(id: string, change: sheetFile.Change): void {
-    if (make(change) === undefined && element('data-field', id)) void focusField(id);
+    if (make(change) !== undefined) return;
+    if (element('data-field', id)) void focusField(id);
+    else if (element('data-opens', id)) void focusOpener(id);
   }
 
   // ── The forms of the parts
@@ -247,6 +249,12 @@
     ['n', 'n-channel'],
     ['p', 'p-channel'],
   ] as const;
+  const REGIONS = [
+    ['saturation', 'saturation'],
+    ['triode', 'triode'],
+    ['none', 'none', 'works in either region, so none is required'],
+  ] as const;
+  const BOTH_WAYS = 'both ways';
 
   /** The devices that a transistor can have. Without one, the calculation takes the active device or the
    *  one device of its type. */
@@ -274,9 +282,31 @@
       value: typeof t[key] === 'string' ? nodeName(t[key]) : '',
       isNode: true,
     })),
-    // A second placement has the device of the first one.
+    // A second placement has the region and the device of the first one, and a direction of its own.
+    ...('placed' in t
+      ? []
+      : [
+          {
+            key: 'region',
+            label: 'region',
+            value: String(t.region ?? 'saturation'),
+            options: REGIONS,
+          },
+        ]),
+    {
+      key: 'conducts',
+      label: 'conducts',
+      value: t.bidirectional ? BOTH_WAYS : '',
+      options: [
+        ['', t.type === 'p' ? 'source to drain' : 'drain to source'],
+        [BOTH_WAYS, BOTH_WAYS],
+      ],
+    },
     ...('placed' in t ? [] : [deviceField(t.type, typeof t.device === 'string' ? t.device : '')]),
   ];
+  /** Why a transistor can't conduct both ways: `sized` is the one that has its region. */
+  const regionFirst = (sized: string): string =>
+    `A current turns round only in triode. Set the region of ${sized} to triode or none first.`;
   const blockFields = ({ tables }: BlockRow): PartField[] =>
     tables.map(({ way, type, device }) => deviceField(type, device, way));
   const endsOf = (path: Path): readonly string[] =>
@@ -301,12 +331,29 @@
   function setTransistor(row: TransistorRow, key: string, text: string): string | undefined {
     if (key === 'name') return make(sheetFile.rename(pair, 'part', row.name, text));
     if (key === 'device') return make(sheetFile.setTable(pair, [row.name], text));
+    if (key === 'region') return setRegion(row, text);
+    if (key === 'conducts') {
+      const isMarked = text === BOTH_WAYS;
+      return isMarked && sheetFile.regionOf(file, row.name) === 'saturation'
+        ? regionFirst(row.entry.placed ?? row.name)
+        : make(sheetFile.setBothWays(pair, row.name, isMarked));
+    }
     if (key !== 'type') return make(sheetFile.setKey(pair, [...row.path, key], nodeOf(text)));
     // A device of the other type can't stay.
     const without = sheetFile.setTable(pair, [row.name], '');
     return make(
       'pair' in without ? sheetFile.setKey(without.pair, [...row.path, key], text) : without,
     );
+  }
+
+  function setRegion({ name, path }: TransistorRow, region: string): string | undefined {
+    if (region !== 'saturation') return make(sheetFile.setKey(pair, [...path, 'region'], region));
+    const marked = sheetFile
+      .listOf(file, 'transistors')
+      .find((t) => t.bidirectional && (t.name === name || t.placed === name));
+    return marked
+      ? `${marked.name} conducts both ways, and a current turns round only in triode. Set it to one way first.`
+      : make(sheetFile.setKey(pair, [...path, 'region'], undefined));
   }
 
   function setElement(path: Path, name: string, key: string, text: string): string | undefined {
@@ -326,8 +373,11 @@
     g,
     s,
     b,
+    region,
+    conducts,
     device,
   }: Readonly<Record<string, string>>): string | undefined {
+    if (conducts && region === 'saturation') return regionFirst(name);
     const added = sheetFile.add(pair, 'transistors', {
       name,
       type: type === 'p' ? 'p' : 'n',
@@ -335,6 +385,8 @@
       g: nodeOf(g),
       s: nodeOf(s),
       b: nodeOf(b),
+      ...(region === 'triode' || region === 'none' ? { region } : {}),
+      ...(conducts ? { bidirectional: true } : {}),
     });
     return make('pair' in added && device ? sheetFile.setTable(added.pair, [name], device) : added);
   }
@@ -540,7 +592,7 @@
         type="button"
         class="formof"
         aria-label="form of {row.name}"
-        title="{row.name}: {row.circuit}. Change the name, the connections or the table"
+        title="{row.name}: {row.circuit}. Change the name, the connections, the region or the table"
         data-opens={id}
         aria-expanded={editing === id}
         onclick={() => toggleForm(id)}>⋯</button
@@ -630,7 +682,8 @@
 {/snippet}
 
 <!-- The message of a row or a field, on a line of its own under the row. Units that don't fit are a
-     warning, because the value stays. So is a length that the table doesn't store. -->
+     warning, because the value stays. So is a length that the table doesn't store, and a current against the
+     drawing of its transistor. -->
 {#snippet below(id: string, isSaid = false)}{#if !isSaid}{#if rows.messages.get(id)?.html}<div
         class="below"
       >
@@ -639,9 +692,17 @@
         {rows.unitNotes.get(id)}
       </p>{/if}{#if rows.heldNotes.has(id)}<p class="below hint" data-held-note>
         {rows.heldNotes.get(id)}
-      </p>{/if}{@const note = rows.lengthNotes.get(id)}{#if note}<div class="below">
-        <FileMessage message={note} isNote onMake={(change) => correct(id, change)} />
-      </div>{/if}{/if}{/snippet}
+      </p>{/if}{#each rows.directionNotes.filter(({ row }) => row === id) as note (note.part)}{@render noteOf(
+        id,
+        note.message,
+      )}{/each}{@const note = rows.lengthNotes.get(id)}{#if note}{@render noteOf(
+        id,
+        note,
+      )}{/if}{/if}{/snippet}
+
+{#snippet noteOf(id: string, message: Message)}<div class="below">
+    <FileMessage {message} isNote onMake={(change) => correct(id, change)} />
+  </div>{/snippet}
 
 {#snippet reason(mark: ErrorMarkOf)}{#if mark?.open}<div class="below">
       <ErrorReason {mark} />
@@ -1086,6 +1147,7 @@
                 {@render under(view)}
               {/each}
             </span>
+            {@render below(id)}
             {@render misses(row.name)}
             {#if editing === id}
               <div class="below">

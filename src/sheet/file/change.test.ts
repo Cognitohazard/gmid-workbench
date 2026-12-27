@@ -7,11 +7,14 @@ import { standardProblems } from '../describe';
 import {
   add,
   remove,
+  regionOf,
   rename,
   replaceMissing,
+  setBothWays,
   setKey,
   setNumbers,
   setTable,
+  swapEnds,
   takeExample,
   typeEquation,
   typeFactor,
@@ -1465,6 +1468,61 @@ it('finds a transistor that states its drain current by its name', () => {
   const typed = made(typeValue(p, id, 'I_x*1.1'));
   expect(typed).toEqual(saying(p, { transistors: [{ ...M1, id: 'I_x*1.1' }] }));
   expect(values(made(typeValue(typed, id, '2u')))).toEqual({ I_x: 1e-6, 'M1.id': 2e-6 });
+});
+
+describe('the direction of a current', () => {
+  const M1 = { name: 'M1', type: 'n', d: 'in', g: 'ck', s: 'out', b: 'gnd', L: 1.8e-7 } as const;
+  const M2 = {
+    name: 'M2',
+    type: 'n',
+    d: 'out',
+    g: 'rst',
+    s: 'ref',
+    b: 'gnd',
+    placed: 'M1',
+  } as const;
+  const switches = (over: object = {}): Pair =>
+    pair({ transistors: [{ ...M1, ...over }, M2] }, { values: { 'M1.W': 1e-6 } });
+  const entry = ({ sheet }: Pair, i = 0): object => sheet.transistors![i];
+
+  it('has the region of the first placement, and saturation where none is stated', () => {
+    const { sheet } = switches();
+    expect(['M1', 'M2'].map((name) => regionOf(sheet, name))).toEqual(['saturation', 'saturation']);
+    const { sheet: other } = switches({ region: 'none' });
+    expect(['M1', 'M2'].map((name) => regionOf(other, name))).toEqual(['none', 'none']);
+    expect(regionOf(sheet, 'M9')).toBe('saturation');
+  });
+
+  it('gets the mark, and triode in place of saturation', () => {
+    const before = switches();
+    const marked = made(setBothWays(before, 'M1', true));
+    expect(entry(marked)).toEqual({ ...M1, region: 'triode', bidirectional: true });
+    expect(values(marked)).toEqual(values(before));
+    // The region stays where the mark goes away, because it is a statement of its own.
+    expect(entry(made(setBothWays(marked, 'M1', false)))).toEqual({ ...M1, region: 'triode' });
+  });
+
+  it('keeps a region that allows the mark, and gives a second placement none', () => {
+    expect(entry(made(setBothWays(switches({ region: 'none' }), 'M1', true)))).toEqual({
+      ...{ ...M1, region: 'none', bidirectional: true },
+    });
+    const second = made(setBothWays(switches({ region: 'triode' }), 'M2', true));
+    expect(entry(second, 1)).toEqual({ ...M2, bidirectional: true });
+    expect(entry(second)).toEqual({ ...M1, region: 'triode' });
+  });
+
+  it('turns with the drain and the source of the drawing', () => {
+    const before = switches({ region: 'triode' });
+    const swapped = made(swapEnds(before, 'M1'));
+    expect(entry(swapped)).toEqual({ ...M1, region: 'triode', d: 'out', s: 'in' });
+    expect(entry(made(swapEnds(swapped, 'M1')))).toEqual(entry(before));
+    expect(entry(swapped, 1)).toEqual(M2);
+  });
+
+  it('is refused for a transistor that is gone', () => {
+    for (const change of [setBothWays(switches(), 'M9', true), swapEnds(switches(), 'M9')])
+      expect(change).toHaveProperty('refused');
+  });
 });
 
 describe('a transistor that is untied', () => {

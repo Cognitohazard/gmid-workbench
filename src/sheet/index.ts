@@ -129,6 +129,7 @@ export { KCL_TOL_REL, composedWiringProblems, unwiredDevices, wiringRefusal } fr
 export * from './states';
 export * from './verdict';
 export * from './describe';
+export { directionNotes, type DirectionNote } from './directionnotes';
 export * from './pointstext';
 export * from './hinttext';
 export type { HeldNodes, LooseNode, MovedNode } from './loose';
@@ -193,7 +194,7 @@ export function runSheet(
   const pre = validateSheet(sheet);
   const res = evaluateSheet(sheet, table, resolveDevice, {
     settings: opts.settings,
-    ...(opts.operatingPoint ? { operatingPoint: true, calculated: true } : {}),
+    ...(opts.operatingPoint ? { operatingPoint: true, calculated: true, turns: true } : {}),
     ...(opts.trial ? { trial: true } : {}),
   });
   // What the tables of the transistors give is said once for the run, and not by every evaluation

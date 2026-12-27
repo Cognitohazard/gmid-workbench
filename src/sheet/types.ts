@@ -868,6 +868,10 @@ export type CalculatedValue = {
   readonly parts: readonly CalculatedPart[];
   /** The lesser forms that a read of the table uses. */
   readonly fallbacks?: readonly FallbackNote[];
+  /** For the current of a transistor and for a read of its table: the nodes that the current flows between, where
+   *  it flows against the drawing. The table then has the source at the drain of the drawing. It holds a positive
+   *  current, and the capacitances of the two ends change places. */
+  readonly flows?: CurrentPath;
 } & CalculatedBy;
 
 /** How a value was calculated. */
@@ -1331,6 +1335,10 @@ export interface SizingReport {
    *  axis, signed) — declared in the givens, or defaulted for body bias. Absent when the
    *  table needed no reduction. Makes the sizing bias visible in reports. */
   bias?: Record<string, number>;
+  /** The drain of the drawing is the source of the channel, because the current flows the other way than it is
+   *  drawn (TransistorLine.bothWays). These are the voltages of the channel, at which its table is read. `vgs`,
+   *  `id` and `bias` are as drawn. */
+  channel?: Pick<SizingReport, 'vgs' | 'bias'>;
   /** Bias axes this block must declare: `vds` where its givens state neither a drain voltage
    *  nor a diode connection, on any table (it varies per device and has no default), and `vsb`
    *  where the table does not answer for its default of 0, body-grounded. Present only on a
@@ -1339,8 +1347,9 @@ export interface SizingReport {
   needs?: string[];
   /** A sizing that failed because a quantity is not a positive finite number: which, and its value.
    *  It is one that the sizing derives at the operating point the table gives, or one of the two that
-   *  it was given (`isGiven`). */
-  notPositive?: { quantity: string; value: number; isGiven?: true };
+   *  it was given (`isGiven`). `flows` is where the given current of a transistor that conducts both ways flows
+   *  from and to: from the node of the lower voltage, which no transistor does. */
+  notPositive?: { quantity: string; value: number; isGiven?: true; flows?: CurrentPath };
   /** No table was given to size on, and the caller said why (DeviceResolver.ownDevice): the
    *  device, and the one fix (see UnresolvedDevice). */
   unresolved?: {

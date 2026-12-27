@@ -115,6 +115,14 @@ temperature. Two tables are at the same condition only when they have the same n
 values. The screen writes a condition as `ss · −40 °C`. See
 [Process corners and temperatures](sheet-format.md#process-corners-and-temperatures).
 
+## Conducts both ways
+
+A transistor that conducts both ways can pass a current from its drain to its source and back, such as a
+switch at a sampling capacitor. The tool then calculates both directions, and a current against the
+drawing has a minus sign. The sheet file writes `bidirectional` on the transistor. It goes with the
+[region](#region) triode, or with no required region. See
+[A transistor that conducts both ways](sheet-format.md#a-transistor-that-conducts-both-ways-bidirectional).
+
 ## Corner
 
 A corner is a condition, alone or at one point of the operating range. The tool checks the sized

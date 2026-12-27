@@ -25,6 +25,7 @@ import {
   type RequirementRead,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
+import { nodeName } from './filerows';
 import { escapeHtml, htmlPlain, nameHtml, qLabel } from './labels';
 import { equationHtml } from './mathml';
 
@@ -198,6 +199,14 @@ const shortHtml = (expr: string): string =>
 
 /** What the equation of a list doesn't say: which law gives it, and what a search looked for. */
 function sentences(c: CalculatedValue, words: ListWords, of: string | undefined): string[] {
+  const { flows } = c;
+  if (!flows) return ofKind(c, words, of);
+  const [from, to] = [flows.from, flows.to].map((node) => escapeHtml(nodeName(node)));
+  const so = c.kind === 'table' ? ', so the drain and the source are exchanged in the table' : '';
+  return [...ofKind(c, words, of), `The current flows from ${from} to ${to}${so}.`];
+}
+
+function ofKind(c: CalculatedValue, words: ListWords, of: string | undefined): string[] {
   const name = nameHtml(c.name);
   if (c.kind === 'table') return readSentences(c, words);
   if (c.kind === 'law') {

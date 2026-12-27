@@ -244,7 +244,7 @@ export function openVoltages(
         const { table, W, L } = circuit.sizedOn(device);
         const { name, on } = device;
         const size = { polarity: polarityOf(device), table: table!, W: W!, L };
-        return { device: name, on, ...size, bodyOnSource: on.b === on.s, ...switchOf(device) };
+        return { device: name, on, ...size, bodyOnSource: on.b === on.s, ...waysOf(device) };
       });
       return { values, devices, nodes: new Set(of.flatMap(nodesOf)) };
     },
@@ -408,9 +408,12 @@ function rangeOf(
 
 // --- the currents -----------------------------------------------------------------------------------
 
-/** The line of a switch that can be off (SizedTransistor.switch). */
-const switchOf = ({ line }: FlatDevice): Pick<SizedTransistor, 'switch'> =>
-  isSwitch(line) && line.switchIs !== 'on' ? { switch: line } : {};
+/** What the line of a transistor says about the ways that it can conduct: the line of a switch that can be off
+ *  (SizedTransistor.switch), and whether its current may flow both ways. */
+const waysOf = ({ line }: FlatDevice): Pick<SizedTransistor, 'switch' | 'bothWays'> => ({
+  ...(isSwitch(line) && line.switchIs !== 'on' ? { switch: line } : {}),
+  ...(line.bothWays ? { bothWays: true } : {}),
+});
 
 /** The nodes of the transistors in a sum. */
 const nodesOf = ({ devices }: CurrentSum): string[] =>
@@ -435,10 +438,14 @@ function currentNames(
   { flat, sizedOn }: SizedCircuit,
   { formOf }: Voltages,
 ): (device: FlatDevice) => string {
-  const sizes = flat.devices.map((dev) => ({ ...sizedOn(dev), polarity: dev.line.polarity }));
+  const sizes = flat.devices.map((dev) => {
+    const { polarity, bothWays } = dev.line;
+    return { ...sizedOn(dev), polarity, bothWays };
+  });
   const isLike = (a: (typeof sizes)[number], b: (typeof sizes)[number]): boolean =>
     a.table === b.table &&
     a.polarity === b.polarity &&
+    a.bothWays === b.bothWays &&
     a.L === b.L &&
     Math.abs(a.W! - b.W!) <= SAME_WIDTH * a.W!;
   const names = new Map<string, string>();
@@ -699,7 +706,7 @@ class TermList {
       gateOnSource: g === s,
       bodyOnSource: b === s,
       bodyOnDrain: b === d,
-      ...switchOf(device),
+      ...waysOf(device),
       limitsBy: this.#limitsBy,
     });
     this.#isKnown &&= limits !== undefined;

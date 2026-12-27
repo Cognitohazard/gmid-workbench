@@ -189,7 +189,7 @@ const IN_LINES: {
     Wf: fingerWidth,
     headroom,
     testbench: APART,
-    [BOTH_WAYS]: LATER,
+    [BOTH_WAYS]: 'bothWays',
     simplifications,
   },
   element: {
@@ -385,15 +385,41 @@ function linesOfFile(
       return isThere;
     });
 
+  /** Whether a transistor with the sizes and the region of `first` can have its mark for both ways, or none. The
+   *  finding says why it can't: V_DS passes through 0 V where the current turns round, so the transistor is not
+   *  saturated there, and with its gate on one end, it is off in one of the two directions. */
+  const canConductBothWays = (t: FileTransistor, first: FileSized): boolean => {
+    if (!t[BOTH_WAYS]) return true;
+    const { name } = t;
+    const end = (['d', 's'] as const).find((k) => t.g !== undefined && t.g === t[k]);
+    const refuse = (message: string): false => {
+      report(keyOf(at(t), BOTH_WAYS), message);
+      return false;
+    };
+    if (end || first.diode)
+      return refuse(
+        `The gate of ${name} is on its ${end === 's' ? 'source' : 'drain'}, so ${name} conducts one way only.`,
+      );
+    // A region that is wrong has a finding of its own.
+    if (first.region === undefined && Object.hasOwn(at(first).written, 'region')) return true;
+    if (first.region === 'triode' || first.region === 'none') return true;
+    const own = t === first ? '' : ` It has the region of ${first.name}.`;
+    return refuse(`${name} conducts both ways, so it can't be required in saturation.${own}`);
+  };
+
   /** The lines of the transistors of a sheet, each second placement with a line of its own. */
   const transistorLines = (all: readonly FileTransistor[], start: number): TransistorLine[] => {
     const sized = new Map(all.flatMap((t) => (isPlaced(t) ? [] : [[t, sizedLine(t)] as const])));
     return all.flatMap((t, i): TransistorLine[] => {
+      const first = isPlaced(t) ? firstOf(t, all) : t;
+      if (!first || !canConductBothWays(t, first)) return [];
       if (!isPlaced(t)) return [onNodes(t, t, sized.get(t)!, start + i)];
-      line(t, IN_LINES.transistor);
-      const first = firstOf(t, all);
-      if (!first) return [];
-      return [onNodes(t, first, { ...sized.get(first)!, ...sizesOf(first.name) }, start + i)];
+      // Which way its current flows follows from its own nodes, so it has a mark of its own.
+      const { bothWays: _, ...same } = sized.get(first)!;
+      const [own] = line<Partial<TransistorLine>, FileTransistor>(t, IN_LINES.transistor);
+      const { bothWays } = own;
+      const says = { ...same, ...sizesOf(first.name), ...(bothWays ? { bothWays } : {}) };
+      return [onNodes(t, first, says, start + i)];
     });
   };
 

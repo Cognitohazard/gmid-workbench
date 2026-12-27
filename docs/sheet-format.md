@@ -272,6 +272,8 @@ A transistor that has to be in saturation needs a current. If nothing brings one
 - The switch has no requirement on its region.
 - Its voltage can have either sign. So it does not matter which end you call the drain, and the switch sets no limit on the voltage of a node.
 
+**A switch whose current turns round.** A closed switch at a sampling capacitor can carry a current in both directions. Mark it with [`"bidirectional": true`](#a-transistor-that-conducts-both-ways-bidirectional).
+
 Inside its table, a switch that is off keeps the leakage current that the table gives. Below the lowest V_GS of its table, the tool continues the on-resistance at half the slope between the last two stored points. It does this only where the table ends in weak inversion. A switch that is off there counts as an open circuit, so its current and its capacitances have no value.
 
 The tool also calculates the largest leakage from drain to source that such a switch can have. If this leakage could move a node by more than 1 mV, the warning `sheet-leakage` names the switch and the node. Where several switches leak into one node, the warning gives what they do together. The warning also says down to which V_GS the tables have to go. The leakage from the drain into the body is not included, because the tables do not have it. Where the gate is far below the source, this leakage can be the larger one.
@@ -289,6 +291,7 @@ Each transistor is one entry:
 | `type` | `n` or `p` (needed) |
 | `d`, `g`, `s`, `b` | the nodes of the drain, the gate, the source and the body |
 | `region` | `saturation`, `triode` or `none`. It is saturation where you leave it out. |
+| `bidirectional` | `true` for a transistor that can [conduct both ways](#a-transistor-that-conducts-both-ways-bidirectional) |
 | `L` | the channel length |
 | `W`, `nf` | the total width, or the number of fingers in place of it |
 | `Wf` | the width of one finger |
@@ -341,6 +344,35 @@ The tool adds one critical requirement to each transistor. It compares `abs(vds)
 The id of the requirement is `region`, and the result names it with the transistor, as in `M1.region`. A diode-connected transistor has this requirement only if you write its region. [A switch that is off](#switches) has none. If the table has no `vdsat`, the requirement gives no answer.
 
 A search for a node voltage also uses the region. If two voltages balance the currents, the tool takes the one at which each transistor is in its region.
+
+### A transistor that conducts both ways (`bidirectional`)
+
+A table holds the current from the drain to the source only. So the tool takes the current of an NMOS transistor from `d` to `s`, and that of a PMOS transistor from `s` to `d`. The current of a switch can turn round, for example when the input of a sampler falls below the voltage on its capacitor. Mark such a switch in the sheet:
+
+```json
+{ "name": "M1", "type": "n", "d": "in", "g": "ck", "s": "out", "b": "gnd", "region": "triode", "bidirectional": true }
+```
+
+A MOSFET is symmetric. Where the current flows against the drawing, the tool reads the table with the drain and the source exchanged. So both drawings of the transistor give the same node voltages and the same verdict.
+
+In the result, the values keep the terminals of your drawing:
+
+- `id` is negative where the current flows against the drawing, and `vds` then has the other sign too. So a current that you state can be negative.
+- `vgs` goes from the gate to `s`, and `vsb` from `s` to the body.
+- `gm`, gm/ID, `gds`, V* and `vdsat` are positive in both directions. They are the ones of the end that acts as the source.
+- The capacitances belong to `s` and `d` as you drew them. For a current against the drawing, `cgd` comes from the column `cgs` of the table. If the table has no such column, the result names it.
+
+The mark has three limits:
+
+- **The region.** A current turns round at `V_DS = 0`, and the transistor is in triode there. So the mark needs `"region": "triode"` or `"region": "none"`. With `none`, a switch can start in saturation, for example while it charges a capacitor. A mark with a required saturation is a mistake.
+- **The gate.** A transistor with its gate on its drain or on its source conducts one way only, so the mark is a mistake there.
+- **The body.** With the body on one end, the V_SB is below 0 V when the other end acts as the source. Most tables start at 0 V, and then the transistor is not sized in that direction. The result says which V_SB it needs.
+
+The mark takes a limit away. A transistor without it keeps the voltage of its drain above that of its source, and a search for a node voltage uses this. With the mark, only the other parts at the node limit the search. A proof of no operating point then covers both directions.
+
+A [second placement](#a-second-placement-placed) has the region of the first one and a mark of its own.
+
+If a current turns round inside an [operating range](#the-operating-range), a transistor without the mark has no design at one end. The result then names the transistor and the value where its current turns, for example 500 mV of `V(in)`.
 
 ### The smallest width (`min_width`)
 
@@ -449,7 +481,7 @@ These constants are known: `pi`, the Boltzmann constant `k`, the elementary char
 
 ### Quantities of a transistor
 
-An expression reads a quantity with a dot, such as `M1.gm`, `M1.W` or `bias.ref.vgs`. The [definitions of the quantities](../src/namespace.ts) list each one with its unit and its formula. `M1.id` is positive for both types. `M1.vds`, `M1.vsb` and `M1.vgs` keep their signs, so write `abs(M2.vgs)` for a p-channel transistor.
+An expression reads a quantity with a dot, such as `M1.gm`, `M1.W` or `bias.ref.vgs`. The [definitions of the quantities](../src/namespace.ts) list each one with its unit and its formula. `M1.id` is positive for both types, except where the current flows [against the drawing](#a-transistor-that-conducts-both-ways-bidirectional). `M1.vds`, `M1.vsb` and `M1.vgs` keep their signs, so write `abs(M2.vgs)` for a p-channel transistor.
 
 A column of the table that has no definition there can be read too, by its name in lower case.
 
@@ -1005,11 +1037,11 @@ A table with only one V_SB is used at that value. A transistor with another V_SB
 
 ### Drain and source swapped
 
-A MOSFET conducts both ways, and a table holds only one of them. So the tool looks for a current from `d` to `s` in an NMOS transistor, and from `s` to `d` in a PMOS transistor. The circuit often shows which way a current flows, because it flows away from the highest supply and toward ground. If it flows against the drawing, the transistor is not sized, and the result says to swap its drain and source. An example is a source follower with `d` at `out` and `s` at `vdd`. The verdict is undetermined, because the same circuit can work with the other drawing.
+A MOSFET conducts both ways, and a table holds only one of them. So the tool looks for a current from `d` to `s` in an NMOS transistor, and from `s` to `d` in a PMOS transistor. The circuit often shows which way a current flows, because it flows away from the highest supply and toward ground. If it flows against the drawing, the transistor is not sized, and the result says to swap its drain and source. An example is a source follower with `d` at `out` and `s` at `vdd`. The verdict is undetermined, because the same circuit can work with the other drawing. If the current of a switch can flow in both directions, [mark it](#a-transistor-that-conducts-both-ways-bidirectional) instead.
 
 If you type the current of that transistor, you also state its direction. The circuit can't pass it that way, so the verdict is no operating point.
 
-Sometimes nothing shows the direction, for example at a switch between two inputs. If the tool finds no value there, it proves nothing, and the result names the transistor.
+Sometimes nothing shows the direction, for example at a switch between two inputs. If the tool finds no value there, it proves nothing, and the result names the transistor. With the mark `bidirectional`, the tool tries both directions.
 
 ## The operating range
 
@@ -1196,7 +1228,7 @@ result.calculated.find((c) => c.name === 'GBW');
 | `sum` | as the sum of the capacitances on a node |
 | `margin` | as the distance from the limit of a requirement |
 
-The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A result at another condition, or at an end of an operating range, has only those of its requirements and the capacitances `C(x)`. A number that you typed has no entry. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
+The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A result at another condition, or at an end of an operating range, has only those of its requirements and the capacitances `C(x)`. A number that you typed has no entry. If the current of a transistor flows [against the drawing](#a-transistor-that-conducts-both-ways-bidirectional), the entry of its current and of each read of its table has the two nodes in `flows`. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
 
 ### Several corners
 

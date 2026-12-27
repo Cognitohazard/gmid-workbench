@@ -203,7 +203,7 @@ describe('a contradiction of the typed values', () => {
     });
     const { contradiction } = all(file);
     expect(contradiction?.path).toBe('M2.');
-    expect(contradiction!.most / -4e-6).toBeCloseTo(1, 9);
+    expect(contradiction!.nearest / -4e-6).toBeCloseTo(1, 9);
     expect(contradiction!.typed.map(({ name }) => name).sort()).toEqual(['I_tail', 'I_x']);
   });
 });

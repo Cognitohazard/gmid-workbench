@@ -107,7 +107,7 @@ const KIND_OF_PART: Readonly<Record<Part, DifferenceKind>> = {
 /** The keys that the file names in another way than a designer does. */
 const KEY_WORDS: Readonly<Record<string, string>> = {
   between: 'nodes',
-  bidirectional: 'current both ways',
+  bidirectional: 'conducts both ways',
   device: 'table',
   diode: 'gate to drain',
   max: 'largest',

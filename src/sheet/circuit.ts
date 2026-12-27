@@ -525,9 +525,26 @@ export function withSearches(asked: Asked): LinedSheet {
 const OPENED = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
 
 /** A sheet in which some switches are taken for `states`, each by its path. */
-export function withSwitchStates(
+export const withSwitchStates = (
   sheet: LinedSheet,
   states: ReadonlyMap<string, SwitchState>,
+): LinedSheet =>
+  withLinesAs(sheet, states, ({ off, switchIs }) => switchIs ?? (off?.isOpen ? 'open' : 'off'));
+
+/** A sheet in which some transistors conduct both ways, each by its path. A current turns round in triode, so none of
+ *  them is required in saturation. */
+export const withBothWays = (sheet: LinedSheet, paths: readonly string[]): LinedSheet =>
+  withLinesAs(
+    sheet,
+    new Map(paths.map((path) => [path, { bothWays: true, region: 'none' } as const])),
+    () => 'both ways',
+  );
+
+/** A sheet in which the lines of some transistors state something else, each by its path. `keyOf` says it as text. */
+function withLinesAs<T extends Partial<TransistorLine>>(
+  sheet: LinedSheet,
+  states: ReadonlyMap<string, T>,
+  keyOf: (state: T) => string,
 ): LinedSheet {
   const within = (doc: LinedSheet, path: string): LinedSheet => {
     const out = mapMembers(doc, (m) => {
@@ -544,9 +561,7 @@ export function withSwitchStates(
   const origin = structureOrigin(sheet);
   let known = OPENED.get(origin);
   if (!known) OPENED.set(origin, (known = new Map()));
-  const key = [...states]
-    .map(([path, { off, switchIs }]) => `${path}:${switchIs ?? (off?.isOpen ? 'open' : 'off')}`)
-    .join();
+  const key = [...states].map(([path, state]) => `${path}:${keyOf(state)}`).join();
   const out = within(sheet, '');
   const first = known.get(key);
   if (first) sameStructure(out, first);

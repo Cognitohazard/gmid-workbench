@@ -5,7 +5,16 @@ import { describe, expect, it } from 'vitest';
 import { example } from '../../src/sheet/file/file.fixtures';
 import { canvasCircuit, canvasLooks, type CanvasLook, type Show } from './canvas';
 import { NO_VALUES, type FileValues } from './filevalues';
-import { opened, ota, shown, wired, withSpaces, words } from './filevalues.fixtures';
+import {
+  opened,
+  ota,
+  shown,
+  switches,
+  triodeTable,
+  wired,
+  withSpaces,
+  words,
+} from './filevalues.fixtures';
 
 type FileSheet = sheetFile.FileSheet;
 
@@ -273,6 +282,33 @@ describe('the canvas of a sheet file', () => {
         "1.8 V, imposed.vdd",
       ]
     `);
+  });
+});
+
+describe('the canvas of switches', () => {
+  it('has room for a current with a sign at those that conduct both ways, and at no other part', () => {
+    const rooms = (over: Partial<sheetFile.FileTransistor>) =>
+      canvas(switches(0.6, over)).circuit.parts.map((p) => ('room' in p ? p.room : undefined));
+    expect(rooms({})).toEqual([7, 7, 7]);
+    expect(rooms({ bidirectional: true })).toEqual([9, 9, 7]);
+  });
+
+  it('says between which nodes a current flows that is against the drawing', () => {
+    const notes = (input: number) =>
+      canvasOf(shown(switches(input, { bidirectional: true }), triodeTable), 'id').parts.get('M1')!;
+    expect(notes(0.6).notes.join()).not.toContain('flows from');
+    const against = notes(0.4);
+    expect(against.notes).toContain('flows from out to in');
+    expect(words(against.value)).toMatch(/^−\d/);
+    expect(against.isNoted).toBe(false);
+  });
+
+  it('marks a transistor with the note of its row', () => {
+    const { parts } = canvasOf(shown(switches(0.45, { second: 'ref ck out gnd' }), triodeTable));
+    const { isNoted, notes } = parts.get('M1')!;
+    expect(isNoted).toBe(true);
+    expect(notes).toContain('Its current may also flow from out to in, and that was not tried.');
+    expect(parts.get('C1')!.isNoted).toBe(false);
   });
 });
 

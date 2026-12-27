@@ -4,8 +4,8 @@
     readonly key: string;
     readonly label: string;
     readonly value: string;
-    /** The values to choose from, with their words. Without them, it is a text. */
-    readonly options?: readonly (readonly [string, string])[];
+    /** The values to choose from, each with its words and a title that says more. Without them, it is a text. */
+    readonly options?: readonly (readonly [value: string, words: string, title?: string])[];
     /** Whether the text is the name of a node. The nodes of the sheet are offered. */
     readonly isNode?: boolean;
   }
@@ -52,8 +52,12 @@
     if (!onSet) return;
     const field = e.currentTarget as HTMLInputElement | HTMLSelectElement;
     const why = field.value.trim() === value ? undefined : onSet(key, field.value.trim());
+    refused = undefined;
     if (field instanceof HTMLInputElement) markInvalid(field, why ?? null);
-    else if (why) field.value = value;
+    else if (why) {
+      field.value = value;
+      refused = why;
+    }
   }
 
   function submit(e: SubmitEvent): void {
@@ -83,7 +87,9 @@
       {field.label}
       {#if field.options}
         <select class="sel" name={field.key} value={field.value} onchange={(e) => set(e, field)}>
-          {#each field.options as [value, words] (value)}<option {value}>{words}</option>{/each}
+          {#each field.options as [value, words, title] (value)}<option {value} {title}
+              >{words}</option
+            >{/each}
         </select>
       {:else}
         <input

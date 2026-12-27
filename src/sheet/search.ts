@@ -71,6 +71,7 @@ import {
   type RelationData,
   type SearchData,
   type SearchEnd,
+  type TurnedDevice,
   type UnevaluableAt,
   type UnevaluablePoint,
   withSet,
@@ -83,7 +84,7 @@ import { problemAt } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings } from './items';
 import { isRatio, namesAt } from './laws';
-import { isLine, membersOf, type LinedSheet } from './lines';
+import { againstDrawing, isLine, membersOf, type LinedSheet } from './lines';
 import { rangeOf, type Range, type Span } from './span';
 import {
   isBeyondTable,
@@ -113,6 +114,7 @@ import {
   searchRangeOf,
   wiringOf,
   type FoundRange,
+  type NoRoom,
 } from './ranges';
 import type { PointVoltages } from './severalpoints';
 import { andList } from '../units';
@@ -462,7 +464,7 @@ function proofOnTable(
   if (nest && freeNodeOf(ctx, nest, false)) return not({ kind: 'circuit' });
   const open = parts.filter((p) => p.roots !== 0);
   if (open.length) return not(reasonOf(open));
-  const turned = turnedIn(parts);
+  const turned = turnedIn(ctx, parts);
   if (turned) return not(turned);
   const [way, ...others] = new Set(parts.map((p) => p.way));
   const outside = parts.flatMap(({ at, outside: device, conducts }) =>
@@ -755,9 +757,16 @@ function heldBySource(ctx: SolveContext, u: Unknown, law?: Law): SourceRead | un
 }
 
 /** That a root can be in a part that is left out only because a transistor conducts against its drawing there. */
-function turnedIn(parts: readonly Part[]): ProofReason | undefined {
+function turnedIn(ctx: SolveContext, parts: readonly Part[]): ProofReason | undefined {
   const device = parts.find((p) => p.turned !== undefined)?.turned;
-  return device === undefined ? undefined : { kind: 'turned', device };
+  return device === undefined ? undefined : { kind: 'turned', ...turnOf(ctx, device) };
+}
+
+/** A transistor, and the nodes that its current flows between where it flows against the drawing. */
+function turnOf(ctx: SolveContext, device: string): TurnedDevice {
+  const line = ctx.run.circuit.tree.levels.get(device + PATH_SEP)?.line;
+  const flows = line && againstDrawing(line);
+  return { device, ...(flows ? { flows } : {}) };
 }
 
 /** Why a root can be in one of the parts `open`: the reason of the first one. Where a transistor needs more
@@ -834,7 +843,7 @@ function freeNodeOf(
     const [at] = free;
     if (!at || free.includes(undefined)) continue;
     const { wire, source, part, transistor } = at;
-    if (transistor !== undefined) return { kind: 'turned', device: transistor };
+    if (transistor !== undefined) return { kind: 'turned', ...turnOf(ctx, transistor) };
     const by = source && {
       name: childPath(source.sheet.inst, source.element.name),
       kind: source.element.kind === 'V' ? ('V' as const) : ('I' as const),
@@ -921,7 +930,7 @@ function rootOf(ctx: SolveContext, name: string): Range | undefined {
   // One root in a range that the sheet states says nothing about a root outside it.
   if (!rec?.alone || rec.u.range.from !== 'wiring') return undefined;
   const { why, parts, known } = partsIn(ctx, rec.u);
-  if (why || turnedIn(parts) || parts.some((p) => p.roots === undefined)) return undefined;
+  if (why || turnedIn(ctx, parts) || parts.some((p) => p.roots === undefined)) return undefined;
   const [one, more] = parts.filter((p) => p.roots === 1);
   if (!one || more) return undefined;
   const x = ctx.at[name];
@@ -1267,8 +1276,11 @@ function stoppedAt(pass: Pass, on: SolveContext, u: Unknown): Stopped[] {
 const outsideOf = (stopped: readonly Stopped[]): OutsideTable | undefined => {
   for (const { ref, cause } of stopped)
     if (cause.kind === 'outside-table') {
-      const { quantity, asked, held } = cause.data;
-      return { device: ref.path.join(PATH_SEP) || OWN_DEVICE, quantity, asked, held };
+      const { quantity, asked, held, isExchanged } = cause.data;
+      return {
+        ...{ device: ref.path.join(PATH_SEP) || OWN_DEVICE, quantity, asked, held },
+        ...(isExchanged ? { isExchanged } : {}),
+      };
     }
   return undefined;
 };
@@ -2308,7 +2320,10 @@ function nestedSearch(
 
 /** That some params have no range to search, with why no range could be read for each where that is known.
  *  Where each typed range has only one end, it names the missing ones. */
-function noRange(of: readonly { p: SheetVar; why?: string }[]): NotDeterminedData {
+function noRange(
+  ctx: SolveContext,
+  of: readonly { p: SheetVar; why?: string; noRoom?: NoRoom }[],
+): NotDeterminedData {
   const names = of.map(({ p }) => p.name);
   // Where the tables or the circuit would give a range and could not, the reason says more.
   const missing = of.flatMap(({ p, why }) => (why ? [] : missingEnd(p)));
@@ -2320,9 +2335,15 @@ function noRange(of: readonly { p: SheetVar; why?: string }[]): NotDeterminedDat
       missing,
     };
   const many = of.length > 1;
+  const noRoom = of.flatMap(({ p, noRoom: x }) =>
+    x?.devices.length
+      ? [{ ...x, name: p.name, devices: x.devices.map((device) => turnOf(ctx, device)) }]
+      : [],
+  );
   return {
     why: 'range-missing',
     names,
+    ...(noRoom.length ? { noRoom } : {}),
     message:
       `${andList(names)} ${many ? 'have' : 'has'} no range to search. ` +
       `Give ${many ? 'each of them' : 'it'} a range, with its minimum below its maximum.` +
@@ -2364,7 +2385,8 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
     // It waits on a transistor that fails, and with another one its range can be another too.
     if (gates.withheld.get(`p:${path}${p.name}`)?.name === OWN_DEVICE) return [];
     const read = ranges.get(`${path}${p.name}`);
-    return read && 'range' in read ? [] : [{ p, why: read?.why }];
+    if (!read) return [{ p }];
+    return 'range' in read ? [] : [{ p, why: read.why, noRoom: read.noRoom }];
   });
   if (rangeless.length) {
     const names = rangeless.map(({ p }) => p.name);
@@ -2374,7 +2396,7 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
     }
     // Each one says on its own item that it has nowhere to be searched.
     if (!gate?.design)
-      fail({ kind: 'not-determined', data: noRange(rangeless) }, { params: names });
+      fail({ kind: 'not-determined', data: noRange(ctx, rangeless) }, { params: names });
   }
   // A param whose relation is not read is not searched either: no trial value would give a number.
   for (const p of doc.params) {

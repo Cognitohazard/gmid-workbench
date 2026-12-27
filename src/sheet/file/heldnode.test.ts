@@ -118,9 +118,8 @@ describe('a node that is held at an expression', () => {
     expect(fromSupply.verdict?.verdict).toBe('undetermined');
     expect(reason(fromSupply)).toEqual(
       expect.arrayContaining([
-        'The current of transistor M1 can also flow the other way.',
-        'The tool searched only the way that the sheet draws it.',
-        'To search the other way, swap the drain and the source of M1.',
+        'The current of transistor M1 may also flow from src to out, and that was not tried.',
+        'To try both ways, mark M1 as conducting both ways.',
       ]),
     );
   });

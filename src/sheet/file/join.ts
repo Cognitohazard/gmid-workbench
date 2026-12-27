@@ -26,6 +26,7 @@ import { keyOf, type Checked, type Entry, type Place } from './check';
 import { at, entryOf, nodesOf, readsOf } from './entries';
 import { fieldAt, unitsIn } from './fields';
 import {
+  BOTH_WAYS,
   FIND,
   QUANTITIES,
   type DesignValue,
@@ -100,6 +101,10 @@ function isSized(t: FileSized): boolean {
   const stated = SIZING.filter((q) => t[q] !== undefined);
   return hasNodes(t) ? stated.some((q) => q !== 'id') : stated.length > 1;
 }
+
+/** Whether what a line states is the number zero, or a value of the sheet that is. */
+const isZero = ({ params }: FileSheet, stated: unknown): boolean =>
+  stated === 0 || params?.find((p) => p.name === stated)?.value === 0;
 
 /** A refusal in the names of the sheet of a block, with the block that `prefix` leads to. */
 const inBlock = ({ refused }: Refused, prefix: string): Refused => ({
@@ -439,7 +444,7 @@ export function join(
 
   /** Makes a value for each number that the sheet leaves to the design and that it doesn't give. */
   const openEmpty = (level: Level, prefix: string): void => {
-    const { imposed, required, elements, checks, blocks } = level.sheet;
+    const { imposed, required, transistors, elements, checks, blocks } = level.sheet;
     const open = (address: string, path: EntryPath): void =>
       void valueAt(level, address, { path, prefix, toFind: false });
     // A voltage at a node that no part and no expression has is not left to set, because nothing needs it.
@@ -455,6 +460,10 @@ export function join(
         open(`${e.name}.value`, ['values', `${prefix}${e.name}.value`]);
     for (const c of checks)
       if (c.rhs === undefined) open(limitOf(c.id), ['requirements', prefix + c.id]);
+    // Each width fits a current of 0 A, so none follows from it.
+    for (const t of transistors as readonly FileSized[])
+      if (t[BOTH_WAYS] && hasNodes(t) && !isSized(t) && isZero(level.sheet, t.id))
+        open(`${t.name}.W`, ['values', `${prefix}${t.name}.W`]);
     for (const { name, params = {} } of blocks) {
       const inner = level.blocks.get(name);
       if (!inner) continue;

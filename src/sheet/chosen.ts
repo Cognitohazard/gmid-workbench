@@ -76,7 +76,8 @@ function failedMiss({ kind, path, name }: ItemRef, data: FailsData): Miss {
 
 /** The path of what an item is about. */
 export const itemPath = ({ path, name }: ItemRef): string => childPath(path.join(PATH_SEP), name);
-const keyOf = (i: ItemRef): string => `${i.kind} ${itemPath(i)}`;
+/** What tells an item from every other one of a result. */
+export const keyOf = (i: ItemRef): string => `${i.kind} ${itemPath(i)}`;
 
 /** How a design stands. `missed` has the keys of the items that miss, and that are not about a size. */
 export function standingOf(

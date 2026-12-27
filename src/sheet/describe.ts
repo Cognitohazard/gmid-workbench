@@ -5,7 +5,7 @@
 import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable } from '../types';
 import { nodeCapacitanceName, nodeIn, nodeOfName, nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
-import { UNIT_SPACE, andList, spellUnit, withMinus } from '../units';
+import { UNIT_SPACE, andList, formatQuantity, spellUnit, withMinus } from '../units';
 import { headroomLabel, leastHeadroomFor } from './lines';
 import {
   apartText,
@@ -42,6 +42,7 @@ import {
   splitProvide,
   withAddresses,
   type CheckOp,
+  type CurrentPath,
   type MissingEnd,
   type OtherValue,
   type SimplificationCost,
@@ -58,6 +59,7 @@ import {
 import type {
   Attributes,
   CannotEvaluateData,
+  CurrentTurn,
   Cause,
   CauseName,
   DesignVerdict,
@@ -78,8 +80,10 @@ import type {
   BeyondData,
   ImpossibleData,
   NegativeData,
+  NoRoomAt,
   OutsideRangeData,
   OutsideTableData,
+  OutsideValue,
   NoSolutionData,
   NoSolutionRead,
   SampleStop,
@@ -341,6 +345,7 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'not-determined': 'design not determined',
   'outside-table': 'outside the table',
   exchanged: 'drain and source swapped',
+  'turns-round': 'current turns round',
   'cannot-evaluate': 'cannot be calculated',
   'no-solution': 'no solution (proved)',
   'no-crossing': 'no solution found (not proved)',
@@ -919,14 +924,21 @@ function canTakeLine({ node, volts, least, most }: NodeInRange, name: Line): Lin
 /** That the typed values give a transistor a negative current or a negative V_DS: "M1.id = 20 µA and
  *  I_tail = 10 µA contradict each other, because M2 would need −10 µA." They have four digits, because two of
  *  them can differ by little. */
-function contradictionText({ typed, value, unit }: NegativeData, ref?: ItemRef): Line {
+function contradictionText({ typed, value, unit, flows }: NegativeData, ref?: ItemRef): Line {
   const values = typed.map((x) => t`${nm(x.name)} = ${quantityText(x.value, x.unit, 4)}`);
   const part = t`${transistorOf(ref)}`;
-  // A designer who thinks of an NMOS transistor reads a V_DS of 0.15 V as a normal one.
-  const needs = t`${unit === 'V' ? `a V_DS of ${value > 0 ? '+' : ''}` : ''}${quantityText(value, unit)}`;
+  const why = flows
+    ? t`the current of ${part} can only flow from node ${nm(flows.from)} to node ${nm(flows.to)}`
+    : t`${part} would need ${neededText(value, unit)}`;
   return values.length > 1
-    ? t`${andLines(values)} contradict each other, because ${part} would need ${needs}.`
-    : t`${values[0]} is not possible, because ${part} would need ${needs}.`;
+    ? t`${andLines(values)} contradict each other, because ${why}.`
+    : t`${values[0]} is not possible, because ${why}.`;
+}
+
+/** The current or the V_DS that a transistor would need. */
+function neededText(value: number, unit: NegativeData['unit']): Line {
+  // A designer who thinks of an NMOS transistor reads a V_DS of 0.15 V as a normal one.
+  return t`${unit === 'V' ? `a V_DS of ${value > 0 ? '+' : ''}` : ''}${quantityText(value, unit)}`;
 }
 
 /** The transistor that an item is about, by its path from the top sheet. */
@@ -1044,6 +1056,7 @@ function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line 
       : undefined;
   if (d.given?.length) return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, ref));
   const out = d.ends[closestEnd(law, d)].steppedOutside;
+  if (out && needsOtherBody(out)) return otherBodyFix(out);
   if (out && tableCanHelp(d, law))
     return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
   if (d.range.from === 'table')
@@ -1298,9 +1311,10 @@ function openReasonLines(d: SearchData, r: ProofReason): Line[] {
   if (r.kind === 'table-error') return tableErrorLines(d, r);
   if (r.kind === 'turned')
     return [
-      t`The current of ${partName(r.device)} can also flow the other way.`,
-      t`The tool searched only the way that the sheet draws it.`,
-      t`To search the other way, swap the drain and the source of ${nm(r.device)}.`,
+      r.flows
+        ? againstText(r.flows, false, t`The current of ${partName(r.device)}`)
+        : t`The current of ${partName(r.device)} may also flow the other way, and that was not tried.`,
+      t`To try both ways, ${bothWaysText([r.device])}.`,
     ];
   if (r.kind !== 'free-node') return [];
   const by = r.source;
@@ -1353,11 +1367,15 @@ export function nearProofLine(v: Verdict, where?: string): Line {
   );
 }
 
-/** That no operating point was found, that no input gives the voltage that a circuit has to hold, or that nothing
- *  chooses one of several operating points, for the line that starts with the word of the verdict. Undefined
- *  where the verdict rests on something else too, and where its word says all of it (VERDICT_WORDS). */
+/** That no operating point was found, that no input gives the voltage that a circuit has to hold, that the current
+ *  of a transistor turns round on the way to a range end, or that nothing chooses one of several operating points,
+ *  for the line that starts with the word of the verdict. Undefined where the verdict rests on something else too,
+ *  and where its word says all of it (VERDICT_WORDS). */
 export function noPointLine(v: Verdict): Line | undefined {
   const causes = v.failed.map(({ cause }) => cause);
+  const turns = causes.flatMap((c) => (c.kind === 'turns-round' ? c.data : []));
+  if (turns.length && causes.every((c) => c.kind === 'turns-round'))
+    return t`the ${turnRound(turns)}`;
   const several = causes.find((c) => c.kind === 'several-points');
   if (several) return several.data.near ? undefined : severalPointsClause(several.data);
   const point = causes.find((c) => c.kind === 'no-point' || heldIn(c).length);
@@ -1916,6 +1934,15 @@ const reversedLines = (d: Reversed): Line[] => [
   t`At this corner, ${nm(d.param)} would run from ${quantityText(d.lo.value, d.unit)} down to ${quantityText(d.hi.value, d.unit)}.`,
 ];
 
+/** That the way that the sheet draws some transistors leaves a node no voltage. */
+function noRoomLine({ name, devices, below, above }: NoRoomAt): Line {
+  const at = ({ wire, v }: NoRoomAt['below']): Line =>
+    wire === GROUND
+      ? t`${quantityText(0, 'V')}`
+      : t`${nm(nodeVoltageName(wire))} = ${quantityText(v, 'V')}`;
+  return t`As the sheet draws ${andLines(devices.map((x) => [nm(x.device)]))}, ${nm(name)} would have to be above ${at(below)} and below ${at(above)}.`;
+}
+
 function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
   const head = setting(t`The statements of the sheet do not determine one design.`);
   const each = (f: (n: Segment) => Line): Line[] => d.names.map((n) => f(nm(n)));
@@ -1925,6 +1952,7 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     // A value to find with no range: in the words of the warnings about what reads it.
     case 'range-missing':
       if (d.missing) return d.missing.map((m) => t`${nm(m.name)} has no ${m.end}.`);
+      if (d.noRoom) return d.noRoom.map(noRoomLine);
       return each((n) => t`${n} has no range to search.`);
     case 'beyond-wires': {
       const { value, unit, wires } = d.beyond as NonNullable<typeof d.beyond>;
@@ -2550,8 +2578,12 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     if (d.why === 'no-sweep' || d.why === 'no-bias')
       return [sized, ...gapLines(d.gaps ?? gapsNamed(d.name), d.why, subject, d.bySimplification)];
     if (d.sizing) {
-      const { quantity, value, isGiven } = d.sizing;
+      const { quantity, value, isGiven, flows } = d.sizing;
       const { one: word, unit } = quantityWords(quantity);
+      if (flows)
+        return [
+          t`${subject} cannot be sized, because its current is set to flow from ${wayText(flows)}, and ${nm(voltageOf(flows.from))} is below ${nm(voltageOf(flows.to))}.`,
+        ];
       return [
         isGiven
           ? t`${subject} cannot be sized, because its ${word} is ${quantityText(value, unit)}.`
@@ -2752,9 +2784,11 @@ export const wrongText = (
 const readsNoNumber = (
   subject: Line,
   names: readonly string[],
-  { slopeEnd: end, noCurrent }: Pick<CannotEvaluateData, 'slopeEnd' | 'noCurrent'>,
+  { slopeEnd: end, noCurrent, noEnd }: Pick<CannotEvaluateData, 'slopeEnd' | 'noCurrent' | 'noEnd'>,
 ): Line => {
   const read = t`${subject} reads ${andLines(names.map((n) => nameText(n)))}`;
+  if (noEnd)
+    return t`${read}. The current of ${partName(noEnd.device)} flows against its drawing, and nothing says if column ${nm(noEnd.name)} belongs to the drain or to the source.`;
   if (noCurrent) {
     const which = noCurrent.device ? t`this transistor` : partName('');
     return noCurrent.isBelowTable
@@ -2834,6 +2868,14 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
   const part = partOutside(d, ref);
   const past = pastEnd(d);
   const setter = setterText(d, path);
+  if (d.flows) {
+    const { from, to } = d.flows;
+    const end = d.asked < lo ? 'starts' : 'ends';
+    return [
+      t`With its current from node ${nm(from)} to node ${nm(to)}, ${part} needs a ${w.one} of ${askedText(d)}.`,
+      t`Its table ${end} at ${quantityText(nearEnd(d), w.unit)}.`,
+    ];
+  }
   if (d.L !== undefined)
     return [
       t`${w.one} of ${part} is ${askedText(d)}.`,
@@ -3063,8 +3105,59 @@ function needsLines(nodes: readonly VoltageFrom[], ref?: ItemRef): Line[] {
   return all.length ? [t`${capitalized(andLines(all))}.`] : [];
 }
 
-/** The other drawing of a transistor, in which its current can flow. */
-const swapFix = (transistor: Segment): Line => t`Swap the drain and the source of ${transistor}.`;
+/** What lets a current flow that the sheet draws the other way: the other drawing of its transistor, or its mark. */
+const swapFix = (transistor: Segment): Line =>
+  t`Swap the drain and the source of ${transistor}, or mark it as conducting both ways.`;
+
+/** To mark some transistors, so that their currents may flow either way. */
+const bothWaysText = (devices: readonly string[]): Line =>
+  t`mark ${andLines([...new Set(devices)].map((x) => [nm(x)]))} as conducting both ways`;
+
+/** What lets the currents of some transistors turn round. */
+const turnFix = (devices: readonly string[]): Line =>
+  t`If ${new Set(devices).size > 1 ? 'their currents' : 'its current'} can turn round, ${bothWaysText(devices)}.`;
+
+/** The way that a current flows, in the names of the nodes: "out to in". */
+const wayText = ({ from, to }: CurrentPath): Line => t`${nm(from)} to ${nm(to)}`;
+
+/** That the current of a transistor flows against the way that the sheet draws it, or may do so. `current` is the
+ *  current as the text names it. */
+export const againstText = (
+  flows: CurrentPath,
+  isKnown: boolean,
+  current: Line = t`Its current`,
+): Line =>
+  isKnown
+    ? t`${current} flows from ${wayText(flows)}, and the sheet draws it the other way.`
+    : t`${current} may also flow from ${wayText(flows)}, and that was not tried.`;
+
+/** Where the current of a transistor turns round inside an operating range. `current` is the current as the text names
+ *  it. */
+export function turnText({ flows, turns }: CurrentTurn, current: Line = t`Its current`): Line {
+  const is = ({ param, unit }: OutsideValue, value: number): Line =>
+    t`${nm(param)}${UNIT_SPACE}=${UNIT_SPACE}${withMinus(formatQuantity(value, unit))}`;
+  if ('with' in turns) {
+    const at = turns.with.flatMap((x, i) => [...(i ? t`, ` : []), ...is(x, x.value)]);
+    return t`${current} flows from ${wayText(flows)} at ${at}.`;
+  }
+  return 'at' in turns
+    ? t`${current} turns round at ${is(turns, turns.at)}.`
+    : t`${current} turns round between ${is(turns, turns.between[0])} and ${withMinus(formatQuantity(turns.between[1], turns.unit))}.`;
+}
+
+/** Why an end of an operating range has no design, where the currents of some transistors turn round on the way to
+ *  it: that first, then where each one turns. */
+function turnsText(turns: readonly CurrentTurn[]): Line[] {
+  return [
+    t`The ${turnRound(turns)}.`,
+    ...turns.map((turn) => turnText(turn, t`The current of ${nm(turn.device)}`)),
+  ];
+}
+const turnRound = (turns: readonly CurrentTurn[]): Line => {
+  const many = turns.length > 1;
+  const names = andLines(turns.map(({ device }): Line => [nm(device)]));
+  return t`${many ? 'currents' : 'current'} of ${names} ${many ? 'turn' : 'turns'} round`;
+};
 
 /** What makes the V_GS smaller that take a voltage too far: a larger value of what the lines of the
  *  transistors state. With a transistor between two stored lengths, a simulation of it can say more than the
@@ -3124,6 +3217,8 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
         t`The current of ${partName(ref?.path.join(PATH_SEP) ?? '')} flows from node ${nm(c.data.from)} to node ${nm(c.data.to)}.`,
         t`The sheet draws it the other way.`,
       ];
+    case 'turns-round':
+      return turnsText(c.data);
     case 'cannot-evaluate':
       return cannotEvaluateText(c.data, ref);
     case 'no-solution':
@@ -3183,6 +3278,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       if (outside) {
         const { device, quantity, held, asked } = outside;
         const isBelow = asked < held[0];
+        if (needsOtherBody(outside)) return otherBodyFix(outside);
         // At the same current, a wider transistor needs a smaller V_GS.
         return quantity === 'vgs' && !isBelow
           ? t`Make ${partName(device)} wider, or load a table of it that goes above ${quantityText(held[1], 'V')}.`
@@ -3199,8 +3295,13 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return isWithinTableError(c) ? hintOf(c.data.tableError?.source) : undefined;
     case 'impossible': {
       const d = c.data;
-      if (d.why === 'negative')
-        return t`Change one of ${d.typed.length > 2 ? 'them' : 'the two'}, or swap the drain and the source of ${transistorOf(ref)}.`;
+      if (d.why === 'negative') {
+        const one =
+          d.typed.length > 1 ? t`one of ${d.typed.length > 2 ? 'them' : 'the two'}` : t`it`;
+        return d.flows
+          ? t`Change ${one}.`
+          : t`Change ${one}, or swap the drain and the source of ${transistorOf(ref)}.`;
+      }
       const { node, tableError } = d;
       if (node.exchanged !== undefined) return swapFix(nm(nameIn(node.exchanged, ref)));
       return tableError
@@ -3226,6 +3327,8 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return outsideFix(c.data, ref);
     case 'exchanged':
       return swapFix(transistorOf(ref));
+    case 'turns-round':
+      return capitalized(t`${bothWaysText(c.data.map(({ device }) => device))}.`);
     case 'cannot-evaluate':
       return cannotEvaluateFix(c.data, ref);
   }
@@ -3344,6 +3447,7 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
       return t`Change a requirement or another choice, or type a value for ${names}.`;
     case 'range-missing':
       if (d.missing) return missingEndFix(d.missing);
+      if (d.noRoom) return turnFix(d.noRoom.flatMap(({ devices }) => devices.map((x) => x.device)));
       return d.names.length
         ? t`Give ${names} a range, with its minimum below its maximum.`
         : undefined;
@@ -3373,6 +3477,35 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
   }
 }
 
+/** Whether a transistor has its body on the end that acts as its drain, because its current flows against the
+ *  drawing. Its source is then beyond its body. */
+export const needsOtherBody = ({
+  isExchanged,
+  quantity,
+  asked,
+  held,
+}: Pick<OutsideTable, 'isExchanged' | 'quantity' | 'asked' | 'held'>): boolean =>
+  !!isExchanged && quantity.toLowerCase() === 'vsb' && asked < held[0];
+
+/** What gives that transistor a table that holds it, where a search stopped at the end of its table. */
+const otherBodyFix = ({ device, held }: OutsideTable): Line =>
+  t`Connect the body of ${partName(device)} to another node, or load a table of it that goes below ${quantityText(held[0], 'V')}.`;
+
+/** The same for the row of that transistor, with the current that puts the body there. The V_SB has a value only where
+ *  no search tried it (`isKnown`). */
+export function bodyText(
+  device: string,
+  d: OutsideTable,
+  flows: CurrentPath,
+  isKnown: boolean,
+): Line {
+  const least = quantityText(d.held[0], 'V');
+  const [needs, reaches] = isKnown
+    ? [t`of ${askedText(d)}`, t`reaches ${askedText(d)}`]
+    : [t`below ${least}`, t`goes below ${least}`];
+  return t`With its current from ${wayText(flows)}, ${nm(device)} needs a V_SB ${needs}. Its table starts at ${least}. Connect the body to another node, or load a table that ${reaches}.`;
+}
+
 /** A part read beyond its table: change the value that sets the reading, where the data name it,
  *  or load a table that holds the point. */
 function outsideFix(d: OutsideTableData, ref?: ItemRef): Line {
@@ -3384,6 +3517,8 @@ function outsideFix(d: OutsideTableData, ref?: ItemRef): Line {
   const setter = setterText(d, path);
   const meant = meantLine(d, path);
   if (meant) return meant;
+  if (needsOtherBody(d))
+    return t`Connect the body of ${part} to another node, or load a table of it that reaches ${askedText(d)}.`;
   if (d.L !== undefined)
     return t`Change ${setter ?? t`the ${w.one} of ${part}`} to a value ${spanText(...d.held, w.unit)}.`;
   return setter
@@ -3411,6 +3546,9 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
       return t`Load a table that holds a column for ${nm(d.name)}.`;
     if (d.given && d.operation)
       return operationFix(t`${nm(d.given.quantity)} of ${subject}`, d.operation);
+    if (d.sizing?.flows) return t`Change the sign of its current.`;
+    if (d.sizing?.isGiven && d.sizing.quantity === 'id' && d.sizing.value < 0)
+      return t`Change the sign of its current, or mark ${transistorOf(ref)} as conducting both ways.`;
     return undefined;
   }
   if (d.unevaluable)
@@ -3454,6 +3592,8 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
     case 'not-finite':
       if (d.noCurrent?.isBelowTable)
         return t`Load a table of ${partName(d.noCurrent.device)} that holds this ${quantityWords('vgs').one}.`;
+      if (d.noEnd)
+        return t`Swap the drain and the source of ${partName(d.noEnd.device)}, or change ${subject}.`;
       return d.operation && operationFix(subject, d.operation);
     default:
       return undefined;
@@ -3579,6 +3719,8 @@ export function withheldClause(r: WithheldOn): Line {
       return t`${n} is outside its table`;
     case 'exchanged':
       return t`the drain and the source of ${n} are swapped`;
+    case 'turns-round':
+      return t`a current turns round`;
     case 'no-solution':
       return t`${n} has no solution`;
     case 'no-crossing':

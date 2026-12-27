@@ -74,13 +74,13 @@ export function circuitOfSheet(
   const uncharged: { part: string; quantity: string }[] = [];
   const assumed = new Map<string, readonly Optional[]>();
   for (const device of flat.devices.filter(({ name }) => !without.has(name))) {
-    const quantities = pass.sized.get(device.at.path)?.quantities;
+    const { quantities, report } = pass.sized.get(device.at.path) ?? {};
     if (!quantities) return { kind: 'no-result', part: device.name };
     const caps = capacitancesOf(quantities);
     if ('missing' in caps) uncharged.push({ part: device.name, quantity: caps.missing });
     else if (caps.assumed.length) assumed.set(device.name, caps.assumed);
     const between = 'missing' in caps ? undefined : caps.between;
-    terms.push(...transistorTerms(device.name, device.on, quantities, between));
+    terms.push(...transistorTerms(device.name, device.on, quantities, between, !!report?.channel));
     const { d, s } = device.on;
     const [outOf, into] = polarityOf(device) === 'p' ? [s, d] : [d, s];
     if (quantities.id !== undefined)

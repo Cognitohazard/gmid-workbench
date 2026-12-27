@@ -137,6 +137,8 @@ export interface CircuitVoltages {
 export interface Saturation {
   /** Whether it is a switch that is off. It has no region then. */
   readonly isOff?: true;
+  /** Whether its current flows against the drawing. The end that is drawn as its drain acts as the source then. */
+  readonly isAgainst?: true;
   /** Absent where the table has none. */
   readonly vdsat?: number;
   /** The region that it must be in. */
@@ -596,6 +598,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const vdsat = point ? point.vdsat : is && check.rhsValue;
     if (!point && !Number.isFinite(vdsat)) return undefined;
     return {
+      ...(report?.sizing?.channel ? { isAgainst: true } : {}),
       ...(Number.isFinite(vdsat) ? { vdsat } : {}),
       ...(is && {
         region: {

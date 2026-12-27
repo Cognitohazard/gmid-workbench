@@ -56,6 +56,7 @@ import {
   asStated,
   typedPoints,
   withPointsRead,
+  withBothWays,
   withSearches,
   type Asked,
   type Circuit,
@@ -147,6 +148,7 @@ import { leavesPoint } from '../smallsignal/leaves';
 import { paramsOfTree } from './ranges';
 import { circuitOfSheet, flatCircuit } from './flat';
 import { withSwitches, type Calculated } from './switches';
+import { withTurns, type EndOfRange } from './turnround';
 
 export type { BindingNamer, DeviceResolver } from './circuit';
 
@@ -486,7 +488,10 @@ function exchangedIn({ circuit }: Run, { report }: Solution): ReadonlyMap<string
   const out = new Map<string, CurrentPath>();
   if (isLine(top.at) || top.at.leftOut) return out;
   for (const { path, at } of levels.values()) {
-    if (!isLine(at) || report.pass.sized.get(path)?.report.ok) continue;
+    const sizing = report.pass.sized.get(path)?.report;
+    if (!isLine(at) || sizing?.ok) continue;
+    // Its line states the current with a minus sign, so the sign or the mark is what to change.
+    if (at.states.id && sizing?.notPositive?.quantity === 'id') continue;
     const ends = boundsIn(circuit).exchanged.get(path);
     if (!ends) continue;
     const { node } = namesAt(tree.levels.get(path)?.parent ?? tree.top);
@@ -611,6 +616,9 @@ export interface EvaluateOptions extends SolveOptions {
    *  that measure the error of the tables read points, and would take about 50 % longer with it. `checks`
    *  keeps it for the checks alone, as each end of the operating range and each held condition does. */
   calculated?: boolean | 'checks';
+  /** Find where the current of a transistor turns round on the way to an end of an operating range that has no
+   *  design (CurrentTurn). Asked for by the run that a designer reads. */
+  turns?: boolean;
   /** Ask only this point of the operating range, by its name in rangePoints: a probe that reads one check
    *  living on one point need not run the others. Absent: every point is asked. */
   rangePoint?: string;
@@ -1151,8 +1159,9 @@ function evaluateWithRange(
       ? { doc: stated, hasFound: true, assumedSource: [], unrecorded: [] }
       : sizedDesign(stated, base);
   const settings = opts.settings ?? DEFAULT_SETTINGS;
+  const isRead = opts.turns === true && !opts.imposed;
   const reports = rangeEnds.map((e) =>
-    runRangeEnd(e, held, base, table, resolveDevice, settings, opts),
+    runRangeEnd(e, held, base, table, resolveDevice, settings, opts, isRead),
   );
   return withEnds(reports);
 }
@@ -1282,6 +1291,7 @@ function runRangeEnd(
   resolveDevice: DeviceResolver | undefined,
   settings: Settings,
   { imposed, calculated }: Pick<EvaluateOptions, 'imposed' | 'calculated'>,
+  isRead: boolean,
 ): RangeEndReport {
   // Copied per report rather than shared: the transformation allocates one list for the whole
   // document, and a consumer that sorted or de-duplicated one report's copy in place would be
@@ -1290,6 +1300,8 @@ function runRangeEnd(
     ? { assumedSource: [...held.assumedSource] }
     : undefined;
   const over: Record<string, number> = {};
+  /** The value of each axis param here and at the design point. */
+  const ends: EndOfRange[] = [];
   /** The wiring report of an end that nothing was evaluated at. */
   const unwalked = unwalkedReport(held.doc);
   // The error has no item of its own, so it is the failed sheet item of the end's own list.
@@ -1377,6 +1389,7 @@ function runRangeEnd(
       });
     }
     over[param] = v;
+    ends.push({ param, ...(unit ? { unit } : {}), design: value, end: v, size: hi - lo });
     // A later axis reads this one's value at the corner.
     values[param] = v;
   }
@@ -1396,21 +1409,36 @@ function runRangeEnd(
         },
       },
     );
-  const { centre: res } = withSwitches(
-    atRangeEnd(held.doc, over),
-    (stated) => {
-      const doc = withSearches({ doc: stated, table, resolveDevice });
-      const asked = {
-        cornerCheck: true,
-        settings,
-        ...(imposed ? { imposed } : {}),
-        ...(calculated ? ({ calculated: 'checks' } as const) : {}),
-      };
-      return { doc, centre: evaluateNode(doc, table, resolveDevice, asked) };
-    },
-    imposed ? undefined : (doc) => openCircuit({ doc, table, resolveDevice }),
-  );
+  const calculate = (sheet: LinedSheet, set: Readonly<Record<string, number>>): SheetResult =>
+    withSwitches(
+      atRangeEnd(sheet, set),
+      (stated) => {
+        const doc = withSearches({ doc: stated, table, resolveDevice });
+        const asked = {
+          cornerCheck: true,
+          settings,
+          ...(imposed ? { imposed } : {}),
+          ...(calculated ? ({ calculated: 'checks' } as const) : {}),
+        };
+        return { doc, centre: evaluateNode(doc, table, resolveDevice, asked) };
+      },
+      imposed ? undefined : (doc) => openCircuit({ doc, table, resolveDevice }),
+    ).centre;
+  const res = calculate(held.doc, over);
   const err = whyUnmeasured(res);
+  const items =
+    isRead && err !== undefined && res.items
+      ? withTurns({
+          tree: treeOf(held.doc),
+          items: res.items,
+          ends,
+          calculate: (marked, value) =>
+            calculate(
+              withBothWays(held.doc, marked),
+              value === undefined ? over : { ...over, [ends[0].param]: value },
+            ),
+        })
+      : res.items;
   const outside = outsideIn(res);
   // The run's warnings ride the report VERBATIM (never merged into the parent's), so the base
   // result's warning contract stays untouched.
@@ -1424,8 +1452,8 @@ function runRangeEnd(
     solved: err === undefined ? { ...res.solved } : {},
     ...(res.ranges ? { ranges: res.ranges } : {}),
     warnings: res.warnings,
-    ...(res.items ? { items: res.items } : {}),
-    ...withVerdict(res.items),
+    ...(items ? { items: [...items] } : {}),
+    ...withVerdict(items),
     ...pointIn(res),
     ...(err !== undefined ? { error: err } : {}),
     ...(outside.length ? { outside } : {}),

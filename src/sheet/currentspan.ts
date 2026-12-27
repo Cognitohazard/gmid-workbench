@@ -545,8 +545,8 @@ export interface Range {
 /**
  * What the limits of a current take in:
  *  - `table`: what the table gives, and what follows from it past its ends.
- *  - `in-table`: only a transistor inside its table with its drain on the right side, and every other one has no
- *    current at all. The table is not checked for a current that turns, so the limits are right where the
+ *  - `in-table`: only a transistor inside its table with its drain on the right side, or on either side where it
+ *    conducts both ways. Every other one has no current at all. The table is not checked for a current that turns, so the limits are right where the
  *    current rises with V_GS and falls with V_SB, and rises or falls with V_DS.
  *  - `with-error`: what `table` takes in, and the estimated error of the table.
  */
@@ -567,6 +567,8 @@ export interface SizedTransistor {
   readonly bodyOnDrain: boolean;
   /** For a switch, the region that it states and what a calculation takes it for. */
   readonly switch?: Pick<TransistorLine, 'region' | 'switchIs'>;
+  /** Whether its current may flow both ways. */
+  readonly bothWays?: boolean;
 }
 
 /** The limits of the current of a transistor while each of its four nodes lies in a range. The current is
@@ -585,16 +587,17 @@ export const lackingAxis = ({
   );
 
 /** The voltage of a transistor that is the farthest outside its table while its nodes are at `at`, as the table
- *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward, because no table
- *  holds that. The V_GS of a switch that is off can be outside, because its current is known there too (off.ts). */
+ *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward and its line doesn't
+ *  allow that. For one that conducts both ways, the voltages are those of its channel. The V_GS of a switch that is off can be outside, because its current is known there too (off.ts). */
 export function farthestOutside(
-  of: Pick<SizedTransistor, 'polarity' | 'table' | 'W' | 'L' | 'switch'>,
-  at: Readonly<Record<'d' | 'g' | 's' | 'b', number>>,
-): Pick<OutsideTable, 'quantity' | 'asked' | 'held'> | undefined {
+  of: Pick<SizedTransistor, 'polarity' | 'table' | 'W' | 'L' | 'switch' | 'bothWays'>,
+  drawn: Readonly<Record<'d' | 'g' | 's' | 'b', number>>,
+): Pick<OutsideTable, 'quantity' | 'asked' | 'held' | 'isExchanged'> | undefined {
   const { polarity, table } = of;
   const signs = signsOf(polarity, axesOf(table));
-  if (typeof signs === 'string' || (at.d - at.s) * (polarity === 'p' ? -1 : 1) < 0)
-    return undefined;
+  const isExchanged = (drawn.d - drawn.s) * (polarity === 'p' ? -1 : 1) < 0;
+  if (typeof signs === 'string' || (isExchanged && !of.bothWays)) return undefined;
+  const at = isExchanged ? { ...drawn, d: drawn.s, s: drawn.d } : drawn;
   const volts = {
     vgs: signs.m * (at.g - at.s),
     vds: signs.m * (at.d - at.s),
@@ -606,7 +609,8 @@ export function farthestOutside(
     if (values.length < 2 || (isOff && quantity === 'vgs')) return [];
     const asked = volts[quantity];
     const held: [number, number] = [Math.min(...values), Math.max(...values)];
-    return [{ by: Math.max(held[0] - asked, asked - held[1]), read: { quantity, asked, held } }];
+    const read = { quantity, asked, held, ...(isExchanged ? { isExchanged: true as const } : {}) };
+    return [{ by: Math.max(held[0] - asked, asked - held[1]), read }];
   });
   const [farthest] = reads.sort((a, b) => b.by - a.by);
   return farthest?.by > EDGE ? farthest.read : undefined;
@@ -708,7 +712,7 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
     const [sb0, sb1] = body ? [0, 0] : [s.low - b.high, s.high - b.low];
     const [gs0, gs1] = onSource ? [0, 0] : [g.low - s.high, g.high - s.low];
     const isOff = gs0 < offBelow;
-    if (isTurned && !isOff && of.switch?.switchIs !== 'unknown')
+    if (isTurned && !isOff && !of.bothWays && of.switch?.switchIs !== 'unknown')
       [out.low, out.high] = [Infinity, -Infinity];
     else forward.within(d.low - s.high, d.high - s.low, sb0, sb1, gs0, gs1, isOff, out);
     if (!isOff || !pastEnd.length || out.low > out.high) return;

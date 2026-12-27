@@ -15,6 +15,7 @@ import {
   isObject,
   joinProvide,
   regionRequirement,
+  type CurrentPath,
   type DeviceNodes,
   type Region,
   type SheetAxis,
@@ -94,6 +95,9 @@ export interface TransistorLine {
   /** Whether the transistor is a capacitor from its gate to its other three
    *  terminals: its drain and its source are one node, and it states a width and no region. */
   readonly capacitor?: true;
+  /** Whether its current may flow both ways. The end at the lower voltage is then its source, or the one at the
+   *  higher voltage in a p-channel transistor, however the sheet draws it. */
+  readonly bothWays?: true;
   /** Set for one run by withSwitchStates: the transistor is a switch that was found to be off. */
   readonly off?: OffSwitch;
   /** Set for one run by withSwitchStates, for a switch that stays in the circuit:
@@ -146,10 +150,22 @@ export const canRest = (line: TransistorLine): boolean => {
 /** What a calculation takes a switch for. */
 export type SwitchState = Pick<TransistorLine, 'off' | 'switchIs'>;
 
-/** Whether nothing tells which way the current of a transistor flows. A switch that is off can have a voltage of
- *  either sign across it. */
-export const flowsEitherWay = ({ off, switchIs }: SwitchState): boolean =>
-  !!off || switchIs === 'unknown' || switchIs === 'leaks';
+/** Whether the line of a transistor says nothing about the way that its current flows, so that Kirchhoff's current
+ *  law takes it as a resistor. The designer can say that it conducts both ways, and a switch that is off can have a
+ *  voltage of either sign across it. */
+export const flowsEitherWay = ({
+  bothWays,
+  off,
+  switchIs,
+}: Pick<TransistorLine, 'bothWays'> & SwitchState): boolean =>
+  !!bothWays || !!off || switchIs === 'unknown' || switchIs === 'leaks';
+
+/** The nodes that the current of a transistor flows between, where it flows against the way that the sheet draws it. */
+export const againstDrawing = ({
+  nodes,
+  polarity,
+}: Pick<TransistorLine, 'nodes' | 'polarity'>): CurrentPath | undefined =>
+  nodes && (polarity === 'p' ? { from: nodes.d, to: nodes.s } : { from: nodes.s, to: nodes.d });
 
 /** Whether a transistor can be a switch: it can stand without a current, and it does not have to be
  *  saturated. */

@@ -7,7 +7,7 @@ import { sizingEquations } from '../device';
 import { CONSTANT_UNITS } from '../constants';
 import { parse } from '../expr';
 import { readUnit, statedUnit, unitSpelling } from '../expr/units';
-import { FINGERS, SIZING_SCALARS, namespaceUnit } from '../namespace';
+import { FINGERS, SIZING_SCALARS, columnRead, namespaceUnit } from '../namespace';
 import {
   valueOf,
   valuesAt,
@@ -21,10 +21,10 @@ import { capacitancesIn } from './capacitance';
 import { sidesOf } from './checks';
 import type { CircuitLevel } from './circuit';
 import { REF } from './flat';
-import { FINGER } from './lines';
+import { FINGER, againstDrawing } from './lines';
 import { idOf, nameInFile, partsOf, widthInvariant } from './meaning';
 import type { SheetTree } from './structure';
-import { placedBy, type Sized } from './transistor';
+import { isOfDrawing, placedBy, type Sized } from './transistor';
 import {
   PATH_SEP,
   PROVIDE_SEP,
@@ -43,7 +43,7 @@ import { unitAt } from './units';
 import { STATEMENT_KINDS, capacitanceId } from './voltages';
 
 /** How a value was calculated, without its name and its number. */
-type How = CalculatedBy & Pick<CalculatedValue, 'parts' | 'fallbacks'>;
+type How = CalculatedBy & Pick<CalculatedValue, 'parts' | 'fallbacks' | 'flows'>;
 
 /**
  * How the values of the level at `path` were calculated. Without `values`, it is that of the capacitances of
@@ -115,7 +115,9 @@ function partOfSum(pass: Pass, { part, said, charge, reading }: Term): Calculate
   };
   if (part.kind === 'capacitor' || !charge) return of;
   const { table, names } = pass.of.circuit.levels.get(part.at) ?? {};
-  const lacks = names && charge.columns.find((column) => !names.gives.has(column));
+  const isExchanged = !!pass.sized.get(part.at)?.report?.channel;
+  const read = charge.columns.map((column) => columnRead(column, isExchanged));
+  const lacks = names && read.find((column) => !names.gives.has(column));
   return {
     ...of,
     terminals: part.on,
@@ -147,7 +149,14 @@ function howOf(pass: Pass, id: string): How | undefined {
     const sides = order.sides.get(path + name);
     if (sides && !sides.calculated) return searchOf(pass, id, sides);
   }
-  if (kind === 'device') return ofTransistor(pass, circuit.levels.get(path)!, name);
+  if (kind === 'device') {
+    const level = circuit.levels.get(path)!;
+    const how = ofTransistor(pass, level, name);
+    const isTurned = pass.sized.get(path)?.report.channel && level.line;
+    const flows =
+      isTurned && (how?.kind === 'table' || isOfDrawing(name)) && againstDrawing(isTurned);
+    return how && flows ? { ...how, flows } : how;
+  }
   const step = order.givenBy.get(order.cell.get(id) as number);
   if (step?.kind !== 'expression') return undefined;
   const stated = kind === 'node' ? statedVoltage(circuit.tree, name) : undefined;
@@ -274,7 +283,8 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
   if (name === 'vds' && line.diode === true) return own({ kind: 'law', ...KVL }, 'vgs');
   if (pass.sized.get(path)?.report.id === 0 && ZERO_AT_REST.has(name))
     return own({ kind: 'law', ...NO_CURRENT }, '0');
-  const src = sizingEquations([...states.keys()]).get(name);
+  const { channel } = pass.sized.get(path)?.report ?? {};
+  const src = sizingEquations([...states.keys()], !!channel).get(name);
   if (src !== undefined) return own({ kind: 'size' }, src);
   // What the line leaves out is no read of the table.
   return ['L', 'vsb', 'vds'].includes(name) ? undefined : readOf(pass, level, states, name);
@@ -310,7 +320,7 @@ const BEFORE_SIZE: ReadonlySet<string> = new Set(['gm_id', 'id_w']);
  *  Undefined for one that a column gives. */
 function definitionOf(
   name: string,
-  { bases, quantities: { W, w0 } = {} }: Sized,
+  { bases, report, quantities: { W, w0 } = {} }: Sized,
 ): (Pick<TableRead, 'width'> & ReturnType<typeof written>) | undefined {
   const definition = bases && definitionAt(bases, name);
   if (!definition) return undefined;
@@ -323,7 +333,9 @@ function definitionOf(
       value: isOfTable && !widthInvariant(n) ? (value * w0) / W : value,
     };
   });
-  return { equation: definition.expr, parts, ...(isOfTable ? { width: w0 } : {}) };
+  // The table holds a positive current, also where the current flows against the drawing.
+  const sign = report.channel && isOfDrawing(name) ? '-' : '';
+  return { equation: sign + definition.expr, parts, ...(isOfTable ? { width: w0 } : {}) };
 }
 
 /** The read of the table that gave a quantity. */
@@ -336,9 +348,13 @@ function readOf(
   const by = placedBy({ states });
   const sized = pass.sized.get(path);
   if (!by || !table || !sized) return undefined;
-  const { bias, fallbacks: all = [] } = sized.report;
-  // A simplified circuit reads another V_DS than that of the transistor.
-  const values = { ...valuesAt(pass, path), ...bias };
+  const { bias, channel, fallbacks: all = [] } = sized.report;
+  // A simplified circuit reads another V_DS than that of the transistor. Where the current flows against the
+  // drawing, the point in the table is that of the channel.
+  const own = valuesAt(pass, path);
+  const values: Readonly<Record<string, number>> = channel
+    ? { ...own, id_w: 0 - own.id_w, vgs: channel.vgs, ...channel.bias }
+    : { ...own, ...bias };
   // No name stands for the gm of a metre of width.
   const first = namespaceUnit(by.quantity) === undefined ? (by.ratio ?? []) : [by.quantity];
   const isDiode = line!.diode === true;

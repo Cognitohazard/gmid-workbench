@@ -1123,15 +1123,13 @@ describe('typed currents that contradict each other', () => {
       'The drain and the source of transistor M2 are swapped.',
       'The current of transistor M2 flows from node out to node tail.',
       'The sheet draws it the other way.',
-      'Swap the drain and the source of M2.',
+      'Swap the drain and the source of M2, or mark it as conducting both ways.',
     ]);
     // A transistor whose current may flow both ways has no such limit.
-    const bothWays = pair(1e-5, 5e-6, swapped({ [BOTH_WAYS]: true }));
-    expect(said(bothWays)).toEqual([
-      'undetermined',
-      'The tool does not calculate with bidirectional of transistor M2 yet.',
-    ]);
-    expect(impossible(calculated(bothWays).items!)).toEqual([]);
+    const bothWays = pair(1e-5, 5e-6, swapped({ [BOTH_WAYS]: true, region: 'none' }));
+    const [asDrawn, either] = [pair(1e-5, 5e-6), bothWays].map((x) => calculated(x));
+    expect(impossible(either.items!)).toEqual([]);
+    expect(either.values['V(tail)']).toBeCloseTo(asDrawn.values['V(tail)'], 6);
   });
 
   it('name the block that has them', () => {

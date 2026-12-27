@@ -24,7 +24,7 @@
   import { fieldMark, fieldText, unitBeside } from './eng';
   import { typeset } from './errortext';
   import { copyText } from './export';
-  import { markOf, noValueWords } from './filerows';
+  import { flowsText, markOf, noValueWords } from './filerows';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, qPlain, unavailableNames } from './labels';
   import type { ViewedPoint } from './sheetviewer.svelte';
@@ -348,6 +348,10 @@
           {row.name} has no size yet, so the curves are at {Object.entries(point.bias ?? {})
             .map(([axis, v]) => `${qPlain(axis)} = ${formatQuantity(v, axisUnit(axis))}`)
             .join(' and ')}.
+        </p>
+      {:else if point.flows}
+        <p class="said quiet" data-exchanged>
+          The current {flowsText(point.flows)}, so the drain and the source are exchanged here.
         </p>
       {/if}
     </section>

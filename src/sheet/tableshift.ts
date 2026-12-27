@@ -86,9 +86,10 @@ export type TableErrorGap =
 /** The coordinate a sized device is read at along each axis of its table. */
 export function readAt(s: SizingReport, axis: string): number | undefined {
   if (axis === 'l') return s.L;
-  if (axis === 'vgs') return s.vgs;
+  const { vgs, bias } = s.channel ?? s;
+  if (axis === 'vgs') return vgs;
   // A diode-connected device is read where its drain voltage is its gate voltage.
-  return s.bias?.[axis] ?? (axis === 'vds' ? s.vgs : undefined);
+  return bias?.[axis] ?? (axis === 'vds' ? vgs : undefined);
 }
 
 /** A table with each shift it has been read with. One table object per shift, so that what the

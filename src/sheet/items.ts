@@ -4,7 +4,7 @@
 
 import { checkUnit, unitOfCheck } from './labels';
 import { DERIVED_FORMS, type FallbackNote } from '../derive';
-import { BASE_KEYS, SLOPES_OF_GM, TABLE_AFFIX } from '../namespace';
+import { BASE_KEYS, SLOPES_OF_GM, TABLE_AFFIX, columnRead, isPassthroughKey } from '../namespace';
 import {
   CHECK_OPS,
   failedParams,
@@ -44,6 +44,7 @@ import { setterOf } from './setters';
 import {
   assignments,
   belowOf,
+  againstDrawing,
   isLine,
   isSameEntry,
   leastHeadroomsOf,
@@ -848,9 +849,10 @@ function readerOf(
     if (!blocks.length) {
       if (kind !== 'device') return undefined;
       const column = res.sizing?.ok ? missingColumn(n, has) : undefined;
-      return column === undefined ? undefined : { name: column };
+      return column === undefined ? undefined : { name: columnRead(column, !!res.sizing?.channel) };
     }
-    if ((kind !== 'device' && kind !== 'nothing') || !blockIn(blocks)?.sizing?.ok) return undefined;
+    const { sizing } = blockIn(blocks) ?? {};
+    if ((kind !== 'device' && kind !== 'nothing') || !sizing?.ok) return undefined;
     // The sheet around a transistor of a sheet file has every quantity of it. Of another block, a sheet
     // has only what the block provides.
     const values = blocks.length > 1 ? blockIn(blocks.slice(0, -1))?.values : res.values;
@@ -859,7 +861,10 @@ function readerOf(
     const column = BASE_KEYS.has(name) || isLine(at.at) ? missingColumn(name, isOf) : undefined;
     return column === undefined
       ? undefined
-      : { name: column, by: { kind: 'device', path: blocks, name: OWN_DEVICE } };
+      : {
+          name: columnRead(column, !!sizing.channel),
+          by: { kind: 'device', path: blocks, name: OWN_DEVICE },
+        };
   };
   /** The end of its table that leaves the slope of gm that `n` names without a number. */
   const slopeEndOf = (n: string): CannotEvaluateData['slopeEnd'] => {
@@ -876,6 +881,16 @@ function readerOf(
     const { sizing } = (kind !== 'capacitance' && blockIn(blocks)) || res;
     if (kind === 'capacitance' || !sizing?.ok || (sizing.id !== 0 && !sizing.off)) return undefined;
     return { device: blocks.join('.'), isBelowTable: !Number.isFinite(sizing.id) };
+  };
+  /** The transistor whose current flows against its drawing, where `n` reads a column of its table that the
+   *  engine has no definition of. */
+  const noEndOf = (n: string): CannotEvaluateData['noEnd'] => {
+    const { kind, name, blocks } = meaning(n);
+    const { sizing } = blockIn(blocks) ?? res;
+    const isColumn = (kind === 'device' || kind === 'nothing') && isPassthroughKey(name);
+    return isColumn && sizing?.ok && sizing.channel
+      ? { device: blocks.join('.'), name }
+      : undefined;
   };
   return {
     undeclared,
@@ -900,6 +915,8 @@ function readerOf(
         const column = noCurrent?.isBelowTable ? undefined : lacking(n);
         if (column) return { why: 'no-column', ...column };
         if (noCurrent) return { why: 'not-finite', notFinite: [n], noCurrent };
+        const noEnd = noEndOf(n);
+        if (noEnd) return { why: 'not-finite', notFinite: [n], noEnd };
       }
       if (missing.length) return { why: 'not-finite', notFinite: missing };
       for (const x of exprs) {
@@ -1272,7 +1289,8 @@ function deviceCause(
     };
   if (s?.outside?.length) {
     const o = s.outside[0];
-    return { kind: 'outside-table', data: { ...o, ...setBy(o.quantity, place) } };
+    const by = o.isExchanged ? setByChannel(o.quantity, place) : setBy(o.quantity, place);
+    return { kind: 'outside-table', data: { ...o, ...by } };
   }
   // A table that does not sweep an axis the givens ask for: the refusal is the error, whatever
   // else the givens still leave to declare.
@@ -1342,6 +1360,24 @@ function setBy(
   }
   const moved = [...new Set(nodes)].filter((w) => w !== GROUND);
   return moved.length ? { nodes: moved } : {};
+}
+
+/** The same for a quantity of a channel that has its source at the drain of the drawing. */
+function setByChannel(
+  quantity: string,
+  { tree, path }: SheetPlace,
+): Pick<OutsideTableData, 'nodes' | 'flows'> {
+  const line = tree.levels.get(path)?.line;
+  if (!line?.nodes) return {};
+  const { d, g, s, b } = line.nodes;
+  const ends: Readonly<Record<string, readonly string[]>> = {
+    vgs: [g, d],
+    vds: [d, s],
+    vsb: [d, b],
+  };
+  const nodes = [...new Set(ends[quantity])].filter((w) => w !== GROUND);
+  const flows = againstDrawing(line);
+  return { ...(nodes.length ? { nodes } : {}), ...(flows ? { flows } : {}) };
 }
 
 /** The kind of a param's item: a search where one finds the value or a statement holds it. */

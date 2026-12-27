@@ -75,8 +75,11 @@ export interface NetlistDevice {
   /** Its four wires per placement, in the top sheet's namespace. */
   on: DeviceNodes;
   /** The operating point the sizing states for one placement: drain current (a magnitude) and
-   *  the gate, drain and body biases in the table's axis convention, as sized. */
+   *  the gate, drain and body biases in the table's axis convention, as sized. The current and `vds` are negative
+   *  where the current flows against the drawing. */
   point: { id?: number; vgs?: number; vds?: number; vsb?: number };
+  /** The drain of the drawing is the source of the channel (SizingReport.channel). */
+  isExchanged?: true;
   /** The scalars the sheet exposes for this device: a child's `provides`, the top device's own
    *  device quantities. */
   quantities: Record<string, number>;
@@ -267,6 +270,7 @@ export function sizedNetlist(from: LinedSheet, res: SheetResult): SizedNetlist {
               ...(sizing.bias?.vsb !== undefined ? { vsb: sizing.bias.vsb } : {}),
             }
           : {},
+        ...(sizing?.channel ? { isExchanged: true as const } : {}),
         quantities: finite(
           at.parent
             ? report.provides

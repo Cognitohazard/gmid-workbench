@@ -10,7 +10,12 @@
 //
 // The engine reads a table by straight lines between neighbouring points, so the points decide which
 // way the current moves (currentturns.ts). A diode reads its table along V_DS = V_GS on the same lines,
-// so its current rises there too. Pure; zero DOM.
+// so its current rises there too.
+//
+// The current of a transistor that conducts both ways rises with the voltage of one end and falls with that of the
+// other end, whichever way it flows. Its slope with the gate voltage turns round with the current. So its gate and
+// its body have to be at the voltages of sources. It is then like a resistor, with a slope for each end. Pure; zero
+// DOM.
 
 import type { DeviceTable, Grid } from '../types';
 import {
@@ -61,11 +66,13 @@ export type OnePointReason =
   | { readonly kind: 'both-signs'; readonly nodes: readonly string[] }
   /** These nodes depend on one another and give more products than MOST_PRODUCTS. */
   | { readonly kind: 'too-many'; readonly nodes: readonly string[] }
+  /** The circuit sets the gate or the body of this transistor, whose current may flow both ways. */
+  | { readonly kind: 'gate-moves'; readonly device: string }
   /** The table doesn't show that the current of this transistor moves as the rule needs, at this length. */
   | { readonly kind: 'table'; readonly device: string; readonly L: number };
 
 /** The answer. Where it is shown, the circuit has at most one operating point at which every voltage is
- *  inside `reach` and inside the tables, and no transistor conducts backward. It doesn't cover two points
+ *  inside `reach` and inside the tables, and only a transistor that may do so conducts backward. It doesn't cover two points
  *  that both hold the same transistor at exactly V_DS = 0, because its gate has no effect there. */
 export type OnePoint =
   { readonly shown: true } | { readonly shown: false; readonly reason: OnePointReason };
@@ -84,6 +91,11 @@ export function atMostOnePoint(circuit: SizedCircuit): OnePoint {
   const not = (reason: OnePointReason): OnePoint => ({ shown: false, reason });
   if (flat.unwired.length || !flat.devices.length)
     return not({ kind: 'no-netlist', devices: flat.unwired });
+  const isHeld = (w: string): boolean => w === GROUND || circuit.held.has(w);
+  const free = flat.devices.find(
+    ({ line, on, idle }) => line.bothWays && !idle && !(isHeld(on.g) && isHeld(on.b)),
+  );
+  if (free) return not({ kind: 'gate-moves', device: free.name });
 
   const { unknowns, rows, slopes } = balanceChanges(circuit, (dev) =>
     slopesIn(sizedOn(dev).table!),
@@ -230,6 +242,11 @@ function movesAsNeeded({ sizedOn, reach }: SizedCircuit, device: FlatDevice): bo
     const [low, high] = reach(w) ?? [-Infinity, Infinity];
     return { low, high };
   });
-  const joined = { gateOnSource: g === s, bodyOnSource: b === s };
-  return movesOneWay({ polarity: polarityOf(device), table: table!, L, ...joined }, vd, vg, vs, vb);
+  const of = { polarity: polarityOf(device), table: table!, L };
+  const isForward = movesOneWay(
+    { ...of, gateOnSource: g === s, bodyOnSource: b === s },
+    ...([vd, vg, vs, vb] as const),
+  );
+  if (!device.line.bothWays || !isForward) return isForward;
+  return movesOneWay({ ...of, gateOnSource: g === d, bodyOnSource: b === d }, vs, vg, vd, vb);
 }

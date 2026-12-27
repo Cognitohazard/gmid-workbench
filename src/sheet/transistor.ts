@@ -23,7 +23,7 @@ import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
 import { fingerWidthOf } from '../finger';
 import { axesOf, signsOf } from './forms';
-import { fingerOn, isSwitch, type OffSwitch, type TransistorLine } from './lines';
+import { againstDrawing, fingerOn, isSwitch, type OffSwitch, type TransistorLine } from './lines';
 import { isOffAt, mostLeakage, onResistance } from './off';
 import { msg } from './scalar';
 import { widthInvariant } from './meaning';
@@ -395,6 +395,8 @@ export interface TransistorInput {
   /** The name the sheet reads each pass-through column by (TableNames.columns); absent, the one the
    *  table gives it. */
   readonly columns?: TableNames['columns'];
+  /** What is stated is about the channel, which has its source at the drain of the drawing (asDrawn). */
+  readonly isExchanged?: boolean;
 }
 
 /** One transistor as sized: its report, and, where it is sized, what it gives. */
@@ -455,7 +457,7 @@ const isWithoutDrop = (table: DeviceTable, vds: number | undefined): boolean =>
  *  edge in its place. `isSizeOpen` is for a point of a transistor whose line does not give a size. */
 function readOn(
   line: TransistorLine,
-  { table, perturb, unresolved, isIdle, ...bias }: TransistorInput,
+  { table, perturb, unresolved, isIdle, isExchanged, ...bias }: TransistorInput,
   bound: () => Partial<SizeQuery> | Refusal,
   isSizeOpen = false,
 ): OnTable | Sized {
@@ -475,7 +477,9 @@ function readOn(
       refused.report.bySimplification = true;
     return refused;
   }
-  if (at.outside.length) return beyond(at.outside);
+  // A stated current of the wrong sign says why the voltages are outside the table too.
+  const id = line.states.id && !line.bothWays ? bias.stated('id') : undefined;
+  if (at.outside.length && !(id !== undefined && id < 0)) return beyond(at.outside);
 
   const q = bound();
   if ('error' in q) return refuse(q);
@@ -485,6 +489,7 @@ function readOn(
       ...{ ...q, table: at.table, L: at.L },
       isAtRest: (!!isIdle || isSwitch(line)) && isWithoutDrop(table, bias.stated('vds')),
       ...(perturb ? { perturb } : {}),
+      ...(isExchanged ? { isExchanged } : {}),
     });
   } catch (e) {
     // A target the inverse lookup cannot reach on this slice — a gm/ID past the ceiling, a
@@ -531,9 +536,115 @@ function readOn(
 const boundBy = ({ states }: Pick<TransistorInput, 'states'>): (typeof BINDABLE)[number][] =>
   BINDABLE.filter((k) => states.has(k));
 
+/** The voltages of a transistor in the signs of its table. */
+type Terminals = Readonly<Record<'vgs' | 'vds' | 'vsb', number>>;
+
+/** The voltages with the drain and the source exchanged. The same step takes them back. */
+const endsExchanged = (
+  { vgs, vds, vsb }: Terminals,
+  { m, k }: { readonly m: number; readonly k: number },
+): Terminals => ({ vgs: vgs - vds, vds: -vds, vsb: vsb - k * m * vds });
+
+/** What `of` holds, with `by` in place of each voltage and each current in it. */
+const replacedIn = <T extends Readonly<Record<string, number>>>(of: T, by: object): T =>
+  ({ ...of, ...Object.fromEntries(Object.entries(by).filter(([q]) => Object.hasOwn(of, q))) }) as T;
+
+/** Whether the sign of a quantity tells which way the current flows against the drawing. The other quantities, apart
+ *  from the voltages, are those of the channel. */
+export const isOfDrawing = (quantity: string): boolean => quantity === 'id' || quantity === 'id_w';
+
+const minus = (x: number | undefined): number | undefined => (x === undefined ? undefined : 0 - x);
+
+/**
+ * What `read` gives for a transistor, with its voltages and its current as the sheet draws them.
+ *
+ * A MOSFET is symmetric. So where the current of a transistor that conducts both ways flows against its drawing, its
+ * operating point is the one with the drain and the source exchanged, and the table holds that one. `read` gets what
+ * is stated and what places the point (`at`) for this channel, whose current is positive. Its gm, its V_DSAT and its
+ * region stay those of the channel. The voltages and the sign of the current are then those of the drawing again.
+ *
+ * Nothing can be compared with the table until V_DS shows which end is the source.
+ */
+function asDrawn(
+  line: TransistorLine,
+  input: TransistorInput,
+  at: Placement,
+  read: (input: TransistorInput, at: Placement) => Sized,
+): Sized {
+  const { table, states, stated } = input;
+  if (!line.bothWays || !table || !states.has('vds')) return read(input, at);
+  const directions = axesOf(table);
+  const signs = signsOf(line.polarity, directions);
+  if (typeof signs === 'string') return read(input, at);
+  const [vgs, vds, vsb = 0] = ['vgs', 'vds', 'vsb'].map(stated);
+  if (vds === undefined) {
+    const isKnown = (q: string): boolean => q !== 'vgs' && q !== 'vsb';
+    return read({ ...input, stated: (q) => (isKnown(q) ? stated(q) : undefined) }, at);
+  }
+  if (vds * (directions.axis ?? 1) >= 0) return read(input, at);
+
+  const own = endsExchanged({ vgs: vgs ?? NaN, vds, vsb }, signs);
+  const ofChannel: Stated = (q) => {
+    if (q === 'vgs' && vgs === undefined) return undefined;
+    if (Object.hasOwn(own, q)) return own[q as keyof Terminals];
+    return isOfDrawing(q) ? minus(stated(q)) : stated(q);
+  };
+  const channel: TransistorInput = {
+    ...input,
+    states: { has: (q) => q === 'vsb' || states.has(q) },
+    stated: ofChannel,
+    isExchanged: true,
+  };
+  // A gm/ID that the line doesn't state is a gm over the current of the drawing.
+  const placed = Object.entries(at ?? {}).map(([q, v]) => {
+    const isOfCurrent = isOfDrawing(q) || (q === 'gm_id' && !states.has(q));
+    return [q, isOfCurrent ? 0 - v : v];
+  });
+  const { report, quantities, ...rest } = read(channel, at && Object.fromEntries(placed));
+  const { outside } = report;
+  const drawn = endsExchanged({ ...own, vgs: report.vgs }, signs);
+  const id = 0 - report.id;
+  return {
+    ...rest,
+    report: {
+      ...report,
+      ...{ vgs: drawn.vgs, id },
+      ...(outside ? { outside: outside.map((o) => ({ ...o, isExchanged: true as const })) } : {}),
+      channel: { vgs: report.vgs, ...(report.bias ? { bias: report.bias } : {}) },
+      ...(report.bias ? { bias: replacedIn(report.bias, drawn) } : {}),
+      ...(states.has('vsb') || !report.ok ? {} : { assumed: ['vsb'] }),
+    },
+    ...(quantities
+      ? { quantities: replacedIn(quantities, { ...drawn, id, id_w: minus(quantities.id_w) }) }
+      : {}),
+  };
+}
+
 /** Size one transistor from what its line states: the one path for a sheet's own and for each named
  *  one. */
-export function sizeTransistor(line: TransistorLine, input: TransistorInput): Sized {
+export const sizeTransistor = (line: TransistorLine, input: TransistorInput): Sized =>
+  asDrawn(line, input, undefined, (own) => sizeAsStated(line, own));
+
+/** The refusal of a transistor that conducts both ways where the current that its line states would flow from the
+ *  lower to the higher voltage. No width gives that current. */
+function flowsUphill(
+  line: TransistorLine,
+  { states, stated, isExchanged }: TransistorInput,
+): Sized | undefined {
+  const isKnown = line.bothWays && states.has('id') && stated('vds') !== undefined;
+  const id = isKnown ? stated('id') : undefined;
+  if (id === undefined || id >= 0) return undefined;
+  const against = againstDrawing(line);
+  const flows = isExchanged && against ? { from: against.to, to: against.from } : against;
+  return refuse({
+    error: 'its current would flow from the lower to the higher voltage',
+    notPositive: { quantity: 'id', value: id, isGiven: true, ...(flows ? { flows } : {}) },
+  });
+}
+
+function sizeAsStated(line: TransistorLine, input: TransistorInput): Sized {
+  const uphill = flowsUphill(line, input);
+  if (uphill) return uphill;
   const { stated, columns } = input;
   // A switch that counts as open stays one at any voltage where it is off. The current of one that can conduct either
   // way turns round at 0 V, and a read of its table takes a voltage as small as rounding for 0 V.
@@ -634,9 +745,9 @@ function offCurrent(line: TransistorLine, input: TransistorInput): Sized | undef
   const { bodyAxis, axis } = axesOf(table);
   const signs = signsOf(line.polarity, { bodyAxis, axis });
   if (typeof signs === 'string') return undefined;
-  const { m, k } = signs;
   const isTurned = vds * (axis ?? 1) < 0;
-  const at = isTurned ? { vgs: vgs - vds, vds: -vds, vsb: vsb - k * m * vds } : { vgs, vds, vsb };
+  const drawn = { vgs, vds, vsb };
+  const at = isTurned ? endsExchanged(drawn, signs) : drawn;
   const isUp = { vgs: axis === -1, vsb: bodyAxis === 1 };
   /** A voltage, or the end of the table that it lies beyond. */
   const within = (name: 'vgs' | 'vsb'): number => {
@@ -807,11 +918,19 @@ export function placement(input: Pick<TransistorInput, 'states' | 'stated'>): Pl
  * needs the length, the bias and what places the point (`at`), and neither a width nor a current.
  * Where the point cannot be read on the table, the report says why.
  */
-export function operatingPoint(
+export const operatingPoint = (
+  line: TransistorLine,
+  at: NonNullable<Placement>,
+  input: TransistorInput,
+): Sized => asDrawn(line, input, at, (own, placed) => pointAsStated(line, placed!, own));
+
+function pointAsStated(
   line: TransistorLine,
   at: NonNullable<Placement>,
   input: TransistorInput,
 ): Sized {
+  const uphill = flowsUphill(line, input);
+  if (uphill) return uphill;
   const [quantity, value] = Object.entries(at)[0];
   // Any width gives the same point: the width that the table was taken at reads its columns as they
   // stand.

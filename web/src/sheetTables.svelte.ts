@@ -5,6 +5,7 @@
 
 import {
   boundForRun,
+  directionNotes,
   lengthsBetween,
   namesOnTable,
   typedOutside,
@@ -183,6 +184,7 @@ export function sheetTables(o: {
     },
     outside: toCorrect,
     held: homeRun?.result && heldNodes(homeRun.result),
+    directions: homeRun?.result && directionNotes(shownSheet, homeRun.result),
     lengths: primary && { lengths: betweenLengths, keys, conditionName: condText },
   });
   /** Those of this sheet's own params, whose fields carry the message. */
