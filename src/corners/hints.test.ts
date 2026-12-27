@@ -3,7 +3,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { scaleQuantities, signedMirrorDemo } from '../demo';
+import { ekvTable } from '../demo/ekv.fixtures';
 import type { FileSheet } from '../sheet/file';
+import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, ratioMirror } from '../sheet/file/file.fixtures';
 import { sheet, table } from '../sheet/library.fixtures';
 import { ADD_FEEDBACK, fixOf } from '../sheet/describe';
@@ -15,8 +17,11 @@ import { tableErrors } from './tableerror';
 
 const SLOW: ConditionKey = { corner: 'ss', temp: 27 };
 /** An n-channel and a p-channel device that differ from the typical ones at SLOW as `slower` says. */
-const benchWith = (slower: Partial<Record<'n' | 'p', (t: DeviceTable) => DeviceTable>>) => {
-  const channels = { n: table, p: signedMirrorDemo(table) };
+const benchWith = (
+  slower: Partial<Record<'n' | 'p', (t: DeviceTable) => DeviceTable>>,
+  typical = table,
+) => {
+  const channels = { n: typical, p: signedMirrorDemo(typical) };
   const device = (type: 'n' | 'p') => {
     const of = (t: DeviceTable, condition: ConditionKey) => ({
       ...t,
@@ -62,6 +67,29 @@ describe('the hints about a node that only output resistances hold', () => {
     const to = checked.result!.nodes!.levels.out.level;
     expect(Math.abs(to - 0.9)).toBeGreaterThan(0.02);
     expect(slow.moved).toEqual([{ node: 'out', from: expect.closeTo(0.9, 6) as number, to }]);
+  });
+
+  it('say nothing of a latch that is in its other state at the other condition', () => {
+    const inverter = (n: string, p: string, on: string, W: string | undefined) => [
+      { ...wired(n, 'n', `${on} gnd gnd`), L: 5e-7, W, region: 'none' },
+      { ...wired(p, 'p', `${on} vdd vdd`), L: 5e-7, W: 2e-6, region: 'none' },
+    ];
+    const latch = linesOfFile({
+      formatVersion: 3,
+      title: 'Latch',
+      imposed: { vdd: 1.2 },
+      transistors: [
+        ...inverter('M1', 'M3', 'a b', undefined),
+        ...inverter('M2', 'M4', 'b a', 'M1.W'),
+      ],
+      required: { 'V(a)': 0.9 },
+      checks: [{ id: 'state', kind: 'critical', lhs: 'V(a) - V(b)', op: '>=', rhs: 0.3 }],
+    } as FileSheet);
+    const bench = benchWith({ n: current(0.8), p: current(0.9) }, ekvTable());
+    const [, slow] = runConditions(latch, bench.n, [TYPICAL, SLOW], bench.deviceOf, TYPICAL);
+    expect(slow.result!.nodes!.levels.a.level).toBeGreaterThan(1.1);
+    const [errors] = tableErrors(latch, bench.n, SLOW, bench.deviceOf, TYPICAL);
+    expect(errors).not.toHaveProperty('moved');
   });
 
   it('are about a voltage that moved until a transistor is in triode too', () => {

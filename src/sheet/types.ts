@@ -1407,6 +1407,8 @@ export interface SizingReport {
   /** The table this device was sized on, where the device is narrower than one finger of it
    *  (SizeResult.partFinger). */
   partFinger?: string;
+  /** Whether a note says that gm/ID hardly sets the width (SizeResult.steep). Present only where it does. */
+  isSteep?: true;
   /** The small-signal property this sizing took larger for a sensitivity reading (see
    *  EvaluateOptions.perturb): present only where it was applied. */
   perturbed?: { key: string; factor: number };

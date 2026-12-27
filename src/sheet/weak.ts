@@ -4,13 +4,14 @@
 // here, and the slopes of the relations at the design say how far the design moves. Nothing is searched, and no
 // verdict changes. Pure; zero DOM.
 
+import { largestFirst } from '../smallsignal/moves';
 import type { Pass } from './calculate';
 import { fingerChoices } from './fingers';
 import { nodesIn } from './flat';
 import { foundPoint, missesIn, searchedIn, toleranceOf } from './foundpoint';
 import type { HeldDesign } from './held';
 import { SLOPE_OVER, slopesAt } from './step';
-import { addressOf, GROUND, PATH_SEP, type SheetVar } from './types';
+import { addressOf, GROUND, PATH_SEP, type SheetVar, type SizingReport } from './types';
 import { nodeId } from './voltages';
 
 /** How much larger each typed value is taken, as a share of it. */
@@ -54,8 +55,9 @@ interface Loose extends Omit<WeakValue, 'moves' | 'value'> {
 }
 
 /** The nodes and the widths of the top sheet. The width of a transistor in a block is not among them, because the
- *  sheet can't type it. */
-function thatCanMove({ of: { order, circuit } }: Pass): Loose[] {
+ *  sheet can't type it. Neither is one that gm/ID hardly sets, because the note of that transistor says so. */
+function thatCanMove(design: Pass): Loose[] {
+  const { order, circuit } = design.of;
   const { at } = circuit.tree.levels.get('')!;
   if (!('transistors' in at)) return [];
   const nodes = [...nodesIn(at)].flatMap((node): Loose[] => {
@@ -65,16 +67,19 @@ function thatCanMove({ of: { order, circuit } }: Pass): Loose[] {
     const isOpen = !Object.hasOwn(at.levels ?? {}, node);
     return [{ name: `V(${node})`, of: { node }, isOpen, most: MOST_VOLTAGE, read }];
   });
-  const widths = at.transistors.map(({ name, states }): Loose => ({
-    name: `${name}.W`,
-    of: { transistor: name },
-    isOpen: states.W === undefined,
-    most: Math.log(MOST_WIDTH),
-    read: (pass) => {
-      const { report } = pass.sized.get(`${name}${PATH_SEP}`) ?? {};
+  const widths = at.transistors.flatMap(({ name, states }): Loose[] => {
+    const reportIn = (pass: Pass): SizingReport | undefined =>
+      pass.sized.get(`${name}${PATH_SEP}`)?.report;
+    if (reportIn(design)?.isSteep) return [];
+    const read = (pass: Pass): number | undefined => {
+      const report = reportIn(pass);
       return report?.ok ? Math.log(report.W) : undefined;
-    },
-  }));
+    };
+    const isOpen = states.W === undefined;
+    return [
+      { name: `${name}.W`, of: { transistor: name }, isOpen, most: Math.log(MOST_WIDTH), read },
+    ];
+  });
   return [...nodes, ...widths];
 }
 
@@ -131,7 +136,7 @@ export function weakValues(
     const rates = moved.map((pass, i) => {
       return ((read(pass) ?? NaN) - here) / (SLOPE_OVER * toleranceOf(found[i]));
     });
-    const moves = changes
+    const moving = changes
       .map(({ typed, pass, by }) => {
         const alone = (read(pass) ?? NaN) - here;
         return { typed, by: rates.reduce((sum, rate, i) => sum + rate * by[i], alone) };
@@ -139,8 +144,12 @@ export function weakValues(
       .filter(({ typed: { unit, value }, by }) => {
         const own = 'node' in loose.of && unit === 'V' ? TYPED_ERROR * Math.abs(value) : 0;
         return Number.isFinite(by) && Math.abs(by) > OVER_OWN * own;
-      })
-      .sort((a, b) => Math.abs(b.by) - Math.abs(a.by));
+      });
+    const moves = largestFirst(
+      moving,
+      ({ by }) => Math.abs(by),
+      ({ typed }) => typed.name,
+    );
     const [first] = moves;
     if (!first || Math.abs(first.by) <= most) return [];
     const [one, ...more] = moves
@@ -157,8 +166,12 @@ export function weakValues(
 function oneForEachCause(weak: readonly WeakValue[]): WeakValue[] {
   const causes = new Map<string, WeakValue>();
   const rank = ({ of, isOpen }: WeakValue): number => ('node' in of ? 0 : 1) + (isOpen ? 0 : 2);
-  const sorted = [...weak].sort(
-    (a, b) => rank(a) - rank(b) || Math.abs(b.moves[0].by) - Math.abs(a.moves[0].by),
+  const sorted = [0, 1, 2, 3].flatMap((first) =>
+    largestFirst(
+      weak.filter((value) => rank(value) === first),
+      ({ moves: [{ by }] }) => Math.abs(by),
+      ({ name }) => name,
+    ),
   );
   for (const value of sorted) {
     const cause = JSON.stringify(value.moves.map(({ typed }) => typed).sort());

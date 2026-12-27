@@ -580,6 +580,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     ...(res.perturbed ? { perturbed: res.perturbed } : {}),
     ...(res.slopeEnd ? { slopeEnd: { table: table.id.device, ...res.slopeEnd } } : {}),
     ...(res.partFinger ? { partFinger: table.id.device } : {}),
+    ...(res.steep ? { isSteep: true as const } : {}),
     ...(passthrough.length ? { passthrough } : {}),
     ...(isOff ? { off: { ohms: onResistance(size, res.vgs) } } : {}),
     ...reportOn(table, at, res.readerNotes.length > 0),

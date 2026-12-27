@@ -142,6 +142,9 @@ export interface SizeResult {
   /** The sentence that says that the device is narrower than one finger of the table, where it is and
    *  can still be drawn. It is also in `warnings`. */
   partFinger?: string;
+  /** The sentence that says that gm/ID hardly sets the width, where the device is sized from it and that is so. It
+   *  is also in `warnings`. */
+  steep?: string;
   /**
    * The coordinates this sizing was asked for and the table does not hold: `l` (the length), `vgs`
    * (a gate voltage supplied rather than solved), each as one record of what was asked and what
@@ -539,9 +542,9 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // A device where the table gives one gm/ID at several gate voltages is said to be there, however
   // it was sized: the pair that placed it on its gm/ID is a gm/ID, a V*, or a gm and an ID.
   const byGmId = selector === 'gm_id' || selector === 'vstar' || (!selector && q.W === undefined);
-  const note =
-    (isAtRest ? undefined : foldNote(q.table, L, vgs, gm_id, byGmId)) ??
-    (byGmId && q.W === undefined ? steepNote(gm_id, point) : undefined);
+  const fold = isAtRest ? undefined : foldNote(q.table, L, vgs, gm_id, byGmId);
+  const steep = !fold && byGmId && q.W === undefined ? steepNote(gm_id, point) : undefined;
+  const note = fold ?? steep;
   if (note) warnings.push(note);
   const id_w = point.id / Wchar; // current per unit width [A/m], width-invariant
 
@@ -695,6 +698,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     unavailable,
     ...(tooNarrow ? { tooNarrow } : {}),
     ...(partFinger ? { partFinger } : {}),
+    ...(steep ? { steep } : {}),
     fallbacks,
     readerNotes: notes,
     outside,

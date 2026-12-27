@@ -37,6 +37,28 @@ export interface NodeMoves {
   readonly apart?: Move & { readonly node: string };
 }
 
+/** Two moves count as equal where they are closer than this, such as those of the two halves of an amplifier. */
+const SAME = 1e-3;
+
+/** Some things with the largest first. Equal ones (SAME) stand in the order of their names, because the order in
+ *  which a sheet lists its parts must not change a result. */
+export function largestFirst<T>(
+  things: readonly T[],
+  sizeOf: (thing: T) => number,
+  nameOf: (thing: T) => string,
+): T[] {
+  const left = [...things].sort((a, b) => sizeOf(b) - sizeOf(a));
+  const sorted: T[] = [];
+  while (left.length) {
+    const least = (1 - SAME) * sizeOf(left[0]);
+    const smaller = left.findIndex((thing) => sizeOf(thing) < least);
+    const equal = left.splice(0, smaller < 0 ? left.length : smaller);
+    sorted.push(...equal.sort((a, b) => (nameOf(a) < nameOf(b) ? -1 : 1)));
+  }
+  return sorted;
+}
+const sizeOf = ({ by }: Pick<Move, 'by'>): number => Math.abs(by);
+
 const at = (values: NodeValues, node: string): number => values.get(node)?.[0] ?? 0;
 
 /**
@@ -105,10 +127,13 @@ export function nodeMoves(circuit: SheetCircuit): ReadonlyMap<string, NodeMoves>
   };
   /** The moves of a voltage, the largest one first. */
   const sorted = (move: (current: DrainCurrent) => number): Move[] =>
-    currents
-      .map((current) => ({ device: current.part, by: move(current) }))
-      .filter(({ by }) => by !== 0)
-      .sort((a, b) => Math.abs(b.by) - Math.abs(a.by));
+    largestFirst(
+      currents
+        .map((current) => ({ device: current.part, by: move(current) }))
+        .filter(({ by }) => by !== 0),
+      sizeOf,
+      ({ device }) => device,
+    );
   const shareOfGds = (node: string, { device, by }: Move): number => {
     const current = currents.find(({ part }) => part === device)!;
     const v = new Map([...nodes].map((n): [string, Complex] => [n, [moveOf(n, current), 0]]));
@@ -120,16 +145,12 @@ export function nodeMoves(circuit: SheetCircuit): ReadonlyMap<string, NodeMoves>
   };
   const apartIn = (node: string): NodeMoves['apart'] => {
     const others = [...loops.values()].find((all) => all.includes(node)) ?? [];
-    return others
-      .flatMap((other) =>
-        sorted((current) => moveOf(node, current) - moveOf(other, current))
-          .slice(0, 1)
-          .map((move) => ({ ...move, node: other })),
-      )
-      .reduce<NodeMoves['apart']>(
-        (most, move) => (most && Math.abs(most.by) >= Math.abs(move.by) ? most : move),
-        undefined,
-      );
+    const furthest = others.flatMap((other) =>
+      sorted((current) => moveOf(node, current) - moveOf(other, current))
+        .slice(0, 1)
+        .map((move) => ({ ...move, node: other })),
+    );
+    return largestFirst(furthest, sizeOf, (move) => move.node)[0];
   };
   return new Map(
     [...transfer.keys()].flatMap((node): [string, NodeMoves][] => {
@@ -151,9 +172,6 @@ export const isHeldByGds = ({ gds }: NodeMoves): boolean => gds > MOST_SHARE;
 export const isLoose = (moves: NodeMoves): boolean =>
   isHeldByGds(moves) && Math.abs(moves.moves[0].by) > LEAST_MOVE;
 
-/** Two moves count as equal where they are closer than this, such as those of the two halves of an amplifier. */
-const SAME = 1e-3;
-
 /**
  * The nodes of a circuit that only output conductances hold, one for each cause. The first stage of a two-stage
  * amplifier moves with its output. So a node is left out where the transistor that moves it most moves another node
@@ -168,7 +186,11 @@ export function looseNodes(
     Math.abs(moves.get(node)!.moves.find((move) => move.device === device)?.by ?? 0);
   const loose = [...moves].flatMap(([node, of]) => (isLoose(of) ? [node] : []));
   const listed: string[] = [];
-  for (const node of loose.sort((a, b) => Math.abs(most(b).by) - Math.abs(most(a).by))) {
+  for (const node of largestFirst(
+    loose,
+    (name) => sizeOf(most(name)),
+    (name) => name,
+  )) {
     const { device, by } = most(node);
     if (!listed.some((other) => size(other, device) >= (1 - SAME) * Math.abs(by)))
       listed.push(node);
