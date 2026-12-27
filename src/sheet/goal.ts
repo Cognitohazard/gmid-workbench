@@ -5,7 +5,7 @@ import { isSupply } from '@gmid/circuit-drawing';
 import { flatCircuit, transistorsOf } from './flat';
 import { transistorsIn, type LinedSheet } from './lines';
 import { treeOf } from './structure';
-import { GROUND, OWN_DEVICE, sizedDevices, type SheetResult } from './types';
+import { GROUND, sizedDevices, type SheetResult } from './types';
 
 /** W times L of every transistor of the design that `result` is a run of, together [m²].
  *  Undefined where the design has no transistor, or where one of them has no size. `doc` has its blocks
@@ -13,7 +13,7 @@ import { GROUND, OWN_DEVICE, sizedDevices, type SheetResult } from './types';
 export function gateArea(doc: LinedSheet, result: SheetResult): number | undefined {
   const areas = new Map(sizedDevices(result).map((d) => [d.device, d.W * d.L]));
   const area = transistorsIn(doc).reduce(
-    (sum, { device, line }) => sum + ((line && areas.get(device || OWN_DEVICE)) ?? NaN),
+    (sum, { device, line }) => sum + ((line && areas.get(device)) ?? NaN),
     0,
   );
   return area > 0 ? area : undefined;

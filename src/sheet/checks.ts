@@ -89,7 +89,7 @@ export function sourceCheck(
 }
 
 /** How far inside its limit a comparison is, and negative where it fails. A margin so small that
- *  rounding could decide it counts as zero (MARGIN_SNAP_REL), because a spec set by its own givens must not
+ *  rounding could decide it counts as zero (MARGIN_SNAP_REL), because a spec that sets the size must not
  *  coin-flip on it. The verdict wants that margin, and a derivative wants `rawMargin`, the one before it. */
 function signedMargin(
   op: CheckOp,
@@ -235,7 +235,7 @@ function regionCheck(
     return { ...classify(check, 0, point?.vdsat, nearMiss), status: 'fail', needsLoadAt };
   if (!sizing?.ok) return na('the device was not sized');
   if (point?.vds === undefined || !Number.isFinite(point.vds))
-    return na('the drain-source voltage the givens state is not known');
+    return na('the drain-source voltage is not known');
   if (point.vdsat === undefined || !Number.isFinite(point.vdsat))
     return na('the table has no vdsat column', Math.abs(point.vds));
   return classify(check, Math.abs(point.vds), point.vdsat, nearMiss);

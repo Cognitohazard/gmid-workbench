@@ -13,7 +13,7 @@ import { lineText, runSheet, withParams } from '../sheet';
 import type { SheetResult } from '../sheet';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import { readSheet, type FileCheck, type FileParam, type FileSheet } from '../sheet/file';
-import { block, partOf, sheet, table } from '../sheet/library.fixtures';
+import { block, sheet, table, transistorAt } from '../sheet/library.fixtures';
 import { gateArea } from '../sheet/goal';
 import type { LinedSheet } from '../sheet/lines';
 import type { DeviceTable } from '../types';
@@ -69,8 +69,8 @@ const scaledFile = (checks: FileCheck[], params: FileParam[] = [K, GMID]): FileS
 const scaled = (checks: FileCheck[], params?: FileParam[]): LinedSheet =>
   linesOfFile(scaledFile(checks, params));
 /** The gate area of the transistors of a sheet. */
-const areaOf = ({ blocks }: SheetResult): number =>
-  blocks!.reduce((sum, { sizing }) => sum + sizing!.W * sizing!.L, 0);
+const areaOf = ({ transistors }: SheetResult): number =>
+  transistors!.reduce((sum, { values }) => sum + values.W * values.L, 0);
 /** The length at which the gain is `target` at a gm/ID, and the value of `k`. */
 const lengthFor = (target: number, gmid: number): number => (target / gmid - VDS) / VA_PER_L;
 const kFor = (target: number, gmid: number): number => lengthFor(target, gmid) * 1e6;
@@ -654,7 +654,7 @@ describe('the gate area of a design', () => {
     const doc = sheet('otas/five-transistor-ota.json');
     // The tables hold no length of 1 m, so nothing sizes the load and the transistors that wait for it.
     const res = runSheet(withParams(doc, { L_ld: 1 }), table);
-    expect(partOf(res, 'ld').sizing?.ok).not.toBe(true);
+    expect(transistorAt(res, 'ld').sizing?.ok).not.toBe(true);
     expect(gateArea(doc, res)).toBeUndefined();
   });
 });

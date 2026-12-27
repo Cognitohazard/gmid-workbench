@@ -1,6 +1,7 @@
 // What becomes of single entries of a sheet file: which of them are in the result, and what a sweep and
 // the exported netlist make of them.
 
+import { m1Of } from './file.fixtures';
 import { describe, expect, it } from 'vitest';
 import { columnOf } from '../../read';
 import type { DeviceTable } from '../../types';
@@ -36,12 +37,10 @@ it('lists every column of the table at the transistor, also one that only an equ
   const more = ['ueff', 'k'].map((name) => [name, quantities.get('id')!] as const);
   const wide = { ...table, grid: { ...table.grid, quantities: new Map([...quantities, ...more]) } };
   const res = run(sheet({ equations: [{ name: 'U', expr: 'M1.ueff' }] }), wide);
-  const { provides } = res.blocks![0];
+  const { values } = m1Of(res);
   expect(res.values.U).toBeGreaterThan(0);
-  expect(provides.ueff).toBe(res.values.U);
-  expect(Object.values(provides)).toHaveLength(
-    Object.values(run(sheet({}))!.blocks![0].provides).length + 2,
-  );
+  expect(values.ueff).toBe(res.values.U);
+  expect(Object.values(values)).toHaveLength(Object.values(m1Of(run(sheet({}))).values).length + 2);
 });
 
 it.each([-1, '0/0'])(
@@ -195,7 +194,7 @@ describe('a requirement on a column that only the table has', () => {
   it('is met like any other', () => {
     const res = run(requires('M1.vgs - M1.bump'), wide);
     expect(res.verdict!.verdict).toBe('compliant');
-    expect(res.blocks![0].provides.vgs).toBeCloseTo(0.5, 6);
+    expect(m1Of(res).values.vgs).toBeCloseTo(0.5, 6);
   });
 
   it('names a column that the table does not have', () => {

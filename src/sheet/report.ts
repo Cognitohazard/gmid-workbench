@@ -11,7 +11,6 @@ import { type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
 import { flatCircuit, nodesIn, statedAt as firstPlaced, type FlatElement } from './flat';
 import { componentId } from './currents';
-import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { statedAt, valuesAt, type Pass, type Reading } from './calculate';
 import { calculatedAt, checkCalculated } from './calculated';
@@ -29,6 +28,7 @@ import {
   type Origin,
   type StructureFinding,
   type StructureGates,
+  originOfTransistor,
 } from './gate';
 import {
   advisoryValues,
@@ -42,6 +42,8 @@ import {
   withFindings,
   withReasons,
   type SheetPlace,
+  transistorListed,
+  refOfMember,
 } from './items';
 import {
   valuesSet,
@@ -75,10 +77,10 @@ import type {
   TypedValue,
   WithheldOn,
 } from './states';
+import { transistorRef } from './states';
 import {
   DEVICE_NAMES,
   GROUND,
-  OWN_DEVICE,
   PATH_SEP,
   engineSolved,
   failedParams,
@@ -103,6 +105,10 @@ import {
   type SolveRange,
   type Unsearched,
   type VoltageFrom,
+  type LevelResult,
+  type TransistorReport,
+  type TransistorSizing,
+  type TreeReports,
 } from './types';
 
 // ---------------------------------------------------------------------------------------------
@@ -267,7 +273,7 @@ export function stoppedBy(
   const isBeyond = (): boolean =>
     on.beyond?.has(level) === true && relationsOf(graph).get(id)?.kind === 'table';
   if (kind === 'device' && (!levels.get(level)?.table || isBeyond()))
-    return { level, name: OWN_DEVICE };
+    return originOfTransistor(level);
   return (kind === 'param' && on.unfound.get(`${path}${name}`)) || on.gates.withheld.get(id);
 }
 
@@ -283,9 +289,9 @@ export const spanOf = ({ p }: Pick<Solved, 'p'>, lo: number, hi: number): string
 /** One sheet as a calculation leaves it. */
 export interface LevelReport {
   /** The calculation alone, which a search of one of its params reads. */
-  readonly pass: SheetResult;
+  readonly pass: LevelResult;
   /** It with how the searches of its params ended, its held expressions, its items and its verdict. */
-  readonly res: SheetResult;
+  readonly res: LevelResult;
   /** The sheet or the line with the values that its parent sets. */
   readonly at: LinedSheet | TransistorLine;
 }
@@ -452,11 +458,11 @@ export class Report {
   private originOfDevice(level: CircuitLevel): Origin | undefined {
     const { path } = level;
     const report = this.pass.sized.get(path)?.report;
-    if (report?.loop || report?.exchanged) return { level: path, name: OWN_DEVICE };
+    if (report?.loop || report?.exchanged) return originOfTransistor(path);
     const gate = this.on.gates.withheld.get(`d:${path}W`);
     if (gate) return gate;
     if (!report || report.ok) return undefined;
-    if (report.outside?.length) return { level: path, name: OWN_DEVICE };
+    if (report.outside?.length) return originOfTransistor(path);
     const above = this.notGiven(level);
     if (above) return above;
     if (this.saysNothingMore(level)) return { level: path, name: STRUCTURE };
@@ -889,8 +895,7 @@ export class Report {
     if (!report.ok && !report.outside?.length && this.notGiven(level)) return;
     if (report.ok) {
       for (const w of level.names?.notes ?? []) say(w);
-      for (const message of notes)
-        say({ rule: 'sheet-givens', severity: 'warning', message, location: 'givens' });
+      for (const message of notes) say({ rule: 'sheet-transistor', severity: 'warning', message });
       return;
     }
     const reading =
@@ -898,10 +903,9 @@ export class Report {
     if (reading) this.explain(reading, `given ${report.given}`, say);
     say(
       {
-        rule: 'sheet-givens',
+        rule: 'sheet-transistor',
         severity: 'error',
         message: report.error as string,
-        location: 'givens',
       },
       reading && { reading },
     );
@@ -1005,23 +1009,32 @@ export class Report {
       // why it has none. So does the sheet's own item for what the structure gate withholds and what
       // the parent does not give.
       const cause = seenFrom(from, path);
-      if (cause === STRUCTURE || of.names.place.params.some((p) => p.name === w.symbol)) return;
+      if (
+        (cause === STRUCTURE && !from.isTransistor) ||
+        of.names.place.params.some((p) => p.name === w.symbol)
+      )
+        return;
       warnings.push({ ...w, cause });
     };
     const checks = this.findings(level, say, (b) => {
       for (const w of this.reportOf(b).res.warnings) warnings.push(blockWarning(b, w));
     });
-    const blocks = place.members.map((m) => this.blockReport(level, m));
+    const members = place.members.map((m) => this.memberReport(level, m));
+    const transistors = members.flatMap((m) => m.transistor ?? []);
+    const blocks = members.flatMap((m) => m.block ?? []);
     const withheld = this.withheldAt(level);
     const solving = this.on.sheets.get(path);
     const gate = this.on.gates.levels.get(path);
     const calculated = calculatedAt(this.pass, path);
-    const pass: SheetResult = {
+    const sizing = this.sizingOf(level);
+    const pass: LevelResult = {
       values: { ...valuesAt(this.pass, path) },
-      sizing: this.sizingOf(level),
+      ...(sizing ? { sizing } : {}),
       checks,
       warnings,
-      ...(place.members.length ? { blocks } : {}),
+      ...(transistors.length ? { transistors } : {}),
+      ...(blocks.length ? { blocks } : {}),
+      below: members.flatMap((m) => m.items),
       ...(withheld.size
         ? { withheld: Object.fromEntries([...withheld].map(([n, o]) => [n, seenFrom(o, path)])) }
         : {}),
@@ -1096,33 +1109,44 @@ export class Report {
     return sheet;
   }
 
-  /** One block or named transistor as the sheet that holds it reports it. */
-  private blockReport(parent: CircuitLevel, member: Member): SheetBlockReport {
+  /** One transistor or block as the sheet that holds it reports it, with its items as that sheet names
+   *  them. */
+  private memberReport(parent: CircuitLevel, member: Member): MemberReport {
     const unread = parent.unread.get(member);
     if (unread) return unreadReport(member, unread);
     const level = this.levelAt(`${parent.path}${member.name}${PATH_SEP}`) as CircuitLevel;
     const { name } = member;
-    const { title } = level.place;
     const { res } = this.reportOf(level);
-    const columns = isLine(level.at) ? res.sizing?.passthrough : undefined;
-    const provides: Record<string, number> = {};
-    for (const k of [...level.place.provides, ...(columns ?? [])])
-      if (Number.isFinite(own(res.values, k))) provides[k] = res.values[k];
-    return {
+    const items = res.items ?? [];
+    if (isLine(member)) {
+      const { sizing, checks, calculated } = res;
+      const transistor: TransistorReport = {
+        name,
+        status: 'ok',
+        values: numbersOf(level.place.provides, res),
+        ...(sizing ? { sizing: restsOn(sizing) } : {}),
+        checks,
+        ...(calculated ? { calculated } : {}),
+      };
+      return { transistor: transistorListed(transistor, items), items };
+    }
+    const provided = level.place.provides.filter((k) => Number.isFinite(own(res.values, k)));
+    const block: SheetBlockReport = {
       name,
-      title,
-      ...(res.sizing ? { sizing: res.sizing } : {}),
-      provides,
-      ...(!isLine(level.at) ? { values: res.values } : {}),
+      title: level.place.title,
+      provides: Object.fromEntries(provided.map((k) => [k, res.values[k]])),
+      values: res.values,
       ...(res.calculated ? { calculated: res.calculated } : {}),
       checks: res.checks,
+      ...(res.transistors ? { transistors: res.transistors } : {}),
       ...(res.blocks ? { blocks: res.blocks } : {}),
       ...(res.solve ? { solve: res.solve } : {}),
       ...(res.solved ? { solved: res.solved } : {}),
       ...(res.imposed ? { imposed: res.imposed } : {}),
       ...(res.required ? { required: res.required } : {}),
-      ...(res.items ? { items: res.items } : {}),
+      items,
     };
+    return { block, items: under(name, items) };
   }
 
   /** The own sheet item of a block that its parent leaves without a value (NoValue), by the
@@ -1134,7 +1158,7 @@ export class Report {
     const none = this.missingFor(level);
     if (!parent || !none.length) return undefined;
     const sheet: ItemRef = isLine(level.at)
-      ? { kind: 'device', path: [], name: OWN_DEVICE }
+      ? transistorRef(level.at.name)
       : { kind: 'sheet', path: [], name: '' };
     const inputs = { inputs: none.map((x) => x.key) };
     for (const { expr } of none) {
@@ -1223,14 +1247,12 @@ export class Report {
     const { kind, at } = this.pass.of.circuit.tree.meaning(name, parent.path);
     const block = splitProvide(name)?.[0];
     if (block !== undefined && parent.place.members.some((m) => m.name === block))
-      return { kind: 'sheet', path: [block], name: '' };
+      return refOfMember(parent.at, block);
     const p = kind === 'param' && at.params.find((q) => q.name === name);
     if (p) return { kind: paramKind(p), path: [], name };
     if (kind === 'equation') return { kind: 'value', path: [], name };
     if (kind === 'value' && isConstantName(name) && !Object.hasOwn(values, name)) return 'constant';
-    return kind !== 'nothing' && at.line
-      ? { kind: 'device', path: [], name: OWN_DEVICE }
-      : undefined;
+    return kind !== 'nothing' && at.line ? transistorRef(at.line.name) : undefined;
   }
 
   /**
@@ -1378,7 +1400,7 @@ export class Report {
     const { contradiction: found } = leftOut ? {} : this.bounds;
     if (found?.path !== path) return undefined;
     const { nearest: value, typed } = found;
-    const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
+    const ref = transistorRef(this.levelAt(path)!.line!.name);
     const flows = this.flowsAt(path);
     const ends = flows ? this.typedAt(path, this.bounds.drawnBetween(path)!) : [];
     const once = new Map([...typed, ...ends].map((x) => [x.name, x]));
@@ -1428,7 +1450,7 @@ export class Report {
     const typed = this.typedAt(path, ends);
     // The message gives V_DS with the sign that the table and the result have.
     const value = tree.endsOf(`d:${path}vds`)?.[0] === ends[0] ? -past : past;
-    const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
+    const ref = transistorRef(this.levelAt(path)!.line!.name);
     const data = { why: 'negative', value, unit: 'V', typed } as const;
     return [{ ref, cause: { kind: 'impossible', data } }];
   }
@@ -1568,22 +1590,40 @@ export class Report {
    * counts what its own blocks found. Where the circuit's point is not `sized`, nothing is walked or
    * checked, and each block that would have run its own check reports that it was not evaluated (see
    * unwalkedReport). A block's findings are attributed to its path and follow the circuit's own warnings.
-   * Each one also fails an item of the block, which every block above it lists. `keep` asks for the full
-   * operating point of each sized transistor (SheetBlockReport.point), and for how each value was calculated
-   * (EvaluateOptions.calculated).
+   * Each one also fails an item of the block, which every block above it lists. `keep` asks for how each
+   * value was calculated (EvaluateOptions.calculated).
    */
   withWiring(
-    res: SheetResult,
+    res: LevelResult,
     sized: boolean,
     settings: Settings,
-    keep: { readonly operatingPoint?: boolean; readonly calculated?: boolean | 'checks' } = {},
-  ): SheetResult {
+    keep: { readonly calculated?: boolean | 'checks' } = {},
+  ): LevelResult {
     const { top } = this.pass.of.circuit;
-    const own = (r: SheetResult): SheetResult =>
+    const own = (r: LevelResult): LevelResult =>
       sized ? withWiring(this.pass, top, r, settings) : withoutWiring(top, r);
     const ofValues = keep.calculated === true;
+    /** The transistors of a level with how each of their values and checks was calculated. */
+    const transistorsOf = (
+      above: CircuitLevel,
+      { transistors }: TreeReports,
+    ): Pick<SheetResult, 'transistors'> =>
+      transistors
+        ? {
+            transistors: transistors.map((t) => {
+              const level = this.levelAt(`${above.path}${t.name}${PATH_SEP}`);
+              return level
+                ? { ...t, ...this.calculatedOf(level, t, ofValues ? t.values : undefined) }
+                : t;
+            }),
+          }
+        : {};
     if (keep.calculated)
-      res = { ...res, ...this.calculatedOf(top, res, ofValues ? res.values : undefined) };
+      res = {
+        ...res,
+        ...this.calculatedOf(top, res, ofValues ? res.values : undefined),
+        ...transistorsOf(top, res),
+      };
     if (!res.blocks?.length) return own(res);
     const extra: QAWarning[] = [];
     const visit = (
@@ -1593,16 +1633,19 @@ export class Report {
     ): SheetBlockReport[] =>
       reports.map((report, i) => {
         const here = [...path, report.name];
-        const level = above?.below.find((b) => b.member === above.place.members[i]);
+        const member = above?.place.members.filter((m) => !isLine(m))[i];
+        const level = above?.below.find((b) => b.member === member);
         const below = report.blocks ? visit(level, report.blocks, here) : undefined;
-        let out: SheetBlockReport = below ? { ...report, blocks: below } : report;
+        let out: SheetBlockReport = { ...report, ...(below ? { blocks: below } : {}) };
         /** The findings this block's own wiring check raised. */
         let found: readonly QAWarning[] = [];
         const at = level && this.reportOf(level);
-        if (keep.operatingPoint && at && out.sizing?.ok)
-          out = { ...out, point: operatingPointOf(at.res.values, out.sizing) };
         if (keep.calculated && at && level)
-          out = { ...out, ...this.calculatedOf(level, out, ofValues ? at.res.values : undefined) };
+          out = {
+            ...out,
+            ...this.calculatedOf(level, out, ofValues ? at.res.values : undefined),
+            ...transistorsOf(level, out),
+          };
         // The report the check would have written, saying it did not run: none where the parent's
         // walk covers the block, or where the block is read only for its device point.
         if (level && !sized) out = withoutWiring(level, out);
@@ -1627,22 +1670,15 @@ export class Report {
           out = {
             ...out,
             items: resolveWithheld(
-              withFindings(
-                [
-                  ...out.items.filter((i) => i.path.length === 0),
-                  ...(out.blocks ?? []).flatMap((b) => under(b.name, b.items ?? [])),
-                ],
-                found,
-                at?.at,
-                'evaluation',
-              ),
+              withFindings(withBlockItems(out.items, out.blocks), found, at?.at, 'evaluation'),
               here.join(PATH_SEP) + PATH_SEP,
             ),
           };
         return out;
       });
     const blocks = visit(this.levelAt(''), res.blocks, []);
-    return own({ ...res, blocks, warnings: [...res.warnings, ...extra] });
+    const below = res.below && withBlockItems(res.below, blocks);
+    return own({ ...res, blocks, below, warnings: [...res.warnings, ...extra] });
   }
 }
 
@@ -1659,13 +1695,12 @@ const own = (rec: Readonly<Record<string, number>>, key: string): number | undef
 const same = (a: ItemRef, b: ItemRef): boolean =>
   a.kind === b.kind && a.name === b.name && a.path.join(PATH_SEP) === b.path.join(PATH_SEP);
 
-/** The item of a level that an origin is: the param, the transistor or the sheet itself, or the sheet
- *  of the block below that it lies in. */
-function refOf(from: Origin, { path, place }: CircuitLevel): ItemRef {
+/** The item of a level that an origin is: the param or the sheet itself, or the transistor or the block
+ *  below that it lies in. */
+function refOf(from: Origin, { path, place, at }: CircuitLevel): ItemRef {
   const cause = seenFrom(from, path);
   if (cause === STRUCTURE) return { kind: 'sheet', path: [], name: '' };
-  if (from.level !== path) return { kind: 'sheet', path: cause.split(PATH_SEP), name: '' };
-  if (cause === OWN_DEVICE) return { kind: 'device', path: [], name: OWN_DEVICE };
+  if (from.level !== path) return refOfMember(at, cause);
   const p = place.params.find((q) => q.name === cause);
   return { kind: p ? paramKind(p) : 'search', path: [], name: cause };
 }
@@ -1687,63 +1722,72 @@ function blockWarning({ member, place }: CircuitLevel, w: QAWarning): QAWarning 
 // Parts of a report
 // ---------------------------------------------------------------------------------------------
 
-/** The report of a transistor or a block that is not evaluated: one item, its own sheet item, failed as not
- *  read. */
-function unreadReport(
-  member: Member,
-  { message, device, notParams }: UnreadMember,
-): SheetBlockReport {
-  const at = belowOf(member);
-  const where = member.name;
+/** The report of a member of a sheet, and its items as the sheet names them. */
+interface MemberReport {
+  readonly transistor?: TransistorReport;
+  readonly block?: SheetBlockReport;
+  readonly items: readonly Item[];
+}
+
+/** The report of a transistor or a block that is not evaluated: its item, failed as not read. */
+function unreadReport(member: Member, { message, device, notParams }: UnreadMember): MemberReport {
+  const { name } = member;
+  const cause: Cause = {
+    kind: 'not-read',
+    data: {
+      where: name,
+      message,
+      entry: 'block',
+      ...(device ? { device } : {}),
+      ...(notParams
+        ? { field: { name: 'params', key: notParams[0], problem: 'unknown-name' } }
+        : {}),
+    },
+  };
+  if (isLine(member))
+    return {
+      transistor: { name, status: 'failed', values: {}, checks: [] },
+      items: [{ ...transistorRef(name), status: 'failed', cause }],
+    };
+  const items: Item[] = [{ kind: 'sheet', path: [], name: '', status: 'failed', cause }];
   return {
-    name: where,
-    title: at ? placeOf(at).title : '',
-    provides: {},
-    checks: [],
-    items: [
-      {
-        kind: 'sheet',
-        path: [],
-        name: '',
-        status: 'failed',
-        cause: {
-          kind: 'not-read',
-          data: {
-            where,
-            message,
-            entry: 'block',
-            ...(device ? { device } : {}),
-            ...(notParams
-              ? { field: { name: 'params', key: notParams[0], problem: 'unknown-name' } }
-              : {}),
-          },
-        },
-      },
-    ],
+    block: { name, title: member.doc?.title ?? '', provides: {}, checks: [], items },
+    items: under(name, items),
   };
 }
 
-/** Every quantity a device's table gives at its point, base and derived, in the namespace's order. */
-const POINT_KEYS: readonly string[] = [
-  ...new Set([...BASE_QUANTITIES.map((q) => q.key), ...DERIVED_QUANTITIES.map((q) => q.key)]),
-];
+/** The items of a sheet with those of its blocks as the blocks list them, each in its place. */
+function withBlockItems(items: readonly Item[], blocks: readonly SheetBlockReport[] = []): Item[] {
+  const left = new Map(blocks.map((b) => [b.name, b]));
+  const names = new Set(left.keys());
+  return items.flatMap((i): readonly Item[] => {
+    const [name] = i.path;
+    if (name === undefined || !names.has(name)) return [i];
+    const block = left.get(name);
+    left.delete(name);
+    return block ? under(name, block.items ?? []) : [];
+  });
+}
 
-/**
- * A sized device's full operating point, read from the values of the evaluation that sized it:
- * every namespace quantity, base and derived, and every pass-through column the sizing read (see
- * SizingReport.passthrough), that has a finite value. The quantities are the ones the sizing
- * gives, so the point is exactly what the sheet's equations read.
- */
-export function operatingPointOf(
-  values: Readonly<Record<string, number>>,
-  sizing: Pick<SizingReport, 'passthrough'>,
+/** What the numbers of a transistor rest on (TransistorReport.sizing). */
+function restsOn(sizing: SizingReport): TransistorSizing {
+  const { W: _W, L: _L, Wf: _Wf, vgs: _vgs, id: _id, bias: _bias, ...rest } = sizing;
+  return rest;
+}
+
+/** The numbers of a transistor (TransistorReport.values): each of `names` that has one, each column of its
+ *  table that the sizing read, and what is known of its size and its voltages where it has no size. */
+function numbersOf(
+  names: readonly string[],
+  { values, sizing }: LevelResult,
 ): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const k of [...POINT_KEYS, ...(sizing.passthrough ?? [])]) {
-    const v = values[k];
-    if (v !== undefined && Number.isFinite(v)) out[k] = v;
-  }
-  return out;
+  const { W, L, Wf, vgs, id, bias, passthrough = [] } = sizing ?? {};
+  const read = [...names, ...passthrough].map((k) => [k, own(values, k)] as const);
+  return Object.fromEntries(
+    [...Object.entries({ W, L, Wf, id, vgs, ...bias }), ...read].filter(
+      (x): x is [string, number] => Number.isFinite(x[1]),
+    ),
+  );
 }
 
 /** What in a sheet's own math reads the table's temperature scalars, `T` and `UT` (see
@@ -1793,9 +1837,9 @@ function failedWith(res: SheetResult, failure: SolveFailure, cause?: string): Sh
 /** The evaluation with its item list and the verdict the list gives (SheetResult.items). */
 export const withItems = (
   sheet: LinedSheet | TransistorLine,
-  res: SheetResult,
+  res: LevelResult,
   place: SheetPlace,
-): SheetResult => {
+): LevelResult => {
   const items = withFindings(itemsOf(sheet, res, place), res.warnings, sheet, 'evaluation');
   const resolved = resolveWithheld(items, place.path);
   return {

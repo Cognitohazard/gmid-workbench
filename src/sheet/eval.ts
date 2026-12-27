@@ -39,6 +39,7 @@ import {
   type SimplificationCost,
   type SimplificationRead,
   type SimplifiedReport,
+  type LevelResult,
 } from './types';
 import { openCapacitances } from './capacitance';
 import { nameInFile, type Level } from './meaning';
@@ -105,7 +106,7 @@ import { betweenLengthsLines, lineText, outsideMessage, refusedIn } from './desc
 import { quantityText } from './quantity';
 import { NO_WARN, evalFinite } from './scalar';
 import {
-  blockLists,
+  listedReports,
   runVerdict,
   endVerdict,
   notCalculated,
@@ -123,7 +124,7 @@ import {
 import { unitOfRelation } from './units';
 import { partFingerWarnings } from './widths';
 import { unwalkedReport } from './wiring';
-import type { SheetBlockReport, RangePoint, CornerKey, RangeEndReport, SheetResult } from './types';
+import type { RangePoint, CornerKey, RangeEndReport, SheetResult } from './types';
 import {
   separatedBy,
   declaresSimplification,
@@ -572,7 +573,7 @@ export function solveSheet(
     : { res: centre };
   notes.push(...readerWarnings(doc, res));
   // A sized design keeps its widths at each condition it is checked at.
-  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(res));
+  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
   return {
     res: { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) },
     solution,
@@ -612,14 +613,10 @@ function inTypedRanges<T extends Calculated>(
 export interface EvaluateOptions extends SolveOptions {
   /** The tolerances and caps to evaluate under (see Settings). Absent: DEFAULT_SETTINGS. */
   settings?: Settings;
-  /** Keep each sized block's full operating point on its report (SheetBlockReport.point). Asked for
-   *  by the run a designer reads, the design where it is sized; left off by sweeps, held conditions
-   *  and range ends, which would otherwise hold one point per device per evaluation. */
-  operatingPoint?: boolean;
   /** Keep how each value and each margin was calculated (SheetResult.calculated, CheckResult.calculated).
-   *  Asked for by the run that a designer reads. It is apart from `operatingPoint` because the many runs
-   *  that measure the error of the tables read points, and would take about 50 % longer with it. `checks`
-   *  keeps it for the checks alone, as each end of the operating range and each held condition does. */
+   *  Asked for by the run that a designer reads. The many runs that measure the error of the tables would
+   *  take about 50 % longer with it. `checks` keeps it for the checks alone, as each end of the operating
+   *  range and each held condition does. */
   calculated?: boolean | 'checks';
   /** Find where the current of a transistor turns round on the way to an end of an operating range that has no
    *  design (CurrentTurn). Asked for by the run that a designer reads. */
@@ -758,18 +755,18 @@ function resultOfSolution(
   // A corner check asks a design that was sized elsewhere, so its design point is read as a range
   // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it.
-  const top = (of: SheetResult): SheetResult => {
+  const top = ({ below: _below, ...of }: LevelResult): SheetResult => {
     // A run that holds values is no design, so it has nothing to give.
     const isDesign = !opts.imposed && !opts.perturb;
     const r = withOtherPoints(isDesign ? withRequired(of, circuit, stands(of)) : of, solution);
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };
-    const lists = blockLists(doc, r.items, r.blocks, asked);
-    const blocks = lists && simple ? withSimplificationReads(simple, lists) : lists;
+    const lists = listedReports(r.items, r, asked);
+    const reports = simple ? withSimplificationReads(simple, lists) : lists;
     const listed = {
       ...r,
       warnings: standingFindings(doc, r.items ?? [], r.warnings),
-      ...(blocks ? { blocks } : {}),
+      ...reports,
     };
     if (opts.cornerCheck === true) {
       const { verdict: _v, designPoint: _p, ...rest } = listed;
@@ -907,7 +904,7 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
     (i.kind === 'search' &&
       !(i.path.length === 0 && refused.includes(i.name)) &&
       !unread.includes([...i.path, i.name].join(PATH_SEP))) ||
-    i.kind === 'device';
+    i.kind === 'transistor';
   const items = (res.items ?? []).filter(isListed);
   const values = Object.fromEntries(
     Object.entries(solvedValuesIn(res)).filter(([n]) => !refused.includes(n)),
@@ -1008,33 +1005,37 @@ function unmetIn(
 }
 
 /**
- * The top result's blocks, each with how the simplified circuit reads its device
- * (SheetBlockReport.simplification): the declaration that covers it, and whether it is
- * diode-connected as stated, because no declaration changes how such a device is read.
+ * The reports of a result, each transistor with how the simplified circuit reads it
+ * (TransistorReport.simplification): the declaration that covers it, and whether it is
+ * diode-connected as stated, because no declaration changes how such a transistor is read.
  */
 function withSimplificationReads(
   simplified: Pick<Simplified, 'circuit' | 'reads'>,
-  blocks: readonly SheetBlockReport[],
+  { transistors, blocks }: Pick<SheetResult, 'transistors' | 'blocks'>,
   path = '',
-): SheetBlockReport[] {
-  return blocks.map((r) => {
-    const here = `${path}${r.name}${PATH_SEP}`;
-    const level = simplified.circuit.levels.get(here);
-    if (!level) return r;
-    const { place, cover } = level;
-    return {
-      ...r,
-      ...(r.blocks ? { blocks: withSimplificationReads(simplified, r.blocks, here) } : {}),
-      ...(place.line
-        ? {
-            simplification: {
-              read: cover ? (simplified.reads.get(cover) as SimplificationRead) : null,
-              diode: place.line.diode === true,
-            },
-          }
-        : {}),
-    };
-  });
+): Pick<SheetResult, 'transistors' | 'blocks'> {
+  const levelOf = ({ name }: { name: string }) =>
+    simplified.circuit.levels.get(`${path}${name}${PATH_SEP}`);
+  return {
+    ...(transistors
+      ? {
+          transistors: transistors.map((t) => {
+            const { place, cover } = levelOf(t) ?? {};
+            if (!place?.line) return t;
+            const read = cover ? (simplified.reads.get(cover) as SimplificationRead) : null;
+            return { ...t, simplification: { read, diode: place.line.diode === true } };
+          }),
+        }
+      : {}),
+    ...(blocks
+      ? {
+          blocks: blocks.map((b) => {
+            const level = levelOf(b);
+            return level ? { ...b, ...withSimplificationReads(simplified, b, level.path) } : b;
+          }),
+        }
+      : {}),
+  };
 }
 
 /** Where the full circuit's own solved params start: the simplified circuit's values, where it
@@ -1369,6 +1370,7 @@ function runRangeEnd(
     corner: cornerOf(rangeEnd, over),
     set: over,
     checks: res.checks,
+    ...(res.transistors ? { transistors: res.transistors } : {}),
     ...(res.blocks ? { blocks: res.blocks } : {}),
     // A run with an error leaves values that are no solution at this end.
     solved: err === undefined ? { ...res.solved } : {},

@@ -5,6 +5,7 @@
 // the demo model retagged, and every numeric expectation is derived from the model's closed
 // forms — gm/gds = (gm/ID)·VA with VA = VA_PER_L·L — never read back off the engine.
 
+import { devicesIn } from '../sheet/types';
 import { conditionOf } from '../condition';
 import { findingLines, lineText, verdictText } from '../sheet/describe';
 import { conditionIssueText, issueFindings, pointReason } from './describe';
@@ -1218,13 +1219,13 @@ describe('runCondition', () => {
     expect([tt.state, ss.state, resized.state]).toEqual(['evaluated', 'evaluated', 'evaluated']);
     if (tt.state !== 'evaluated' || ss.state !== 'evaluated' || resized.state !== 'evaluated')
       return;
-    const [wTt, wHeld, wResized] = [tt, ss, resized].map((r) => m1Of(r.result).sizing!.W);
+    const [wTt, wHeld, wResized] = [tt, ss, resized].map((r) => m1Of(r.result).values.W);
     expect(wResized / wTt).toBeCloseTo(2, 6); // what a per-condition re-size would have built
-    expect(m1Of(resized.result).sizing!.vgs).toBeCloseTo(m1Of(tt.result).sizing!.vgs, 9);
+    expect(m1Of(resized.result).values.vgs).toBeCloseTo(m1Of(tt.result).values.vgs, 9);
     expect(ss.design).toBe('checked');
     expect(wHeld).toBe(wTt); // to the last bit: this is the tt transistor
-    expect(m1Of(ss.result).sizing!.id).toBe(m1Of(tt.result).sizing!.id); // the authored current, unchanged
-    expect(m1Of(ss.result).sizing!.vgs).toBeGreaterThan(m1Of(tt.result).sizing!.vgs);
+    expect(m1Of(ss.result).values.id).toBe(m1Of(tt.result).values.id); // the authored current, unchanged
+    expect(m1Of(ss.result).values.vgs).toBeGreaterThan(m1Of(tt.result).values.vgs);
     expect(tt.result.values.eff).toBeCloseTo(12, 9);
     expect(ss.result.values.eff).toBeLessThan(12);
     // The sheet's gain check reads A, which no equation here defines: every number is there, so
@@ -1252,7 +1253,7 @@ describe('runCondition', () => {
     ]);
     const tt = runCondition(doc, device, key('tt'), noDevices);
     expect(runs[0]).toEqual(tt);
-    expect(m1Of(runs[1].result!).sizing!.W).toBe(m1Of(tt.result!).sizing!.W);
+    expect(m1Of(runs[1].result!).values.W).toBe(m1Of(tt.result!).values.W);
   });
 
   it('takes a single condition as its own base', () => {
@@ -1534,11 +1535,7 @@ describe('runCondition', () => {
     // and every point has the same verdict.
     const device = soleDevice([retag(libTable, 'tt', 27), retag(libTable, 'ss', -40)]);
     const widths = (r: ConditionRun): unknown => {
-      const walk = (n: { sizing?: { W: number }; blocks?: readonly unknown[] }): unknown => [
-        n.sizing?.W,
-        (n.blocks ?? []).map((c) => walk(c as never)),
-      ];
-      return r.result ? walk(r.result as never) : undefined;
+      return r.result && devicesIn(r.result, ({ values }, device) => [[device, values.W]]);
     };
     let held = 0;
     for (const { file, doc } of loadLibrary()) {
@@ -1583,8 +1580,8 @@ describe('runCondition', () => {
     /** A transistor of the sheet, with the gm/ID that the demo model has at its gate-source voltage. The
      *  fast process scales gm and the current alike, so one closed form serves both. */
     const transistor = (r: SheetResult, name: string) => {
-      const { vgs, id, W, L, bias } = block(r, name);
-      return { gmId: gmIdDemo(vgs - BODY_FACTOR * (bias?.vsb ?? 0), L), id, W, L };
+      const { vgs, id, W, L, vsb = 0 } = block(r, name);
+      return { gmId: gmIdDemo(vgs - BODY_FACTOR * vsb, L), id, W, L };
     };
 
     it.each([
@@ -1711,7 +1708,7 @@ describe('runCondition', () => {
     expect(entry).toBeDefined();
     if (!entry) return;
     // Both of its devices state a drain voltage, so the conditions carry a vds sweep: a device
-    // is sized only on a table that has the sweeps its givens use.
+    // is sized only on a table that has the sweeps its line uses.
     const withDrain = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.05 } });
     const device = soleDevice([
       retag(withDrain, 'tt', 27),
@@ -2791,9 +2788,11 @@ describe('the verdict of a point beside its completeness', () => {
     ]);
     expect(isComplete(run.result!)).toBe(false);
     expect(
-      incompleteOn(run.result!.items!).find((i) => i.status === 'failed' && i.kind === 'device'),
+      incompleteOn(run.result!.items!).find(
+        (i) => i.status === 'failed' && i.kind === 'transistor',
+      ),
     ).toMatchObject({
-      name: 'givens',
+      name: 'out',
       cause: { kind: 'outside-table', data: { quantity: 'vds' } },
     });
     const agg = aggregateConditionRuns([run]);

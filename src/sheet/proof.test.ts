@@ -371,7 +371,7 @@ describe('the sentences of a proof', () => {
           { error: 0.02 },
           {},
           { gap: { why: 'two-points', axis: 'vsb', table: 'nfet', devices: ['inr'] } },
-          { gap: { why: 'first-step', axis: 'vds', step: 0.05, devices: ['givens'] } },
+          { gap: { why: 'first-step', axis: 'vds', step: 0.05, devices: ['M1'] } },
           { gap: { why: 'no-result', axis: 'l' } },
         ] as const
       ).flatMap((more): ProofReason[] => [

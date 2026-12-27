@@ -2971,7 +2971,7 @@ for example `lhs` or `param`. A range reads `from 0.2 V to 0.9 V`, with the same
 place:
 
 - `lhs` and `rhs` become the left side and the right side, or the name of each side.
-- `givens` becomes the device of this sheet.
+- `givens` becomes the transistor by its name.
 - `param` becomes the name of the value alone.
 - `override` becomes the value that the parent sheet gives.
 - `probe` becomes a trial value.

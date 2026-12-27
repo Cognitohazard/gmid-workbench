@@ -50,8 +50,8 @@ import {
   type ListedPoint,
   type OperatingPointsReport,
   type RangeEndReport,
-  type SheetBlockReport,
   type SheetResult,
+  type TreeReports,
 } from './types';
 
 /** The table error of a check: of each side, and of the margin between them. The margin has its own
@@ -115,18 +115,23 @@ function numbersIn(res: SheetResult, typed: readonly Item[]): PointNumbers {
   const read = (of: readonly CheckResult[], path: string): void => {
     for (const c of of) if (Number.isFinite(c.rawMargin)) checks.set(childPath(path, c.id), c);
   };
-  const walk = (blocks: readonly SheetBlockReport[] | undefined, path: string): void => {
-    for (const b of blocks ?? []) {
+  const walk = ({ transistors = [], blocks = [] }: TreeReports, path: string): void => {
+    for (const t of transistors) {
+      const at = childPath(path, t.name);
+      for (const [name, v] of Object.entries(t.values)) put(childPath(at, name), v);
+      read(t.checks, at);
+    }
+    for (const b of blocks) {
       const at = childPath(path, b.name);
-      for (const from of [b.point, b.provides, b.solved])
+      for (const from of [b.provides, b.solved])
         for (const [name, v] of Object.entries(from ?? {})) put(childPath(at, name), v);
       read(b.checks, at);
-      walk(b.blocks, at);
+      walk(b, at);
     }
   };
   for (const [name, v] of Object.entries(res.values)) put(name, v);
   read(res.checks, '');
-  walk(res.blocks, '');
+  walk(res, '');
   return { values, checks };
 }
 
@@ -400,12 +405,16 @@ function isLeft(design: HeldDesign, point: PointRun): boolean {
 }
 
 /** Where each transistor of an evaluated design is read. */
-const spansOf = ({ tables }: HeldDesign, res: SheetResult): DeviceSpan[] =>
-  devicesIn(res, (sizing, device) => {
-    const table = tables.get(device);
-    const at = (axis: string): number | undefined => readAt(sizing, axis);
-    return table && sizing.ok ? [{ device, table, closest: at, other: at }] : [];
+function spansOf({ tables }: HeldDesign, res: SheetResult): DeviceSpan[] {
+  const transistors = new Map(devicesIn(res, (t, device) => [[device, t] as const]));
+  return [...tables].flatMap(([device, table]) => {
+    const { sizing, values } = transistors.get(device) ?? {};
+    if (!sizing?.ok || !values) return [];
+    const read = { L: values.L, vgs: values.vgs, bias: values, channel: sizing.channel };
+    const at = (axis: string): number | undefined => readAt(read, axis);
+    return [{ device, table, closest: at, other: at }];
   });
+}
 
 export const noErrors = (why: 'no-design' | 'no-answer'): PointTableErrors => ({
   values: {},

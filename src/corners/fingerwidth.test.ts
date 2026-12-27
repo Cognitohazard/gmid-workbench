@@ -131,9 +131,9 @@ describe('a design with transistors of two finger widths', () => {
   });
 
   it('sizes the tail on the table of the other finger width', () => {
-    const { W, L, id, bias } = sizes(both).get('M5')!;
+    const { W, L, id, vds } = sizes(both).get('M5')!;
     const table = NARROW.find((t) => sameCondition(conditionKeyOf(t.id), TT))!;
-    const at = { ...table, grid: sliceGrid(table.grid, { vds: bias!.vds!, vsb: 0 }) };
+    const at = { ...table, grid: sliceGrid(table.grid, { vds, vsb: 0 }) };
     near(W!, sizeDevice({ table: at, L: L!, id, gm_id: 12 }).W);
   });
 

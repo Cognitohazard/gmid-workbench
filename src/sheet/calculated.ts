@@ -63,7 +63,7 @@ export function calculatedAt(
   const others = Object.entries(values).flatMap(([name, value]): CalculatedValue[] => {
     // The quantities of a part stand in its own report, and no sheet has a name that the engine made.
     if (splitProvide(name) || isMadeName(name) || !Number.isFinite(value)) return [];
-    const m = tree.meaning((level.line && SIZE_COLUMNS[name]) || name, path);
+    const m = tree.meaning(name, path);
     if (['capacitance', 'value', 'refused', 'nothing'].includes(m.kind)) return [];
     const id = idOf(m);
     const how = howOf(pass, id);
@@ -71,9 +71,6 @@ export function calculatedAt(
   });
   return [...sums, ...others];
 }
-
-/** The columns of a table that have the length and the width, by the names that a sheet reads them by. */
-const SIZE_COLUMNS: Readonly<Record<string, string | undefined>> = { l: 'L', w: 'W' };
 
 // The capacitance of a node ------------------------------------------------------------------------
 

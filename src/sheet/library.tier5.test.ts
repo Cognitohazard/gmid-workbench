@@ -160,7 +160,7 @@ describe('tier5 goldens: LDO (pass device + error amp)', () => {
 
   it('sizes the pass device at max load with the dropout as its vds', () => {
     expect(block(res, 'pass').ok).toBe(true);
-    expect(block(res, 'pass').bias?.vds).toBe(0.2);
+    expect(block(res, 'pass').vds).toBe(0.2);
     expect(relErr(res.values.gm_pass, gm_pass)).toBeLessThan(1e-9);
     expect(relErr(res.values.pass__gm_id, 10)).toBeLessThan(1e-9);
   });

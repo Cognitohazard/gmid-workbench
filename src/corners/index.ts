@@ -124,7 +124,6 @@ import {
   rangeEndFinished,
   sweepOf,
   sweepable,
-  treeCheckResults,
   voltsOf,
   withEnds,
   withParams,
@@ -133,6 +132,8 @@ import {
   withoutRange,
   validateSheet,
   withCheck,
+  pointCheckResults,
+  type TreeChecks,
 } from '../sheet';
 import { pointedAt } from '../sheet/describe';
 import { endsLeftOut, withValidation } from '../sheet/items';
@@ -1079,7 +1080,7 @@ export function runCondition(
 /**
  * One design asked about at a SET of conditions. The design is sized once, at `base` — or, when
  * no base is given, at the single condition asked about — by the same transition `runCondition`
- * makes. Every other condition is then asked about THAT hardware: its givens rewritten to the
+ * makes. Every other condition is then asked about THAT hardware: its transistors rewritten to the
  * widths, lengths and currents the base run produced and its imposed nodes fixed by the gate
  * biases it needed (sizedDesign), evaluated on that condition's tables with the operating point
  * free to re-settle. So the run at the base reads `design: 'sized'` and every other `'checked'`.
@@ -1252,9 +1253,9 @@ function runSet(
   if (at === undefined)
     return keys.map((key) => declined(key, { kind: 'no-design', reason: 'no-base' }));
 
-  // The design's own run alone keeps each device's full operating point and how each value was calculated
-  // (see RunOptions.operatingPoint): a checked condition reads the same devices elsewhere. It keeps how each
-  // check was calculated, because the panel shows a check at the point where it is worst.
+  // The design's own run alone keeps how each value was calculated (see RunOptions.operatingPoint). A checked
+  // condition keeps how each check was calculated, because the panel shows a check at the point where it is
+  // worst.
   const sized = runPrepared(
     prepared,
     primaryDevice,
@@ -1262,7 +1263,7 @@ function runSet(
     deviceOf,
     undefined,
     settings,
-    operatingPoint ? { operatingPoint: true, calculated: true, turns: true } : {},
+    operatingPoint ? { calculated: true, turns: true } : {},
   );
   const asked = keys.some((k) => sameCondition(k, at)) ? keys : [at, ...keys];
   if (asked.length === 1) return [sized];
@@ -1470,7 +1471,7 @@ function probedIn(run: ConditionRun, { rangeEnd }: PointAt): ProbedPoint {
   return {
     answered,
     decided: answered && verdict !== undefined && verdict !== 'undetermined',
-    checks: report ? treeCheckResults({ checks: report.checks, blocks: report.blocks }) : new Map(),
+    checks: report ? pointCheckResults(report) : new Map(),
     run,
     ...(report ? { report } : {}),
   };
@@ -1607,7 +1608,7 @@ function runPrepared(
   deviceOf: DeviceLookup,
   held?: SizedHardware,
   settings?: Settings,
-  keep: Pick<EvaluateOptions, 'operatingPoint' | 'calculated' | 'turns'> = {},
+  keep: Pick<EvaluateOptions, 'calculated' | 'turns'> = {},
   end?: EndAsked,
 ): ConditionRun {
   const design = held ? 'checked' : 'sized';
@@ -1934,7 +1935,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
       key: run.key,
       ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
     };
-    for (const [id, c] of treeCheckResults({ checks: at.checks, blocks: at.blocks }))
+    for (const [id, c] of pointCheckResults(at))
       if (isHardCheck(c.kind) && c.marginPct === 0) {
         const points = onLimit.get(id);
         if (points) points.push(where);
@@ -1949,9 +1950,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
     if (!limiting) continue;
     const marginPct = clampMargin(limiting.marginPct);
     if (worst === null || marginPct < worst.marginPct) {
-      const status = treeCheckResults({ checks: at.checks, blocks: at.blocks }).get(
-        limiting.id,
-      )!.status;
+      const status = pointCheckResults(at).get(limiting.id)!.status;
       worst = { ...limiting, marginPct, status, ...where };
     }
   }
@@ -1971,7 +1970,7 @@ function unreadPoints(
   runs: readonly ConditionRun[],
   measured: readonly MeasuredPoint[],
 ): ConditionAggregate['marginPoints'] {
-  const read = new Set(measured.flatMap((m) => (treeCheckResults(m.at).size ? [m.point] : [])));
+  const read = new Set(measured.flatMap((m) => (pointCheckResults(m.at).size ? [m.point] : [])));
   const out = { read: read.size, unreadable: 0, notCalculated: 0, total: 0 };
   for (const r of runs)
     for (const p of r.points) {
@@ -2003,7 +2002,7 @@ interface MeasuredPoint {
   run: ConditionRun;
   point: CompliancePoint;
   /** The checks that have a margin to read there. */
-  at: { checks: readonly CheckResult[]; blocks?: readonly SheetBlockReport[] };
+  at: TreeChecks;
   /** Whether the verdict says what the design is there. */
   isDecided: boolean;
   /** Whether every number is there too, so that no other check can be closer to its limit. */
@@ -2052,10 +2051,10 @@ const measuredPoints = (runs: readonly ConditionRun[]): MeasuredPoint[] =>
  *  that is withheld, or that failed for any other cause than failing, gives no margin, whatever number its outcome
  *  carries. */
 function readChecks(
-  at: { checks: readonly CheckResult[]; blocks?: readonly SheetBlockReport[] },
+  at: TreeChecks,
   items: readonly Item[],
   path: readonly string[] = [],
-): { checks: CheckResult[]; blocks?: SheetBlockReport[] } {
+): TreeChecks & { checks: CheckResult[] } {
   const said = (id: string): boolean =>
     items.some(
       (i) =>
@@ -2064,11 +2063,14 @@ function readChecks(
         i.path.join('.') === path.join('.') &&
         marginReadable(i),
     );
+  const below = <T extends TreeChecks & { readonly name: string }>(of: T): T => ({
+    ...of,
+    ...readChecks(of, items, [...path, of.name]),
+  });
   return {
     checks: at.checks.filter((c) => said(c.id)),
-    ...(at.blocks
-      ? { blocks: at.blocks.map((b) => ({ ...b, ...readChecks(b, items, [...path, b.name]) })) }
-      : {}),
+    ...(at.transistors ? { transistors: at.transistors.map(below) } : {}),
+    ...(at.blocks ? { blocks: at.blocks.map(below) } : {}),
   };
 }
 
@@ -2243,7 +2245,7 @@ export const pointsWithout = (runs: readonly ConditionRun[], id: string): PointA
   uniqueRuns(runs).flatMap((run) =>
     pointsOf(run).flatMap(({ at }, i) => {
       const m = measuredAt(run, i);
-      const status = m && treeCheckResults(m.at).get(id)?.status;
+      const status = m && pointCheckResults(m.at).get(id)?.status;
       return status === undefined || status === 'na' ? [at] : [];
     }),
   );
@@ -2264,7 +2266,7 @@ export function worstPointByCheck(runs: readonly ConditionRun[]): Map<string, Ch
   const ranks = new Map<string, number>();
   for (const { run, point, at } of measuredPoints(uniqueRuns(runs))) {
     const near = nearMisses(run, point);
-    for (const [id, c] of treeCheckResults({ checks: at.checks, blocks: at.blocks })) {
+    for (const [id, c] of pointCheckResults(at)) {
       if (c.status === 'na' || !Number.isFinite(c.marginPct)) continue;
       const marginPct = clampMargin(c.marginPct);
       const seen = worst.get(id);

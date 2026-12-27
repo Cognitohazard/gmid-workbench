@@ -129,8 +129,9 @@ export function tablesAsked(sheet: LinedSheet): TablesAsked[] {
   return [...all.values()];
 }
 
-/** What each sheet and transistor of a sheet is on, by the path that a result names it by. `own` is what
- *  the sheet itself is on. Without a resolver, only the devices are known, and no table is. */
+/** What each sheet and transistor of a sheet is on, by the path that a result names it by. The path of the
+ *  sheet itself is empty, and `own` is what it is on. Without a resolver, only the devices are known, and no
+ *  table is. */
 export const devicesOf = (
   sheet: LinedSheet,
   own: OnDevice = {},

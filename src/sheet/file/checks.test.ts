@@ -56,18 +56,18 @@ describe('the checks of a sheet file', () => {
     const [found, ...others] = validateSheet(lines);
     expect(others).toEqual([]);
     expect(found).toMatchObject({
-      location: 'M1.givens',
+      location: 'M1',
       message: 'gm_id of M1 is in A, needs 1/V',
     });
     const items = withFindings([], [{ ...found, severity: 'error' }], lines, 'validation');
-    expect(items).toMatchObject([{ kind: 'device', path: ['M1'], name: 'givens' }]);
+    expect(items).toMatchObject([{ kind: 'transistor', path: [], name: 'M1' }]);
     const entry = entryOfItem(lines, items[0])!;
     expect(pathOf(sheet, entry)).toEqual(['transistors', 0]);
   });
 
   it.each<[string, ItemRef, (string | number)[] | undefined]>([
     ['a value', { kind: 'value', path: [], name: 'VDD' }, ['params', 1]],
-    ['a transistor', { kind: 'device', path: ['s2'], name: 'givens' }, ['transistors', 1]],
+    ['a transistor', { kind: 'transistor', path: [], name: 's2' }, ['transistors', 1]],
     [
       'a limit of a transistor',
       { kind: 'requirement', path: ['s2'], name: 'region' },
@@ -86,7 +86,7 @@ describe('the checks of a sheet file', () => {
     ],
     [
       'a transistor in a block',
-      { kind: 'device', path: ['first', 'in'], name: 'givens' },
+      { kind: 'transistor', path: ['first'], name: 'in' },
       ['sheets', 0, 'sheet', 'transistors', 1],
     ],
     ['the sheet', { kind: 'sheet', path: [], name: '' }, undefined],

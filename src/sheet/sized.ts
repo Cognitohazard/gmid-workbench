@@ -57,10 +57,12 @@ import {
   blockPath,
   joinProvide,
   prefixBlockPath,
+  reportAt,
   sameStructure,
   structureOrigin,
   withDots,
   type RangeEndReport,
+  type TransistorReport,
   type SheetBlockReport,
   type SizingReport,
 } from './types';
@@ -79,24 +81,33 @@ export interface SizedHardware {
   readonly unrecorded: readonly string[];
 }
 
-/** One sheet of a design point, or one transistor of it. The top sheet and each block have this form. */
+/** One sheet of a design point. The top sheet and each block have this form. */
 interface DesignPoint {
   readonly values?: Readonly<Record<string, number>>;
-  readonly sizing?: SizingReport;
+  readonly transistors?: readonly TransistorPoint[];
   readonly blocks?: readonly (DesignPoint & Pick<SheetBlockReport, 'name'>)[];
 }
+type TransistorPoint = Pick<TransistorReport, 'name' | 'values'> & {
+  readonly sizing?: Pick<SizingReport, 'ok'>;
+};
 
 /** The design point that a calculation gives, in the form of a result of it. */
 export function designPointOf(pass: Pass, path = ''): DesignPoint {
-  const level = pass.of.circuit.levels.get(path);
+  const { levels } = pass.of.circuit;
+  const level = levels.get(path);
   if (!level) return {};
-  if (isLine(level.at)) return { sizing: pass.sized.get(path)?.report };
+  const { members } = level.place;
+  const under = (name: string): string => `${path}${name}${PATH_SEP}`;
   return {
     values: valuesAt(pass, path),
-    blocks: level.place.members.map(({ name }) => ({
-      name,
-      ...designPointOf(pass, `${path}${name}${PATH_SEP}`),
-    })),
+    transistors: members.filter(isLine).map(({ name }) => {
+      const sizing = pass.sized.get(under(name))?.report;
+      const { W = NaN, L = NaN, id = NaN } = sizing ?? {};
+      return { name, values: { W, L, id }, ...(sizing ? { sizing } : {}) };
+    }),
+    blocks: members.flatMap((m) =>
+      isLine(m) ? [] : [{ name: m.name, ...designPointOf(pass, under(m.name)) }],
+    ),
   };
 }
 
@@ -141,9 +152,9 @@ interface Plan {
 const PLANS = new WeakMap<LinedSheet, Map<string, Plan>>();
 
 /** What a design point gives: the names of its values, and the transistors that have a size. */
-const givenIn = ({ values = {}, sizing, blocks = [] }: DesignPoint): unknown => [
+const givenIn = ({ values = {}, transistors = [], blocks = [] }: DesignPoint): unknown => [
   Object.keys(values).filter((name) => Number.isFinite(values[name])),
-  sizing?.ok,
+  transistors.map(({ sizing }) => sizing?.ok),
   blocks.map(givenIn),
 ];
 
@@ -521,13 +532,6 @@ const withFound = (sheet: LinedSheet, { moving }: Pick<Plan, 'moving'>): LinedSh
     toFind: [...new Set([...(s.toFind ?? []), ...nodesAt(moving, path)])],
   }));
 
-/** What a design point reports for the block at a path. */
-export const reportAt = (base: DesignPoint, path: string): DesignPoint | undefined =>
-  path
-    .split(PATH_SEP)
-    .slice(0, -1)
-    .reduce<DesignPoint | undefined>((at, name) => at?.blocks?.find((b) => b.name === name), base);
-
 /** The number of an expression of the sheet at `path`, with the values that a design point reports. */
 export function numberAt(base: DesignPoint, path: string, expr: string): number {
   const values = reportAt(base, path)?.values ?? {};
@@ -592,28 +596,29 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
   const lineOf = (
     line: TransistorLine,
     sheet: string,
-    sizing: SizingReport | undefined,
+    report: TransistorPoint | undefined,
     numberOf: (expr: string) => number | undefined,
     numbers: Numbers,
   ): TransistorLine => {
-    if (!sizing?.ok) return line;
+    if (!report?.sizing?.ok) return line;
+    const { W: width = NaN, L: length = NaN, id: current = NaN } = report.values;
     const path = `${sheet}${line.name}${PATH_SEP}`;
     const keeps = (key: string, value: number | undefined, unit: string): void =>
       keep(sheet, joinProvide(line.name, key), value, unit);
     // A second placement still says which sheet has the first one. It reads the size there, and it has one
     // only where the first one has.
     const at = line.placed === undefined ? undefined : line.states.L?.at;
-    const sizeOf = (key: 'W' | 'L'): Statement => ({
-      ...numbers.said(joinProvide(line.placed ?? line.name, key), sizing[key], 'm'),
+    const sizeOf = (key: 'W' | 'L', value: number): Statement => ({
+      ...numbers.said(joinProvide(line.placed ?? line.name, key), value, 'm'),
       ...(at === undefined ? {} : { at }),
     });
-    const size = { W: sizeOf('W'), L: sizeOf('L') };
+    const size = { W: sizeOf('W', width), L: sizeOf('L', length) };
     const stated = line.states.id;
     const now = plan.numbered.has(path) ? numberOf(stated!.expr) : undefined;
     const typed = now === undefined ? stated : numbers.said(stated!.expr, now, 'A');
-    const calculated = (): Statement => numbers.said(joinProvide(line.name, 'id'), sizing.id, 'A');
-    keeps('W', sizing.W, 'm');
-    keeps('L', sizing.L, 'm');
+    const calculated = (): Statement => numbers.said(joinProvide(line.name, 'id'), current, 'A');
+    keeps('W', width, 'm');
+    keeps('L', length, 'm');
     keeps('id', now, 'A');
     // The nodes give the voltages of a transistor that has any. Another one keeps those of its line.
     if (!line.nodes) {
@@ -637,10 +642,13 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     const numberOf = (expr: string): number | undefined =>
       evalFinite(expr, stated, scope, NO_WARN, expr);
     const numbers = new Numbers();
-    const below = mapMembers(s, (m, i) => {
+    const below = mapMembers(s, (m) => {
       const under = `${path}${m.name}${PATH_SEP}`;
-      const report = at.blocks?.[i];
-      if (isLine(m)) return lineOf(m, path, report?.sizing, numberOf, numbers);
+      if (isLine(m)) {
+        const report = at.transistors?.find((t) => t.name === m.name);
+        return lineOf(m, path, report, numberOf, numbers);
+      }
+      const report = at.blocks?.find((b) => b.name === m.name);
       if (!m.doc || !report) return m;
       const given = Object.entries(m.params ?? {}).map(([name, expr]) => {
         const value = plan.fixed.has(`p:${under}${name}`) ? report.values?.[name] : undefined;

@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { runSheet } from './index';
 import { lineText, verdictText } from './describe';
-import { partOf, sheet, table } from './library.fixtures';
+import { sheet, table, transistorAt } from './library.fixtures';
 import {
   boundForRun,
   groupDevices,
@@ -83,7 +83,7 @@ describe('a transistor that names no table', () => {
     const several: Record<string, DeviceTable> = { nch: nmos, pch: pmos, pch_lvt: pmos2 };
     for (const tables of [{ nch: nmos }, several]) {
       const res = runSheet(amp, nmos, resolver(tables));
-      expect(partOf(res, 'cbp.ref').sizing).toBeUndefined();
+      expect(transistorAt(res, 'cbp.ref').sizing).toBeUndefined();
       expect(verdictText(res.verdict!).map(lineText)[0]).toContain(
         'and transistors cbp.ref, cascp, cascp_b, load and load_b declare that type',
       );

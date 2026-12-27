@@ -19,9 +19,7 @@ describe('a transistor of a sheet file', () => {
       ],
     });
     expect(lines.transistors[0].diode).toBe(true);
-    const { vds, vgs } = m1Of(
-      evaluateSheet(lines, table, undefined, { operatingPoint: true }),
-    ).point!;
+    const { vds, vgs } = m1Of(evaluateSheet(lines, table)).values;
     expect(vgs).toBeGreaterThan(0.3);
     expect(vds).toBeCloseTo(vgs, 9);
   });
@@ -32,6 +30,6 @@ describe('a transistor of a sheet file', () => {
       table,
     );
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(m1Of(res)).toMatchObject({ verdict: { verdict: 'undetermined' } });
+    expect(m1Of(res)).toMatchObject({ status: 'failed' });
   });
 });

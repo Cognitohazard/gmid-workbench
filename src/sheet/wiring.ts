@@ -7,7 +7,7 @@ import { formatQuantity } from '../units';
 import { scalarScope } from '../expr';
 import type { QAWarning } from '../types';
 import type { NodesReport, SheetBlockReport, SheetResult, WiringValues } from './types';
-import { OWN_DEVICE, deviceName, isObject } from './types';
+import { deviceName, isObject } from './types';
 import { endsOf, nodeRules, type NodeCurrent } from './balances';
 import { valuesAt, type Pass } from './calculate';
 import type { CircuitLevel } from './circuit';
@@ -56,8 +56,7 @@ export function nodeVoltages(
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A device as a sentence names it. */
-const deviceWords = (d: string): string =>
-  d === OWN_DEVICE ? 'the device of this sheet' : `transistor ${d}`;
+const deviceWords = (d: string): string => `transistor ${d}`;
 
 /** What the check reads of the calculation, on the flat circuit. */
 interface Checked {

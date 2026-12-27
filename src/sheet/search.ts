@@ -11,8 +11,8 @@ import {
   ranged,
   type Relation,
   GROUND,
-  OWN_DEVICE,
   PATH_SEP,
+  blockPath,
   childPath,
   failedParams,
   SIMPLIFICATION_NAMES,
@@ -78,6 +78,8 @@ import {
   type UnevaluableAt,
   type UnevaluablePoint,
   withSet,
+  transistorRef,
+  pathOfItem,
 } from './states';
 import { causeMessage, stepsOf } from './describe';
 import { boundsIn } from './directions';
@@ -213,7 +215,7 @@ function unevaluableCause(member: SearchData, at: UnevaluableAt, lead?: Unevalua
   // What stopped it, for a reader of the cause alone: the part read beyond its table where there
   // was one, else the first item that failed at `lead`.
   const outside = lead && outsideOf(lead.failed);
-  const by = outside ? deviceRef(outside.device) : lead?.failed[0]?.ref;
+  const by = outside ? transistorRef(outside.device) : lead?.failed[0]?.ref;
   return {
     kind: 'cannot-evaluate',
     data: {
@@ -736,7 +738,7 @@ function besideEdge(s: Searcher, { at, bad }: Inward): Probe | undefined {
   // At the end of the range itself, V_DS can be 0, where a table has no gm/ID.
   if (read(bad.x, 'at')) return at;
   const out = outsideOf(bad.stopped());
-  const path = out?.device === OWN_DEVICE ? '' : `${out?.device}${PATH_SEP}`;
+  const path = `${out?.device}${PATH_SEP}`;
   const from = out && coordinateOf(at.pass, path, out.quantity.toLowerCase());
   if (out && from !== undefined) {
     const held = out.asked < out.held[0] ? out.held[0] : out.held[1];
@@ -1271,13 +1273,6 @@ interface How {
   readonly inside?: SearchInside;
 }
 
-/** A device as an item names it, from the path a finding names it by: `givens` for the sheet's
- *  own, a block's path for a block's. */
-const deviceRef = (device: string): ItemRef =>
-  device === OWN_DEVICE || device === ''
-    ? { kind: 'device', path: [], name: OWN_DEVICE }
-    : { kind: 'device', path: device.split(PATH_SEP), name: OWN_DEVICE };
-
 /** What leaves the relation of `u` without a number in a calculation: each item of its sheet that
  *  failed there and that the relation waits on. A transistor read beyond its table is one, as
  *  `outside-table`. An item that the relation does not read says nothing about it. */
@@ -1295,7 +1290,7 @@ function stoppedAt(pass: Pass, on: SolveContext, u: Unknown): Stopped[] {
   }
   const waitsOn = ({ kind, path, name }: ItemRef): boolean => {
     const level = u.path + path.map((n) => n + PATH_SEP).join('');
-    if (kind === 'device') return transistors.has(level);
+    if (kind === 'transistor') return transistors.has(level + name + PATH_SEP);
     if (kind === 'sheet') return [...levels].some((l) => l.startsWith(level));
     return ['p', 'e'].some((k) => {
       const c = order.cell.get(`${k}:${level}${name}`);
@@ -1320,11 +1315,8 @@ function stoppedAt(pass: Pass, on: SolveContext, u: Unknown): Stopped[] {
     if (!level.startsWith(u.path)) continue;
     const [outside] = pass.sized.get(level)?.report.outside ?? [];
     const path = level.slice(u.path.length, -PATH_SEP.length);
-    if (
-      outside &&
-      !failed.some((f) => f.ref.kind === 'device' && f.ref.path.join(PATH_SEP) === path)
-    )
-      failed.push({ ref: deviceRef(path), cause: { kind: 'outside-table', data: outside } });
+    if (outside && !failed.some(({ ref }) => ref.kind === 'transistor' && pathOfItem(ref) === path))
+      failed.push({ ref: transistorRef(path), cause: { kind: 'outside-table', data: outside } });
   }
   return failed;
 }
@@ -1335,7 +1327,7 @@ const outsideOf = (stopped: readonly Stopped[]): OutsideTable | undefined => {
     if (cause.kind === 'outside-table') {
       const { quantity, asked, held, isExchanged } = cause.data;
       return {
-        ...{ device: ref.path.join(PATH_SEP) || OWN_DEVICE, quantity, asked, held },
+        ...{ device: pathOfItem(ref), quantity, asked, held },
         ...(isExchanged ? { isExchanged } : {}),
       };
     }
@@ -1834,7 +1826,7 @@ function searcher(
         ? {
             stepped: step.reason,
             ...(step.outside
-              ? { steppedOutside: step.outside, steppedBy: deviceRef(step.outside.device) }
+              ? { steppedOutside: step.outside, steppedBy: transistorRef(step.outside.device) }
               : step.failed
                 ? { steppedBy: step.failed.ref, steppedCause: step.failed.cause }
                 : {}),
@@ -2446,7 +2438,7 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
   const rangeless = doc.params.flatMap((p) => {
     if (!p.relation || ranged(p) || imposed(p.name)) return [];
     // It waits on a transistor that fails, and with another one its range can be another too.
-    if (gates.withheld.get(`p:${path}${p.name}`)?.name === OWN_DEVICE) return [];
+    if (gates.withheld.get(`p:${path}${p.name}`)?.isTransistor) return [];
     const read = ranges.get(`${path}${p.name}`);
     if (!read) return [{ p }];
     return 'range' in read ? [] : [{ p, why: read.why, noRoom: read.noRoom }];
@@ -2507,9 +2499,9 @@ function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefi
   const own = `p:${id}`;
   const seen = new Set([own]);
   /** Whether it is a block that is not evaluated, or a transistor with no table or beyond its table. */
-  const isBlock = ({ level, name }: Origin): boolean =>
+  const isBlock = ({ level, isTransistor }: Origin): boolean =>
     !levels.has(level) ||
-    (name === OWN_DEVICE && (!levels.get(level)?.table || ctx.beyond.has(level)));
+    (isTransistor === true && (!levels.get(level)?.table || ctx.beyond.has(level)));
   const read = (x: StructureRelation): Origin | undefined => {
     for (const v of x.reads) {
       if (seen.has(v)) continue;
@@ -3206,9 +3198,8 @@ export const unsizedIn = (pass: Pass): { device: string; outside?: OutsideTable 
     const report = pass.sized.get(path)?.report;
     if (!report || report.ok) return [];
     if (missingBehind(pass, statementOf(pass, path, report.given)).cells.size) return [];
-    const device = path.slice(0, -PATH_SEP.length);
-    const o = report.outside?.[0];
-    return [{ device, ...(o ? { outside: { ...o, device: device || OWN_DEVICE } } : {}) }];
+    const outside = report.outside?.[0];
+    return [{ device: blockPath(path), ...(outside ? { outside } : {}) }];
   });
 
 /** The statement of a transistor's line about the quantity that left it without a size, if one did. */

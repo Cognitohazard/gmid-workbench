@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../demo';
-import { table } from '../sheet/library.fixtures';
+import { table, transistorAt } from '../sheet/library.fixtures';
 import { ota } from '../sheet/file/circuits.fixtures';
 import { readSheet, type FileSheet } from '../sheet/file';
 import type { DeviceTable } from '../types';
@@ -148,7 +148,7 @@ describe('lengthsBetween', () => {
     expect(short(about(file))).toEqual([typed]);
     const [device] = groupDevices([table]);
     const { result } = runCondition(readSheet(file).lines!, device, TT, () => undefined);
-    expect(result!.blocks!.find(({ name }) => name === 'M5')!.sizing!.L).toBeCloseTo(4.5e-7, 15);
+    expect(transistorAt(result!, 'M5').values.L).toBeCloseTo(4.5e-7, 15);
     expect(short(about(file, undefined, undefined, result))).toEqual([
       typed,
       'M5.L 450* 180..500: M2 M5',
@@ -159,7 +159,7 @@ describe('lengthsBetween', () => {
     const file = withLengths({ M1: '300n', M3: 'L_m', M4: 'L_m' }, {
       equations: [{ name: 'L_m', expr: '1.5*M1.L' }],
     } as Partial<FileSheet>);
-    const result = { blocks: [{ name: 'M3', sizing: { L: 4.5e-7 } }] };
+    const result = { transistors: [{ name: 'M3', values: { L: 4.5e-7 } }] };
     expect(short(about(file, undefined, undefined, result))).toEqual([
       'M1.L 300 180..500: M1',
       'L_m 450* 400..1000: M3 M4',
@@ -174,7 +174,7 @@ describe('lengthsBetween', () => {
           { name: 'L_x', owner: 'choice', value, unit: 'm', range: [3e-7, 1e-6] },
         ],
       } as unknown as Partial<FileSheet>);
-    const result = { blocks: [{ name: 'M1', sizing: { L: 4.74e-7 } }] };
+    const result = { transistors: [{ name: 'M1', values: { L: 4.74e-7 } }] };
     expect(about(file('find'))).toEqual([]);
     expect(short(about(file('find'), undefined, undefined, result))).toEqual([
       'L_x 474* 180..500: M1 M2',
@@ -228,7 +228,7 @@ describe('the note of a finished run', () => {
       { imposed: { vdd: 1.8, inp: 0.9, inn: null, vb: 'find' } },
     );
     const [open, trial] = [run(file), run(file, true)];
-    expect(open.blocks!.find(({ name }) => name === 'M1')!.sizing?.ok).not.toBe(true);
+    expect(transistorAt(open, 'M1').sizing?.ok).not.toBe(true);
     expect(notesIn(open)).toHaveLength(1);
     expect(open.verdict).toEqual(trial.verdict);
   });

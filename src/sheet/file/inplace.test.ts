@@ -9,7 +9,7 @@ import { loadLibrary, table } from '../library.fixtures';
 import type { SheetResult } from '../types';
 import { weakValues, type WeakValue } from '../weak';
 import { wired } from './circuits.fixtures';
-import { ratioMirror } from './file.fixtures';
+import { ratioMirror, transistorAt } from './file.fixtures';
 import { withHeld } from './held';
 import { feedbackOf, setFeedback, typeInPlace } from './inplace';
 import type { Pair } from './pair';
@@ -20,7 +20,7 @@ const byName = Object.assign((name: string) => devices[name], {
   byPolarity: (polarity: 'n' | 'p') => [polarity],
 });
 const run = (pair: Pair): SheetResult =>
-  evaluateSheet(readSheet(pair.sheet, pair.design).lines!, table, byName, { operatingPoint: true });
+  evaluateSheet(readSheet(pair.sheet, pair.design).lines!, table, byName);
 const weakIn = (pair: Pair): WeakValue[] => {
   const { lines } = readSheet(pair.sheet, pair.design);
   return weakValues(lines!, solveSheet(lines!, table, byName, {}).solution!);
@@ -36,7 +36,7 @@ describe('the typed values that fix a design only weakly', () => {
     expect(weak).toMatchObject({ name: 'V(g)', of: { node: 'g' }, isOpen: true });
     expect(weak.moves.map(({ typed }) => typed).sort()).toEqual(['Iref.value', 'K', 'out.id']);
     // V_DS of the diode has to change its current by 1 %.
-    const { gds, id } = run(pair).blocks!.find(({ name }) => name === 'ref')!.point!;
+    const { gds, id } = transistorAt(run(pair), 'ref').values;
     for (const { by } of weak.moves) expect(Math.abs(by) / ((0.01 * id) / gds)).toBeCloseTo(1, 1);
   });
 
@@ -58,10 +58,10 @@ describe('the typed values that fix a design only weakly', () => {
       }
       const [before, after] = [run(pair), run(change.pair)];
       expect(after.designPoint!.verdict).toBe('compliant');
-      for (const [i, { sizing }] of before.blocks!.entries()) {
-        const now = after.blocks![i].sizing!;
-        expect(now.id / sizing!.id).toBeCloseTo(1, 3);
-        expect(now.W / sizing!.W).toBeCloseTo(1, 2);
+      for (const [i, { values }] of before.transistors!.entries()) {
+        const now = after.transistors![i].values;
+        expect(now.id / values.id).toBeCloseTo(1, 3);
+        expect(now.W / values.W).toBeCloseTo(1, 2);
       }
       expect(weakIn(change.pair)).toEqual([]);
     },

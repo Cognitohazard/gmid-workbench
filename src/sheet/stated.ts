@@ -7,11 +7,11 @@ import { isLine, type LinedSheet } from './lines';
 import { endMissed } from './ranges';
 import { Relations } from './relations';
 import { NO_WARN, evalFinite } from './scalar';
-import { reportAt } from './sized';
 import {
   ELEMENT_UNITS,
   joinProvide,
   PATH_SEP,
+  reportAt,
   structureOrigin,
   type MeasuredMiss,
   type SheetResult,

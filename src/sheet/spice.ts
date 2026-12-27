@@ -41,7 +41,7 @@ import {
 import {
   nodesOn,
   GROUND,
-  OWN_DEVICE,
+  devicesIn,
   childPath,
   isObject,
   type DeviceNodes,
@@ -55,7 +55,7 @@ import {
 
 /** One sized device of the tree, with every placement of it on the top sheet's wires. */
 export interface NetlistDevice {
-  /** The block path, dots between blocks; `''` for the top sheet's own device. */
+  /** The path of the transistor, dots between blocks. */
   path: string;
   /** The channel type its document states; n where it states none (`polarityAssumed`). */
   polarity: 'n' | 'p';
@@ -167,12 +167,9 @@ export interface SizedNetlist {
   errors: string[];
 }
 
-/** The device quantities read for the top sheet's own device, where its scope has them. */
-const OWN_QUANTITIES = ['id', 'gm', 'gds', 'gmb', 'vgs', 'vdsat', 'cgg', 'vnth_m', 'W', 'L'];
-
 /** The finite members of a record. */
-const finite = (r: Record<string, number> | undefined): Record<string, number> =>
-  Object.fromEntries(Object.entries(r ?? {}).filter(([, v]) => Number.isFinite(v)));
+const finite = (r: Record<string, number>): Record<string, number> =>
+  Object.fromEntries(Object.entries(r).filter(([, v]) => Number.isFinite(v)));
 
 /** Why a sheet gives no netlist, and what would: it says that it is not a circuit, its format states
  *  no wiring, or its wiring gave the run nothing to write. */
@@ -227,26 +224,28 @@ export function sizedNetlist(from: LinedSheet, res: SheetResult): SizedNetlist {
     };
 
   // What the run reported of each level of the tree, by its path.
-  type Report = Pick<SheetBlockReport, 'blocks' | 'sizing' | 'wiringValues' | 'provides'>;
-  const reports = new Map<string, Report>();
-  const enroll = (report: Report, path: string): void => {
+  const reports = new Map<string, Pick<SheetBlockReport, 'blocks' | 'wiringValues'>>();
+  const enroll = (
+    report: Pick<SheetBlockReport, 'blocks' | 'wiringValues'>,
+    path: string,
+  ): void => {
     reports.set(path, report);
     for (const b of report.blocks ?? []) {
       const at = childPath(path, b.name);
       if (!reports.has(at)) enroll(b, at);
     }
   };
-  enroll({ ...res, provides: {} }, '');
+  enroll(res, '');
+  const transistors = new Map(devicesIn(res, (t, path) => [[path, t] as const]));
   const tree = treeOf(doc);
   const flat = flatCircuit(tree.levels.values());
   const bound = devicesOf(doc);
 
-  const devices = flat.devices.flatMap(({ name, at, line, on }): NetlistDevice[] => {
-    const path = name === OWN_DEVICE ? '' : name;
-    const report = reports.get(path);
+  const devices = flat.devices.flatMap(({ name: path, line, on }): NetlistDevice[] => {
+    const report = transistors.get(path);
     if (!report) return [];
-    const { sizing } = report;
-    const device = bound.get(name)?.device;
+    const { sizing, values } = report;
+    const device = bound.get(path)?.device;
     const { polarity } = line;
     const ok = sizing?.ok === true;
     return [
@@ -256,26 +255,22 @@ export function sizedNetlist(from: LinedSheet, res: SheetResult): SizedNetlist {
         ...(polarity === undefined ? { polarityAssumed: true as const } : {}),
         ...(device !== undefined ? { device } : {}),
         sized: ok,
-        ...(ok ? { W: sizing.W, L: sizing.L } : {}),
-        ...(ok && sizing.Wf !== undefined ? { Wf: sizing.Wf } : {}),
+        ...(ok ? { W: values.W, L: values.L } : {}),
+        ...(ok && values.Wf !== undefined ? { Wf: values.Wf } : {}),
         ...(ok && sizing.minWidth?.smallest !== undefined
           ? { minWidth: sizing.minWidth.smallest }
           : {}),
         on,
         point: ok
           ? {
-              id: sizing.id,
-              vgs: sizing.vgs,
-              ...(sizing.bias?.vds !== undefined ? { vds: sizing.bias.vds } : {}),
-              ...(sizing.bias?.vsb !== undefined ? { vsb: sizing.bias.vsb } : {}),
+              id: values.id,
+              vgs: values.vgs,
+              ...(values.vds !== undefined ? { vds: values.vds } : {}),
+              ...(values.vsb !== undefined ? { vsb: values.vsb } : {}),
             }
           : {},
         ...(sizing?.channel ? { isExchanged: true as const } : {}),
-        quantities: finite(
-          at.parent
-            ? report.provides
-            : Object.fromEntries(OWN_QUANTITIES.map((k) => [k, res.values[k]])),
-        ),
+        quantities: finite(values),
         ...(sizing?.error ? { error: sizing.error } : {}),
       },
     ];

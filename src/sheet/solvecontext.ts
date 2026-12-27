@@ -5,13 +5,7 @@
 import { isTyped } from './depends';
 import { namesOf, nodeOfName } from '../expr';
 import { flatCircuit, isDrainsOnly, wireAt } from './flat';
-import {
-  OWN_DEVICE,
-  PATH_SEP,
-  type PointsStanding,
-  type RegionMiss,
-  type SolveFailure,
-} from './types';
+import { PATH_SEP, type PointsStanding, type RegionMiss, type SolveFailure } from './types';
 import type { SheetTree } from './structure';
 import { relationsOf, restsOn, type SearchInside, type SearchStep } from './graph';
 import { Calculation, valueOf, type Pass, type Reading } from './calculate';
@@ -65,8 +59,8 @@ export interface SolveOptions {
    *  They are not searched for, because no number of that run can be compared with one that rests on them. */
   notFound?: readonly string[];
   /** One small-signal property of one device taken `factor` times larger, everything else about
-   *  that device held (see SizeQuery.perturb): `device` is OWN_DEVICE for the top sheet's own and a
-   *  block path for a block's, as findings name it (see devicesIn). For reading how hard the
+   *  that device held (see SizeQuery.perturb): `device` is its path, as devicesIn
+   *  gives it. For reading how hard the
    *  sheet's formulas lean on a property; it never describes the hardware. */
   perturb?: Readonly<{ device: string; key: string; factor: number }>;
 }
@@ -277,7 +271,7 @@ export function calculationOf(
     ...(perturb
       ? {
           perturb: {
-            level: perturb.device === OWN_DEVICE ? '' : `${perturb.device}${PATH_SEP}`,
+            level: `${perturb.device}${PATH_SEP}`,
             key: perturb.key,
             factor: perturb.factor,
           },

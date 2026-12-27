@@ -28,7 +28,7 @@ import {
   rangeText,
   residualText,
 } from './quantity';
-import { incompleteOn, type Item } from './states';
+import { incompleteOn, type Item, pathOfItem } from './states';
 import { stands, type SheetResult } from './types';
 
 /** How an advice line opens: the verbs the finding texts advise a change with. */
@@ -269,7 +269,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     i.status === 'failed' && i.cause.kind === kind && i.name === name;
 
   it('a given the table does not reach: change the given, or load a table that reaches it', () => {
-    expect(fixOfItem(run('stages/sampling-switch.json'), failed('outside-table', 'givens'))).toBe(
+    expect(fixOfItem(run('stages/sampling-switch.json'), failed('outside-table', 'sw'))).toBe(
       'Change the voltage of node out or of node in, or load a table of transistor sw that holds a drain-source voltage of 50\u00a0mV.',
     );
   });
@@ -485,7 +485,7 @@ describe('the verdict over a block that cannot be read', () => {
     const read = run('M1.gds/M1.gm*x + 0*M2.gm');
     expect(read.x).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'sheet', path: ['M2'], cause: 'not-read', device: 'no-type' }],
+      on: [{ kind: 'transistor', path: [], name: 'M2', cause: 'not-read', device: 'no-type' }],
     });
     expect(read.text).toBe(
       'x is not calculated, because transistor M2 has no table. Load a p-channel table.',
@@ -532,7 +532,7 @@ describe('the verdict over a block that cannot be read', () => {
     const searches = r.items!.filter((i) => i.kind === 'search');
     expect(searches.length).toBeGreaterThan(0);
     for (const i of searches)
-      expect(i).toMatchObject({ status: 'withheld', on: [{ kind: 'device', name: 'givens' }] });
+      expect(i).toMatchObject({ status: 'withheld', on: [{ kind: 'transistor' }] });
   });
 
   it('names the device to load and no search, where a set reads a block with no table', () => {
@@ -550,8 +550,8 @@ describe('the verdict over a block that cannot be read', () => {
       n,
       Object.assign(() => undefined, { byPolarity: () => [] }),
     );
-    const failed = (res.items ?? []).filter((i) => i.status === 'failed' && i.path.length === 1);
-    expect(failed.map((i) => i.path.join('.')).sort()).toEqual(pNames);
+    const failed = (res.items ?? []).filter((i) => i.status === 'failed');
+    expect([...new Set(failed.map((i) => i.path[0] ?? i.name))].sort()).toEqual(pNames);
     expect(res.verdict?.verdict).toBe('undetermined');
     const searches = (res.items ?? []).filter((i) => i.kind === 'search' && !i.path.length);
     expect(searches.length).toBeGreaterThan(1);
@@ -569,9 +569,9 @@ describe('the verdict over a block that cannot be read', () => {
     const res = runSheet(doc, table);
     expect(res.verdict?.verdict).toBe('undetermined');
     // The roots, and nothing that only follows from them.
-    expect(res.verdict?.failed.map((f) => [f.kind, f.path.join('.'), f.cause.kind])).toEqual([
-      ['sheet', 'ldr', 'not-read'],
-      ['sheet', 'ld', 'not-read'],
+    expect(res.verdict?.failed.map((f) => [f.kind, pathOfItem(f), f.cause.kind])).toEqual([
+      ['transistor', 'ldr', 'not-read'],
+      ['transistor', 'ld', 'not-read'],
     ]);
     expect(verdictText(res.verdict!).map(lineText)).toEqual([
       'The verdict is undetermined, because no table of not-loaded is loaded, and transistors ldr and ld are sized on it. Load a table of not-loaded.',
@@ -580,9 +580,9 @@ describe('the verdict over a block that cannot be read', () => {
     const gm = res.items?.find((i) => i.kind === 'value' && i.path.length === 0 && i.name === 'Ai');
     expect(gm).toMatchObject({ status: 'withheld' });
     if (gm?.status === 'withheld')
-      expect(gm.on.map((o) => [o.kind, o.path.join('.'), o.cause])).toEqual([
-        ['sheet', 'ld', 'not-read'],
-        ['sheet', 'ldr', 'not-read'],
+      expect(gm.on.map((o) => [o.kind, pathOfItem(o), o.cause])).toEqual([
+        ['transistor', 'ld', 'not-read'],
+        ['transistor', 'ldr', 'not-read'],
       ]);
   });
 });

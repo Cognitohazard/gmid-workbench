@@ -7,7 +7,7 @@ import { turnedAt, turnedBy } from './against';
 import { keyOf } from './chosen';
 import { pointerTo, type Cause, type CurrentTurn, type Item, type OutsideValue } from './states';
 import type { SheetTree } from './structure';
-import { devicesIn, type SheetResult } from './types';
+import { sizedDevices, type SheetResult } from './types';
 
 /** The part of an operating range below which the value of a turn is known well enough. */
 const CLOSE = 1e-3;
@@ -16,10 +16,7 @@ const CLOSE = 1e-3;
  *  search does not always name them, so `known` has those that the circuit shows. */
 const stopping = (i: Item, known: readonly string[] = []): readonly string[] =>
   i.status === 'failed'
-    ? [
-        ...turnedBy(i.cause, i.path).map(({ device }) => device),
-        ...(i.kind === 'search' ? known : []),
-      ]
+    ? [...turnedBy(i.cause, i).map(({ device }) => device), ...(i.kind === 'search' ? known : [])]
     : [];
 
 /** Those of all items whose current can turn round. */
@@ -132,4 +129,4 @@ function placeOf(
 
 /** The current of each transistor in a result, by its path. */
 const currentsIn = (res: SheetResult): ReadonlyMap<string, number> =>
-  new Map(devicesIn(res, ({ ok, id }, path) => (ok ? [[path, id] as const] : [])));
+  new Map(sizedDevices(res).map(({ device, values }) => [device, values.id] as const));

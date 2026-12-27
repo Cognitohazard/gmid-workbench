@@ -1,6 +1,7 @@
 // The curves of a sheet's named results across a sweep: each equation's value at every sample of a
 // one-parameter sweep, and at every design of a map of two choices — a gap
 // wherever the sample withholds it, and its value wherever the sample's problem does not touch it.
+import { pathOfItem } from './states';
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { groupDevices, sweepAtCondition } from '../corners';
@@ -253,12 +254,12 @@ describe('what leaves a value of a block inside a block without a number', () =>
   const on = (doc: LinedSheet, name: string) => {
     const res = runSheet(doc, dev);
     const why = noValueOn(res.items ?? [], name);
-    return why && [...why.path, why.kind].join('.');
+    return why && `${why.kind} ${pathOfItem(why)}`;
   };
 
   it('is the transistor of the inner block, not the one around it', () => {
-    expect(on(nested(1, 0), 'a__in__M1__gm')).toBe('a.in.M1.device');
-    expect(on(nested(0, 0), 'a__in__M1__gm')).toBe('a.in.M1.device');
-    expect(on(nested(0, 1), 'a__M1__gm')).toBe('a.M1.device');
+    expect(on(nested(1, 0), 'a__in__M1__gm')).toBe('transistor a.in.M1');
+    expect(on(nested(0, 0), 'a__in__M1__gm')).toBe('transistor a.in.M1');
+    expect(on(nested(0, 1), 'a__M1__gm')).toBe('transistor a.M1');
   });
 });
