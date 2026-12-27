@@ -75,14 +75,6 @@ export function viewedTransistors(
 /** How the calculation got a number, by its name, such as `M1.vgs`. */
 export type HowOf = (name: string) => CalculatedValue | undefined;
 
-/** The nodes of each voltage of a transistor whose current flows against the drawing. The end that is drawn as its
- *  drain acts as the source there. */
-const VOLTAGES_AGAINST: Readonly<Record<string, readonly ('d' | 'g' | 's' | 'b')[]>> = {
-  vgs: ['g', 'd'],
-  vds: ['s', 'd'],
-  vsb: ['d', 'b'],
-};
-
 /** The value `quantity` of a transistor, by the name that the tables have for it. What sets a value that
  *  the sheet does not state is what the calculation read, as the list of the number has it. With `isAgainst`, its
  *  current flows against the drawing, and the voltages are those of the channel. */
@@ -107,7 +99,7 @@ export function viewedValue(
       to: field.id,
     };
 
-  const ends = isAgainst ? VOLTAGES_AGAINST[quantity] : undefined;
+  const ends = isAgainst ? sheetFile.VOLTAGES_AGAINST[quantity] : undefined;
   if (ends) {
     const nodes = [...new Set(ends.flatMap((end) => row.entry[end] ?? []))].filter(
       (node) => node !== GROUND,

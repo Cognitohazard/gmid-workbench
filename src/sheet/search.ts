@@ -71,7 +71,6 @@ import {
   type RelationData,
   type SearchData,
   type SearchEnd,
-  type TurnedDevice,
   type UnevaluableAt,
   type UnevaluablePoint,
   withSet,
@@ -80,11 +79,12 @@ import { causeMessage, stepsOf } from './describe';
 import { boundsIn } from './directions';
 import { sideText } from './quantity';
 import { evalFinite } from './scalar';
+import { turnedAt } from './against';
 import { problemAt } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings } from './items';
 import { isRatio, namesAt } from './laws';
-import { againstDrawing, isLine, membersOf, type LinedSheet } from './lines';
+import { isLine, membersOf, type LinedSheet } from './lines';
 import { rangeOf, type Range, type Span } from './span';
 import {
   isBeyondTable,
@@ -760,14 +760,9 @@ function heldBySource(ctx: SolveContext, u: Unknown, law?: Law): SourceRead | un
 /** That a root can be in a part that is left out only because a transistor conducts against its drawing there. */
 function turnedIn(ctx: SolveContext, parts: readonly Part[]): ProofReason | undefined {
   const device = parts.find((p) => p.turned !== undefined)?.turned;
-  return device === undefined ? undefined : { kind: 'turned', ...turnOf(ctx, device) };
-}
-
-/** A transistor, and the nodes that its current flows between where it flows against the drawing. */
-function turnOf(ctx: SolveContext, device: string): TurnedDevice {
-  const line = ctx.run.circuit.tree.levels.get(device + PATH_SEP)?.line;
-  const flows = line && againstDrawing(line);
-  return { device, ...(flows ? { flows } : {}) };
+  return device === undefined
+    ? undefined
+    : { kind: 'turned', ...turnedAt(ctx.run.circuit.tree, device) };
 }
 
 /** Why a root can be in one of the parts `open`: the reason of the first one. Where a transistor needs more
@@ -844,7 +839,8 @@ function freeNodeOf(
     const [at] = free;
     if (!at || free.includes(undefined)) continue;
     const { wire, source, part, transistor } = at;
-    if (transistor !== undefined) return { kind: 'turned', ...turnOf(ctx, transistor) };
+    if (transistor !== undefined)
+      return { kind: 'turned', ...turnedAt(ctx.run.circuit.tree, transistor) };
     const by = source && {
       name: childPath(source.sheet.inst, source.element.name),
       kind: source.element.kind === 'V' ? ('V' as const) : ('I' as const),
@@ -2338,7 +2334,13 @@ function noRange(
   const many = of.length > 1;
   const noRoom = of.flatMap(({ p, noRoom: x }) =>
     x?.devices.length
-      ? [{ ...x, name: p.name, devices: x.devices.map((device) => turnOf(ctx, device)) }]
+      ? [
+          {
+            ...x,
+            name: p.name,
+            devices: x.devices.map((device) => turnedAt(ctx.run.circuit.tree, device)),
+          },
+        ]
       : [],
   );
   return {

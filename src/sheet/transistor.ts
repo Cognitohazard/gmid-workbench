@@ -512,6 +512,7 @@ function readOn(
               quantity: e.quantity,
               value: e.value,
               ...(e.isGiven ? { isGiven: true as const } : {}),
+              ...(line.states[e.quantity] ? { isStated: true as const } : {}),
             },
           }
         : {}),
@@ -553,6 +554,20 @@ const replacedIn = <T extends Readonly<Record<string, number>>>(of: T, by: objec
  *  from the voltages, are those of the channel. */
 export const isOfDrawing = (quantity: string): boolean => quantity === 'id' || quantity === 'id_w';
 
+/** What a transistor has at the point where its table is read, from what it has as the sheet draws it. Where its current
+ *  flows against the drawing, the voltages are those of the channel, and the current is positive. */
+export function ofChannel<T extends Readonly<Record<string, number>>>(
+  drawn: T,
+  { channel }: Pick<SizingReport, 'channel'>,
+): T {
+  if (!channel) return drawn;
+  const currents = Object.entries(drawn).filter(([q]) => isOfDrawing(q));
+  return replacedIn(drawn, {
+    ...Object.fromEntries(currents.map(([q, v]) => [q, 0 - v])),
+    ...{ vgs: channel.vgs, ...channel.bias },
+  });
+}
+
 const minus = (x: number | undefined): number | undefined => (x === undefined ? undefined : 0 - x);
 
 /**
@@ -584,7 +599,7 @@ function asDrawn(
   if (vds * (directions.axis ?? 1) >= 0) return read(input, at);
 
   const own = endsExchanged({ vgs: vgs ?? NaN, vds, vsb }, signs);
-  const ofChannel: Stated = (q) => {
+  const statedOfChannel: Stated = (q) => {
     if (q === 'vgs' && vgs === undefined) return undefined;
     if (Object.hasOwn(own, q)) return own[q as keyof Terminals];
     return isOfDrawing(q) ? minus(stated(q)) : stated(q);
@@ -592,7 +607,7 @@ function asDrawn(
   const channel: TransistorInput = {
     ...input,
     states: { has: (q) => q === 'vsb' || states.has(q) },
-    stated: ofChannel,
+    stated: statedOfChannel,
     isExchanged: true,
   };
   // A gm/ID that the line doesn't state is a gm over the current of the drawing.
@@ -638,7 +653,11 @@ function flowsUphill(
   const flows = isExchanged && against ? { from: against.to, to: against.from } : against;
   return refuse({
     error: 'its current would flow from the lower to the higher voltage',
-    notPositive: { quantity: 'id', value: id, isGiven: true, ...(flows ? { flows } : {}) },
+    notPositive: {
+      ...{ quantity: 'id', value: id, isGiven: true },
+      ...(line.states.id ? { isStated: true } : {}),
+      ...(flows ? { flows } : {}),
+    },
   });
 }
 

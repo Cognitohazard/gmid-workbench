@@ -42,6 +42,7 @@ import {
   splitProvide,
   withAddresses,
   type CheckOp,
+  type AgainstPath,
   type CurrentPath,
   type MissingEnd,
   type OtherValue,
@@ -87,6 +88,7 @@ import type {
   NoSolutionData,
   NoSolutionRead,
   SampleStop,
+  TurnedDevice,
   SearchData,
   SearchEnd,
   SearchStep,
@@ -1339,7 +1341,7 @@ function openReasonLines(d: SearchData, r: ProofReason): Line[] {
       r.flows
         ? againstText(r.flows, false, t`The current of ${partName(r.device)}`)
         : t`The current of ${partName(r.device)} may also flow the other way, and that was not tried.`,
-      t`To try both ways, ${bothWaysText([r.device])}.`,
+      t`To try ${r.flows?.isOneWay ? 'the other way' : 'both ways'}, ${bothWaysText([r])}.`,
     ];
   if (r.kind !== 'free-node') return [];
   const by = r.source;
@@ -2899,6 +2901,11 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
   const part = partOutside(d, ref);
   const past = pastEnd(d);
   const setter = setterText(d, path);
+  if (d.flows && !d.isExchanged)
+    return [
+      t`${w.symbol ?? w.one} of ${part} is ${askedText(d)}, so its current flows from node ${nm(d.flows.from)} to node ${nm(d.flows.to)}.`,
+      t`The sheet draws it the other way.`,
+    ];
   if (d.flows) {
     const { from, to } = d.flows;
     const end = d.asked < lo ? 'starts' : 'ends';
@@ -3137,16 +3144,26 @@ function needsLines(nodes: readonly VoltageFrom[], ref?: ItemRef): Line[] {
 }
 
 /** What lets a current flow that the sheet draws the other way: the other drawing of its transistor, or its mark. */
-const swapFix = (transistor: Segment): Line =>
-  t`Swap the drain and the source of ${transistor}, or mark it as conducting both ways.`;
+const swapFix = (transistor: Segment, flows: AgainstPath | undefined): Line =>
+  t`Swap the drain and the source of ${transistor}${flows?.isOneWay ? '' : ', or mark it as conducting both ways'}.`;
 
-/** To mark some transistors, so that their currents may flow either way. */
-const bothWaysText = (devices: readonly string[]): Line =>
-  t`mark ${andLines([...new Set(devices)].map((x) => [nm(x)]))} as conducting both ways`;
+/** What lets the currents of some transistors flow either way: their mark, or the other drawing of one that can't
+ *  have it. */
+function bothWaysText(turned: readonly TurnedDevice[]): Line {
+  const namesOf = (isOneWay: boolean): Line[] => {
+    const of = turned.filter(({ flows }) => !!flows?.isOneWay === isOneWay);
+    return [...new Set(of.map(({ device }) => device))].map((x) => [nm(x)]);
+  };
+  const [marked, swapped] = [namesOf(false), namesOf(true)];
+  return andLines([
+    ...(marked.length ? [t`mark ${andLines(marked)} as conducting both ways`] : []),
+    ...swapped.map((name) => t`swap the drain and the source of ${name}`),
+  ]);
+}
 
 /** What lets the currents of some transistors turn round. */
-const turnFix = (devices: readonly string[]): Line =>
-  t`If ${new Set(devices).size > 1 ? 'their currents' : 'its current'} can turn round, ${bothWaysText(devices)}.`;
+const turnFix = (turned: readonly TurnedDevice[]): Line =>
+  t`If ${new Set(turned.map(({ device }) => device)).size > 1 ? 'their currents' : 'its current'} can turn round, ${bothWaysText(turned)}.`;
 
 /** The way that a current flows, in the names of the nodes: "out to in". */
 const wayText = ({ from, to }: CurrentPath): Line => t`${nm(from)} to ${nm(to)}`;
@@ -3334,7 +3351,8 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
           : t`Change ${one}, or swap the drain and the source of ${transistorOf(ref)}.`;
       }
       const { node, tableError } = d;
-      if (node.exchanged !== undefined) return swapFix(nm(nameIn(node.exchanged, ref)));
+      if (node.exchanged)
+        return swapFix(nm(nameIn(node.exchanged.device, ref)), node.exchanged.flows);
       return tableError
         ? hintOf(tableError.source)
         : smallerGates(node.takes, [node.from], node.source, ref);
@@ -3357,9 +3375,9 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     case 'outside-table':
       return outsideFix(c.data, ref);
     case 'exchanged':
-      return swapFix(transistorOf(ref));
+      return swapFix(transistorOf(ref), c.data);
     case 'turns-round':
-      return capitalized(t`${bothWaysText(c.data.map(({ device }) => device))}.`);
+      return capitalized(t`${bothWaysText(c.data)}.`);
     case 'cannot-evaluate':
       return cannotEvaluateFix(c.data, ref);
   }
@@ -3478,7 +3496,7 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
       return t`Change a requirement or another choice, or type a value for ${names}.`;
     case 'range-missing':
       if (d.missing) return missingEndFix(d.missing);
-      if (d.noRoom) return turnFix(d.noRoom.flatMap(({ devices }) => devices.map((x) => x.device)));
+      if (d.noRoom) return turnFix(d.noRoom.flatMap(({ devices }) => devices));
       return d.names.length
         ? t`Give ${names} a range, with its minimum below its maximum.`
         : undefined;
@@ -3548,6 +3566,7 @@ function outsideFix(d: OutsideTableData, ref?: ItemRef): Line {
   const setter = setterText(d, path);
   const meant = meantLine(d, path);
   if (meant) return meant;
+  if (d.flows && !d.isExchanged) return swapFix(transistorOf(ref), d.flows);
   if (needsOtherBody(d))
     return t`Connect the body of ${part} to another node, or load a table of it that reaches ${askedText(d)}.`;
   if (d.L !== undefined)
@@ -3577,10 +3596,11 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
       return t`Load a table that holds a column for ${nm(d.name)}.`;
     if (d.given && d.operation)
       return operationFix(t`${nm(d.given.quantity)} of ${subject}`, d.operation);
-    if (d.sizing?.flows) return t`Change the sign of its current.`;
-    if (d.sizing?.isGiven && d.sizing.quantity === 'id' && d.sizing.value < 0)
-      return t`Change the sign of its current, or mark ${transistorOf(ref)} as conducting both ways.`;
-    return undefined;
+    const { against, isStated, quantity, value = 0 } = d.sizing ?? {};
+    if (!isStated || quantity !== 'id' || value >= 0) return undefined;
+    return against
+      ? t`Change the sign of its current, or mark ${transistorOf(ref)} as conducting both ways.`
+      : t`Change the sign of its current.`;
   }
   if (d.unevaluable)
     return (

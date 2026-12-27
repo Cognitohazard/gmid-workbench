@@ -24,7 +24,7 @@ import { REF } from './flat';
 import { FINGER, againstDrawing } from './lines';
 import { idOf, nameInFile, partsOf, widthInvariant } from './meaning';
 import type { SheetTree } from './structure';
-import { isOfDrawing, placedBy, type Sized } from './transistor';
+import { isOfDrawing, ofChannel, placedBy, type Sized } from './transistor';
 import {
   PATH_SEP,
   PROVIDE_SEP,
@@ -348,13 +348,12 @@ function readOf(
   const by = placedBy({ states });
   const sized = pass.sized.get(path);
   if (!by || !table || !sized) return undefined;
-  const { bias, channel, fallbacks: all = [] } = sized.report;
-  // A simplified circuit reads another V_DS than that of the transistor. Where the current flows against the
-  // drawing, the point in the table is that of the channel.
-  const own = valuesAt(pass, path);
-  const values: Readonly<Record<string, number>> = channel
-    ? { ...own, id_w: 0 - own.id_w, vgs: channel.vgs, ...channel.bias }
-    : { ...own, ...bias };
+  const { bias, fallbacks: all = [] } = sized.report;
+  // A simplified circuit reads another V_DS than that of the transistor.
+  const values: Readonly<Record<string, number>> = ofChannel(
+    { ...valuesAt(pass, path), ...bias },
+    sized.report,
+  );
   // No name stands for the gm of a metre of width.
   const first = namespaceUnit(by.quantity) === undefined ? (by.ratio ?? []) : [by.quantity];
   const isDiode = line!.diode === true;

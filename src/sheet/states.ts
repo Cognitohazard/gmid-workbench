@@ -15,6 +15,7 @@ import type {
   SourceRead,
   VoltageFrom,
   MissingEnd,
+  AgainstPath,
   CurrentPath,
 } from './types';
 import type { ProofDirection, TableErrorReason } from './proof';
@@ -122,14 +123,15 @@ export type OutsideTableData = OutsideTable & {
   readonly setBy?: string;
   readonly setAbove?: number;
   readonly nodes?: readonly string[];
-  /** The nodes that the current flows between, where it flows against the drawing (OutsideTable.isExchanged). */
-  readonly flows?: CurrentPath;
+  /** The nodes that the current flows between, where it flows against the drawing. The voltage is then that of the
+   *  channel (OutsideTable.isExchanged), or the V_DS of a transistor that conducts only as it is drawn. */
+  readonly flows?: AgainstPath;
 };
 
 /** A transistor whose current may flow against the way that the sheet draws it, between the nodes `flows`. */
 export interface TurnedDevice {
   readonly device: string;
-  readonly flows?: CurrentPath;
+  readonly flows?: AgainstPath;
 }
 
 /** Why the voltage `name` has no range, where two nodes leave it no room. */
@@ -254,7 +256,11 @@ export interface CannotEvaluateData {
   readonly inputs?: readonly string[];
   /** For a device whose sizing is given or derives a quantity that is not a positive finite number:
    *  which quantity, and its value. */
-  readonly sizing?: NonNullable<SizingReport['notPositive']>;
+  readonly sizing?: NonNullable<SizingReport['notPositive']> & {
+    /** For a negative current that the line of a transistor states: the nodes that it flows between with the mark
+     *  that lets it. Absent where the transistor can't have the mark, or has it. */
+    readonly against?: AgainstPath;
+  };
   /** For a syntax error, or an expression that the engine refuses: the expression as the sheet writes
    *  it, and why it is not read. */
   readonly syntax?: { readonly expression: string } & SyntaxProblem;
@@ -709,7 +715,7 @@ export interface NodeBeyond extends NodeInRange {
   readonly source?: ErrorSource;
   /** A transistor whose current has a value as its line draws it, while the circuit can only pass it the other
    *  way. */
-  readonly exchanged?: string;
+  readonly exchanged?: TurnedDevice;
 }
 
 /** A requirement that does not hold: its two sides, the margin, and whether it is hard. */
@@ -782,7 +788,7 @@ export type Cause =
   | { readonly kind: 'not-supported'; readonly data: Readonly<Record<string, never>> }
   | { readonly kind: 'not-determined'; readonly data: NotDeterminedData }
   | { readonly kind: 'outside-table'; readonly data: OutsideTableData }
-  | { readonly kind: 'exchanged'; readonly data: CurrentPath }
+  | { readonly kind: 'exchanged'; readonly data: AgainstPath }
   | { readonly kind: 'turns-round'; readonly data: readonly CurrentTurn[] }
   | { readonly kind: 'cannot-evaluate'; readonly data: CannotEvaluateData }
   | { readonly kind: 'no-solution'; readonly data: NoSolutionData }

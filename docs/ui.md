@@ -1017,6 +1017,8 @@ at V(in) = 500 mV.` It has no button, because the mark belongs to the sheet of t
   title, the entry of the corner and `why` have the same name: `the currents of M2 and sw.M1 turn round`.
 - If a note says why a transistor has no size, the warnings under the tabs don't say it again.
 - A typed current with a minus sign needs the mark. Its note is that of the last case, without `swap`.
+- A transistor with its gate on its drain or on its source can't have the mark, because it is off in the other
+  direction. `swap drain and source` is then the only button.
 - A transistor with the mark and its body on one end can need a V_SB below its table. The note has no button:
   `With its current from out to in, M1 needs a V_SB of −24 mV. Its table starts at 0 V. Connect the body to
 another node, or load a table that reaches −24 mV.`

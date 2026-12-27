@@ -23,6 +23,7 @@ import {
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { outsideText } from './correct';
+import { directionMessages, markFixes, type PartNote } from './directionrows';
 import { unitText } from './eng';
 import type { CheckMarks, ErrorMark } from './errorHost.svelte';
 import {
@@ -93,9 +94,6 @@ export const ELEMENT_WORDS = [
 ] as const;
 
 const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${nodeName(b)}`;
-/** The nodes that a current against the drawing of a transistor flows between. */
-export const againstDrawing = (type: unknown, d: string, s: string): CurrentPath =>
-  type === 'p' ? { from: d, to: s } : { from: s, to: d };
 /** What stands beside a number of a transistor whose current flows against the drawing. */
 export const flowsText = ({ from, to }: CurrentPath): string => `flows from ${between([from, to])}`;
 const toGround = (nodes: readonly string[]): string =>
@@ -359,15 +357,6 @@ export interface FileRows {
   readonly offersAt: (view: FieldView) => FieldOffers | undefined;
   /** The field that is left to set after the field `id`, or else the first one. */
   readonly nextLeft: (id: string) => string | undefined;
-}
-
-/** What the designer should know about a part, which stands under the row with the id `row`. */
-export interface PartNote {
-  readonly part: string;
-  readonly row: string;
-  readonly message: Message;
-  /** It says why the part has no size, so the banner leaves out the finding about that. */
-  readonly isReason?: true;
 }
 
 /** A place in which drain effects are ignored. */
@@ -1315,69 +1304,6 @@ function corrections(
     });
   }
   return { toCorrect, messages };
-}
-
-/** What corrects a transistor that can't conduct both ways. Another region helps only where its gate is on
- *  neither end, and a second placement has the region of the first one. */
-function markFixes(pair: Pair, path: Path): Message['fixes'] {
-  const row = path.slice(0, 2);
-  const t = at(pair.sheet, row) as AnyTransistor;
-  const canTurn = t.placed === undefined && !t.diode && t.g !== t.d && t.g !== t.s;
-  return [
-    ...(canTurn
-      ? [
-          {
-            html: 'require triode',
-            change: () => sheetFile.setKey(pair, [...row, 'region'], 'triode'),
-          },
-        ]
-      : []),
-    {
-      html: 'remove the mark',
-      change: () => sheetFile.setBothWays(pair, String(t.name), false),
-    },
-  ];
-}
-
-/** The note at each transistor whose current flows, or may flow, against the drawing. The mark for both ways
- *  belongs to the sheet that has the transistor, so a transistor of a block has no button here. */
-function directionMessages(
-  pair: Pair,
-  file: FileSheet,
-  directions: readonly DirectionNote[],
-): PartNote[] {
-  return directions.flatMap(({ device, says, flows, helps, isReason }): PartNote[] => {
-    const [name, ...inside] = device.split('.');
-    const path = entryOf(file, 'part', name);
-    if (!path) return [];
-    const note = (fixes: Message['fixes']): PartNote[] => [
-      {
-        ...{ part: device, row: idOf(path), isReason },
-        message: { html: escapeHtml(lineText(says)), fixes },
-      },
-    ];
-    if (inside.length) return note([]);
-    const t = at(file, path) as AnyTransistor;
-    // The result can be older than the sheet.
-    const { from, to } = againstDrawing(t.type, String(t.d), String(t.s));
-    const isOfNow = from === flows.from && to === flows.to;
-    if (!isOfNow || helps.includes('mark') === !!t.bidirectional) return [];
-    const isSaturated = sheetFile.regionOf(file, name) === 'saturation';
-    const canMark = helps.includes('mark') && (!isSaturated || t.placed === undefined);
-    return note([
-      ...(helps.includes('swap')
-        ? [{ html: 'swap drain and source', change: () => sheetFile.swapEnds(pair, name) }]
-        : []),
-      ...(canMark
-        ? [
-            {
-              html: `mark as conducting both ways${isSaturated ? ', in triode' : ''}`,
-              change: () => sheetFile.setBothWays(pair, name, true),
-            },
-          ]
-        : []),
-    ]);
-  });
 }
 
 /** The note at each length that a table doesn't store, with the nearest stored ones as buttons where the

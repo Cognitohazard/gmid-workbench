@@ -43,7 +43,7 @@ import {
   type SimplificationRead,
   type SimplifiedReport,
   withDots,
-  type CurrentPath,
+  type AgainstPath,
 } from './types';
 import { openCapacitances } from './capacitance';
 import { nameInFile } from './meaning';
@@ -65,7 +65,8 @@ import {
 } from './circuit';
 import { devicesOf, deviceFor, tablesAsked } from './devices';
 import { fingerChoices, withFingers } from './fingers';
-import { lawIn, namesAt } from './laws';
+import { lawIn } from './laws';
+import { turnedAt } from './against';
 import { boundsIn, boundsOf } from './directions';
 import { withItems } from './report';
 import { withRequired } from './required';
@@ -405,7 +406,7 @@ function imposedWarnings(
  */
 function gatesOf(
   { circuit, options }: Omit<Run, 'gates'>,
-  exchanged?: ReadonlyMap<string, CurrentPath>,
+  exchanged?: ReadonlyMap<string, AgainstPath>,
 ): StructureGates {
   const { graph, levels, tree } = circuit;
   // The tree holds the sheet as the file states it, without the searches that its wiring needs.
@@ -480,20 +481,20 @@ function withResistances(gates: StructureGates, levels: Circuit['levels']): Stru
  * nodes that it flows between. A table is read only in the direction that the line draws, so nothing gives such
  * a transistor an operating point. A line that the reader left out can say that its current flows both ways.
  */
-function exchangedIn(run: Run, { report }: Solution): ReadonlyMap<string, CurrentPath> {
+function exchangedIn(run: Run, { report }: Solution): ReadonlyMap<string, AgainstPath> {
   return new Map(
     [...knownExchanged(run)].filter(([path]) => {
       const sizing = report.pass.sized.get(path)?.report;
       // Its line states the current with a minus sign, so the sign or the mark is what to change.
-      const isTyped = statesCurrent(run, path) && sizing?.notPositive?.quantity === 'id';
-      return !sizing?.ok && !isTyped;
+      const { quantity, isStated } = sizing?.notPositive ?? {};
+      return !sizing?.ok && !(isStated && quantity === 'id');
     }),
   );
 }
 
 /** The same before anything is searched, where each such transistor has a V_DS that a search gives. No search finds
  *  one for a current against the line, and to try the whole range of several nodes takes long. */
-function exchangedBefore(run: Run): ReadonlyMap<string, CurrentPath> {
+function exchangedBefore(run: Run): ReadonlyMap<string, AgainstPath> {
   const known = knownExchanged(run);
   const waits = (path: string): boolean =>
     !statesCurrent(run, path) && searchedBehind(run.circuit.graph, [`d:${path}vds`]).length > 0;
@@ -506,13 +507,13 @@ const statesCurrent = ({ circuit }: Run, path: string): boolean => {
 };
 
 /** Every transistor whose current is known to flow against its line, sized or not. */
-function knownExchanged({ circuit }: Run): ReadonlyMap<string, CurrentPath> {
+function knownExchanged({ circuit }: Run): ReadonlyMap<string, AgainstPath> {
   const { top, tree } = circuit;
   if (isLine(top.at) || top.at.leftOut) return new Map();
   return new Map(
-    [...boundsIn(circuit).exchanged].map(([path, [from, to]]) => {
-      const { node } = namesAt(tree.levels.get(path)?.parent ?? tree.top);
-      return [path, { from: node(from), to: node(to) }];
+    [...boundsIn(circuit).exchanged.keys()].flatMap((path) => {
+      const { flows } = turnedAt(tree, path.slice(0, -PATH_SEP.length));
+      return flows ? [[path, flows] as const] : [];
     }),
   );
 }
@@ -681,7 +682,7 @@ function evaluateNode(
   const from: Run = start ? { ...run, start } : run;
   const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
   const canLeaveOut = !opts.cornerCheck && !opts.imposed;
-  const without = (exchanged: ReadonlyMap<string, CurrentPath>): SheetResult =>
+  const without = (exchanged: ReadonlyMap<string, AgainstPath>): SheetResult =>
     resultOf(solveTree({ ...from, gates: gatesOf(run, exchanged) }));
   const early = canLeaveOut ? exchangedBefore(run) : undefined;
   if (early?.size) return without(early);

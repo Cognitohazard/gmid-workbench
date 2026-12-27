@@ -18,6 +18,7 @@ import { setBy } from '../setters';
 import { statesWiring, wireOk } from '../flat';
 import { differenceText } from '../sources';
 import {
+  conductsOneWay,
   isDiode,
   isDrainOnSource,
   type LeftOut,
@@ -391,14 +392,13 @@ function linesOfFile(
   const canConductBothWays = (t: FileTransistor, first: FileSized): boolean => {
     if (!t[BOTH_WAYS]) return true;
     const { name } = t;
-    const end = (['d', 's'] as const).find((k) => t.g !== undefined && t.g === t[k]);
     const refuse = (message: string): false => {
       report(keyOf(at(t), BOTH_WAYS), message);
       return false;
     };
-    if (end || first.diode)
+    if (conductsOneWay({ diode: first.diode, nodes: t }))
       return refuse(
-        `The gate of ${name} is on its ${end === 's' ? 'source' : 'drain'}, so ${name} conducts one way only.`,
+        `The gate of ${name} is on its ${t.g !== undefined && t.g === t.s ? 'source' : 'drain'}, so ${name} conducts one way only.`,
       );
     // A region that is wrong has a finding of its own.
     if (first.region === undefined && Object.hasOwn(at(first).written, 'region')) return true;

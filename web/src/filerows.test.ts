@@ -891,6 +891,15 @@ describe('a current against the drawing', () => {
     ]);
   });
 
+  it('offers only the other drawing where the gate is on the drain or on the source', () => {
+    for (const g of ['in', 'out']) {
+      const { rows } = shown(known({ g, region: 'none' }), triodeTable);
+      expect(notes(rows)).toEqual([
+        `${M1} Its current flows from out to in, and the sheet draws it the other way. [swap drain and source]`,
+      ]);
+    }
+  });
+
   it('has a note at each transistor whose other direction was not tried', () => {
     const meeting = switches(0.45, { second: 'ref ck out gnd' });
     const button = '[mark as conducting both ways]';

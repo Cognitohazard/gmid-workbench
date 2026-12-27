@@ -3,55 +3,34 @@
 // transistor marked to conduct both ways, and the stretch between the two sides is halved until the value is known.
 // Pure; zero DOM.
 
-import { againstDrawing } from './lines';
+import { turnedAt, turnedBy } from './against';
 import { keyOf } from './chosen';
 import { pointerTo, type Cause, type CurrentTurn, type Item, type OutsideValue } from './states';
 import type { SheetTree } from './structure';
-import { PATH_SEP, devicesIn, type SheetResult } from './types';
+import { devicesIn, type SheetResult } from './types';
 
 /** The part of an operating range below which the value of a turn is known well enough. */
 const CLOSE = 1e-3;
-
-/** The transistors that a finding stops at, because their current would flow against their drawing. */
-function turnedBy(cause: Cause, path: readonly string[]): readonly string[] {
-  const own = [path.join(PATH_SEP)];
-  switch (cause.kind) {
-    case 'exchanged':
-      return own;
-    case 'outside-table': {
-      const { quantity, asked, held } = cause.data;
-      const isTurned =
-        quantity === 'vds' &&
-        asked * (Math.abs(held[0]) < Math.abs(held[1]) ? held[1] : held[0]) < 0;
-      return isTurned ? own : [];
-    }
-    case 'no-solution':
-    case 'no-crossing':
-    case 'none-in-range': {
-      const { direction } = cause.data;
-      return direction?.shown === false && direction.reason.kind === 'turned'
-        ? [direction.reason.device]
-        : [];
-    }
-    case 'did-not-settle':
-      return cause.data.why.kind === 'member' ? turnedBy(cause.data.why.failure, path) : [];
-    case 'not-determined':
-      return cause.data.noRoom?.flatMap(({ devices }) => devices.map((x) => x.device)) ?? [];
-    default:
-      return [];
-  }
-}
 
 /** The transistors that leave an item without a value, because their current would flow against their drawing. A
  *  search does not always name them, so `known` has those that the circuit shows. */
 const stopping = (i: Item, known: readonly string[] = []): readonly string[] =>
   i.status === 'failed'
-    ? [...turnedBy(i.cause, i.path), ...(i.kind === 'search' ? known : [])]
+    ? [
+        ...turnedBy(i.cause, i.path).map(({ device }) => device),
+        ...(i.kind === 'search' ? known : []),
+      ]
     : [];
 
-const turnedIn = (items: readonly Item[], known?: readonly string[]): string[] => [
-  ...new Set(items.flatMap((i) => stopping(i, known))),
-];
+/** Those of all items whose current can turn round. */
+const turningIn = (
+  tree: SheetTree,
+  items: readonly Item[],
+  known?: readonly string[],
+): readonly string[] =>
+  [...new Set(items.flatMap((i) => stopping(i, known)))].filter(
+    (device) => !turnedAt(tree, device).flows?.isOneWay,
+  );
 
 /** A value from outside that is at an end of its operating range. */
 export interface EndOfRange extends OutsideValue {
@@ -77,8 +56,8 @@ export interface TurnsAsked {
 /** The items of an end of an operating range. Where an item fails because the current of a transistor turns round on
  *  the way from the design point, its cause says so. */
 export function withTurns(asked: TurnsAsked): readonly Item[] {
-  const { items, known } = asked;
-  const stoppedBy = turnedIn(items, known);
+  const { tree, items, known } = asked;
+  const stoppedBy = turningIn(tree, items, known);
   if (!stoppedBy.length) return items;
   const turns = turnsAt(asked, stoppedBy);
   const isTurned = (device: string): boolean => turns.some((turn) => turn.device === device);
@@ -109,7 +88,7 @@ function turnsAt(
   const marked = [...stoppedBy];
   let atEnd = calculate(marked);
   for (;;) {
-    const more = turnedIn(atEnd.items ?? []).filter((name) => !marked.includes(name));
+    const more = turningIn(tree, atEnd.items ?? []).filter((name) => !marked.includes(name));
     if (!more.length) break;
     marked.push(...more);
     atEnd = calculate(marked);
@@ -122,8 +101,7 @@ function turnsAt(
     return known.get(value)!.get(device);
   };
   return marked.flatMap((device): CurrentTurn[] => {
-    const line = tree.levels.get(device + PATH_SEP)?.line;
-    const flows = line && againstDrawing(line);
+    const { flows } = turnedAt(tree, device);
     if (!flows || (there.get(device) ?? 0) >= 0) return [];
     const turns = others.length
       ? { with: ends.map(({ design: _, end, size: _size, ...at }) => ({ ...at, value: end })) }

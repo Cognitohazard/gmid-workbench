@@ -141,6 +141,26 @@ const PASSING = [
 /** The capacitances that belong to one end, with those of the other end. */
 const ENDS = { cgd: 'cgs', cdg: 'csg', cdd: 'css', cjd: 'cjs' } as const;
 
+it('two switches give one input for a required output in every drawing', () => {
+  const drawn = ['in ck out gnd', 'out ck ref gnd'];
+  const inputs = [0, 1, 2, 3].map((k) => {
+    const switches = drawn.map((nodes, i) =>
+      sw(`M${i + 1}`, 'n', k & (1 << i) ? turned(nodes) : nodes),
+    );
+    const res = run(
+      circuit({ in: 'find', ck: VDD, ref: 0.5 }, switches, {
+        ports: ['in'],
+        required: { 'V(out)': 0.45 },
+      }),
+    );
+    expect(verdictOf(res)).toBe('compliant');
+    expect(V(res, 'out')).toBeCloseTo(0.45, 6);
+    return V(res, 'in');
+  });
+  expect(inputs[0]).toBeLessThan(0.45);
+  for (const input of inputs) expect(input).toBeCloseTo(inputs[0], 6);
+});
+
 describe('a pass transistor', () => {
   it.each(PASSING)('has one operating point in both drawings: %s, %s, %d V to %d V', (...of) => {
     const [type, nodes, from, to] = of;
@@ -316,6 +336,39 @@ describe('the mark', () => {
     expect(messagesOf([sw('M1', 'n', 'out in in gnd')])).toEqual([
       'The gate of M1 is on its source, so M1 conducts one way only.',
     ]);
+  });
+
+  it.each([
+    { gate: 'drain', nodes: 'in in out gnd' },
+    { gate: 'source', nodes: 'in out out gnd' },
+  ])('is not named as a fix where the gate is on the $gate', ({ nodes }) => {
+    const over = { [BOTH_WAYS]: undefined, region: 'none' };
+    const file = circuit({ in: 0.3, out: 0.6 }, [sw('M1', 'n', nodes, over)]);
+    expect(reasonOf(run(file)).at(-1)).toBe('Swap the drain and the source of M1.');
+    const [note] = directionNotes(linesOfFile(file), read(file));
+    expect(note).toMatchObject({ device: 'M1', helps: ['swap'] });
+    expect(messagesOf([sw('M1', 'n', nodes)])).toHaveLength(1);
+  });
+
+  it('is not named as a fix of a negative current that Kirchhoff’s current law gives', () => {
+    // The switch M1 takes more from node x than the source brings, so M2 would have to bring the rest from ground.
+    const file = circuit(
+      { in: 0.3, ck: VDD, vdd: VDD },
+      [
+        sw('M1', 'n', 'x ck in gnd', { region: 'none' }),
+        sw('M2', 'n', 'x x gnd gnd', {
+          ...{ [BOTH_WAYS]: undefined, region: undefined },
+          W: undefined,
+          gm_id: 10,
+        }),
+      ],
+      { elements: [part('I', 'I1', 'vdd', 'x', 1e-6)] },
+    );
+    const res = read(file);
+    const text = reasonOf(res).join(' ');
+    expect(text).toMatch(/^Transistor M2 cannot be sized\. .* its drain current is −/);
+    expect(text).not.toMatch(/mark|sign/);
+    expect(directionNotes(linesOfFile(file), res)).toEqual([]);
   });
 
   it('gives no verdict on the voltages while it is refused', () => {
@@ -538,6 +591,49 @@ describe('the note at a transistor', () => {
     expect(notesOf(other)).toEqual([
       ['M1 in out', says.replace('out to in', 'in to out'), 'swap', 'mark'],
     ]);
+  });
+
+  it('says it too where the V_DS follows from the gm/ID of another transistor', () => {
+    const file = (over: object) =>
+      circuit(
+        { out: 0.42, ck: VDD, vdd: VDD },
+        [
+          sw('M1', 'n', 'x ck out gnd', over),
+          sw('M2', 'n', 'x x gnd gnd', { ...plainly, region: undefined, W: 5e-5, gm_id: 20 }),
+        ],
+        {
+          params: [
+            {
+              ...{ name: 'I_b', owner: 'choice', value: 'find', unit: 'A' },
+              range: { min: 1e-8, max: 1e-3 },
+            },
+          ],
+          elements: [{ ...part('I', 'I1', 'vdd', 'x', 0), value: 'I_b' }],
+        },
+      );
+    expect(notesOf(file(plainly))).toEqual([
+      [
+        'M1 out x',
+        'Its current flows from out to x, and the sheet draws it the other way.',
+        'swap',
+        'mark',
+      ],
+    ]);
+    const [first, second, fix] = reasonOf(read(file(plainly))).slice(-3);
+    expect(first).toMatch(
+      /^V_DS of transistor M1 is −[\d.]+ m?V, so its current flows from node out to node x\.$/,
+    );
+    expect([second, fix]).toEqual([
+      'The sheet draws it the other way.',
+      'Swap the drain and the source of M1, or mark it as conducting both ways.',
+    ]);
+    // One that has to be saturated is no switch, so a voltage is wrong and not its drawing.
+    const saturated = file({ ...plainly, region: undefined });
+    expect(notesOf(saturated)).toEqual([]);
+    expect(reasonOf(read(saturated)).join(' ')).toContain('Change the voltage of node x');
+    const marked = read(file({}));
+    expect(verdictOf(marked)).toBe('compliant');
+    expect(sizeOf(marked).id).toBeLessThan(0);
   });
 
   it('says where a current turns round inside an operating range', () => {

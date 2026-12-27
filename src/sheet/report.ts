@@ -42,6 +42,7 @@ import {
 import { lineText, otherValueLines, structureMessage, textOf, untriedLine } from './describe';
 import { boundsIn, type SheetBounds } from './directions';
 import { gatesTo, lawBehind, namesAt } from './laws';
+import { turnedAt } from './against';
 import { levelPrefix } from './depends';
 import { isOfPoint } from './relations';
 import {
@@ -1593,7 +1594,9 @@ export class Report {
         from,
         ...(takes.length && isLower !== isHigh ? { takes } : {}),
         ...(source && !open ? { source } : {}),
-        ...(exchanged === undefined ? {} : { exchanged: exchanged.slice(0, -PATH_SEP.length) }),
+        ...(exchanged === undefined
+          ? {}
+          : { exchanged: turnedAt(circuit.tree, exchanged.slice(0, -PATH_SEP.length)) }),
       };
       const tableError = open?.error !== undefined && {
         error: open.error,

@@ -14,7 +14,6 @@ import {
 } from '@gmid/mostab-core';
 import { idOf, nodeRowId, type FieldView, type Item } from './filefields';
 import {
-  againstDrawing,
   flowsText,
   noValueWords,
   type FileRows,
@@ -248,6 +247,9 @@ export function canvasLooks(
 
   /** What stands at a transistor. One that is short of headroom says so with every choice of `show`. */
   const transistorLook = ({ name, kind, d, g, s }: TransistorPart): CanvasLook => {
+    const flows =
+      values.voltages.saturationOf(name)?.isAgainst &&
+      sheetFile.againstDrawing({ nodes: { d, s }, polarity: kind === 'p' ? 'p' : 'n' });
     const isDiode = d === g;
     const headroom = isDiode ? undefined : values.headroomFor(name);
     const short = headroom?.shortOfHtml;
@@ -265,9 +267,7 @@ export function canvasLooks(
       notes: [
         ...(short === undefined ? [] : [`headroom ${has}, and it needs ${htmlPlain(short)}`]),
         ...(isDiode && show === 'headroom' ? ['diode-connected, so it is in saturation'] : []),
-        ...(values.voltages.saturationOf(name)?.isAgainst
-          ? [flowsText(againstDrawing(kind, d, s))]
-          : []),
+        ...(flows ? [flowsText(flows)] : []),
       ],
     });
   };

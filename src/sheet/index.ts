@@ -90,7 +90,7 @@ export * from './headroom';
 // calls. A public function takes a sheet as its document or as its lines (LinedSheet), and a script needs
 // nothing more of the lines.
 export { leastHeadroomsOf, type LinedSheet } from './lines';
-export { namesOnTable } from './transistor';
+export { namesOnTable, ofChannel } from './transistor';
 export type { Blocker } from './gate';
 export {
   AMBER_BAND,

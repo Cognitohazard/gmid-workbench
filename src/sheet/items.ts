@@ -21,6 +21,7 @@ import {
   engineCheck,
   regionRequirement,
   withoutRestated,
+  type AgainstPath,
   type CheckResult,
   type RangeEndReport,
   type Region,
@@ -36,7 +37,7 @@ import {
   GROUND,
   withDotsAt,
 } from './types';
-import type { EntryAbout, NetlistAbout, QAWarning } from '../types';
+import type { EntryAbout, NetlistAbout, OutsideTable, QAWarning } from '../types';
 import { namesOf } from '../expr';
 import { STRUCTURE, type Blocker, type Origin, type StructureFinding } from './gate';
 import { chainOf } from './depends';
@@ -45,12 +46,14 @@ import {
   assignments,
   belowOf,
   againstDrawing,
+  canTurnRound,
   isLine,
   isSameEntry,
   leastHeadroomsOf,
   membersOf,
   placeOf,
   unsupportedPart,
+  VOLTAGES_AGAINST,
   type LinedSheet,
   type LineEntry,
   type TransistorLine,
@@ -1274,6 +1277,8 @@ function deviceCause(
   if (s?.loop)
     return { kind: 'not-determined', data: { why: 'loop', names: s.loop, message: s.error ?? '' } };
   if (s?.exchanged) return { kind: 'exchanged', data: s.exchanged };
+  const line = place.tree.levels.get(place.path)?.line;
+  const against = line && againstDrawing(line);
   // No table to size on, for a reason the caller named: the device and its fix, as a block's.
   if (s?.unresolved)
     return {
@@ -1289,8 +1294,9 @@ function deviceCause(
     };
   if (s?.outside?.length) {
     const o = s.outside[0];
-    const by = o.isExchanged ? setByChannel(o.quantity, place) : setBy(o.quantity, place);
-    return { kind: 'outside-table', data: { ...o, ...by } };
+    const isAgainst = line && (o.isExchanged || isTurnedDrain(o, line));
+    const by = isAgainst && against ? setAgainst(o.quantity, against, line) : undefined;
+    return { kind: 'outside-table', data: { ...o, ...(by ?? setBy(o.quantity, place)) } };
   }
   // A table that does not sweep an axis the givens ask for: the refusal is the error, whatever
   // else the givens still leave to declare.
@@ -1315,16 +1321,19 @@ function deviceCause(
         ...(s.gaps ? { gaps: s.gaps } : {}),
       },
     };
-  if (s?.notPositive)
+  if (s?.notPositive) {
+    const { quantity, value, isStated, flows } = s.notPositive;
+    const canMark = isStated && quantity === 'id' && value < 0 && !flows && !against?.isOneWay;
     return {
       kind: 'cannot-evaluate',
       data: {
         why: 'not-finite',
-        name: s.notPositive.quantity,
+        name: quantity,
         reason: s.error ?? '',
-        sizing: s.notPositive,
+        sizing: { ...s.notPositive, ...(canMark && against ? { against } : {}) },
       },
     };
+  }
   const reason = s?.error ?? 'the device was not sized';
   if (s?.given !== undefined && expression !== undefined) {
     const given = { quantity: s.given, expression };
@@ -1362,22 +1371,24 @@ function setBy(
   return moved.length ? { nodes: moved } : {};
 }
 
-/** The same for a quantity of a channel that has its source at the drain of the drawing. */
-function setByChannel(
+/** The same for a transistor whose current flows against the drawing, with the nodes that it flows between. */
+function setAgainst(
   quantity: string,
-  { tree, path }: SheetPlace,
+  flows: AgainstPath,
+  { nodes }: TransistorLine,
 ): Pick<OutsideTableData, 'nodes' | 'flows'> {
-  const line = tree.levels.get(path)?.line;
-  if (!line?.nodes) return {};
-  const { d, g, s, b } = line.nodes;
-  const ends: Readonly<Record<string, readonly string[]>> = {
-    vgs: [g, d],
-    vds: [d, s],
-    vsb: [d, b],
-  };
-  const nodes = [...new Set(ends[quantity])].filter((w) => w !== GROUND);
-  const flows = againstDrawing(line);
-  return { ...(nodes.length ? { nodes } : {}), ...(flows ? { flows } : {}) };
+  const ends = VOLTAGES_AGAINST[quantity]?.flatMap((end) => nodes?.[end] ?? []);
+  const moved = [...new Set(ends)].filter((w) => w !== GROUND);
+  return { ...(moved.length ? { nodes: moved } : {}), flows };
+}
+
+/** Whether a read beyond the table is a V_DS on the other side of 0 V, so that the current flows against the drawing.
+ *  The table has to hold it with the drain and the source exchanged. A larger one, such as 900 V for 900 mV, is a
+ *  voltage to change, and so is one of an amplifier whose supply is too low for its transistors. */
+function isTurnedDrain({ quantity, asked, held }: OutsideTable, line: TransistorLine): boolean {
+  if (quantity !== 'vds' || !canTurnRound(line)) return false;
+  const [near, far] = [...held].sort((a, b) => Math.abs(a) - Math.abs(b));
+  return asked * (far - near) < 0 && Math.abs(asked) <= Math.abs(far);
 }
 
 /** The kind of a param's item: a search where one finds the value or a statement holds it. */

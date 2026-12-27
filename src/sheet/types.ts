@@ -1304,6 +1304,12 @@ export interface CurrentPath {
   readonly to: string;
 }
 
+/** The nodes that the current of a transistor flows between, where that is against the way that the sheet draws it. */
+export interface AgainstPath extends CurrentPath {
+  /** The transistor can't have the mark that lets its current flow both ways (conductsOneWay). */
+  readonly isOneWay?: true;
+}
+
 /**
  * The headline of the sized operating point for display, or an error when the sizing
  * could not be solved (out-of-range gm/ID, missing characterization width, no device).
@@ -1347,9 +1353,16 @@ export interface SizingReport {
   needs?: string[];
   /** A sizing that failed because a quantity is not a positive finite number: which, and its value.
    *  It is one that the sizing derives at the operating point the table gives, or one of the two that
-   *  it was given (`isGiven`). `flows` is where the given current of a transistor that conducts both ways flows
-   *  from and to: from the node of the lower voltage, which no transistor does. */
-  notPositive?: { quantity: string; value: number; isGiven?: true; flows?: CurrentPath };
+   *  it was given (`isGiven`), by its line (`isStated`) or by the circuit. `flows` is where the given current of a
+   *  transistor that conducts both ways flows from and to: from the node of the lower voltage, which no transistor
+   *  does. */
+  notPositive?: {
+    quantity: string;
+    value: number;
+    isGiven?: true;
+    isStated?: true;
+    flows?: CurrentPath;
+  };
   /** No table was given to size on, and the caller said why (DeviceResolver.ownDevice): the
    *  device, and the one fix (see UnresolvedDevice). */
   unresolved?: {
@@ -1368,7 +1381,7 @@ export interface SizingReport {
   loop?: readonly string[];
   /** A device that is not read, because its current flows against the direction that its line draws: the nodes
    *  that it flows between. */
-  exchanged?: CurrentPath;
+  exchanged?: AgainstPath;
   /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see
