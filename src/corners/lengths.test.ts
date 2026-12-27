@@ -7,8 +7,10 @@ import { table } from '../sheet/library.fixtures';
 import { ota } from '../sheet/file/circuits.fixtures';
 import { readSheet, type FileSheet } from '../sheet/file';
 import type { DeviceTable } from '../types';
-import { groupDevices, runCondition, type DeviceLookup } from './index';
-import { lengthsBetween, storedAround } from './lengths';
+import { runSheet } from '../sheet';
+import { groupDevices, runCondition, runConditions, type DeviceLookup } from './index';
+import { storedAround } from '../sheet/lengths';
+import { lengthsBetween } from './lengths';
 
 const TT = { corner: 'tt', temp: 27 };
 const SS = { corner: 'ss', temp: -40 };
@@ -32,9 +34,9 @@ const stores = (device: string, type: 'n' | 'p', lengths: number[], key = TT): D
 const N = stores('nch', 'n', [180, 500, 1000, 2000]);
 const P = stores('pch', 'p', [180, 400, 1000, 2000]);
 
-/** What the tool says about the lengths of a sheet on some tables. The sheet is on `nch`. */
-function about(file: FileSheet, tables = [N, P], keys = [TT], result?: object) {
-  const devices = groupDevices(tables);
+/** The devices of some tables. A sheet is on `nch`. */
+function devicesOf(tables: readonly DeviceTable[]) {
+  const devices = groupDevices([...tables]);
   const deviceOf: DeviceLookup = Object.assign(
     (name: string) => devices.find((d) => d.device === name),
     {
@@ -42,7 +44,12 @@ function about(file: FileSheet, tables = [N, P], keys = [TT], result?: object) {
         devices.filter((d) => d.conditions[0].meta.polarity?.device === p).map((d) => d.device),
     },
   );
-  const own = devices.find((d) => d.device === 'nch')!;
+  return { own: devices.find((d) => d.device === 'nch')!, deviceOf };
+}
+
+/** What the tool says about the lengths of a sheet on some tables. */
+function about(file: FileSheet, tables = [N, P], keys = [TT], result?: object) {
+  const { own, deviceOf } = devicesOf(tables);
   const { lines } = readSheet(file);
   return lengthsBetween(lines!, own, keys, deviceOf, { result });
 }
@@ -179,6 +186,64 @@ describe('lengthsBetween', () => {
   it('says nothing about a transistor without a table', () => {
     expect(short(about(withLengths({ M1: 3e-7, M3: 3e-7 }), [N]))).toEqual([
       'M1.L 300 180..500: M1',
+    ]);
+  });
+});
+
+describe('the note of a finished run', () => {
+  type Run = Pick<ReturnType<typeof runSheet>, 'warnings'>;
+  const notesIn = ({ warnings }: Run): string[] =>
+    warnings.flatMap((w) =>
+      w.rule === 'sheet-length-between'
+        ? [`${w.location} ${w.severity}: ${w.message.replaceAll('\u00a0', ' ')}`]
+        : [],
+    );
+  const byName = Object.assign((name: string) => [N, P].find((t) => t.id.device === name), {
+    byPolarity: (p: 'n' | 'p') => [p === 'n' ? 'nch' : 'pch'],
+  });
+  const run = (file: FileSheet, trial = false) =>
+    runSheet(readSheet(file).lines!, N, byName, { trial });
+
+  it('gives each length between two stored ones, by the table of each transistor', () => {
+    const file = withLengths({ M1: '300n', M2: 'M1.L', M3: '1.5*M1.L', M4: 'M3.L', M5: 5e-7 });
+    expect(notesIn(run(file))).toEqual([
+      'M1.L info: M1 and M2 have an L of 300 nm, between the stored 180 nm and 500 nm. Their values are estimated.',
+      'M3.L info: M3 and M4 have an L of 450 nm, between the stored 400 nm and 1 µm. Their values are estimated.',
+    ]);
+    expect(notesIn(run(withLengths({ M1: 3e-7, M3: 'M1.L', M4: 'M1.L' })))).toEqual([
+      'M1.L info: Transistor M1 has an L of 300 nm, between the stored 180 nm and 500 nm. ' +
+        'M3 and M4 have an L of 300 nm, between the stored 180 nm and 400 nm. Their values are estimated.',
+    ]);
+  });
+
+  it('gives none for a stored length, and none for a trial among many', () => {
+    expect(notesIn(run(withLengths({})))).toEqual([]);
+    expect(notesIn(run(withLengths({ M1: 5e-7 * (1 + 1e-9) })))).toEqual([]);
+    expect(notesIn(run(withLengths({ M1: 3e-7 }), true))).toEqual([]);
+  });
+
+  it('gives a typed length also where the sheet has no design, and changes no verdict', () => {
+    const file = withLengths(
+      { M1: 3e-7 },
+      { imposed: { vdd: 1.8, inp: 0.9, inn: null, vb: 'find' } },
+    );
+    const [open, trial] = [run(file), run(file, true)];
+    expect(open.blocks!.find(({ name }) => name === 'M1')!.sizing?.ok).not.toBe(true);
+    expect(notesIn(open)).toHaveLength(1);
+    expect(open.verdict).toEqual(trial.verdict);
+  });
+
+  it('is about the tables of each condition', () => {
+    const slow = [
+      stores('nch', 'n', [180, 300, 1000, 2000], SS),
+      stores('pch', 'p', [180, 1000, 2000], SS),
+    ];
+    const { own, deviceOf } = devicesOf([N, P, ...slow]);
+    const { lines } = readSheet(withLengths({ M1: 3e-7, M2: 3e-7, M5: 5e-7 }));
+    const [tt, ss] = runConditions(lines!, own, [TT, SS], deviceOf, TT);
+    expect(notesIn(tt.result!).map((note) => note.split(' ')[0])).toEqual(['M1.L', 'M2.L']);
+    expect(notesIn(ss.result!)).toEqual([
+      'M5.L info: Transistor M5 has an L of 500 nm, between the stored 300 nm and 1 µm. Its values are estimated.',
     ]);
   });
 });

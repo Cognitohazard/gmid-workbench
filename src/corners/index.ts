@@ -176,6 +176,7 @@ import {
   evaluateSheet,
   loadedFingers,
   tableWarnings,
+  withLengthNotes,
   whyUnmeasured,
   type EvaluateOptions,
 } from '../sheet/eval';
@@ -1108,10 +1109,17 @@ export function runConditions(
     opts.operatingPoint === true,
   );
   const sized = runs.find((r) => r.design === 'sized')?.result;
-  if (opts.trial || !sized) return runs;
-  return withTableErrors(prepared.doc, runs, ({ key }) =>
-    errorsOfDesign(() => designAt(prepared.doc, sized, primaryDevice, key, deviceOf, settings)),
-  );
+  if (opts.trial) return runs;
+  const compared = sized
+    ? withTableErrors(prepared.doc, runs, ({ key }) =>
+        errorsOfDesign(() => designAt(prepared.doc, sized, primaryDevice, key, deviceOf, settings)),
+      )
+    : runs;
+  return compared.map((run): ConditionRun => {
+    if (!run.result) return run;
+    const at = projectedAt(prepared.doc, primaryDevice, run.key, deviceOf);
+    return { ...run, result: withLengthNotes(prepared.doc, run.result, ...at) };
+  });
 }
 
 /** The runs of a sheet with the misses of their requirements compared with the error of the table

@@ -1521,6 +1521,9 @@ export interface RequiredValue {
   readonly required: number;
   /** `value` less `required`. */
   readonly difference: number;
+  /** Whether the design has the required value: every search of the sheet found its value, or the two sides
+   *  are within 0.1 %. */
+  readonly isReached: boolean;
 }
 
 /** A designer's simplification with an exact graph meaning: each deletes couplings, so the

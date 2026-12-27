@@ -153,7 +153,8 @@ describe('a sheet for one transistor without nodes', () => {
     const res = runSheet(linesOf(alone(required)), table, undefined, { settings });
     expect(res.verdict!.verdict).toBe('compliant');
     expect(res.values.a0).toBeCloseTo(40, 6);
-    expect(res.warnings).toEqual([]);
+    // The length that it finds lies between two stored ones.
+    expect(res.warnings).toMatchObject([{ rule: 'sheet-length-between', location: 'L' }]);
   });
 
   it('has no node whose voltage it can require', () => {

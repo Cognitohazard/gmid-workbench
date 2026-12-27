@@ -3,7 +3,7 @@
 
 import { conditionKeyOf } from '../condition';
 import type { PointProbe } from '../corners';
-import { lengthsIn, SAME_LENGTH, sameLength, sharedLengths } from '../corners/lengths';
+import { lengthsIn, SAME_LENGTH, sameLength, sharedLengths } from '../sheet/lengths';
 import type { AnyTable } from '../types';
 import type { NextLength, SheetBlockReport, SheetVar } from '../sheet';
 import { chainOf } from '../sheet/depends';

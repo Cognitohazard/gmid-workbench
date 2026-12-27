@@ -55,6 +55,7 @@ import {
   evaluateSheet,
   loadedFingers,
   tableWarnings,
+  withLengthNotes,
   withVerdict,
   type DeviceResolver,
 } from './eval';
@@ -131,6 +132,15 @@ export * from './verdict';
 export * from './describe';
 export * from './pointstext';
 export * from './hinttext';
+export {
+  SAME_LENGTH,
+  lengthsIn,
+  sameLength,
+  sharedLengths,
+  storedAround,
+  type LengthBetween,
+  type StoredAround,
+} from './lengths';
 export type { HeldNodes, LooseNode, MovedNode } from './loose';
 export type { TypedMove, WeakValue } from './weak';
 export { CURRENT_ERROR, type Move, type NodeMoves } from '../smallsignal/moves';
@@ -203,7 +213,8 @@ export function runSheet(
   if (opts.trial) return result;
   const hold = (): HeldDesign =>
     holdDesign(sheet, result, table, resolveDevice ?? (() => undefined), opts.settings);
-  return comparedWithTable(sheet, result, false, errorsOfDesign(hold));
+  const compared = comparedWithTable(sheet, result, false, errorsOfDesign(hold));
+  return withLengthNotes(sheet, compared, table, resolveDevice);
 }
 
 /** An evaluation of a sheet with what the check of the sheet found, `pre`, on its items, and with the verdict
