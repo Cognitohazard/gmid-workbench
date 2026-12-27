@@ -2104,6 +2104,10 @@ raises the current, as long as that makes the worst miss smaller (`leastCurrent`
 `src/picker/index.ts`). A margin or a miss that is read at an
 end names it, for example `tightest: gain at CM_dc = 1.35 V`.
 
+The search moves the length of a transistor only to one that its table stores, because the table holds nothing between
+two lengths. Where one length sets several transistors, each of their tables has to store it (`lengthsTried` in
+`src/find/places.ts`).
+
 By default, the results put the best margin first. Compliant designs come first, then non-compliant
 designs, each group in order of margin. Undetermined designs and those with no operating point follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
