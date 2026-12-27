@@ -42,6 +42,14 @@ const fingers = (file: FileSheet): Record<string, unknown> => {
   );
 };
 
+/** The finger widths that a sheet says itself, and not its design. */
+const inSheet = ({ sheet }: Pair): Record<string, unknown> =>
+  Object.fromEntries(
+    (sheet.transistors as FileSized[]).flatMap(({ name, Wf }) =>
+      Wf === undefined ? [] : [[name, Wf]],
+    ),
+  );
+
 const calculated = (file: FileSheet) => {
   const read = readSheet(file);
   expect(read.findings).toEqual([]);
@@ -240,6 +248,39 @@ describe('the finger width in a sheet file', () => {
     expect(JSON.stringify(without(split(plain), ['transistors', 1]))).not.toContain('Wf');
   });
 
+  it('stays where a transistor has only the gm/ID or an equation of the removed one, or is untied', () => {
+    const left = ({ sheet, design }: Pair) => fingers(filled({ sheet, design }));
+    const others = { M3: 1e-6, M4: 1e-6 };
+    // M2 and M5 match M1 without a width of their own, and M1 has the finger width.
+    const size = { gm_id: 'M1.gm_id', W: undefined };
+    const start = split(otaWith({ M1: { Wf: 4e-6 }, M2: size, M5: size }, { Wf: 1e-6 }));
+    expect(left(start)).toEqual({ ...others, M1: 4e-6, M2: 4e-6, M5: 4e-6 });
+    const removed = without(start, ['transistors', 0]);
+    expect(left(removed)).toEqual({ ...others, M2: 4e-6, M5: 4e-6 });
+    // M5 has the gm/ID of M2 now, so it matches M2.
+    expect(inSheet(removed)).toEqual({});
+    // Where both widths are open, one states the finger width, and the other one reads it there.
+    const double = { gm_id: undefined, W: '2*M1.W' };
+    const mirrors = split(otaWith({ M1: { Wf: 4e-6 }, M2: double, M5: double }, { Wf: 1e-6 }));
+    const open = without(mirrors, ['transistors', 0]);
+    expect(left(open)).toEqual({ ...others, M2: 4e-6, M5: 4e-6 });
+    expect(inSheet(open)).toEqual({ M5: 'M2.Wf' });
+
+    // The width goes through an equation, and M1 reads a choice.
+    const equation = { name: 'W_pair', expr: 'M1.W', unit: 'm' };
+    const read = { equations: [...ota().equations!, equation], ...choice(4e-6), Wf: 1e-6 };
+    const named = otaWith({ M1: { Wf: 'Wf_n' }, M2: { gm_id: undefined, W: 'W_pair' } }, read);
+    const after = without(split(named), ['transistors', 0]);
+    expect(inSheet(after)).toEqual({ M2: 'Wf_n' });
+    const untied = untie(split(otaWith({ M1: { Wf: 4e-6 }, M2: size }, { Wf: 1e-6 })), [1]);
+    expect('pair' in untied && left(untied.pair)).toEqual({
+      ...others,
+      M1: 4e-6,
+      M2: 4e-6,
+      M5: 1e-6,
+    });
+  });
+
   it('has no slope, and a sweep takes only the loaded ones', () => {
     const { lines } = readSheet(
       ota({
@@ -278,13 +319,6 @@ describe('a finger width that is typed', () => {
     const change = typeValue(from, wayTo(from, of), text);
     return 'refused' in change ? change.refused : 'not refused';
   };
-  /** The finger widths that a sheet says itself, and not its design. */
-  const inSheet = ({ sheet }: Pair): Record<string, unknown> =>
-    Object.fromEntries(
-      (sheet.transistors as FileSized[]).flatMap(({ name, Wf }) =>
-        Wf === undefined ? [] : [[name, Wf]],
-      ),
-    );
   const widths = (pair: Pair) => fingers(filled(pair));
   const start = split(ota());
 

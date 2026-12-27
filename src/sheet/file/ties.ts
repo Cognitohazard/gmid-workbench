@@ -112,17 +112,6 @@ export function withLengthsTied(file: FileSheet, index: number): FileSheet {
   return next;
 }
 
-/** The transistor that the one at `index` matches: it takes its width from it, and both have one type and one
- *  table. So both have one finger width, unless the one at `index` states its own. */
-function matchOf({ sheet, design }: Pair, index: number): string | undefined {
-  const all = transistorsOf(sheet);
-  const { name, type, placed } = all[index] ?? {};
-  const of = widthTie(sheet, index)?.of;
-  if (of === undefined || placed !== undefined) return of;
-  const [own, its] = [name, of].map((part) => design.tables?.[String(part)]);
-  return all.find((t) => t.name === of)?.type === type && own === its ? of : undefined;
-}
-
 /** Why some transistors stand together. Those with `tied widths` have widths in a ratio. */
 export type TiedKind =
   | 'current mirror'
@@ -280,28 +269,11 @@ function lengthRootOf(file: FileSheet, index: number): number {
   return first;
 }
 
-/** The finger width that the transistor at `index` has from the one that it matches: a number of the design, or
- *  what the sheet says. Undefined where it states its own, and where it has the one of the sheet. */
-function fingerFrom(pair: Pair, index: number): string | number | undefined {
-  const { sheet } = pair;
-  const all = transistorsOf(sheet);
-  const said = (i: number) => statedAt(pair, ['transistors', i, FINGER]).value;
-  const seen = new Set<number>();
-  let [i, width] = [index, said(index)];
-  for (let of = matchOf(pair, i); of !== undefined; of = matchOf(pair, i)) {
-    if (width !== undefined && width !== `${of}.${FINGER}`) break;
-    seen.add(i);
-    i = all.findIndex((t) => t.name === of);
-    if (seen.has(i)) return undefined;
-    width = said(i);
-  }
-  return i === index ? undefined : width;
-}
-
 /**
  * The pair in which each transistor of `indices` states its own sizes, or its own length where it takes
  * only that from another one. They start as those of the transistor that it was tied to, so the design
- * stays near the one before. A quantity that grows with the width gets the factor of the tie.
+ * stays near the one before. A quantity that grows with the width gets the factor of the tie. The finger width
+ * is kept once the whole edit is done (keptfingers.ts).
  */
 export function untied(pair: Pair, indices: readonly number[]): Pair {
   const { sheet } = pair;
@@ -316,7 +288,7 @@ export function untied(pair: Pair, indices: readonly number[]): Pair {
     const kept = {
       ...(lengthTie(sheet, i) === undefined ? { L } : {}),
       ...(widthTie(sheet, i) ? {} : { W }),
-      ...(Wf === `${matchOf(pair, i)}.${FINGER}` ? {} : { Wf }),
+      ...(Wf === `${widthTie(sheet, i)?.of}.${FINGER}` ? {} : { Wf }),
     };
     const { region } = transistorsOf(sheet)[first];
     const shared = placed === undefined ? {} : { region };
@@ -341,10 +313,6 @@ export function untied(pair: Pair, indices: readonly number[]): Pair {
         next = inDesign(next, address, { value: rounded(said * times) });
       else next = inSheet(next, [...path, q], product(by, String(said)));
     }
-    const finger = fingerFrom(pair, i);
-    if (typeof finger === 'number')
-      next = inDesign(next, `${String(own.name)}.${FINGER}`, { value: finger });
-    else if (finger !== undefined) next = inSheet(next, [...path, FINGER], finger);
     next = withoutUnread(next, factorIn(sheet, [...path, 'W']));
   }
   return next;

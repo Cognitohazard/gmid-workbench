@@ -142,6 +142,17 @@ function matchOf(tree: SheetTree, lv: Level): Level | undefined {
  *  drain and the body don't. */
 const isOfSize = (q: string): boolean => isOfPoint(q) && !['L', 'vds', 'vsb'].includes(q);
 
+/** The transistor that each transistor matches (matchOf), by the paths of the two. */
+export function matchesIn(sheet: LinedSheet): ReadonlyMap<string, string> {
+  const tree = treeOf(sheet);
+  return new Map(
+    [...tree.levels.values()].flatMap((lv) => {
+      const of = matchOf(tree, lv);
+      return of ? [[nameOf(lv), nameOf(of)]] : [];
+    }),
+  );
+}
+
 /** The level that states the finger width of a level: itself, or that of the transistor that it matches, or
  *  else the nearest sheet around it. `passed` are those that the question comes from. */
 function holderOf(tree: SheetTree, lv: Level, passed: readonly Level[] = []): Level | undefined {

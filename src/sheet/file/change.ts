@@ -17,7 +17,6 @@
 import type { Fix } from '../../expr/typing';
 import { formatDisplay } from '../../units';
 import { countStatements, type StatementPlace } from '../count';
-import { FINGER } from '../lines';
 import { GROUND, idSepProblem, isObject, PATH_SEP } from '../types';
 import { addressAt, fieldPath, limitOf, numberOf, wordsOf } from './address';
 import { choicesOf } from './choices';
@@ -45,6 +44,7 @@ import {
   factorText,
   fieldAt,
   fieldsOf,
+  isFinger,
   ownName,
   isDrainHeld,
   resultsOf,
@@ -94,6 +94,7 @@ import {
   withoutUnread,
   type Pair,
 } from './pair';
+import { withFingersKept } from './keptfingers';
 import { fingerToFind, readSheet } from './read';
 import { lineReader } from './reads';
 import { factorIn, without, withoutFollowers, withoutStatement } from './remove';
@@ -309,9 +310,6 @@ export function typeValue(pair: Pair, path: EntryPath, text: string): Change {
   const now = 'refused' in next ? undefined : entryOf(next.sheet, 'value', name);
   return changed(pair, next, now?.[0] === 'equations' ? now : path);
 }
-
-/** Whether a path leads to the finger width of a transistor or of the sheet. */
-const isFinger = (path: EntryPath): boolean => path.at(-1) === FINGER && path[0] !== 'blocks';
 
 const hasRange = (name: string): Refused => ({
   refused: `${name} has a range, so it takes a number. Remove the range first.`,
@@ -800,7 +798,7 @@ export function untie(pair: Pair, indices: readonly number[]): Change {
     };
     for (let key = twice(); key; key = twice()) next = without(next, ['transistors', i, key]);
   }
-  return changed(pair, next, ['transistors']);
+  return changed(pair, withFingersKept(pair, next, true), ['transistors']);
 }
 
 /** The transistor and the quantity that a statement is about, where it is one of a transistor of the

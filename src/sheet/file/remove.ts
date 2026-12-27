@@ -26,6 +26,7 @@ import {
   type FileTransistor,
 } from './form';
 import { heldAt, isOfPart, readdressed, withHeld } from './held';
+import { withFingersKept } from './keptfingers';
 import { nodeOfVoltage, nodeVoltage, withReads } from './names';
 import {
   filled,
@@ -104,30 +105,11 @@ function withoutTransistor(pair: Pair, index: number): Pair {
     return { sheet: next, design };
 
   const isSize = (key: string): boolean => QUANTITIES.includes(key) && !OF_ITS_PLACE.has(key);
-  const isOnTable = (other: Partial<FileSized>, one: Partial<FileSized> = gone): boolean =>
-    other.type === one.type &&
-    design.tables?.[String(other.name)] === design.tables?.[String(one.name)];
-  const inFields = listOf(filled(pair), 'transistors') as Partial<FileSized & FilePlaced>[];
-  /** What the removed one states, in the sheet or in the design. */
+  const isOnTable = (other: Partial<FileSized>): boolean =>
+    other.type === gone.type && design.tables?.[String(other.name)] === design.tables?.[name];
+  /** The transistors with what the sheet or the design states for each. */
+  const inFields = listOf(filled(pair), 'transistors') as Partial<FileSized>[];
   const whole = inFields[index];
-  /** The transistor that one matches, whose finger width it has where it states none. */
-  const matchOf = (t: Partial<FileSized & FilePlaced>) => {
-    const partner = t.placed ?? widthFrom(t.W)?.of;
-    const of = partner === undefined ? undefined : inFields.find((x) => x.name === partner);
-    return of && (t.placed !== undefined || isOnTable(t, of)) ? of : undefined;
-  };
-  /** The transistors that have the finger width of the removed one without saying so. */
-  const followers = inFields.filter(
-    (t) => t.placed === undefined && t.Wf === undefined && matchOf(t) === whole,
-  );
-  /** The one that states the finger width of the removed one. */
-  let holder: typeof whole | undefined = whole;
-  for (let left = inFields.length; holder && holder.Wf === undefined; left--)
-    holder = left ? matchOf(holder) : undefined;
-  // They say it from here on, and so they keep the finger width.
-  if (holder === whole)
-    for (const t of followers)
-      next = withEntry(next, [...entryOf(next, 'part', t.name)!, FINGER], `${name}.${FINGER}`);
   const sizes = Object.fromEntries(Object.entries(gone).filter(([key]) => isSize(key)));
   const isSame = (said: unknown, quantity: string): boolean =>
     typeof said === 'string' && said.trim() === `${name}.${quantity}`;
@@ -157,7 +139,8 @@ function withoutTransistor(pair: Pair, index: number): Pair {
     // A second placement can't state a table, a region or a headroom, so it has those of the first one.
     const rest = placed === undefined ? {} : { region, headroom, simplifications };
     // A transistor that is tied to the width of the removed one can have a finger width of its own.
-    const hasFinger = placed !== undefined || isSame(own.Wf, FINGER);
+    const finger = inFields.find((t) => t.name === heirName)?.Wf;
+    const hasFinger = finger === undefined || isSame(finger, FINGER);
     const taken = withRenamed(
       { transistors: [{ ...rest, ...sizes, ...(hasFinger ? { Wf } : {}) } as FileTransistor] },
       { part: new Map([[name, heirName]]) },
@@ -201,11 +184,6 @@ function withoutTransistor(pair: Pair, index: number): Pair {
       const factor = factorIn(next, path);
       const left = { sheet: withEntry(next, path, undefined), design: numbers };
       ({ sheet: next, design: numbers } = withoutUnread(left, factor));
-      // Without its width, it no longer matches the one that has the finger width.
-      const part = path.slice(0, 2);
-      const isFollower = followers.some((t) => t.name === at(next, [...part, 'name']));
-      if (path[2] === 'W' && isFollower && holder && holder !== whole)
-        next = withEntry(next, [...part, FINGER], `${String(holder.name)}.${FINGER}`);
     }
   }
   return { sheet: next, design: numbers };
@@ -288,7 +266,7 @@ export function without(pair: Pair, path: EntryPath): Pair {
   });
   let next =
     list === 'transistors'
-      ? withoutTransistor(pair, index as number)
+      ? withFingersKept(pair, withoutTransistor(pair, index as number))
       : list === 'blocks'
         ? withoutBlock(pair, index as number)
         : inSheet(pair, path, undefined);

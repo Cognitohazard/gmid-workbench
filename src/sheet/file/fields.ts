@@ -180,6 +180,10 @@ export const RATIO = 'V/V';
 export const isRatioIn = (check: unknown, { unit }: UnitOf): boolean =>
   unit === undefined && at(check, ['displayUnit']) === 'dB';
 
+/** Whether a path leads to the finger width of a transistor or of the sheet. A value of a block can have its name. */
+export const isFinger = (path: EntryPath): boolean =>
+  path.at(-1) === FINGER && path[0] !== 'blocks';
+
 /** Each field of a sheet that states something, with its path. */
 export function fieldsOf(file: FileSheet): { path: EntryPath; field: Field }[] {
   const paths = [
