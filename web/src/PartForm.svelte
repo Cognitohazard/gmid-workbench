@@ -53,7 +53,10 @@
     const field = e.currentTarget as HTMLInputElement | HTMLSelectElement;
     const why = field.value.trim() === value ? undefined : onSet(key, field.value.trim());
     if (field instanceof HTMLInputElement) markInvalid(field, why ?? null);
-    else if (why) field.value = value;
+    else {
+      if (why) field.value = value;
+      refused = why;
+    }
   }
 
   function submit(e: SubmitEvent): void {

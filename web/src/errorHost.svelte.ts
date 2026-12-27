@@ -133,8 +133,8 @@ const askedId = (a: Asked): string =>
 
 export interface ErrorHost {
   readonly state: ErrorState;
-  /** Whether the errors of one point are known. */
-  has(point: ErrorPoint): boolean;
+  /** The errors of one point, where they are known. */
+  at(point: ErrorPoint): PointTableErrors | undefined;
   /** What the verdict of a point of `runs` takes: its errors, or none where the calculation of them failed.
    *  Undefined while they are not known yet. A result that is older than the inputs keeps the ones it had, so
    *  its verdict doesn't change before the next one comes. */
@@ -333,7 +333,7 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     get points() {
       return points;
     },
-    has: (point) => errorsAt(point) !== undefined,
+    at: errorsAt,
     forVerdict: (runs, point) =>
       answer?.to.runs !== runs
         ? undefined

@@ -29,12 +29,21 @@ const rows = (page: Page): Promise<string[]> =>
       }),
     );
 
-/** Opens the LDO from its netlist, without a requirement or an equation. */
+/** Opens the LDO from its netlist, without a requirement or an equation. Its finger widths are left out, because
+ *  the table has another one, and each would have a message of its own. */
 async function openLdo(page: Page): Promise<void> {
+  const { sheet, design } = ldoPair();
+  const transistors = sheet.transistors!.map(({ Wf: _, ...t }) => t);
+  const values = Object.fromEntries(
+    Object.entries(design.values ?? {}).filter(([key]) => !key.endsWith('.Wf')),
+  );
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
   await confirmImport(page);
-  await loadSheetFile(page, projectOf(ldoPair()));
+  await loadSheetFile(
+    page,
+    projectOf({ sheet: { ...sheet, transistors }, design: { ...design, values } }),
+  );
   await expect(equations(page)).toBeVisible();
 }
 

@@ -240,7 +240,8 @@ export function unknownOf(
     range.from === 'table' ? [Math.max(from, first), Math.min(to, last)] : [from, to];
   const span = hi - lo;
   const least = lo > 0 || hi < 0 ? Math.min(Math.abs(lo), Math.abs(hi)) : span;
-  const permits = read && 'range' in read && read.from === 'wiring' ? read.range : undefined;
+  const wiring = read && 'range' in read ? read.wiring : undefined;
+  const permits = wiring?.isPassed ? undefined : wiring?.range;
   return { id, path, doc, p, lhs, rhs, what, lo, hi, span, least, range, permits };
 }
 

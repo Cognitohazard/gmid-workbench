@@ -59,16 +59,15 @@ export type UnresolvedDevice =
   | 'no-type'
   /** The same, where several are: the designer binds it to one (`candidates`). */
   | 'unchosen'
-  /** The finger width of the transistor has no value yet. `candidates` are those that the device has. */
+  /** The finger width of the transistor has no value yet, or nothing states one and the device has tables of
+   *  several. `candidates` are those that the device has. */
   | 'finger-open'
-  /** The device has tables of several finger widths (`candidates`) and the sheet states none. */
-  | 'several-fingers'
   /** The device has no table of the finger width of the transistor. `candidates` are those it has. */
   | 'finger-not-loaded';
 
 /** The reasons that are about a finger width. */
 export const isFingerProblem = (why: UnresolvedDevice): boolean =>
-  why === 'finger-open' || why === 'several-fingers' || why === 'finger-not-loaded';
+  why === 'finger-open' || why === 'finger-not-loaded';
 
 /** An entry that could not be read, because a field of it is malformed or a transistor has no table.
  *  `message` is the reading code's own sentence (see describe.ts). */

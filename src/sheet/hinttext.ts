@@ -31,6 +31,10 @@ const currentOf = (device: string): Line => [nm(`${device}.id`)];
 const orLines = (lines: readonly Line[]): Line =>
   lines.reduce((all, line, i) => t`${all}${i === lines.length - 1 ? ' or ' : ', '}${line}`);
 
+/** What such a node lacks. */
+export const looseNodeText = (node: string): Line =>
+  t`Only output resistances hold ${nm(nodeVoltageName(node))}.`;
+
 /** The hint at a node that only output resistances hold: how far it moves, or where a transistor leaves saturation
  *  first, at which error. */
 export function looseText({ leaves }: LooseNode, { moves: [most] }: NodeMoves): Hint {

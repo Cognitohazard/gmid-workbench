@@ -3,8 +3,9 @@
 
 import { andList, formatDisplay, sheetFile } from '@gmid/mostab-core';
 import { rangeText } from './eng';
-import { inWords, voltageHtml, type FileRows } from './filerows';
-import { escapeHtml, qLabel } from './labels';
+import { inWords } from './fileitems';
+import { type FileRows } from './filerows';
+import { escapeHtml, qLabel, voltageHtml } from './labels';
 import type { SheetReport } from './opensheet';
 
 type FileSheet = sheetFile.FileSheet;

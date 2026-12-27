@@ -28,16 +28,14 @@ const fits = (table: DeviceTable, finger: number | undefined): boolean => {
   return finger === undefined || width === undefined || isSameFinger(width, finger);
 };
 
-/** Why no table is that of a finger width, with the widths that there are. `hasKey` says whether the
- *  sheet states a finger width, with or without a value. The app has no field to add one. */
+/** Why no table is that of a finger width, with the widths that there are. */
 export const fingerProblem = (
   finger: number | undefined,
   loaded: readonly number[],
-  hasKey: boolean,
 ): Pick<NonNullable<NotReadData['device']>, 'problem' | 'candidates' | 'finger'> => ({
   candidates: loaded.map(fingerText),
   ...(finger === undefined || Number.isNaN(finger)
-    ? { problem: hasKey ? 'finger-open' : 'several-fingers' }
+    ? { problem: 'finger-open' }
     : { problem: 'finger-not-loaded', finger }),
 });
 
@@ -91,7 +89,7 @@ export function deviceFor(
   return {
     device,
     without: isFingerProblem(problem)
-      ? { binding, name, ...fingerProblem(finger, loaded, finger !== undefined) }
+      ? { binding, name, ...fingerProblem(finger, loaded) }
       : { binding, name: fingerName(name, finger, loaded), problem },
   };
 }

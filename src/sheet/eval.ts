@@ -14,10 +14,10 @@ import {
   type ChannelLookup,
 } from './polarity';
 import { CONSTANTS } from '../constants';
-import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
+import { fingerText, fingerWidthOf, isSameFinger, partFingerText } from '../finger';
 import { scalarScope, namesOf } from '../expr';
 import { matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
-import { andList, fewNames } from '../units';
+import { andList } from '../units';
 import {
   OWN_DEVICE,
   devicesIn,
@@ -269,7 +269,7 @@ function mixedProcessWarnings(
 
 /** One warning for each two transistors that are drawn to match and have different finger widths. The
  *  current of a transistor for each metre of its width depends on its finger width, so the ratio of
- *  their widths does not give the ratio of their currents. */
+ *  their widths does not give the ratio of their currents. `location` and `symbol` are the two. */
 function unequalFingerWarnings(
   doc: LinedSheet,
   table: DeviceTable | undefined,
@@ -307,8 +307,9 @@ function unequalFingerWarnings(
       `${x.name} and ${y.name} are drawn to match, and their finger widths are ` +
       `${fingerText(x.finger)} and ${fingerText(y.finger)}. So the ratio of their currents is not ` +
       `the ratio of their widths. Give both the same finger width.`;
+    const [location, symbol] = [y.name, x.name];
     return [
-      [message, { rule: 'sheet-finger-width', severity: 'warning', message, location: y.name }],
+      [message, { rule: 'sheet-finger-width', severity: 'warning', message, location, symbol }],
     ];
   });
   return [...new Map(said).values()];
@@ -328,17 +329,12 @@ function partFingerWarnings(doc: LinedSheet, res: TreeSizings): QAWarning[] {
     known.on.push(on);
   }
   return [...found.values()].map(({ table, finger, on }) => {
-    const [is, a, it] =
-      on.length > 1 ? ['are', 'wider transistors', 'them'] : ['is', 'a wider transistor', 'it'];
-    const fix = `Give ${it} a narrower finger, or load a table for one.`;
     // What the sheet itself sizes comes first, before its blocks.
     const names = on.map((name) => (name === OWN_DEVICE ? 'The transistor of the sheet' : name));
     return {
       rule: 'sheet-finger-width',
       severity: 'warning',
-      message:
-        `${fewNames(names)} ${is} narrower than one finger of the table ${table}, ` +
-        `${fingerText(finger)}. The table describes ${a}. ${fix}`,
+      message: partFingerText(names, table, finger),
       location: on[0],
     };
   });

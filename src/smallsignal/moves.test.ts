@@ -50,6 +50,28 @@ describe('how far a node moves for 1 % more current in one transistor', () => {
     expect(apart).toBeUndefined();
   });
 
+  it('names the same transistor and the same node in every order of the parts', () => {
+    // Two equal stages, so four transistors and two nodes move equally far.
+    const halves: Parts = {
+      A1: ['x in gnd gnd', { gm: 3e-4, gds: 2e-6 }],
+      A2: ['x vb vdd vdd', { gm: 2e-4, gds: 3e-6 }],
+      B1: ['y in gnd gnd', { gm: 3e-4, gds: 2e-6 }],
+      B2: ['y vb vdd vdd', { gm: 2e-4, gds: 3e-6 }],
+    };
+    const currents = [
+      ['A1', ['x', 'gnd', I]],
+      ['A2', ['vdd', 'x', I * (1 + 1e-9)]],
+      ['B1', ['y', 'gnd', I]],
+      ['B2', ['vdd', 'y', I * (1 + 1e-9)]],
+    ] as const;
+    for (const order of [currents, [...currents].reverse()]) {
+      const circuit = carrying(circuitOf(halves, HELD), Object.fromEntries(order));
+      const moves = nodeMoves(circuit);
+      expect(['x', 'y'].map((node) => moves.get(node)!.moves[0].device)).toEqual(['A1', 'B1']);
+      expect(looseNodes(circuit, moves)).toEqual(['x', 'y']);
+    }
+  });
+
   it('is the error over gm at a diode, whose output conductance hardly holds it', () => {
     const diode = circuitOf({ M1: ['g g gnd gnd', { gm: 3e-4, gds: 3e-6 }] }, []);
     const moves = nodeMoves(carrying(diode, { M1: ['g', 'gnd', I] }));

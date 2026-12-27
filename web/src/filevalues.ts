@@ -12,6 +12,8 @@ import {
   VERDICT_WORDS,
   askedHeadrooms,
   checkMarginText,
+  devicesIn,
+  fingerText,
   formatDisplay,
   headroomOfRuns,
   heldIn,
@@ -22,6 +24,7 @@ import {
   nodeOfName,
   nodeVoltageName,
   noValueText,
+  partFingerText,
   sameCondition,
   sheetFile,
   textOf,
@@ -35,6 +38,7 @@ import {
   type ConditionRun,
   type DeviceHeadroom,
   type Headroom,
+  type QAWarning,
   type Item,
   type ItemRef,
   type SheetBlockReport,
@@ -57,6 +61,7 @@ import {
   type RequirementResult,
   type RequirementRow,
   type ShownValue,
+  type TransistorGroup,
 } from './filerows';
 import { asTool, escapeHtml, nameHtml, nameParts, qLabel } from './labels';
 import type { NumberFor, ValueFor } from './sheetnames';
@@ -72,7 +77,7 @@ import { checkMark } from './verdict';
 
 export interface CalculatedFile {
   readonly counted: CountedFile;
-  readonly rows: Pick<FileRows, 'reader' | 'nameOf' | 'equations' | 'requirements'>;
+  readonly rows: Pick<FileRows, 'reader' | 'nameOf' | 'groups' | 'equations' | 'requirements'>;
   /** The numbers on the screen, which are those of the design at one condition. */
   readonly result: SheetResult;
   readonly key: ConditionKey;
@@ -81,6 +86,8 @@ export interface CalculatedFile {
   readonly errors: Pick<ErrorHost, 'value' | 'check'>;
   /** A point of a run as text, such as "VDD = 1.62 V". */
   readonly pointName: (at: ErrorPoint) => string;
+  /** How far a small error in a current moves a node, as a sentence of safe HTML. Absent where that is not known. */
+  readonly movesOf?: (node: string) => string | undefined;
 }
 
 /** What the Design tab takes from a calculation. */
@@ -106,6 +113,12 @@ export interface FileValues {
   readonly missesOf: (part: string) => readonly TransistorMiss[];
   /** What the row of a transistor says where it is a switch that is off, "off", and the row of a block, "M1 is off". */
   readonly offIn: (part: string) => readonly string[];
+  /** The fingers that make the width of a transistor. Absent where its table states no finger width. */
+  readonly fingersFor: (transistor: string) => FingerCount | undefined;
+  /** What is wrong with the finger widths of a group whose transistors are drawn to match. */
+  readonly fingersApart: (group: TransistorGroup) => readonly string[];
+  /** Whether a warning about finger widths stands in the rows in full. */
+  readonly tellsFingers: (warning: QAWarning) => boolean;
   readonly voltages: CircuitVoltages;
   /** The node that has the same voltage as this one, because no current flows between the two and a part that
    *  conducts, or a voltage of the design, holds it. */
@@ -200,6 +213,13 @@ export interface TransistorMiss {
   readonly whereHtml?: string;
 }
 
+export interface FingerCount {
+  /** The number of fingers and the width of one, such as "9.6 × 1 µm". */
+  readonly text: string;
+  /** Why the table does not describe the transistor, where it is narrower than one finger. */
+  readonly warning?: string;
+}
+
 /** The value of a field that is left to the tool. */
 export interface FoundValue {
   /** The number as the field shows it. Absent while there is none. */
@@ -220,6 +240,9 @@ export const NO_VALUES: FileValues = {
   headroomFor: () => ({}),
   missesOf: () => [],
   offIn: () => [],
+  fingersFor: () => undefined,
+  fingersApart: () => [],
+  tellsFingers: () => false,
   voltages: {
     voltageOf: () => undefined,
     currentOf: () => undefined,
@@ -240,6 +263,14 @@ export const NO_VALUES: FileValues = {
 export type ResultFor = (row: RequirementRow) => RequirementResult | ShownValue | undefined;
 
 const SMALLEST_WIDTH = 'smallest width';
+
+/** The rule of the warnings about finger widths. One about two transistors names them both, and one about
+ *  transistors that are narrower than a finger names a table. */
+const FINGER_RULE = 'sheet-finger-width';
+
+/** A number of fingers with three digits, or as a whole number. */
+const countText = (fingers: number): string =>
+  String(fingers < 100 ? Number(fingers.toPrecision(3)) : Math.round(fingers));
 
 /** How far a value can be from the one that the design must reach, relative to the larger of the two. */
 const REACHED = 1e-3;
@@ -288,7 +319,7 @@ export function checkOf({ lines }: CountedFile, [list, index]: RequirementRow['p
 }
 
 export function fileValues(calculated: CalculatedFile): FileValues {
-  const { counted, rows, result, key, runs, errors, pointName } = calculated;
+  const { counted, rows, result, key, runs, errors, pointName, movesOf } = calculated;
   const { values } = result;
   const items = result.items ?? [];
   const worst = worstPointByCheck(runs);
@@ -394,7 +425,12 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       totalHtml: html,
       of: of && name.slice(0, -quantity.length - 1),
     };
-    return () => calculatedList(how, head, words);
+    return () => {
+      const list = calculatedList(how, head, words);
+      const node = nodeOfName(name);
+      const moves = node === undefined ? undefined : movesOf?.(node);
+      return moves === undefined ? list : { ...list, notes: [...list.notes, { html: moves }] };
+    };
   }
 
   /** The lists of the two numbers of a requirement at a point. */
@@ -547,6 +583,34 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   }
 
   const off = switchesOff(result);
+  function fingersFor(transistor: string): FingerCount | undefined {
+    const [count, width] = ['nf', 'Wf'].map((q) => numberOf(`${transistor}.${q}`));
+    if (count === undefined || width === undefined) return undefined;
+    const table = reportAt(transistor.split('.'))?.sizing?.partFinger;
+    return {
+      text: `${countText(count)} × ${fingerText(width)}`,
+      ...(table === undefined ? {} : { warning: partFingerText([transistor], table, width) }),
+    };
+  }
+
+  /** Whether a warning is about two transistors of a group that has a name. */
+  const isAbout =
+    ({ rule, location, symbol }: QAWarning) =>
+    ({ kind, rows }: TransistorGroup): boolean =>
+      rule === FINGER_RULE &&
+      kind !== undefined &&
+      [location, symbol].every((name) => rows.some((row) => row.name === name));
+
+  const fingersApart = (group: TransistorGroup): readonly string[] =>
+    result.warnings.filter((w) => isAbout(w)(group)).map(({ message }) => message);
+
+  function tellsFingers(warning: QAWarning): boolean {
+    if (warning.rule !== FINGER_RULE) return false;
+    if (warning.symbol !== undefined) return rows.groups.some(isAbout(warning));
+    // The transistors inside a block have no row.
+    const narrow = devicesIn(result, ({ partFinger }, name) => (partFinger ? [name] : []));
+    return narrow.every((name) => !name.includes(PATH_SEP));
+  }
 
   function leastOf(all: readonly DeviceHeadroom<ErrorPoint>[]): LeastHeadroom | undefined {
     const found = all.find((h) => h.worst);
@@ -802,6 +866,9 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       off.flatMap(([name, ...inside]) =>
         name === part ? [inside.length ? `${inside.join(PATH_SEP)} is off` : 'off'] : [],
       ),
+    fingersFor,
+    fingersApart,
+    tellsFingers,
     voltages: {
       voltageOf,
       currentOf,
