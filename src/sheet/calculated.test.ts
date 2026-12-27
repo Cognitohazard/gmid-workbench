@@ -223,7 +223,7 @@ describe('the record of a value', () => {
       ports: ['in', 'ck'],
       imposed: { in: 0.6, ck: 1.8 },
       transistors: [
-        { ...wired('M1', 'n', 'in ck x gnd'), ...size, region: 'triode' },
+        { ...wired('M1', 'n', 'in ck x in'), ...size, region: 'triode' },
         { ...wired('MC', 'n', 'gnd out gnd gnd'), ...size, region: 'none' },
       ],
       elements: [{ name: 'R1', kind: 'R', between: ['x', 'out'], value: 1e4 }],
@@ -241,6 +241,13 @@ describe('the record of a value', () => {
       });
     expect(calculatedAs(res, 'M1.gds')).toMatchObject({ kind: 'table', read: { at: { vds: 0 } } });
     expect(calculatedAs(res, 'MC.cgg')).toMatchObject({ kind: 'table' });
+    // Two nodes at one voltage are still two nodes. The drain and the source of MC are one.
+    for (const [address, equation] of [
+      ['M1.vds', 'V(in) - V(x)'],
+      ['M1.vsb', 'V(x) - V(in)'],
+      ['MC.vds', '0'],
+    ])
+      expect(calculatedAs(res, address)).toMatchObject({ law: 'KVL', value: 0, equation });
     expect(wrongIn(recordsOf(res))).toEqual([]);
   });
 

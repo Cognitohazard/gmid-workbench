@@ -37,6 +37,7 @@ import {
   type CheckResult,
   type CircuitLaw,
   type TableRead,
+  type Terminal,
 } from './types';
 import { unitAt } from './units';
 import { STATEMENT_KINDS, capacitanceId } from './voltages';
@@ -255,8 +256,12 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
   const step = cell === undefined ? undefined : order.givenBy.get(cell);
   if (step?.kind === 'statement') {
     const isWritten = line.states[name]?.expr === step.reading.src;
-    const law = isWritten ? undefined : VOLTAGES.has(name) ? KVL : lawOf(pass, id);
-    return byReading(pass, id, step.reading, law, isWritten ? 'expression' : 'size');
+    const ends = isWritten ? undefined : ENDS_OF[name];
+    const law = isWritten ? undefined : ends ? KVL : lawOf(pass, id);
+    return (
+      (ends && !step.reading.names.length && betweenNodes(pass, level, ends)) ||
+      byReading(pass, id, step.reading, law, isWritten ? 'expression' : 'size')
+    );
   }
   const own = (kind: { kind: 'size' } | ({ kind: 'law' } & CircuitLaw), src: string): How => ({
     ...kind,
@@ -275,7 +280,24 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
   return ['L', 'vsb', 'vds'].includes(name) ? undefined : readOf(pass, level, states, name);
 }
 
-const VOLTAGES: ReadonlySet<string> = new Set(['vgs', 'vds', 'vsb']);
+/** The terminals that each voltage of a transistor is between. */
+const ENDS_OF: Readonly<Record<string, readonly [Terminal, Terminal] | undefined>> = {
+  vgs: ['g', 's'],
+  vds: ['d', 's'],
+  vsb: ['s', 'b'],
+};
+/** A voltage that the calculation has as 0 because its two nodes are at one voltage, such as those of a closed
+ *  switch, as the difference of the two. Undefined where the terminals are on one node. */
+function betweenNodes(
+  pass: Pass,
+  { line, parent }: CircuitLevel,
+  ends: readonly Terminal[],
+): How | undefined {
+  const [one, other] = ends.map((t) => line?.nodes?.[t]);
+  return one === other || !one || !other || !parent
+    ? undefined
+    : { kind: 'law', ...KVL, ...asWritten(pass, parent.path, `V(${one}) - V(${other})`) };
+}
 /** What is zero in a transistor that carries no current, whatever its table has there. */
 const ZERO_AT_REST: ReadonlySet<string> = new Set(['id', 'id_w', 'gm', 'gmb']);
 const KVL: CircuitLaw = { law: 'KVL' };

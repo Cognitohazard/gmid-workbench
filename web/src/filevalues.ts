@@ -615,6 +615,11 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const cause = result.withheld?.[joined];
     if (!on.length && cause && cause !== joined && joined.split('__')[0] !== cause)
       return { waitsFor: [escapeHtml(cause)] };
+    const part = name.split(PATH_SEP).slice(0, -1);
+    if (reportAt(part)?.sizing?.off?.isOpen)
+      return {
+        why: `not calculated, because ${part.join(PATH_SEP)} is off and this point is outside its table`,
+      };
     return missing(on, () => noValueText(items, joined) ?? (on.length ? waitsText(on) : undefined));
   }
 

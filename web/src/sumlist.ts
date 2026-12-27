@@ -103,7 +103,7 @@ export function calculatedList(c: CalculatedValue, head: ListHead, words: ListWo
     columns: hasWords ? ['name', 'words', 'number'] : ['name', 'number'],
     rows: hasWords ? rows : rows.map(([name, , number]) => [name, number]),
     notes: [
-      ...sentences(c, words).map((html) => ({ html })),
+      ...sentences(c, words, of).map((html) => ({ html })),
       ...nearNotes([...(c.fallbacks ?? []), ...read]),
     ],
   };
@@ -134,7 +134,7 @@ export function sourceText(c: CalculatedValue, of: string): string {
   if ((c.kind === 'law' || c.kind === 'search') && c.law === 'KCL')
     return setBy([lineText(kclLine(c.node))]);
   if (c.parts.length) return setBy(c.parts.map((p) => plain(p.name)));
-  const [why] = c.kind === 'law' ? oneNode(c.name) : [];
+  const [why] = c.kind === 'law' ? withoutParts(c, of) : [];
   return why ? htmlPlain(why) : setBy(['Its equation']);
 }
 
@@ -197,13 +197,14 @@ const shortHtml = (expr: string): string =>
   expr.length > MOST_IN_ROW ? 'your equation' : equationHtml(joined(expr));
 
 /** What the equation of a list doesn't say: which law gives it, and what a search looked for. */
-function sentences(c: CalculatedValue, words: ListWords): string[] {
+function sentences(c: CalculatedValue, words: ListWords, of: string | undefined): string[] {
   const name = nameHtml(c.name);
   if (c.kind === 'table') return readSentences(c, words);
   if (c.kind === 'law') {
     if (c.law === 'KCL') return [`${kclHtml(c.node)} sets it.`];
     if (c.law === 'equal-halves') return ['The two halves of the circuit are equal.'];
-    return c.parts.length ? [] : oneNode(c.name);
+    if (c.law === 'no-current' && c.parts.length) return [`No current flows into ${name}.`];
+    return c.parts.length ? [] : withoutParts(c, of);
   }
   if (c.kind !== 'search') return [];
   const [left, right] = c.sides;
@@ -244,16 +245,20 @@ const VALUE_WORDS: Readonly<Record<string, string>> = {
   ohm: 'resistance',
 };
 
+type Law = CalculatedValue & { readonly kind: 'law' };
 /** The terminals of a voltage that is 0 V because they are on one node. */
 const ENDS: Readonly<Record<string, readonly string[]>> = {
   vgs: ['gate', 'source'],
   vds: ['drain', 'source'],
   vsb: ['source', 'body'],
 };
-const oneNode = (name: string): string[] => {
+/** Why a number that has no parts is zero. `of` is the transistor that it belongs to. */
+function withoutParts({ name, law }: Law, of: string | undefined): string[] {
+  if (law === 'no-current')
+    return of === undefined ? [] : [`${escapeHtml(of)} carries no current.`];
   const [one, other] = ENDS[name] ?? [];
   return one ? [`The ${one} and the ${other} are on one node.`] : [];
-};
+}
 
 // A length that the search found ------------------------------------------------------------------------
 

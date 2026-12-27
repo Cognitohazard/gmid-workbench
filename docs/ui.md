@@ -959,7 +959,8 @@ These rules hold:
   as long as every part belongs to it.
 - A sentence below the rows says what the equation does not say: `KCL at node tail sets it.`, `V(out) is the
   voltage where KCL holds.` or `Read from the table of nch at this point.` The list of a read of the table has
-  no equation. Its rows are the point of the read.
+  no equation. Its rows are the point of the read. For a closed switch, the sentence is `No current flows into
+  V(out).` at the node behind it, and `M1 carries no current.` at its I<sub>D</sub> and gm.
 - A quantity that no column of the table holds, such as f_T or r_o, shows its definition as the equation, in the
   form that the tool used. The sentence then gives the point, for example `Its parts are read from the table of
   nch at gm/ID 15, L 500 nm, VDS 692.6 mV, VSB 486.3 mV.` The gm there can differ from that of the row in the
