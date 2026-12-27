@@ -74,7 +74,7 @@ const wanted = { ...all, doc: wantsLength() };
 const ANSWERS: Record<JobKind, () => void> = {
   run: () => {
     expect(runs.map((r) => r.result?.verdict?.verdict)).toEqual(['compliant']);
-    expect(runs[0].result?.blocks?.map((b) => [b.name, b.sizing?.ok])).toEqual([
+    expect(runs[0].result?.transistors?.map((t) => [t.name, t.sizing?.ok])).toEqual([
       ['M1', true],
       ['M2', true],
     ]);

@@ -1,6 +1,7 @@
 // A sized design of a sheet file at another condition and at the ends of its operating range: what stays,
 // what moves, and what the result says about it.
 
+import { transistorAt } from './file.fixtures';
 import { describe, expect, it } from 'vitest';
 import { apart, ota, sizesOf, wired } from './circuits.fixtures';
 import type { FileSheet } from './form';
@@ -111,7 +112,7 @@ it('calculates both range ends of an OTA whose mirror node leaks', () => {
   for (const { rangeEnds } of file({ ...f, elements })) {
     expect(rangeEnds!.map((end) => end.error)).toEqual([undefined, undefined]);
     for (const end of rangeEnds!) {
-      const id = (n: string): number => end.blocks!.find((b) => b.name === n)!.sizing!.id;
+      const id = (n: string): number => transistorAt(end, n).values.id;
       expect(id('ldr') - id('inr')).toBeGreaterThan(5e-8);
     }
   }

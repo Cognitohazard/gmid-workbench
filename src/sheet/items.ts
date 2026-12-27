@@ -13,7 +13,6 @@ import {
   joinProvide,
   isHardCheck,
   rangePoints,
-  OWN_DEVICE,
   PROVIDE_SEP,
   addressOf,
   MIN_WIDTH_CHECK_ID,
@@ -25,7 +24,10 @@ import {
   type CheckResult,
   type RangeEndReport,
   type Region,
+  type LevelResult,
   type SheetBlockReport,
+  type TransistorReport,
+  type TreeReports,
   type SheetCheck,
   type SheetResult,
   type SheetSweep,
@@ -36,6 +38,7 @@ import {
   PATH_SEP,
   GROUND,
   withDotsAt,
+  blockPath,
 } from './types';
 import type { EntryAbout, NetlistAbout, OutsideTable, QAWarning } from '../types';
 import { namesOf } from '../expr';
@@ -100,6 +103,8 @@ import {
   type ItemRef,
   type UnevaluableAt,
   type WithheldOn,
+  isOfPart,
+  transistorRef,
 } from './states';
 import { endEntryNotWellFormed, verdictOf, verdictOver, type PointChecked } from './verdict';
 
@@ -132,22 +137,26 @@ const isPart = (at: At | undefined, name: string | undefined): boolean => {
   return !!part && !part.leftOut;
 };
 
+/** The item of the transistor or the sheet of the block that a path of names leads to from `at`. */
+export const refOfMember = (at: At, device: string): ItemRef => {
+  const path = device.split(PATH_SEP);
+  const below = sheetIn(at, path);
+  return below && isLine(below) ? transistorRef(device) : { kind: 'sheet', path, name: '' };
+};
+
 /** The item a withheld name traces back to (SheetResult.withheld): the sheet's own, where the
- *  structure gate withheld it; the device; a part that is not supported, here or in a block; a param of
- *  this sheet; or a block's sheet. A param that has a number is no cause, so the name is then a
- *  block's. */
-function refOfCause(at: At, res: SheetResult, cause: string): ItemRef {
+ *  structure gate withheld it; a part that is not supported, here or in a block; a param of
+ *  this sheet; a transistor; or a block's sheet. A param that has a number is no cause, so the name is
+ *  then that of a transistor or a block. */
+function refOfCause(at: At, res: LevelResult, cause: string): ItemRef {
   if (cause === STRUCTURE) return { kind: 'sheet', path: [], name: '' };
-  if (cause === OWN_DEVICE) return { kind: 'device', path: [], name: OWN_DEVICE };
   const path = cause.split(PATH_SEP);
   const last = path.pop();
   if (isPart(sheetIn(at, path), last)) return { kind: 'part', path, name: last! };
   const p = Object.hasOwn(res.values, cause)
     ? undefined
     : placeOf(at).params.find((q) => q.name === cause);
-  return p
-    ? { kind: paramKind(p), path: [], name: cause }
-    : { kind: 'sheet', path: cause.split(PATH_SEP), name: '' };
+  return p ? { kind: paramKind(p), path: [], name: cause } : refOfMember(at, cause);
 }
 
 /** The sheet or the transistor that a path of block names leads to. */
@@ -278,29 +287,35 @@ export const outsideOrigin = (origin: Origin | undefined): { readonly from?: str
 };
 
 /**
- * The full item list of one node's evaluation, the sheet first. The search items a failed solve
- * already wrote (`res.items`) are kept; every solved param they do not name is a search that landed.
+ * The full item list of one level of the circuit. For a sheet, its own item is the first, and the items of
+ * its transistors and its blocks (LevelResult.below) are the last. The search items a failed solve already
+ * wrote (`res.items`) are kept; every solved param they do not name is a search that landed. For a
+ * transistor, the list has its item and those of its checks, as the sheet that holds it names them.
  */
-export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
+export function itemsOf(at: At, res: LevelResult, place: SheetPlace): Item[] {
   const { params: all, equations, checks, line } = placeOf(at);
   const params = all.filter((p) => !p.isNumber);
   const problemOf = (expr: string): ExpressionProblem | undefined => problemIn(at, expr, place);
   const written = res.items ?? [];
   const sheetWritten = written.find((i) => i.kind === 'sheet' && i.path.length === 0);
-  const out: Item[] = [
-    sheetWritten ?? { kind: 'sheet', path: [], name: '', status: 'ok' },
-    // The finding of the sheet names each part that is left out for a mistake.
-    ...(isLine(at) ? [] : (at.unsupported ?? [])).flatMap(({ name, leftOut }): Item[] =>
-      leftOut
-        ? []
-        : [
-            {
-              ...{ kind: 'part', path: [], name, status: 'failed' },
-              cause: { kind: 'not-supported', data: {} },
-            },
-          ],
-    ),
-  ];
+  const out: Item[] = isLine(at)
+    ? []
+    : [
+        sheetWritten ?? { kind: 'sheet', path: [], name: '', status: 'ok' },
+        // The finding of the sheet names each part that is left out for a mistake.
+        ...(at.unsupported ?? []).flatMap(({ name, leftOut }): Item[] =>
+          leftOut
+            ? []
+            : [
+                {
+                  ...{ kind: 'part', path: [], name, status: 'failed' },
+                  cause: { kind: 'not-supported', data: {} },
+                },
+              ],
+        ),
+      ];
+  /** Where the items of the checks are: the check of a transistor is under the transistor. */
+  const checked = isLine(at) ? [at.name] : [];
   // The count of a sheet file is a finding of the top sheet, so what it withholds below waits on that one.
   const isBelow = place.path !== '' && !sheetWritten;
   const withheldOn = (name: string): WithheldOn[] | undefined => {
@@ -324,22 +339,24 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   const listed = new Set<string>();
   const again = (name: string): boolean => listed.has(name) || !listed.add(name);
 
-  // The blocks' items, under their names: what an entry of this sheet reads of a block is found
+  // The items of the transistors and the blocks: what an entry of this sheet reads of one is found
   // among them.
-  const blockItems = (res.blocks ?? []).flatMap((b) => {
-    const items = under(b.name, b.items ?? []);
+  const waitingOn = new Map<string, WithheldOn[] | undefined>();
+  if (out[0]?.status === 'ok' && !isBelow)
+    for (const n of Object.keys(res.withheld ?? {})) {
+      const [member] = splitProvide(n) ?? [];
+      if (member !== undefined && !waitingOn.has(member)) waitingOn.set(member, withheldOn(n));
+    }
+  const below = (res.below ?? []).map((i): Item => {
     // A transistor says only that this sheet gives it no value. Where the count of the sheet is right,
     // the value waits on what leaves the transistor without numbers here, such as a node voltage.
-    const [name] = Object.keys(res.withheld ?? {}).filter((n) => splitProvide(n)?.[0] === b.name);
-    const on = out[0].status === 'ok' && !isBelow && name ? withheldOn(name) : undefined;
+    const on = waitingOn.get(i.path[0] ?? i.name);
     const isOnSheet = (o: WithheldOn): boolean => o.frame === 'parent' && ownSheet(o) && !o.inputs;
-    return items.map((i) =>
-      on && i.status === 'withheld' && i.on.some(isOnSheet)
-        ? { ...i, on: distinct(i.on.flatMap((o) => (isOnSheet(o) ? on : [o]))) }
-        : i,
-    );
+    return on && i.status === 'withheld' && i.on.some(isOnSheet)
+      ? { ...i, on: distinct(i.on.flatMap((o) => (isOnSheet(o) ? on : [o]))) }
+      : i;
   });
-  /** The device, and each value that an expression gives, by name. Each is listed when something that
+  /** The transistor, and each value that an expression gives, by name. Each is listed when something that
    *  reads it asks for it, wherever the file has it, so what an item waits on is in the list. */
   const calculated = new Map<string, () => Item>();
   const list = (name: string): void => {
@@ -349,7 +366,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   };
   const reading = readerOf(at, res, place, (ref) => {
     if (!ref.path.length && ref.kind !== 'sheet') list(ref.name);
-    return itemIn([...out, ...blockItems], ref);
+    return itemIn([...out, ...below], ref);
   });
   const expression = (ref: ItemRef, what: 'param' | 'equation', expr: string): void =>
     void calculated.set(ref.name, () =>
@@ -473,25 +490,22 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     } else out.push(okValue(p.name, p.expr));
   }
 
-  // The device.
+  // The transistor.
   if (line) {
     const s = res.sizing;
-    // Withheld on what its givens read; a device withheld on itself (OWN_DEVICE) is its own
-    // failure, read beyond its table.
-    const from = res.withheld?.W;
-    // Not sized because the structure gate withheld it, or sized on a value withheld upstream.
-    const on =
-      from === STRUCTURE || (s && !s.ok && from !== undefined && from !== OWN_DEVICE)
-        ? withheldOn('W')
-        : undefined;
-    const ref: ItemRef = { kind: 'device', path: [], name: OWN_DEVICE };
+    // Withheld on what its line reads. One that failed itself, such as one that is read beyond its
+    // table, is withheld on nothing.
+    const from = place.origins?.get('W');
+    const failedItself = from?.isTransistor && from.level === place.path;
+    const on = failedItself ? undefined : withheldOn('W');
+    const ref: ItemRef = { kind: 'transistor', path: [], name: line.name };
     const given = s?.given === undefined ? undefined : line.states[s.given]?.expr;
-    calculated.set(OWN_DEVICE, () =>
+    calculated.set(line.name, () =>
       s?.ok && res.values.feasible !== 0
         ? {
             ...ref,
             status: 'ok',
-            ...lesserForms('device', s.fallbacks),
+            ...lesserForms('transistor', s.fallbacks),
           }
         : on
           ? { ...ref, status: 'withheld', on }
@@ -503,7 +517,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     );
     // The typed values give the transistor a negative current. It is not sized, whatever else it waits for.
     const contradicted = itemIn(written, ref);
-    if (contradicted) calculated.set(OWN_DEVICE, () => contradicted);
+    if (contradicted) calculated.set(line.name, () => contradicted);
   }
 
   // The equations.
@@ -536,17 +550,11 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   for (const name of calculated.keys()) list(name);
   // The voltage of a node that the circuit cannot take. No entry declares it.
   out.push(...written.filter((i) => i.kind === 'value' && isMissed(i) && !out.includes(i)));
-  // In the order of the file: the sheet, its params, its device and its equations, and then its parts
-  // that are not supported.
-  const names = [...params, { name: OWN_DEVICE }, ...equations].map((x) => x.name);
+  // In the order of the file: the sheet, its params and its equations, and then its parts that are not
+  // supported.
+  const names = [...params, ...equations].map((x) => x.name);
   const rank = (i: Item): number =>
-    i.kind === 'sheet'
-      ? -1
-      : i.kind === 'device'
-        ? params.length
-        : i.kind === 'part'
-          ? names.length
-          : names.indexOf(i.name);
+    i.kind === 'sheet' ? -1 : i.kind === 'part' ? names.length : names.indexOf(i.name);
   out.sort((a, b) => rank(a) - rank(b));
 
   // The current of a source decides which of its nodes has to be the higher one.
@@ -558,14 +566,13 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   // The requirements: one item for each id, so a check written twice under one id is one item,
   // which the finding that the id is doubled reaches.
   for (const r of res.checks) {
-    if (out.some((i) => i.kind === 'requirement' && i.path.length === 0 && i.name === r.id))
-      continue;
+    if (out.some((i) => i.kind === 'requirement' && i.name === r.id)) continue;
     // An operator the engine does not know: the check is not read, whatever its sides give, since
     // no meaning was written for it to be judged by.
     if (!CHECK_OPS.has(r.op)) {
       out.push({
         kind: 'requirement',
-        path: [],
+        path: checked,
         name: r.id,
         status: 'failed',
         cause: {
@@ -583,7 +590,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     if (r.status === 'pass' || r.status === 'amber') {
       out.push({
         kind: 'requirement',
-        path: [],
+        path: checked,
         name: r.id,
         status: 'ok',
         attributes: {
@@ -607,7 +614,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       const sides = { lhs, rhs, unit: r.transistor === undefined ? own : 'V' };
       out.push({
         kind: 'requirement',
-        path: [],
+        path: checked,
         name: r.id,
         status: 'failed',
         cause: failsCause({
@@ -633,7 +640,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       });
       continue;
     }
-    const ref: ItemRef = { kind: 'requirement', path: [], name: r.id };
+    const ref: ItemRef = { kind: 'requirement', path: checked, name: r.id };
     // A least headroom that gave no number: its limit has none, or a transistor that it covers.
     const least = leastHeadroomsOf(at).find((h) => h.id === r.id);
     if (least && r.transistor !== undefined) {
@@ -647,7 +654,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       );
       continue;
     }
-    // A check that gave no number. One that the engine adds reads the device.
+    // A check that gave no number. One that the engine adds reads the transistor.
     const check = checks.find((c) => c.id === r.id);
     const added = engineCheck(r.id, line);
     const cause = (): Cause =>
@@ -661,7 +668,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       );
     out.push(
       added
-        ? reading.onDevice(ref, cause)
+        ? reading.onOwnTransistor(ref, cause)
         : reading.noNumber(ref, check ? [check.lhs, check.rhs, ...currentOf(check)] : [], cause),
     );
   }
@@ -670,7 +677,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   const blockersOf = ({ kind, name }: Item): readonly Blocker[] => {
     const check = kind === 'requirement' ? checks.find((c) => c.id === name) : undefined;
     const read =
-      kind === 'device' || engineCheck(name, line)
+      kind === 'transistor' || engineCheck(name, line)
         ? ['W']
         : check
           ? [check.lhs, check.rhs].flatMap(namesOf)
@@ -687,7 +694,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   const counted = out.map((i) =>
     i.status === 'withheld' ? { ...i, on: withBlockers(i.on, blockersOf(i)) } : i,
   );
-  return [...markAdvisory(at, counted), ...blockItems];
+  return [...markAdvisory(at, counted), ...below];
 }
 
 /** Dependencies with what the item waits for on the one that is the sheet whose statements do not
@@ -713,7 +720,7 @@ function problemIn(at: At, expr: string, place?: SheetPlace): ExpressionProblem 
 
 /** The attributes of an item that is ok and that reads lesser forms. */
 const lesserForms = (
-  kind: 'value' | 'device',
+  kind: 'value' | 'transistor',
   notes: readonly FallbackNote[] = [],
 ): { attributes?: Attributes } => {
   const fallbacks = notes.map(({ quantity, missing, form }) => ({ quantity, missing, form }));
@@ -729,7 +736,7 @@ const isRegion = (r: unknown): r is Region => r === 'saturation' || r === 'triod
  */
 function readerOf(
   sheet: At,
-  res: SheetResult,
+  res: LevelResult,
   { tree, path, stated }: SheetPlace,
   find: (ref: ItemRef) => Item | undefined,
 ): {
@@ -741,7 +748,8 @@ function readerOf(
   ) => Pick<CannotEvaluateData, 'name' | 'noMeaning'> & { why: 'not-defined' };
   evidence: (exprs: readonly string[]) => NoNumberEvidence;
   noNumber: (ref: ItemRef, exprs: readonly string[], cause: () => Cause) => Item;
-  onDevice: (ref: ItemRef, cause: () => Cause) => Item;
+  /** `ref`, a check of the transistor that the list is about, which gave no number. */
+  onOwnTransistor: (ref: ItemRef, cause: () => Cause) => Item;
   /** `ref`, a least headroom, without a number because the transistor at `path` gives no headroom. */
   onTransistor: (ref: ItemRef, path: readonly string[]) => Item;
   /** `ref` withheld on the equation that `expr` reads and that has no number, where there is one. */
@@ -752,6 +760,9 @@ function readerOf(
     const m = tree.meaning(n, path);
     return { ...m, blocks: m.at.path.slice(path.length).split(PATH_SEP).slice(0, -1) };
   };
+  /** The transistor that `names` lead to from here: this one, where there are none. */
+  const transistorAt = (names: readonly string[]): ItemRef =>
+    transistorRef(names.length || !isLine(sheet) ? names.join(PATH_SEP) : sheet.name);
   /** The part that a name is of, where it is not supported or left out. */
   const partOf = (n: string): UnsupportedPart | undefined =>
     isLine(sheet) ? undefined : unsupportedPart(sheet, splitProvide(n)?.[0]);
@@ -762,14 +773,11 @@ function readerOf(
     meaning(n).blocks.length > 0 ||
     Object.hasOwn(res.values, n) ||
     Object.hasOwn(res.withheld ?? {}, n);
-  /** The item the withheld map traces a name to: a search of this sheet, its device, or a
-   *  block's device where it failed, else that block's sheet item. */
+  /** The item the withheld map traces a name to: a search of this sheet, a transistor, or a block's
+   *  sheet item. */
   const tracedBy = (n: string): Item | undefined => {
     const c = res.withheld?.[n];
-    if (c === undefined) return undefined;
-    const ref = refOfCause(sheet, res, c);
-    const device = ref.path.length ? find({ ...ref, kind: 'device', name: OWN_DEVICE }) : undefined;
-    return device && device.status !== 'ok' ? device : find(ref);
+    return c === undefined ? undefined : find(refOfCause(sheet, res, c));
   };
   /** The item a name of this sheet's scope is: the param, the equation or the transistor that it
    *  stands for, else what the withheld map traces it to, else the item of the block that provides
@@ -785,9 +793,9 @@ function readerOf(
             (kind === 'device' ||
               (kind === 'nothing' && blocks.length) ||
               (kind === 'value' && isBeforeSizing(name)))
-          ? find({ kind: 'device', path: blocks, name: OWN_DEVICE })
+          ? find(transistorAt(blocks))
           : undefined;
-    // A name that has no number though what it stands for has one is a quantity of the device.
+    // A name that has no number though what it stands for has one is a quantity of the transistor.
     if (i && i.status !== 'ok') return i;
     if (kind === 'capacitance') return behindNode(n) ?? tracedBy(n);
     const block = splitProvide(n)?.[0];
@@ -798,9 +806,7 @@ function readerOf(
           ? { kind: 'sheet', path: [], name: '' }
           : { kind: 'part', path: [], name: part.name },
       );
-    return (
-      tracedBy(n) ?? i ?? (block ? find({ kind: 'sheet', path: [block], name: '' }) : undefined)
-    );
+    return tracedBy(n) ?? i ?? (block ? find(refOfMember(sheet, block)) : undefined);
   };
   /** What leaves a capacitor of this sheet without a value, where it is on the node that `n` reads. */
   const behindNode = (n: string): Item | undefined => {
@@ -834,14 +840,21 @@ function readerOf(
     const of = res.calculated?.find((c) => c.name === n)?.parts.find((p) => p.lacks !== undefined);
     if (of?.lacks === undefined) return undefined;
     const at = of.name.startsWith(path) ? of.name.slice(path.length) : of.name;
-    return { name: of.lacks, by: { kind: 'device', path: at.split(PATH_SEP), name: OWN_DEVICE } };
+    return { name: of.lacks, by: transistorRef(at) };
   };
-  /** What a block or a transistor below this sheet reports, by the names down to it. */
-  const blockIn = (names: readonly string[]): SheetBlockReport | undefined =>
-    names.reduce<Pick<SheetBlockReport, 'blocks'> | undefined>(
+  /** What this sheet or a block below it reports, by the names down to it. */
+  const reportOf = (names: readonly string[]) =>
+    names.reduce<Pick<SheetBlockReport, 'blocks' | 'transistors' | 'values'> | undefined>(
       (at, name) => at?.blocks?.find((x) => x.name === name),
       res,
-    ) as SheetBlockReport | undefined;
+    );
+  /** The numbers of the transistor that the names lead to, and what they rest on (transistorAt). */
+  const readAt = (
+    names: readonly string[],
+  ): Partial<Pick<TransistorReport, 'sizing' | 'values'>> | undefined =>
+    names.length
+      ? reportOf(names.slice(0, -1))?.transistors?.find((x) => x.name === names.at(-1))
+      : res;
   /** The column a sized device's table lacks for the quantity `n` names, and for a block's device
    *  that device. */
   const lacking = (n: string): { name: string; by?: ItemRef } | undefined => {
@@ -854,11 +867,11 @@ function readerOf(
       const column = res.sizing?.ok ? missingColumn(n, has) : undefined;
       return column === undefined ? undefined : { name: columnRead(column, !!res.sizing?.channel) };
     }
-    const { sizing } = blockIn(blocks) ?? {};
+    const { sizing } = readAt(blocks) ?? {};
     if ((kind !== 'device' && kind !== 'nothing') || !sizing?.ok) return undefined;
     // The sheet around a transistor of a sheet file has every quantity of it. Of another block, a sheet
     // has only what the block provides.
-    const values = blocks.length > 1 ? blockIn(blocks.slice(0, -1))?.values : res.values;
+    const { values } = reportOf(blocks.slice(0, -1)) ?? {};
     const isOf = (k: string): boolean =>
       isLine(at.at) && Number.isFinite(values?.[joinProvide(blocks.at(-1)!, k)]);
     const column = BASE_KEYS.has(name) || isLine(at.at) ? missingColumn(name, isOf) : undefined;
@@ -866,30 +879,31 @@ function readerOf(
       ? undefined
       : {
           name: columnRead(column, !!sizing.channel),
-          by: { kind: 'device', path: blocks, name: OWN_DEVICE },
+          by: transistorAt(blocks),
         };
   };
   /** The end of its table that leaves the slope of gm that `n` names without a number. */
   const slopeEndOf = (n: string): CannotEvaluateData['slopeEnd'] => {
     const { kind, name, blocks } = meaning(n);
     if (!SLOPES_OF_GM.has(name) || (kind !== 'device' && kind !== 'nothing')) return undefined;
-    const { sizing } = blockIn(blocks) ?? res;
-    return sizing?.slopeEnd && sizing.vgs !== undefined
-      ? { ...sizing.slopeEnd, vgs: sizing.vgs, device: blocks.join('.') }
+    const { sizing, values } = readAt(blocks) ?? {};
+    return sizing?.slopeEnd && values?.vgs !== undefined
+      ? { ...sizing.slopeEnd, vgs: values.vgs, device: blocks.join('.') }
       : undefined;
   };
   /** The transistor that has no value for `n` because it carries no current. */
   const noCurrentOf = (n: string): CannotEvaluateData['noCurrent'] => {
     const { kind, blocks } = meaning(n);
-    const { sizing } = (kind !== 'capacitance' && blockIn(blocks)) || res;
-    if (kind === 'capacitance' || !sizing?.ok || (sizing.id !== 0 && !sizing.off)) return undefined;
-    return { device: blocks.join('.'), isBelowTable: !Number.isFinite(sizing.id) };
+    const { sizing, values } = readAt(blocks) ?? {};
+    if (kind === 'capacitance' || !sizing?.ok || (values?.id !== 0 && !sizing.off))
+      return undefined;
+    return { device: blocks.join('.'), isBelowTable: !Number.isFinite(values?.id) };
   };
   /** The transistor whose current flows against its drawing, where `n` reads a column of its table that the
    *  engine has no definition of. */
   const noEndOf = (n: string): CannotEvaluateData['noEnd'] => {
     const { kind, name, blocks } = meaning(n);
-    const { sizing } = blockIn(blocks) ?? res;
+    const { sizing } = readAt(blocks) ?? {};
     const isColumn = (kind === 'device' || kind === 'nothing') && isPassthroughKey(name);
     return isColumn && sizing?.ok && sizing.channel
       ? { device: blocks.join('.'), name }
@@ -956,8 +970,8 @@ function readerOf(
         .find((x) => x && x.status !== 'ok');
       return i && { ...ref, status: 'withheld', on: [dependency(i)] };
     },
-    onDevice: (ref, cause) => {
-      const d = find({ kind: 'device', path: [], name: OWN_DEVICE });
+    onOwnTransistor: (ref, cause) => {
+      const d = find(transistorAt([]));
       return d && d.status !== 'ok'
         ? { ...ref, status: 'withheld', on: [dependency(d)] }
         : { ...ref, status: 'failed', cause: cause() };
@@ -972,7 +986,7 @@ function readerOf(
           ? region.cause.data
           : undefined;
       if (data?.region) {
-        const of = { ...data.region, device: path.join(PATH_SEP), headroom: true as const };
+        const of = { ...data.region, device: path.join(PATH_SEP) };
         const cause: Cause = {
           kind: 'cannot-evaluate',
           data: { ...data, name: ref.name, region: of },
@@ -980,7 +994,7 @@ function readerOf(
         return { ...ref, status: 'failed', cause };
       }
       const block = path
-        .map((_, k) => find({ kind: 'sheet', path: path.slice(0, k + 1), name: '' }))
+        .map((_, k) => find(refOfMember(sheet, path.slice(0, k + 1).join(PATH_SEP))))
         .find((i) => i && i.status !== 'ok');
       return { ...ref, status: 'withheld', on: block ? [dependency(block)] : [] };
     },
@@ -988,9 +1002,9 @@ function readerOf(
 }
 
 /** What leaves a named result of a run without a value: the item it waits on, or its own item where
- *  that failed. For a value that a block provides (`bias__vgs`, or `bias__in__vgs` from a block
- *  inside it), its item in the block, else the device or the sheet item of the innermost block that
- *  has one without an answer. Undefined where no item says why. */
+ *  that failed. For a value of a transistor or a block (`M1__vgs`, or `bias__M3__vgs` from a block), its
+ *  item in the block, else that of the transistor, or the sheet item of the innermost block that has one
+ *  without an answer. Undefined where no item says why. */
 export function noValueOn(items: readonly Item[], name: string): WithheldOn | undefined {
   const parts = name.split(PROVIDE_SEP);
   // The sheet that holds the name, then each block on the way in to the one that calculates it.
@@ -1001,15 +1015,22 @@ export function noValueOn(items: readonly Item[], name: string): WithheldOn | un
       own: parts.slice(k).join(PROVIDE_SEP),
     };
   });
-  const first = (test: (i: Item, own: string) => boolean, of = levels): Item | undefined =>
-    of.flatMap((l) => l.inside.filter((i) => test(i, l.own)))[0];
-  const open = (kind: Item['kind']) => (i: Item) => i.kind === kind && i.status !== 'ok';
+  const first = (test: (i: Item, own: string) => boolean): Item | undefined =>
+    levels.flatMap((l) => l.inside.filter((i) => test(i, l.own)))[0];
+  const isOpen = (ref: ItemRef): Item | undefined => {
+    const i = itemIn(items, ref);
+    return i?.status === 'ok' ? undefined : i;
+  };
   const item =
     first((i, own) => i.name === own && i.kind !== 'requirement') ??
-    levels
+    parts
       .slice(1)
+      .map((_, k) => parts.slice(0, k + 1))
       .reverse()
-      .map((l) => first(open('device'), [l]) ?? first(open('sheet'), [l]))
+      .map(
+        (path) =>
+          isOpen(transistorRef(path.join('.'))) ?? isOpen({ kind: 'sheet', path, name: '' }),
+      )
       .find((i) => i);
   if (item?.status === 'withheld') return item.on[0];
   return item?.status === 'failed' ? pointerTo(item) : undefined;
@@ -1026,7 +1047,7 @@ export function noValueText(items: readonly Item[], name: string): string | unde
 
 /** The list with each of this sheet's withheld items, and each of its blocks' own sheet items,
  *  pointing at the item its withheld name traces back to, once every item and finding is in the
- *  list: a search, the device, or an item of a block. A block's other items were pointed when its
+ *  list: a search, a transistor, or an item of a block. A block's other items were pointed when its
  *  list was made. `path` is where the sheet stands in the circuit. */
 export const resolveWithheld = (list: readonly Item[], path: string): Item[] => {
   return resolveIn(
@@ -1123,20 +1144,22 @@ function resolveOn(items: readonly Item[], o: WithheldOn, path: string, depth = 
     // An item of this sheet waits on the sheet around it, whose items are not in this list.
     const [on] = hit.on;
     const isNamed = fromOf(on) !== undefined;
-    if (!hit.path.length && on.frame === 'parent' && !isNamed) return on;
+    if (!isOfPart(hit) && on.frame === 'parent' && !isNamed) return on;
     const { frame: _frame, inputs: _inputs, ...next } = on as WithheldOn & { inputs?: unknown };
     if (depth >= items.length) return on;
     return resolveOn(items, isNamed ? on : (next as WithheldOn), path, depth + 1);
   }
-  // A block whose own sheet item is not failed: the first failed item inside it, other than a
+  // A block or a transistor whose own item is not failed: the first failed item inside it, other than a
   // requirement that fails, which withholds nothing. What waits on the sheet above waits on none of them.
-  if (hit.kind === 'sheet' && !(ownSheet(o) && o.frame === 'parent')) {
+  const isMember = hit.kind === 'sheet' || hit.kind === 'transistor';
+  if (isMember && !(ownSheet(o) && o.frame === 'parent')) {
+    const at = [...hit.path, hit.name].filter(Boolean);
     const inside = items.find(
       (i) =>
         i.status === 'failed' &&
         i.cause.kind !== 'fails' &&
-        i.path.length >= hit.path.length &&
-        hit.path.every((p, k) => i.path[k] === p),
+        i.path.length >= at.length &&
+        at.every((p, k) => i.path[k] === p),
     );
     if (inside && inside.status === 'failed') return pointerTo(inside);
   }
@@ -1214,8 +1237,7 @@ function requirementCause(
   // The check of a region requirement: what left it without two numbers.
   const region = ofRegion
     ? {
-        device: OWN_DEVICE,
-        missing: !sized ? ('device' as const) : !l ? ('vds' as const) : ('vdsat' as const),
+        missing: !sized ? ('transistor' as const) : !l ? ('vds' as const) : ('vdsat' as const),
         ...(r.byDefault ? { byDefault: true as const } : {}),
       }
     : undefined;
@@ -1284,7 +1306,7 @@ function deviceCause(
     return {
       kind: 'not-read',
       data: {
-        where: 'givens',
+        where: blockPath(place.path),
         message: s.error ?? '',
         device: {
           binding: '',
@@ -1298,8 +1320,8 @@ function deviceCause(
     const by = isAgainst && against ? setAgainst(o.quantity, against, line) : undefined;
     return { kind: 'outside-table', data: { ...o, ...(by ?? setBy(o.quantity, place)) } };
   }
-  // A table that does not sweep an axis the givens ask for: the refusal is the error, whatever
-  // else the givens still leave to declare.
+  // A table that does not sweep an axis the line asks for: the refusal is the error, whatever else the
+  // line still leaves to declare.
   if (s?.unswept?.length)
     return {
       kind: 'cannot-evaluate',
@@ -1353,7 +1375,10 @@ function deviceCause(
     const data = { why: 'not-finite', name: s.given, reason, given, notFinite: s.unread } as const;
     return { kind: 'cannot-evaluate', data };
   }
-  return { kind: 'cannot-evaluate', data: { why: 'not-finite', name: 'givens', reason } };
+  return {
+    kind: 'cannot-evaluate',
+    data: { why: 'not-finite', name: blockPath(place.path), reason },
+  };
 }
 
 /** What sets the quantity that the device of a sheet was sized at, as its item records it. */
@@ -1395,7 +1420,8 @@ function isTurnedDrain({ quantity, asked, held }: OutsideTable, line: Transistor
 export const paramKind = (p: SheetVar): 'search' | 'value' => (p.relation ? 'search' : 'value');
 
 /** The item a finding's `location` names: a path of block names through the sheet, then an entry of
- *  the sheet it reaches — a param, an equation, a check, its device (`givens`) — or the sheet. */
+ *  the sheet it reaches — a param, an equation, a check, a transistor — or the sheet. In the list of a
+ *  transistor, it names a check of the transistor or the transistor. */
 function locate(sheet: At | undefined, location: string | undefined): ItemRef {
   // Where an expression is named as the evaluation names it: `equation "x"`, `check "c" lhs`,
   // `given vds`. A param is named so where its own relation or an expression gives it.
@@ -1404,6 +1430,10 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
   )?.groups;
   if (quoted) {
     const path = quoted.at.split('.').filter(Boolean);
+    if (sheet && isLine(sheet))
+      return quoted.kind === 'check'
+        ? { kind: 'requirement', path: [sheet.name], name: quoted.name }
+        : transistorRef(sheet.name);
     // What a parent sets for a block is about the block.
     if (quoted.kind === 'block') return { kind: 'sheet', path: [...path, quoted.name], name: '' };
     if (quoted.kind !== 'param')
@@ -1412,8 +1442,9 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
     const p = at && placeOf(at).params.find((x) => x.name === quoted.name);
     return { kind: p ? paramKind(p) : 'search', path, name: quoted.name };
   }
-  const given = /^((?:[^."]+\.)*)given /.exec(location ?? '');
-  if (given) return { kind: 'device', path: given[1].split('.').filter(Boolean), name: 'givens' };
+  if (sheet && isLine(sheet)) return transistorRef(sheet.name);
+  const given = /^((?:[^."]+\.)+)given /.exec(location ?? '');
+  if (given) return transistorRef(blockPath(given[1]));
   // A block with no name: its own sheet item, under the empty name, holds what is wrong with it.
   if (location === 'blocks' && sheet && placeOf(sheet).members.some((m) => !m.name?.trim()))
     return { kind: 'sheet', path: [''], name: '' };
@@ -1422,7 +1453,7 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
   const above = parts.slice(0, -1);
   if (sheet && isPart(sheetIn(sheet, above), parts.at(-1)))
     return { kind: 'part', path: above, name: parts.at(-1)! };
-  let below = sheet;
+  let below: At | undefined = sheet;
   let at = below && placeOf(below);
   for (;;) {
     const member = at?.members.find((m) => parts.length && m.name === parts[0]);
@@ -1432,8 +1463,8 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
     at = below && placeOf(below);
   }
   const name = parts.join('.');
+  if (below && isLine(below)) return transistorRef(path.join(PATH_SEP));
   if (!name || !at) return { kind: 'sheet', path, name: '' };
-  if (name === 'givens') return { kind: 'device', path, name: 'givens' };
   const p = at.params.find((x) => x.name === name);
   if (p) return { kind: paramKind(p), path, name };
   if (at.equations.some((e) => e.name === name)) return { kind: 'value', path, name };
@@ -1460,7 +1491,11 @@ export function entryOfItem(
       return { sheet: within, list: 'blocks', name: part };
     [at, within] = [member.doc, `${within}${part}${PATH_SEP}`];
   }
-  if (kind === 'sheet' || kind === 'device') return undefined;
+  if (kind === 'sheet') return undefined;
+  if (kind === 'transistor')
+    return at.transistors.some((m) => m.name === name)
+      ? { sheet: within, list: 'transistors', name }
+      : undefined;
   if (kind === 'part')
     return unsupportedPart(at, name) ? { sheet: within, list: 'elements', name } : undefined;
   if (kind === 'requirement') {
@@ -1479,14 +1514,11 @@ export function entryOfItem(
 function aboutRef(sheet: At | undefined, w: QAWarning): ItemRef | undefined {
   const a = netlistOf(w);
   if (!a || !sheet) return undefined;
-  const { line } = placeOf(sheet);
   // A transistor with its drain and source on one node, or with a terminal on none, is a finding of the
   // sheet that writes the transistor: on that sheet's own item, which is its location less the last
   // segment. The item of the transistor is not failed by it.
   if (a.problem === 'short' || a.problem === 'no-terminal')
     return { kind: 'sheet', path: (w.location ?? '').split('.').slice(0, -1), name: '' };
-  if (a.devices?.length === 1 && a.devices[0] === 'givens' && line)
-    return { kind: 'device', path: [], name: 'givens' };
   return undefined;
 }
 
@@ -1588,7 +1620,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-block': entryNotWellFormed('block'),
   'sheet-check': entryNotWellFormed('check'),
   'sheet-tol': entryNotWellFormed('tolerance'),
-  'sheet-givens': entryNotWellFormed('device'),
+  'sheet-transistor': entryNotWellFormed('device'),
   'sheet-simplification': entryNotWellFormed('simplification'),
   // Errors that already have their item, written where they were raised: a failed search, an
   // equation that gives no number, a block whose values from its parent did not resolve.
@@ -1748,8 +1780,9 @@ export function withFindings(
     const covered = FINDING_CAUSES[w.rule] === 'covered';
     if (w.severity !== 'error' || (covered && !uncovered) || w.cause !== undefined) continue;
     const ref = aboutRef(sheet, w) ?? locate(sheet, w.location);
-    // A block's own findings are on its own items, under its name.
-    if (mode === 'evaluation' && ref.path.length) continue;
+    // A finding of a block or of a transistor is on its own items, in its own list.
+    const isBelow = ref.path.length || (ref.kind === 'transistor' && sheet && !isLine(sheet));
+    if (mode === 'evaluation' && isBelow) continue;
     const cause = withSyntax(
       covered
         ? (UNCOVERED[w.rule] ?? fallbackCause)(w, ref, stageOf(mode))
@@ -1787,13 +1820,13 @@ const SAID_BY_ITEM: ReadonlySet<string> = new Set([
   'sheet-undeclared',
   'sheet-nonfinite',
   'sheet-block-param',
-  'sheet-givens',
+  'sheet-transistor',
 ]);
 
 /** The rule of the finding that says why an item of each kind was not calculated. */
 const ITEM_RULE: Readonly<Record<ItemKind, string>> = {
   value: 'sheet-nonfinite',
-  device: 'sheet-givens',
+  transistor: 'sheet-transistor',
   search: 'sheet-solve',
   requirement: 'sheet-nonfinite',
   sheet: 'sheet-block-param',
@@ -2210,54 +2243,61 @@ function itemsWithin(items: readonly Item[], path: readonly string[]): Item[] {
 }
 
 /**
- * Each block report of a run with its own list taken from the run's list (one list: a block's
- * card, its verdict and the sheet's list say the same), and its verdict at this point formed from
- * that list, as the verdict of the sheet is there (pointVerdict). No verdict where the block was not
- * calculated: its own sheet item is withheld. Nested blocks the same.
+ * The reports of a run with what the run's list says: the status of each transistor, and for each block its
+ * own list (one list: a block's card, its verdict and the sheet's list say the same). The verdict of a block
+ * at this point is formed from that list, as the verdict of the sheet is there (pointVerdict). It has no
+ * verdict where it was not calculated: its own sheet item is withheld. Nested blocks the same.
  */
-export function blockLists(
-  sheet: At | undefined,
+export function listedReports(
   items: readonly Item[] | undefined,
-  blocks: readonly SheetBlockReport[] | undefined,
+  { transistors, blocks }: TreeReports,
   asked: PointAsked = {},
   path: readonly string[] = [],
-): SheetBlockReport[] | undefined {
-  if (!blocks || !items) return blocks ? [...blocks] : undefined;
-  return blocks.map((b) => {
-    const at = [...path, b.name];
-    // The block's own sheet item where its parent gives it no value: the run's list says so in the
-    // parent's terms; the block's own list keeps the frame that names the inputs it was not given.
-    const before = b.items?.find(ownSheet);
-    const own = itemsWithin(items, at).map((i) =>
-      ownSheet(i) &&
-      i.status === 'withheld' &&
-      before?.status === 'withheld' &&
-      before.on.every((o) => o.frame === 'parent')
-        ? before
-        : i,
-    );
-    const member = sheet && placeOf(sheet).members.find((m) => m.name === b.name);
-    const inside = member && belowOf(member);
-    const { verdict: _v, ...rest } = b;
-    const self = own.find(ownSheet);
-    const simplified = asked.simplified && itemsWithin(asked.simplified, at);
-    const verdict =
-      self && self.status !== 'withheld' && pointVerdict(own, { ...asked, simplified });
-    const below = blockLists(inside, items, b.blocks, asked, at);
-    // What a check waits on can lie outside the block, so its reason is read in the run's list too. A
-    // row of a transistor names the transistor, as its sheet does.
-    const checks =
-      inside && isLine(inside)
-        ? withReasons(b.checks, itemsWithin(items, path), [b.name])
-        : withReasons(b.checks, own);
-    return {
-      ...rest,
-      checks,
-      items: own,
-      ...(verdict ? { verdict } : {}),
-      ...(below ? { blocks: below } : {}),
-    };
-  });
+): Pick<SheetResult, 'transistors' | 'blocks'> {
+  const here = items && transistors?.length ? itemsWithin(items, path) : [];
+  return {
+    ...(transistors ? { transistors: transistors.map((t) => transistorListed(t, here)) } : {}),
+    ...(blocks
+      ? { blocks: items ? blocks.map((b) => blockListed(items, b, asked, path)) : [...blocks] }
+      : {}),
+  };
+}
+
+/** The report of a transistor with what the list of its sheet says about it. */
+export const transistorListed = (t: TransistorReport, list: readonly Item[]): TransistorReport => ({
+  ...t,
+  status: itemIn(list, transistorRef(t.name))?.status ?? t.status,
+  checks: withReasons(t.checks, list, [t.name]),
+});
+
+function blockListed(
+  items: readonly Item[],
+  { verdict: _v, ...b }: SheetBlockReport,
+  asked: PointAsked,
+  path: readonly string[],
+): SheetBlockReport {
+  const at = [...path, b.name];
+  // The block's own sheet item where its parent gives it no value: the run's list says so in the
+  // parent's terms; the block's own list keeps the frame that names the inputs it was not given.
+  const before = b.items?.find(ownSheet);
+  const own = itemsWithin(items, at).map((i) =>
+    ownSheet(i) &&
+    i.status === 'withheld' &&
+    before?.status === 'withheld' &&
+    before.on.every((o) => o.frame === 'parent')
+      ? before
+      : i,
+  );
+  const self = own.find(ownSheet);
+  const simplified = asked.simplified && itemsWithin(asked.simplified, at);
+  const verdict = self && self.status !== 'withheld' && pointVerdict(own, { ...asked, simplified });
+  return {
+    ...b,
+    checks: withReasons(b.checks, own),
+    items: own,
+    ...(verdict ? { verdict } : {}),
+    ...listedReports(items, b, asked, at),
+  };
 }
 
 /** What runVerdict reads besides the design point's list. */

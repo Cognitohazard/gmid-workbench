@@ -16,9 +16,9 @@ import { noValueText } from '../items';
 import type { LinedSheet } from '../lines';
 import { sizedNetlist, spiceText } from '../spice';
 import { treeOf } from '../structure';
-import type { SheetBlockReport, SheetResult } from '../types';
+import type { SheetResult } from '../types';
 import { ota, wired } from './circuits.fixtures';
-import { linesOfFile, numbersFrom } from './file.fixtures';
+import { linesOfFile, numbersFrom, transistorAt } from './file.fixtures';
 import { sheetFromNetlist } from './fromnetlist';
 import type { FileSheet, FileTransistor } from './form';
 
@@ -68,22 +68,15 @@ const calculated = (lines: LinedSheet, { n, p }: Tables): SheetResult => {
   const resolve: DeviceResolver = Object.assign((id: string) => (id === 'p' ? p : n), {
     byPolarity: (polarity: 'n' | 'p') => [polarity],
   });
-  return evaluateSheet(lines, n, resolve, { operatingPoint: true });
+  return evaluateSheet(lines, n, resolve);
 };
 const run = (file: FileSheet, tables: Tables = typical()): SheetResult =>
   calculated(linesOfFile(file), tables);
 const verdictOf = (res: SheetResult): string | undefined => res.verdict?.verdict;
 /** The voltage of a node of the top sheet. */
 const V = (res: SheetResult, node: string): number => res.nodes?.levels[node]?.level ?? NaN;
-const blockAt = (res: SheetResult, path: string): SheetBlockReport =>
-  path
-    .split('.')
-    .reduce<Pick<SheetBlockReport, 'blocks'>>(
-      (at, name) => at.blocks!.find((b) => b.name === name)!,
-      res,
-    ) as SheetBlockReport;
 const pointOf = (res: SheetResult, path: string): Readonly<Record<string, number>> =>
-  blockAt(res, path).point ?? {};
+  transistorAt(res, path).values;
 const reasonOf = (res: SheetResult): string[] =>
   verdictReason(res.verdict!, res.items!).map((l) => lineText(l).replaceAll(UNIT_SPACE, ' '));
 
@@ -285,7 +278,7 @@ CH out 0 1p
       const res = fromNetlist(text);
       expect(verdictOf(res)).toBe('compliant');
       expect(V(res, 'out')).toBe(0.6);
-      expect(res.blocks![0].point).toEqual(pointOf(drawn, 'M1'));
+      expect(res.transistors![0].values).toEqual(pointOf(drawn, 'M1'));
     }
   });
 });
@@ -367,8 +360,8 @@ describe('a switch that is off', () => {
       expect(asked).toBe('Type its voltage.');
       const held = run(file({ out: 0.4 }), hot());
       expect(verdictOf(held)).toBe('compliant');
-      expect(blockAt(held, 'M1').sizing!.off).toBeDefined();
-      expect(blockAt(held, 'M1').checks.map((c) => c.id)).not.toContain('region');
+      expect(transistorAt(held, 'M1').sizing!.off).toBeDefined();
+      expect(transistorAt(held, 'M1').checks.map((c) => c.id)).not.toContain('region');
     },
   );
 
@@ -461,7 +454,7 @@ describe('a switch that is off', () => {
         hot(),
       );
     const res = held([sw('M1', 'n', 'out off gnd gnd', { W: 7e-5 })], []);
-    const leakage = blockAt(res, 'M1').sizing!.off!.leakage!;
+    const leakage = transistorAt(res, 'M1').sizing!.off!.leakage!;
     const source = { name: 'I1', kind: 'I', between: ['out', 'gnd'], value: leakage };
     const [said] = res.warnings.filter((w) => w.rule === 'sheet-leakage');
     const change = Number(/up to ([\d.]+)\sV\./.exec(said.message)![1]);
@@ -534,7 +527,7 @@ describe('a switch that is off', () => {
     });
     const file = circuit({ in: 0.1, ck: 0.6 }, [sw('M1', 'n', 'out ck in gnd')]);
     const res = run(file, { n: late, p: late });
-    expect(blockAt(res, 'M1').sizing?.off).toBeUndefined();
+    expect(transistorAt(res, 'M1').sizing?.off).toBeUndefined();
     expect(reasonOf(res)[0]).toBe('Transistor M1 is outside its table.');
   });
 
@@ -617,7 +610,7 @@ describe('a switch that is off', () => {
     );
     const res = run(file);
     expect(verdictOf(res)).toBe('compliant');
-    expect(blockAt(res, 'M2').sizing!.off).toBeDefined();
+    expect(transistorAt(res, 'M2').sizing!.off).toBeDefined();
     expect(pointOf(res, 'M2').id / 1e-10).toBeCloseTo(1, 9);
     expect(V(res, 'm')).toBeGreaterThan(0.01);
   });
@@ -628,7 +621,7 @@ describe('a switch that is off', () => {
       [sw('M1', 'n', 'out g gnd gnd', { W: undefined, id: 1e-11 })],
       { elements: [between('R', 'RL', 'vdd', 'out', 1e6)] },
     );
-    expect(blockAt(run(file), 'M1').sizing?.off).toBeUndefined();
+    expect(transistorAt(run(file), 'M1').sizing?.off).toBeUndefined();
   });
 });
 

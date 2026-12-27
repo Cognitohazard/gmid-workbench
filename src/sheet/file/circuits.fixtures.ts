@@ -2,8 +2,9 @@
 // designer, and each sheet of the library as the file that it converts to.
 
 import { DEFAULT_SETTINGS } from '../settings';
-import type { SheetBlockReport, SheetResult, SizingReport } from '../types';
 import type { FileSheet, FileSized, FileTransistor } from './form';
+
+export { sizesOf } from './file.fixtures';
 
 /** Searches that end close enough to their roots to compare two ways to write one circuit. */
 export const settings = {
@@ -12,18 +13,6 @@ export const settings = {
   solveEvaluations: 1e5,
   solveSweeps: 40,
 };
-
-/** The size and the bias of each transistor by its path. The transistor of a small sheet has no name in
- *  the earlier format. */
-export function sizesOf(res: SheetResult): Map<string, SizingReport> {
-  const out = new Map<string, SizingReport>();
-  const visit = (at: Pick<SheetBlockReport, 'sizing' | 'blocks'>, path: string): void => {
-    if (at.sizing) out.set(path, at.sizing);
-    for (const b of at.blocks ?? []) visit(b, path ? `${path}.${b.name}` : b.name);
-  };
-  visit(res, '');
-  return out;
-}
 
 export const apart = (a: number, b: number): number =>
   a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));

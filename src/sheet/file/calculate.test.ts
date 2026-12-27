@@ -19,7 +19,7 @@ import {
 } from '../describe';
 import { evaluateSheet } from '../eval';
 import { runTrial as runSheet } from '../trial.fixtures';
-import { designOf, LIBRARY, linesWithLibrary, table, wholeFile } from '../library.fixtures';
+import { designOf, LIBRARY, linesWithLibrary, table, wholeFile, block } from '../library.fixtures';
 import { noValueText } from '../items';
 import { isImposed, type Item } from '../states';
 import { verdictOf } from '../verdict';
@@ -143,7 +143,7 @@ describe('a sheet that differs from another one in typed values', () => {
 
 describe('a circuit with the choices of its designer and nothing more', () => {
   const res = calculated(ota());
-  const at = (name: string) => res.blocks!.find((b) => b.name === name)!.sizing!;
+  const at = (name: string) => block(res, name);
 
   it('has each size and each node voltage', () => {
     expect(res.verdict?.verdict).toBe('compliant');
@@ -892,9 +892,10 @@ describe('a gm/ID that the tool finds', () => {
       elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'vb'], value: 1e-5 }],
       required: { 'M5.id': 2e-5 },
     });
-    const { verdict, values, blocks } = calculated(file);
+    const result = calculated(file);
+    const { verdict, values } = result;
     expect(verdict?.verdict).toBe('compliant');
-    const [m5, m6] = ['M5', 'M6'].map((name) => blocks!.find((b) => b.name === name)!.sizing!);
+    const [m5, m6] = ['M5', 'M6'].map((name) => block(result, name));
     expect(m5.id / 2e-5).toBeCloseTo(1, 6);
     expect(values.g).toBe(values.M6__gm_id);
     expect(m6.vgs).toBeCloseTo(m5.vgs, 12);
@@ -1616,10 +1617,10 @@ describe('a value without a number, or a name that nothing defines', () => {
       transistors: [{ ...on, gm_id: 'nope' }, M2],
       elements: [...source(1e-5), y],
     });
-    const items = calculated(file).items!.filter((i) => i.kind === 'device' && i.path[0] !== 'a');
+    const items = calculated(file).items!.filter((i) => i.kind === 'transistor' && !i.path.length);
     expect(items).toMatchObject([
-      { path: ['M1'], status: 'failed' },
-      { path: ['M2'], status: 'withheld', on: [{ kind: 'device', path: ['M1'] }] },
+      { name: 'M1', status: 'failed' },
+      { name: 'M2', status: 'withheld', on: [{ kind: 'transistor', name: 'M1' }] },
     ]);
   });
 });

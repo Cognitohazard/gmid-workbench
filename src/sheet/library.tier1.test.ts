@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { PHYS } from '../constants';
 import { BODY_FACTOR } from '../demo';
 import { runSheet, withParams, SOLVE_TOL_REL } from './index';
-import { isHardCheck, type SheetResult } from './types';
+import { type SheetResult } from './types';
 import {
   table,
   relErr,
@@ -36,10 +36,11 @@ import {
   vgsAtGmId,
   sourceNodeUnder,
   block,
-  partOf,
   regionOf,
   regionsIn,
   withNumbers,
+  transistorAt,
+  hardFailsIn,
 } from './library.fixtures';
 
 const sheet = (file: string) => libSheet(`stages/${file}`);
@@ -79,7 +80,7 @@ describe('tier1 goldens: CS amp, resistive load', () => {
     expect(relErr(res.values.V_out, vOut)).toBeLessThan(1e-9);
     // The givens write the level with id expanded as gm/gm_id; the equation reads the sized id.
     // Both supplied quantities are exact, so the two agree to rounding.
-    expect(relErr(block(res, 'in').bias?.vds ?? NaN, res.values.V_out)).toBeLessThan(1e-9);
+    expect(relErr(block(res, 'in').vds ?? NaN, res.values.V_out)).toBeLessThan(1e-9);
   });
 
   it('a different load moves the drain by exactly -id*dR, since nothing types it', () => {
@@ -89,7 +90,7 @@ describe('tier1 goldens: CS amp, resistive load', () => {
       withParams(sheet('cs-amp-resistive-load.json'), { R_load: 60e3 }),
       table,
     );
-    const dv = (block(moved, 'in').bias?.vds ?? NaN) - (block(res, 'in').bias?.vds ?? NaN);
+    const dv = (block(moved, 'in').vds ?? NaN) - (block(res, 'in').vds ?? NaN);
     expect(relErr(dv, -id * 10e3)).toBeLessThan(1e-9);
     expect(relErr(moved.values.V_out, 1.8 - id * 60e3)).toBeLessThan(1e-9);
     const gds = id / (VA_PER_L * 0.5e-6 + 1.8 - id * 60e3);
@@ -103,7 +104,7 @@ describe('tier1 goldens: CS amp, resistive load', () => {
     const moved = runSheet(withParams(sheet('cs-amp-resistive-load.json'), { gm_id: 10 }), table);
     const id10 = gm / 10;
     expect(relErr(moved.values.in__id, id10)).toBeLessThan(1e-9);
-    expect(relErr(block(moved, 'in').bias?.vds ?? NaN, 1.8 - id10 * 50e3)).toBeLessThan(1e-9);
+    expect(relErr(block(moved, 'in').vds ?? NaN, 1.8 - id10 * 50e3)).toBeLessThan(1e-9);
     expect(relErr(moved.values.V_out, 1.8 - id10 * 50e3)).toBeLessThan(1e-9);
     const gds = id10 / (VA_PER_L * 0.5e-6 + 1.8 - id10 * 50e3);
     expect(relErr(moved.values.Rout, par(50e3, 1 / gds))).toBeLessThan(2e-3);
@@ -114,7 +115,7 @@ describe('tier1 goldens: CS amp, resistive load', () => {
       table,
     );
     const idM = (2 * Math.PI * 10e6 * 2e-12 * 1.5) / 12;
-    expect(relErr(block(margin, 'in').bias?.vds ?? NaN, 1.8 - idM * 50e3)).toBeLessThan(1e-9);
+    expect(relErr(block(margin, 'in').vds ?? NaN, 1.8 - idM * 50e3)).toBeLessThan(1e-9);
   });
 
   it('the interface equations are the load resistor paralleled with ro, and the gate capacitance', () => {
@@ -173,7 +174,7 @@ describe('tier1 goldens: CS amp, diode-connected load', () => {
     expect(res.solve).toBeUndefined();
     expect(relErr(res.values['V(out)'], 1.8 - res.values.load__vgs)).toBeLessThan(1e-9);
     expect(relErr(res.values['V(out)'], 1.8 - VGS_GMID8_L05)).toBeLessThan(1e-4);
-    expect(block(res, 'in').bias?.vds).toBe(res.values['V(out)']);
+    expect(block(res, 'in').vds).toBe(res.values['V(out)']);
   });
 
   it('input noise is the density scaled by the load contribution', () => {
@@ -344,7 +345,7 @@ describe('tier1 goldens: Source follower', () => {
     // The fixture vgs is the closed-form inversion; the table interpolates gm/ID on a 10 mV vgs
     // grid, so the voltage found agrees with it to about 1e-4 relative, inside the 1e-3 used here.
     expect(relErr(drop, VGS_GMID12_L05)).toBeLessThan(1e-3);
-    expect(Math.abs((block(res, 'in').bias?.vds ?? NaN) - (1.8 - 1.2 + vgs))).toBeLessThanOrEqual(
+    expect(Math.abs((block(res, 'in').vds ?? NaN) - (1.8 - 1.2 + vgs))).toBeLessThanOrEqual(
       SOLVE_TOL_REL * 1.8,
     );
     expect(res.verdict?.verdict).toBe('compliant');
@@ -361,7 +362,7 @@ describe('tier1 goldens: Source follower', () => {
     const [drop, vgs] = gateLoop(moved, 1.3);
     expect(relErr(drop, VGS_GMID8_L05)).toBeLessThan(1e-3);
     expect(Math.abs(drop - vgs)).toBeLessThanOrEqual(SOLVE_TOL_REL * 1.8);
-    expect(Math.abs((block(moved, 'in').bias?.vds ?? NaN) - (1.8 - 1.3 + vgs))).toBeLessThanOrEqual(
+    expect(Math.abs((block(moved, 'in').vds ?? NaN) - (1.8 - 1.3 + vgs))).toBeLessThanOrEqual(
       SOLVE_TOL_REL * 1.8,
     );
     expect(moved.warnings).toHaveLength(0);
@@ -390,7 +391,7 @@ describe('tier1 goldens: Common gate', () => {
 
   it('the drain sits at the supply less the load drop, and the device is sized there', () => {
     expect(relErr(res.values.V_out, 0.8)).toBeLessThan(1e-9);
-    expect(relErr(block(res, 'in').bias?.vds ?? NaN, 0.5)).toBeLessThan(1e-9);
+    expect(relErr(block(res, 'in').vds ?? NaN, 0.5)).toBeLessThan(1e-9);
   });
 
   it('the source sits above the body, and the gate pays for it', () => {
@@ -398,7 +399,7 @@ describe('tier1 goldens: Common gate', () => {
     // declare that as the device's body bias. The demo threshold rises BODY_FACTOR x 0.3 V =
     // 60 mV there, so holding gm/ID 10 takes vgs(10) + 0.06 = 0.610063 + 0.06 = 0.670063 V.
     // Read body-grounded the gate would come out 60 mV too low.
-    expect(block(res, 'in').bias?.vsb).toBe(0.3);
+    expect(block(res, 'in').vsb).toBe(0.3);
     expect(relErr(res.values.in__vgs, vgsAtBody(VGS_GMID10_L05, 0.3))).toBeLessThan(1e-4);
   });
 
@@ -407,7 +408,7 @@ describe('tier1 goldens: Common gate', () => {
     // drain-side node follows gds to 20u/3.2.
     const moved = runSheet(withParams(sheet('common-gate.json'), { R_load: 40e3 }), table);
     expect(relErr(moved.values.V_out - res.values.V_out, 0.2)).toBeLessThan(1e-9);
-    expect(relErr(block(moved, 'in').bias?.vds ?? NaN, 0.7)).toBeLessThan(1e-9);
+    expect(relErr(block(moved, 'in').vds ?? NaN, 0.7)).toBeLessThan(1e-9);
     expect(relErr(moved.values.Rout, 1 / (1 / 40e3 + 20e-6 / 3.2))).toBeLessThan(1e-9);
   });
 
@@ -417,7 +418,7 @@ describe('tier1 goldens: Common gate', () => {
     // leave the drain where it was.
     const moved = runSheet(withParams(sheet('common-gate.json'), { I_bias: 16e-6 }), table);
     expect(relErr(moved.values.V_out, 1.0)).toBeLessThan(1e-9);
-    expect(relErr(block(moved, 'in').bias?.vds ?? NaN, 0.7)).toBeLessThan(1e-9);
+    expect(relErr(block(moved, 'in').vds ?? NaN, 0.7)).toBeLessThan(1e-9);
     expect(relErr(moved.values.Rout, 40e3)).toBeLessThan(1e-9);
   });
 
@@ -485,24 +486,15 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
   const vovP = 1.8 - vIn - vthDemo(0.5e-6);
   const gmIdP = 2 / vovP;
   const gmTot = I * (7 + gmIdP); // 140 µS + 60.01 µS
-  const blockOf = (r: SheetResult, name: string) => r.blocks!.find((b) => b.name === name)!;
   const checkOf = (r: SheetResult, id: string) => r.checks.find((c) => c.id === id)!;
-  const hardFails = (r: SheetResult): string[] => [
-    ...r.checks.filter((c) => isHardCheck(c.kind) && c.status === 'fail').map((c) => c.id),
-    ...(r.blocks ?? []).flatMap((b) =>
-      b.checks
-        .filter((c) => isHardCheck(c.kind) && c.status === 'fail')
-        .map((c) => `${b.name}.${c.id}`),
-    ),
-  ];
 
   it('the two gate-source voltages add up to the supply', () => {
     // The fact the sheet is drawn from. The NMOS is sized for its gm/ID and its gate-source
     // voltage is the input level; the PMOS is read at what is left of the supply above it, so the
     // sum is the supply to rounding, and here that gate voltage lies on the table, 107 mV inside
     // its 1.2 V.
-    const n = blockOf(res, 'n').sizing!;
-    const p = blockOf(res, 'p').sizing!;
+    const n = block(res, 'n');
+    const p = block(res, 'p');
     expect(relErr(n.vgs + p.vgs, 1.8)).toBeLessThan(1e-12);
     expect(p.outside).toBeUndefined();
     expect(res.values.V_in).toBe(n.vgs);
@@ -540,7 +532,7 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
     // table's 1.2 V: the record says so, the tie's check reads the PMOS and is na, and the point
     // has no answer — never a trip measured at the table's edge.
     const beyond = runSheet(withNumbers(doc, { 'n.gm_id': 12 }), table);
-    const [rec] = blockOf(beyond, 'p').sizing!.outside!;
+    const [rec] = block(beyond, 'p').outside!;
     expect(rec.quantity).toBe('vgs');
     expect(relErr(rec.asked, 1.8 - VGS_GMID12_L05)).toBeLessThan(1e-4);
     expect(rec.held[1]).toBeCloseTo(1.2, 12);
@@ -578,8 +570,8 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
     // own saturation voltage, 2·UT plus its overdrive in the demo model. The PMOS's overdrive is
     // whatever the supply leaves, so its saturation voltage is large: 0.718 V of the 0.9 V
     // between the supply and the output.
-    const nRegion = blockOf(res, 'n').checks.find((c) => c.id === 'region')!;
-    const pRegion = blockOf(res, 'p').checks.find((c) => c.id === 'region')!;
+    const nRegion = transistorAt(res, 'n').checks.find((c) => c.id === 'region')!;
+    const pRegion = transistorAt(res, 'p').checks.find((c) => c.id === 'region')!;
     expect([nRegion.kind, nRegion.status, pRegion.kind, pRegion.status]).toEqual([
       'physical',
       'pass',
@@ -592,7 +584,7 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
     expect(relErr(pRegion.rhsValue, vdsatDemo(1.8 - vIn, 0.5e-6))).toBeLessThan(1e-3);
     // An output 0.2 V higher leaves the PMOS 0.7 V, under that, and the design fails there.
     const high = runSheet(withParams(doc, { V_out: 1.1 }), table);
-    expect(hardFails(high)).toContain('p.region');
+    expect(hardFailsIn(high)).toContain('p.region');
     expect(high.verdict?.verdict).toBe('non-compliant');
   });
 
@@ -604,7 +596,7 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
     // 10.0, and on this table's Early voltage the gain is 17.0 against a target of 20; the
     // trip-point check reads fail as well (above). Every other check holds.
     expect(res.verdict?.verdict).toBe('non-compliant');
-    expect(hardFails(res)).toEqual(['gain-spec']);
+    expect(hardFailsIn(res)).toEqual(['gain-spec']);
     const gain = checkOf(res, 'gain-spec');
     const av = ((7 + gmIdP) * (VA_PER_L * 0.5e-6 + 0.9)) / 2;
     expect(relErr(gain.lhsValue, av)).toBeLessThan(2e-3);
@@ -631,8 +623,8 @@ describe('tier1 goldens: Sampling switch', () => {
   it('the gate drive is what the supply leaves above the input, and the body is at ground', () => {
     // Read from the nodes: the gate at VDD, the source at V_in, the drain 50 mV above it.
     expect(res.values.sw__vgs).toBeCloseTo(1.8 - 0.6, 9);
-    expect(block(res, 'sw').bias!.vsb).toBeCloseTo(0.6, 9);
-    expect(block(res, 'sw').bias!.vds).toBeCloseTo(0.05, 9);
+    expect(block(res, 'sw').vsb).toBeCloseTo(0.6, 9);
+    expect(block(res, 'sw').vds).toBeCloseTo(0.05, 9);
   });
 
   it('the on-resistance rises with the input, and the charge injection falls', () => {
@@ -745,7 +737,7 @@ describe('tier1: the regions the stage devices are held to', () => {
         'pass',
       ]);
       expect([device, relErr(check.lhsValue, Math.abs(vds(res))) < 1e-9]).toEqual([device, true]);
-      expect(check.rhsValue).toBe(partOf(res, device).provides.vdsat);
+      expect(check.rhsValue).toBe(transistorAt(res, device).values.vdsat);
     }
   });
 

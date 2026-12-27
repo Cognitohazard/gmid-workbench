@@ -8,7 +8,7 @@ import type { DeviceTable } from '../types';
 import { evaluateSheet } from './eval';
 import type { FileSheet } from './file';
 import { evaluatePartly, holdDesign, type HeldDesign } from './held';
-import { loadLibrary, sheet, table } from './library.fixtures';
+import { loadLibrary, sheet, table, transistorAt } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { heldNodes, type HeldNodes } from './loose';
 import type { SheetElement } from './types';
@@ -19,7 +19,7 @@ const byName = Object.assign((name: string) => devices[name], {
 });
 /** The sized design of a sheet, with each gate at its voltage of the design point. */
 const designOf = (doc: LinedSheet): HeldDesign => {
-  const sized = evaluateSheet(doc, table, byName, { operatingPoint: true });
+  const sized = evaluateSheet(doc, table, byName);
   return holdDesign(doc, sized, table, byName, undefined, { gatesStay: true });
 };
 const heldOf = (doc: LinedSheet): HeldNodes => heldNodes(designOf(doc))!;
@@ -50,9 +50,7 @@ describe('the nodes that only output resistances hold', () => {
   it('moves the output of a common-source stage by 1 % of its current over both output conductances', () => {
     const design = designOf(sheet('stages/cs-amp-current-source-load.json', withoutLoops));
     const { nodes, loose } = heldNodes(design)!;
-    const [drive, load] = ['in', 'load'].map(
-      (name) => design.sized.blocks!.find((b) => b.name === name)!.point!,
-    );
+    const [drive, load] = ['in', 'load'].map((name) => transistorAt(design.sized, name).values);
     const { moves, gds } = nodes.out;
     expect(loose).toEqual([{ node: 'out' }]);
     expect(Math.abs(moves[0].by)).toBeCloseTo((0.01 * drive.id) / (drive.gds + load.gds), 6);
@@ -65,7 +63,7 @@ describe('the transistor that leaves saturation first', () => {
   const withError = (design: HeldDesign, name: string, share: number): HeldDesign => {
     const line = design.sheet.transistors!.find((t) => t.name === name)!;
     const { d, s } = line.nodes!;
-    const { id } = design.sized.blocks!.find((b) => b.name === name)!.sizing!;
+    const { id } = transistorAt(design.sized, name).values;
     const between = line.polarity === 'p' ? [s, d] : [d, s];
     const source = { name: 'error', kind: 'I', between, value: share * id } as SheetElement;
     return {
@@ -105,7 +103,7 @@ describe('the transistor that leaves saturation first', () => {
         );
         const off = withError(design, nodes[node].moves[0].device, part * leaves!.error);
         last = evaluatePartly(off, {}, undefined, { near });
-        const { checks } = last.blocks!.find(({ name }) => name === device)!;
+        const { checks } = transistorAt(last, device);
         return checks.find(({ id }) => id === 'region')!.margin;
       };
       const sign = roomAt(0.3) < roomAt(-0.3) ? 1 : -1;

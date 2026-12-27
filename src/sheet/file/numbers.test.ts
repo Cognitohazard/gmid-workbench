@@ -8,8 +8,8 @@ import { countStatements } from '../count';
 import { describe as textOf, lineText, notSupportedLine, verdictText } from '../describe';
 import { evaluateSheet } from '../eval';
 import { sizedNetlist, spiceText } from '../spice';
-import type { SheetBlockReport, SheetResult } from '../types';
-import { linesOnTables } from './file.fixtures';
+import type { SheetResult } from '../types';
+import { linesOnTables, transistorAt } from './file.fixtures';
 import type { FileSheet } from './form';
 import { readSheet } from './read';
 
@@ -45,14 +45,9 @@ const verdictOf = (r: SheetResult): string[] => verdictText(r.verdict!).map(line
 
 /** The report of a transistor, by its path. */
 function sizeOf(r: SheetResult, path: string) {
-  const at = path
-    .split('.')
-    .reduce<SheetResult | SheetBlockReport | undefined>(
-      (sheet, name) => sheet?.blocks?.find((b) => b.name === name),
-      r,
-    );
-  const { ok, W = NaN, L = NaN, id = NaN, vgs = NaN } = at?.sizing ?? {};
-  return { ok, W, L, id, vgs };
+  const at = transistorAt(r, path);
+  const { W = NaN, L = NaN, id = NaN, vgs = NaN } = at?.values ?? {};
+  return { ok: at?.sizing?.ok, W, L, id, vgs };
 }
 /** Expects a transistor to be as another one, in the same result or in another one. */
 function expectSame([r, path]: [SheetResult, string], [other, as]: [SheetResult, string]): void {
@@ -418,13 +413,13 @@ describe('a part that is not supported', () => {
     expect(verdictOf(r)).toEqual(['The verdict is undetermined, because Q1 is not supported.']);
     expect(withoutNumber(r)).toEqual({
       P3: 'P3 is not calculated, because Q1 is not supported.',
-      'M3.givens': 'Transistor M3 is not calculated, because Q1 is not supported.',
+      M3: 'Transistor M3 is not calculated, because Q1 is not supported.',
     });
     expect(r.withheld).toMatchObject({ P3: 'Q1', M3__id: 'Q1', M3__W: 'Q1' });
     // The operating point of M3 needs no current.
     expect(r.values.V_ov).toBeCloseTo(0.2, 9);
     expect(r.values['V(vbp)']).toBeCloseTo(1.8 + r.values.M3__vgs, 9);
-    expect(r.blocks?.[0].checks).toMatchObject([{ id: 'region', status: 'pass' }]);
+    expect(r.transistors?.[0].checks).toMatchObject([{ id: 'region', status: 'pass' }]);
     const { elements: _, ...without } = both() as { elements: object[] };
     const alone = calculated({
       ...without,
@@ -507,9 +502,9 @@ describe('a part that is not supported', () => {
     ]);
     // The voltage at the part in the second copy is its own, and nothing gives it.
     expect(withoutNumber(r)).toEqual({
-      'a.M3.givens': 'Transistor a.M3 is not calculated, because a.Q1 is not supported.',
+      'a.M3': 'Transistor a.M3 is not calculated, because a.Q1 is not supported.',
       'b.V(x)': 'V(x) in block b is not calculated, because b.Q1 is not supported.',
-      'b.M3.givens': 'Transistor b.M3 is not calculated, because a.Q1 is not supported.',
+      'b.M3': 'Transistor b.M3 is not calculated, because a.Q1 is not supported.',
     });
     expect(r.values['V(n1)']).toBeGreaterThan(1);
   });
@@ -524,7 +519,7 @@ describe('a part that is not supported', () => {
       sheets: [sheet('load', { ports: ['o', 'vdd'], transistors: [{ name: 'M5', ...load }] })],
     });
     expect(withoutNumber(r)).toEqual({
-      'a.M5.givens': 'Transistor a.M5 is not calculated, because Q1 is not supported.',
+      'a.M5': 'Transistor a.M5 is not calculated, because Q1 is not supported.',
     });
     expect(r.values['V(x)']).toBeCloseTo(1.8 - 0.62, 1);
   });
@@ -570,7 +565,7 @@ describe('a transistor that waits on a voltage that is not found', () => {
     });
     expect(withoutNumber(r)).toMatchObject({
       P1: 'P1 is not calculated, because no value was found for V(o).',
-      'M1.givens': 'Transistor M1 is not calculated, because no value was found for V(o).',
+      M1: 'Transistor M1 is not calculated, because no value was found for V(o).',
     });
   });
 });
@@ -613,7 +608,7 @@ describe('a part whose entry has a mistake', () => {
     const why = `is not calculated, because the entry of component ${part} has a mistake.`;
     return {
       [`V(${node})`]: `V(${node}) ${why}`,
-      [`${path}.M1.givens`]: `Transistor ${path}.M1 ${why}`,
+      [`${path}.M1`]: `Transistor ${path}.M1 ${why}`,
       [`${path}.M1.region`]: `region in block ${path}.M1 ${why}`,
     };
   };

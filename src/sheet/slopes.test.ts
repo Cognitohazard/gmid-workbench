@@ -49,7 +49,7 @@ describe('a distortion equation', () => {
   it('reads the slopes at the operating point of the transistor, with units that agree', () => {
     const res = runSheet(sheet({ id: 1e-5, gm_id: 12 }, 'HD3', hd3), nch);
     expect(messages(res)).toEqual([]);
-    const vgs = m1Of(res).sizing!.vgs!;
+    const vgs = m1Of(res).values.vgs;
     const { gm, dgm, d2gm } = lookup(fixTable(nch, { vds: 0.6 }), { l: 5e-7, vgs }).values;
     const paper = (0.01 ** 2 / 96) * Math.abs(d2gm / gm - 3 * (dgm / gm) ** 2);
     expect(res.values.HD3 / paper).toBeCloseTo(1, 2);

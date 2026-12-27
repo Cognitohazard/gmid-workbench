@@ -198,7 +198,7 @@ interface FormOptions {
  * the rank count needs. Each name stands for what the tree says that it stands for. A param of the
  * walk's own sheet is itself, and a param that a parent overrides is the override, read where the
  * parent writes it. Any other param is `block__name` along its path. A device quantity is the
- * device's (`vgs`, `block__vgs`), except a gate, drain or body voltage the device's givens state,
+ * device's (`vgs`, `block__vgs`), except a gate, drain or body voltage the device's lines state,
  * which is the stated expression. An equation, and anything else, is an opaque term. Constants fold.
  */
 export function formsOf(

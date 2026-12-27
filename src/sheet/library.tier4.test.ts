@@ -456,9 +456,9 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     // Each output-side device has its drain on the stage-1 output and each diode-side device on
     // the mirror node: the mirror devices are read down from the supply, the pair up from the
     // tail node.
-    expect(Math.abs(block(res, 'ld1o').bias!.vds!)).toBeCloseTo(1.8 - v.V1, 9);
-    expect(block(res, 'ino').bias!.vds).toBeCloseTo(v.V1 - v['V(tail)'], 9);
-    expect(block(res, 'in').bias!.vds).toBeCloseTo(v.V_mir - v['V(tail)'], 9);
+    expect(Math.abs(block(res, 'ld1o').vds)).toBeCloseTo(1.8 - v.V1, 9);
+    expect(block(res, 'ino').vds).toBeCloseTo(v.V1 - v['V(tail)'], 9);
+    expect(block(res, 'in').vds).toBeCloseTo(v.V_mir - v['V(tail)'], 9);
     expect(relErr(v['V(tail)'], vTail)).toBeLessThan(1e-3);
     // The level follows the second stage and nothing else: at gm/ID 8 the second stage needs the
     // mirror's own diode drop, and the two levels become one.
@@ -748,14 +748,14 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // The diode-side cascode's gate is what the sheet holds: its source, V_casc below the mirror
     // node, plus its gate-source voltage. The output-side cascode's source is solved until its
     // own gate lands on the same voltage, to the solve's microvolt.
-    const gate = block(res, 'casc').bias!.vsb! + block(res, 'casc').vgs;
+    const gate = block(res, 'casc').vsb + block(res, 'casc').vgs;
     expect(relErr(v['V(vcas)'], gate)).toBeLessThan(1e-9);
-    expect(block(res, 'casco').bias!.vsb! + block(res, 'casco').vgs).toBeCloseTo(gate, 5);
+    expect(block(res, 'casco').vsb + block(res, 'casco').vgs).toBeCloseTo(gate, 5);
     const x = v['V(xo)'];
-    expect(block(res, 'casco').bias!.vsb).toBeCloseTo(x, 9);
-    expect(block(res, 'casco').bias!.vds).toBeCloseTo(v.V1 - x, 9);
-    expect(block(res, 'ino').bias!.vds).toBeCloseTo(x - v['V(tail)'], 9);
-    expect(block(res, 'in').bias!.vds).toBeCloseTo(v.V_mir - 0.25 - v['V(tail)'], 9);
+    expect(block(res, 'casco').vsb).toBeCloseTo(x, 9);
+    expect(block(res, 'casco').vds).toBeCloseTo(v.V1 - x, 9);
+    expect(block(res, 'ino').vds).toBeCloseTo(x - v['V(tail)'], 9);
+    expect(block(res, 'in').vds).toBeCloseTo(v.V_mir - 0.25 - v['V(tail)'], 9);
     // Where it lands: the model's closed form, 5.5 mV above the diode-side cascode's source, to
     // within 3 % of that rise (the node's own move reads the table between two body-bias points).
     expect(relErr(x - V_A, vX - V_A)).toBeLessThan(3e-2);
@@ -967,8 +967,8 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     const load = (VA05 + 0.9) / (VA05 + block(h, 'bias.ref').vgs);
     expect(relErr(h.values.ld2__load__id / (K2 * I1) - 1, load - 1)).toBeLessThan(1e-2);
     const gate = s.values['V(vcas)'];
-    expect(block(h, 'casc').bias!.vsb! + block(h, 'casc').vgs).toBeCloseTo(gate, 5);
-    expect(block(h, 'casco').bias!.vsb! + block(h, 'casco').vgs).toBeCloseTo(gate, 5);
+    expect(block(h, 'casc').vsb + block(h, 'casc').vgs).toBeCloseTo(gate, 5);
+    expect(block(h, 'casco').vsb + block(h, 'casco').vgs).toBeCloseTo(gate, 5);
     // The gate stays, so the voltage across the diode-side cascode is no longer the stated 0.25 V.
     const across = (r: SheetResult): number => r.values['V(mir)'] - r.values['V(xd)'];
     expect(across(s)).toBeCloseTo(0.25, 9);
@@ -1304,7 +1304,7 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
       expect([name, block(res, name).id]).toEqual([name, block(res, 'in').id]);
     expect(block(res, 'tail').W).toBe(block(res, 'bias.ref').W);
     expect(relErr(block(res, 'tail').vgs, block(res, 'bias.ref').vgs)).toBeLessThan(1e-12);
-    expect(block(res, 'tail').bias?.vds).toBe(res.values['V(tail)']);
+    expect(block(res, 'tail').vds).toBe(res.values['V(tail)']);
     // The tail node sits below the reference's diode drop, so the tail under-delivers by
     // 1 − 0.889871 = 11.01 %. Compared as an error; 1e-2 of it is 3.5 mV of drain voltage.
     expect(relErr(1 - res.values.tail__id / I_TAIL, 1 - (2 * iSide) / I_TAIL)).toBeLessThan(1e-2);

@@ -39,7 +39,7 @@ import {
 } from './index';
 import { ueffAt, demoCsvWith, importOne, withUeff } from '../import/passthrough.fixtures';
 import type { DeviceTable } from '../types';
-import type { SheetResult } from './types';
+import type { SheetResult, TreeReports } from './types';
 import type { FileBlock, FileCheck, FileElement, FileParam, FileSheet } from './file';
 import { readSheet } from './file';
 import { wired } from './file/circuits.fixtures';
@@ -104,9 +104,8 @@ const evaluated = (file: FileSheet, ...on: [table?: DeviceTable]): SheetResult =
 const ran = (file: FileSheet, ...on: [table?: DeviceTable]): SheetResult =>
   runSheet(linesOfFile(file), ...on);
 const validated = (file: FileSheet) => validateSheet(linesOfFile(file));
-/** The refusal of the transistor M1, in the words of the sheet, which name the transistor. */
-const ofM1 = (res: Pick<SheetResult, 'blocks'>): string | undefined =>
-  m1Of(res).sizing?.error?.replace('The device of this sheet', 'Transistor M1');
+/** The refusal of the transistor M1. */
+const ofM1 = (res: TreeReports): string | undefined => m1Of(res).sizing?.error;
 /** The transistor sized by its current in place of its gm. */
 const byCurrent = { gm: undefined, id: 20e-6 };
 /** What a sheet says of a transistor whose drain voltage nothing sets. */
@@ -177,8 +176,8 @@ describe('evaluateSheet — spec-first givens', () => {
     const res = evaluated(doc, dev);
 
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.W).toBeCloseTo(ref.W, 12);
-    expect(m1Of(res).sizing?.vgs).toBeCloseTo(ref.vgs, 12);
+    expect(m1Of(res).values.W).toBeCloseTo(ref.W, 12);
+    expect(m1Of(res).values.vgs).toBeCloseTo(ref.vgs, 12);
     // The sized device meets the spec the sheet asked for.
     expect(res.values.speed / ft).toBeCloseTo(1, 9);
   });
@@ -223,8 +222,8 @@ describe('evaluateSheet — sizing reuse', () => {
     const ref = sizeDevice({ table: devAt, L: 0.5e-6, gm, gm_id: 12 });
     const res = evaluated(stage(), dev);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.W).toBeCloseTo(ref.W, 12);
-    expect(m1Of(res).sizing?.vgs).toBeCloseTo(ref.vgs, 9);
+    expect(m1Of(res).values.W).toBeCloseTo(ref.W, 12);
+    expect(m1Of(res).values.vgs).toBeCloseTo(ref.vgs, 9);
     expect(res.values.M1__W).toBeCloseTo(ref.W, 12);
     // the operating-point bag is surfaced as flat scalars, matching sizeDevice exactly
     expect(res.values.M1__vstar).toBeCloseTo(ref.quantities.vstar, 12);
@@ -325,19 +324,19 @@ describe('evaluateSheet — an assumed bias coordinate is reported, not invented
     // nodes — so the coordinate it filled in must be distinguishable from one the author wrote.
     const res = evaluated(stage(), bodySwept);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.bias?.vsb).toBe(0);
+    expect(m1Of(res).values.vsb).toBe(0);
     expect(m1Of(res).sizing?.assumed).toContain('vsb');
   });
 
   it('does not mark a bias axis the givens declare', () => {
     const res = evaluated(stage({}, { vsb: 0.2 }), bodySwept);
-    expect(m1Of(res).sizing?.bias?.vsb).toBeCloseTo(0.2, 12);
+    expect(m1Of(res).values.vsb).toBeCloseTo(0.2, 12);
     expect(m1Of(res).sizing?.assumed ?? []).not.toContain('vsb');
   });
 
   it('sizes a body-biased device differently — which is why the assumption has to be visible', () => {
     const at = (vsb: number): number =>
-      m1Of(evaluated(stage({}, { vsb }), bodySwept)).sizing?.vgs ?? NaN;
+      m1Of(evaluated(stage({}, { vsb }), bodySwept)).values.vgs ?? NaN;
     // Same gm/ID, same L: body bias moves the gate drive it takes to get there.
     expect(Math.abs(at(0.6) - at(0))).toBeGreaterThan(1e-3);
   });
@@ -635,7 +634,7 @@ describe('a sheet is never compliant by default', () => {
     );
     const res = evaluated(doc, dev);
     expect(m1Of(res).sizing?.ok).toBe(false);
-    expect(res.warnings.some((w) => w.rule === 'sheet-givens' && w.severity === 'error')).toBe(
+    expect(res.warnings.some((w) => w.rule === 'sheet-transistor' && w.severity === 'error')).toBe(
       true,
     );
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -907,7 +906,7 @@ describe('pass-through columns reach the sheet scope', () => {
   const sized = (over: Partial<FileSheet> = {}): FileSheet =>
     oneTransistor({ L: 0.5e-6, gm_id: 12, id: 20e-6, vds: 0.6 }, over);
   const atSizing = (res: SheetResult): number =>
-    ueffAt({ l: 0.5e-6, vds: 0.6, vgs: m1Of(res).sizing!.vgs });
+    ueffAt({ l: 0.5e-6, vds: 0.6, vgs: m1Of(res).values.vgs });
   const noted = (res: SheetResult, rule: string): string[] =>
     res.warnings.filter((w) => w.rule === rule).map((w) => w.message);
 
@@ -925,7 +924,7 @@ describe('pass-through columns reach the sheet scope', () => {
     expect(m1Of(res).sizing?.ok).toBe(true);
     expect(noted(res, 'sheet-undeclared')).toEqual([]);
     expect(res.values.U).toBeCloseTo(atSizing(res), 12);
-    expect(res.values.U_scaled / res.values.U).toBeCloseTo(m1Of(res).sizing!.W / extra.meta.W!, 12);
+    expect(res.values.U_scaled / res.values.U).toBeCloseTo(m1Of(res).values.W / extra.meta.W!, 12);
     expect(res.verdict?.verdict).toBe('compliant');
     // The sizing says which of its numbers are read at w0, so a reader need not know the table.
     expect(m1Of(res).sizing?.passthrough).toEqual(['ueff']);
@@ -939,9 +938,9 @@ describe('pass-through columns reach the sheet scope', () => {
     const res = ran(parent, extra);
     expect(res.warnings.filter((w) => /ueff/.test(w.message))).toEqual([]);
     const [child] = res.blocks!;
-    const { sizing } = m1Of(child);
+    const { sizing, values } = m1Of(child);
     expect(sizing?.ok).toBe(true);
-    expect(res.values.cs__M1__ueff / ueffAt({ l: 0.5e-6, vds: 0.6, vgs: sizing!.vgs })).toBeCloseTo(
+    expect(res.values.cs__M1__ueff / ueffAt({ l: 0.5e-6, vds: 0.6, vgs: values.vgs })).toBeCloseTo(
       1,
       6,
     );
@@ -957,7 +956,7 @@ describe('pass-through columns reach the sheet scope', () => {
     const res = runSheet(lines, undefined, (id) => (id === 'extra' ? extra : undefined));
     expect(m1Of(res.blocks![0]).sizing?.ok).toBe(true);
     expect(res.values.cs__M1__ueff).toBeCloseTo(
-      ueffAt({ l: 0.5e-6, vds: 0.6, vgs: m1Of(res.blocks![0]).sizing!.vgs }),
+      ueffAt({ l: 0.5e-6, vds: 0.6, vgs: m1Of(res.blocks![0]).values.vgs }),
       12,
     );
   });
@@ -1260,10 +1259,10 @@ describe('bias declared in the givens (vds/vsb)', () => {
     const doc = stated({ vds: '0.6' });
     const res = evaluated(doc, dev3);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+    expect(m1Of(res).values).toMatchObject({ vds: 0.6, vsb: 0 });
     // equals sizing on a hand-sliced table
     const ref = sizeBound(fixTable(dev3, { vds: 0.6 }));
-    expect(m1Of(res).sizing?.W).toBeCloseTo(ref.W, 12);
+    expect(m1Of(res).values.W).toBeCloseTo(ref.W, 12);
     expect(res.values.M1__gds).toBeCloseTo(ref.quantities.gds, 15);
   });
 
@@ -1274,7 +1273,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
     );
     const res = evaluated(doc, dev3);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+    expect(m1Of(res).values).toMatchObject({ vds: 0.6, vsb: 0 });
   });
 
   it('an undeclared vds leaves the transistor without numbers, and the sheet says what to set', () => {
@@ -1293,7 +1292,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
     const doc = stated({ vds: '0.6' });
     const res = evaluated(doc, dev4);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+    expect(m1Of(res).values).toMatchObject({ vds: 0.6, vsb: 0 });
     expect(m1Of(res).sizing?.needs).toBeUndefined();
   });
 
@@ -1313,11 +1312,11 @@ describe('bias declared in the givens (vds/vsb)', () => {
     const runs = [swept, single, dev3].map((t) => evaluated(doc, t));
     for (const r of runs) {
       expect(m1Of(r).sizing?.ok).toBe(true);
-      expect(m1Of(r).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+      expect(m1Of(r).values).toMatchObject({ vds: 0.6, vsb: 0 });
       expect(m1Of(r).sizing?.assumed).toEqual(['vsb']);
     }
-    expect(m1Of(runs[1]).sizing?.W).toBe(m1Of(runs[2]).sizing?.W);
-    expect(m1Of(runs[0]).sizing?.W).toBeCloseTo(m1Of(runs[2]).sizing!.W, 12);
+    expect(m1Of(runs[1]).values.W).toBe(m1Of(runs[2]).values.W);
+    expect(m1Of(runs[0]).values.W).toBeCloseTo(m1Of(runs[2]).values.W, 12);
     // A declared body bias is not assumed, on any of them.
     const declared = stated({ vds: '0.6', vsb: '0' });
     for (const t of [swept, single, dev3])
@@ -1346,19 +1345,19 @@ describe('bias declared in the givens (vds/vsb)', () => {
     // Not sized on the table as it stands: that would answer for whatever drain voltage the
     // table happened to be taken at, under a report that says 0.6 V.
     expect(m1Of(res).sizing?.ok).toBe(false);
-    expect(m1Of(res).sizing?.bias).toBeUndefined();
+    for (const q of ['gm', 'W', 'vds']) expect(m1Of(res).values).not.toHaveProperty(q);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(m1Of(res).sizing?.error).toMatch(/The table has no column for the drain-source voltage/);
     expect(m1Of(res).sizing?.error).toMatch(
       /The sheet asks for a drain-source voltage of 0\.6\u00a0V/,
     );
-    // A failed sizing like any other: one error on the givens, carrying the same words.
+    // A failed sizing like any other: one error on the transistor, carrying the same words.
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([
       {
-        rule: 'sheet-givens',
+        rule: 'sheet-transistor',
         severity: 'error',
         message: ofM1(res),
-        location: 'M1.givens',
+        location: 'M1',
       },
     ]);
     // And nothing is read off the table as it is any more.
@@ -1371,10 +1370,10 @@ describe('bias declared in the givens (vds/vsb)', () => {
     expect(m1Of(res).sizing?.ok).toBe(true);
     expect(res.warnings).toEqual([
       {
-        rule: 'sheet-givens',
+        rule: 'sheet-transistor',
         severity: 'warning',
         message: expect.stringMatching(/gives gm\/ID = 20\u00a01\/V at 3 gate voltages/),
-        location: 'M1.givens',
+        location: 'M1',
       },
     ]);
     expect(evaluated(doc, dev).warnings).toEqual([]);
@@ -1386,16 +1385,14 @@ describe('bias declared in the givens (vds/vsb)', () => {
     expect(m1Of(res).sizing?.ok).toBe(false);
     const vds = dev3.grid.axes.find((a) => a.name === 'vds')!.values;
     expect(m1Of(res).sizing?.outside).toEqual([
-      { device: 'givens', quantity: 'vds', asked: 5, held: [vds[0], vds[vds.length - 1]] },
+      { device: 'M1', quantity: 'vds', asked: 5, held: [vds[0], vds[vds.length - 1]] },
     ]);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
-      ofM1(res)
-        ?.replace('Load a table', 'Change M1.vds, or load a table')
-        .replace('the device of this sheet', 'transistor M1'),
+      ofM1(res)?.replace('Load a table', 'Change M1.vds, or load a table'),
     ]);
     expect(m1Of(res).sizing?.error).toMatch(
-      /^The device of this sheet asks for a drain-source voltage of 5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
+      /^Transistor M1 asks for a drain-source voltage of 5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
     );
   });
 
@@ -1413,7 +1410,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
   it('a child that declares its own vds sizes cleanly through composition', () => {
     const res = evaluated(around('cs', stated({ vds: 0.6 }, { provides: ['M1.id'] })), dev3);
     expect(res.blocks?.[0].verdict?.verdict).toBe('compliant');
-    expect(m1Of(res.blocks![0]).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+    expect(m1Of(res.blocks![0]).values).toMatchObject({ vds: 0.6, vsb: 0 });
     expect(res.values.cs__M1__id).toBeGreaterThan(0);
   });
 });
@@ -1435,7 +1432,7 @@ describe('a device is sized only on a table that carries what its givens use', (
   /** Refused: not sized, fails closed, and the one error is the sizing's own reason. */
   const expectRefused = (res: SheetResult, ...says: RegExp[]): void => {
     expect(m1Of(res).sizing?.ok).toBe(false);
-    expect(Number.isNaN(m1Of(res).sizing?.W)).toBe(true);
+    expect(m1Of(res).values).not.toHaveProperty('W');
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(errorsOf(res)).toEqual([ofM1(res)]);
     for (const re of says) expect(m1Of(res).sizing?.error).toMatch(re);
@@ -1495,24 +1492,22 @@ describe('a device is sized only on a table that carries what its givens use', (
     it('is read where the given says, exactly as before', () => {
       const res = evaluated(stated({ vds: '0.6', vsb: '0.3' }), bothSwept);
       expectSilent(res);
-      expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6, vsb: 0.3 });
+      expect(m1Of(res).values).toMatchObject({ vds: 0.6, vsb: 0.3 });
       // The same numbers as the table sliced by hand at that point.
       const ref = sizeBound(fixTable(bothSwept, { vds: 0.6, vsb: 0.3 }));
-      expect(m1Of(res).sizing?.W).toBe(ref.W);
-      expect(m1Of(res).sizing?.vgs).toBe(ref.vgs);
+      expect(m1Of(res).values.W).toBe(ref.W);
+      expect(m1Of(res).values.vgs).toBe(ref.vgs);
     });
 
     it('does not size a device at a value past the swept range: one record, one error', () => {
       const res = evaluated(stated({ vds: '0.6', vsb: '0.9' }), bothSwept);
       expect(m1Of(res).sizing?.ok).toBe(false);
-      expect(m1Of(res).sizing?.bias).toBeUndefined();
+      expect(m1Of(res).values).not.toHaveProperty('gm');
       expect(m1Of(res).sizing?.outside).toEqual([
-        { device: 'givens', quantity: 'vsb', asked: 0.9, held: [0, 0.6] },
+        { device: 'M1', quantity: 'vsb', asked: 0.9, held: [0, 0.6] },
       ]);
       expect(errorsOf(res)).toEqual([
-        ofM1(res)
-          ?.replace('Load a table', 'Change M1.vsb, or load a table')
-          .replace('the device of this sheet', 'transistor M1'),
+        ofM1(res)?.replace('Load a table', 'Change M1.vsb, or load a table'),
       ]);
       expect(m1Of(res).sizing?.error).toMatch(
         /asks for a source-body voltage of 0\.9\u00a0V\. The table holds source-body voltages from 0\u00a0V to 0\.6\u00a0V\./,
@@ -1527,16 +1522,16 @@ describe('a device is sized only on a table that carries what its givens use', (
       // Nothing was sliced: the given drain voltage is the one the table holds. The body bias the
       // givens leave out is reported at the point the table was read (it has no vsb column), as
       // assumed; and the answer is the one the sizer gives on that same table, read as it stands.
-      expect(m1Of(res).sizing?.bias).toEqual({ vsb: 0 });
+      expect(m1Of(res).values).toMatchObject({ vsb: 0 });
       expect(m1Of(res).sizing?.assumed).toEqual(['vsb']);
       const ref = sizeBound(vdsOnce);
-      expect(m1Of(res).sizing?.W).toBe(ref.W);
-      expect(m1Of(res).sizing?.vgs).toBe(ref.vgs);
+      expect(m1Of(res).values.W).toBe(ref.W);
+      expect(m1Of(res).values.vgs).toBe(ref.vgs);
 
       // The same on the body-bias axis: only the swept drain voltage is sliced.
       const body = evaluated(stated({ vds: '0.6', vsb: '0.3' }), vsbOnce);
       expectSilent(body);
-      expect(m1Of(body).sizing?.bias).toEqual({ vds: 0.6 });
+      expect(m1Of(body).values).toMatchObject({ vds: 0.6 });
     });
 
     it('takes float rounding for the value it was aiming at', () => {
@@ -1647,8 +1642,8 @@ describe('a device is sized only on a table that carries what its givens use', (
       expectSilent(res);
       // Only the drain voltage was sliced, and the answer is the one a device that says nothing
       // about its body gets.
-      expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6 });
-      expect(m1Of(res).sizing?.W).toBe(m1Of(evaluated(stage({}), vdsSwept)).sizing?.W);
+      expect(m1Of(res).values).toMatchObject({ vds: 0.6 });
+      expect(m1Of(res).values.W).toBe(m1Of(evaluated(stage({}), vdsSwept)).values.W);
       // An expression that rounds to a few ULP off zero is still a source at the body.
       expect(0.3 - (0.1 + 0.2)).not.toBe(0);
       expectSilent(evaluated(stated({ vds: '0.6', vsb: '0.3 - (0.1 + 0.2)' }), vdsSwept));
@@ -1721,7 +1716,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       /Load a table that holds a drain-source voltage of 0\.6\u00a0V and a source-body voltage of 0\.3\u00a0V\.$/,
     );
     // The device's item carries the sweeps the table lacks, so its text says so.
-    const device = res.items?.find((i) => i.kind === 'device');
+    const device = res.items?.find((i) => i.kind === 'transistor');
     expect(device).toMatchObject({
       status: 'failed',
       cause: { kind: 'cannot-evaluate', data: { why: 'no-sweep', name: 'vds, vsb' } },
@@ -1743,7 +1738,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const at = (L: number): SheetResult => evaluated(withValue(stage(), 'L', L), oneLength);
       const same = at(0.5e-6);
       expectSilent(same);
-      expect(m1Of(same).sizing?.W).toBe(m1Of(evaluated(stage({}), dev)).sizing?.W);
+      expect(m1Of(same).values.W).toBe(m1Of(evaluated(stage({}), dev)).values.W);
       expectRefused(
         at(1e-6),
         /The sheet asks for a length of 1\u00a0µm/,
@@ -1777,7 +1772,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       for (const L of [hi * 2.5, lo / 2]) {
         const res = at(L);
         expect(m1Of(res).sizing?.outside).toEqual([
-          { device: 'givens', quantity: 'l', asked: L, held: [lo, hi] },
+          { device: 'M1', quantity: 'l', asked: L, held: [lo, hi] },
         ]);
         // The sizer, which still reads it at the edge, records the same read in the same shape.
         expect(direct(L).outside).toEqual([
@@ -1789,8 +1784,8 @@ describe('a device is sized only on a table that carries what its givens use', (
         const res = at(L);
         expect(m1Of(res).sizing?.outside).toBeUndefined();
         expect(res.warnings.some((w) => /L range/.test(w.message))).toBe(false);
-        expect(m1Of(res).sizing?.W).toBe(direct(L).W);
-        expect(m1Of(res).sizing?.vgs).toBe(direct(L).vgs);
+        expect(m1Of(res).values.W).toBe(direct(L).W);
+        expect(m1Of(res).values.vgs).toBe(direct(L).vgs);
         expect(res.values.M1__gm_gds).toBe(direct(L).quantities.gm_gds);
       }
     });
@@ -1858,9 +1853,7 @@ describe('a device is sized only on a table that carries what its givens use', (
         'it holds only 0\u00a0V. The sheet asks for a source-body voltage of 0.3\u00a0V. Load a table ' +
         'that holds a source-body voltage of 0.3\u00a0V.';
       expect(errorsOf(res)).toEqual([refused]);
-      expect(m1Of(pair).sizing?.error).toBe(
-        refused.replace('Transistor pair.M1', 'The device of this sheet'),
-      );
+      expect(m1Of(pair).sizing?.error).toBe(refused);
       // What the refused block would have provided is withheld, so the check that reads it has
       // nothing to judge — it is not passed on a stale or invented number.
       expect('pair__M1__vstar' in res.values).toBe(false);
@@ -1872,7 +1865,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const res = ran(composed(), bothSwept);
       expect(errorsOf(res)).toEqual([]);
       expect(res.verdict?.verdict).toBe('compliant');
-      expect(res.blocks?.map((b) => m1Of(b).sizing?.bias)).toEqual([
+      expect(res.blocks?.map((b) => m1Of(b).values)).toMatchObject([
         { vds: 0.6, vsb: 0.3 },
         { vds: 0.6, vsb: 0 },
       ]);
@@ -1880,7 +1873,7 @@ describe('a device is sized only on a table that carries what its givens use', (
 
     it('a sheet that does not use the missing sweep still runs on that table', () => {
       const res = ran(composed({ params: tail(0) }), vdsSwept);
-      expect(res.warnings.filter((w) => w.rule === 'sheet-givens')).toEqual([]);
+      expect(res.warnings.filter((w) => w.rule === 'sheet-transistor')).toEqual([]);
       expect(res.verdict?.verdict).toBe('compliant');
     });
 
@@ -1919,17 +1912,17 @@ describe('a device is sized only on a table that carries what its givens use', (
       const lacking = runSheet(onItsOwn(composed()), bothSwept, resolveTo(vdsSwept));
       expect(lacking.blocks?.map((b) => m1Of(b).sizing?.ok)).toEqual([false, true]);
       expect(m1Of(lacking.blocks![0]).sizing?.unswept).toEqual(['vsb']);
-      expect(errorsOf(lacking)).toEqual([ofM1(lacking.blocks![0])?.replace('M1', 'pair.M1')]);
+      expect(errorsOf(lacking)).toEqual([ofM1(lacking.blocks![0])]);
       // The block's device carries the sweep its own table lacks, and names the part in the
       // block's own list as in its parent's.
       const pair = lacking.items?.find(
-        (i) => i.kind === 'device' && i.path.join('.') === 'pair.M1',
+        (i) => i.kind === 'transistor' && i.path.join('.') === 'pair',
       );
       expect(pair).toMatchObject({
         status: 'failed',
         cause: { kind: 'cannot-evaluate', data: { why: 'no-sweep', name: 'vsb' } },
       });
-      const own = lacking.blocks?.[0].items?.find((i) => i.kind === 'device');
+      const own = lacking.blocks?.[0].items?.find((i) => i.kind === 'transistor');
       for (const [item, within] of [
         [pair, []],
         [own, ['pair']],
@@ -2168,9 +2161,9 @@ describe('override and bias reporting fail closed (adversarial review regression
     const res = evaluated(doc, dev3);
     expect(m1Of(res).sizing?.ok).toBe(false);
     // Nothing was sized at the table's edge, so no slice coordinate is reported as used.
-    expect(m1Of(res).sizing?.bias).toBeUndefined();
+    expect(m1Of(res).values).not.toHaveProperty('vds');
     expect(m1Of(res).sizing?.outside).toEqual([
-      { device: 'givens', quantity: 'vds', asked: 5, held: [0, 1.2] },
+      { device: 'M1', quantity: 'vds', asked: 5, held: [0, 1.2] },
     ]);
     // Nothing the device would have published is in scope.
     expect(res.values.M1__W).toBeUndefined();
@@ -2185,21 +2178,19 @@ describe('diode-connected givens', () => {
   it('lands on the vds = vgs diagonal, matching a fixed slice taken at the answer', () => {
     const res = ran(diodeDoc(), devBias);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    const vgs = m1Of(res).sizing!.vgs;
+    const vgs = m1Of(res).values.vgs;
     // Re-size the SAME device with vds pinned to the drop the diagonal produced. If the fold is
     // right the two agree; a diagonal that silently used some other vds would not.
     const fixed = ran(diodeDoc({ diode: undefined, vds: vgs }), devBias);
     expect(m1Of(fixed).sizing?.ok).toBe(true);
     const rel = (a: number, b: number): number => Math.abs(a - b) / Math.max(Math.abs(b), 1e-30);
-    expect(rel(m1Of(fixed).sizing!.vgs, vgs)).toBeLessThan(1e-3);
-    expect(rel(m1Of(fixed).sizing!.W, m1Of(res).sizing!.W)).toBeLessThan(1e-3);
+    expect(rel(m1Of(fixed).values.vgs, vgs)).toBeLessThan(1e-3);
+    expect(rel(m1Of(fixed).values.W, m1Of(res).values.W)).toBeLessThan(1e-3);
   });
 
-  it('reports no single vds coordinate, because the diagonal has none', () => {
-    // The applied vds moves with vgs across the fold, so one number in the report would be a
-    // coordinate that is true nowhere. It must not be silently invented either.
+  it('has a drain voltage equal to its gate voltage, and none that the tool assumed', () => {
     const res = ran(diodeDoc(), devBias);
-    expect(m1Of(res).sizing?.bias?.vds).toBeUndefined();
+    expect(m1Of(res).values.vds).toBe(m1Of(res).values.vgs);
     expect(m1Of(res).sizing?.assumed ?? []).not.toContain('vds');
   });
 
@@ -3238,7 +3229,7 @@ describe('givens region — the region a device must operate in', () => {
     };
     for (const vds of [-0.5, 0.5]) {
       const res = ran(pmos(vds), signed);
-      expect(m1Of(res).sizing?.bias?.vds).toBe(-0.5);
+      expect(m1Of(res).values.vds).toBe(-0.5);
       expect(region(res)?.status).toBe('pass');
     }
   });
@@ -3271,7 +3262,7 @@ describe('givens region — the region a device must operate in', () => {
     const short = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.3 } });
     const res = ran(device('saturation', 0.05), short);
     expect(m1Of(res).sizing?.outside).toEqual([
-      { device: 'givens', quantity: 'vds', asked: 0.05, held: [0.3, 1.2] },
+      { device: 'M1', quantity: 'vds', asked: 0.05, held: [0.3, 1.2] },
     ]);
     expect(region(res)?.status).toBe('na');
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -4059,10 +4050,10 @@ describe('a given gate-source voltage in a sheet', () => {
     expect(m1Of(res).sizing?.ok).toBe(true);
     // The two devices are on one wire: the sized gate voltage IS the reference's, exactly —
     // not "within an inversion level of it".
-    expect(m1Of(res).sizing!.vgs).toBeCloseTo(res.values.ref__M1__vgs, 15);
-    expect(m1Of(res).sizing!.W).toBeCloseTo(3 * res.values.ref__M1__W, 15);
+    expect(m1Of(res).values.vgs).toBeCloseTo(res.values.ref__M1__vgs, 15);
+    expect(m1Of(res).values.W).toBeCloseTo(3 * res.values.ref__M1__W, 15);
     // vgs is a SELECTOR, never a bias axis: the sizing must not have sliced the vgs axis away.
-    expect(Object.keys(m1Of(res).sizing?.bias ?? {})).not.toContain('vgs');
+    expect(m1Of(res).values.vds).toBeCloseTo(0.9, 12);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
 
     // The demo device's channel-length modulation multiplies id by (1 + vds/VA), so two devices
@@ -4113,13 +4104,13 @@ describe('a given gate-source voltage in a sheet', () => {
     expect(validated(doc)).toEqual([]);
     const res = ran(doc, devVds);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing!.vgs).toBeCloseTo(0.7, 12);
+    expect(m1Of(res).values.vgs).toBeCloseTo(0.7, 12);
 
     // The connection is not decorative here: it put the drain at 0.7 V, so the current carries
     // the demo's (1 + vds/VA) factor with VA = VA_PER_L·0.5 µm = 2.5 V. Against the same device
     // held at vds = 0 that is exactly 1 + 0.7/2.5 = 1.28x the current.
     const atZero = ran(oneTransistor({ ...states, vds: 0 }), devVds);
-    expect(m1Of(res).sizing!.id / m1Of(atZero).sizing!.id).toBeCloseTo(
+    expect(m1Of(res).values.id / m1Of(atZero).values.id).toBeCloseTo(
       1 + 0.7 / (VA_PER_L * 0.5e-6),
       9,
     );
@@ -4216,8 +4207,8 @@ describe('a block whose inputs failed', () => {
         r.checks.map((c) => c.status),
         name,
       ).toEqual(['na']);
-      expect(Object.keys(r.provides), name).not.toContain('M1__W');
-      expect(Object.keys(r.provides), name).not.toContain('M1__id');
+      expect(m1Of(r).values, name).not.toHaveProperty('W');
+      expect(m1Of(r).values, name).not.toHaveProperty('id');
     }
     // Nothing was sized for a or b, so nothing about their sizing is reported.
     expect(res.warnings.some((w) => /transistor [ab]\.M1/i.test(w.message))).toBe(false);
@@ -4281,7 +4272,7 @@ describe('a block whose inputs failed', () => {
     expect(res.withheld).toMatchObject({ M1__W: 'm.M1', Wx: 'm.M1' });
     // Neither the transistor nor what reads its width is a finding of its own.
     expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.location)).toEqual([
-      'm.M1.givens',
+      'm.M1',
     ]);
     // The width is declared (a quantity of the device) and has no value: the check says where that
     // follows from, rather than calling a declared name undefined.

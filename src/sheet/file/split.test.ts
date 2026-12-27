@@ -30,8 +30,7 @@ const lines = (sheet: FileSheet, design?: FileDesign) => {
 function numbersOf(res: SheetResult): Map<string, unknown> {
   const out = new Map<string, unknown>([['verdict', res.verdict?.verdict]]);
   for (const [path, at] of sizesOf(res))
-    for (const [q, x] of Object.entries({ ...at, ...at.bias }))
-      if (typeof x === 'number') out.set(`${path}.${q}`, x);
+    for (const [q, x] of Object.entries(at)) if (typeof x === 'number') out.set(`${path}.${q}`, x);
   const visit = (at: Pick<SheetBlockReport, 'checks' | 'blocks'>, place: string): void => {
     for (const c of at.checks) {
       out.set(`${place}${c.id} status`, c.status);

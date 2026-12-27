@@ -334,15 +334,17 @@ describe('an item that gives no number', () => {
   it('withholds the region requirement of a device that was not sized on that device', () => {
     const d = withParams(sheet('stages/cs-amp-resistive-load.json'), { gm_id: 2.4 });
     const res = runSheet(d, table);
-    const device = res.items?.find((i) => i.kind === 'device' && i.path.join() === 'in');
+    const device = res.items?.find((i) => i.kind === 'transistor' && i.name === 'in');
     expect(device?.status).toBe('failed');
     const region = res.items?.find((i) => i.kind === 'requirement' && i.name === 'region');
     expect(region).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'device', path: ['in'], name: 'givens' }],
+      on: [{ kind: 'transistor', path: [], name: 'in' }],
     });
     // One cause, one failed item.
-    expect(res.items?.filter((i) => i.status === 'failed').map((i) => i.kind)).toEqual(['device']);
+    expect(res.items?.filter((i) => i.status === 'failed').map((i) => i.kind)).toEqual([
+      'transistor',
+    ]);
     expectSound(res);
   });
 });
@@ -548,7 +550,7 @@ describe('a search that nothing evaluates, beside a requirement that only fails'
       cause: {
         kind: 'cannot-evaluate',
         data: {
-          by: { kind: 'device', path: ['M1'] },
+          by: { kind: 'transistor', path: [], name: 'M1' },
           unevaluable: {
             at: {
               where: 'nowhere',
@@ -556,7 +558,7 @@ describe('a search that nothing evaluates, beside a requirement that only fails'
                 expect.objectContaining({
                   failed: expect.arrayContaining([
                     expect.objectContaining({
-                      ref: expect.objectContaining({ kind: 'device', path: ['M1'] }),
+                      ref: expect.objectContaining({ kind: 'transistor', path: [], name: 'M1' }),
                       cause: expect.objectContaining({
                         data: expect.objectContaining({ quantity: 'gm_id' }),
                       }),
@@ -615,21 +617,47 @@ describe('a block report carries its own verdict, read as the sheet’s is', () 
   });
 
   it('a block whose requirement fails is non-compliant, on that requirement', () => {
-    const d = sheet('applications/sc-settling-to-ota-spec.json');
-    const p = d.params.find((q) => q.name === 'V_out_dc') as { value: number };
-    const res = runSheet(withParams(d, { V_out_dc: p.value * 0.2 }), table);
-    const b = blockAt(res, ['in']);
+    const doc = linesOfFile({
+      formatVersion: 3,
+      title: 'one transistor outside saturation',
+      blocks: [{ name: 'out', ref: 'one' }],
+      sheets: [
+        { name: 'one', sheet: oneTransistor({ L: 5e-7, gm_id: 12, id: '20u', vds: 0.05, vsb: 0 }) },
+      ],
+    });
+    const b = blockAt(runSheet(doc, table), ['out']);
     expect(ownItem(b)?.status).toBe('ok');
     expect(b?.verdict?.verdict).toBe('non-compliant');
     expect(b?.verdict?.failed).toEqual([
-      expect.objectContaining({ kind: 'requirement', path: [], name: 'region' }),
+      expect.objectContaining({ kind: 'requirement', path: ['M1'], name: 'region' }),
     ]);
   });
 
   it('a block inside a block reads its own verdict too', () => {
-    const res = runSheet(sheet('multistage/fd-telescopic-ota.json'), table);
-    expect(blockAt(res, ['cbn', 'base'])?.verdict).toEqual({ verdict: 'compliant', failed: [] });
-    expect(blockAt(res, ['cbn'])?.verdict?.verdict).toBe('compliant');
+    const doc = linesOfFile({
+      formatVersion: 3,
+      title: 'a block inside a block',
+      blocks: [{ name: 'outer', ref: 'around' }],
+      sheets: [
+        {
+          name: 'around',
+          sheet: {
+            formatVersion: 3,
+            title: 'around',
+            blocks: [{ name: 'inner', ref: 'one' }],
+            sheets: [
+              {
+                name: 'one',
+                sheet: oneTransistor({ L: 5e-7, gm_id: 12, id: '20u', vds: 0.6, vsb: 0 }),
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const res = runSheet(doc, table);
+    expect(blockAt(res, ['outer', 'inner'])?.verdict).toEqual({ verdict: 'compliant', failed: [] });
+    expect(blockAt(res, ['outer'])?.verdict?.verdict).toBe('compliant');
   });
 });
 
@@ -663,37 +691,35 @@ describe('the words of the verdicts, from one table', () => {
   });
 });
 
-describe('a block read in its own list names its transistor as its parent does', () => {
+describe('the list and the verdict of a sheet name the transistor that has no size', () => {
   it('a cascode on a table with no body-bias sweep: the part, the sweep it lacks, the verdict', () => {
     const vdsOnly = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
     const res = runSheet(sheet('mirrors-bias/cascode-current-mirror.json'), vdsOnly);
-    const block = res.blocks?.find((b) => b.name === 'ref_casc');
-    const device = block?.items?.find((i) => i.kind === 'device' && !i.path.length);
+    const device = res.items?.find((i) => i.kind === 'transistor' && i.name === 'ref_casc');
     expect(device).toMatchObject({
       status: 'failed',
       cause: { kind: 'cannot-evaluate', data: { why: 'no-sweep', name: 'vsb' } },
     });
-    expect(describeItem(device as Item, ['ref_casc']).lines).toEqual([
+    expect(describeItem(device as Item).lines).toEqual([
       'Transistor ref_casc cannot be sized.',
       'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
       'The sheet asks for a source-body voltage of 0.584\u00a0V.',
     ]);
-    expect(lineTexts(verdictText(block!.verdict!, ['ref_casc']))).toEqual([
+    expect(lineTexts(verdictText(res.verdict!))[0]).toBe(
       'The verdict is undetermined, because transistor ref_casc cannot be sized.',
-    ]);
+    );
   });
 
-  it('a transistor outside its table: the verdict of its block names the transistor', () => {
+  it('a transistor outside its table: the verdict, and what the transistor asks for', () => {
     const res = runSheet(
       withParams(sheet('stages/cmos-inverter-amp.json'), { V_out: 1.5 }),
       shortTable,
     );
-    const block = res.blocks?.find((b) => b.name === 'n');
-    expect(lineTexts(verdictText(block!.verdict!, ['n']))).toEqual([
+    expect(lineTexts(verdictText(res.verdict!))[0]).toBe(
       'The verdict is undetermined, because transistor n is outside its table.',
-    ]);
-    const device = block?.items?.find((i) => i.kind === 'device' && !i.path.length);
-    expect(describeItem(device as Item, ['n']).lines[0]).toBe(
+    );
+    const device = res.items?.find((i) => i.kind === 'transistor' && i.name === 'n');
+    expect(describeItem(device as Item).lines[0]).toBe(
       'Transistor n asks for a drain-source voltage of 1.5\u00a0V.',
     );
   });

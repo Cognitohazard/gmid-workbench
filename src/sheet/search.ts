@@ -11,8 +11,8 @@ import {
   ranged,
   type Relation,
   GROUND,
-  OWN_DEVICE,
   PATH_SEP,
+  blockPath,
   childPath,
   failedParams,
   SIMPLIFICATION_NAMES,
@@ -38,7 +38,14 @@ import {
   type SearchStep,
   type StructureRelation,
 } from './graph';
-import { Calculation, missingBehind, valuesAt, type Pass, type Reading } from './calculate';
+import {
+  Calculation,
+  missingBehind,
+  valuesAt,
+  type Pass,
+  type Reading,
+  type Trial,
+} from './calculate';
 import type { Circuit } from './circuit';
 import { freeNodes, type DirectionOf, type SourceValue } from './balances';
 import type { Direction } from './bounds';
@@ -71,6 +78,8 @@ import {
   type UnevaluableAt,
   type UnevaluablePoint,
   withSet,
+  transistorRef,
+  pathOfItem,
 } from './states';
 import { causeMessage, stepsOf } from './describe';
 import { boundsIn } from './directions';
@@ -101,7 +110,7 @@ import {
   withOwnLength,
   type ProofMargin,
 } from './proofmargin';
-import { slopesAt, slopeTolerance, stepped, type Slopes } from './step';
+import { foundBeside, slopesBeside, type Slopes, type Stepped } from './step';
 import type { TableShift } from './tableshift';
 import {
   paramsOfTree,
@@ -113,6 +122,7 @@ import {
   type NoRoom,
 } from './ranges';
 import type { PointVoltages } from './severalpoints';
+import type { Settings } from './settings';
 import { andList } from '../units';
 import {
   type Bracket,
@@ -205,7 +215,7 @@ function unevaluableCause(member: SearchData, at: UnevaluableAt, lead?: Unevalua
   // What stopped it, for a reader of the cause alone: the part read beyond its table where there
   // was one, else the first item that failed at `lead`.
   const outside = lead && outsideOf(lead.failed);
-  const by = outside ? deviceRef(outside.device) : lead?.failed[0]?.ref;
+  const by = outside ? transistorRef(outside.device) : lead?.failed[0]?.ref;
   return {
     kind: 'cannot-evaluate',
     data: {
@@ -728,7 +738,7 @@ function besideEdge(s: Searcher, { at, bad }: Inward): Probe | undefined {
   // At the end of the range itself, V_DS can be 0, where a table has no gm/ID.
   if (read(bad.x, 'at')) return at;
   const out = outsideOf(bad.stopped());
-  const path = out?.device === OWN_DEVICE ? '' : `${out?.device}${PATH_SEP}`;
+  const path = `${out?.device}${PATH_SEP}`;
   const from = out && coordinateOf(at.pass, path, out.quantity.toLowerCase());
   if (out && from !== undefined) {
     const held = out.asked < out.held[0] ? out.held[0] : out.held[1];
@@ -1263,13 +1273,6 @@ interface How {
   readonly inside?: SearchInside;
 }
 
-/** A device as an item names it, from the path a finding names it by: `givens` for the sheet's
- *  own, a block's path for a block's. */
-const deviceRef = (device: string): ItemRef =>
-  device === OWN_DEVICE || device === ''
-    ? { kind: 'device', path: [], name: OWN_DEVICE }
-    : { kind: 'device', path: device.split(PATH_SEP), name: OWN_DEVICE };
-
 /** What leaves the relation of `u` without a number in a calculation: each item of its sheet that
  *  failed there and that the relation waits on. A transistor read beyond its table is one, as
  *  `outside-table`. An item that the relation does not read says nothing about it. */
@@ -1287,7 +1290,7 @@ function stoppedAt(pass: Pass, on: SolveContext, u: Unknown): Stopped[] {
   }
   const waitsOn = ({ kind, path, name }: ItemRef): boolean => {
     const level = u.path + path.map((n) => n + PATH_SEP).join('');
-    if (kind === 'device') return transistors.has(level);
+    if (kind === 'transistor') return transistors.has(level + name + PATH_SEP);
     if (kind === 'sheet') return [...levels].some((l) => l.startsWith(level));
     return ['p', 'e'].some((k) => {
       const c = order.cell.get(`${k}:${level}${name}`);
@@ -1312,11 +1315,8 @@ function stoppedAt(pass: Pass, on: SolveContext, u: Unknown): Stopped[] {
     if (!level.startsWith(u.path)) continue;
     const [outside] = pass.sized.get(level)?.report.outside ?? [];
     const path = level.slice(u.path.length, -PATH_SEP.length);
-    if (
-      outside &&
-      !failed.some((f) => f.ref.kind === 'device' && f.ref.path.join(PATH_SEP) === path)
-    )
-      failed.push({ ref: deviceRef(path), cause: { kind: 'outside-table', data: outside } });
+    if (outside && !failed.some(({ ref }) => ref.kind === 'transistor' && pathOfItem(ref) === path))
+      failed.push({ ref: transistorRef(path), cause: { kind: 'outside-table', data: outside } });
   }
   return failed;
 }
@@ -1327,7 +1327,7 @@ const outsideOf = (stopped: readonly Stopped[]): OutsideTable | undefined => {
     if (cause.kind === 'outside-table') {
       const { quantity, asked, held, isExchanged } = cause.data;
       return {
-        ...{ device: ref.path.join(PATH_SEP) || OWN_DEVICE, quantity, asked, held },
+        ...{ device: pathOfItem(ref), quantity, asked, held },
         ...(isExchanged ? { isExchanged } : {}),
       };
     }
@@ -1826,7 +1826,7 @@ function searcher(
         ? {
             stepped: step.reason,
             ...(step.outside
-              ? { steppedOutside: step.outside, steppedBy: deviceRef(step.outside.device) }
+              ? { steppedOutside: step.outside, steppedBy: transistorRef(step.outside.device) }
               : step.failed
                 ? { steppedBy: step.failed.ref, steppedCause: step.failed.cause }
                 : {}),
@@ -2094,7 +2094,7 @@ const solvedAt = ({ of, values }: Pass, { id }: Pick<Unknown, 'id'>): number | u
   values[of.order.cell.get(`p:${id}`) as number];
 
 /** Whether an unknown's relation holds to the tolerance (Searcher.isMet). */
-const isMetAt = ({ settings }: SolveContext, u: Unknown, pass: Pass): boolean =>
+const isMetAt = ({ settings }: Pick<SolveContext, 'settings'>, u: Unknown, pass: Pass): boolean =>
   isWithoutCurrent(pass, u) || agreesAt(pass, u, settings.solveTolRel);
 
 /** Whether a relation has something that its miss can be compared with. An equation that has to be zero shows none. */
@@ -2103,7 +2103,7 @@ const hasScale = (u: Unknown, pass: Pass): boolean =>
 
 /** Whether an unknown's relation, read from a calculation, is within its tolerance (tolOf) — the
  *  test a settled set and a verified solve both apply. */
-function holdsAt(
+export function holdsAt(
   u: Unknown,
   pass: Pass,
   slope: Readonly<Record<string, number>>,
@@ -2438,7 +2438,7 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
   const rangeless = doc.params.flatMap((p) => {
     if (!p.relation || ranged(p) || imposed(p.name)) return [];
     // It waits on a transistor that fails, and with another one its range can be another too.
-    if (gates.withheld.get(`p:${path}${p.name}`)?.name === OWN_DEVICE) return [];
+    if (gates.withheld.get(`p:${path}${p.name}`)?.isTransistor) return [];
     const read = ranges.get(`${path}${p.name}`);
     if (!read) return [{ p }];
     return 'range' in read ? [] : [{ p, why: read.why, noRoom: read.noRoom }];
@@ -2499,9 +2499,9 @@ function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefi
   const own = `p:${id}`;
   const seen = new Set([own]);
   /** Whether it is a block that is not evaluated, or a transistor with no table or beyond its table. */
-  const isBlock = ({ level, name }: Origin): boolean =>
+  const isBlock = ({ level, isTransistor }: Origin): boolean =>
     !levels.has(level) ||
-    (name === OWN_DEVICE && (!levels.get(level)?.table || ctx.beyond.has(level)));
+    (isTransistor === true && (!levels.get(level)?.table || ctx.beyond.has(level)));
   const read = (x: StructureRelation): Origin | undefined => {
     for (const v of x.reads) {
       if (seen.has(v)) continue;
@@ -2528,6 +2528,8 @@ function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefi
 interface Before {
   /** The value of a param or of a node, by its unknown. One that depends on a search has none. */
   readonly valueOf: (id: string) => number | undefined;
+  /** The same with other numbers in place of typed ones. */
+  readonly valueAt: (typed: Trial) => Before['valueOf'];
   /** The transistors that are beyond their tables already. No value that a search finds changes a typed
    *  length or a typed voltage, so these transistors have no operating point at any trial. */
   readonly beyond: () => Set<string>;
@@ -2544,10 +2546,17 @@ function calculatedBefore(run: Run, { sides }: Calculation['order']): Before {
   let known: Pass | undefined;
   const pass = (): Pass =>
     (known ??= calculationOf({ ...run, gates: (run.repeats ?? run).gates }, searched).run({}));
-  return {
-    valueOf: (id) => {
-      const { of, values } = pass();
+  const valueIn =
+    (from: () => Pass): Before['valueOf'] =>
+    (id) => {
+      const { of, values } = from();
       return values[of.order.cell.get(id) ?? -1];
+    };
+  return {
+    valueOf: valueIn(pass),
+    valueAt: (typed) => {
+      const changed = pass().of.run({}, pass(), typed);
+      return valueIn(() => changed);
     },
     beyond: () =>
       new Set(
@@ -2672,6 +2681,28 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
  *  others. So the slopes go by the names of the params that they belong to. */
 const SLOPES = new WeakMap<Readonly<Record<string, number>>, Map<string, Slopes>>();
 
+/** The circuit with some searched params, for the steps beside known values of them. `at` calculates it. */
+export const steppedWith = (
+  all: readonly Unknown[],
+  settings: Settings,
+  at: (trial: Trial) => Pass,
+): Stepped<Pass> => ({
+  at: (values) => at(trialOf(all, values)),
+  missesIn: (pass) => {
+    const misses = all.map((u) => relationAt(pass, u) ?? NaN);
+    return misses.every(Number.isFinite) ? misses : undefined;
+  },
+  holdsIn: (pass) => all.every((u) => isMetAt({ settings }, u, pass)),
+  ranges: all.map((u) => u.range.range),
+  tolerance: (x, i) => tolAt(all[i], x, settings.solveTolRel),
+});
+
+/** Some values of params, by the paths of the params. */
+export const trialOf = (
+  all: readonly Unknown[],
+  values: readonly number[],
+): Record<string, number> => Object.fromEntries(all.map((u, i) => [u.id, values[i]]));
+
 /** Finds the solved params beside the values that they have on almost the same sheet (SolveOptions.near), in
  *  steps along the slopes of their relations (step.ts). Undefined where the steps don't reach a solution
  *  there, and the params are then searched for. */
@@ -2681,37 +2712,19 @@ function nearby(ctx: SolveContext): Pass | undefined {
   const all = [...ctx.unknowns.values()].filter((u) => !ctx.unfound.has(u.id));
   if (!near || !all.length || !all.every((u) => u.id in near)) return undefined;
   const known = all.map((u) => near[u.id]);
-  const placed = (values: readonly number[]): Record<string, number> =>
-    Object.fromEntries(all.map((u, i) => [u.id, values[i]]));
-  let pass: Pass | undefined;
-  const misses = (values: readonly number[]): readonly number[] | undefined => {
-    const now = (pass = evaluate(ctx, placed(values)));
-    const at = all.map((u) => relationAt(now, u) ?? NaN);
-    return at.every(Number.isFinite) ? at : undefined;
-  };
-  const tolerance = (x: number, i: number): number => tolAt(all[i], x, settings.solveTolRel);
-  const forSlope = (x: number, i: number): number =>
-    slopeTolerance(x, all[i].range.range, tolerance(x, i));
+  const circuit = steppedWith(all, settings, (trial) => evaluate(ctx, trial));
   let before = SLOPES.get(near);
   if (!before) SLOPES.set(near, (before = new Map()));
   const names = all.map((u) => u.id).join();
-  const slopes = before.get(names) ?? slopesAt(known, misses, forSlope);
+  const slopes = before.get(names) ?? slopesBeside(known, circuit);
   if (!slopes) return undefined;
   before.set(names, slopes);
-  const isInside = (x: number, i: number): boolean => {
-    const [lo, hi] = all[i].range.range;
-    return x >= lo && x <= hi;
-  };
-  // Where a relation is far steeper than its slope says, a step can lead away from values that solve it already.
-  const found = [stepped(known, misses, slopes, tolerance), known].find(
-    (values) =>
-      values?.every(isInside) && misses(values) && all.every((u) => isMetAt(ctx, u, pass!)),
-  );
+  const found = foundBeside(known, circuit, slopes);
   if (!found) return undefined;
-  Object.assign(ctx.at, placed(found));
-  Object.assign(ctx.slope, placed(slopes.own.map(Math.abs)));
+  Object.assign(ctx.at, trialOf(all, found.values));
+  Object.assign(ctx.slope, trialOf(all, slopes.own.map(Math.abs)));
   ctx.seeded.clear();
-  return pass;
+  return found.at;
 }
 
 /** What is found again at one trial of a search (SearchStep.inside), and the circuit as it leaves it. It
@@ -2766,6 +2779,10 @@ export interface Solution {
   withOthers(others: OtherSolutions): Solution;
   /** The range read for each solved param, by path (rangesOfTree). */
   readonly ranges: ReadonlyMap<string, FoundRange>;
+  /** Each solved param that has a value, with its range where some typed values have the numbers `typed`. A design
+   *  beside this one stays in these ranges (besideOf). */
+  readonly foundAt: (typed: Trial) => readonly Unknown[];
+  readonly settings: Settings;
   /** Every operating point of the circuit where its known sizes give several, each as its voltages by the paths of
    *  their params. Absent where there is one. */
   readonly points?: readonly PointVoltages[];
@@ -2812,6 +2829,7 @@ interface OpenSolve {
   /** Each sheet of the tree. */
   readonly levels: readonly { readonly path: string; readonly doc: LinedSheet }[];
   readonly start?: ReturnType<typeof startInWiring>;
+  readonly before: Before;
 }
 
 function openSolve(run: Run): OpenSolve {
@@ -2905,7 +2923,7 @@ function openSolve(run: Run): OpenSolve {
     inside?.steps.forEach(markTogether);
   };
   steps.forEach(markTogether);
-  return { ctx, steps, levels, ...(start ? { start } : {}) };
+  return { ctx, steps, levels, before, ...(start ? { start } : {}) };
 }
 
 /** The failure of a search with how the operating points stand. */
@@ -2941,7 +2959,7 @@ const withStanding =
  * value; a relation a missed dependency left behind would show here.
  */
 export function solveTree(run: Run): Solution {
-  const { ctx, steps, levels, start } = openSolve(run);
+  const { ctx, steps, levels, start, before } = openSolve(run);
   const { unknowns } = ctx;
   for (const id of run.options.notFound ?? []) {
     const u = unknowns.get(id);
@@ -2996,6 +3014,14 @@ export function solveTree(run: Run): Solution {
       otherParts: (after) => otherParts(on, steps, after),
       withOthers: (others) => solutionOf({ ...on, others }, at),
       ranges: ctx.ranges,
+      foundAt: (typed) => {
+        const { circuit, options } = run;
+        const ranges = rangesOfTree(circuit, options.imposed ?? {}, before.valueAt(typed));
+        return solvedIn(ctx).flatMap(({ doc, path, p, id }) =>
+          ctx.unfound.has(id) ? [] : [unknownOf(doc, path, p, ranges)],
+        );
+      },
+      settings: run.settings,
       ...(ctx.points ? { points: ctx.points } : {}),
       ...(ctx.missedRegions ? { missedRegions: ctx.missedRegions } : {}),
       withStanding: (of) => solutionOf({ ...on, failed: on.failed.map(withStanding(of)) }, at),
@@ -3058,6 +3084,24 @@ function otherParts(
   });
 }
 
+/** Every solved param of a circuit, also those whose relation gives them. */
+const solvedIn = ({ sheets }: SolveContext): Unknown[] =>
+  [...sheets.values()].flatMap((s) => [...s.unknowns, ...s.calculated]);
+
+/** The value of a param beyond the range that the nodes around it permit, with that range. Undefined where the value
+ *  lies in the range. */
+export function beyondWires(
+  u: Unknown,
+  pass: Pass,
+  tolRel: number,
+): { readonly x: number; readonly wires: Range } | undefined {
+  const x = solvedAt(pass, u);
+  const wires = u.permits;
+  if (x === undefined || !wires) return undefined;
+  const tol = tolAt(u, x, tolRel);
+  return x >= wires[0] - tol && x <= wires[1] + tol ? undefined : { x, wires };
+}
+
 /**
  * Refuses the first param of the tree, in the order they are calculated, that has a value beyond the
  * range that the nodes around it permit: no circuit has that voltage, whether or not a transistor
@@ -3070,13 +3114,10 @@ function refuseBeyondWires(ctx: SolveContext, pass: Pass): boolean {
   const place = new Map(ctx.calc.order.steps.map((s, i) => ['cell' in s ? s.cell : -1, i]));
   // A param that a search finds comes before everything that is calculated.
   const placeOfParam = (u: Unknown): number => place.get(cell.get(`p:${u.id}`) ?? NaN) ?? -1;
-  const all = [...ctx.sheets.values()].flatMap((s) => [...s.unknowns, ...s.calculated]);
-  for (const u of all.sort((a, b) => placeOfParam(a) - placeOfParam(b))) {
-    const x = solvedAt(pass, u);
-    const wires = u.permits;
-    if (x === undefined || !wires || ctx.unfound.has(u.id)) continue;
-    const tol = tolAt(u, x, solveTolRel);
-    if (x >= wires[0] - tol && x <= wires[1] + tol) continue;
+  for (const u of solvedIn(ctx).sort((a, b) => placeOfParam(a) - placeOfParam(b))) {
+    const beyond = ctx.unfound.has(u.id) ? undefined : beyondWires(u, pass, solveTolRel);
+    if (!beyond) continue;
+    const { x, wires } = beyond;
     const from = { level: u.path, name: u.p.name };
     const reads = (id: string): boolean => readsSome(ctx, id, [u.id]);
     const kept = ctx.failed.filter(
@@ -3157,9 +3198,8 @@ export const unsizedIn = (pass: Pass): { device: string; outside?: OutsideTable 
     const report = pass.sized.get(path)?.report;
     if (!report || report.ok) return [];
     if (missingBehind(pass, statementOf(pass, path, report.given)).cells.size) return [];
-    const device = path.slice(0, -PATH_SEP.length);
-    const o = report.outside?.[0];
-    return [{ device, ...(o ? { outside: { ...o, device: device || OWN_DEVICE } } : {}) }];
+    const outside = report.outside?.[0];
+    return [{ device: blockPath(path), ...(outside ? { outside } : {}) }];
   });
 
 /** The statement of a transistor's line about the quantity that left it without a size, if one did. */

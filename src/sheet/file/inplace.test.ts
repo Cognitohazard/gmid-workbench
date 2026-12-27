@@ -4,12 +4,12 @@
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../../demo';
 import type { DeviceTable } from '../../types';
-import { evaluateSheet } from '../eval';
-import { openDesign } from '../held';
+import { evaluateSheet, solveSheet } from '../eval';
 import { loadLibrary, table } from '../library.fixtures';
 import type { SheetResult } from '../types';
 import { weakValues, type WeakValue } from '../weak';
-import { ratioMirror } from './file.fixtures';
+import { wired } from './circuits.fixtures';
+import { ratioMirror, transistorAt } from './file.fixtures';
 import { withHeld } from './held';
 import { feedbackOf, setFeedback, typeInPlace } from './inplace';
 import type { Pair } from './pair';
@@ -20,10 +20,10 @@ const byName = Object.assign((name: string) => devices[name], {
   byPolarity: (polarity: 'n' | 'p') => [polarity],
 });
 const run = (pair: Pair): SheetResult =>
-  evaluateSheet(readSheet(pair.sheet, pair.design).lines!, table, byName, { operatingPoint: true });
+  evaluateSheet(readSheet(pair.sheet, pair.design).lines!, table, byName);
 const weakIn = (pair: Pair): WeakValue[] => {
   const { lines } = readSheet(pair.sheet, pair.design);
-  return weakValues(openDesign(lines!, run(pair), table, byName, undefined));
+  return weakValues(lines!, solveSheet(lines!, table, byName, {}).solution!);
 };
 
 describe('the typed values that fix a design only weakly', () => {
@@ -36,7 +36,7 @@ describe('the typed values that fix a design only weakly', () => {
     expect(weak).toMatchObject({ name: 'V(g)', of: { node: 'g' }, isOpen: true });
     expect(weak.moves.map(({ typed }) => typed).sort()).toEqual(['Iref.value', 'K', 'out.id']);
     // V_DS of the diode has to change its current by 1 %.
-    const { gds, id } = run(pair).blocks!.find(({ name }) => name === 'ref')!.point!;
+    const { gds, id } = transistorAt(run(pair), 'ref').values;
     for (const { by } of weak.moves) expect(Math.abs(by) / ((0.01 * id) / gds)).toBeCloseTo(1, 1);
   });
 
@@ -58,10 +58,10 @@ describe('the typed values that fix a design only weakly', () => {
       }
       const [before, after] = [run(pair), run(change.pair)];
       expect(after.designPoint!.verdict).toBe('compliant');
-      for (const [i, { sizing }] of before.blocks!.entries()) {
-        const now = after.blocks![i].sizing!;
-        expect(now.id / sizing!.id).toBeCloseTo(1, 3);
-        expect(now.W / sizing!.W).toBeCloseTo(1, 2);
+      for (const [i, { values }] of before.transistors!.entries()) {
+        const now = after.transistors![i].values;
+        expect(now.id / values.id).toBeCloseTo(1, 3);
+        expect(now.W / values.W).toBeCloseTo(1, 2);
       }
       expect(weakIn(change.pair)).toEqual([]);
     },
@@ -81,6 +81,28 @@ describe('the typed values that fix a design only weakly', () => {
     const change = typeInPlace(low, width, 'K');
     if (!('pair' in change)) throw new Error(change.refused);
     expect(run(change.pair).nodes!.levels.g.level).toBeCloseTo(run(low).nodes!.levels.g.level, 2);
+  });
+
+  it('are found beside a transistor whose width and current give the gm/ID that the sheet looks for', () => {
+    const { sheet, design } = pair;
+    const M1 = { ...wired('M1', 'n', 'x vb gnd gnd'), gm_id: 'g', region: 'none' };
+    const RL = { name: 'RL', kind: 'R', between: ['vdd', 'x'] };
+    const values = {
+      ...{ 'V(vb)': 'find', g: { value: 'find', range: { min: 2, max: 30 } } },
+      ...{ 'M1.W': 2e-6, 'M1.L': 5e-7, 'M1.id': 1e-5, 'RL.value': 5e4 },
+    };
+    const both = {
+      sheet: {
+        ...sheet,
+        params: [...sheet.params!, { name: 'g', owner: 'choice', unit: '1/V' }],
+        imposed: { ...sheet.imposed, vb: null },
+        transistors: [...sheet.transistors!, M1],
+        elements: [...sheet.elements!, RL],
+      },
+      design: { ...design, values: { ...design.values, ...values } },
+    } as Pair;
+    expect(run(both).values.g).toBeGreaterThan(10);
+    expect(weakIn(both).map(({ name }) => name)).toEqual(['V(g)']);
   });
 
   it('are not told again of a width that gm/ID hardly sets, because its transistor has a warning', () => {

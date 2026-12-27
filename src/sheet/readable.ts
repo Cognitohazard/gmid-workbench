@@ -4,10 +4,10 @@
 import {
   PATH_SEP,
   rangeEndFinished,
-  treeCheckResults,
+  pointCheckResults,
   type CheckResult,
   type RangeEndReport,
-  type SheetBlockReport,
+  type TreeChecks,
 } from './types';
 import { marginReadable, type Item } from './states';
 
@@ -23,13 +23,9 @@ export const readableIn =
     return own === undefined || marginReadable(own);
   };
 
-/** A run as the check selectors read it: its check outcomes, its blocks', and, where it carries
- *  them, its items, which say whose margin may be read (marginReadable). */
-export type RunChecks = {
-  checks: readonly CheckResult[];
-  blocks?: readonly SheetBlockReport[];
-  items?: readonly Item[];
-};
+/** A run as the check selectors read it: its check outcomes with those of its transistors and its blocks,
+ *  and, where it carries them, its items, which say whose margin may be read (marginReadable). */
+export type RunChecks = TreeChecks & { readonly items?: readonly Item[] };
 
 /** One run's own check outcomes whose margin may be read: its checks and its children's, and
  *  nothing from a range end. The binding and limiting checks answer about ONE run — the design
@@ -37,7 +33,7 @@ export type RunChecks = {
  *  named as a failure of the design point. A requirement whose item is withheld, or
  *  failed for a cause other than failing, has no margin, whatever number its outcome carries. */
 export const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
-  const all = treeCheckResults({ checks: res.checks, blocks: res.blocks });
+  const all = pointCheckResults(res);
   const readable = readableIn(res.items);
   return new Map([...all].filter(([id]) => readable(id)));
 };

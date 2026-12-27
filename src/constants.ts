@@ -39,8 +39,8 @@ export const FLICKER_SLOPE_DEFAULT = 1;
 
 /**
  * Margins within this relative distance of zero snap to exactly 0. Two mechanisms park a
- * check ON its own boundary by construction: a spec set by its own givens (given
- * gm = 2π·GBW·CL, then check GBW >= GBW_target) lands within floating-point rounding, and
+ * check ON its own boundary by construction: a spec that sets the size (gm = 2π·GBW·CL
+ * is typed, then the check is GBW >= GBW_target) lands within floating-point rounding, and
  * a range end lands CM_in within the constraint's landing tolerance of the very range end
  * the check compares it against (at most Settings.solveTolRel x the stated range's span, stretched
  * by the relation's slope — microvolts on a volt-scale node, ~1e-6 relative). Without the snap

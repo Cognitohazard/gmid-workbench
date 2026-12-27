@@ -9,18 +9,14 @@ import { runSheet } from './index';
 import { constrained, follower } from './followers.fixtures';
 import { ldo } from './ldo.fixtures';
 import { linesWithLibrary, loadLibrary, sheet, table } from './library.fixtures';
-import { linesOfFile, sought } from './file/file.fixtures';
+import { linesOfFile, sought, sizesOf } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import type { FileSheet } from './file';
-import type { SheetElement, SheetResult } from './types';
+import type { SheetElement, SheetResult, TreeReports } from './types';
 
-/** Every device's width in a result, by block path. */
-const widths = (r: { sizing?: { W: number }; blocks?: readonly unknown[] }, at = ''): string[] => [
-  ...(r.sizing ? [`${at || '(top)'} ${r.sizing.W.toPrecision(6)}`] : []),
-  ...((r.blocks ?? []) as { name: string; sizing?: { W: number }; blocks?: unknown[] }[]).flatMap(
-    (b) => widths(b, at ? `${at}.${b.name}` : b.name),
-  ),
-];
+/** Every transistor's width in a result, by its path. */
+const widths = (r: TreeReports): string[] =>
+  [...sizesOf(r)].map(([path, { W }]) => `${path} ${W.toPrecision(6)}`);
 
 const errors = (r: SheetResult): string[] =>
   r.warnings.filter((w) => w.severity === 'error').map((w) => w.message);

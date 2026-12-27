@@ -97,7 +97,7 @@ test('verdict reason: a transistor past the end of its table is named, and its n
   await expect(panel.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   const reason = panel.locator('[data-verdict-reason]');
   await expect(reason).toContainText('M1');
-  await reason.locator('[data-ref="block:M1"]').first().click();
+  await reason.locator('[data-ref="transistor::M1"]').first().click();
   await expect(row('transistors.0')).toHaveClass(/sflash/);
 });
 

@@ -55,7 +55,7 @@ describe('what each transistor of a sheet is on', () => {
   it('is the device that it names, or that of the sheet', () => {
     const doc = amp({ device: 'lvt' }, { device: 'pmos' });
     expect(devicesIn(doc, { table: own }, resolve)).toEqual([
-      ['givens', undefined, 'nfet'],
+      ['', undefined, 'nfet'],
       ['in', undefined, 'nfet'],
       ['bias', undefined, 'nfet'],
       ['bias.ref', 'lvt', 'nfet_lvt'],
@@ -65,7 +65,7 @@ describe('what each transistor of a sheet is on', () => {
 
   it('is the device alone where nothing says which tables are loaded', () => {
     expect(devicesIn(amp({ device: 'lvt' }, { device: 'pmos' }))).toEqual([
-      ['givens', undefined, undefined],
+      ['', undefined, undefined],
       ['in', undefined, undefined],
       ['bias', undefined, undefined],
       ['bias.ref', 'lvt', undefined],

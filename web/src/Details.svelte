@@ -14,7 +14,8 @@
     type Item,
     type ItemRef,
     type LinedSheet,
-    type SheetBlockReport,
+    type TransistorReport,
+    devicesIn,
   } from '@gmid/mostab-core';
   import type { Snippet } from 'svelte';
   import type { Calculation } from './calculationHost.svelte';
@@ -73,43 +74,39 @@
     isPureNumberUnit(u)
       ? ''
       : u.replace('ohm', 'Ω').replace('sqrt(Hz)', '√Hz').replace('^2', '²').replace('1/V', 'V⁻¹');
-  /** Each quantity's unit, base and derived; a pass-through column has none. */
-  const QUANTITY_UNIT: ReadonlyMap<string, string> = new Map([
-    ...BASE_QUANTITIES.map((q): [string, string] => [q.key, unitText(q.unit)]),
-    ...DERIVED_QUANTITIES.map((q): [string, string] => [q.key, unitText(q.unit)]),
-  ]);
+  /** The unit of each quantity of an operating point, base and derived, in the order of the rows; a
+   *  pass-through column has none. The sizes have the names that an expression reads them by. */
+  const QUANTITY_UNIT: ReadonlyMap<string, string> = new Map(
+    [...BASE_QUANTITIES, ...DERIVED_QUANTITIES].map(({ key, unit }): [string, string] => [
+      key === 'l' || key === 'w' ? key.toUpperCase() : key,
+      unitText(unit),
+    ]),
+  );
   /** Rows that repeat another under the same name: the gain twice, and the noise densities the
    *  table's own data gives where the rows read in the sheet (`_m`) carry the same figures. */
   const POINT_HIDDEN = new Set(['av0', 'svth', 'vnth']);
-  const pointRows = (pt: Record<string, number>): [string, string][] =>
-    Object.entries(pt)
-      .filter(([k]) => !POINT_HIDDEN.has(k))
+  const pointRows = ({ values, sizing }: TransistorReport): [string, string][] =>
+    [...QUANTITY_UNIT.keys(), ...(sizing?.passthrough ?? [])]
+      .filter((k) => !POINT_HIDDEN.has(k) && Number.isFinite(values[k]))
       // A ratio reads as a plain number: an SI prefix on one (`200m`) reads as a length.
-      .map(([k, v]) => [k, numberText(v, QUANTITY_UNIT.get(k))]);
+      .map((k) => [k, numberText(values[k], QUANTITY_UNIT.get(k))]);
 
-  /** The operating point of each block, nested blocks included, for the Details tab. */
-  const blockPoints = $derived.by(() => {
-    const out: { key: string; name: string; point: Record<string, number> }[] = [];
-    const walk = (blocks: readonly SheetBlockReport[] | undefined, at: string[]): void => {
-      for (const b of blocks ?? []) {
-        const path = [...at, b.name];
-        if (b.point) out.push({ key: path.join('/'), name: path.join('.'), point: b.point });
-        walk(b.blocks, path);
-      }
-    };
-    walk(result?.blocks, []);
-    return out;
-  });
+  /** Each sized transistor by its path, where the run says how it calculated each number. */
+  const transistors = $derived(
+    result
+      ? devicesIn(result, (t, path) => (t.sizing?.ok && t.calculated ? [{ ...t, path }] : []))
+      : [],
+  );
 </script>
 
 <!-- A sized device's full operating point, collapsed: every table quantity at its point. -->
-{#snippet opPoint(pt: Record<string, number>, name: string)}
-  {@const rows = pointRows(pt).map(([k, v]) => {
+{#snippet opPoint(t: TransistorReport, name: string)}
+  {@const rows = pointRows(t).map(([k, v]) => {
     const what = `${qLabel(k)} of ${escapeHtml(name)}`;
     const of = `${name}.${k}`;
     const html = escapeHtml(v);
     const unit = QUANTITY_UNIT.get(k);
-    const mark = errors.value(`point:${of}`, shownPoint, of, pt[k], { what, unit });
+    const mark = errors.value(`point:${of}`, shownPoint, of, t.values[k], { what, unit });
     return { k, what, value: { html, mark, list: howFor(of, html) } };
   })}
   {@const first = rows.find(({ value }) => hasList(value))?.k}
@@ -169,14 +166,14 @@
       </div>
     </details>
   {/if}
-  {#if blockPoints.length}
+  {#if transistors.length}
     <div class="spoints" data-op-points>
       <div class="gh">
         <span class="glabel">Operating points</span><span class="x"
-          >· {blockPoints.length} {blockPoints.length === 1 ? 'device' : 'devices'}</span
+          >· {transistors.length} {transistors.length === 1 ? 'device' : 'devices'}</span
         >{@render errorLine('here')}
       </div>
-      {#each blockPoints as b (b.key)}{@render opPoint(b.point, b.name)}{/each}
+      {#each transistors as t (t.path)}{@render opPoint(t, t.path)}{/each}
     </div>
   {/if}
 {/if}

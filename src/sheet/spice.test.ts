@@ -61,7 +61,7 @@ describe('sizedNetlist', () => {
     const tailReport = block(res, 'tail');
     expect(tail).toMatchObject({ polarity: 'n', sized: true, W: tailReport.W, L: tailReport.L });
     expect(tail.point.id).toBe(tailReport.id);
-    expect(tail.point.vds).toBe(tailReport.bias?.vds);
+    expect(tail.point.vds).toBe(tailReport.vds);
     expect(net.devices.find((d) => d.path === 'ld')!.polarity).toBe('p');
     // The sheet's own load capacitance, then the child's element, prefixed so it is unique across
     // the tree, each at the value the run gave it.

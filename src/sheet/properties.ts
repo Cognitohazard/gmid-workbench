@@ -101,7 +101,7 @@ export function devicePropertySensitivities(
     return empty('The sheet does not validate, so it has no formulas to read.');
   const probeDoc = withoutRange(sheet);
   const settings = opts.settings;
-  const base = evaluateSheet(probeDoc, table, resolveDevice, { settings, operatingPoint: true });
+  const base = evaluateSheet(probeDoc, table, resolveDevice, { settings });
   const baseOutside = outsideIn(base);
   if (baseOutside.length)
     return empty(
@@ -128,10 +128,9 @@ export function devicePropertySensitivities(
 
   const columns: PropertyColumn[] = [];
   const moved = new Set<string>();
-  for (const { device, point } of sizedDevices(base)) {
-    if (!point) continue;
+  for (const { device, values } of sizedDevices(base)) {
     for (const key of SMALL_SIGNAL_KEYS) {
-      if (!(key in point)) {
+      if (!(key in values)) {
         columns.push({
           device,
           key,
@@ -164,8 +163,9 @@ export function devicePropertySensitivities(
       // A perturbation that did not reach the device would read as "does not read" everywhere:
       // the column is taken only where both runs' sizing of this device says it moved this key.
       const movedIn = (res: SheetResult): boolean =>
-        devicesIn(res, (z, d) => (d === device && z.perturbed?.key === key ? [true] : [])).length >
-        0;
+        devicesIn(res, ({ sizing }, d) =>
+          d === device && sizing?.perturbed?.key === key ? [d] : [],
+        ).length > 0;
       if (!movedIn(up) || !movedIn(down)) {
         columns.push({
           device,
@@ -189,7 +189,7 @@ export function devicePropertySensitivities(
       const col: PropertyColumn = {
         device,
         key,
-        ...(Number.isFinite(point[key]) ? { base: point[key] } : {}),
+        ...(Number.isFinite(values[key]) ? { base: values[key] } : {}),
         results: results.map((name) => {
           if (!givesValue(base, name)) return { name, why: `${name} is withheld at the design.` };
           return {
