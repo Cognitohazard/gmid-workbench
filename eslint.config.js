@@ -19,7 +19,7 @@ const READS_NAMES = {
   'src/sheet/types.ts': 'puts the operating axes in order, which are not in the graph',
   'src/sheet/report.ts': 'says which name leaves an expression without a number',
   'src/sheet/items.ts': 'says which name leaves an expression without a number',
-  'src/sheet/eval.ts': 'says which name leaves the value of a range end without a number',
+  'src/sheet/rangeset.ts': 'says which name leaves the value of a range end without a number',
   'src/sheet/solvecontext.ts': 'lists the names that a relation shows on the screen',
   'src/sheet/validate.ts':
     'finds a form that an expression is written in, and gives reasons in the order of the names',
