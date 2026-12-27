@@ -81,6 +81,19 @@ export const endFields = ([a, b]: readonly string[]): PartField[] => [
   { key: '1', label: 'to', value: b && nodeName(b), isNode: true },
 ];
 
+/** The name of a node, and the port that a feedback loop around it drives. */
+export function nodeFields(pair: Pair, name: string): PartField[] {
+  const { port, ports = [] } = sheetFile.feedbackOf(pair, name) ?? {};
+  const inputs = [...new Set([...(port ? [port] : []), ...ports])];
+  const feedback = {
+    key: 'feedback',
+    label: 'feedback to',
+    value: port ?? '',
+    options: [['', 'nothing'] as const, ...inputs.map((p) => [p, p] as const)],
+  };
+  return [{ key: 'name', label: 'name', value: name }, ...(inputs.length ? [feedback] : [])];
+}
+
 /** The two nodes of the component at `path`. */
 export const endsOf = (file: FileSheet, path: Path): readonly string[] =>
   (sheetFile.at(file, [...path.slice(0, 2), 'between']) ?? []) as string[];

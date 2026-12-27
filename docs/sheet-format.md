@@ -1096,7 +1096,7 @@ At another condition, the tool reports each required voltage that has moved by m
 
 Two typed values can say almost the same thing. In a current mirror, the ratio of the widths and the ratio of the currents are almost equal. Only the output conductances make up for the difference. If you type the ratio and both currents, 1 % of one of them can move the gate voltage by 100 mV. It is better to type the gate voltage in place of one of the three.
 
-The tool takes each typed number 1 % larger, one after the other, and follows the design along the slopes of its relations. It reports a node of the sheet that moves by more than 50 mV, or an open width that changes by more than 1.5 times. The nodes and the widths inside a block are not reported. A typed voltage counts only if a node moves more than twice as far as this voltage does.
+The tool takes each typed number 1 % larger, one after the other, and follows the design along the slopes of its relations. It reports a node of the sheet that moves by more than 50 mV, or an open width that changes by more than 1.5 times. The nodes and the widths inside a block are not reported. A typed voltage counts only if a node moves more than twice as far as this voltage does. Near the largest gm/ID of a table, gm/ID alone hardly sets the width. The transistor then has a warning of its own, and its width is not reported here.
 
 The typed numbers are those of the design. In a sheet that has its numbers in place, only the entries of `params` count as typed.
 

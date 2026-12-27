@@ -83,6 +83,19 @@ describe('the typed values that fix a design only weakly', () => {
     expect(run(change.pair).nodes!.levels.g.level).toBeCloseTo(run(low).nodes!.levels.g.level, 2);
   });
 
+  it('are not told again of a width that gm/ID hardly sets, because its transistor has a warning', () => {
+    const { source, design } = loadLibrary().find(
+      ({ file }) => file === 'stages/cs-amp-current-source-load.json',
+    )!;
+    const steep: Pair = {
+      sheet: source,
+      design: { ...design, values: { ...design.values, gm_id: 28.6 } },
+    };
+    const warnings = run(steep).warnings.map(({ message }) => message);
+    expect(warnings).toContainEqual(expect.stringContaining('more gm/ID makes W 51'));
+    expect(weakIn(steep)).toEqual([]);
+  });
+
   it('are in no sheet of the library', () => {
     for (const { file, source, design } of loadLibrary())
       if (!source.blocks) expect(weakIn({ sheet: source, design }), file).toEqual([]);

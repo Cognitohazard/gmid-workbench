@@ -676,8 +676,10 @@
   .scorntab tr.st-skip {
     color: var(--muted);
   }
-  /* A table wider than a narrow panel scrolls in its own box, not the whole panel. */
+  /* A table wider than a narrow panel scrolls in its own box, not the whole panel. The box also holds the
+     hidden head of the table, which would make the page around the sheet scroll. */
   .sscroll {
+    position: relative;
     overflow-x: auto;
     min-width: 0;
   }

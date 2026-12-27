@@ -4,8 +4,6 @@
 //
 // Pure; zero DOM.
 
-import { conductancesAt } from '../smallsignal/leaves';
-import type { SheetCircuit } from '../smallsignal/sheet';
 import type { DeviceTable } from '../types';
 import { boundTo, evaluateSheet } from './eval';
 import { devicesOf } from './devices';
@@ -21,14 +19,7 @@ import type { SolveOptions } from './solvecontext';
 import type { Settings } from './settings';
 import { atRangeEnd, sizedDesign, type HoldOptions } from './sized';
 import { hasDesign } from './states';
-import {
-  childPath,
-  OWN_DEVICE,
-  sameStructure,
-  solvedValuesIn,
-  withoutRange,
-  type SheetResult,
-} from './types';
+import { childPath, OWN_DEVICE, sameStructure, withoutRange, type SheetResult } from './types';
 
 /** Which table a device is given: the one it is bound to, by its block path. */
 export type Tables = (device: string, table: DeviceTable) => DeviceTable;
@@ -165,16 +156,6 @@ export function searchedCircuit(
 ): Circuit {
   const asked = askedAt(design, set, tables);
   return openCircuit({ ...asked, doc: withSearches(asked) });
-}
-
-/** The conductances of a held design at the operating point that `run` found, on the tables of that run. */
-export function conductancesOf(
-  design: HeldDesign,
-  set: Readonly<Record<string, number>>,
-  run: Pick<SheetResult, 'solved' | 'blocks'>,
-  tables?: Tables,
-): SheetCircuit | undefined {
-  return conductancesAt(searchedCircuit(design, set, tables), solvedValuesIn(run));
 }
 
 /** The evaluation where every device and search of it gave a result, and undefined otherwise. */

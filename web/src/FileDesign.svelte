@@ -36,6 +36,8 @@
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
   import { escapeHtml, htmlPlain, mathText, nodeName, qLabel } from './labels';
+  import HintLine from './HintLine.svelte';
+  import type { RowHint } from './hints';
   import { isNarrow } from './narrow';
   import PartForm from './PartForm.svelte';
   import {
@@ -45,6 +47,7 @@
     endFields,
     endsOf,
     freeName,
+    nodeFields,
     nodeOf,
     setElement,
     setTransistor,
@@ -80,6 +83,8 @@
     reach,
     searched,
     hintHtmlOf,
+    hints,
+    onFeedback,
     isWaiting = false,
   }: {
     host: FileHost;
@@ -114,6 +119,10 @@
     /** What the designer has to know of a value that was found, by its name: a length that is worth a
      *  simulation beside it, or another value that would do too. */
     hintHtmlOf?: (param: string) => string | undefined;
+    /** What small errors move far, by the name of the value. */
+    hints?: ReadonlyMap<string, RowHint>;
+    /** Opens the field that states the loop around a node. */
+    onFeedback: (node: string) => void;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey
      *  then, with no mark of pass or fail. */
     isWaiting?: boolean;
@@ -257,6 +266,21 @@
       editing = nodeRowId(to);
       return undefined;
     };
+
+  const setNode =
+    (name: string) =>
+    (key: string, text: string): string | undefined =>
+      key === 'feedback'
+        ? make(sheetFile.setFeedback(pair, name, text || undefined))
+        : renameNode(name)(key, text);
+
+  /** Types the value that a hint is about, in place of one of the typed ones, and goes to its field. */
+  function typeInPlace({ inPlace }: RowHint, other: string): void {
+    if (!inPlace) return;
+    const change = sheetFile.typeInPlace(pair, inPlace.loose, other);
+    make(change);
+    if ('path' in change) void focusField(idOf(change.path));
+  }
 
   /** The width of each transistor in the netlist [m]. */
   const widths = $derived(
@@ -527,6 +551,7 @@
     )}
     {@render below(id)}
     {@render misses(row.name)}
+    {@render hint(`${row.name}.W`)}
     {#if fingers?.warning}{@render fingerReason(row.name, [fingers.warning])}{/if}
     {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
     {#if editing === id}
@@ -595,6 +620,11 @@
     >
       {@html hintHtml}
     </p>{/if}{/snippet}
+
+<!-- That a small error moves the value of the row far. -->
+{#snippet hint(name: string)}{@const own = hints?.get(name)}{#if own}<div class="below hint">
+      <HintLine hint={own} {onFeedback} onInPlace={(typed) => typeInPlace(own, typed)} />
+    </div>{/if}{/snippet}
 
 <!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
 {#snippet under(view: FieldView, isUnderField = false)}
@@ -853,17 +883,19 @@
             <span
               class="gives"
               title={from && `No current flows into ${voltage}, so ${voltage} = ${from}.`}
-              >{row.outside?.word ?? (from ? `${from}, no current` : '')}</span
+              >{row.outside?.word ??
+                (row.loop ? `feedback to ${row.loop}` : from ? `${from}, no current` : '')}</span
             >
             {#if row.field}{@render under(row.field)}{/if}
             {@render foundHint(nodeVoltageName(row.name))}
+            {@render hint(nodeVoltageName(row.name))}
             {#if editing === id}
               <div class="below">
                 <PartForm
                   label={row.name}
-                  fields={[{ key: 'name', label: 'name', value: row.name }]}
+                  fields={nodeFields(pair, row.name)}
                   nodes={[]}
-                  onSet={renameNode(row.name)}
+                  onSet={setNode(row.name)}
                   onClose={close}
                 />
               </div>

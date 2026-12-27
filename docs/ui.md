@@ -412,6 +412,12 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   sheet has a named value that this search can change. Where no feedback loop has to give the required value, the
   typed sizes can be the limit. The hint then says `Other sizes, another supply or another input voltage may give
   one.`, and the link ends with `looks for such a voltage.`
+- **A corner without a result because a feedback loop is missing** has another hint in its place:
+  `Only output resistances hold V(out). Add feedback.` It also shows where the corner leaves the verdict
+  undetermined. The two hints never stand together. `Add feedback` leads to the field `feedback to` of the node.
+- **A required voltage that has moved at the point of the first miss** has a line of its own below the verdict, for
+  example `V(out) is 1.669 V at ff, not 0.9 V. Add feedback.` It shows only where output resistances alone hold the
+  node, because the loop that is missing is then the reason for the miss. Its link is the same.
 - **A typed value outside its table** is counted as `to correct`, for example
   `Undetermined at tt · 2 to correct: L of in · L of ld`. The count and the names come from the engine
   (`typedOutside`). Each name leads to its field and puts the cursor there. A value that a block holds
@@ -838,6 +844,30 @@ it.` The balance of the currents at a node reads `0.7 V meets KCL at node out to
 - It never says that there is no further value, because the tool reads only some points of the range.
 - For a value in a block, the line stands in the notes of the sheet and names the value:
   `Narrow the range of I1 to take it.` A copied result names it at the start of its note.
+
+Another grey line says that a small error moves the value of its row far (`hints.ts`, `HintLine.svelte`). The design
+can be compliant all the same, so the line has no mark and no warning colour. These rules hold:
+
+- Under a node that [only output resistances hold](sheet-format.md#a-node-that-only-output-resistances-hold), the
+  line reads `1 % of I_D,in moves it ± 52 mV. Add feedback.` If a transistor leaves saturation before the error
+  reaches 1 %, it reads `0.2 % of I_D,mir takes casc_n out of saturation. Add feedback.` If one cause moves several
+  nodes, only the one that moves furthest has the line.
+- Under a node or a W that [typed values fix only weakly](sheet-format.md#typed-values-that-fix-a-design-only-weakly),
+  it reads `1 % of I_D,out moves it ± 63 mV. Type V(g) in place of I_D,out, K or I_ref.` It names up to three typed
+  values. A straight line does not hold for a large step, so the line then says `by more than 0.1 V`, or
+  `more than 2 times` for a W.
+- A press on the number opens a list with every transistor or typed value that moves it. The list has the form of the
+  list of a calculated number. The dotted underline of the number shows at rest, because the sentence has only one
+  number to press.
+- `Add feedback` opens the form of the node, with the cursor in `feedback to`. This field lists `nothing` and each
+  gate that a loop outside the sheet can drive. The row then says `feedback to in`.
+- A press on the name of a typed value leaves that value open and types the value of the row in its place. The cursor
+  goes to the new number, and one `Undo` takes both back. A length or a supply has no such press, because the
+  designer rarely wants the tool to find it.
+- The line is about the design point, so it stays the same when you look at another point.
+- The list of every other calculated node voltage ends with how far 1 % of a current moves it, for example
+  `1 % of I_D,M1 moves it ± 0.4 mV.` A loop that holds the mean of two outputs leaves their difference free, so
+  the sentence is about the difference there.
 
 One length can be left to the requirements. [The search](#a-length-found-from-the-requirements) finds the
 shortest length at which they pass, or the longest where the design has the goal `{ "max": "L_in" }`. It

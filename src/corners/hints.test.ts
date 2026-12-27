@@ -3,10 +3,12 @@
 
 import { describe, expect, it } from 'vitest';
 import { scaleQuantities, signedMirrorDemo } from '../demo';
+import { ekvTable } from '../demo/ekv.fixtures';
 import type { FileSheet } from '../sheet/file';
+import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, ratioMirror } from '../sheet/file/file.fixtures';
-import { sheet, table } from '../sheet/library.fixtures';
-import { ADD_FEEDBACK, fixOf } from '../sheet/describe';
+import { sheet, table, wholeFile } from '../sheet/library.fixtures';
+import { ADD_FEEDBACK, fixOf, nodeWithoutLoop } from '../sheet/describe';
 import type { LinedSheet } from '../sheet/lines';
 import type { DeviceTable } from '../types';
 import { shiftedThreshold, TYPICAL } from './conditions.fixtures';
@@ -15,8 +17,11 @@ import { tableErrors } from './tableerror';
 
 const SLOW: ConditionKey = { corner: 'ss', temp: 27 };
 /** An n-channel and a p-channel device that differ from the typical ones at SLOW as `slower` says. */
-const benchWith = (slower: Partial<Record<'n' | 'p', (t: DeviceTable) => DeviceTable>>) => {
-  const channels = { n: table, p: signedMirrorDemo(table) };
+const benchWith = (
+  slower: Partial<Record<'n' | 'p', (t: DeviceTable) => DeviceTable>>,
+  typical = table,
+) => {
+  const channels = { n: typical, p: signedMirrorDemo(typical) };
   const device = (type: 'n' | 'p') => {
     const of = (t: DeviceTable, condition: ConditionKey) => ({
       ...t,
@@ -64,6 +69,29 @@ describe('the hints about a node that only output resistances hold', () => {
     expect(slow.moved).toEqual([{ node: 'out', from: expect.closeTo(0.9, 6) as number, to }]);
   });
 
+  it('say nothing of a latch that is in its other state at the other condition', () => {
+    const inverter = (n: string, p: string, on: string, W: string | undefined) => [
+      { ...wired(n, 'n', `${on} gnd gnd`), L: 5e-7, W, region: 'none' },
+      { ...wired(p, 'p', `${on} vdd vdd`), L: 5e-7, W: 2e-6, region: 'none' },
+    ];
+    const latch = linesOfFile({
+      formatVersion: 3,
+      title: 'Latch',
+      imposed: { vdd: 1.2 },
+      transistors: [
+        ...inverter('M1', 'M3', 'a b', undefined),
+        ...inverter('M2', 'M4', 'b a', 'M1.W'),
+      ],
+      required: { 'V(a)': 0.9 },
+      checks: [{ id: 'state', kind: 'critical', lhs: 'V(a) - V(b)', op: '>=', rhs: 0.3 }],
+    } as FileSheet);
+    const bench = benchWith({ n: current(0.8), p: current(0.9) }, ekvTable());
+    const [, slow] = runConditions(latch, bench.n, [TYPICAL, SLOW], bench.deviceOf, TYPICAL);
+    expect(slow.result!.nodes!.levels.a.level).toBeGreaterThan(1.1);
+    const [errors] = tableErrors(latch, bench.n, SLOW, bench.deviceOf, TYPICAL);
+    expect(errors).not.toHaveProperty('moved');
+  });
+
   it('are about a voltage that moved until a transistor is in triode too', () => {
     // The output conductance of the load is large there, so a small error hardly moves the output any more.
     const bench = benchWith({ p: (t) => scaleQuantities(current(1.05)(t), { gds: 10 }) });
@@ -108,10 +136,13 @@ describe('the hints about a node that only output resistances hold', () => {
     const bench = benchWith({ p: current(0.8) });
     const fixesOf = (doc: LinedSheet) => {
       const [, slow] = runConditions(doc, bench.n, [TYPICAL, SLOW], bench.deviceOf, TYPICAL);
-      const { verdict, failed } = slow.result!.designPoint!;
-      return { verdict, fixes: failed.map((f) => fixOf(f.cause, f)) };
+      const { designPoint } = slow.result!;
+      const { verdict, failed } = designPoint!;
+      const fixes = failed.map((f) => fixOf(f.cause, f));
+      return { verdict, node: nodeWithoutLoop(designPoint!), fixes };
     };
-    expect(fixesOf(openStage())).toEqual({ verdict: 'undetermined', fixes: [ADD_FEEDBACK] });
+    const missing = { verdict: 'undetermined', fixes: [ADD_FEEDBACK] };
+    expect(fixesOf(openStage())).toEqual({ ...missing, node: 'out' });
     expect(fixesOf(sheet(STAGE)).fixes).not.toContainEqual(ADD_FEEDBACK);
     // In a cascode stage, the voltages of two nodes have no solution together.
     const cascode = 'stages/cascode-cs-amp.json';
@@ -119,7 +150,19 @@ describe('the hints about a node that only output resistances hold', () => {
       ...file,
       imposed: { ...imposed, [feedback!.out]: 'find' },
     }));
-    expect(fixesOf(open)).toEqual({ verdict: 'undetermined', fixes: [ADD_FEEDBACK] });
+    expect(fixesOf(open)).toEqual({ ...missing, node: 'out' });
+    // The node of a block has no row in the sheet that holds the block.
+    const { feedback: _, imposed: __, ...stage } = wholeFile('stages/cs-amp-current-source-load');
+    const ports = { in: 'in', vbp: 'vbp', vdd: 'vdd' };
+    const parent = linesOfFile({
+      formatVersion: 3,
+      title: 'Parent',
+      imposed: { vdd: 1.8, in: 'find', vbp: 'find' },
+      blocks: [{ name: 'a', ref: 'stage', ports }],
+      sheets: [{ name: 'stage', sheet: { ...stage, ports: Object.keys(ports) } }],
+      params: [],
+    });
+    expect(fixesOf(parent)).toEqual({ ...missing, node: undefined });
   });
 });
 
