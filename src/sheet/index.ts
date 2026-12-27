@@ -507,8 +507,8 @@ const hasOneSolution = ({ res }: SweepSample): boolean =>
  *
  * To look for the other solutions of a sheet takes about a quarter of the time of a sample. So the samples at the
  * ends of each part of the range come first (SWEEP_PARTS). If the sheet has one solution at both ends of a part, it
- * is taken to have one between them too, and `sample` receives that as `hasOne`. A second solution that only a value
- * between two ends has is then not found.
+ * is taken to have one between them too, and `sample` receives that as `hasOne`. If this one misses something, the
+ * sheet still looks for others.
  */
 export function sweepOf(
   doc: LinedSheet,

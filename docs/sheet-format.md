@@ -1160,7 +1160,7 @@ Each sample has the verdict of the finished design with that number. A sample th
 
 A sweep does not say between which values the design passes. [The feasible range](#the-feasible-range-of-a-choice) gives that.
 
-A search can end at [several values](#several-values-that-meet-a-target), and to look for them takes time. So a sweep looks for them first at samples that are about a tenth of its range apart. Between two of these samples with one solution each, it calculates only that one. If the sheet has a second solution only between them, the sweep does not show it.
+A search can end at [several values](#several-values-that-meet-a-target), and to look for them takes time. So a sweep looks for them first at samples that are about a tenth of its range apart. Between two of these samples with one solution each, it calculates only the first one, and it looks for others where this one misses a target. If a second solution exists only between them, the sweep does not compare it where the first one passes or reads undetermined. It then does not show a second solution that the goal prefers.
 
 A sweep has a curve for each equation, each found value and each node voltage. Each transistor of the sheet has curves of `gm_id`, `W`, `id`, `vgs` and `vds`. Each other quantity that an equation or a requirement reads has one too. For a curve of `M1.cgg`, add an equation that reads it.
 
