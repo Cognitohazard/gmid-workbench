@@ -492,25 +492,67 @@ export interface HeldValue {
   readonly by?: string;
   /** The voltage with that input at the lowest and at the highest voltage of the sources. */
   readonly atEnds?: readonly [OpenLoop, OpenLoop];
+  /** The value nearest to it that the circuit gives, where it misses this one by less than the error of the tables.
+   *  The requirements are judged there. Null where they could not be calculated beside it, and absent where that
+   *  was not tried. */
+  readonly nearest?: number | null;
+  /** The inputs that a voltage nearer to it would need beyond the sources. */
+  readonly inputs?: readonly InputEnd[];
+}
+
+/** An input at the lowest or at the highest voltage of the sources. */
+export interface InputEnd {
+  readonly path: readonly string[];
+  readonly name: string;
+  readonly value: number;
+  readonly end: 'min' | 'max';
 }
 
 /** The required values without which the circuit can have an operating point, although it has none with them. The
  *  sheet has known sizes then, so the circuit does not depend on what is required of it. */
-export const heldIn = (c: Cause): readonly HeldValue[] =>
-  c.kind === 'no-crossing' || canHold(c) ? (c.data.held ?? []) : [];
+export const heldIn = (c: Cause): readonly HeldValue[] => (canHold(c) ? (c.data.held ?? []) : []);
 
-/** The causes that can prove that a circuit has no operating point. */
-type ProofCause = Extract<Cause, { kind: 'no-point' | 'no-solution' | 'impossible' | 'fails' }>;
+/** Whether an item says that a design misses the values that it requires by less than the error of the tables, and
+ *  nothing says yet what its other requirements do beside them. */
+export const isToJudgeBeside = (i: Item): i is Extract<Item, { readonly status: 'failed' }> =>
+  i.status === 'failed' &&
+  isWithinTableError(i.cause) &&
+  heldIn(i.cause).some(({ nearest }) => nearest === undefined);
 
-const canHold = (c: Cause): c is ProofCause =>
+/** Whether such an item says how far the circuit goes towards the required value. */
+export const isJudgedBeside = (i: Item): i is Extract<Item, { readonly status: 'failed' }> =>
+  i.status === 'failed' && heldIn(i.cause).some(({ nearest }) => nearest !== undefined);
+
+/** Such an item before its other requirements were judged beside the required value. */
+export function beforeJudged(i: Item): Item {
+  if (!isJudgedBeside(i)) return i;
+  const held = heldIn(i.cause).map(({ nearest: _, inputs: __, ...h }) => h);
+  return { ...i, cause: withHeld(i.cause, held) };
+}
+
+/** Whether a requirement can decide a verdict and does not hold at a point that is no operating point: it has no
+ *  number, or it fails with one that no design has. */
+export const isOpenBeside = (i: Item): boolean =>
+  i.kind === 'requirement' &&
+  (i.status === 'withheld' || i.status === 'failed') &&
+  !decidesNothing(i);
+
+/** The causes that can say that a circuit has no operating point. */
+type NoPointCause = Extract<
+  Cause,
+  { kind: 'no-point' | 'no-solution' | 'no-crossing' | 'impossible' | 'fails' }
+>;
+
+const canHold = (c: Cause): c is NoPointCause =>
   c.kind === 'no-point' ||
   c.kind === 'no-solution' ||
+  c.kind === 'no-crossing' ||
   c.kind === 'impossible' ||
   c.kind === 'fails';
 
-/** A proof with the required values that it rests on (heldIn). */
+/** Such a cause with the required values that it rests on (heldIn). */
 export const withHeld = (c: Cause, held: readonly HeldValue[]): Cause =>
-  canHold(c) ? ({ ...c, data: { ...c.data, held } } as ProofCause) : c;
+  canHold(c) ? ({ ...c, data: { ...c.data, held } } as NoPointCause) : c;
 
 /** Whether a proof leaves out voltages where a transistor would only be outside its region. The circuit can have an
  *  operating point there. The last thousandth of a range is no such part: the transistor has no V_DS there. */
@@ -771,6 +813,9 @@ export interface FailsData {
   /** The error of the margin, from the reads of the tables between their stored points (borderline.ts).
    *  Absent where it was not calculated. */
   readonly tableError?: MarginError;
+  /** The design has no operating point with this value, which it requires. The numbers here are those with the
+   *  nearest one that the circuit gives (HeldValue.nearest). They are none of the design. */
+  readonly at?: HeldValue;
   /** The circuit that it is about, where that is not the full circuit (SearchData.circuit). */
   readonly circuit?: 'simplified';
 }
@@ -1238,8 +1283,9 @@ export interface SampleStop {
 }
 
 /** Whether a miss has the numbers of its design: a requirement that fails, or a choice that was found outside
- *  its range. */
-export const isMeasured = (c: Cause): boolean => c.kind === 'fails' || isFoundOutside(c);
+ *  its range. A requirement can also fail beside a value that the design does not have. */
+export const isMeasured = (c: Cause): boolean =>
+  c.kind === 'fails' ? !c.data.at : isFoundOutside(c);
 
 /** Why a sample whose verdict is `v` has no numbers to measure; null where it has them. The items decide, and
  *  not the word: a non-compliant sheet can have a range end without an operating point, or a choice that no
@@ -1330,11 +1376,12 @@ export const incompleteOn = (items: readonly Item[]): Item[] =>
 
 /** Whether a requirement's own margin may be read: it holds, or it fails on the numbers it has. A
  *  requirement that gives no number, is not read or is withheld has no margin to show, and a miss that another
- *  operating point can meet is not the margin of the design. The one rule every reader of a requirement's margin
+ *  operating point can meet, or one beside a value that the design misses, is not the margin of the design. The one rule every reader of a requirement's margin
  *  applies, beside the point's verdict. */
 export const marginReadable = (i: Item): boolean =>
   i.kind === 'requirement' &&
-  (i.status === 'ok' || (i.status === 'failed' && !i.openBy && i.cause.kind === 'fails'));
+  (i.status === 'ok' ||
+    (i.status === 'failed' && !i.openBy && i.cause.kind === 'fails' && !i.cause.data.at));
 
 /** Whether every number of a run is there, from its items (incompleteOn). It answers completeness,
  *  not what the design is: a run where a hard requirement fails and a search also fails reads

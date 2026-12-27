@@ -13,6 +13,7 @@ import { typedBounds } from './bounds';
 import { asStated, isSimplified, type Circuit } from './circuit';
 import { componentId } from './currents';
 import { flatCircuit, sizedAt, wireAt, type FlatElement } from './flat';
+import type { LimitsBy } from './currentspan';
 import { axesOf, signsOf } from './forms';
 import { decomposeGraph } from './graph';
 import { add, atomPoly, constantOf, constPoly, replaced, scale, type Poly } from './linear';
@@ -21,9 +22,10 @@ import type { SizedCircuit } from './onepoint';
 import { openVoltages, type OpenVoltages } from './operatingpoints';
 import { currentId, ENDS, graphOf, Relations, type CircuitNode, type Relation } from './relations';
 import { sourceNodes } from './sources';
-import type { OpenLoop } from './states';
-import { GROUND, nodesOn, withDots } from './types';
+import type { InputEnd, OpenLoop } from './states';
+import { GROUND, nodesOn, PATH_SEP, withDots } from './types';
 import { unitOfRelation } from './units';
+import type { SizedLength } from './tableshift';
 import { nodeId } from './voltages';
 
 /** An entry in `required` of a sheet. */
@@ -66,18 +68,54 @@ export interface StatedCircuit {
    *  or a part of the circuit open. */
   readonly isOpenAt: (nodes: ReadonlySet<string>) => boolean;
   /** Whether the circuit can have an operating point with these of the entries, as far as the voltages of the nodes
-   *  `among` need it. Undefined where that is not known. */
+   *  `among` need it. Undefined where that is not known. The error of the tables counts, unless the limits are those
+   *  of the `table` as it is. */
   readonly canHaveOne: (
     entries: readonly RequiredEntry[],
     among?: ReadonlySet<string>,
+    limitsBy?: ProofLimits,
   ) => boolean | undefined;
-  /** The nodes that currents set the voltage of, in each part of the circuit that has no operating point with these
-   *  of the entries. */
-  readonly nodesWithout: (entries: readonly RequiredEntry[]) => readonly CircuitNode[];
+  /** Each part of the circuit that has no operating point with these of the entries. */
+  readonly partsWithout: (
+    entries: readonly RequiredEntry[],
+    limitsBy?: ProofLimits,
+  ) => PartsWithout;
   /** The output of a feedback loop without the loop, with the input at the lowest and at the highest voltage of
    *  the sources. Undefined where the circuit does not have exactly one operating point at each, and where the
    *  voltage to hold lies between the two, because they then don't show why the input can't give it. */
   readonly atEnds: (entry: RequiredEntry) => readonly [OpenLoop, OpenLoop] | undefined;
+  /** The value nearest to a required voltage with which the circuit can have an operating point, with `others` of
+   *  the entries, on the tables as they are and with each input between the sources. It is found to a tenth of its
+   *  distance. Undefined where the entry is not about voltages alone, where a value as near lies on the other side,
+   *  and where that is not known. */
+  readonly nearest: (
+    entry: RequiredEntry,
+    others: readonly RequiredEntry[],
+  ) => NearestValue | undefined;
+}
+
+/** How near a circuit comes to a required voltage. */
+export interface NearestValue {
+  readonly value: number;
+  /** How far inside of it the required voltage can lie at most, on tables that are off by their error. */
+  readonly inside: number;
+  /** The inputs that a nearer voltage would need beyond the sources. */
+  readonly inputs: readonly InputEnd[];
+}
+
+/** Whether the limits of the currents take in the error of the tables. */
+export type ProofLimits = Exclude<LimitsBy, 'in-table'>;
+
+/** The first distance from a required voltage that is tried, the smallest one that still counts, and how exact a long
+ *  one is, which shows in the third digit of the voltage [V]. */
+const NEAREST = { first: 1e-3, least: 1e-6, exact: 5e-4 };
+
+/** The parts of a circuit that have no operating point. */
+export interface PartsWithout {
+  /** Their nodes, as far as currents set the voltage of them. */
+  readonly nodes: readonly CircuitNode[];
+  /** The transistors at these nodes, by their paths. */
+  readonly devices: ReadonlyMap<string, SizedLength>;
 }
 
 const STATED = new WeakMap<Circuit, StatedCircuit>();
@@ -176,7 +214,7 @@ function statedIn(circuit: Circuit): StatedCircuit {
   });
 
   const sources = new Set(flat.levels.map(({ wire }) => wire));
-  const sized: Omit<SizedCircuit, 'lines' | 'ordered'> = {
+  const sized: Omit<SizedCircuit, 'lines' | 'notBelow'> = {
     ...{ flat, currentOf, sizedOn, ohmsOrVolts },
     held: new Set([...sources, ...flat.toFind.map(({ wire }) => wire)]),
     reach: (w) => {
@@ -185,20 +223,23 @@ function statedIn(circuit: Circuit): StatedCircuit {
     },
   };
   const voltageOf = (w: string): number | undefined => sized.reach(w)?.[0];
-  const ordered = flat.elements.flatMap((e) => {
+  const overSources = flat.elements.flatMap((e) => {
     const nodes = e.element.kind === 'I' && sourceNodes(flat, e, currentOf(e), voltageOf);
-    return nodes ? [nodes] : [];
+    return nodes ? [add(volt(nodes[0]), volt(nodes[1]), -1)] : [];
   });
   const opened = (
     entries: readonly RequiredEntry[],
-    limitsBy: 'table' | 'with-error',
-    reach = sized.reach,
+    limitsBy: ProofLimits,
+    { reach = sized.reach, notBelow = [] }: Partial<Pick<SizedCircuit, 'reach' | 'notBelow'>> = {},
   ): OpenVoltages | undefined => {
     if (isSimplified(circuit)) return undefined;
     const lines = [...others, ...currents, ...entries.map(({ line }) => line)].flatMap((x) =>
       x?.size ? [x] : [],
     );
-    return openVoltages({ ...sized, ordered, lines, reach }, limitsBy);
+    return openVoltages(
+      { ...sized, lines, reach, notBelow: [...overSources, ...notBelow] },
+      limitsBy,
+    );
   };
   const alone = opened([], 'table');
   const { low, high } = alone?.range ?? { low: NaN, high: NaN };
@@ -229,13 +270,86 @@ function statedIn(circuit: Circuit): StatedCircuit {
     ];
     return sizes.some((id) => open.has(id));
   };
+  // A search takes an input between the sources, so a design has it there. No current keeps it there.
+  const inSources = [...new Set(wires)]
+    .filter((w) => w !== GROUND && !rules.has(w))
+    .flatMap((w) => [
+      { w, value: low, end: 'min' as const, line: add(volt(w), constPoly(low), -1) },
+      { w, value: high, end: 'max' as const, line: add(constPoly(high), volt(w), -1) },
+    ]);
+  type InSources = (typeof inSources)[number];
+  const inputEnd = ({ w, value, end }: InSources): InputEnd => {
+    const { sheet, name } = all.nodes.get(w)!;
+    return { path: sheet.split(PATH_SEP).slice(0, -1), name: nodeVoltageName(name), value, end };
+  };
+  const nearest: StatedCircuit['nearest'] = ({ value, line }, others) => {
+    const isVoltage = line && [...line.keys()].every((x) => x === '' || wires.includes(x));
+    if (value === undefined || !isVoltage) return undefined;
+    /** Whether there is no operating point with a voltage in this range beside the required one. */
+    const isEmpty = (
+      from: number,
+      to: number,
+      kept = inSources,
+      limitsBy: ProofLimits = 'table',
+    ): boolean => {
+      const inRange = [
+        ...(from > -Infinity ? [add(line, constPoly(from), -1)] : []),
+        ...(to < Infinity ? [add(constPoly(to), line, -1)] : []),
+      ];
+      const open = opened(others, limitsBy, {
+        notBelow: [...inRange, ...kept.map(({ line }) => line)],
+      });
+      return open?.canHaveOne(wires) === false && !open.isOpenAt(wires);
+    };
+    // The required value has none, so the range around it is widened until it can have one.
+    let [none, some] = [0, NEAREST.first];
+    for (; isEmpty(-some, some); some *= 2) {
+      if (some > high - low) return undefined;
+      none = some;
+    }
+    while (some > NEAREST.least && some - none > Math.min(some / 10, NEAREST.exact)) {
+      const middle = (none + some) / 2;
+      if (isEmpty(-middle, middle)) none = middle;
+      else some = middle;
+    }
+    // The fewest inputs that have to pass the sources for a nearer value.
+    let past = isEmpty(-none, none, []) ? [] : inSources;
+    for (const one of past) {
+      const rest = past.filter((other) => other !== one);
+      const kept = inSources.filter((other) => !rest.includes(other));
+      if (!isEmpty(-none, none, kept)) past = rest;
+    }
+    // One side alone can turn out empty just at its end, so the range is widened a little more then.
+    let sides: number[] = [];
+    for (let i = 0, by = some - none; i < 5 && !sides.length; i++, none = some, some += by, by *= 2)
+      sides = [some, -some].filter((by) => !isEmpty(Math.min(by, -none), Math.max(by, none)));
+    const [by] = sides;
+    if (sides.length !== 1) return undefined;
+    // The error of the tables moves the end past the required value, which then lies this far inside.
+    let [inside, beyond] = [0, NEAREST.first];
+    const isBeyond = (at: number): boolean =>
+      by > 0
+        ? isEmpty(-Infinity, -at, inSources, 'with-error')
+        : isEmpty(at, Infinity, inSources, 'with-error');
+    for (; !isBeyond(beyond); beyond *= 2) {
+      if (beyond > high - low) return undefined;
+      inside = beyond;
+    }
+    while (beyond > NEAREST.least && beyond - inside > beyond / 10) {
+      const middle = (inside + beyond) / 2;
+      if (isBeyond(middle)) beyond = middle;
+      else inside = middle;
+    }
+    return { value: value + by, inside: beyond, inputs: past.map(inputEnd) };
+  };
   const answers = new Map<string, boolean | undefined>();
   /** The output of a feedback loop at the two ends of its input (atEnds). */
   const outputsOf = ({ value = NaN, loop }: RequiredEntry, rest: readonly RequiredEntry[]) => {
     if (!loop) return undefined;
     const { input, output } = loop;
     const at = (v: number): OpenLoop[] => {
-      const open = opened(rest, 'table', (w) => (w === input ? [v, v] : sized.reach(w)));
+      const reach: SizedCircuit['reach'] = (w) => (w === input ? [v, v] : sized.reach(w));
+      const open = opened(rest, 'table', { reach });
       const found = open?.given.has(output) ? open.pointsAlone([output]) : undefined;
       const [point, other] = found?.isAll ? found.points : [];
       return point && !other ? [{ input: v, output: point.get(output)!.at }] : [];
@@ -247,10 +361,14 @@ function statedIn(circuit: Circuit): StatedCircuit {
     return [atLow, atHigh] as const;
   };
   const ends = new Map<RequiredEntry, ReturnType<typeof outputsOf>>();
-  const canHaveOne: StatedCircuit['canHaveOne'] = (entries, among = new Set(wires)) => {
-    const key = [...entries.map(({ path, name }) => path + name), '', ...among].join();
+  const canHaveOne: StatedCircuit['canHaveOne'] = (
+    entries,
+    among = new Set(wires),
+    limitsBy = 'with-error',
+  ) => {
+    const key = [limitsBy, ...entries.map(({ path, name }) => path + name), '', ...among].join();
     if (!answers.has(key)) {
-      const open = opened(entries, 'with-error');
+      const open = opened(entries, limitsBy);
       const answer = open?.canHaveOne([...among]);
       // A node can lie outside the range that was tried.
       const isProof = answer !== false || !open?.isOpenAt([...among]);
@@ -267,15 +385,23 @@ function statedIn(circuit: Circuit): StatedCircuit {
     range: [low, high],
     isOpenAt: (nodes) => !!alone?.isOpenAt([...nodes]),
     canHaveOne,
-    nodesWithout: (entries) =>
-      [...rules.keys()]
-        .filter((w) => isSet(w) && canHaveOne(entries, new Set([w])) === false)
-        .map((w) => all.nodes.get(w)!),
+    partsWithout: (entries, limitsBy) => {
+      const without = [...rules.keys()].filter(
+        (w) => isSet(w) && canHaveOne(entries, new Set([w]), limitsBy) === false,
+      );
+      const devices = flat.devices.flatMap((device) => {
+        const [{ name, at, on }, { table, L }] = [device, sizedOn(device)];
+        const isAmong = [on.d, on.g, on.s].some((w) => without.includes(w));
+        return isAmong && table ? [[at.path, { device: name, table, L }] as const] : [];
+      });
+      return { nodes: without.map((w) => all.nodes.get(w)!), devices: new Map(devices) };
+    },
     atEnds: (entry) => {
       // Without the loop, nothing says what the output is.
       const rest = required.filter((x) => x !== entry);
       if (!ends.has(entry)) ends.set(entry, outputsOf(entry, rest));
       return ends.get(entry);
     },
+    nearest,
   };
 }

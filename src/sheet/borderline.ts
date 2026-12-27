@@ -14,8 +14,13 @@ import { endVerdict, listedReports, runVerdict } from './items';
 import type { LinedSheet } from './lines';
 import { mostApartFirst } from './severalpoints';
 import {
+  heldIn,
+  isOpenBeside,
   isToCompare,
+  isToJudgeBeside,
   isWithinTableError,
+  pointerTo,
+  withHeld,
   type Item,
   type MarginError,
   type SeveralPointsData,
@@ -25,6 +30,7 @@ import {
   errorsAt,
   failsOf,
   rangeMissOf,
+  type BesideRequired,
   type PointRun,
   type PointTableErrors,
 } from './tableerror';
@@ -64,7 +70,12 @@ export function comparedWithTable(
     return {
       leavesPoint: errors.leavesPoint,
       ...(notCompared
-        ? { items: withOthers(withMargins(point.items, errors), point, errors) }
+        ? {
+            items: withBeside(
+              withOthers(withMargins(point.items, errors), point, errors),
+              errors.beside,
+            ),
+          }
         : {}),
     };
   };
@@ -148,6 +159,36 @@ function withOthers(
     ];
   }
   return own;
+}
+
+/** The items of a design that just misses a required value, with what its other requirements do beside it. */
+function withBeside(items: Item[], beside: PointTableErrors['beside']): Item[] {
+  const miss = items.find(isToJudgeBeside);
+  if (!miss || !items.some(isOpenBeside)) return items;
+  // Without an answer the other requirements stay without a number, and the reason says so.
+  const none: BesideRequired = { nearest: null, fails: [], errors: {} };
+  const { nearest, inputs = [], fails, errors } = beside ?? none;
+  const known = new Map(fails.map((i) => [checkKey(i), i.data]));
+  return items.map((i): Item => {
+    if (isToJudgeBeside(i)) {
+      const held = heldIn(i.cause).map((h) => ({
+        ...{ ...h, nearest },
+        ...(inputs.length ? { inputs } : {}),
+      }));
+      return { ...i, cause: withHeld(i.cause, held) };
+    }
+    if (!isOpenBeside(i)) return i;
+    const { kind, path, name } = i;
+    const at = { kind, path, name };
+    const [own, clear] = [failsOf(i), known.get(checkKey(i))];
+    if (clear) return { ...at, status: 'failed', cause: { kind: 'fails', data: clear } };
+    if (!own) return i;
+    // No operating point has this number, so without an error it says nothing.
+    const tableError = errors[checkKey(i)];
+    return tableError
+      ? { ...at, status: 'failed', cause: { kind: 'fails', data: { ...own, tableError } } }
+      : { ...at, status: 'withheld', on: [pointerTo(miss)] };
+  });
 }
 
 /** Where the held design gives no number, nothing is known of its error, and the miss decides. */

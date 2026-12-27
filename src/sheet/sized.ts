@@ -507,7 +507,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
 // ---------------------------------------------------------------------------------------------
 
 /** The sheet with each of its sheets replaced by what `to` gives for it, from the innermost one out. */
-function mapSheets(
+export function mapSheets(
   sheet: LinedSheet,
   to: (sheet: LinedSheet, path: string) => LinedSheet,
   path = '',

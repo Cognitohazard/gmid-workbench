@@ -189,8 +189,8 @@ export function openVoltages(
     const terms = new TermList(circuit, volts, names, limitsBy);
     const known = sumsWith(needed);
     const own = names.map((x) => known.indexOf(sumOf(x)));
-    const apart = (circuit.ordered ?? [])
-      .map(([high, low]) => add(formOf(high), formOf(low), -1))
+    const apart = (circuit.notBelow ?? [])
+      .map((form) => replaced(form, (w) => (w === '' ? undefined : formOf(w))))
       .filter((form) => [...form.keys()].every((x) => x === '' || needed.has(x)));
     const problem: Problem = {
       values,

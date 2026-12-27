@@ -147,3 +147,60 @@ test('borderline: a value has one error in the line, in its row and in its equat
   ).toBeLessThanOrEqual(0);
   await expect(design).toBeVisible();
 });
+
+// M1 takes the gate of M2 up to the supply, and M2 then takes V(out) down to 337 mV. With the error between two
+// stored lengths, it can be 330 mV.
+test('borderline: a requirement that clearly fails beside a voltage that is just missed decides', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const transistor = (name: string, d: string, g: string, sizes: object) => ({
+    ...{ name, type: 'n', d, g, s: 'gnd', b: 'gnd', region: 'none' },
+    ...sizes,
+  });
+  const sheet = await open(
+    page,
+    {
+      ...{ formatVersion: 3, title: 'Two stages', imposed: { vdd: 1, in: 'find' } },
+      transistors: [
+        transistor('M1', 'x', 'in', { L: 5e-7, W: 5e-6 }),
+        transistor('M2', 'out', 'x', { L: 3e-7, W: 2e-6 }),
+      ],
+      elements: [
+        { name: 'R1', kind: 'R', between: ['vdd', 'x'], value: 1e4 },
+        { name: 'R2', kind: 'R', between: ['vdd', 'out'], value: 1e3 },
+      ],
+      required: { 'V(out)': 0.33 },
+      equations: [{ name: 'gm1', expr: 'M1.gm', unit: 'S' }],
+      checks: [{ id: 'gm1', label: 'gm1', kind: 'critical', lhs: 'gm1', op: '>=', rhs: 1e-15 }],
+    },
+    [table(N)],
+  );
+  const { panel, design, line, row, type } = sheet;
+  await expect(badge(sheet)).toHaveText('◐ borderline');
+  await expect(line).toHaveText(
+    /^Borderline\sat\stt\s*◐\sno\soperating\spoint\sfound\swith\sV\(out\)\s=\s0\.33\sV,\sbut\sthe\stable\serror\sallows\sone/,
+    { useInnerText: true },
+  );
+  await expect(row('checks.0')).toContainText('?');
+  await expect(row('checks.0')).not.toContainText('V(out)');
+
+  await type('gm1', '1m');
+  await expect(badge(sheet)).toHaveText('✗ non-compliant');
+  const miss = String.raw`✗\sgm1\s[\d.]+\s[a-zµ]?S\s/\s1\smS\s−100\s%\sat\sV\(out\)\s=\s0\.337\sV`;
+  await expect(line).toHaveText(new RegExp(String.raw`^Non-compliant\sat\stt\s*${miss}`), {
+    useInnerText: true,
+  });
+  // The number stands only at the requirement, with the voltage beside it.
+  await expect(row('checks.0').locator('[data-beside]')).toHaveText('at V(out) = 0.337 V');
+  await expect(row('equations.0')).not.toContainText(/\dS|\d\s[a-zµ]?S/);
+  await expect(panel.locator('[data-warnings]')).toHaveCount(0);
+  await expect(design).not.toContainText('table error not calculated');
+
+  await panel.locator('.sexpmenu summary').click();
+  await panel.locator('[data-copy-results]').click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied.replace(/\u00a0/g, ' ')).toMatch(/^# not met: gm1 .* at V\(out\) = 0\.337 V$/m);
+  expect(copied).not.toMatch(/^gm1\t/m);
+});
