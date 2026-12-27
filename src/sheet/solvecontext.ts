@@ -112,7 +112,8 @@ export interface Unknown extends Solved {
   /** The smallest magnitude the param takes in its range, which the tolerance is never finer
    *  than a fraction of: the span where the range reaches zero (see tolAt). */
   readonly least: number;
-  /** For the voltage of a node, the range that the nodes around it permit (rangesOfTree). */
+  /** For the voltage of a node, the range that the nodes around it permit (rangesOfTree). Undefined where a source
+   *  can take it past them. */
   readonly permits?: readonly [number, number];
 }
 

@@ -30,8 +30,8 @@ import { add, atomPoly, constantOf, constPoly, rankOf, replaced, scale, type Pol
 import { isSwitch } from './lines';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
-import { decomposeGraph, reach } from './graph';
-import { canPullUp } from './sources';
+import { decomposeGraph } from './graph';
+import { followersOf, pulledUp } from './sources';
 import type { DeviceTable } from '../types';
 import { nodesOn, GROUND, type DeviceNodes } from './types';
 
@@ -399,7 +399,6 @@ function sourceRange(
   joins: readonly Join[],
   rules: ReturnType<typeof nodeRules>,
 ): Range & { readonly isAbove: boolean; readonly open: ReadonlySet<string> } {
-  const { devices, elements, unsupported } = flat;
   const bySources = new Map(forms);
   put(
     joins.map(({ line }) => line),
@@ -419,20 +418,12 @@ function sourceRange(
     ...[...rules].flatMap(([w, { rule }]) =>
       (rule === 'fed' || held.has(w)) && !rangeAt(w) ? [w] : [],
     ),
-    ...elements.flatMap((e) =>
-      e.element.kind === 'I' && canPullUp(flat, e, currentOf(e), (w) => rangeAt(w)?.[0])
-        ? [e.from, e.to]
-        : [],
-    ),
+    ...pulledUp(flat, currentOf, (w) => rangeAt(w)?.[0]),
   ];
-  // No current moves a node that a source holds, so none of the others follows another one across it.
-  const joined = [
-    ...devices.map(({ on }) => [on.d, on.s]),
-    ...elements.map(({ from, to }) => [from, to]),
-    ...unsupported.map(({ currentAt }) => currentAt),
-  ].map((of) => of.filter((w) => voltsAt(w) === undefined));
-  const open = reach([...above, ...unsupported.flatMap(({ currentAt }) => currentAt)], (w) =>
-    joined.flatMap((of) => (of.includes(w) ? of : [])),
+  const open = followersOf(
+    flat,
+    [...above, ...flat.unsupported.flatMap(({ currentAt }) => currentAt)],
+    (w) => voltsAt(w) !== undefined,
   );
   return {
     low: Math.min(...known) - beyond,

@@ -7,7 +7,7 @@
 
 import { isSimplified, type Circuit } from './circuit';
 import { circuitOfVoltages, type FromNode } from './driven';
-import { farthestOutside, lackingAxis, type LimitsBy, type Range } from './currentspan';
+import { farthestOf, farthestOutside, lackingAxis, type LimitsBy, type Range } from './currentspan';
 import type { OutsideTable } from '../types';
 import {
   openVoltages,
@@ -171,7 +171,7 @@ function outsideOf(
 ): OutsideTable | undefined {
   const inTable = openedFor(circuit, among, 'in-table')?.open.pointsFor(nodes);
   if (!inTable?.isAll || inTable.points.length) return undefined;
-  return open.someLeft(nodes).flatMap((at) => outsideAmong(devices, at))[0];
+  return outsideAmong(devices, open.someLeft(nodes));
 }
 
 /** The voltage of a transistor that is outside its table at a place where the circuit can have an operating point
@@ -183,20 +183,25 @@ export function beyondTables(
   const { open, ways } = openedFor(circuit, among)!;
   const nodes = [...ways.values()].map(({ node }) => node);
   const devices = nodes.flatMap((node) => open.partOf(node).devices);
-  const [outside] = open.someLeft(nodes).flatMap((at) => outsideAmong(devices, at));
+  const outside = outsideAmong(devices, open.someLeft(nodes));
   return outside ? { outside } : {};
 }
 
-/** The voltages of some transistors that lie outside their tables, with the nodes of the circuit at `at`. */
+/** The voltage of some transistors that lies the farthest outside its table, with the nodes of the circuit at one of
+ *  the `places`. */
 const outsideAmong = (
   devices: CircuitPart['devices'],
-  at: ReadonlyMap<string, number>,
-): OutsideTable[] =>
-  devices.flatMap(({ device, on, ...of }): OutsideTable[] => {
-    const [d, g, s, b] = nodesOn(on).map((w) => at.get(w) ?? NaN);
-    const read = farthestOutside(of, { d, g, s, b });
-    return read ? [{ device, ...read }] : [];
-  });
+  places: readonly ReadonlyMap<string, number>[],
+): OutsideTable | undefined =>
+  farthestOf(
+    places.flatMap((at) =>
+      devices.flatMap(({ device, on, ...of }): OutsideTable[] => {
+        const [d, g, s, b] = nodesOn(on).map((w) => at.get(w) ?? NaN);
+        const read = farthestOutside(of, { d, g, s, b });
+        return read ? [{ device, ...read }] : [];
+      }),
+    ),
+  );
 
 /**
  * Why a sheet has no numbers at one of the operating points that sizedVoltages gives: the voltage of a transistor that
@@ -219,11 +224,13 @@ export function outsideAtPoint(
   if (!of || !found) return undefined;
   const at = new Map([...found].map(([w, voltage]) => [w, voltage.at]));
   const past = [...of.ways].flatMap(([name, { node }]) => {
-    const [outside] = outsideAmong(of.open.partOf(node).devices, at);
+    const outside = outsideAmong(of.open.partOf(node).devices, [at]);
     return outside ? [{ name, outside }] : [];
   });
-  if (!past.length) return undefined;
-  return { names: past.map(({ name }) => name), outside: past[0].outside, range: of.open.range };
+  const farthest = farthestOf(past.map(({ outside }) => outside));
+  return (
+    farthest && { names: past.map(({ name }) => name), outside: farthest, range: of.open.range }
+  );
 }
 
 /**

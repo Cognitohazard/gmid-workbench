@@ -584,6 +584,19 @@ export const lackingAxis = ({
     (name) => !table.grid.axes.some((a) => a.name === name && a.values.length > 1),
   );
 
+/** How far a voltage lies outside what a table holds of it, in volts. Less than zero is inside. */
+const outsideBy = ({ asked, held }: Pick<OutsideTable, 'asked' | 'held'>): number =>
+  Math.max(held[0] - asked, asked - held[1]);
+
+/** The one of some voltages that is the farthest outside its table. Two that are equally far go by the name of their
+ *  transistor, so that the order of a file changes nothing. */
+export const farthestOf = (found: readonly OutsideTable[]): OutsideTable | undefined =>
+  found.reduce<OutsideTable | undefined>((best, x) => {
+    const more = best ? outsideBy(x) - outsideBy(best) : Infinity;
+    const isBefore = Math.abs(more) <= EDGE && x.device < best!.device;
+    return more > EDGE || isBefore ? x : best;
+  }, undefined);
+
 /** The voltage of a transistor that is the farthest outside its table while its nodes are at `at`, as the table
  *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward, because no table
  *  holds that. The V_GS of a switch that is off can be outside, because its current is known there too (off.ts). */
@@ -606,10 +619,10 @@ export function farthestOutside(
     if (values.length < 2 || (isOff && quantity === 'vgs')) return [];
     const asked = volts[quantity];
     const held: [number, number] = [Math.min(...values), Math.max(...values)];
-    return [{ by: Math.max(held[0] - asked, asked - held[1]), read: { quantity, asked, held } }];
+    return [{ quantity, asked, held }];
   });
-  const [farthest] = reads.sort((a, b) => b.by - a.by);
-  return farthest?.by > EDGE ? farthest.read : undefined;
+  const [farthest] = reads.sort((a, b) => outsideBy(b) - outsideBy(a));
+  return farthest && outsideBy(farthest) > EDGE ? farthest : undefined;
 }
 
 /** A table as a transistor of `polarity` reads it, or undefined where it does not say which way its voltages count.
