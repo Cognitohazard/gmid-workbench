@@ -13,6 +13,9 @@ import { sidesOf } from './checks';
 import { conductancesOf } from './foundpoint';
 import { answered, evaluatePartly, type HeldDesign, type Tables } from './held';
 import type { HeldNodes, MovedNode } from './loose';
+import { nearestDesigns, type DesignBeside } from './nearest';
+import { levelOf } from './required';
+import { blockFor } from './solvecontext';
 import type { WeakValue } from './weak';
 import { withOwnLength } from './proofmargin';
 import { statedBy } from './setters';
@@ -21,7 +24,10 @@ import {
   decidesNothing,
   hasNumber,
   isFoundOutside,
+  isToJudgeBeside,
+  isUnjudged,
   type FailsData,
+  type HeldValue,
   type Item,
   type ItemRef,
   type OutsideRangeData,
@@ -93,6 +99,17 @@ export interface PointTableErrors {
   readonly listed?: number;
   /** The errors at the other operating points that wait for them (ListedPoint.toCompare). */
   readonly others?: readonly (PointTableErrors & { readonly listed: number })[];
+  /** What the design does beside the required values that it just misses (isToJudgeBeside). */
+  readonly beside?: BesideRequired;
+}
+
+/** A design with the nearest value that its circuit gives in place of a required one (nearest.ts). */
+export interface BesideRequired {
+  /** Null where it was not found, and where the design misses several values together. */
+  readonly nearest: number | null;
+  /** The critical requirements that fail there clearly: by more than the error of the tables and than the change of
+   *  the margin over the miss together. */
+  readonly fails: readonly (ItemRef & { readonly data: FailsData })[];
 }
 
 /** Every number of one evaluation that can carry an error, by the names PointTableErrors uses. */
@@ -256,11 +273,54 @@ function solvedAt(
  * numbers that it gives.
  */
 export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors {
-  const own = errorsOf(design, point);
+  const { items = [] } = point;
+  const isBeside = items.some(isToJudgeBeside);
+  const answer = errorsOf(design, point);
+  // A design that just misses a required value has no operating point, so nothing of it was calculated a second time.
+  const own = isBeside && answer === NO_ANSWER ? { ...answer, gaps: [] } : answer;
   const others = (point.operatingPoints?.points ?? []).flatMap(({ toCompare }, listed) =>
     toCompare ? [{ ...errorsOf(design, atListed(point, listed)), listed }] : [],
   );
-  return others.length ? { ...own, others } : own;
+  const beside = isBeside && items.some(isUnjudged) ? besideRequired(design, point) : undefined;
+  return { ...own, ...(others.length ? { others } : {}), ...(beside ? { beside } : {}) };
+}
+
+/** The largest of some errors, of which there is one at least. */
+const largest = <E extends TableError>(errors: readonly E[]): E =>
+  errors.reduce((most, e) => (e.error > most.error ? e : most));
+
+/** The requirements of a design that fail clearly beside the required value that it just misses. */
+function besideRequired(design: HeldDesign, { set, items = [] }: PointRun): BesideRequired {
+  const found = nearestDesigns(design, set, items);
+  if (!found) return { nearest: null, fails: [] };
+  const { entry, nearest, further } = found;
+  const { value } = nearest;
+  const missesOf = ({ res }: DesignBeside) =>
+    (res.items ?? []).flatMap((i) => {
+      const data = i.kind === 'requirement' && !decidesNothing(i) ? failsOf(i) : undefined;
+      return data ? [{ kind: i.kind, path: i.path, name: i.name, data }] : [];
+    });
+  const inside = new Map(missesOf(further).map((i) => [checkKey(i), i.data]));
+  const misses = missesOf(nearest).filter((i) => inside.has(checkKey(i)));
+  if (!misses.length) return { nearest: value, fails: [] };
+  const marginsOf = ({ design, res }: DesignBeside) => errorsOf(design, { ...res, set }).checks;
+  const own = marginsOf(nearest);
+  // A shift of the tables can take the operating point away here. The error further inside has that shift too.
+  const isPart = misses.some((i) => own[checkKey(i)]?.margin.gaps?.length);
+  const all = isPart ? [own, marginsOf(further)] : [own];
+  const fails = misses.flatMap(({ data, ...i }) => {
+    const errors = all.flatMap((of) => of[checkKey(i)]?.margin ?? []);
+    const tableError = errors.length === all.length ? largest(errors) : undefined;
+    const change = Math.abs(inside.get(checkKey(i))!.margin - data.margin);
+    if (!tableError || !(Math.abs(data.margin) > tableError.error + change)) return [];
+    const { name, unit, value: required } = entry;
+    const at: HeldValue = {
+      ...{ path: blockFor([levelOf(i)])(entry.path), name, value: required, nearest: value },
+      ...(unit ? { unit } : {}),
+    };
+    return [{ ...i, data: { ...data, tableError, at } }];
+  });
+  return { nearest: value, fails };
 }
 
 /** A point of a design at the operating point `listed` of its list, in place of the one that the sheet shows. */
@@ -348,7 +408,7 @@ function errorsOf(design: HeldDesign, point: PointRun): PointTableErrors {
   const ofValues = Object.fromEntries([...values].map(valueError));
   const rangeError = ([key, places]: [string, readonly string[]]): [string, TableError][] => {
     const all = places.flatMap((name) => ofValues[name] ?? []);
-    return all.length ? [[key, all.reduce((most, e) => (e.error > most.error ? e : most))]] : [];
+    return all.length ? [[key, largest(all)]] : [];
   };
   const errors: PointTableErrors = {
     values: ofValues,

@@ -21,6 +21,8 @@ import {
   isMeasured,
   isOneOfSeveral,
   isToCompare,
+  isToJudgeBeside,
+  isUnjudged,
   isWithinTableError,
   rootsFirst,
   setOf,
@@ -210,7 +212,8 @@ const missesRule: VerdictRule = (_items, failed) => {
   const misses = failed.filter(
     (f) =>
       ofRequired.has(f) ||
-      ((isMeasured(f.cause) || isLimit(f.cause)) && !isWithinTableError(f.cause)),
+      ((f.cause.kind === 'fails' || isMeasured(f.cause) || isLimit(f.cause)) &&
+        !isWithinTableError(f.cause)),
   );
   return misses.length
     ? {
@@ -240,7 +243,13 @@ const borderlineRule: VerdictRule = (items, failed) => {
   return failed.length &&
     failed.every((f) => isWithinTableError(f.cause)) &&
     items.every((i) => i.status !== 'withheld' || i.on.every((o) => !o.frame && isAmong(o)))
-    ? { verdict: 'borderline', failed }
+    ? {
+        verdict: 'borderline',
+        failed,
+        ...(items.some(isToJudgeBeside) && items.some(isUnjudged)
+          ? { notCompared: true as const }
+          : {}),
+      }
     : undefined;
 };
 

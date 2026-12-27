@@ -361,6 +361,7 @@ applies decides:
 | The sized design has no operating point at a corner.                                 | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V`                                                                          |
 | The circuit cannot give a required voltage.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V`                                                            |
 | The circuit cannot give a required current.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point with ID of M5 = 10 mA`                                                                    |
+| A requirement fails beside a required voltage that is just missed.                   | `✗ non-compliant`      | `Non-compliant at tt · ✗ gm1 141.5 µS / 155 µS −9 % at V(out) = 0.28 V`                                                               |
 | No operating point has every transistor in its region.                               | `✗ non-compliant`      | `Non-compliant at tt: No V(out) meets V(out) = V(in) − V_GS of transistor M1.` The proof stands under `why` and names the transistor. |
 | A corner has no answer, or was not calculated.                                       | `? undetermined`       | `Undetermined at CM_dc = 0.95 V`, then the reason                                                                                     |
 | What fails misses by less than the table error.                                      | `◐ borderline`         | `Borderline at tt · ◐ Av 23.69 dB ± 0.44 dB / 23.75 dB −1 % · simulate M1 at L = 300 nm to find out`                                  |
@@ -431,6 +432,12 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   one of the points (see [several operating points](#several-operating-points)). Where the tool found no
   node voltage or no operating point, the line says so, for example
   `Borderline at tt · ◐ no V(tail) found, but the table error allows one`.
+- **A required voltage that is just missed** leaves the design without an operating point, so its numbers are
+  hatched. Under `why`, two lines say how far the circuit goes: `The circuit gives V(out) down to 0.28 V. The table
+  error allows 0.25 V.` A requirement that clearly fails at 0.28 V makes the design non-compliant. Only
+  such a requirement has a number, and `at V(out) = 0.28 V` stands under it. The same words follow the miss in the
+  line, in the corner table, in the chip of a corner and in the copied results. The reader then never takes the
+  number for one of the design.
 - **A verdict that waits for the table error** reads `Calculating`, and the badge reads `— calculating`. The
   numbers, the ✗ and the red margin of the row show at once, because they are calculated. Only a miss that the
   error can still change waits, so a final verdict never changes by itself. A screen reader hears only the final

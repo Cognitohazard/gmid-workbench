@@ -14,8 +14,12 @@ import { blockLists, endVerdict, runVerdict } from './items';
 import type { LinedSheet } from './lines';
 import { mostApartFirst } from './severalpoints';
 import {
+  heldIn,
   isToCompare,
+  isToJudgeBeside,
+  isUnjudged,
   isWithinTableError,
+  withHeld,
   type Item,
   type MarginError,
   type SeveralPointsData,
@@ -64,7 +68,12 @@ export function comparedWithTable(
     return {
       leavesPoint: errors.leavesPoint,
       ...(notCompared
-        ? { items: withOthers(withMargins(point.items, errors), point, errors) }
+        ? {
+            items: withBeside(
+              withOthers(withMargins(point.items, errors), point, errors),
+              errors.beside,
+            ),
+          }
         : {}),
     };
   };
@@ -148,6 +157,23 @@ function withOthers(
     ];
   }
   return own;
+}
+
+/** The items of a design that just misses a required value, with the requirements that fail clearly beside it. */
+function withBeside(items: Item[], beside: PointTableErrors['beside']): Item[] {
+  if (!items.some(isToJudgeBeside) || !items.some(isUnjudged)) return items;
+  // Without an answer the other requirements stay without a number, and the reason says so.
+  const { nearest, fails } = beside ?? { nearest: null, fails: [] };
+  const known = new Map(fails.map((i) => [checkKey(i), i.data]));
+  return items.map((i): Item => {
+    if (isToJudgeBeside(i)) {
+      const held = heldIn(i.cause).map((h) => ({ ...h, nearest }));
+      return { ...i, cause: withHeld(i.cause, held) };
+    }
+    const data = isUnjudged(i) ? known.get(checkKey(i)) : undefined;
+    const { kind, path, name } = i;
+    return data ? { kind, path, name, status: 'failed', cause: { kind: 'fails', data } } : i;
+  });
 }
 
 /** Where the held design gives no number, nothing is known of its error, and the miss decides. */

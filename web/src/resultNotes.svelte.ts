@@ -5,8 +5,12 @@
 
 import {
   sameCondition,
+  checkSideText,
+  failsBrief,
+  lineText,
   nodeVoltageName,
   isFingerProblem,
+  isJudgedBeside,
   isProof,
   isProofOfKnown,
   namingRangeEnds,
@@ -110,7 +114,7 @@ export function resultNotes(o: {
     o.tables,
   );
   const { saidAtField, unitOf, worstAt } = o.words;
-  const { endNames, sizedDesign } = $derived(o.words);
+  const { endNames, sizedDesign, missed } = $derived(o.words);
   const { openPoints, verdictPlace, outdatedText } = $derived(o.verdict);
   const values = $derived(o.values());
   const rows = $derived(files.rows);
@@ -128,6 +132,8 @@ export function resultNotes(o: {
     const told = [
       ...failed.filter(toldInFull),
       ...(result?.designPoint?.failed ?? []).filter(saidAtField),
+      // The "why" of a requirement that was judged beside a required value tells how far the circuit goes to it.
+      ...(missed.some(({ fails }) => fails?.at) ? items.filter(isJudgedBeside) : []),
     ].flatMap((f) => itemAt(items, f) ?? []);
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a new set for each result
     return new Set(allWarn.filter((w) => told.some((i) => tellsFinding(i, items, w))));
@@ -304,6 +310,14 @@ export function resultNotes(o: {
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
       ...[...shownWarnings, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
+      // Such a number is none of the design, so it is not in the list below.
+      ...missed.flatMap(({ ref, fails }) =>
+        fails?.at
+          ? [
+              `# not met: ${lineText(failsBrief(fails, ref, (x) => checkSideText(shownSheet, ref.name, x)))}`,
+            ]
+          : [],
+      ),
       // The text has no row beside a note, so the note names its value.
       ...infoNotes.map((w) => `# note: ${isInRow(w) ? `${w.location}: ` : ''}${noteText(w)}`),
       ...(unitsNote ? [`# note: ${unitsNote}`] : []),

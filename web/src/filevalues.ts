@@ -16,7 +16,11 @@ import {
   fingerText,
   formatDisplay,
   headroomOfRuns,
+  besideText,
   heldIn,
+  isWithinTableError,
+  lineText,
+  nearestLines,
   isProof,
   leastHeadroomsOf,
   millivoltText,
@@ -39,6 +43,7 @@ import {
   type ConditionKey,
   type ConditionRun,
   type DeviceHeadroom,
+  type FailsData,
   type Headroom,
   type QAWarning,
   type Item,
@@ -808,27 +813,70 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
+  /** A requirement that fails at a point without a design, as it was calculated beside a value that the design just
+   *  misses. */
+  function failsBeside(id: string, at: ErrorPoint): FailsData | undefined {
+    const items = resultAt(runs, at)?.items ?? [];
+    const item = items.find((i) => i.kind === 'requirement' && !i.path.length && i.name === id);
+    const data = item?.status === 'failed' && item.cause.kind === 'fails' && item.cause.data;
+    return data && data.at ? data : undefined;
+  }
+  const besidePoint = (row: RequirementRow, data: FailsData, at: ErrorPoint): RequirementPoint => ({
+    value: data.lhs,
+    valueHtml:
+      data.transistor === undefined
+        ? valueText(row, data.lhs, at.key)
+        : escapeHtml(millivoltText(data.lhs)),
+    marginHtml: escapeHtml(checkMarginText(data)),
+    status: 'fail',
+    besideHtml: escapeHtml(lineText(besideText(data.at!))),
+  });
+
+  /** The other point where it fails most in that way. */
+  function besideElsewhere(row: RequirementRow, id: string): RequirementResult['worst'] {
+    const all = runs.flatMap(({ key: at, points }) =>
+      points.flatMap(({ rangeEnd }) => {
+        const point = { key: at, ...(rangeEnd === undefined ? {} : { rangeEnd }) };
+        const data = isHere(point) ? undefined : failsBeside(id, point);
+        return data ? [{ point, data }] : [];
+      }),
+    );
+    if (!all.length) return undefined;
+    const { point, data } = all.reduce((x, y) => (y.data.margin < x.data.margin ? y : x));
+    const own = besidePoint(row, data, point);
+    return { ...own, whereHtml: `${whereOf(point)}, ${own.besideHtml}` };
+  }
+
   /** What stands for a value that the file requires, where the items of a point prove that the circuit can't give
-   *  it there. */
+   *  it there, or where it misses it by less than the error of the tables. */
   function missedAt(items: readonly Item[] = [], of: string): MissedValue | undefined {
     const isOf = ({ path, name }: Pick<ItemRef, 'path' | 'name'>): boolean =>
       !path.length && sheetFile.withJoinedNames(name) === sheetFile.withJoinedNames(of);
-    return items.some(
-      (i) => i.status === 'failed' && isProof(i.cause) && heldIn(i.cause).some(isOf),
-    )
-      ? { why: 'the circuit cannot give it', isMissed: true }
-      : undefined;
+    const causes = items.flatMap((i) =>
+      i.status === 'failed' && heldIn(i.cause).some(isOf) ? [i.cause] : [],
+    );
+    if (causes.some(isProof)) return { why: 'the circuit cannot give it', isMissed: true };
+    const near = causes.find(isWithinTableError);
+    if (!near) return undefined;
+    const lines = nearestLines(heldIn(near).find(isOf)!).map(lineText);
+    const why = lines.join(' ').replace(/\.$/, '');
+    return {
+      why: why || 'KCL has no solution with it, but the table error allows one',
+      ...{ isMissed: true, isNear: true },
+    };
   }
 
-  /** The same for the first point that misses a value which the design has at its own point. */
+  /** The same for the first point that misses a value which the design has at its own point. One that misses it
+   *  clearly comes first. */
   function missedElsewhere(of: string, own: ShownValue): MissedValue | undefined {
-    for (const { key: at, result: run } of runs)
-      for (const end of [undefined, ...(run?.rangeEnds ?? [])]) {
+    const all = runs.flatMap(({ key: at, result: run }) =>
+      [undefined, ...(run?.rangeEnds ?? [])].flatMap((end): MissedValue[] => {
         const missed = missedAt((end ?? run)?.items, of);
         const whereHtml = whereOf({ key: at, rangeEnd: end?.name });
-        if (missed) return { ...missed, elsewhere: { whereHtml, own } };
-      }
-    return undefined;
+        return missed ? [{ ...missed, elsewhere: { whereHtml, own } }] : [];
+      }),
+    );
+    return all.find(({ isNear }) => !isNear) ?? all[0];
   }
 
   /** What the design reaches where the file states what it must be. */
@@ -864,15 +912,21 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       return { html, list: howFor(row.of, html) };
     }
     if (!check) return waitsOf(row.of);
+    const beside = failsBeside(check.id, { key });
+    if (beside) return { atDesign: besidePoint(row, beside, { key }), withoutHtml: [] };
     if (check.status === 'na') {
       const item = items.find((i) => i.kind === 'requirement' && !i.path.length && i.name === id);
       const on = item?.status === 'withheld' ? item.on.flatMap((o) => o.blockers ?? []) : [];
       return missing(on, () => check.detail);
     }
     const atDesign = pointOf(row, check, { key });
-    const withoutHtml = withoutNumber(check.id).map(whereOf);
+    const withoutHtml = withoutNumber(check.id)
+      .filter((at) => !failsBeside(check.id, at))
+      .map(whereOf);
     const tight = worstElsewhere(check.id);
     const there = tight && checkAt(runs, tight, check.id);
+    const judged = there?.status === 'fail' ? undefined : besideElsewhere(row, check.id);
+    if (judged) return { atDesign, worst: judged, withoutHtml };
     if (!there) return { atDesign, withoutHtml };
     return {
       atDesign,

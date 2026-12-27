@@ -21,6 +21,8 @@ import {
   paramLabel,
   lineText,
   nearProofLine,
+  nearestLines,
+  judgedLines,
   chooseHint,
   unknownName,
   type ConditionRun,
@@ -38,6 +40,7 @@ import type { OpenEntries } from './filerows';
 import { pointsShown } from './operatingpoints';
 import {
   detailOf,
+  distinct,
   unnamedEnd,
   keyOf,
   inLine,
@@ -96,7 +99,7 @@ export function verdictWords(o: {
   const { search, condText } = o.calculation;
   const { waiting, runs, several, homeRun, refRun, keys, baseKey } = $derived(o.calculation);
   const { agg, openItems, isClosed, isOld, lastAnswer: runsAnswer } = $derived(o.calculation);
-  const { sheetVerdict, shownVerdict } = $derived(o.calculation);
+  const { sheetVerdict, shownVerdict, isComparing } = $derived(o.calculation);
   const { missingDevices, missingTypes, unchosenTypes, toCorrect } = $derived(tables);
   const { missed, headrooms, findWords, unfound, unfoundText } = $derived(words);
   const { endName, worstAt, pointLines, reasonOf, untoldAtField, markLine } = words;
@@ -132,12 +135,17 @@ export function verdictWords(o: {
       ];
     }
     const { items, rangeEnds } = homeRun?.result ?? {};
-    return reasonOf(
+    const reasons = reasonOf(
       untoldAtField(tables.promptedVerdict(shownVerdict)),
       items,
       rangeEnds,
       byValues ? saidByLine : undefined,
     );
+    // A requirement can be calculated beside a value that the design just misses. The line gives the number.
+    const beside = missed.flatMap(({ ref, fails }) =>
+      fails?.at ? [...nearestLines(fails.at), ...judgedLines(fails, ref)] : [],
+    );
+    return distinct([...reasons, ...beside.map((line) => ({ line }))], ({ line }) => line);
   });
   /** The run on screen when it started and did not complete: its values are partial. */
   const partialRun = $derived(
@@ -264,7 +272,7 @@ export function verdictWords(o: {
    *  that the table needs. Where another operating point misses a requirement, one more requirement settles it
    *  (`choose`). */
   const nearHint = $derived.by((): NearHint | undefined => {
-    if (sheetVerdict !== 'borderline') return undefined;
+    if (sheetVerdict !== 'borderline' || isComparing) return undefined;
     const other = byValues ? missed[0].otherPoint : undefined;
     if (other) return { choose: chooseHint(unknownName(other.members[0])) };
     const at = byValues ? missed[0].at : undefined;

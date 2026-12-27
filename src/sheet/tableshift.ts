@@ -220,10 +220,15 @@ export function movedTogether(axes: readonly AxisShifts[]): readonly AxisShifts[
   return out;
 }
 
+/** A transistor of known length. */
+export interface SizedLength {
+  readonly device: string;
+  readonly table: DeviceTable;
+  readonly L: number;
+}
+
 /** The shifts behind a proof about devices of known length that can be at any voltage of their tables. */
-export const shiftsOfSized = (
-  devices: readonly { readonly device: string; readonly table: DeviceTable; readonly L: number }[],
-): ErrorShifts =>
+export const shiftsOfSized = (devices: readonly SizedLength[]): ErrorShifts =>
   shiftsOf(
     devices.map(({ L, ...of }) => {
       const at = (axis: string): number | undefined => (axis === 'l' ? L : undefined);

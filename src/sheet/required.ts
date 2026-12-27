@@ -7,8 +7,24 @@ import { nodeVoltageName } from '../expr';
 import type { Circuit } from './circuit';
 import { isLine } from './lines';
 import { blockFor } from './solvecontext';
-import { statedCircuit, type RequiredEntry, type StatedCircuit } from './statedcircuit';
-import { heldIn, withHeld, type HeldValue, type Item } from './states';
+import type { CircuitNode } from './relations';
+import { openByError } from './sizedvoltages';
+import {
+  statedCircuit,
+  type ProofLimits,
+  type RequiredEntry,
+  type StatedCircuit,
+} from './statedcircuit';
+import {
+  heldIn,
+  isWithinTableError,
+  pointerTo,
+  withHeld,
+  type HeldValue,
+  type Item,
+  type ItemRef,
+  type NoPointDirection,
+} from './states';
 import { PATH_SEP } from './types';
 import { isContradicted, isProof } from './verdict';
 
@@ -55,19 +71,20 @@ export function withRequired<R extends { readonly items?: readonly Item[] }>(
   if ((hasNumbers && !hasProof) || isLine(circuit.top.at)) return res;
   if (isContradicted(items.flatMap((i) => (i.status === 'failed' ? [i] : [])))) return res;
   const stated = statedCircuit(circuit);
-  const { required, isKnown, canHaveOne, nodesWithout, range } = stated;
+  const { required, isKnown, canHaveOne } = stated;
   const entries = required.filter(isOfCircuit);
   const isMissed = canHaveOne(entries) === false;
-  if (!isMissed && !(hasProof && isKnown && required.length)) return res;
-  const least = canHaveOne([]) === false ? [] : isMissed ? leastOf(stated, entries) : undefined;
+  if (!isMissed && !hasProof) {
+    const near = isKnown ? withNearMiss(items, stated) : undefined;
+    return near ? { ...res, items: near } : res;
+  }
+  if (!isMissed && !(isKnown && required.length)) return res;
+  const least = canHaveOne([]) === false ? [] : isMissed ? fewestOf(stated, entries) : undefined;
   /** The fewest entries that a proof needs. Each part of a circuit can miss a value of its own, so the entries that
    *  the proof has already come first. */
   const needed = (i: Item, held: readonly HeldValue[]): readonly RequiredEntry[] => {
-    const pathOf = blockFor([levelOf(i)]);
-    const own = entries.filter(({ path, name }) =>
-      held.some((h) => h.name === name && isSame(h.path, pathOf(path))),
-    );
-    return own.length && canHaveOne(own) === false ? leastOf(stated, own) : (least ?? required);
+    const own = held.flatMap((h) => entryOf(entries, i, h) ?? []);
+    return own.length && canHaveOne(own) === false ? fewestOf(stated, own) : (least ?? required);
   };
   const named = items.map((i): Item => {
     if (i.status !== 'failed' || !isProved(i)) return i;
@@ -82,55 +99,133 @@ export function withRequired<R extends { readonly items?: readonly Item[] }>(
   const isTold = (i: Item): boolean =>
     i.status === 'failed' && isProved(i) && (least?.length !== 0 || !heldIn(i.cause).length);
   if (named.some(isTold)) return { ...res, items: named };
-  const none = nodesWithout(least ?? []);
+  const without = least ?? [];
+  const { nodes } = stated.partsWithout(without);
+  return { ...res, items: withNoPoint(items, stated, without, nodes, { shown: true }) };
+}
+
+/**
+ * The items of a circuit that can't give its required values on the tables as they are, although the error of the
+ * tables allows it. The design misses these values by less than that error. A transistor there has no operating
+ * point, and it can ask its table for a current that it does not have. This is the same miss, so it waits on it.
+ * Undefined where the circuit is another one.
+ */
+function withNearMiss(items: readonly Item[], stated: StatedCircuit): readonly Item[] | undefined {
+  const { required, canHaveOne } = stated;
+  const isEmpty = (entries: readonly RequiredEntry[]): boolean =>
+    canHaveOne(entries, undefined, 'table') === false;
+  const entries = required.filter(isOfCircuit);
+  if (canHaveOne(entries) !== true || !isEmpty(entries)) return undefined;
+  if (isEmpty([])) return withMissOf(items, stated, []);
+  // Each output of a circuit can miss a value of its own.
+  let [told, left]: [readonly Item[], readonly RequiredEntry[]] = [items, entries];
+  while (isEmpty(left)) {
+    const least = fewestOf(stated, left, 'table');
+    const next = withMissOf(told, stated, least);
+    if (!next) return undefined;
+    told = next;
+    left = left.filter((e) => !least.includes(e));
+  }
+  return told;
+}
+
+/** The items with one such miss, of the fewest values that the tables do not allow together. */
+function withMissOf(
+  items: readonly Item[],
+  stated: StatedCircuit,
+  least: readonly RequiredEntry[],
+): Item[] | undefined {
+  const { nodes, devices } = stated.partsWithout(least, 'table');
+  const isNear = (i: Item): i is Failed =>
+    i.status === 'failed' &&
+    (i.cause.kind === 'no-point' || i.cause.kind === 'impossible') &&
+    isWithinTableError(i.cause);
+  const isAtNode = (i: Item): boolean =>
+    nodes.some(({ sheet, name }) => sheet === levelOf(i) && nodeVoltageName(name) === i.name);
+  const known = items.filter(isNear).find(isAtNode);
+  const direction = openByError([...devices.values()], { source: { simulate: 'design' } });
+  const told = known ? items : withNoPoint(items, stated, least, nodes, direction);
+  const miss = known ?? told.filter(isNear).find((i) => !items.includes(i));
+  if (!miss) return undefined;
+  const waitsOn = pointerTo(miss);
+  const isAfter = (i: ItemRef): boolean => i.kind === 'device' && devices.has(levelOf(i));
+  return told.map((i): Item => {
+    if (i.status === 'failed' && isAfter(i)) {
+      const { cause: _, ...of } = i;
+      return { ...of, status: 'withheld', on: [waitsOn] };
+    }
+    if (i.status !== 'withheld' || !i.on.some(isAfter)) return i;
+    return { ...i, on: [...i.on.filter((o) => !isAfter(o)), waitsOn] };
+  });
+}
+
+type Failed = Extract<Item, { readonly status: 'failed' }>;
+
+/** Items with the one that says that a circuit has no operating point at `nodes` with the required values `held`. */
+function withNoPoint(
+  items: readonly Item[],
+  stated: StatedCircuit,
+  held: readonly RequiredEntry[],
+  nodes: readonly CircuitNode[],
+  direction: NoPointDirection,
+): readonly Item[] {
   /** The proof as an item names it, with the paths from the sheet of the item. */
   const causeAt = (level: string) => {
-    const held = heldBy(stated, least ?? [], [level]);
-    const members = none
+    const values = heldBy(stated, held, [level]);
+    const members = nodes
       .map(({ sheet, name }) => ({
         path: blockFor([level])(sheet),
         unknown: nodeVoltageName(name),
       }))
-      .filter((m) => !held.some((h) => h.name === m.unknown && isSame(h.path, m.path)));
-    const data = { members, range, held, direction: { shown: true } } as const;
+      .filter((m) => !values.some((h) => h.name === m.unknown && isSame(h.path, m.path)));
+    const data = { members, range: stated.range, held: values, direction } as const;
     return { kind: 'no-point', data } as const;
   };
-  const { members, held } = causeAt('').data;
+  const { members, held: values } = causeAt('').data;
   // A search for one of these voltages can fail for a reason of its own, such as a range without a length. The
   // proof says more than that.
   const isAmong = (i: Item): boolean =>
     i.kind === 'search' &&
     i.status === 'failed' &&
     members.some((m) => m.unknown === i.name && isSame(m.path, i.path));
-  if (items.some(isAmong)) {
-    const proved = items.map((i) => (isAmong(i) ? { ...i, cause: causeAt(levelOf(i)) } : i));
-    return { ...res, items: proved as Item[] };
-  }
-  const [on] = [...held, ...members.map(({ path, unknown }) => ({ path, name: unknown }))];
+  if (items.some(isAmong))
+    return items.map((i) => (isAmong(i) ? { ...i, cause: causeAt(levelOf(i)) } : i)) as Item[];
+  const [on] = [...values, ...members.map(({ path, unknown }) => ({ path, name: unknown }))];
   // Where sources hold every node of that part, no voltage that is to be found can say so.
-  if (!on) return res;
+  if (!on) return items;
   const { path, name } = on;
   const item: Item = { kind: 'value', path, name, status: 'failed', cause: causeAt('') };
   // An equation that the sheet requires a number of has an item already.
   const others = items.filter(
     (i) => !(i.kind === 'value' && i.name === name && isSame(i.path, path)),
   );
-  return { ...res, items: [...others, item] };
+  return [...others, item];
+}
+
+/** The entry that a value in the cause of an item is about (heldBy). */
+export function entryOf(
+  entries: readonly RequiredEntry[],
+  i: ItemRef,
+  { path: at, name: of }: HeldValue,
+): RequiredEntry | undefined {
+  const pathOf = blockFor([levelOf(i)]);
+  return entries.find(({ path, name }) => name === of && isSame(at, pathOf(path)));
 }
 
 /** The path of the sheet that an item is in. */
-const levelOf = ({ path }: Item): string => path.map((name) => name + PATH_SEP).join('');
+export const levelOf = ({ path }: ItemRef): string => path.map((name) => name + PATH_SEP).join('');
 
 const isSame = (a: readonly string[], b: readonly string[]): boolean =>
   a.join(PATH_SEP) === b.join(PATH_SEP);
 
 /** The fewest of some entries that a circuit can't give together. One that it can't give alone says more than
  *  all of them. */
-const leastOf = (
+const fewestOf = (
   { canHaveOne }: StatedCircuit,
   entries: readonly RequiredEntry[],
+  limitsBy?: ProofLimits,
 ): readonly RequiredEntry[] =>
   entries.reduce((left, entry) => {
     const others = left.filter((x) => x !== entry);
-    return others.length && canHaveOne(others) === false ? others : left;
+    return others.length && canHaveOne(others, undefined, limitsBy) === false ? others : left;
   }, entries);
