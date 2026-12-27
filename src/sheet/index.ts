@@ -190,6 +190,7 @@ export function runSheet(
   const res = evaluateSheet(sheet, table, resolveDevice, {
     settings: opts.settings,
     ...(opts.operatingPoint ? { operatingPoint: true, calculated: true } : {}),
+    ...(opts.trial ? { trial: true } : {}),
   });
   // What the tables of the transistors give is said once for the run, and not by every evaluation
   // inside it.

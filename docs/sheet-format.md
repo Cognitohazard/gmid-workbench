@@ -878,8 +878,9 @@ At a corner or at the end of an operating range, all sizes are known. The tool t
 
 What is left is every operating point within these limits. If nothing is left, also with the table error, the design has no operating point there. If one point is left, the tool takes it. If several are left, [the sheet chooses one](#several-operating-points). If a transistor is outside its table at each of them, the verdict is undetermined, and the reason names the transistor.
 
-In three cases, the tool can't show that it found every operating point. A note then says that another one is possible.
+In four cases, the tool can't show that it found every operating point. A note then says that another one is possible.
 
+- A transistor can be outside its table. For example, V_SB ends at 0.9 V, and a source node can reach 1.1 V. The tool can't try the part above 0.9 V.
 - The tool stops after 400,000 readings of the limits of a current. It then uses the points that it found.
 - The current of a table jumps over zero, for example because of noise. The currents then balance at no voltage there.
 - KCL does not give the voltages. An example is a tail transistor that gets its gate voltage from a required `M5.gm`. A voltage source whose value is a formula of a node voltage is another example. The tool then searches for the voltages one after another.
@@ -888,13 +889,15 @@ If each point that the tool found misses a requirement or a typed range, another
 
 ### Several operating points
 
-With known sizes, a latch or a Schmitt trigger can have several operating points. The tool finds them and calculates the sheet at each one. A point passes if each critical requirement holds there and each transistor is in its region:
+With known sizes, a latch or a Schmitt trigger can have several operating points. If the tool finds a size, for example from a typed gm/ID, it looks for the other points of the same sizes too. It calculates the sheet at each one. A point passes if each critical requirement holds there and each transistor is in its region.
+
+At the design point, each value that you type must hold there too. That is a gm/ID, a current, a ratio, a range or a node voltage. It says which operating point you mean. At a corner these values move, so only the requirements and the regions count there.
 
 | Points that pass | Result |
 |---|---|
 | one | The sheet shows this point. |
-| two or more | No voltage is shown, and the verdict is undetermined. Add a requirement on one of the voltages to choose a point. |
-| none | The sheet shows the point that misses the least. The tool first compares the number of transistors outside their region, and then the largest miss of a requirement. |
+| two or more | The verdict is undetermined. Add a requirement on one of the voltages to choose a point. If you typed the sizes, no voltage is shown. If the tool found them, the sheet shows the point at which it found them. |
+| none | The sheet shows the point that misses the least. The tool first compares the number of transistors outside their region, and then the largest miss of a requirement. If the tool found the sizes, the sheet shows the point at which it found them. |
 
 If the sheet could not be calculated at a point that could pass, the verdict is undetermined too. The tool compares 32 points at most.
 

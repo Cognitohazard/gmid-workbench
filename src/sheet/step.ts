@@ -33,6 +33,9 @@ const FAR = 20_000;
 /** The move that a slope is read over, in tolerances: 0.1 % of that size. */
 export const SLOPE_OVER = 1000;
 
+/** The most that a slope is read over, as a part of the distance from the value to the end of its range. */
+const SLOPE_WITHIN = 0.001;
+
 /** The largest move of a step is at most this part of the one before, so what is left after a step is at most
  *  as large as the step. The move of FAR is then used up after 15 steps. Where the slopes change so much that
  *  the steps shrink more slowly, the caller searches. */
@@ -42,6 +45,19 @@ const SHRINKS = 0.5;
  *  two solutions that lie close together. For example, an error of 10 µV in an offset needs voltages that are
  *  exact to much less than the tolerance of 1 µV. */
 const FINE = 1e-3;
+
+/** The tolerance to read a slope with, for a value in a range (slopesAt). It is negative at the upper end, because a
+ *  circuit gives no number past its supply. A node can also sit a few nV from its supply, where the ratio of its
+ *  currents doubles when that distance halves. So the slope there is read over much less than the distance. */
+export function slopeTolerance(
+  value: number,
+  [lo, hi]: readonly [number, number],
+  tolerance: number,
+): number {
+  if (value >= hi) return -tolerance;
+  const room = Math.min(value - lo, hi - value);
+  return room > 0 ? Math.min(tolerance, (SLOPE_WITHIN * room) / SLOPE_OVER) : tolerance;
+}
 
 /** The slopes of the relations at `values`. Undefined where a relation has no number, or where the slopes give no
  *  single answer. */

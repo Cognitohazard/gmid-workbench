@@ -14,6 +14,7 @@ import {
   canHaveOther,
   noneWithError,
   outputAtEnds,
+  beyondTables,
   outsideAtPoint,
   pointBeyond,
   sizedParts,
@@ -34,10 +35,12 @@ import {
   agreesAt,
   isWithoutCurrent,
   largestIn,
+  leaveOpen,
   namesIn,
   readsSome,
   relationAt,
   relationSides,
+  severalValues,
   tolAt,
 } from './solvecontext';
 
@@ -64,7 +67,7 @@ export function findFromSizes(
   const all = sizedVoltages(circuit, names);
   const unchecked = uncheckedIn(circuit, [...namesIn(steps)]);
   if (unchecked.length) {
-    ctx.untried = unchecked;
+    ctx.untried = { names: unchecked };
     const groups = steps.map((step) => [...namesIn([step])]);
     const alone = groups.flatMap((of) => (of.length === 1 ? of : []));
     ctx.retried = new Set(alone.filter((name) => unchecked.includes(name)));
@@ -78,7 +81,8 @@ export function findFromSizes(
   const inParts = (beyond?: ReturnType<typeof pointBeyond>): readonly SearchStep[] => {
     const found = partsFromSizes(ctx, names, beyond);
     // Every value of these was tried.
-    if (found) ctx.untried = ctx.untried?.filter((name) => !found.has(name));
+    if (found && ctx.untried)
+      ctx.untried = { ...ctx.untried, names: ctx.untried.names.filter((name) => !found.has(name)) };
     return found ? without(isSettled) : steps;
   };
   // Past an end of its table, a transistor has only wide limits, and a part of the ranges can then stay open. But a
@@ -91,7 +95,8 @@ export function findFromSizes(
   const points = permitted.filter(
     (point, i) => !permitted.slice(0, i).some((before) => !apartAt([before, point]).length),
   );
-  if (!inside.isAll || all.isJump || points.length < permitted.length) ctx.untried = names;
+  if (!inside.isAll || all.isJump || points.length < permitted.length) ctx.untried = { names };
+  else if (!all.isAll) ctx.untried = { names, ...beyondTables(circuit, names) };
   if (!all.isAll && !points.length) return inParts();
   const { nearPoints = [] } = ctx.run.options;
   if (points.length > 1 || (points.length && nearPoints.length)) {
@@ -347,18 +352,10 @@ function requiredVoltagesIn(
  *  that are the same at all of them stay. */
 function failBetween(ctx: SolveContext, points: readonly PointVoltages[]): void {
   const names = points.length > 1 ? apartAt(points) : [...points[0].keys()];
-  failAll(ctx, names, (members, _levels, blockOf) => {
-    const untried = (ctx.untried ?? []).map((name) => {
-      const { path, p } = ctx.unknowns.get(name)!;
-      return { path: blockOf(path), unknown: p.name };
-    });
-    return {
-      kind: 'several-points',
-      data: {
-        members,
-        points: points.length,
-        ...(untried.length ? { isUntried: true, untried } : {}),
-      },
-    };
-  });
+  const { untried } = ctx;
+  leaveOpen(
+    ctx,
+    names,
+    severalValues(names, { points: points.length, ...(untried ? { untried } : {}) }),
+  );
 }

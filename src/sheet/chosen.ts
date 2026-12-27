@@ -8,11 +8,17 @@
 // do not calculate that error, and they have to take the same solution as the sheet.
 
 import { nodeOfName, nodeVoltageName } from '../expr';
+import { sheetOf } from './meaning';
+import type { Untried } from './report';
 import type { Solution } from './search';
+import { valueAt } from './sized';
 import {
+  apartAt,
+  isSamePoint,
   MOST_POINTS,
   startAt,
   voltagesOf,
+  withPoint,
   type PointVoltages,
   type StartIn,
 } from './severalpoints';
@@ -71,9 +77,10 @@ function failedMiss({ kind, path, name }: ItemRef, data: FailsData): Miss {
 export const itemPath = ({ path, name }: ItemRef): string => childPath(path.join(PATH_SEP), name);
 const keyOf = (i: ItemRef): string => `${i.kind} ${itemPath(i)}`;
 
-/** How a design stands. `missed` has the keys of the items that miss. */
+/** How a design stands. `missed` has the keys of the items that miss, and that are not about a size. */
 export function standingOf(
   items: readonly Item[],
+  isSize: Sized['isSize'] = () => false,
 ): Standing & { readonly missed: ReadonlySet<string> } {
   const found: { readonly place: string; readonly key: string; readonly miss: Miss }[] = [];
   const open = new Set<string>();
@@ -97,13 +104,20 @@ export function standingOf(
   );
   return {
     misses: found.map(({ miss }) => miss),
-    missed: new Set(found.map(({ key }) => key)),
+    missed: new Set(
+      found.flatMap(({ key, miss }) => (miss.kind === 'range' && isSize(miss.param) ? [] : [key])),
+    ),
     open,
   };
 }
 
 /** What is asked of a sheet with several solutions. */
-interface Choice {
+interface Choice extends Asked {
+  /** The same sheet with the sizes of a design held. Undefined where the design has no size that the tool found. */
+  readonly withSizes: (design: SheetResult) => Sized | undefined;
+}
+
+interface Asked {
   /** The first solution that its searches found. */
   readonly first: Solution;
   /** The result of a solution. */
@@ -114,25 +128,69 @@ interface Choice {
   readonly leaves: (res: SheetResult) => boolean;
 }
 
-/** The result of a sheet at the solution that is its design. A run that holds hardware keeps the value that each of
- *  its searches found (`isHeld`). */
-export function chosenSolution(choice: Choice, isHeld = false): SheetResult {
-  const { first, resultOf, leaves } = choice;
-  if (first.points) return atPoint(choice, first.points);
-  const { res, untried } = isHeld
-    ? { res: resultOf(first), untried: first.untried }
-    : atValue(choice);
-  if (!untried) return res;
-  const missed = missedIn(res);
-  if (!missed.size) return leaves(res) ? resultOf(untried.asOneOf(missed)) : res;
-  // What misses without the voltages that were not all tried misses at every operating point. Another one can meet
-  // the rest.
-  const everywhere = missedIn(resultOf(untried.without()));
-  const open = new Set([...missed].filter((key) => !everywhere.has(key)));
-  return open.size ? resultOf(untried.asOneOf(open)) : res;
+/** A sheet with the sizes held that the tool found. */
+export interface Sized extends Asked {
+  /** What the sheet states that does not hold at an operating point of these sizes. `own` is the result of these sizes
+   *  at the point at which they were found. */
+  readonly missedAt: (res: SheetResult, own: SheetResult) => readonly Miss[];
+  /** Solves the sheet as it is written beside an operating point of these sizes, which `point` is the result of. */
+  readonly beside: (point: SheetResult) => Solution;
+  /** Whether a value to find is part of the sizes, so it is the same at every operating point. */
+  readonly isSize: (param: string) => boolean;
 }
 
-const missedIn = (res: SheetResult): ReadonlySet<string> => standingOf(res.items ?? []).missed;
+/** A result, with the solution that it is of. Without one, the result has no design. */
+interface Taken {
+  readonly res: SheetResult;
+  readonly solution?: Solution;
+}
+type Design = Required<Taken>;
+
+/** The result of a sheet at the solution that is its design. A run that holds hardware keeps the value that each of
+ *  its searches found (`isHeld`). One trial of many is not compared with the other operating points of its sizes,
+ *  unless its own searches left out some values (`isTrial`). */
+export function chosenSolution(
+  choice: Choice,
+  { isHeld, isTrial }: { readonly isHeld?: boolean; readonly isTrial?: boolean },
+): SheetResult {
+  const { first, resultOf, withSizes } = choice;
+  const { res, solution }: Taken = first.points
+    ? atPoint(choice, first.points)
+    : isHeld
+      ? { res: resultOf(first), solution: first }
+      : atValue(choice);
+  if (!solution) return res;
+  const design = { res, solution };
+  const { untried } = solution;
+  const sized = isHeld || (isTrial && !untried) ? undefined : withSizes(res);
+  if (sized) return atSizes(design, choice, sized);
+  const isKnown = !untried || untried.names.some((x) => solution.valueOf(x) === undefined);
+  return first.points || isKnown ? res : besideUntried(design, choice, { ...choice, untried });
+}
+
+/** A design at the only operating point that was found, where not every value of the voltages `untried` was tried.
+ *  Another point can meet what misses at this one, except what misses without these voltages too. */
+function besideUntried(
+  { res, solution }: Design,
+  { resultOf, leaves }: Pick<Choice, 'resultOf' | 'leaves'>,
+  of: Pick<Asked, 'first' | 'resultOf'> & Partial<Pick<Sized, 'isSize'>> & { untried: Untried },
+): SheetResult {
+  const { misses, missed } = standingOf(res.items ?? [], of.isSize);
+  const isLeft = !misses.length && leaves(res);
+  if (!missed.size && !isLeft) return res;
+  const everywhere = missed.size
+    ? missedIn(of.resultOf(of.first.withoutUntried()))
+    : new Set<string>();
+  const open = new Set([...missed].filter((key) => !everywhere.has(key)));
+  if (!open.size && !isLeft) return res;
+  const { untried } = of;
+  const found = { points: 1, untried, ...(isLeft ? { isLeft } : {}) };
+  return resultOf(solution.asOneOf({ voltages: untried.names, open, found }));
+}
+
+/** The items that miss in a result, by their keys, without those about a size. */
+const missedIn = (res: SheetResult, isSize?: Sized['isSize']): ReadonlySet<string> =>
+  standingOf(res.items ?? [], isSize).missed;
 
 /** A result with each item marked that another operating point can meet (Status.openBy). */
 export function withOpenMisses(res: SheetResult, { openMisses }: Solution): SheetResult {
@@ -150,49 +208,48 @@ export const listedIn = ({ points }: Solution): Pick<SheetResult, 'operatingPoin
   points ? { operatingPoints: { points: points.map((p) => ({ voltages: voltagesOf(p) })) } } : {};
 
 /** An operating point that a sheet was calculated at. */
-interface TriedPoint extends Standing, Pick<ListedPoint, 'voltages'> {
-  readonly res: SheetResult;
+interface TriedPoint extends Standing, Design, Pick<ListedPoint, 'voltages'> {
   /** The relation of each voltage holds there. If not, only the misses that follow from the voltages are known. */
   readonly isRead: boolean;
 }
 
-/**
- * The design is the only operating point at which everything holds. A circuit is at one point at a time, and nothing
- * in the sheet says which one where several pass, so none is taken then. A point at which something has no number
- * could pass too. If each point misses something, the sheet shows the one that misses the least. No choice changes
- * that verdict. But where not every range was tried, none is taken then, because one that was not found can pass.
- * Nor is the only one that passes, if the circuit leaves it.
- */
-function atPoint(
-  { first, resultOf, solve, leaves }: Choice,
-  points: readonly PointVoltages[],
-): SheetResult {
-  if (points.length > MOST_POINTS) return { ...resultOf(first), ...listedIn(first) };
-  const tried = points.map((point): TriedPoint => {
-    const solution = solve(startAt(point));
-    const res = resultOf(solution);
-    const { misses, open } = standingOf(res.items ?? []);
-    const regions = (solution.missedRegions ?? []).filter(
-      ({ device }) => !misses.some((m) => m.kind === 'region' && m.device === device),
-    );
-    return {
-      misses: [...regions, ...misses],
-      open,
-      res,
-      voltages: voltagesOf(point),
-      isRead: !solution.missedRegions,
-    };
-  });
+/** The sheet calculated at one operating point. `missedAt` says what it states besides its requirements that does not
+ *  hold there. */
+function triedAt(
+  { solve, resultOf }: Asked,
+  point: PointVoltages,
+  missedAt: (res: SheetResult) => readonly Miss[] = () => [],
+): TriedPoint {
+  const solution = solve(startAt(point));
+  const res = resultOf(solution);
+  const { misses, open } = standingOf(res.items ?? []);
+  const regions = (solution.missedRegions ?? []).filter(
+    ({ device }) => !misses.some((m) => m.kind === 'region' && m.device === device),
+  );
+  return {
+    misses: [...regions, ...misses, ...missedAt(res)],
+    open,
+    res,
+    solution,
+    voltages: voltagesOf(point),
+    isRead: !solution.missedRegions,
+  };
+}
+
+/** How several operating points stand, and the one that is the design: the only one at which everything holds.
+ *  A point at which something has no number could pass too. Where not every range was tried, the only one that passes
+ *  is not the design if the circuit leaves it. */
+function comparedPoints(
+  tried: readonly TriedPoint[],
+  isUntried: boolean,
+  leaves: (point: TriedPoint) => boolean,
+): { readonly standing: PointsStanding; readonly unbroken: number; readonly design?: TriedPoint } {
   // What has a number at none of them does not tell them apart.
   const isOpen = ({ open }: Standing): boolean =>
     [...open].some((i) => !tried.every((other) => other.open.has(i)));
   const unbroken = tried.filter(({ misses }) => !misses.length);
   const passing = unbroken.filter((t) => !isOpen(t));
-  // Where each one misses something, one that was not found can still pass.
-  const least = first.isUntried ? undefined : leastBroken(tried);
-  const isLeft =
-    !!first.isUntried && !!passing.length && unbroken.length === 1 && leaves(passing[0].res);
-  const taken = unbroken.length > 1 || isLeft ? undefined : (unbroken[0] ?? least);
+  const isLeft = isUntried && !!passing.length && unbroken.length === 1 && leaves(passing[0]);
   const others = tried.filter((t) => !passing.includes(t));
   const isByRegion = others.length && others.every(({ misses }) => misses[0]?.kind === 'region');
   const unknown = unbroken.length - passing.length;
@@ -201,17 +258,127 @@ function atPoint(
       ? { passing: { fits: passing.length, by: isByRegion ? 'region' : 'requirement' } }
       : {}),
     ...(unknown ? { unknown } : {}),
-    ...(first.isUntried ? { isUntried: true } : {}),
+    ...(isUntried ? { isUntried } : {}),
     ...(isLeft ? { isLeft } : {}),
   };
+  const design = unbroken.length === 1 && !isLeft ? unbroken[0] : undefined;
+  return { standing, unbroken: unbroken.length, ...(design ? { design } : {}) };
+}
+
+/** A result with the operating points of its circuit, `shown` as its own and `sized` as the one of its sizes. */
+const withPoints = (
+  res: SheetResult,
+  standing: PointsStanding,
+  tried: readonly TriedPoint[],
+  { shown, sized }: { readonly shown?: TriedPoint; readonly sized?: TriedPoint },
+): SheetResult => ({
+  ...res,
+  operatingPoints: {
+    ...(shown ? { shown: tried.indexOf(shown) } : {}),
+    ...(sized ? { sizesAt: tried.indexOf(sized) } : {}),
+    ...standing,
+    points: tried.map(listedPoint),
+  },
+});
+
+/**
+ * The design of a circuit whose sizes are typed is the only operating point at which everything holds
+ * (comparedPoints). A circuit is at one point at a time, and nothing in the sheet says which one where several pass,
+ * so none is taken then. If each point misses something, the sheet shows the one that misses the least. No choice
+ * changes that verdict. But where not every range was tried, none is taken then, because one that was not found can
+ * pass.
+ */
+function atPoint(choice: Choice, points: readonly PointVoltages[]): Taken {
+  const { first, resultOf, leaves } = choice;
+  if (points.length > MOST_POINTS) return { res: { ...resultOf(first), ...listedIn(first) } };
+  const tried = points.map((point) => triedAt(choice, point));
+  const { standing, unbroken, design } = comparedPoints(tried, !!first.untried, (t) =>
+    leaves(t.res),
+  );
+  const taken = design ?? (unbroken || first.untried ? undefined : leastBroken(tried));
+  const res = taken?.res ?? resultOf(first.withStanding(standing));
   return {
-    ...(taken?.res ?? resultOf(first.withStanding(standing))),
-    operatingPoints: {
-      ...(taken ? { shown: tried.indexOf(taken) } : {}),
-      ...standing,
-      points: tried.map(listedPoint),
-    },
+    res: withPoints(res, standing, tried, { shown: taken }),
+    ...(taken ? { solution: taken.solution } : {}),
   };
+}
+
+/**
+ * A design whose sizes the tool found, compared with every other operating point of the same sizes. The sizes follow
+ * from what the sheet states, such as a typed gm/ID or a required voltage. So a point passes only if all of that holds
+ * there too. A design that is the only one to pass stands. If only another point passes, the design is found again
+ * beside that one. If each point misses something, the design stands with what it misses.
+ *
+ * In all other cases, the circuit can be at another point that passes. The sheet keeps its numbers then, but none of
+ * the points is taken.
+ */
+function atSizes(design: Design, choice: Choice, sized: Sized): SheetResult {
+  const { untried } = sized.first;
+  const solution =
+    design.solution.untried || untried ? design.solution.withUntried(untried) : design.solution;
+  const res = solution === design.solution ? design.res : choice.resultOf(solution);
+  const { points, own } = withPoint(pointsIn(sized.first), (name) => valueAt(res, name));
+  if (points.length < 2)
+    return untried ? besideUntried({ res, solution }, choice, { ...sized, untried }) : res;
+  const { misses, missed, open } = standingOf(res.items ?? [], sized.isSize);
+  const isMany = points.length > MOST_POINTS;
+  // What misses without the voltages that differ misses at each point.
+  const everywhere =
+    missed.size && !isMany ? missedIn(sized.resultOf(sized.first)) : new Set<string>();
+  const canPass = new Set([...missed].filter((key) => !everywhere.has(key)));
+  const keptOpen = (
+    { isUntried: _, ...standing }: PointsStanding,
+    only?: TriedPoint,
+  ): SheetResult => {
+    const voltages = apartAt(points);
+    const found = {
+      ...{ points: points.length, ...standing },
+      ...(only ? { onlyAt: only.voltages[voltages[0]] } : {}),
+      ...(untried ? { untried } : {}),
+    };
+    return choice.resultOf(solution.asOneOf({ voltages, open: canPass, found }));
+  };
+  if (isMany) return { ...keptOpen({}), ...listedIn(sized.first) };
+  const held = triedAt(sized, points[own]).res;
+  const tried = points.map((point, i) =>
+    i === own
+      ? { misses, open, res, solution, voltages: voltagesOf(point), isRead: true }
+      : triedAt(sized, point, (at) => sized.missedAt(at, held)),
+  );
+  const at = tried[own];
+  const compared = comparedPoints(tried, !!untried, (t) =>
+    (t === at ? choice : sized).leaves(t.res),
+  );
+  const { standing, unbroken } = compared;
+  const isOpen = unbroken ? compared.design !== at : !!untried && canPass.size > 0;
+  if (!isOpen) return withPoints(res, standing, tried, { shown: at, sized: at });
+  const other = compared.design && designBeside(compared.design, choice, sized);
+  return other && [...standingOf(other.items ?? []).open].every((i) => open.has(i))
+    ? withPoints(other, standing, tried, { shown: compared.design, sized: compared.design })
+    : withPoints(keptOpen(standing, compared.design), standing, tried, { sized: at });
+}
+
+/** The operating points of a circuit with known sizes: all of them, or the one that its searches found. */
+function pointsIn({ points, ranges, valueOf }: Solution): readonly PointVoltages[] {
+  if (points) return points;
+  const only = [...ranges.keys()].flatMap((name) => {
+    const v =
+      nodeOfName(name.slice(sheetOf(name).length)) === undefined ? undefined : valueOf(name);
+    return v === undefined ? [] : [[name, { low: v, high: v, at: v }] as const];
+  });
+  return only.length ? [new Map(only)] : [];
+}
+
+/** The design found again beside an operating point of its sizes, or undefined where the search does not end there or
+ *  something misses. */
+function designBeside(
+  { voltages, res: point }: TriedPoint,
+  { resultOf }: Choice,
+  { beside }: Sized,
+): SheetResult | undefined {
+  const res = resultOf(beside(point));
+  const isThere = isSamePoint(voltages, (name) => valueAt(res, name));
+  return isThere && !standingOf(res.items ?? []).misses.length ? res : undefined;
 }
 
 /** An operating point as the result lists it. */
@@ -279,23 +446,19 @@ function suppliedIn({ nodes }: SheetResult): number | undefined {
  * range, and else the first of all. One at which something more has no number is not taken. One search is
  * changed at a time. Its other values stand with the one that is taken (SolveRange.others).
  */
-function atValue({
-  first,
-  resultOf,
-  solve,
-}: Choice): Pick<Solution, 'untried'> & { res: SheetResult } {
+function atValue({ first, resultOf, solve }: Choice): Design {
   const res = resultOf(first);
-  const { untried } = first;
+  const design = { res, solution: first };
   const own: Tried = { solution: first, ...standingOf(res.items ?? []) };
-  if (!own.misses.length) return { res, untried };
+  if (!own.misses.length) return design;
   const parts = first.otherParts();
-  if (!parts.length || parts.length > MOST_OTHERS) return { res, untried };
+  if (!parts.length || parts.length > MOST_OTHERS) return design;
   const others = parts.flatMap(([param, part]): Tried[] => {
     const solution = solve(new Map([[param, part]]));
     const at = standingOf(resultOf(solution).items ?? []);
     return [...at.open].every((i) => own.open.has(i)) ? [{ solution, ...at, param }] : [];
   });
-  if (!others.length) return { res, untried };
+  if (!others.length) return design;
   const isDesign = (t: Tried): boolean => t.misses.every((m) => m.kind === 'requirement');
   const all = [own, ...others];
   const one = all.find((t) => !t.misses.length) ?? all.find(isDesign) ?? own;
@@ -309,5 +472,5 @@ function atValue({
   const params = one.param === undefined ? new Set(others.map((t) => t.param!)) : [one.param];
   let { solution } = one;
   for (const param of params) solution = solution.withOthers(param, besides(param));
-  return { res: resultOf(solution), untried: solution.untried };
+  return { res: resultOf(solution), solution };
 }

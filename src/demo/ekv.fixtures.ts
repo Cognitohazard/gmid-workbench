@@ -15,6 +15,13 @@ export function ekvTable(): DeviceTable {
   return (nmos ??= generateEkvDevice({ drainCapacitances: true }));
 }
 
+/** Both types with three lengths and from a V_GS of 0.6 V, so a transistor that is off is outside its table. */
+export function ekvTablesFrom0V6(): { readonly n: DeviceTable; readonly p: DeviceTable } {
+  const vgs = { min: 0.6, max: 1.8, step: 0.02 };
+  const n = generateEkvDevice({ vgs, lengths: [0.25e-6, 0.5e-6, 1e-6] });
+  return { n, p: signedMirrorDemo(n) };
+}
+
 /** The p-type table: the n-type one with vgs and vds negated, as the simpler device's is. */
 export function ekvTableP(): DeviceTable {
   return (pmos ??= signedMirrorDemo(ekvTable()));

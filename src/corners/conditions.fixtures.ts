@@ -5,7 +5,7 @@ import { scaleQuantities, signedMirrorDemo } from '../demo';
 import { makeGrid, numbersOf } from '../grid';
 import { table } from '../sheet/library.fixtures';
 import type { ConditionKey, DeviceTable } from '../types';
-import { groupDevices, type DeviceLookup } from './index';
+import { groupDevices, type CharacterizedDevice, type DeviceLookup } from './index';
 
 export const TYPICAL: ConditionKey = { corner: 'tt', temp: 27 };
 export const SLOW: ConditionKey = { corner: 'ss', temp: 27 };
@@ -18,10 +18,13 @@ const device = (name: string, channel: (t: DeviceTable) => DeviceTable) =>
     })),
   )[0];
 export const devices = { n: device('n', (t) => t), p: device('p', signedMirrorDemo) };
-export const deviceOf: DeviceLookup = Object.assign((name: string) => devices[name as 'n' | 'p'], {
-  byPolarity: (q: 'n' | 'p') => [q],
-  nameOf: (x: string) => x,
-});
+/** One device of each type, which each transistor of a sheet finds by its type. */
+export const lookupOf = (of: Readonly<Record<'n' | 'p', CharacterizedDevice>>): DeviceLookup =>
+  Object.assign((name: string) => of[name as 'n' | 'p'], {
+    byPolarity: (q: 'n' | 'p') => [q],
+    nameOf: (x: string) => x,
+  });
+export const deviceOf = lookupOf(devices);
 
 /** The same device with its threshold moved by `dv`: everything the table held at a gate voltage
  *  is now found `dv` higher. The vgs axis is shifted and the vth column with it — a process

@@ -1136,18 +1136,23 @@ the line under the title names the others:
 - `2 more operating points` opens a list under the line. The list is closed at first, because the verdict does not
   depend on it.
 - One or two sentences above the list say why the sheet shows this point, for example `The sheet shows the one with
-every transistor in its stated region.` If each point misses something, they are `None of them meets every
-requirement. The sheet shows the one that misses the least.`
+  every transistor in its stated region.` If each point misses something, they are `None of them passes. The
+  sheet shows the one that misses the least.`
 - The list has one row for each node whose voltage differs by more than 1 mV, with the largest difference first. The
   column `shown` stands first. A row `supply current` follows where that current differs by more than a factor
   of 10, as it does in a bias circuit that can stay off.
 - Where the sheet is checked at several conditions, the condition follows the voltages, for example `at ss, −40 °C`.
   In the table of the conditions, the detail of a row gives the number of the points.
 
-Where the sheet permits more than one point, it shows none of them. The line says how many there are, the list has no
-column `shown`, and the sentence above it says what chooses one: `Add a requirement on V(outn) to choose one.` If
-several nodes differ by the same amount, the list begins with the node that this sentence names. The reasons under
-`why` don't repeat this, and the line has no `why` where nothing else stands there.
+Where a sheet with typed sizes permits more than one point, it shows none of them. The line says how many there are,
+the list has no column `shown`, and the sentence above it says what chooses one: `Add a requirement on V(outn) to
+choose one.` If several nodes differ by the same amount, the list begins with the node that this sentence names. The
+reasons under `why` don't repeat this, and the line has no `why` where nothing else stands there.
+
+Where the tool found the sizes, the sheet shows the point at which it found them. Its numbers stay also where several
+points pass, because the sizes are of that point. The sentence above the list is `The sheet shows the one at which the
+tool found the sizes.` If only a different point passes, the tool finds the sizes again there, and the sheet shows that
+point. If the tool can't find them there, the next sentence names the point: `Only the one at V(a) = 157.9 mV passes.`
 
 A requirement does not choose a point in two cases, and this sentence is then left out. The line gives the reason:
 
@@ -1161,9 +1166,10 @@ one of several that passes. The error of the tables is not compared for this, so
 - With one point found, the line says `Undetermined at tt · another operating point is possible`. The sheet still
   shows the numbers there, with a missed requirement in red.
 - With several, it says `Undetermined at tt · 3 operating points, and another one is possible`, and the sheet shows
-  none of them. The sentence above the list is `None of them meets every requirement.` or `Only the 1st meets every
-requirement, and the circuit can leave it.` The point that passes then stands first in the list.
-- The reason opens from `why`. It names the voltages that were not tried.
+  none of them. The sentence above the list is `None of them passes.` or `Only the 1st passes, and the circuit can
+  leave it.` The point that passes then stands first in the list.
+- The reason opens from `why`. It names the voltages that were not tried. If a transistor would be outside its table
+  there, it says so: `Another operating point is possible where V_SB of M2 is above 0.9 V, outside its table.`
 
 **A point that the circuit leaves.** At the balanced point of a latch, the smallest disturbance grows. The sheet still
 shows the numbers there, because a designer sizes a latch with them. The line says so in place of the headroom:
@@ -1179,7 +1185,7 @@ shows the numbers there, because a designer sizes a latch with them. The line sa
   calculation](sheet-format.md#several-operating-points) cannot show that.
 
 If the tool could not try every voltage, a note under Details says that another operating point is possible. It stands
-there if the shown point meets every requirement, and the calculation does not show that the circuit leaves it.
+there if the shown point passes, and the calculation does not show that the circuit leaves it.
 
 ### How far a value from outside can go
 
