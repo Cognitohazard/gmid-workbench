@@ -12,17 +12,21 @@
     onDesigns,
     netlist,
     isCircuit,
+    isOpen,
+    onOpen,
     ...comparison
   }: Omit<ComponentProps<typeof Compare>, 'onDelete' | 'onNetlist'> & {
     onDesigns: (designs: DesignList) => void;
     netlist: NetlistCompare;
     /** Whether the sheet has a circuit to compare with a netlist. */
     isCircuit: boolean;
+    /** Whether the comparison is open. */
+    isOpen: boolean;
+    onOpen: (isOpen: boolean) => void;
   } = $props();
 
   const { designs } = $derived(comparison);
   const hasCopy = $derived(isKept(designs));
-  let isOpen = $state(false);
   let opener = $state<HTMLElement>();
 
   $effect(() => {
@@ -30,7 +34,7 @@
   });
 
   async function close(): Promise<void> {
-    isOpen = false;
+    onOpen(false);
     await tick();
     opener?.focus();
   }
@@ -66,7 +70,7 @@
   aria-expanded={isOpen}
   title="Show this design beside another one"
   bind:this={opener}
-  onclick={() => (isOpen = !isOpen)}
+  onclick={() => onOpen(!isOpen)}
   onkeydown={onKeydown}
   data-compare>Compare</button
 >
@@ -81,7 +85,7 @@
       }}
       onNetlist={isCircuit
         ? () => {
-            isOpen = false;
+            onOpen(false);
             netlist.show(opener);
           }
         : undefined}

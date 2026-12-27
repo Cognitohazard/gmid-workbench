@@ -13,6 +13,7 @@ import {
   processOf,
   type ChannelLookup,
 } from './polarity';
+import { conditionOf } from '../condition';
 import { CONSTANTS } from '../constants';
 import { fingerText, fingerWidthOf, isSameFinger, partFingerText } from '../finger';
 import { scalarScope, namesOf } from '../expr';
@@ -43,12 +44,12 @@ import {
   type SimplificationRead,
   type SimplifiedReport,
   withDots,
-  type AgainstPath,
 } from './types';
 import { openCapacitances } from './capacitance';
-import { nameInFile } from './meaning';
+import { nameInFile, type Level } from './meaning';
 import { countedIn } from './count';
-import { givenBy, searchedBehind, type CircuitGraph } from './graph';
+import { givenBy, type CircuitGraph } from './graph';
+import { lengthsNotStored, storedBeside } from './lengths';
 import { treeOf } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
@@ -66,8 +67,8 @@ import {
 import { devicesOf, deviceFor, tablesAsked } from './devices';
 import { fingerChoices, withFingers } from './fingers';
 import { lawIn } from './laws';
-import { turnedAt } from './against';
-import { boundsIn, boundsOf } from './directions';
+import { boundsOf } from './directions';
+import { exchangedBefore, exchangedIn, type Exchanged } from './exchanged';
 import { withItems } from './report';
 import { withRequired } from './required';
 import {
@@ -99,7 +100,7 @@ import {
 import { typedReadWarnings } from './typedreads';
 import { type Law, hasDesign, isImposed, type Cause, type Item, type Verdict } from './states';
 import { isProof, ofSimplified } from './verdict';
-import { outsideMessage, refusedIn } from './describe';
+import { betweenLengthsLines, lineText, outsideMessage, refusedIn } from './describe';
 import { quantityText } from './quantity';
 import { NO_WARN, evalFinite } from './scalar';
 import {
@@ -355,6 +356,38 @@ export const tableWarnings = (
     warnings(doc, table, resolveDevice),
   );
 
+/** The result of a finished run with a note for each length that a table does not store. The values of its
+ *  transistors are then estimates. It is no mistake, so it changes no verdict. */
+export function withLengthNotes(
+  doc: LinedSheet,
+  result: SheetResult,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+): SheetResult {
+  const sheet = boundTo(doc, table, resolveDevice).doc;
+  const on = devicesOf(sheet, { table }, resolveDevice);
+  const tableOf = (path: string): DeviceTable | undefined => on.get(path)?.table;
+  const tablesOf = ({ path }: Level) => {
+    const read = tableOf(blockPath(path));
+    return read ? [{ key: conditionOf(read.id), table: read }] : [];
+  };
+  const notes = lengthsNotStored(sheet, tablesOf, result).map((l): QAWarning => {
+    const reads = l.reads.flatMap(({ device }) => {
+      const read = tableOf(device);
+      const points = read && storedBeside(read, l.length);
+      return points ? [{ device, at: l.length, points }] : [];
+    });
+    const said = betweenLengthsLines(reads).map(lineText).join(' ');
+    return {
+      rule: 'sheet-length-between',
+      severity: 'info',
+      message: `${said} ${reads.length > 1 ? 'Their' : 'Its'} values are estimated.`,
+      location: [...l.path, l.param].join(PATH_SEP),
+    };
+  });
+  return notes.length ? { ...result, warnings: [...result.warnings, ...notes] } : result;
+}
+
 /** What a run says about the values that a script imposes (EvaluateOptions.imposed). The first
  *  warning gives each value to find that the run took from it, with its number, because no search
  *  ran for it. The second gives each number that the run could not use. */
@@ -404,10 +437,7 @@ function imposedWarnings(
  * top, the loops of the wiring that state a wire twice. Read once for each graph and each set of
  * imposed params, except the wiring, which the tables can change.
  */
-function gatesOf(
-  { circuit, options }: Omit<Run, 'gates'>,
-  exchanged?: ReadonlyMap<string, AgainstPath>,
-): StructureGates {
+function gatesOf({ circuit, options }: Omit<Run, 'gates'>, exchanged?: Exchanged): StructureGates {
   const { graph, levels, tree } = circuit;
   // The tree holds the sheet as the file states it, without the searches that its wiring needs.
   const { at: sheet } = tree.top;
@@ -474,48 +504,6 @@ function withResistances(gates: StructureGates, levels: Circuit['levels']): Stru
     ...gates,
     levels: new Map([...gates.levels].map(([path, gate]) => [path, measuredIn(gate)])),
   };
-}
-
-/**
- * Each transistor that is not sized and whose current is known to flow against its line (boundsIn), with the
- * nodes that it flows between. A table is read only in the direction that the line draws, so nothing gives such
- * a transistor an operating point. A line that the reader left out can say that its current flows both ways.
- */
-function exchangedIn(run: Run, { report }: Solution): ReadonlyMap<string, AgainstPath> {
-  return new Map(
-    [...knownExchanged(run)].filter(([path]) => {
-      const sizing = report.pass.sized.get(path)?.report;
-      // Its line states the current with a minus sign, so the sign or the mark is what to change.
-      const { quantity, isStated } = sizing?.notPositive ?? {};
-      return !sizing?.ok && !(isStated && quantity === 'id');
-    }),
-  );
-}
-
-/** The same before anything is searched, where each such transistor has a V_DS that a search gives. No search finds
- *  one for a current against the line, and to try the whole range of several nodes takes long. */
-function exchangedBefore(run: Run): ReadonlyMap<string, AgainstPath> {
-  const known = knownExchanged(run);
-  const waits = (path: string): boolean =>
-    !statesCurrent(run, path) && searchedBehind(run.circuit.graph, [`d:${path}vds`]).length > 0;
-  return [...known.keys()].every(waits) ? known : new Map();
-}
-
-const statesCurrent = ({ circuit }: Run, path: string): boolean => {
-  const at = circuit.levels.get(path)?.at;
-  return !!at && isLine(at) && !!at.states.id;
-};
-
-/** Every transistor whose current is known to flow against its line, sized or not. */
-function knownExchanged({ circuit }: Run): ReadonlyMap<string, AgainstPath> {
-  const { top, tree } = circuit;
-  if (isLine(top.at) || top.at.leftOut) return new Map();
-  return new Map(
-    [...boundsIn(circuit).exchanged.keys()].flatMap((path) => {
-      const { flows } = turnedAt(tree, path.slice(0, -PATH_SEP.length));
-      return flows ? [[path, flows] as const] : [];
-    }),
-  );
 }
 
 /** What the lines of a sheet file leave out, as findings. The values of the result are those of the lines and
@@ -682,12 +670,12 @@ function evaluateNode(
   const from: Run = start ? { ...run, start } : run;
   const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
   const canLeaveOut = !opts.cornerCheck && !opts.imposed;
-  const without = (exchanged: ReadonlyMap<string, AgainstPath>): SheetResult =>
+  const without = (exchanged: Exchanged): SheetResult =>
     resultOf(solveTree({ ...from, gates: gatesOf(run, exchanged) }));
-  const early = canLeaveOut ? exchangedBefore(run) : undefined;
+  const early = canLeaveOut ? exchangedBefore(run.circuit) : undefined;
   if (early?.size) return without(early);
   const first = solveTree(from);
-  const exchanged = canLeaveOut ? exchangedIn(run, first) : undefined;
+  const exchanged = canLeaveOut ? exchangedIn(run.circuit, first.report.pass) : undefined;
   if (exchanged?.size) return without(exchanged);
   // A run that holds values, or that is told where to search, keeps the solution it finds. So does one that holds
   // hardware, except where this has several operating points.

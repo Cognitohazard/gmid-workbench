@@ -1310,7 +1310,7 @@ export const incompleteOn = (items: readonly Item[]): Item[] =>
 /** Whether a requirement's own margin may be read: it holds, or it fails on the numbers it has. A
  *  requirement that gives no number, is not read or is withheld has no margin to show, and a miss that another
  *  operating point can meet is not the margin of the design. The one rule every reader of a requirement's margin
- *  applies, beside the point's verdict and its completeness. */
+ *  applies, beside the point's verdict. */
 export const marginReadable = (i: Item): boolean =>
   i.kind === 'requirement' &&
   (i.status === 'ok' || (i.status === 'failed' && !i.openBy && i.cause.kind === 'fails'));

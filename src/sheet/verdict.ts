@@ -96,6 +96,12 @@ function advisoryOf(items: readonly Item[]): Pick<Verdict, 'missed' | 'notCalcul
   };
 }
 
+/** Whether the numbers at a point are those of the design. They are not where a value was imposed, where they belong to
+ *  another design (isOtherDesign), or where no voltages and currents fit the values (rules 1 to 3). A number that is
+ *  missing at such a point is withheld on its own item, and so is what follows from it. */
+export const isOfDesign = ({ verdict, imposed, failed }: Verdict): boolean =>
+  verdict !== 'no-operating-point' && !imposed && !failed.some((f) => isOtherDesign(f.cause));
+
 type Failed = (ItemRef & { cause: Cause })[];
 type VerdictRule = (
   items: readonly Item[],

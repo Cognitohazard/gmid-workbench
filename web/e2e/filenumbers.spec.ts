@@ -513,6 +513,27 @@ test('a capacitance without a number opens no list, and the value says which col
   await expect(capacitance(page, opened).name).toHaveCount(0);
 });
 
+test('a requirement without a number at a condition has no ✓, and another one shows its miss there', async ({
+  page,
+}) => {
+  const lacking = (text: string): string => withoutColumn('CDD')(slow(text));
+  const tables = [table(N), table(N, lacking), table(P), table(P, lacking)];
+  const file = { ...withPole(), params: whole({ gain: 15 }).params };
+  const { line, row, design } = await open(page, file, tables);
+  await expect(line).toContainText('Compliant at tt');
+  await design.getByRole('button', { name: /^all conditions/ }).click();
+  await expect(line).toContainText('Non-compliant at 1 of 2 conditions');
+  const mark = (id: string): Locator => row(id).locator('.g');
+  await expect(mark('checks.0')).toHaveText('✓');
+  await expect(mark('checks.1')).toHaveText('✗');
+  await expect(row('checks.1')).toContainText('25.61 dB at the design point');
+  await expect(mark('checks.2')).toHaveText('?');
+  await expect(row('checks.2').locator('.value')).toHaveText(/^[\d.]+\sGHz$/);
+  await expect(row('checks.2').locator('[data-without]')).toHaveText(
+    /^not calculated at ss\s·\s−40\s°C$/,
+  );
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 400, height: 800 }, hasTouch: true });
 

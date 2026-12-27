@@ -638,7 +638,7 @@ describe('what a sheet requires', () => {
     const required = { 'V(out)': 0.9 };
     const transistors = withoutMirrorBias(ota());
     expect(calculated(ota({ required, transistors })).required).toEqual([
-      { name: 'V(out)', value: 0.9, required: 0.9, difference: 0 },
+      { name: 'V(out)', value: 0.9, required: 0.9, difference: 0, isReached: true },
     ]);
     // Nothing defines this value, so there is no number to compare.
     expect(calculated(ota({ required: { 'V(out)': 'mid' } })).required).toEqual([]);
@@ -650,6 +650,7 @@ describe('what a sheet requires', () => {
     expect(beta.name).toBe('beta');
     expect(beta.difference).toBe(beta.value - beta.required);
     expect(Math.abs(beta.difference / beta.required)).toBeLessThan(1e-9);
+    expect(beta.isReached).toBe(true);
   });
 });
 

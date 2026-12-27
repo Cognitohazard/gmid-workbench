@@ -55,6 +55,7 @@ import {
   evaluateSheet,
   loadedFingers,
   tableWarnings,
+  withLengthNotes,
   withVerdict,
   type DeviceResolver,
 } from './eval';
@@ -132,6 +133,15 @@ export * from './describe';
 export { directionNotes, type DirectionNote } from './directionnotes';
 export * from './pointstext';
 export * from './hinttext';
+export {
+  SAME_LENGTH,
+  lengthsIn,
+  sameLength,
+  sharedLengths,
+  storedAround,
+  type LengthBetween,
+  type StoredAround,
+} from './lengths';
 export type { HeldNodes, LooseNode, MovedNode } from './loose';
 export type { TypedMove, WeakValue } from './weak';
 export { CURRENT_ERROR, type Move, type NodeMoves } from '../smallsignal/moves';
@@ -204,7 +214,8 @@ export function runSheet(
   if (opts.trial) return result;
   const hold = (): HeldDesign =>
     holdDesign(sheet, result, table, resolveDevice ?? (() => undefined), opts.settings);
-  return comparedWithTable(sheet, result, false, errorsOfDesign(hold));
+  const compared = comparedWithTable(sheet, result, false, errorsOfDesign(hold));
+  return withLengthNotes(sheet, compared, table, resolveDevice);
 }
 
 /** An evaluation of a sheet with what the check of the sheet found, `pre`, on its items, and with the verdict
@@ -384,14 +395,16 @@ function worstBy(
  * range (see `clampMargin`). An end that does not comply with nothing left to measure reads
  * -MARGIN_PCT_CAP, which the chart clips at the bottom; a compliant one with nothing to measure, 0.
  *
- * Only where the end's verdict is compliant or non-compliant and its run is complete (isComplete):
+ * Only where the end's verdict says what the design is there (endMeasured):
  * an end that was not calculated, is undetermined, or whose run stopped short reads null — a gap
- * in the curve, the same shape a check that could not be computed takes.
+ * in the curve, the same shape a check that could not be computed takes. Where an end fails and a number
+ * is missing there, its miss is at least as large as the margin says, because the check without a number can
+ * miss by more.
  */
 function rangeEndMargin(e: RangeEndReport): number | null {
   if (!endMeasured(e)) return null;
-  // The three conditions every reader of a requirement's margin applies: the verdict says what the
-  // design is, the run is complete, and the requirement itself holds or fails (marginReadable).
+  // The two conditions every reader of a requirement's margin applies: the verdict says what the
+  // design is, and the requirement itself holds or fails (marginReadable).
   const readable = readableIn(e.items);
   const found = worstBy(treeCheckResults(e), (rr, id) => isMeasurable(rr) && readable(id));
   const worst = found === undefined ? null : clampMargin(found.marginPct);

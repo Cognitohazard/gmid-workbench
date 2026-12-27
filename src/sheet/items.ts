@@ -1608,6 +1608,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-noise-form': 'never-an-error',
   'sheet-passthrough': 'never-an-error',
   'sheet-imposed': 'never-an-error',
+  'sheet-length-between': 'never-an-error',
   'sheet-other-value': 'never-an-error',
   'sheet-polarity': 'never-an-error',
   'sheet-polarity-bound': 'never-an-error',

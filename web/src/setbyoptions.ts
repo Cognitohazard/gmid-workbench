@@ -4,7 +4,7 @@ import { sheetFile } from '@gmid/mostab-core';
 import { Fields } from './filefields';
 import { distinct, inWords, itemOf } from './fileitems';
 import { givenBy, type TransistorRow } from './filerows';
-import { qLabel } from './labels';
+import { quantityWords } from './labels';
 
 const { at, statedAt } = sheetFile;
 
@@ -62,7 +62,7 @@ export function setByOptions(
     );
     return {
       quantity: q,
-      givenHtml: givenBy(qLabel(q), conflict.balances, others.map(inWords)),
+      givenHtml: givenBy(quantityWords(q), conflict.balances, others.map(inWords)),
     };
   });
   const order = (q: string): number => [...SET_BY, q].indexOf(q);

@@ -357,6 +357,9 @@ export interface LinedSheet {
   readonly from?: string;
   /** On a sheet whose transistors have the sizes of a design point. */
   readonly sized?: SizedFrom;
+  /** On the same sheet and its blocks: `required` as the sheet states it. An entry that set a size does not
+   *  have to hold away from the design point, so `required` leaves it out. */
+  readonly statedRequired?: Readonly<Record<string, string>>;
 }
 
 /** A least headroom as the requirement that it is, of the sheet that states it. */

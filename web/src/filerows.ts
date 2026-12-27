@@ -45,7 +45,7 @@ import {
   isFingerOpen,
   type FingerView,
 } from './fingerrows';
-import { escapeHtml, htmlPlain, nodeName, qLabel, voltageHtml } from './labels';
+import { escapeHtml, htmlPlain, nodeName, qLabel, quantityWords, voltageHtml } from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import {
   authorNotesOf,
@@ -264,13 +264,17 @@ export const hasList = (value: ShownValue | undefined): boolean =>
 /** The most names that the text of a hatched cell gives. */
 const MOST_NAMES = 2;
 
+/** Some names as a short text, which gives the first ones and counts the others: "M1, M2 and 3 more". */
+export function firstNames(names: readonly string[], most: number): string {
+  const more = names.length - most;
+  return `${names.slice(0, most).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
 /** Why there is no number, as a hatched cell says it. */
 export function noValueWords(value: ShownValue | undefined): string {
   if (value && 'why' in value) return value.why;
   const names = value && 'waitsFor' in value ? value.waitsFor.map(htmlPlain) : [];
-  if (!names.length) return 'not calculated';
-  const more = names.length - MOST_NAMES;
-  return `waits for ${names.slice(0, MOST_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return names.length ? `waits for ${firstNames(names, MOST_NAMES)}` : 'not calculated';
 }
 
 /** What the calculation gives for a requirement at one point of the design. */
@@ -301,6 +305,9 @@ export interface RequirementResult {
   readonly atDesign: RequirementPoint;
   /** The point with the smallest margin, where it is another one, with its conditions: "supply 1.62 V". */
   readonly worst?: RequirementPoint & { readonly whereHtml: string };
+  /** The other points where the requirement has no number, so that nothing says if it holds there. A condition
+   *  stands once where each of its points has none. */
+  readonly withoutHtml: readonly string[];
 }
 
 export interface FileRows {
@@ -827,7 +834,7 @@ function transistorRow(
     return isOwn && !stated.includes(String(key)) ? [String(key)] : [];
   });
   const field = (q: string, instead = q): FieldView =>
-    fields.add([...path, q], `${qLabel(q)} of ${escapeHtml(name)}`, [...path, instead]);
+    fields.add([...path, q], `${quantityWords(q)} of ${escapeHtml(name)}`, [...path, instead]);
   // A picked quantity takes the place of the one that the count names.
   const picked = quantities?.get(name);
   const isPicked = picked !== undefined && !stated.includes(picked);

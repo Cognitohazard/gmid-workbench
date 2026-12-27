@@ -35,7 +35,7 @@
     type TransistorRow,
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
-  import { escapeHtml, htmlPlain, mathText, nodeName, qLabel } from './labels';
+  import { escapeHtml, htmlPlain, mathText, nodeName, qLabel, quantityWords } from './labels';
   import HintLine from './HintLine.svelte';
   import type { RowHint } from './hints';
   import { isNarrow } from './narrow';
@@ -76,6 +76,7 @@
     before,
     after,
     tools,
+    wholeFingers,
     tableError,
     values = NO_VALUES,
     simplified = {},
@@ -102,8 +103,12 @@
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
-    /** What stands after `Undo` in the bar over the rows. */
-    tools?: Snippet;
+    /** What stands after `Undo` in the bar over the rows. Its panel lies over the rows as the one for whole
+     *  fingers does, so one of the two is open at a time. */
+    tools?: Snippet<[isOpen: boolean, onOpen: (isOpen: boolean) => void]>;
+    /** The panel that gives each transistor a whole number of fingers. Absent where there is nothing to round. It
+     *  tells whether the design was changed when it closes. */
+    wholeFingers?: Snippet<[onClose: (isChanged: boolean) => void]>;
     /** What the heading of a section says about the table errors of its numbers. */
     tableError?: Snippet<[Section]>;
     /** The numbers of the design. Without them the places of the numbers are hatched. */
@@ -236,12 +241,29 @@
     if (isLineOpen()) e.preventDefault();
   }
 
-  /** The row whose form is open, by its id, or the list that gets a new part. */
+  /** The row whose form is open, by its id, or the list that gets a new part, or the panel for whole fingers. */
   let editing = $state<string>();
   function close(): void {
     const id = editing;
     editing = undefined;
     if (id !== undefined) void focusOpener(id);
+  }
+  const WHOLE = 'whole-fingers';
+  /** Whether the panel of `tools` is open. */
+  let isOverRows = $state(false);
+  function openTools(isOpen: boolean): void {
+    isOverRows = isOpen;
+    if (isOpen && editing === WHOLE) editing = undefined;
+  }
+  function closeWhole(isChanged = false): void {
+    editing = undefined;
+    // The link goes with the last number that isn't whole.
+    void focusOpener(isChanged ? '' : WHOLE);
+  }
+  function onWholeKey(e: KeyboardEvent): void {
+    if (editing !== WHOLE || e.key !== 'Escape' || e.defaultPrevented) return;
+    e.preventDefault();
+    closeWhole();
   }
   const make = (change: sheetFile.Change): string | undefined => host.make(change);
   /** Makes the correction of a message. Its button goes with the message, so the cursor goes to the
@@ -326,6 +348,7 @@
     setByOptions(pair, row, quantity).map((o) => ({
       value: o.quantity,
       label: o.quantity,
+      nameHtml: quantityWords(o.quantity),
       meaning: inList(quantityLabel(o.quantity.toLowerCase())),
       unavailableHtml: o.givenHtml,
     }));
@@ -509,6 +532,7 @@
         <span class="by">
           <QuantityPicker
             value={quantity}
+            shownHtml={quantityWords(quantity)}
             heading="What sets {row.name}, beside L"
             hasCustom={false}
             options={optionsFor(row, quantity)}
@@ -736,7 +760,7 @@
           >{/each}
       </div>
       <UndoButton {host} />
-      {@render tools?.()}
+      {@render tools?.(isOverRows, openTools)}
     </div>
     {#if isOnCanvas}
       {#if rows.finger}<div class="overdrawing">
@@ -785,6 +809,18 @@
               }}
               data-take-widths>take W from the netlist</button
             >{/if}
+          {#if wholeFingers}<button
+              type="button"
+              class="link"
+              title="Give each transistor a whole number of fingers"
+              aria-expanded={editing === WHOLE}
+              data-opens={WHOLE}
+              onclick={() => {
+                isOverRows = false;
+                toggleForm(WHOLE);
+              }}
+              onkeydown={onWholeKey}>Use whole fingers</button
+            >{/if}
           <button
             type="button"
             class="link"
@@ -793,6 +829,12 @@
           >
         </span>
       </h3>
+      {#if wholeFingers && editing === WHOLE && !isOnCanvas}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="whole" onkeydown={onWholeKey}>
+          <div>{@render wholeFingers(closeWhole)}</div>
+        </div>
+      {/if}
       {#if rows.finger && !isOnCanvas}{@render underSheetFinger(rows.finger)}{/if}
       {#if !isOnCanvas}<OtherFingers {file} {stated} {deviceOf} />{/if}
       {#if rows.groups.length}
@@ -1109,6 +1151,17 @@
     justify-content: flex-end;
     gap: var(--s-2);
     margin-bottom: var(--s-3);
+  }
+  /* The panel lies over the rows, and under a list that opens in one of them. */
+  .whole {
+    position: relative;
+  }
+  .whole > div {
+    position: absolute;
+    top: var(--s-1);
+    right: 0;
+    z-index: 10;
+    width: min(33.75rem, 100%);
   }
   .tools > :global([data-file-undo]) {
     margin-left: auto;

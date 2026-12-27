@@ -19,9 +19,16 @@ export interface StatedBy {
 
 /** The param whose value alone the transistor of `lv` states as its `quantity`, read through what each
  *  sheet above sets for it. Undefined where the transistor states an expression. */
-export function statedBy(tree: SheetTree, lv: Level, quantity: string): StatedBy | undefined {
-  let expr = lv.line?.states[quantity]?.expr;
-  let path = lv.path;
+export const statedBy = (tree: SheetTree, lv: Level, quantity: string): StatedBy | undefined =>
+  paramOf(tree, lv.line?.states[quantity]?.expr, lv.path);
+
+/** The param whose value alone an expression of the sheet at `path` is, read through what each sheet above
+ *  sets for it. */
+export function paramOf(
+  tree: SheetTree,
+  expr: string | undefined,
+  path: string,
+): StatedBy | undefined {
   while (typeof expr === 'string' && IDENTIFIER.test(expr.trim())) {
     const { kind, at, name } = tree.meaning(expr.trim(), path, false);
     if (kind !== 'param') return undefined;

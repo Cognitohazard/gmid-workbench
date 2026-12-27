@@ -1042,9 +1042,11 @@ The result lists every value, transistor, search, requirement and part under `it
 
 ### A read beyond the table
 
-The tool does not extend a table. If a transistor needs a length, a voltage, a gm/ID or a current that its table does not hold, it is not sized. You can type a length between two stored ones. The table has no data there, so the tool reads the curve between them. The result names the quantity, the value and the range of the table, and everything that reads the transistor is withheld. The verdict is undetermined, unless another critical requirement fails.
+The tool does not extend a table. If a transistor needs a length, a voltage, a gm/ID or a current that its table does not hold, it is not sized. The result names the quantity, the value and the range of the table, and everything that reads the transistor is withheld. The verdict is undetermined, unless another critical requirement fails.
 
 A typing mistake is often the reason. For a length of 0.5 m, the result asks if you meant 0.5 µm.
+
+You can type a length between two stored ones. The table has no data there, so the tool reads the curve between them. The values are then estimates, and a note in `warnings` names the transistors and the two stored lengths.
 
 A table with only one V_SB is used at that value. A transistor with another V_SB is then outside the table.
 
@@ -1217,8 +1219,20 @@ sheetFile.numberAt(result, 'gain:limit'); // 20
 | `items` | [every item with its status and its cause](#items-statuses-and-causes) |
 | `operatingPoints`, `leavesPoint` | [the operating points of a circuit that has several](#several-operating-points) |
 | `calculated` | [how each number was calculated](#the-calculation-of-a-number) |
-| `required` | each statement that must hold, with the value that it reached |
-| `warnings` | each message, with its rule and its place |
+| `required` | each statement that must hold, with the value that it reached. `isReached` says whether the design has the [required value](#a-required-value-in-the-result). |
+| `warnings` | each message, with its rule and its place. A [length between two stored ones](#a-read-beyond-the-table) has the rule `sheet-length-between`. |
+
+`verdictReason` gives the reason of a verdict in sentences, also for a requirement that fails inside a block:
+
+```js
+for (const line of verdictReason(result.verdict, result.items)) console.log(lineText(line));
+// gain in block X1 fails.
+// gm_gds of transistor M1 is 24.3 V/V, and gain in block X1 requires at least 100 V/V.
+```
+
+### A required value in the result
+
+`isReached` is true where the search found the value, or where the two sides are within 0.1 %. At another condition the sizes stay. A statement that gave a size does not have to hold there, so its `isReached` can be false.
 
 ### The calculation of a number
 
