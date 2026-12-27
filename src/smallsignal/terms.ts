@@ -181,21 +181,24 @@ const isTotal = (name: TableCapacitance): boolean => name[1] === name[2];
 /** The terms of a transistor on its nodes. An n-channel and a p-channel one have the same. The body
  *  returns the current of every capacitance, because the currents into the four terminals add up to
  *  zero. A conductance that the table does not give is NaN. Without `caps`, the terms hold for direct
- *  current alone. */
+ *  current alone. The channel has its source at the drain of the drawing where the transistor `isExchanged`
+ *  (SizingReport.channel). The capacitances are those of the terminals as drawn. */
 export function transistorTerms(
   part: string,
   on: DeviceNodes,
   q: Quantities,
   caps?: Capacitances['between'],
+  isExchanged = false,
 ): Term[] {
+  const [drain, source] = isExchanged ? [on.s, on.d] : [on.d, on.s];
   const terms = (
     [
-      ['gm', 'g'],
-      ['gds', 'd'],
-      ['gmb', 'b'],
+      ['gm', on.g],
+      ['gds', drain],
+      ['gmb', on.b],
     ] as const
-  ).map(([quantity, y]): Term => {
-    const channel = { outOf: on.d, into: on.s, plus: on[y], minus: on.s };
+  ).map(([quantity, plus]): Term => {
+    const channel = { outOf: drain, into: source, plus, minus: source };
     return { part, quantity, ...channel, g: given(q, quantity) ?? NaN, c: 0 };
   });
   if (caps)

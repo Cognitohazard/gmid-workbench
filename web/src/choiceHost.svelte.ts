@@ -4,7 +4,7 @@
 //
 // The changes are calculated when the tab opens or when a transistor is clicked in the view
 // Voltages, and the device properties when their table opens. The designer asks for the feasible ranges
-// (rangeQueue), for every choice or for one.
+// (rangeQueue), for every choice or for one. The Sweep tab shows the range of the swept choice without that.
 //
 // An edit makes everything here out of date. The changes stay on the screen, marked, until the
 // new ones are there. The ranges go at once.
@@ -13,16 +13,20 @@
 
 import type {
   FeasibleRange,
+  LinedSheet,
   PropertySensitivities,
   SearchedRange,
   SheetSensitivity,
 } from '@gmid/mostab-core';
+import { untrack } from 'svelte';
 import type { CalculationHost } from './calculationHost.svelte';
 import type { ErrorQuestion } from './errorHost.svelte';
 import { rangeQueue, type RangeQueue } from './rangeQueue.svelte';
 
 export interface ChoiceHostOpts {
   readonly calculation: CalculationHost;
+  /** The sheet with the ends that a sweep has, on each value that has no range of its own. */
+  readonly withSweepEnds: (doc: LinedSheet) => LinedSheet;
   /** The check to read first, by its key in a sensitivity (SheetSensitivityCheck.id). */
   readonly check: () => string | undefined;
   /** Whether the tab is open. */
@@ -31,6 +35,8 @@ export interface ChoiceHostOpts {
   readonly needsRows?: () => boolean;
   /** Whether something else on the screen needs `searched`. */
   readonly needsSearched?: () => boolean;
+  /** The choice whose range the screen shows without a click, if there is one. */
+  readonly needsRange?: () => string | undefined;
 }
 
 /** The feasible ranges with what else is known of the choices. */
@@ -65,8 +71,14 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     kind: 'feasible',
     background,
     question: () => question,
+    docOf: o.withSweepEnds,
     failed,
     answered,
+  });
+
+  $effect(() => {
+    const name = question && o.needsRange?.();
+    if (name !== undefined) untrack(() => ranges.range(name) ?? ranges.find([name]));
   });
 
   /** An answer about the design as it is now. */
@@ -113,7 +125,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     const { bench, primary, job } = to;
     const about = answerTo(to);
     evaluator.request<'searched'>(
-      { ...job, kind: 'searched' },
+      { ...job, doc: o.withSweepEnds(job.doc), kind: 'searched' },
       { bench, primary },
       (map) => {
         answered('searched');

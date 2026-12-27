@@ -4,7 +4,7 @@
 import type { Range } from './span';
 import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
 import type { StretchReason } from './stretches';
-import type { SourceRead } from './types';
+import type { AgainstPath, SourceRead } from './types';
 import type { PastEnd } from './tablespan';
 
 /** That the error of the table leaves a proof open. */
@@ -41,8 +41,8 @@ export type ProofReason =
       readonly part?: string;
     }
   /** The proof leaves out a part of the range where the transistor `device` would carry its current against its
-   *  drawing. Nothing shows which way its current flows. */
-  | { readonly kind: 'turned'; readonly device: string }
+   *  drawing, between the nodes `flows`. Nothing shows which way its current flows. */
+  | { readonly kind: 'turned'; readonly device: string; readonly flows?: AgainstPath }
   /** The relation has no root on the table as it is, but the error of the table can give it one. It misses
    *  zero by `miss` where it is closest, and `error` is how far that can be off. For a relation that is a ratio,
    *  both are on the logarithm of the ratio. Without `error`, it is not proved on a table that is shifted

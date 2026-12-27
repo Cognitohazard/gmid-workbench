@@ -14,6 +14,8 @@ import {
   nodeVoltageName,
   sheetFile,
   structureMessage,
+  type CurrentPath,
+  type DirectionNote,
   type FingerAsked,
   type LengthBetween,
   type Mistake,
@@ -21,6 +23,7 @@ import {
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { outsideText } from './correct';
+import { directionMessages, markFixes, type PartNote } from './directionrows';
 import { unitText } from './eng';
 import type { CheckMarks, ErrorMark } from './errorHost.svelte';
 import {
@@ -42,7 +45,7 @@ import {
   isFingerOpen,
   type FingerView,
 } from './fingerrows';
-import { escapeHtml, htmlPlain, nodeName, qLabel, voltageHtml } from './labels';
+import { escapeHtml, htmlPlain, nodeName, qLabel, quantityWords, voltageHtml } from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import {
   authorNotesOf,
@@ -91,6 +94,8 @@ export const ELEMENT_WORDS = [
 ] as const;
 
 const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${nodeName(b)}`;
+/** What stands beside a number of a transistor whose current flows against the drawing. */
+export const flowsText = ({ from, to }: CurrentPath): string => `flows from ${between([from, to])}`;
 const toGround = (nodes: readonly string[]): string =>
   between([andList(nodes.map(nodeName)), GROUND]);
 
@@ -259,13 +264,17 @@ export const hasList = (value: ShownValue | undefined): boolean =>
 /** The most names that the text of a hatched cell gives. */
 const MOST_NAMES = 2;
 
+/** Some names as a short text, which gives the first ones and counts the others: "M1, M2 and 3 more". */
+export function firstNames(names: readonly string[], most: number): string {
+  const more = names.length - most;
+  return `${names.slice(0, most).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
 /** Why there is no number, as a hatched cell says it. */
 export function noValueWords(value: ShownValue | undefined): string {
   if (value && 'why' in value) return value.why;
   const names = value && 'waitsFor' in value ? value.waitsFor.map(htmlPlain) : [];
-  if (!names.length) return 'not calculated';
-  const more = names.length - MOST_NAMES;
-  return `waits for ${names.slice(0, MOST_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return names.length ? `waits for ${firstNames(names, MOST_NAMES)}` : 'not calculated';
 }
 
 /** What the calculation gives for a requirement at one point of the design. */
@@ -296,6 +305,9 @@ export interface RequirementResult {
   readonly atDesign: RequirementPoint;
   /** The point with the smallest margin, where it is another one, with its conditions: "supply 1.62 V". */
   readonly worst?: RequirementPoint & { readonly whereHtml: string };
+  /** The other points where the requirement has no number, so that nothing says if it holds there. A condition
+   *  stands once where each of its points has none. */
+  readonly withoutHtml: readonly string[];
 }
 
 export interface FileRows {
@@ -325,6 +337,8 @@ export interface FileRows {
   readonly unitNotes: ReadonlyMap<string, string>;
   /** The note at a length that a table doesn't store, by the id of its field or its row. */
   readonly lengthNotes: ReadonlyMap<string, Message>;
+  /** The note at each transistor whose current flows, or may flow, against the drawing. */
+  readonly directionNotes: readonly PartNote[];
   /** The name of a place that the count names, as the line under the title has it. */
   readonly nameOf: (place: Place) => string;
   /** The item for a value or a voltage by its name, such as V(tail). */
@@ -440,6 +454,8 @@ export interface Known {
   readonly lengths?: LengthsRead;
   /** The nodes that only switches which are off reach. */
   readonly held?: readonly HeldNode[];
+  /** The transistors whose current flows, or may flow, against the drawing. */
+  readonly directions?: readonly DirectionNote[];
   /** The finger width of each transistor, beside those that are loaded for it. */
   readonly fingers?: readonly FingerAsked[];
 }
@@ -469,6 +485,7 @@ const circuitOf = (t: AnyTransistor): string =>
     ...(['d', 'g', 's', 'b'] as const).flatMap((k) =>
       typeof t[k] === 'string' ? [`${TERMINALS[k]} ${nodeName(t[k])}`] : [],
     ),
+    ...(t.bidirectional ? ['conducts both ways'] : []),
   ].join(', ');
 
 /** The nodes of the circuit itself, without those that only the test bench has. The ports come first. */
@@ -521,7 +538,14 @@ export function countedOf(pair: Pair, last?: Place): CountedFile {
 export function fileRows(
   { pair, file, lines, findings, notYet, count }: CountedFile,
   { quantities, places, turns }: Opened = {},
-  { columnsOf, outside: outsideTable = [], lengths, held = [], fingers = [] }: Known = {},
+  {
+    columnsOf,
+    outside: outsideTable = [],
+    lengths,
+    held = [],
+    directions = [],
+    fingers = [],
+  }: Known = {},
 ): FileRows {
   const isTyped = ({ at: place }: HeldNode): boolean =>
     at(file, pathOf(file, place)!) !== undefined;
@@ -720,6 +744,9 @@ export function fileRows(
     lengthNotes: new Map(
       [...lengthNotes(pair, file, fields, lengths)].filter(([id]) => !messages.has(id)),
     ),
+    directionNotes: directionMessages(pair, file, directions).filter(
+      ({ row }) => !messages.has(row),
+    ),
     choices: {
       count: count.choices,
       items: distinct(
@@ -731,6 +758,7 @@ export function fileRows(
     itemFor: itemOfName,
     rowOf,
     wordsFor(name) {
+      if (isInBlock(lines, name)) return undefined;
       const item = itemOfName(name);
       if (item.quantityHtml) return inWords(item);
       const own = qLabel(name);
@@ -750,6 +778,17 @@ export function fileRows(
       return (toSet.find(({ to }) => fields.placeOf(to) > place) ?? toSet[0])?.to;
     },
   };
+}
+
+/** Whether a name is that of a transistor inside a block, such as `sw.M1`. Its note and the canvas name it so. */
+function isInBlock(lines: sheetFile.LinedSheet, name: string): boolean {
+  const path = name.split('.');
+  const transistor = path.pop();
+  const block = path.reduce<sheetFile.LinedSheet | undefined>(
+    (sheet, at) => sheet?.blocks.find((b) => b.name === at)?.doc,
+    lines,
+  );
+  return path.length > 0 && !!block?.transistors.some((t) => t.name === transistor);
 }
 
 /** The transistors in a block that have sizes of their own. A second copy takes the tables of the first. */
@@ -795,7 +834,7 @@ function transistorRow(
     return isOwn && !stated.includes(String(key)) ? [String(key)] : [];
   });
   const field = (q: string, instead = q): FieldView =>
-    fields.add([...path, q], `${qLabel(q)} of ${escapeHtml(name)}`, [...path, instead]);
+    fields.add([...path, q], `${quantityWords(q)} of ${escapeHtml(name)}`, [...path, instead]);
   // A picked quantity takes the place of the one that the count names.
   const picked = quantities?.get(name);
   const isPicked = picked !== undefined && !stated.includes(picked);
@@ -1191,7 +1230,7 @@ function corrections(
       { nameHtml: field?.labelHtml ?? escapeHtml(String(name)), to },
       {
         html: escapeHtml(message),
-        fixes: [],
+        fixes: path[2] === 'bidirectional' ? markFixes(pair, path) : [],
         isOfRange,
       },
     );

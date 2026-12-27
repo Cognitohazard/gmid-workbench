@@ -13,14 +13,13 @@ import {
   processOf,
   type ChannelLookup,
 } from './polarity';
+import { conditionOf } from '../condition';
 import { CONSTANTS } from '../constants';
-import { fingerText, fingerWidthOf, isSameFinger, partFingerText } from '../finger';
+import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import { scalarScope, namesOf } from '../expr';
 import { matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
 import { andList } from '../units';
 import {
-  OWN_DEVICE,
-  devicesIn,
   blockPath,
   withFound,
   withoutRange,
@@ -45,12 +44,13 @@ import {
   type SimplificationRead,
   type SimplifiedReport,
   withDots,
-  type CurrentPath,
 } from './types';
 import { openCapacitances } from './capacitance';
-import { nameInFile } from './meaning';
+import { nameInFile, type Level } from './meaning';
 import { countedIn } from './count';
+import { preferredOf, supplyCurrent } from './goal';
 import { givenBy, type CircuitGraph } from './graph';
+import { lengthsNotStored, storedBeside } from './lengths';
 import { treeOf } from './structure';
 import { valuesAt, type Pass, type Trial } from './calculate';
 import {
@@ -58,6 +58,7 @@ import {
   asStated,
   typedPoints,
   withPointsRead,
+  withBothWays,
   withSearches,
   type Asked,
   type Circuit,
@@ -66,11 +67,13 @@ import {
 } from './circuit';
 import { devicesOf, deviceFor, tablesAsked } from './devices';
 import { fingerChoices, withFingers } from './fingers';
-import { lawIn, namesAt } from './laws';
-import { boundsIn } from './directions';
+import { lawIn } from './laws';
+import { boundsOf } from './directions';
+import { exchangedBefore, exchangedIn, type Exchanged } from './exchanged';
 import { withItems } from './report';
 import { withRequired } from './required';
 import {
+  atValues,
   chosenSolution,
   itemPath,
   listedIn,
@@ -91,6 +94,7 @@ import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import {
   type SizedHardware,
+  isSameHardware,
   sizedDesign,
   idealGateWarnings,
   atRangeEnd,
@@ -102,7 +106,7 @@ import {
 import { typedReadWarnings } from './typedreads';
 import { type Law, hasDesign, isImposed, type Cause, type Item, type Verdict } from './states';
 import { isProof, ofSimplified } from './verdict';
-import { outsideMessage, refusedIn } from './describe';
+import { betweenLengthsLines, lineText, outsideMessage, refusedIn } from './describe';
 import { quantityText } from './quantity';
 import { NO_WARN, evalFinite } from './scalar';
 import {
@@ -122,15 +126,9 @@ import {
   type TransistorLine,
 } from './lines';
 import { expressionProblem, unitOfRelation } from './units';
+import { partFingerWarnings } from './widths';
 import { unwalkedReport } from './wiring';
-import type {
-  TreeSizings,
-  SheetBlockReport,
-  RangePoint,
-  CornerKey,
-  RangeEndReport,
-  SheetResult,
-} from './types';
+import type { SheetBlockReport, RangePoint, CornerKey, RangeEndReport, SheetResult } from './types';
 import {
   separatedBy,
   declaresSimplification,
@@ -153,6 +151,7 @@ import { leavesPoint } from '../smallsignal/leaves';
 import { paramsOfTree } from './ranges';
 import { circuitOfSheet, flatCircuit } from './flat';
 import { withSwitches, type Calculated } from './switches';
+import { withTurns, type EndOfRange } from './turnround';
 
 export type { BindingNamer, DeviceResolver } from './circuit';
 
@@ -320,31 +319,6 @@ function unequalFingerWarnings(
   return [...new Map(said).values()];
 }
 
-/** One warning for each table that some transistors are narrower than one finger of, which names a few of
- *  them. A sheet of a format without a key for a finger width is only asked for a table. */
-function partFingerWarnings(doc: LinedSheet, res: TreeSizings): QAWarning[] {
-  const found = new Map<string, { table: string; finger: number; on: string[] }>();
-  const parts = devicesIn(res, ({ partFinger: table, Wf: finger }, on) =>
-    table !== undefined && finger !== undefined ? [{ table, finger, on }] : [],
-  );
-  for (const { table, finger, on } of parts) {
-    const id = `${table} ${finger}`;
-    const known = found.get(id) ?? { table, finger, on: [] };
-    found.set(id, known);
-    known.on.push(on);
-  }
-  return [...found.values()].map(({ table, finger, on }) => {
-    // What the sheet itself sizes comes first, before its blocks.
-    const names = on.map((name) => (name === OWN_DEVICE ? 'The transistor of the sheet' : name));
-    return {
-      rule: 'sheet-finger-width',
-      severity: 'warning',
-      message: partFingerText(names, table, finger),
-      location: on[0],
-    };
-  });
-}
-
 /** What a run says once about the tables that its transistors read: a block on a table of the other
  *  channel type, a block on a device of another process, and matched transistors with different finger
  *  widths. */
@@ -356,6 +330,38 @@ export const tableWarnings = (
   [inheritedPolarityWarnings, mixedProcessWarnings, unequalFingerWarnings].flatMap((warnings) =>
     warnings(doc, table, resolveDevice),
   );
+
+/** The result of a finished run with a note for each length that a table does not store. The values of its
+ *  transistors are then estimates. It is no mistake, so it changes no verdict. */
+export function withLengthNotes(
+  doc: LinedSheet,
+  result: SheetResult,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+): SheetResult {
+  const sheet = boundTo(doc, table, resolveDevice).doc;
+  const on = devicesOf(sheet, { table }, resolveDevice);
+  const tableOf = (path: string): DeviceTable | undefined => on.get(path)?.table;
+  const tablesOf = ({ path }: Level) => {
+    const read = tableOf(blockPath(path));
+    return read ? [{ key: conditionOf(read.id), table: read }] : [];
+  };
+  const notes = lengthsNotStored(sheet, tablesOf, result).map((l): QAWarning => {
+    const reads = l.reads.flatMap(({ device }) => {
+      const read = tableOf(device);
+      const points = read && storedBeside(read, l.length);
+      return points ? [{ device, at: l.length, points }] : [];
+    });
+    const said = betweenLengthsLines(reads).map(lineText).join(' ');
+    return {
+      rule: 'sheet-length-between',
+      severity: 'info',
+      message: `${said} ${reads.length > 1 ? 'Their' : 'Its'} values are estimated.`,
+      location: [...l.path, l.param].join(PATH_SEP),
+    };
+  });
+  return notes.length ? { ...result, warnings: [...result.warnings, ...notes] } : result;
+}
 
 /** What a run says about the values that a script imposes (EvaluateOptions.imposed). The first
  *  warning gives each value to find that the run took from it, with its number, because no search
@@ -406,10 +412,7 @@ function imposedWarnings(
  * top, the loops of the wiring that state a wire twice. Read once for each graph and each set of
  * imposed params, except the wiring, which the tables can change.
  */
-function gatesOf(
-  { circuit, options }: Omit<Run, 'gates'>,
-  exchanged?: ReadonlyMap<string, CurrentPath>,
-): StructureGates {
+function gatesOf({ circuit, options }: Omit<Run, 'gates'>, exchanged?: Exchanged): StructureGates {
   const { graph, levels, tree } = circuit;
   // The tree holds the sheet as the file states it, without the searches that its wiring needs.
   const { at: sheet } = tree.top;
@@ -476,25 +479,6 @@ function withResistances(gates: StructureGates, levels: Circuit['levels']): Stru
     ...gates,
     levels: new Map([...gates.levels].map(([path, gate]) => [path, measuredIn(gate)])),
   };
-}
-
-/**
- * Each transistor that is not sized and whose current is known to flow against its line (boundsIn), with the
- * nodes that it flows between. A table is read only in the direction that the line draws, so nothing gives such
- * a transistor an operating point. A line that the reader left out can say that its current flows both ways.
- */
-function exchangedIn({ circuit }: Run, { report }: Solution): ReadonlyMap<string, CurrentPath> {
-  const { top, tree, levels } = circuit;
-  const out = new Map<string, CurrentPath>();
-  if (isLine(top.at) || top.at.leftOut) return out;
-  for (const { path, at } of levels.values()) {
-    if (!isLine(at) || report.pass.sized.get(path)?.report.ok) continue;
-    const ends = boundsIn(circuit).exchanged.get(path);
-    if (!ends) continue;
-    const { node } = namesAt(tree.levels.get(path)?.parent ?? tree.top);
-    out.set(path, { from: node(ends[0]), to: node(ends[1]) });
-  }
-  return out;
 }
 
 /** What the lines of a sheet file leave out, as findings. The values of the result are those of the lines and
@@ -592,7 +576,7 @@ export function solveSheet(
     : { res: centre };
   notes.push(...readerWarnings(doc, res));
   // A sized design keeps its widths at each condition it is checked at.
-  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
+  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(res));
   return {
     res: { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) },
     solution,
@@ -641,11 +625,16 @@ export interface EvaluateOptions extends SolveOptions {
    *  that measure the error of the tables read points, and would take about 50 % longer with it. `checks`
    *  keeps it for the checks alone, as each end of the operating range and each held condition does. */
   calculated?: boolean | 'checks';
+  /** Find where the current of a transistor turns round on the way to an end of an operating range that has no
+   *  design (CurrentTurn). Asked for by the run that a designer reads. */
+  turns?: boolean;
   /** Ask only this point of the operating range, by its name in rangePoints: a probe that reads one check
    *  living on one point need not run the others. Absent: every point is asked. */
   rangePoint?: string;
   /** This is one trial of many, such as those of a search for a length (chosenSolution). */
   trial?: boolean;
+  /** The sheet is taken to have one solution, so no other one is looked for (sweepOf). */
+  hasOne?: boolean;
   /** What this same call returned for the document's own operating point, where the caller has it:
    *  the ends of the range are then asked of that result, and the point is not evaluated again. */
   centre?: SheetResult;
@@ -685,18 +674,23 @@ function evaluateNode(
   const start = simple ? simplifiedStart(doc, simple) : undefined;
   const from: Run = start ? { ...run, start } : run;
   const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
-  const first = solveTree(from);
-  const exchanged = opts.cornerCheck || opts.imposed ? undefined : exchangedIn(run, first);
-  if (exchanged?.size) {
+  const canLeaveOut = !opts.cornerCheck && !opts.imposed;
+  const without = (exchanged: Exchanged): Taken => {
     const solution = solveTree({ ...from, gates: gatesOf(run, exchanged) });
     return { res: resultOf(solution), solution };
-  }
+  };
+  const early = canLeaveOut ? exchangedBefore(run.circuit) : undefined;
+  if (early?.size) return without(early);
+  const first = solveTree(from);
+  const exchanged = canLeaveOut ? exchangedIn(run.circuit, first.report.pass) : undefined;
+  if (exchanged?.size) return without(exchanged);
   // A run that holds values, or that is told where to search, keeps the solution it finds. So does one that holds
   // hardware, except where this has several operating points.
   if (opts.imposed || opts.perturb || opts.near || opts.parts)
     return { res: { ...resultOf(first), ...listedIn(first) }, solution: first };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
   const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
+  const supplied = (res: SheetResult): number | undefined => supplyCurrent(stated, res);
   const withSizes = (design: SheetResult): Sized | undefined => {
     if (!hasDesign(design.items ?? [])) return undefined;
     const held = sizedDesign(stated, design);
@@ -709,6 +703,7 @@ function evaluateNode(
       resultOf: (solution) => resultOfSolution(sized, undefined, solution),
       solve: (parts) => solveTree({ ...sized, options: { ...sized.options, parts } }),
       leaves: (res) => leavesPoint(sized.circuit, solvedValuesIn(res)),
+      supplied,
       missedAt: (res, own) => statementsMissed(stated, own, res),
       beside: (point) => {
         const near = Object.fromEntries(
@@ -722,12 +717,20 @@ function evaluateNode(
       isSize: (param) => !open.has(param),
     };
   };
+  const preferred = (of: readonly SheetResult[]): number[] => preferredOf(stated, of);
+  const isOneCircuit = isOneCircuitIn(stated);
   const { res, ...taken } = chosenSolution(
-    { first, resultOf, solve, leaves, withSizes },
-    { isHeld: opts.cornerCheck, isTrial: opts.trial },
+    { first, resultOf, solve, leaves, supplied, withSizes, preferred, isOneCircuit },
+    { isHeld: opts.cornerCheck, isTrial: opts.trial, hasOne: opts.hasOne },
   );
   return { res: leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res, ...taken };
 }
+
+/** Whether two results of a sheet are one circuit with the same sizes. */
+const isOneCircuitIn =
+  (doc: LinedSheet) =>
+  (a: SheetResult, b: SheetResult): boolean =>
+    isSameHardware(sizedDesign(doc, a), sizedDesign(doc, b));
 
 /** A circuit that is ready to be calculated. */
 function openRun(asked: Asked, options: EvaluateOptions): Run {
@@ -891,7 +894,16 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
       values: {},
     };
   }
-  const solution = solveTree(run);
+  const { solution } = atValues(
+    {
+      first: solveTree(run),
+      resultOf: (of) => resultOfSolution(run, undefined, of),
+      solve: (parts) => solveTree({ ...run, options: { ...run.options, parts } }),
+      preferred: (of) => preferredOf(stated, of),
+      isOneCircuit: isOneCircuitIn(stated),
+    },
+    ({ res }) => res,
+  );
   const { pass } = solution.report;
   const reads = readsOf(pass);
   const { res } = solution.report.at('');
@@ -1188,8 +1200,9 @@ function evaluateWithRange(
       ? { doc: stated, hasFound: true, assumedSource: [], unrecorded: [] }
       : sizedDesign(stated, base);
   const settings = opts.settings ?? DEFAULT_SETTINGS;
+  const isRead = opts.turns === true && !opts.imposed;
   const ran = rangeEnds.map((e) =>
-    runRangeEnd(e, held, stated, base, table, resolveDevice, settings, opts),
+    runRangeEnd(e, held, stated, base, table, resolveDevice, settings, opts, isRead),
   );
   const ends = ran.flatMap(({ report, solved }) =>
     solved ? [[report.name, solved] as const] : [],
@@ -1315,9 +1328,15 @@ function setAt(
   rangeEnd: RangePoint,
   doc: LinedSheet,
   base: Readonly<Record<string, number>>,
-): { readonly set: Record<string, number>; readonly failed?: { error: string; cause: Cause } } {
+): {
+  readonly set: Record<string, number>;
+  /** The value of each axis param here and at the design point. */
+  readonly ends: readonly EndOfRange[];
+  readonly failed?: { error: string; cause: Cause };
+} {
   const set: Record<string, number> = {};
-  const failed = (error: string, cause: Cause) => ({ set, failed: { error, cause } });
+  const ends: EndOfRange[] = [];
+  const failed = (error: string, cause: Cause) => ({ set, ends, failed: { error, cause } });
   // Each expression reads the base result, with each axis param at its value at this corner. They are set
   // in the order the axes read each other: an axis param not yet set is no value at all, never its design
   // value.
@@ -1385,10 +1404,11 @@ function setAt(
       });
     }
     set[param] = v;
+    ends.push({ param, ...(unit ? { unit } : {}), design: value, end: v, size: hi - lo });
     // A later axis reads this one's value at the corner.
     values[param] = v;
   }
-  return { set };
+  return { set, ends };
 }
 
 /** One range end: resolve its `set` expressions against the base result, re-evaluate the
@@ -1405,6 +1425,7 @@ function runRangeEnd(
   resolveDevice: DeviceResolver | undefined,
   settings: Settings,
   { imposed, calculated }: Pick<EvaluateOptions, 'imposed' | 'calculated'>,
+  isRead: boolean,
 ): { readonly report: RangeEndReport; readonly solved?: SolvedEnd } {
   // Copied per report rather than shared: the transformation allocates one list for the whole
   // document, and a consumer that sorted or de-duplicated one report's copy in place would be
@@ -1412,7 +1433,7 @@ function runRangeEnd(
   const assumed = held.assumedSource.length
     ? { assumedSource: [...held.assumedSource] }
     : undefined;
-  const { set: over, failed } = setAt(rangeEnd, held.doc, base.values);
+  const { set: over, ends, failed } = setAt(rangeEnd, held.doc, base.values);
   /** The wiring report of an end that nothing was evaluated at. */
   const unwalked = unwalkedReport(held.doc);
   // The error has no item of its own, so it is the failed sheet item of the end's own list.
@@ -1445,26 +1466,40 @@ function runRangeEnd(
         },
       },
     );
-  const {
-    doc: atEnd,
-    centre: res,
-    solution,
-  } = withSwitches(
-    atRangeEnd(held.doc, over),
-    (lines) => {
-      const doc = withSearches({ doc: lines, table, resolveDevice });
-      const asked = {
-        cornerCheck: true,
-        settings,
-        ...(imposed ? { imposed } : {}),
-        ...(calculated ? ({ calculated: 'checks' } as const) : {}),
-      };
-      const { res, solution } = evaluateNode(doc, table, resolveDevice, asked);
-      return { doc, centre: res, solution };
-    },
-    imposed ? undefined : (doc) => openCircuit({ doc, table, resolveDevice }),
-  );
+  const calculate = (sheet: LinedSheet, set: Readonly<Record<string, number>>) =>
+    withSwitches(
+      atRangeEnd(sheet, set),
+      (lines) => {
+        const doc = withSearches({ doc: lines, table, resolveDevice });
+        const asked = {
+          cornerCheck: true,
+          settings,
+          ...(imposed ? { imposed } : {}),
+          ...(calculated ? ({ calculated: 'checks' } as const) : {}),
+        };
+        const { res, solution } = evaluateNode(doc, table, resolveDevice, asked);
+        return { doc, centre: res, solution };
+      },
+      imposed ? undefined : (doc) => openCircuit({ doc, table, resolveDevice }),
+    );
+  const { doc: atEnd, centre: res, solution } = calculate(held.doc, over);
   const err = whyUnmeasured(res);
+  const items =
+    isRead && err !== undefined && res.items
+      ? withTurns({
+          tree: treeOf(held.doc),
+          items: res.items,
+          ends,
+          known: [...boundsOf(atRangeEnd(held.doc, over)).exchanged.keys()].map((path) =>
+            path.slice(0, -PATH_SEP.length),
+          ),
+          calculate: (marked, value) =>
+            calculate(
+              withBothWays(held.doc, marked),
+              value === undefined ? over : { ...over, [ends[0].param]: value },
+            ).centre,
+        })
+      : res.items;
   const outside = outsideIn(res);
   // The run's warnings ride the report VERBATIM (never merged into the parent's), so the base
   // result's warning contract stays untouched.
@@ -1478,8 +1513,8 @@ function runRangeEnd(
     solved: err === undefined ? { ...res.solved } : {},
     ...(res.ranges ? { ranges: res.ranges } : {}),
     warnings: res.warnings,
-    ...(res.items ? { items: res.items } : {}),
-    ...withVerdict(res.items),
+    ...(items ? { items: [...items] } : {}),
+    ...withVerdict(items),
     ...pointIn(res),
     ...(err !== undefined ? { error: err } : {}),
     ...(outside.length ? { outside } : {}),

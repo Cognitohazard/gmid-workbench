@@ -1049,7 +1049,7 @@ function repair(
     for (const k of candidates) {
       if (!afford(meter, PICKER_SCAN_POINTS)) break;
       const samples = scanOf(doc, k, table, resolveDevice);
-      const sw = sweepSheet(doc, k.name, table, samples, resolveDevice, { settings });
+      const sw = sweepSheet(doc, k.name, table, samples, resolveDevice, { settings, trial: true });
       meter.evals += sw.x.length; // what the sweep actually evaluated, not what it was asked for
       tried.add(k.name);
       const b = bestSample(sw);

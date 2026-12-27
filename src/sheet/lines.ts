@@ -15,6 +15,7 @@ import {
   isObject,
   joinProvide,
   regionRequirement,
+  type AgainstPath,
   type DeviceNodes,
   type Region,
   type SheetAxis,
@@ -23,6 +24,7 @@ import {
   type SheetEquation,
   type SheetSimplification,
   type SheetVar,
+  type Terminal,
 } from './types';
 
 // ---------------------------------------------------------------------------------------------
@@ -94,6 +96,9 @@ export interface TransistorLine {
   /** Whether the transistor is a capacitor from its gate to its other three
    *  terminals: its drain and its source are one node, and it states a width and no region. */
   readonly capacitor?: true;
+  /** Whether its current may flow both ways. The end at the lower voltage is then its source, or the one at the
+   *  higher voltage in a p-channel transistor, however the sheet draws it. */
+  readonly bothWays?: true;
   /** Set for one run by withSwitchStates: the transistor is a switch that was found to be off. */
   readonly off?: OffSwitch;
   /** Set for one run by withSwitchStates, for a switch that stays in the circuit:
@@ -146,15 +151,56 @@ export const canRest = (line: TransistorLine): boolean => {
 /** What a calculation takes a switch for. */
 export type SwitchState = Pick<TransistorLine, 'off' | 'switchIs'>;
 
-/** Whether nothing tells which way the current of a transistor flows. A switch that is off can have a voltage of
- *  either sign across it. */
-export const flowsEitherWay = ({ off, switchIs }: SwitchState): boolean =>
-  !!off || switchIs === 'unknown' || switchIs === 'leaks';
+/** Whether the line of a transistor says nothing about the way that its current flows, so that Kirchhoff's current
+ *  law takes it as a resistor. The designer can say that it conducts both ways, and a switch that is off can have a
+ *  voltage of either sign across it. */
+export const flowsEitherWay = ({
+  bothWays,
+  off,
+  switchIs,
+}: Pick<TransistorLine, 'bothWays'> & SwitchState): boolean =>
+  !!bothWays || !!off || switchIs === 'unknown' || switchIs === 'leaks';
+
+/** What tells which way the current of a transistor can flow. A sheet that is being written can lack a node. */
+export interface DrawnLine extends Pick<TransistorLine, 'polarity' | 'diode'> {
+  readonly nodes?: Partial<DeviceNodes>;
+}
+
+/** Whether a transistor conducts in one direction only, so that it can't have the mark for both (`bothWays`). With its
+ *  gate on its drain or on its source, it is off in the other direction. */
+export const conductsOneWay = ({ diode, nodes }: DrawnLine): boolean =>
+  !!diode || isDiode(nodes) || (nodes?.g !== undefined && nodes.g === nodes.s);
+
+/** The nodes that the current of a transistor flows between, where it flows against the way that the sheet draws it. */
+export function againstDrawing(line: DrawnLine): AgainstPath | undefined {
+  const { d, s } = line.nodes ?? {};
+  if (d === undefined || s === undefined) return undefined;
+  return {
+    ...(line.polarity === 'p' ? { from: d, to: s } : { from: s, to: d }),
+    ...(conductsOneWay(line) ? { isOneWay: true } : {}),
+  };
+}
+
+/** The terminals that each voltage of a transistor is between, where its current flows against the drawing. The end
+ *  that is drawn as its drain acts as the source there. */
+export const VOLTAGES_AGAINST: Readonly<Record<string, readonly Terminal[] | undefined>> = {
+  vgs: ['g', 'd'],
+  vds: ['s', 'd'],
+  vsb: ['d', 'b'],
+};
+
+const isFreeOfSaturation = ({ region }: Pick<TransistorLine, 'region'>): boolean =>
+  region === 'triode' || region === 'none';
 
 /** Whether a transistor can be a switch: it can stand without a current, and it does not have to be
  *  saturated. */
 export const isSwitch = (line: TransistorLine): boolean =>
-  canRest(line) && (line.region === 'triode' || line.region === 'none');
+  canRest(line) && isFreeOfSaturation(line);
+
+/** Whether the current of a transistor can turn round as its line stands. One that has to be saturated has one
+ *  direction, as one with its gate on an end has. */
+export const canTurnRound = (line: TransistorLine): boolean =>
+  isFreeOfSaturation(line) && !conductsOneWay(line);
 
 /** A block of a sheet: a sheet of its own. */
 export interface LinedBlock {
@@ -309,8 +355,14 @@ export interface LinedSheet {
   /** For a second copy of a block, the path of the first one. What the sheet states is read there: its
    *  values, those of its components and the voltages that it imposes. */
   readonly from?: string;
+  /** `none` where nothing decides between several designs that meet every target. Without it, the smallest supply
+   *  current times gate area does. The goal of a block does not count. */
+  readonly goal?: 'none';
   /** On a sheet whose transistors have the sizes of a design point. */
   readonly sized?: SizedFrom;
+  /** On the same sheet and its blocks: `required` as the sheet states it. An entry that set a size does not
+   *  have to hold away from the design point, so `required` leaves it out. */
+  readonly statedRequired?: Readonly<Record<string, string>>;
 }
 
 /** A least headroom as the requirement that it is, of the sheet that states it. */
@@ -618,7 +670,7 @@ export function namesProvided(member: Member): string[] {
 // ---------------------------------------------------------------------------------------------
 
 /** Whether the gate and the drain of a transistor are one node. */
-export const isDiode = (nodes: DeviceNodes | undefined): boolean =>
+export const isDiode = (nodes: Partial<DeviceNodes> | undefined): boolean =>
   typeof nodes?.g === 'string' && nodes.g === nodes.d;
 
 /** Whether the drain and the source of a transistor are one node, and its gate is another. */

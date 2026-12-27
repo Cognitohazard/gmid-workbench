@@ -175,8 +175,8 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(required('V(out)', values['V(out)'] - 1e-3).designPoint!.verdict).toBe('compliant');
     const open = required('V(out)', 1);
     expect(open.designPoint!.verdict).toBe('undetermined');
-    // The numbers are those of the point that was found.
-    expect(open.values['V(out)']).toBe(values['V(out)']);
+    // The numbers are those of the closest point that was found.
+    expect(open.values['V(out)']).toBeGreaterThanOrEqual(values['V(out)']);
     expect(open.values['M1__gm']).toBeDefined();
     expect(open.nodes!.state).toBe('checked-clean');
     expect(lineText(noPointLine(open.designPoint!)!)).toBe('another operating point is possible');

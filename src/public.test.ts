@@ -56,7 +56,7 @@ const CALLS: Record<string, () => unknown> = {
       const at = core.evaluateSheet(d, table);
       return { res: at, verdict: at.verdict?.verdict ?? null, complete: core.isComplete(at) };
     };
-    return core.sweepOf(doc, 'gm_id_in', 3, sample, undefined, 'not-checked');
+    return core.sweepOf(doc, 'gm_id_in', 3, sample, 'not-checked');
   },
   sweepSheet: () => core.sweepSheet(doc, 'gm_id_in', table, 3),
   tableErrorDevice: () =>
@@ -80,6 +80,7 @@ const CALLS: Record<string, () => unknown> = {
   expressionSites: () => core.expressionSites(doc),
   foundIsCurrent: () => core.foundIsCurrent(doc, ''),
   gateArea: () => core.gateArea(doc, res),
+  supplyCurrent: () => core.supplyCurrent(doc, res),
   markTargets: () => core.markTargets(doc, ['GBW_target'], { GBW_target: false }),
   paramLabelOf: () => core.paramLabelOf(doc, 'VDD'),
   rangeEndNames: () => core.rangeEndNames(doc, res.rangeEnds ?? []),

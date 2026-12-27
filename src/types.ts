@@ -394,6 +394,9 @@ export interface BaseQuantity {
    * crosses zero near flat band), so they are kept as exported.
    */
   readonly magnitude?: boolean;
+  /** For a quantity of the drain or of the source: the same quantity of the other end. The two change places
+   *  where the source of the channel is the drain of the drawing. */
+  readonly otherEnd?: string;
   /**
    * For a bias sweep axis only: the operating point a sizer may assume when a design sheet's
    * givens leave this axis undeclared — e.g. vsb = 0 (source at body, the body-grounded case
@@ -587,4 +590,6 @@ export interface OutsideTable {
   readonly held: readonly [number, number];
   /** The length that `held` is for, where the table holds another range at another length. */
   readonly L?: number;
+  /** The voltage is that of the channel, which has its source at the drain of the drawing. */
+  readonly isExchanged?: true;
 }

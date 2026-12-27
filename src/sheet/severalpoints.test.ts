@@ -24,6 +24,7 @@ import { runSheet } from './index';
 import { table } from './library.fixtures';
 import { pointsText, type PointsText } from './pointstext';
 import { typedTexts } from './quantity';
+import { withoutLengthNotes } from './trial.fixtures';
 import type { ListedPoint, SheetResult } from './types';
 
 const n = ekvTable();
@@ -346,7 +347,8 @@ describe('a circuit with several operating points', () => {
 
     it.each([
       ['a voltage', free({ required: { 'V(a)': 0.3 } }), 0.3],
-      ['a gm/ID', free({}, { gm_id: 14 }), 0.528],
+      // The balanced latch takes a larger width and more current, so the goal of the sheet does not take it.
+      ['a gm/ID', free({}, { gm_id: 14 }), 1.182],
       ['a current', free({}, { id: 1.5e-5 }), 0.45],
       ['the sum of two currents', free({ required: { 'M1.id + M2.id': 2.36e-5 } }), 0.61],
       ['a voltage between two nodes', free({ required: { 'V(a) - V(b)': 0.9 } }), 1.2],
@@ -367,8 +369,9 @@ describe('a circuit with several operating points', () => {
       const own = run(free({}, { W: 'M1.id/10' }));
       expect(own.designPoint!.verdict).toBe('compliant');
       expect(own.operatingPoints!.points).toHaveLength(3);
-      // The mirrored point has the same sum.
-      const sum = run(free({}, { W: '(M1.id + M2.id)/20' }));
+      // The mirrored point has the same sum. The requirement leaves out the balanced latch, which has another width.
+      const uneven = { checks: [required('V(a) + V(b)', '>=', 1.2)] };
+      const sum = run(free(uneven, { W: '(M1.id + M2.id)/20' }));
       expect(sum.designPoint!.verdict).toBe('undetermined');
       expect(sum.operatingPoints!.points).toHaveLength(3);
       expect(passes(sum)).toBe(2);
@@ -382,7 +385,8 @@ describe('a circuit with several operating points', () => {
     it('says that the circuit leaves the one where the tool found them', () => {
       const leaves = (file: Partial<FileSheet>) =>
         runSheet(linesOf(file), n, byName).leavesPoint ?? false;
-      expect(leaves(free({}, { gm_id: 14 }))).toBe(true);
+      const balanced = { checks: [required('V(a)', '<=', 0.6)] };
+      expect(leaves(free(balanced, { gm_id: 14 }))).toBe(true);
       expect(leaves(free({ required: { 'V(a)': 0.3 } }))).toBe(false);
     });
 
@@ -421,7 +425,8 @@ describe('a circuit with several operating points', () => {
       expect(high.values.M1__W).toBeCloseTo(low.values.M1__W, 12);
       const none = run(follows([required('V(a) + V(b)', '<=', 0.2)]));
       expect(none.designPoint!.verdict).toBe('non-compliant');
-      expect(none.values['V(a)']).toBeCloseTo(run(follows()).values['V(a)'], 9);
+      // The sum is 1.35 V at the two outer points and 1.49 V at the middle one, so an outer one is closer.
+      expect(none.values['V(a)'] + none.values['V(b)']).toBeCloseTo(1.35, 2);
     });
 
     it('takes the only one that passes where a transistor carries almost no current', () => {
@@ -908,7 +913,7 @@ describe('a circuit with several operating points', () => {
       const errorsOf = (end?: string) => errors.find(({ rangeEnd }) => rangeEnd === end);
       expect(first[0].result!.verdict).toMatchObject({ verdict: 'compliant', notCompared: true });
       expect(withTableErrors(lines, first, () => (_, end) => errorsOf(end))).toEqual(
-        runConditions(lines, device, [TYPICAL], pick, TYPICAL),
+        withoutLengthNotes(runConditions(lines, device, [TYPICAL], pick, TYPICAL)),
       );
     });
   });

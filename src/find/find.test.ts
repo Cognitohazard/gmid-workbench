@@ -17,7 +17,13 @@ import {
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { ekvTablesFrom0V6 } from '../demo/ekv.fixtures';
-import { lineText as rawText, evaluateSheet, standardProblems, validateSheet } from '../sheet';
+import {
+  lineText as rawText,
+  evaluateSheet,
+  standardProblems,
+  validateSheet,
+  withEnds,
+} from '../sheet';
 import type { Line, NextLength, SheetVar } from '../sheet';
 import type { FileCheck, FileParam, FileSheet } from '../sheet/file';
 import { lookupOf } from '../corners/conditions.fixtures';
@@ -685,6 +691,151 @@ describe('no length', () => {
   });
 });
 
+describe('a search where every stored length misses, and one by less than the table error', () => {
+  // The voltages lie between stored ones, so the current that is read has an error.
+  const [dev] = groupDevices([
+    generateDemoDevice({
+      lengths: LENGTHS,
+      vds: { min: 0, max: 1.8, step: 0.2 },
+      vsb: { min: 0, max: 0.9, step: 0.3 },
+    }),
+  ]);
+  const keys = [TT];
+  /** The ends that the gate voltage has to work over. */
+  type Ends = { readonly min?: number; readonly max?: number };
+  /** A transistor of 5 µm at typed voltages, with checks. Its current falls with its length. */
+  const biased = (checks: FileCheck[], L?: number, operatingRange?: Ends) =>
+    linesOfFile(
+      oneTransistor(
+        { W: '5u', L: 'L_x', vgs: 'V_G', vds: 0.5, vsb: 0.4, region: 'none' },
+        {
+          params: [
+            { name: 'L_x', label: 'L of x', owner: 'choice', value: L ?? 'find', unit: 'm' },
+            {
+              ...{ name: 'V_G', owner: 'spec', value: 0.6, unit: 'V' },
+              ...(operatingRange ? { operatingRange } : {}),
+            },
+          ],
+          checks,
+        },
+      ),
+    );
+  const runOf = (doc: LinedSheet) => runConditions(doc, dev, keys, () => undefined)[0];
+  const least = (lhs: string, rhs: number, id = 'current') => check(id, lhs, '>=', String(rhs));
+  /** A number at one length, and the table error of the margin that it misses. */
+  const readAt = (l: number, lhs = 'M1.id', low?: number): [number, number] => {
+    const target = 2 * runOf(biased([least(lhs, 0)], l)).result!.checks[0].lhsValue;
+    const { result } = runOf(biased([least(lhs, target)], l, low ? { min: low } : undefined));
+    const { items } = low === undefined ? result! : result!.rangeEnds![0];
+    const [cause] = items!.flatMap((i) => (i.status === 'failed' ? [i.cause] : []));
+    if (cause?.kind !== 'fails') throw new Error('the requirement does not fail');
+    return [cause.data.lhs, cause.data.tableError!.error];
+  };
+  /** What the search finds, and what the design with that length reads. */
+  const found = (checks: FileCheck[], over?: Ends) => {
+    const doc = biased(checks, undefined, over);
+    const result = findLength(doc, dev, keys, () => undefined);
+    const l = result.length!;
+    const { verdict } = runOf(withFindResult(doc, result)).result!;
+    const lines = foundLines(l, words(doc, keys, dev));
+    for (const line of lines) expect(standardProblems(line), lineText(line)).toEqual([]);
+    return {
+      length: um(l.value),
+      misses: l.misses?.map((m) => m.id),
+      ends: l.misses?.map((m) => m.at.rangeEnd),
+      why: l.none?.why,
+      verdict: verdict?.verdict,
+      failed: verdict?.failed.map((f) => f.name),
+      lines: lines.map(lineText),
+      short: lineText(setByText(l, words(doc, keys, dev))),
+    };
+  };
+  const [most, error] = readAt(150 * nm);
+
+  it('takes that length, and the design reads borderline there', () => {
+    const near = found([least('M1.id', most + 0.5 * error)]);
+    expect(near).toMatchObject({ length: 0.15, misses: ['current'], why: undefined });
+    expect(near).toMatchObject({ verdict: 'borderline', failed: ['current'] });
+    expect(near.lines).toEqual([
+      'No length in the table passes.',
+      'At 150 nm, the current misses at the design point by less than the error of the table.',
+    ]);
+    expect(near.short).toBe('current sets it');
+  });
+
+  it('takes none that misses by more', () => {
+    const clear = found([least('M1.id', most + 2 * error)]);
+    expect(clear).toMatchObject({ length: NaN, misses: undefined, why: 'never' });
+  });
+
+  it('takes the end of a conflict that misses by less', () => {
+    const [at350, by] = readAt(350 * nm);
+    const long = check('long', 'L_x', '>=', '0.3u');
+    const near = found([least('M1.id', at350 + 0.5 * by), long]);
+    expect(near).toMatchObject({ length: 0.35, misses: ['current'], verdict: 'borderline' });
+    expect(found([least('M1.id', at350 + 2 * by), long]).why).toBe('conflict');
+  });
+
+  it('takes a length that passes where there is one, also behind a small miss', () => {
+    const [at180, by] = readAt(180 * nm);
+    const passes = found([check('current', 'M1.id', '<=', String(at180 - 0.5 * by))]);
+    expect(passes).toMatchObject({ length: 0.25, misses: undefined, verdict: 'compliant' });
+  });
+
+  it('takes the smallest miss of several', () => {
+    // With this power of the length, the number at 180 nm is 0.1 % above the one at 150 nm.
+    const power = Math.log((1.001 * most) / readAt(180 * nm)[0]) / Math.log(180 / 150);
+    const flat = `M1.id*(L_x/150n)^${power}`;
+    const [at180, by] = readAt(180 * nm, flat);
+    const near = found([least(flat, at180 + 0.5 * by), check('short', 'L_x', '<=', '0.2u')]);
+    expect(near).toMatchObject({ length: 0.18, misses: ['current'], verdict: 'borderline' });
+  });
+
+  it('compares the misses of a limit at 0 by their table errors', () => {
+    // The first number has no percentage. It misses by half its error at 150 nm, and by a third at 180 nm.
+    const [a, ea] = readAt(150 * nm);
+    const [b, eb] = readAt(180 * nm);
+    const line = [a + 0.5 * ea, b + 0.33 * eb];
+    const slope = (line[1] - line[0]) / 30;
+    const limit = `(${line[0]} + ${slope}*(L_x/1n - 150))`;
+    const short = check('short', 'L_x', '<=', '0.2u');
+    const near = found([least(`M1.id - ${limit}`, 0), short]);
+    expect(near).toMatchObject({ length: 0.18, misses: ['current'], verdict: 'borderline' });
+  });
+
+  it('leaves a small miss that the length does not move to the verdict', () => {
+    const near = found([least('M1.id', most + 0.5 * error), least('V_G', 0.60001, 'gate')]);
+    expect(near).toMatchObject({ length: 0.15, misses: ['current'], verdict: 'non-compliant' });
+    expect(near.lines[0]).toBe('No length in the table passes.');
+  });
+
+  it('names the lengths at which the design has no answer', () => {
+    // The square root has no value at 150 nm.
+    const [at180, by] = readAt(180 * nm);
+    const some = check('some', 'sqrt(L_x/1n - 160)', '>=', '0');
+    const near = found([least('M1.id', at180 + 0.5 * by), some]);
+    expect(near).toMatchObject({ length: 0.18, misses: ['current'], verdict: 'borderline' });
+    expect(near.lines.slice(0, 2)).toEqual([
+      'The design has no answer at 150 nm, so this one stays open.',
+      'No other length in the table passes.',
+    ]);
+    const none = found([least('M1.id', at180 + 2 * by), some]);
+    expect(none.lines[1]).toBe('The design has no answer at 150 nm, so this one stays open.');
+  });
+
+  it('compares every checked point, and leaves what the length does not move to the verdict', () => {
+    const [atLow, by] = readAt(150 * nm, 'M1.id', 0.55);
+    const near = found([least('M1.id', atLow + 0.5 * by)], { min: 0.55 });
+    expect(near).toMatchObject({ length: 0.15, ends: ['V_G=lo'], verdict: 'borderline' });
+    const fixed = found([least('M1.id', most + 0.5 * error), least('V_G', 0.7, 'gate')]);
+    expect(fixed).toMatchObject({ length: 0.15, misses: ['current'], verdict: 'non-compliant' });
+    // It fails at the higher voltage too, where it is not at its worst.
+    const both = [least('M1.id', atLow + 0.5 * by), least('V_G', 0.7, 'gate')];
+    const everywhere = found(both, { min: 0.55, max: 0.65 });
+    expect(everywhere).toMatchObject({ length: 0.15, ends: ['V_G=lo'], verdict: 'non-compliant' });
+  });
+});
+
 describe('the feasible range of a choice', () => {
   const range = (doc: LinedSheet, name: string, dev = device) => {
     const { ends, ...r } = feasibleRange(name, doc, dev, [TT], () => undefined);
@@ -728,6 +879,22 @@ describe('the feasible range of a choice', () => {
       { at: 1e-6, by: 'match' },
       { at: 1e-6, by: 'match' },
     ]);
+  });
+
+  it('tells how far a target can go, between the ends of its sweep', () => {
+    const doc = typed(
+      1,
+      [check('floor', 'M1.gm/M1.gds', '>=', 'Av_min')],
+      [{ name: 'Av_min', owner: 'spec', value: 10 }],
+    );
+    const { ends, searched } = range(withEnds(doc, 'Av_min', { min: 5, max: 1000 }), 'Av_min');
+    expect(searched).toMatchObject({ lo: 5, hi: 1000, ends: ['sweep', 'sweep'] });
+    expect(ends?.[0]).toEqual({ at: 5 });
+    // The highest target is the gain at this length, down to four digits.
+    expect(ends?.[1].by).toBe('floor');
+    expect(ends![1].at / gainAt(400 * nm)).toBeGreaterThan(0.999);
+    expect(ends![1].at).toBeLessThanOrEqual(gainAt(400 * nm));
+    expect(range(doc, 'Av_min').ends).toBeUndefined();
   });
 
   it('goes over the lengths of the table where no requirement ends it, or over the range the designer accepts', () => {

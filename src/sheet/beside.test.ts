@@ -185,6 +185,32 @@ describe('the numbers of Sensitivity', () => {
     expect(compared(doc, onEkv).get('Rb')!.get('V(b)')).toBeCloseTo(0.5, 4);
   });
 
+  it('are those of two whole runs for a switch that conducts both ways', () => {
+    const at = (V_in: number): LinedSheet =>
+      fileOf({
+        params: [choice('V_in', V_in), choice('RL', 1e4)],
+        imposed: { in: 'V_in', ref: 0.6, ck: 1.8 },
+        transistors: [
+          {
+            ...{ ...wired('MS', 'n', 'in ck m gnd'), L: 5e-7, W: 1e-6 },
+            ...{ region: 'triode', bidirectional: true },
+          },
+        ],
+        elements: [R('R1', 'm', 'ref', 'RL')],
+      });
+    // The current flows as drawn, against the drawing, and at 0.601 V it turns round within the step of the input.
+    for (const [V_in, settles] of [
+      [0.62, true],
+      [0.58, true],
+      [0.601, false],
+    ] as const) {
+      expect(isBeside(at(V_in), 'V_in', onEkv)).toBe(settles);
+      const current = compared(at(V_in), onEkv).get('V_in')!.get('MS__id')!;
+      // It follows the voltage across the switch and the resistor, which is V_in - 0.6 V.
+      expect(current / (V_in / (V_in - 0.6))).toBeCloseTo(1, 1);
+    }
+  });
+
   it('come from a whole run where the steps from the design do not settle', () => {
     // The relation of x is flat at x = 1 and the design lies close to it. 1 % more k takes x from 1.17 to 1.25, and
     // the slope of the relation is then more than twice as large as at the design.

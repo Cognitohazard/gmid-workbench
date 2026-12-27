@@ -108,6 +108,15 @@ export function qLabel(expr: string): string {
   return escapeHtml(expr);
 }
 
+/** The quantities of a transistor that a designer calls by a word. */
+const QUANTITY_WORDS: ReadonlyMap<string, string> = new Map([
+  ['nf', 'fingers'],
+  ['Wf', 'finger width'],
+]);
+/** Safe HTML name of a quantity that a transistor states, such as `fingers` for `nf`. */
+export const quantityWords = (quantity: string): string =>
+  QUANTITY_WORDS.get(quantity) ?? qLabel(quantity);
+
 /** A quantity of a transistor or a voltage, by its name in the file: "gm of M1", or "V(tail) in amp" for a
  *  node inside a block. */
 export function nameHtml(name: string): string {

@@ -10,6 +10,7 @@ import {
   missedChecks,
   pointCheck,
   runConditions,
+  sweepAtCondition,
   withTableErrors,
   worstPointByCheck,
   type ConditionRun,
@@ -33,10 +34,11 @@ import { split, type FileSheet } from './file';
 import { ota, wired } from './file/circuits.fixtures';
 import { linesOfFile, oneTransistor, searching, sought } from './file/file.fixtures';
 import { evaluatePartly, holdDesign } from './held';
-import { runSheet, type SheetResult } from './index';
+import { runSheet, sweepSheet, withParams, type SheetResult } from './index';
 import { sizedNetlist, spiceText } from './spice';
 import { errorsAt, failsOf } from './tableerror';
 import type { Cause } from './states';
+import { withoutLengthNotes } from './trial.fixtures';
 
 const VOLTAGES = {
   vds: { min: 0, max: 1.8, step: 0.2 },
@@ -275,7 +277,8 @@ describe('the hint', () => {
   });
 });
 
-describe('several points of one design', () => {
+/** The same table at two corners. */
+function atTwoCorners() {
   const TT: ConditionKey = { corner: 'tt', temp: 27 };
   const SS: ConditionKey = { corner: 'ss', temp: 27 };
   const relabelled = (corner: string): DeviceTable => {
@@ -284,7 +287,11 @@ describe('several points of one design', () => {
     return r.table;
   };
   const devices = groupDevices([relabelled('tt'), relabelled('ss')])[0];
-  const none = () => undefined;
+  return { devices, none: () => undefined, TT, SS };
+}
+
+describe('several points of one design', () => {
+  const { devices, none, TT, SS } = atTwoCorners();
   const high = currentOf(coarse, { VD: 1.1 });
   const most = { VD: 1.1 };
   const limit = high.id - 0.3 * (high.id - currentOf(coarse).id);
@@ -321,6 +328,46 @@ describe('several points of one design', () => {
       'The sized design is borderline there, because I_max misses by less than the error of the table.',
       'Simulate M1 at L = 700 nm to find out.',
     ]);
+  });
+});
+
+describe('a sweep', () => {
+  const { devices, none, TT, SS } = atTwoCorners();
+  // The current passes its limit 1 mV above the third number of VG, so the fourth is a near miss.
+  const { id } = currentOf(coarse, { VG: 0.601 });
+  const sheet = device([atMost(id)], {}, { VD: 0.6 });
+  const numbers = [0.55, 0.59, 0.6, 0.602, 0.75];
+  const ends = { min: 0.5, max: 0.8 };
+  const at = (VG: number) => withParams(sheet, { VG });
+
+  it.each(['checked', 'not-checked'] as const)(
+    'gives each sample the verdict of the finished design with that number, with the range %s',
+    (range) => {
+      const swept = sweepSheet(sheet, 'VG', coarse, numbers, undefined, { ends, range });
+      const own = numbers.map((v) => {
+        const r = runSheet(at(v), coarse);
+        return (range === 'checked' ? r.verdict : r.designPoint)?.verdict;
+      });
+      expect(swept.verdicts).toEqual(own);
+      if (range === 'not-checked')
+        expect(own.slice(1)).toEqual(['compliant', 'compliant', 'borderline', 'non-compliant']);
+    },
+  );
+
+  it('does so for a design that is held at another corner', () => {
+    const swept = sweepAtCondition(sheet, 'VG', devices, SS, none, { base: TT, points: 9, ends });
+    const own = swept.x.map((v) => {
+      const runs = runConditions(at(v), devices, [SS], none, TT);
+      return runs[1].points[0].verdict?.verdict;
+    });
+    expect(swept.verdicts).toEqual(own);
+    expect(own).toContain('non-compliant');
+  });
+
+  it('leaves the comparison out of a trial', () => {
+    const options = { ends, trial: true };
+    const { verdicts } = sweepSheet(sheet, 'VG', coarse, numbers, undefined, options);
+    expect(verdicts[3]).toBe('non-compliant');
   });
 });
 
@@ -362,7 +409,7 @@ describe('a result whose errors come later', () => {
         verdict: 'non-compliant',
         notCompared: true,
       });
-      expect(second).toEqual(runConditions(sheet, devices, [TT], none, TT));
+      expect(second).toEqual(withoutLengthNotes(runConditions(sheet, devices, [TT], none, TT)));
       expect(second[0].result!.verdict).not.toHaveProperty('notCompared');
     }
   });

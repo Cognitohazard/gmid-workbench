@@ -374,6 +374,43 @@ describe('the record of a value', () => {
   });
 });
 
+describe('a transistor whose current flows against its drawing', () => {
+  const drawn = (nodes: string): FileSheet =>
+    ({
+      formatVersion: 3,
+      title: 'one switch',
+      imposed: { x: 0.3, y: 0.4, g: 1.2 },
+      transistors: [
+        { ...wired('M1', 'n', nodes), L: 1e-6, W: 2e-6, region: 'triode', bidirectional: true },
+      ],
+    }) as unknown as FileSheet;
+  const recordsBy = (nodes: string) => {
+    const res = evaluateSheet(readSheet(drawn(nodes)).lines!, table, undefined, asked);
+    return new Map(recordsOf(res).map(({ c }) => [c.name, c]));
+  };
+
+  it('is read where its channel is, and keeps each equation true', () => {
+    const [against, along] = ['x g y gnd', 'y g x gnd'].map(recordsBy);
+    const read = (of: typeof along) => {
+      const c = of.get('gds')!;
+      return c.kind === 'table' ? c.read : undefined;
+    };
+    for (const name of ['gds', 'id', 'id_w']) {
+      expect(along.get(name)!.flows, name).toBeUndefined();
+      expect(against.get(name)!.flows, name).toEqual({ from: 'y', to: 'x' });
+    }
+    expect(against.get('vds')!.flows).toBeUndefined();
+    for (const [name, value] of Object.entries(read(along)!.at))
+      expect(read(against)!.at[name], name).toBeCloseTo(value, 12);
+    const gm = against.get('gm')!;
+    expect(gm).toMatchObject({ kind: 'size', equation: 'M1.gm_id*abs(M1.id)' });
+    const equations = [...against.values()].map((c) => ({ at: '', c }));
+    const names = ['gm', 'id', 'id_w', 'gm_id', 'ft'];
+    expect(equations.map(({ c }) => c.name)).toEqual(expect.arrayContaining(names));
+    expect(wrongIn(equations)).toEqual([]);
+  });
+});
+
 /** A transistor between typed voltages, with two of its quantities typed. */
 const sized = (states: object): FileSheet =>
   ({

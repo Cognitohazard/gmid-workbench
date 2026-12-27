@@ -594,6 +594,18 @@ math .cases mtd + mtd {
   overflow-wrap: anywhere;
 }
 
+/* ---------- A panel over the rows with two designs beside each other (Compare, WholeFingers). */
+.designs-panel {
+  container-type: inline-size;
+  padding: var(--s-3);
+  background: var(--bg);
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-panel);
+  box-shadow: 0 4px 14px var(--shadow);
+  font: var(--t-row);
+  font-size: calc(0.8125rem * var(--text-scale));
+}
+
 /* ---------- The table error beside a number, and the reason it opens (ErrorMark, ErrorReason). */
 .terr {
   padding: 0;

@@ -11,7 +11,7 @@ import type { ConditionKey } from '../types';
 import { UNIT_SPACE, formatDisplay } from '../units';
 import { conditionWords } from '../corners/describe';
 import type { CharacterizedDevice } from '../corners';
-import { sameLength } from '../corners/lengths';
+import { sameLength } from '../sheet/lengths';
 import { withSharedUnit } from '../sheet/quantity';
 import {
   andLines,
@@ -198,11 +198,12 @@ function noLengthInRange(n: NoLength, l: LengthFound, w: FindWords): Line[] {
 export function setByText(l: LengthFound, w: FindWords): Line {
   const n = l.none;
   if (!n) {
-    if (!l.by) return endsAtTable(l) ? t`no requirement limits it` : t`your range sets it`;
-    const at = w.keys.length > 1 ? t` at ${conditionWords(w.device, l.by.at.key)}` : [];
-    return l.by.id === undefined
+    const by = l.by ?? l.misses?.[0];
+    if (!by) return endsAtTable(l) ? t`no requirement limits it` : t`your range sets it`;
+    const at = w.keys.length > 1 ? t` at ${conditionWords(w.device, by.at.key)}` : [];
+    return by.id === undefined
       ? t`the lengths before it have no answer${at}`
-      : t`${limitName(l.by, w)} sets it${at}`;
+      : t`${limitName(by, w)} sets it${at}`;
   }
   const tried = isPart(l) ? ' tried' : '';
   switch (n.why) {
@@ -296,7 +297,23 @@ const hardly = (l: Limit, span: MarginSpan, w: FindWords): Line =>
 /** Why a search found nothing, in sentences that end with what to change. */
 function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
   const [why, ...rest] = whyNoLength(n, l, w);
-  return [why, ...leftOutLines(l.range ?? {}, w), ...rest];
+  const open = n.why === 'no-answer' ? [] : openLines(l);
+  return [why, ...open, ...leftOutLines(l.range ?? {}, w), ...rest];
+}
+
+/** How many lengths without an answer a sentence names. */
+const NAMED = 3;
+
+/** The lengths at which the design has no answer, so that a claim about every length does not cover them. */
+function openLines({ open, range }: LengthFound): Line[] {
+  if (!open || !range) return [];
+  const where =
+    open.length > NAMED
+      ? t`${String(open.length)} of the ${String(range.stored.length)} lengths`
+      : andLines(open.map((at) => t`${lengthText(at)}`));
+  return [
+    t`The design has no answer at ${where}, so ${open.length > 1 ? 'these stay' : 'this one stays'} open.`,
+  ];
 }
 
 function whyNoLength(n: NoValue, l: LengthFound, w: FindWords): Line[] {
@@ -390,6 +407,12 @@ export const simulateClause = ({ between }: LengthFound): Line | undefined =>
   between &&
   t`simulate ${andLines(simulations(between).map(({ length, parts }) => t`${parts} at L = ${lengthText(length)}`))} to find out`;
 
+/** That no length passes, for a found one that misses by less than the error of the table. */
+export const nonePasses = (l: LengthFound, w: FindWords): Line[] => [
+  ...openLines(l),
+  t`No ${l.open ? 'other ' : ''}length ${searchedPlace(l, w)} passes.`,
+];
+
 /** What a result claims, in sentences: that the length passes where it was evaluated and what fails
  *  at the next one of the table, never that it is the shortest possible; or why there is none. A length
  *  that is worth a simulation comes last. */
@@ -407,7 +430,16 @@ export function claimLines(l: LengthFound, w: FindWords): Line[] {
   const critical = w.doc.checks.some((c) => c.kind === 'advisory') ? 'critical ' : '';
   const every = `every ${unmoved.length ? 'other ' : ''}${critical}requirement`;
   const lines: Line[] = [];
-  if (by)
+  if (l.misses)
+    lines.push(
+      ...nonePasses(l, w),
+      ...l.misses.map(
+        (m) =>
+          t`At ${lengthText(value)}, the ${limitName(m, w)} misses ${atPlace(m, w)} by less than the error of the table.`,
+      ),
+      ...leftOutLines(range, w),
+    );
+  else if (by)
     lines.push(
       t`${lengthText(value)} passes ${every}.`,
       ...oneStep(l, range, by, w),

@@ -83,11 +83,13 @@ function formsFor(circuit: Circuit, free: readonly string[]) {
       const v = levels.get(s.level)?.scalars[s.name];
       return v === undefined ? undefined : constPoly(v);
     };
-    // A table holds a voltage with one sign, so the size of such a voltage is a straight line in it.
+    // A table holds a voltage with one sign, so the size of such a voltage is a straight line in it. A transistor
+    // that conducts both ways can have the other sign too.
     return normalize(node, resolve, (name) => {
       const { kind, path, name: key } = partsOf(binds[name] ?? '');
-      const table = levels.get(path)?.table;
-      return kind === 'device' && table ? axisDirection(table, key) : undefined;
+      const { table, line } = levels.get(path) ?? {};
+      const hasOneSign = kind === 'device' && !line?.bothWays;
+      return hasOneSign && table ? axisDirection(table, key) : undefined;
     });
   };
   /** The part of a form that moves. */

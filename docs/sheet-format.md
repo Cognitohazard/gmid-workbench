@@ -274,6 +274,8 @@ A transistor that has to be in saturation needs a current. If nothing brings one
 - The switch has no requirement on its region.
 - Its voltage can have either sign. So it does not matter which end you call the drain, and the switch sets no limit on the voltage of a node.
 
+**A switch whose current turns round.** A closed switch at a sampling capacitor can carry a current in both directions. Mark it with [`"bidirectional": true`](#a-transistor-that-conducts-both-ways-bidirectional).
+
 Inside its table, a switch that is off keeps the leakage current that the table gives. Below the lowest V_GS of its table, the tool continues the on-resistance at half the slope between the last two stored points. It does this only where the table ends in weak inversion. A switch that is off there counts as an open circuit, so its current and its capacitances have no value.
 
 The tool also calculates the largest leakage from drain to source that such a switch can have. If this leakage could move a node by more than 1 mV, the warning `sheet-leakage` names the switch and the node. Where several switches leak into one node, the warning gives what they do together. The warning also says down to which V_GS the tables have to go. The leakage from the drain into the body is not included, because the tables do not have it. Where the gate is far below the source, this leakage can be the larger one.
@@ -291,6 +293,7 @@ Each transistor is one entry:
 | `type` | `n` or `p` (needed) |
 | `d`, `g`, `s`, `b` | the nodes of the drain, the gate, the source and the body |
 | `region` | `saturation`, `triode` or `none`. It is saturation where you leave it out. |
+| `bidirectional` | `true` for a transistor that can [conduct both ways](#a-transistor-that-conducts-both-ways-bidirectional) |
 | `L` | the channel length |
 | `W`, `nf` | the total width, or the number of fingers in place of it |
 | `Wf` | the width of one finger |
@@ -349,6 +352,35 @@ The tool adds one critical requirement to each transistor. It compares `abs(vds)
 The id of the requirement is `region`, and the result names it with the transistor, as in `M1.region`. A diode-connected transistor has this requirement only if you write its region. [A switch that is off](#switches) has none. If the table has no `vdsat`, the requirement gives no answer.
 
 A search for a node voltage also uses the region. If two voltages balance the currents, the tool takes the one at which each transistor is in its region.
+
+### A transistor that conducts both ways (`bidirectional`)
+
+A table holds the current from the drain to the source only. So the tool takes the current of an NMOS transistor from `d` to `s`, and that of a PMOS transistor from `s` to `d`. The current of a switch can turn round, for example when the input of a sampler falls below the voltage on its capacitor. Mark such a switch in the sheet:
+
+```json
+{ "name": "M1", "type": "n", "d": "in", "g": "ck", "s": "out", "b": "gnd", "region": "triode", "bidirectional": true }
+```
+
+A MOSFET is symmetric. Where the current flows against the drawing, the tool reads the table with the drain and the source exchanged. So both drawings of the transistor give the same node voltages and the same verdict.
+
+In the result, the values keep the terminals of your drawing:
+
+- `id` is negative where the current flows against the drawing, and `vds` then has the other sign too. So a current that you state can be negative.
+- `vgs` goes from the gate to `s`, and `vsb` from `s` to the body.
+- `gm`, gm/ID, `gds`, V* and `vdsat` are positive in both directions. They are the ones of the end that acts as the source.
+- The capacitances belong to `s` and `d` as you drew them. For a current against the drawing, `cgd` comes from the column `cgs` of the table. If the table has no such column, the result names it.
+
+The mark has three limits:
+
+- **The region.** A current turns round at `V_DS = 0`, and the transistor is in triode there. So the mark needs `"region": "triode"` or `"region": "none"`. With `none`, a switch can start in saturation, for example while it charges a capacitor. A mark with a required saturation is a mistake.
+- **The gate.** A transistor with its gate on its drain or on its source conducts one way only, so the mark is a mistake there.
+- **The body.** With the body on one end, the V_SB is below 0 V when the other end acts as the source. Most tables start at 0 V, and then the transistor is not sized in that direction. The result says which V_SB it needs.
+
+The mark takes a limit away. A transistor without it keeps the voltage of its drain above that of its source, and a search for a node voltage uses this. With the mark, only the other parts at the node limit the search. A proof of no operating point then covers both directions.
+
+A [second placement](#a-second-placement-placed) has the region of the first one and a mark of its own.
+
+If a current turns round inside an [operating range](#the-operating-range), a transistor without the mark has no design at one end. The result then names the transistor and the value where its current turns, for example 500 mV of `V(in)`.
 
 ### The smallest width (`min_width`)
 
@@ -457,7 +489,7 @@ These constants are known: `pi`, the Boltzmann constant `k`, the elementary char
 
 ### Quantities of a transistor
 
-An expression reads a quantity with a dot, such as `M1.gm`, `M1.W` or `bias.ref.vgs`. The [definitions of the quantities](../src/namespace.ts) list each one with its unit and its formula. `M1.id` is positive for both types. `M1.vds`, `M1.vsb` and `M1.vgs` keep their signs, so write `abs(M2.vgs)` for a p-channel transistor.
+An expression reads a quantity with a dot, such as `M1.gm`, `M1.W` or `bias.ref.vgs`. The [definitions of the quantities](../src/namespace.ts) list each one with its unit and its formula. `M1.id` is positive for both types, except where the current flows [against the drawing](#a-transistor-that-conducts-both-ways-bidirectional). `M1.vds`, `M1.vsb` and `M1.vgs` keep their signs, so write `abs(M2.vgs)` for a p-channel transistor.
 
 A column of the table that has no definition there can be read too, by its name in lower case.
 
@@ -687,7 +719,7 @@ If a group of values does not settle, the result names a simplification that wou
 
 - `title` names the sheet (needed), and `description` explains it. A formula between dollar signs in a description or a note is shown as mathematics, for example `$g_m/I_D$`.
 - `metadata` holds what a program keeps with the file, such as the places of parts on a drawing. No result reads it, and the tool keeps keys that it does not know.
-- `goal` belongs to [a length that the tool finds](#a-length-found-from-the-requirements).
+- `goal` decides between several designs that meet every target. See [Several values that meet a target](#several-values-that-meet-a-target).
 
 ## The design
 
@@ -703,7 +735,7 @@ A design holds the numbers of a designer for one sheet:
 | `Wf` | the [finger width](#the-finger-width) of every transistor that states none |
 | `headroom` | the [least headroom](#the-least-headroom-headroom) |
 | `simplifications` | the [simplifications](#a-declared-simplification-simplifications) |
-| `goal` | `min` or `max` with [a length that the tool finds](#a-length-found-from-the-requirements) |
+| `goal` | `none`, or `min` or `max` with [a length that the tool finds](#a-length-found-from-the-requirements). It decides between [several values that meet a target](#several-values-that-meet-a-target) |
 | `found` | the length that the tool found, which the tool writes |
 | `metadata` | what a program keeps with the design, such as the ends of a slider |
 
@@ -871,9 +903,28 @@ If the balance has the same sign at both ends, the tool tries to prove that no v
 
 ### Points inside a typed range
 
-A target can be met twice inside your range. For example, a loaded stage can have one gain at two currents. If the two ends show no change of sign, the tool also reads 15 points between them. It takes the lowest value at which each transistor is in its region and every typed range holds. A note then names the other value, for example `27.2 µA meets P1 too. Narrow the range to take it.`
+A target can be met twice inside your range. The two ends can then show no change of sign, so the tool also reads 15 points between them. It searches each part in which the balance changes sign, from the low end up. If the 15 points show nothing, the result is undetermined, because a solution can lie between two of them.
 
-If the 15 points show nothing, the result is undetermined, because a solution can lie between two of them.
+### Several values that meet a target
+
+A search can end at more than one value. For example, a loaded stage can have one gain at two currents. A transistor that loads its own output can reach one bandwidth with a small and with a large width.
+
+When every value is found, the tool looks for others. It reads the balance of each search at 17 points of its range. It also reads close to where the balance stops having a number, and where the balance comes near zero and turns away. If each transistor is in its region at the value that was found, a node voltage is read only as far as this stays so. For two values that depend on each other, it does this for one of them. It does not do it for three or more such values. It then calculates the whole sheet for each combination of values, up to 8 beside the first one.
+
+The design is a combination that meets every critical requirement, with each transistor in its region and each value in its typed range. If several do this, the goal of the sheet decides:
+
+| `goal` | The tool takes |
+|---|---|
+| not written | the design with the smallest supply current times gate area |
+| `"none"` | the lowest value |
+
+The supply current is everything that the supplies deliver in the circuit as drawn, so it includes the reference branch of a mirror. An equation of the sheet that adds up currents does not change it. Without a supply, the current into `gnd` counts. Without any current, the gate area alone counts. If two designs cost the same, the tool takes the lowest value. A goal with `min` or `max` chooses [a length](#a-length-found-from-the-requirements). The table then holds at each length.
+
+If no combination meets everything, the tool takes the one that misses the fewest regions, current sources and typed ranges. If two are equal in this, it takes the one that comes closer to what it misses, and then the one that misses fewer requirements. A combination that leaves more of the sheet without a number is never taken.
+
+A note names each other value, for example `27.2 µA meets P1 too. Narrow the range to take it.` If the value would not do, the note gives the reason, for example `2.77 µA meets Pq too, but the tool finds no V(o) there.` If there are more than 8 other combinations, a note says that 8 of them were compared.
+
+The goal chooses only between different sizes. A circuit with one set of sizes can also have [several operating points](#several-operating-points), and the goal does not choose between them. Sizes with which the circuit can be at two operating points that both pass are taken only where no other sizes pass. At a corner, or at an end of an operating range, the sizes stay as they are.
 
 ### An end that gives no number
 
@@ -952,6 +1003,8 @@ The tool can find one length that meets every critical requirement. Mark the len
 
 The tool tries the lengths that the tables store, from the preferred end. It returns the first one at which every critical requirement holds at every checked point. The result names the requirement that sets the length. It never returns a length between two stored ones, because the table has no data there. It can name one that is worth a simulation.
 
+If no length passes, a length can still miss by less than the [table error](#table-error). The tool then takes the one with the smallest miss, and the design is borderline. `misses` of the result names what misses there, and `compared` has the numbers. The miss is a percentage of the limit. A limit of 0 has no percentage, so there each miss counts as a part of its table error. A requirement that the length does not move is left to the verdict. `open` lists the lengths at which the design has no answer, because nothing is known about them.
+
 This search runs only when you ask for it. Until then, everything that reads the length is not calculated. In a script, `findLength` runs the search, and `withFindResult` gives the lines with the length in them:
 
 ```js
@@ -1010,19 +1063,21 @@ The result lists every value, transistor, search, requirement and part under `it
 
 ### A read beyond the table
 
-The tool does not extend a table. If a transistor needs a length, a voltage, a gm/ID or a current that its table does not hold, it is not sized. You can type a length between two stored ones. The table has no data there, so the tool reads the curve between them. The result names the quantity, the value and the range of the table, and everything that reads the transistor is withheld. The verdict is undetermined, unless another critical requirement fails.
+The tool does not extend a table. If a transistor needs a length, a voltage, a gm/ID or a current that its table does not hold, it is not sized. The result names the quantity, the value and the range of the table, and everything that reads the transistor is withheld. The verdict is undetermined, unless another critical requirement fails.
 
 A typing mistake is often the reason. For a length of 0.5 m, the result asks if you meant 0.5 µm.
+
+You can type a length between two stored ones. The table has no data there, so the tool reads the curve between them. The values are then estimates, and a note in `warnings` names the transistors and the two stored lengths.
 
 A table with only one V_SB is used at that value. A transistor with another V_SB is then outside the table.
 
 ### Drain and source swapped
 
-A MOSFET conducts both ways, and a table holds only one of them. So the tool looks for a current from `d` to `s` in an NMOS transistor, and from `s` to `d` in a PMOS transistor. The circuit often shows which way a current flows, because it flows away from the highest supply and toward ground. If it flows against the drawing, the transistor is not sized, and the result says to swap its drain and source. An example is a source follower with `d` at `out` and `s` at `vdd`. The verdict is undetermined, because the same circuit can work with the other drawing.
+A MOSFET conducts both ways, and a table holds only one of them. So the tool looks for a current from `d` to `s` in an NMOS transistor, and from `s` to `d` in a PMOS transistor. The circuit often shows which way a current flows, because it flows away from the highest supply and toward ground. If it flows against the drawing, the transistor is not sized, and the result says to swap its drain and source. An example is a source follower with `d` at `out` and `s` at `vdd`. The verdict is undetermined, because the same circuit can work with the other drawing. If the current of a switch can flow in both directions, [mark it](#a-transistor-that-conducts-both-ways-bidirectional) instead.
 
 If you type the current of that transistor, you also state its direction. The circuit can't pass it that way, so the verdict is no operating point.
 
-Sometimes nothing shows the direction, for example at a switch between two inputs. If the tool finds no value there, it proves nothing, and the result names the transistor.
+Sometimes nothing shows the direction, for example at a switch between two inputs. If the tool finds no value there, it proves nothing, and the result names the transistor. With the mark `bidirectional`, the tool tries both directions.
 
 ## The operating range
 
@@ -1118,10 +1173,9 @@ The result of `tableErrors` at a point has these keys:
 A sweep gives one value several numbers and calculates a complete design at each. Every device is sized again each time. In a script, `sweepSheet` takes the address of the value:
 
 ```js
-const s = sweepSheet(lines, 'M1.gm_id', table, 41, resolve, { ends: { min: 8, max: 20 }, windows: true });
+const s = sweepSheet(lines, 'M1.gm_id', table, 41, resolve, { ends: { min: 8, max: 20 } });
 s.x; // the numbers of gm/ID
 s.verdicts; // the verdict at each one
-s.windows; // the parts where every critical requirement holds
 ```
 
 The ends come from `ends`. Without `ends`, they are the range that you typed for the value. If there are no samples, `none` says why:
@@ -1132,7 +1186,13 @@ The ends come from `ends`. Without `ends`, they are the range that you typed for
 | `found` | The tool finds this value, so nobody sets it. |
 | `no-ends` | Neither `ends` nor a typed range gives the two ends. |
 
-If the sheet has an operating range, the verdicts are those of the design point alone, and `leavesOutEnds` says so. Write `range: 'checked'` to check the range ends at each sample too. A part in `windows` is located to a small fraction of a step. `below` and `above` name the requirement that fails beyond each edge.
+If the sheet has an operating range, the verdicts are those of the design point alone, and `leavesOutEnds` says so. Write `range: 'checked'` to check the range ends at each sample too.
+
+Each sample has the verdict of the finished design with that number. A sample that misses by less than its [table error](#table-error) is therefore borderline. On the library sheets, this comparison takes about a quarter more time. Write `trial: true` to leave it out. Such a sample then reads non-compliant.
+
+A sweep does not say between which values the design passes. [The feasible range](#the-feasible-range-of-a-choice) gives that.
+
+A search can end at [several values](#several-values-that-meet-a-target), and to look for them takes time. So a sweep looks for them first at samples that are about a tenth of its range apart. Between two of these samples with one solution each, it calculates only the first one, and it looks for others where this one misses a target. If a second solution exists only between them, the sweep does not compare it where the first one passes or reads undetermined. It then does not show a second solution that the goal prefers.
 
 A sweep has a curve for each equation, each found value and each node voltage. Each transistor of the sheet has curves of `gm_id`, `W`, `id`, `vgs` and `vds`. Each other quantity that an equation or a requirement reads has one too. For a curve of `M1.cgg`, add an equation that reads it.
 
@@ -1142,7 +1202,7 @@ A sweep has a curve for each equation, each found value and each node voltage. E
 
 The feasible range of a choice is every value at which all critical requirements hold, while the other choices stay as they are. `feasibleRange` starts at the present value and goes to both sides until a requirement fails. For example, a current can go from 8.42 µA to 100 µA. Below 8.42 µA the GBW fails, and 100 µA is the end of the typed range.
 
-The values that are searched come from the typed `range`. A length and a gm/ID can also take theirs from the table. A current without a range has no feasible range.
+The values that are searched come from the typed `range`. A length and a gm/ID can also take theirs from the table. A current without a range has no feasible range. `withEnds` gives a value the ends to search between, also a target. `sheetFile.sweepEnds` reads the ones that a design stores in `metadata.sweeps`.
 
 The search checks every corner and range end that you select. It ends a length at a stored length, and any other choice to four digits. It tries some values in between and not all, so it can miss a short part where a requirement fails.
 
@@ -1185,8 +1245,20 @@ sheetFile.numberAt(result, 'gain:limit'); // 20
 | `items` | [every item with its status and its cause](#items-statuses-and-causes) |
 | `operatingPoints`, `leavesPoint` | [the operating points of a circuit that has several](#several-operating-points) |
 | `calculated` | [how each number was calculated](#the-calculation-of-a-number) |
-| `required` | each statement that must hold, with the value that it reached |
-| `warnings` | each message, with its rule and its place |
+| `required` | each statement that must hold, with the value that it reached. `isReached` says whether the design has the [required value](#a-required-value-in-the-result). |
+| `warnings` | each message, with its rule and its place. A [length between two stored ones](#a-read-beyond-the-table) has the rule `sheet-length-between`. |
+
+`verdictReason` gives the reason of a verdict in sentences, also for a requirement that fails inside a block:
+
+```js
+for (const line of verdictReason(result.verdict, result.items)) console.log(lineText(line));
+// gain in block X1 fails.
+// gm_gds of transistor M1 is 24.3 V/V, and gain in block X1 requires at least 100 V/V.
+```
+
+### A required value in the result
+
+`isReached` is true where the search found the value, or where the two sides are within 0.1 %. At another condition the sizes stay. A statement that gave a size does not have to hold there, so its `isReached` can be false.
 
 ### The calculation of a number
 
@@ -1209,7 +1281,7 @@ result.calculated.find((c) => c.name === 'GBW');
 | `sum` | as the sum of the capacitances on a node |
 | `margin` | as the distance from the limit of a requirement |
 
-The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A result at another condition, or at an end of an operating range, has only those of its requirements and the capacitances `C(x)`. A number that you typed has no entry. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
+The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A result at another condition, or at an end of an operating range, has only those of its requirements and the capacitances `C(x)`. A number that you typed has no entry. If the current of a transistor flows [against the drawing](#a-transistor-that-conducts-both-ways-bidirectional), the entry of its current and of each read of its table has the two nodes in `flows`. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
 
 ### Several corners
 

@@ -70,6 +70,8 @@ import {
   sweepAtCondition,
   worstPointByCheck,
   pointCheck,
+  pointTightest,
+  pointsWithout,
   tableAt,
   valuesOf,
   conditionKeyId,
@@ -2309,6 +2311,59 @@ describe('worstPointByCheck — where each check is tightest', () => {
     expect(worst.get('r')).toMatchObject({ marginPct: 0.4, key: key('tt') });
   });
 
+  it('reads a check at a corner where another one has no number', () => {
+    // The table of the slow corner has no C_DD, so it gives no GBW. Its larger gds takes the gain below its limit.
+    const slow = withoutColumns(scaleQuantities(libTable, { gds: 3 }), ['cdd']);
+    const device = soleDevice([retag(libTable, 'tt', 27), retag(slow, 'ss', 27)]);
+    const doc = librarySheet('otas/five-transistor-ota.json');
+    const runs = runConditions(doc, device, [key('tt'), key('ss')], () => undefined, key('tt'));
+    const [, ss] = runs;
+    expect(isComplete(ss.result!)).toBe(false);
+    const worst = worstPointByCheck(runs);
+    expect(worst.get('gain-spec')).toMatchObject({
+      ...{ status: 'fail', key: key('ss'), rangeEnd: 'CM_dc=hi' },
+    });
+    expect(worst.get('gbw-spec')).toMatchObject({ status: 'pass', key: key('tt') });
+    expect(pointsWithout(runs, 'gain-spec')).toEqual([]);
+    expect(pointsWithout(runs, 'gbw-spec')).toEqual([
+      { key: key('ss') },
+      { key: key('ss'), rangeEnd: 'CM_dc=lo' },
+      { key: key('ss'), rangeEnd: 'CM_dc=hi' },
+    ]);
+    // A point that fails a check names it. Which one is closest to its limit is not known there.
+    expect(ss.points.map((_, i) => pointCheck(ss, i)?.id)).toEqual([
+      'offset-spec',
+      'offset-spec',
+      'offset-spec',
+    ]);
+    expect(pointTightest(ss, 0)).toBeUndefined();
+  });
+
+  it('reads nothing where the numbers are not those of the design', () => {
+    const [base, other] = [
+      ran('tt', 'sized', 'compliant', 0.4),
+      ran('ss', 'checked', 'non-compliant', -0.9),
+    ];
+    const at = (verdict: Verdict): ConditionRun => ({ ...other, points: [{ verdict }] });
+    const cause = { kind: 'cannot-evaluate', data: { why: 'syntax', name: 'y' } } as const;
+    const wrong: Verdict[] = [
+      { verdict: 'no-operating-point', failed: [] },
+      { verdict: 'undetermined', failed: [], imposed: [{ kind: 'value', path: [], name: 'L' }] },
+      {
+        ...{ verdict: 'undetermined' },
+        failed: [{ kind: 'value', path: [], name: 'y', cause } as never],
+      },
+    ];
+    for (const verdict of wrong) {
+      const runs = [base, at(verdict)];
+      expect(worstPointByCheck(runs).get('r')).toMatchObject({ key: key('tt') });
+      expect(pointsWithout(runs, 'r')).toEqual([{ key: key('ss') }]);
+    }
+    const open = [base, at({ verdict: 'undetermined', failed: [] })];
+    expect(worstPointByCheck(open).get('r')).toMatchObject({ key: key('ss'), status: 'fail' });
+    expect(pointsWithout(open, 'r')).toEqual([]);
+  });
+
   it('gives a tie to the earlier point, the centre before a range end', () => {
     const worst = worstPointByCheck([
       ran('tt', 'sized', 'compliant', 0.2, [end('lo', 'compliant', 0.2, undefined)]),
@@ -2440,11 +2495,14 @@ describe('missedChecks', () => {
     ]);
   });
 
-  it('reads nothing from a point whose verdict does not say what the design is', () => {
-    const open = withLists(ran('tt', 'sized', 'undetermined', 0.4, [], 'off-hull'), {
-      missed: [missedAt('gbw', -0.1)],
-    });
-    expect(missedChecks([open])).toEqual([]);
+  it('reads only an advisory miss from an undetermined point, and nothing where the numbers are not of the design', () => {
+    const lists = {
+      ...{ missed: [missedAt('gbw', -0.1)], notCalculated: [ref('noise')] },
+      failed: [missedAt('gain', -0.01, true)],
+    };
+    const at = (verdict: DesignVerdict) => withLists(ran('tt', 'sized', verdict, 0.4), lists);
+    expect(missedChecks([at('undetermined')]).map((m) => m.ref.name)).toEqual(['gbw']);
+    expect(missedChecks([at('no-operating-point')])).toEqual([]);
   });
 });
 
@@ -2554,6 +2612,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
     const swept = sweepAtCondition(doc, param, device, ss, noDevices, {
       base: tt,
       points: 3,
+      trial: true,
     });
     expect([swept.key, swept.base, swept.design]).toEqual([ss, tt, 'checked']);
     swept.x.forEach((x, i) => {
@@ -2739,8 +2798,9 @@ describe('the verdict of a point beside its completeness', () => {
     });
     const agg = aggregateConditionRuns([run]);
     expect(agg.verdict?.verdict).toBe('non-compliant');
-    // Nothing was measured there, so no margin is read from it.
-    expect(agg.worst).toBeNull();
+    // The requirement that fails has its number, so its margin is read there.
+    expect(agg.worst).toMatchObject({ id: 'accumulated-matching', status: 'fail' });
+    expect(pointCheck(run, 0)?.id).toBe('accumulated-matching');
   });
 
   it('reads a margin only where the point is complete, whatever its verdict', () => {

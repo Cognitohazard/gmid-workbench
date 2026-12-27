@@ -75,14 +75,15 @@ describe('the work of one calculation', () => {
 
   it.each<[string, Record<string, number>, typeof count & { passes: number }]>([
     // One search, with an operating range whose two ends are calculated at fixed sizes.
-    ['otas/five-transistor-ota', {}, { passes: 268, reads: 2778, limits: 11603 }],
+    ['otas/five-transistor-ota', {}, { passes: 296, reads: 2678, limits: 11603 }],
     // More node voltages that depend on one another.
-    ['otas/folded-cascode-ota', {}, { passes: 259, reads: 4993, limits: 28926 }],
-    ['otas/current-mirror-ota', {}, { passes: 128, reads: 1534, limits: 35281 }],
-    // No operating range, so only the other operating points of the found sizes are calculated at fixed sizes.
-    ['multistage/fd-telescopic-ota', {}, { passes: 29, reads: 351, limits: 1238 }],
+    ['otas/folded-cascode-ota', {}, { passes: 307, reads: 4624, limits: 28926 }],
+    ['otas/current-mirror-ota', {}, { passes: 151, reads: 1640, limits: 35281 }],
+    // No operating range, so only the other operating points of the found sizes are calculated at fixed sizes. Most
+    // of the passes look for other values of its five node voltages.
+    ['multistage/fd-telescopic-ota', {}, { passes: 95, reads: 830, limits: 1238 }],
     // Little voltage is left for the tail, so the search leaves out many parts of its ranges.
-    ['otas/folded-cascode-ota', { CM_dc: 0.6 }, { passes: 175, reads: 4183, limits: 17492 }],
+    ['otas/folded-cascode-ota', { CM_dc: 0.6 }, { passes: 224, reads: 4244, limits: 17492 }],
     // No operating point, so the engine proves that there is none.
     ['otas/five-transistor-ota', { CM_dc: 0.5 }, { passes: 92, reads: 2505, limits: 0 }],
   ])('stays near its recorded counts: %s %o', (path, typed, recorded) => {

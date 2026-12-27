@@ -1,13 +1,14 @@
 <script lang="ts">
   // The requirements of a sheet file. Each one has a row with its limit, its result and its margin, and
   // the empty line at the end takes a new one. The sign of a requirement opens its text.
-  import { sheetFile, VERDICT_WORDS } from '@gmid/mostab-core';
+  import { sheetFile, VERDICT_WORDS, WITHHELD_NAME } from '@gmid/mostab-core';
   import { tick, type Snippet } from 'svelte';
   import FileValue from './FileValue.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import { idOf, type FieldView } from './filefields';
   import {
     MARKS,
+    firstNames,
     lineValue,
     type CountedFile,
     type FileRows,
@@ -78,10 +79,12 @@
     status === 'fail' ? 2 : status === 'borderline' ? 1 : 0;
 
   /** The point that decides about a requirement. A requirement that fails only away from the design point
-   *  shows the point where it is worst, so no cross stands beside a value that is good. */
-  function shownPoint({ atDesign, worst }: RequirementResult) {
+   *  shows the point where it is worst, so no cross stands beside a value that is good. One that has no number
+   *  at a point, and fails at no other one, is not known to hold. */
+  function shownPoint({ atDesign, worst, withoutHtml }: RequirementResult) {
     const isElsewhere = worst !== undefined && missOf(worst) > missOf(atDesign);
-    return { point: isElsewhere ? worst : atDesign, isElsewhere };
+    const point = isElsewhere ? worst : atDesign;
+    return { point, isElsewhere, isOpen: withoutHtml.length > 0 && point.status !== 'fail' };
   }
 </script>
 
@@ -127,7 +130,9 @@
       {@const note = notesText(rows.authorNotes.get(id))}
       {@const word = htmlPlain(row.nameHtml)}
       <div class="row requirement" data-row={id}>
-        {#if shown}
+        {#if shown?.isOpen}
+          <span class="g und" role="img" aria-label="not known at every corner">?</span>
+        {:else if shown}
           {@const [look, glyph, words] = MARKS[shown.point.status]}
           <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
         {:else if missed}
@@ -219,6 +224,11 @@
               />
               at {@html result.worst.whereHtml}</span
             ></span
+          >
+        {/if}
+        {#if result?.withoutHtml.length}
+          <span class="note" data-without title={result.withoutHtml.map(htmlPlain).join(', ')}
+            >{WITHHELD_NAME} at {@html firstNames(result.withoutHtml, 1)}</span
           >
         {/if}
         {#if shown?.point.within}

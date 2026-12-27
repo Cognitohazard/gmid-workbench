@@ -20,8 +20,8 @@ function opened(change: (file: FileSheet) => FileSheet = (file) => file) {
   return {
     entries: (gmIdOf: (name: string) => number | undefined = () => undefined) =>
       viewedTransistors(rows, gmIdOf).map(({ names }) => names.join(', ')),
-    value: (name: string, quantity: string) =>
-      viewedValue(counted, rows, rowOf(name), quantity, values.howOf),
+    value: (name: string, quantity: string, isAgainst?: boolean) =>
+      viewedValue(counted, rows, rowOf(name), quantity, values.howOf, isAgainst),
     /** The list of a number, one line for each row and sentence. */
     listOf: (name: string): string => {
       const shownValue = values.valueFor(name);
@@ -78,6 +78,14 @@ describe('a value', () => {
     expect(value('M6', 'id')).toEqual({ setBy: 'KCL at node ibias sets it.', to: 'node.ibias' });
     expect(value('M1', 'W')).toEqual({ setBy: 'ID and ID/W set it.', to: 'transistors.0' });
     expect(value('M1', 'gm').setBy).toBe('gm/ID and ID set it.');
+  });
+
+  it('names the nodes at the ends that act as the drain and the source', () => {
+    const { value } = opened();
+    // The drain is on net1, and the source on tail.
+    expect(value('M1', 'vsb', true)).toEqual({ setBy: 'V(net1) sets it.', to: 'node.net1' });
+    expect(value('M1', 'vds', true).setBy).toBe('V(tail) and V(net1) set it.');
+    expect(value('M1', 'vgs', true).setBy).toBe('V(vinp) and V(net1) set it.');
   });
 
   it('names the table for a gate voltage that follows from a typed gm/ID', () => {

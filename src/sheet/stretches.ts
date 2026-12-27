@@ -7,12 +7,13 @@
 // region is outside it over the whole stretch, because no design that satisfies the sheet lies there.
 // Pure; zero DOM.
 
-import { AXIS_DEFAULT_BIAS, FINGERS } from '../namespace';
+import { derivedFrom } from '../derive';
+import { AXIS_DEFAULT_BIAS, FINGERS, OTHER_END } from '../namespace';
 import { isSignedByCgs } from '../smallsignal/terms';
 import type { DeviceTable } from '../types';
 import { valueOf, type Pass, type Reading, type Step, type Term } from './calculate';
 import { isOutsideRegion } from './checks';
-import { axisDirection } from './forms';
+import { axesOf, axisDirection, signsOf } from './forms';
 import { FINGER, fingerOn, isSwitch, type TransistorLine } from './lines';
 import {
   NoSpan,
@@ -38,7 +39,7 @@ import {
   type TableSpans,
   type Transistor,
 } from './tablespan';
-import { placedBy } from './transistor';
+import { isOfDrawing, placedBy } from './transistor';
 import type { DirectionOf } from './balances';
 import { boundsIn } from './directions';
 import { BIAS_AXES, regionRequirement } from './types';
@@ -146,6 +147,15 @@ export function stillValue(pass: Pass, id: string): number | undefined {
 }
 
 type TransistorStep = Extract<Step, { kind: 'transistor' }>;
+
+/** What the line of a transistor states over a stretch. */
+interface StatedSpans {
+  readonly isStated: (quantity: string) => boolean;
+  readonly stated: (quantity: string) => Span;
+}
+
+/** Whether a quantity is one of the drain or of the source, or is defined through one. */
+const throughAnEnd = derivedFrom([...OTHER_END.keys()]);
 
 /** A circuit over a stretch, with a span for each of the searched values that are known (`seeds`). What
  *  waits on another searched value has none. A quantity is calculated when something asks for it. Where
@@ -278,10 +288,39 @@ export class SpanPass {
   }
 
   /** What a step reads of a line: whether it states a quantity, and the value that it states. */
-  private readonly statedIn = ({ states }: TransistorStep) => ({
+  private readonly statedIn = ({ states }: TransistorStep): StatedSpans => ({
     isStated: (k: string): boolean => states.has(k),
     stated: (k: string): Span => this.cell(states.get(k)!, k),
   });
+
+  /** The same for the channel of a transistor that conducts both ways. Where its current flows against its drawing
+   *  over the whole stretch, the drain and the source are exchanged (asDrawn). Throws where V_DS can have both signs,
+   *  because no single end is then the source. */
+  private channelIn(
+    step: TransistorStep,
+    line: TransistorLine,
+    table: DeviceTable,
+  ): StatedSpans & { readonly isExchanged?: true } {
+    const drawn = this.statedIn(step);
+    const { isStated, stated } = drawn;
+    if (!line.bothWays || !isStated('vds')) return drawn;
+    const { axis = 1, bodyAxis } = axesOf(table);
+    const signs = signsOf(line.polarity, { axis, bodyAxis });
+    const vds = stated('vds');
+    const [lo, hi] = axis > 0 ? vds.value : minus(vds).value;
+    if (lo >= 0 || typeof signs === 'string') return drawn;
+    if (hi > 0) throw new NoSpan<StretchReason>({ kind: 'sign', expr: 'vds', values: vds.value });
+    const isRaised = signs.k * signs.m < 0;
+    const read = (k: string): Span => {
+      if (k === 'vsb') {
+        const vsb = isStated(k) ? stated(k) : pointSpan(0);
+        return sum(vsb, isRaised ? vds : minus(vds));
+      }
+      if (k === 'vgs') return sum(stated(k), minus(vds));
+      return k === 'vds' || isOfDrawing(k) ? minus(stated(k)) : stated(k);
+    };
+    return { isStated: (k) => k === 'vsb' || isStated(k), stated: read, isExchanged: true };
+  }
 
   /** What gives each quantity of a transistor. Throws where the transistor can't be placed. */
   private quantitiesOf(step: TransistorStep): (name: string) => Span {
@@ -300,8 +339,7 @@ export class SpanPass {
   }
 
   /** The voltages that a transistor is read at. */
-  private bias(step: TransistorStep, { diode }: TransistorLine): Record<string, Span> {
-    const { isStated, stated } = this.statedIn(step);
+  private bias({ diode }: TransistorLine, { isStated, stated }: StatedSpans): Record<string, Span> {
     return Object.fromEntries(
       BIAS_AXES.flatMap((axis) => {
         if (axis === 'vds' && diode) return [];
@@ -322,7 +360,8 @@ export class SpanPass {
     line: TransistorLine,
     { device, table }: Pick<Transistor, 'device' | 'table'>,
   ): (name: string) => Span {
-    const { isStated, stated } = this.statedIn(step);
+    const channel = this.channelIn(step, line, table);
+    const { isStated, stated, isExchanged } = channel;
     const L = stated('L');
     const by = placedBy(step);
     if (!by || L.value[0] !== L.value[1])
@@ -340,7 +379,7 @@ export class SpanPass {
       L: L.value[0],
       diode: line.diode === true,
       by: { quantity, at },
-      bias: this.bias(step, line),
+      bias: this.bias(line, channel),
     });
     this.past ??= placed.past;
     const W0 = pointSpan(table.meta.W ?? NaN);
@@ -373,12 +412,24 @@ export class SpanPass {
           return widthInvariant(name) ? placed.at(name) : placed.sized(name, wider());
       }
     };
-    return read;
+    if (!isExchanged) return read;
+    const vds = this.statedIn(step).stated('vds');
+    return (name) => {
+      if (name === 'vgs') return sum(read(name), vds);
+      if (isOfDrawing(name)) return minus(read(name));
+      const other = OTHER_END.get(name);
+      if (!other && throughAnEnd(name))
+        throw new NoSpan<StretchReason>({ kind: 'no-rule', device, quantity: name });
+      return read(other ?? name);
+    };
   }
 
   /** Whether a switch can be off at a voltage of the stretch. No region describes it there. */
-  private canBeOff(step: TransistorStep, line: TransistorLine, table: DeviceTable): boolean {
-    const { isStated, stated } = this.statedIn(step);
+  private canBeOff(
+    line: TransistorLine,
+    table: DeviceTable,
+    { isStated, stated }: StatedSpans,
+  ): boolean {
     if (!isSwitch(line) || !isStated('W') || !isStated('vgs')) return false;
     try {
       const size = { ...line, table, W: stated('W').value[1], L: stated('L').value[0] };
@@ -400,9 +451,8 @@ export class SpanPass {
     const region = regionRequirement(line)?.region;
     if (region !== 'saturation' && region !== 'triode') return undefined;
     if (![...step.states.values()].some((c) => this.moved.has(c))) return undefined;
-    const { stated } = this.statedIn(step);
     const way = axisDirection(table, 'vds') ?? 1;
-    const spanOrNone = (make: () => Span): Span | undefined => {
+    const spanOrNone = <T>(make: () => T): T | undefined => {
       try {
         return make();
       } catch (e) {
@@ -410,8 +460,9 @@ export class SpanPass {
         throw e;
       }
     };
-    const vds = spanOrNone(() => stated('vds'));
-    if (!vds || this.canBeOff(step, line, table)) return undefined;
+    const channel = spanOrNone(() => this.channelIn(step, line, table));
+    const vds = channel && spanOrNone(() => channel.stated('vds'));
+    if (!vds || this.canBeOff(line, table, channel)) return undefined;
     // The voltage from drain to source in the direction of the current.
     const [lo, hi] = way > 0 ? vds.value : [-vds.value[1], -vds.value[0]];
     const vdsat = spanOrNone(() => this.quantitiesOf(step)('vdsat'))?.value;
@@ -424,16 +475,16 @@ export class SpanPass {
       return vdsat && isOutsideRegion(region, lo, vdsat[1]) ? 'vdsat' : undefined;
     const least = vdsat
       ? vdsat[0]
-      : this.leastVdsat(step, line, { device: deviceAt(step.level), table });
+      : this.leastVdsat(line, { device: deviceAt(step.level), table }, channel);
     return least !== undefined && isOutsideRegion(region, hi, least) ? 'vdsat' : undefined;
   }
 
   /** The least VDSAT that the table holds at the voltages of a transistor, whatever its gate voltage
    *  is, where the transistor can't be placed. A voltage beyond the table is read at its end. */
   private leastVdsat(
-    step: TransistorStep,
     line: TransistorLine,
     { device, table }: Pick<Transistor, 'device' | 'table'>,
+    channel: StatedSpans,
   ): number | undefined {
     const ends = (name: string): Range | undefined => {
       const v = table.grid.axes.find((a) => a.name === name)?.values;
@@ -442,7 +493,7 @@ export class SpanPass {
     const gate = ends('vgs');
     if (!gate) return undefined;
     try {
-      const within = Object.entries(this.bias(step, line)).map(([name, s]): [string, Span] => {
+      const within = Object.entries(this.bias(line, channel)).map(([name, s]): [string, Span] => {
         const [lo, hi] = ends(name) ?? [-Infinity, Infinity];
         const clamped = s.value.map((x) => Math.min(Math.max(x, lo), hi));
         return [name, { value: [clamped[0], clamped[1]], slope: [0, 0] }];
@@ -450,7 +501,7 @@ export class SpanPass {
       return tableSpans({
         device,
         table,
-        L: this.statedIn(step).stated('L').value[0],
+        L: channel.stated('L').value[0],
         diode: false,
         by: { quantity: 'vgs', at: { value: gate, slope: [0, 0] } },
         bias: Object.fromEntries(within),

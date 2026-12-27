@@ -742,9 +742,13 @@ export function chooseGivers(
     ['vds', 'vsb'].every((q) => known.has(`${id.slice(0, -'id'.length)}${q}`));
   for (const line of lines.filter(isByNodes)) {
     const { id, density } = line;
-    const own = hasNodes(line) ? said.get(id) : undefined;
-    if (!own || sums.termsOf(flows.valueOf(own)).has(density)) continue;
-    tabled.set(id, own);
+    if (!hasNodes(line)) continue;
+    const own = said.get(id);
+    // The current that the line of a transistor states can have either sign, where it conducts both ways.
+    const statement = line.isEitherWay && typed.find(({ s }) => s.id === id && used.has(s))?.s;
+    if (!statement && (!own || sums.termsOf(flows.valueOf(own)).has(density))) continue;
+    if (statement) used.delete(statement);
+    else tabled.set(id, own!);
     for (const of of [amounts, said, branches]) of.delete(id);
   }
   // The nodes give the V_GS of such a transistor, so its statement gives nothing more.

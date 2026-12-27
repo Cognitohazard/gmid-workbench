@@ -1,10 +1,10 @@
 <script lang="ts">
   // The controls of the map of two choices, after the two lists that pick them: the result that colours
   // it, the conditions that it checks, and the button that draws it.
-  import { GOAL } from '@gmid/mostab-core';
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP, NOT_YET } from './help';
   import type { MapHost } from './mapHost.svelte';
+  import { GATE_AREA } from './mapwords';
   import ResultOptions from './ResultOptions.svelte';
 
   let {
@@ -32,7 +32,7 @@
   colour
   <select data-map-colour bind:value={host.colour}>
     <option value="">none</option>
-    <option value={GOAL}>{GOAL}</option>
+    <option value={GATE_AREA}>{GATE_AREA}</option>
     <ResultOptions names={results} />
   </select>
 </label>

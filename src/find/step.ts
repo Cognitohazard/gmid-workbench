@@ -19,7 +19,8 @@
 // Pure; zero DOM.
 
 import { marginOf, type CheckMargin } from '../sheet';
-import { sameMargin } from '../sheet/quantity';
+import { MARGIN_PCT_CAP, sameMargin } from '../sheet/quantity';
+import type { TableError } from '../sheet/tableshift';
 import type { LengthFound, LengthRead, LengthReasons } from './lengths';
 import type { Steps } from './places';
 import type { Reading, Readings, Values } from './readings';
@@ -46,6 +47,47 @@ export const sideOf = (prefer: 'min' | 'max'): Way => (prefer === 'min' ? -1 : 1
 export interface Passes {
   readonly at: number;
   readonly by?: Blocker;
+}
+
+/** A value with what misses there. */
+export interface NearMiss {
+  readonly at: number;
+  readonly by: readonly Blocker[];
+}
+
+/** A requirement at the point where it misses most, and how much. */
+interface SizedMiss {
+  readonly by: Blocker;
+  readonly size: number;
+}
+
+/** The order of two values by their misses: the largest ones first, then the next ones, so a miss that is the same
+ *  at both decides nothing. */
+function compareSizes(a: readonly SizedMiss[], b: readonly SizedMiss[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const [x, y] = [a[i]?.size ?? 0, b[i]?.size ?? 0];
+    if (!sameMargin(x, y)) return x - y;
+  }
+  return 0;
+}
+
+/** The value with the smallest misses, the first one of those that are equal. `by` has each requirement at the point
+ *  where it misses most, the largest miss first. */
+function leastOf(
+  of: readonly NearMiss[],
+  sizeOf: (n: number, b: Blocker) => number,
+): NearMiss | undefined {
+  const [least] = of
+    .map(({ at, by }) => {
+      const sorted = by
+        .map((b) => ({ by: b, size: sizeOf(at, b) }))
+        .sort((a, b) => b.size - a.size);
+      const isFirst = (m: SizedMiss, i: number): boolean =>
+        sorted.findIndex((o) => o.by.id === m.by.id) === i;
+      return { at, misses: sorted.filter(isFirst) };
+    })
+    .sort((a, b) => compareSizes(a.misses, b.misses));
+  return least && { at: least.at, by: least.misses.map(({ by }) => by) };
 }
 
 /** How far a choice can move to one side: the last value that passes, and what fails one step beyond
@@ -322,6 +364,48 @@ export class ChoiceSearch {
     }
   }
 
+  /** Where no value passes: of the values at which each miss is smaller than the error of the table, the one with the
+   *  smallest misses (`near`), the values that have no answer and no larger miss (`open`), and of all others the one
+   *  with the smallest misses (`next`). A requirement that the choice does not move is left to the verdict here too. */
+  nearest(): { near?: NearMiss; next?: NearMiss; open: readonly number[] } {
+    for (const p of [...this.readings.deciding, ...this.readings.others])
+      this.#unmoved.push(...this.#blockersAt(this.#stops[0], p).filter((b) => !this.#moves(b)));
+    const all = this.#stops.flatMap((at) => this.#nearAt(at) ?? []);
+    const near = all.filter(({ by }) => by.every(({ id }) => id !== undefined));
+    const open = all.filter((v) => !near.includes(v)).map(({ at }) => at);
+    // A miss of a limit at 0 has no percentage. All of them are then taken as a part of their errors.
+    const percent = (n: number, b: Blocker): number => Math.abs(this.#margin(n, b)!);
+    const share = (n: number, b: Blocker): number => {
+      const { lhsValue, rhsValue } = this.#requirementAt(n, b)!;
+      return Math.abs(lhsValue - rhsValue) / this.#errorAt(n, b)!.error;
+    };
+    const isPercent = near.every(({ at, by }) => by.every((b) => percent(at, b) <= MARGIN_PCT_CAP));
+    const least = leastOf(near, isPercent ? percent : share);
+    const others = this.#stops.flatMap((at) => {
+      const by = this.readings.deciding.flatMap((p) => this.#blockersAt(at, p));
+      return at === least?.at || by.some(({ id }) => id === undefined) ? [] : [{ at, by }];
+    });
+    return { near: least, next: least && leastOf(others, percent), open };
+  }
+
+  /** What misses at a value over every point, or undefined where one requirement misses by more than the error of
+   *  the table. A point that has no answer is among them (no `id`). */
+  #nearAt(n: number): NearMiss | undefined {
+    const by: Blocker[] = [];
+    for (const p of [...this.readings.deciding, ...this.readings.others])
+      for (const b of this.#blockersAt(n, p)) {
+        if (b.id !== undefined && !this.#errorAt(n, b)) return undefined;
+        by.push(b);
+      }
+    return { at: n, by };
+  }
+
+  /** The table error of the requirement of `b`, where it misses by less than that. */
+  #errorAt(n: number, { id, point }: Blocker): TableError | undefined {
+    const set = { ...this.beside, [this.name]: this.steps.value(n) };
+    return id === undefined ? undefined : this.readings.compared(set, point).near.get(id);
+  }
+
   /** The stretch around the value `at` in which everything passes, or where `at` itself fails the one
    *  nearest to it, or why there is none. With `every`, all of them, the lowest first: `at` is then one
    *  of the values that are always tried, and each of those is known to pass or to fail. So where the
@@ -531,14 +615,23 @@ export class ChoiceSearch {
     return [from, to];
   }
 
-  /** The value `found` and the one that is tried before it on the way there, each with the requirement of
-   *  `by`, which fails at the latter. */
-  compared(found: number, by: Blocker): readonly [LengthRead, LengthRead] {
-    const at = (n: number): LengthRead => {
-      const read = this.#requirementAt(n, by);
-      return { length: this.steps.value(n), ...(read ? { read } : {}) };
-    };
-    return [at(found), at(this.#beyond(found, sideOf(this.prefer))[0])];
+  /** A value with the two numbers that `b` compares there. */
+  #readAt(n: number, b: Blocker): LengthRead {
+    const read = this.#requirementAt(n, b);
+    const by = this.limit(b, n, sideOf(this.prefer));
+    return { length: this.steps.value(n), by, ...(read ? { read } : {}) };
+  }
+
+  /** A value with its largest miss, and with the table error where that is larger. */
+  missAt({ at, by: [most] }: NearMiss): LengthRead {
+    const tableError = this.#errorAt(at, most);
+    return { ...this.#readAt(at, most), ...(tableError ? { tableError } : {}) };
+  }
+
+  /** The found value and the next stop closer to the preferred end, with the requirement that fails there. */
+  compared(found: number, by: Blocker): readonly LengthRead[] {
+    const next = this.#beyond(found, sideOf(this.prefer))[0];
+    return [this.#readAt(found, by), this.#readAt(next, by)];
   }
 
   // -- the reasons --

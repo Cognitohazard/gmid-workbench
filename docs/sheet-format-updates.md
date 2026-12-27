@@ -104,6 +104,9 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 **The other results use the same words:**
 
 - A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. `stopLines` gives the text for a sample without a design. `leavesOutEnds` says that the ends of the operating range were not checked.
+- A sweep has no `windows`. Use `feasibleRange` for the values at which every critical requirement holds.
+- A sample of a sweep reads `borderline` where the finished design does. The option `trial` leaves this comparison out.
+- `findLength` can give a length with `misses`. No length passes then, and this one misses by less than the table error.
 - `choiceMap` replaces `sweepSheet2`. It gives the edges of the part where every critical requirement holds.
 - `aggregateConditionRuns` has `verdict` in place of `feasibility`, and `checkedPoints` in place of `compliance`. `checkedPoints` counts the points under the word of each verdict, `not-calculated` and `total`.
 - A sized netlist has `verdict` in place of `feasible`. Each of its transistors has one set of nodes in `on`, in place of the list `placements`.

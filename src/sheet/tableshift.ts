@@ -23,6 +23,7 @@ import {
   type ShiftBy,
 } from '../read';
 import type { DeviceTable } from '../types';
+import { asStored } from './lengths';
 import type { SizingReport } from './types';
 
 /** The table error of one number. */
@@ -86,9 +87,10 @@ export type TableErrorGap =
 /** The coordinate a sized device is read at along each axis of its table. */
 export function readAt(s: SizingReport, axis: string): number | undefined {
   if (axis === 'l') return s.L;
-  if (axis === 'vgs') return s.vgs;
+  const { vgs, bias } = s.channel ?? s;
+  if (axis === 'vgs') return vgs;
   // A diode-connected device is read where its drain voltage is its gate voltage.
-  return s.bias?.[axis] ?? (axis === 'vds' ? s.vgs : undefined);
+  return bias?.[axis] ?? (axis === 'vds' ? vgs : undefined);
 }
 
 /** A table with each shift it has been read with. One table object per shift, so that what the
@@ -156,7 +158,8 @@ export function shiftsOf(devices: readonly DeviceSpan[], isProof: boolean): Erro
     const fromZero = isProof ? readsBelowFirstStep(table) : stepFromZero(table.grid) !== undefined;
     for (const axis of table.grid.axes) {
       const { name, values } = axis;
-      const at = closest(name);
+      const read = closest(name);
+      const at = name === 'l' && read !== undefined ? asStored(table, read) : read;
       // A design at one point has a coordinate along each axis that its device is read on.
       if (at === undefined && !isProof) continue;
       const near = at === undefined ? undefined : betweenPoints(axis, at, fromZero);

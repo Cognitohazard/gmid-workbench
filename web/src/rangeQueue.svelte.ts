@@ -6,6 +6,7 @@
 //
 // Call once during component init (it registers $effect).
 
+import type { LinedSheet } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
 import type { ErrorQuestion } from './errorHost.svelte';
 import type { JobOf, SheetEvaluator } from './sheetEvaluator.svelte';
@@ -20,6 +21,8 @@ export interface RangeQueueOpts<K extends RangeJob> {
   /** The answered run of the design. Undefined while there is none for the inputs as they are now, or
    *  none whose verdict is decided. */
   readonly question: () => ErrorQuestion | undefined;
+  /** The sheet that the ranges are asked of, where it is not the one of the run. */
+  readonly docOf?: (doc: LinedSheet) => LinedSheet;
   readonly failed: (kind: K, error: string) => void;
   readonly answered: (kind: K) => void;
 }
@@ -58,7 +61,7 @@ export function rangeQueue<K extends RangeJob>(o: RangeQueueOpts<K>): RangeQueue
     if (!to || param === undefined) return void o.background.cancel(o.kind);
     const { bench, primary, job } = to;
     o.background.request<K>(
-      { ...job, kind: o.kind, param } as JobOf<K>,
+      { ...job, doc: o.docOf?.(job.doc) ?? job.doc, kind: o.kind, param } as JobOf<K>,
       { bench, primary },
       (range) => {
         o.answered(o.kind);

@@ -172,6 +172,8 @@ describe('what a proof has to hold with', () => {
 
   it('has the shifts of each interval on the way, and only those', () => {
     expect(forProof([span(nmos, { ...on, l: 5e-7 })])).toEqual({ axes: [], lengths: [] });
+    // A length that differs from a stored one in its last digits is that one.
+    expect(forProof([span(nmos, { ...on, l: 5.0000001e-7 })])).toEqual({ axes: [], lengths: [] });
     const { axes, lengths, gap } = forProof([span(nmos, on, { ...on, vds: 0.62 })]);
     expect(axes.map(names)).toEqual([
       ['l near', 'l far', 'l straight', 'l below', 'l above', 'l lower', 'l upper'],

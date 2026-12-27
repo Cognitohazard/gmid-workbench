@@ -24,11 +24,11 @@ import {
   pairedConditions,
   missedIn,
   primaryFor,
+  reasonText,
   resultRows,
   whyNot,
   widthRows,
   type Design,
-  type ResultCell,
   type ResultRow,
 } from './designresults';
 import { htmlPlain } from './labels';
@@ -61,12 +61,14 @@ function designOf(file: FileSheet, selection: CornerSelection = NOMINAL): Design
   return calculatedDesign(design, runs, device, isOpen);
 }
 
-const cellText = (cell: ResultCell): string =>
-  [
+const cellText = (cell: ResultRow['other']): string => {
+  if ('reasonHtml' in cell) return cell.reasonHtml;
+  return [
     'missing' in cell ? cell.missing : `${cell.status ? `${cell.status} ` : ''}${cell.html}`,
     ...(cell.limitHtml ? [`(${cell.limitHtml})`] : []),
     ...('at' in cell && cell.at ? [`at ${cell.at}`] : []),
   ].join(' ');
+};
 const inLine = ({ nameHtml, limitHtml, one, other, difference }: ResultRow): string =>
   htmlPlain(
     [
@@ -137,6 +139,71 @@ describe('the results of two designs', () => {
     ]);
   });
 
+  it('have a row for each transistor that leaves its region in one of the two designs', () => {
+    const over = (min: number, max: number): FileSheet =>
+      withParam('V_out', { operatingRange: { min, max } });
+    const rowsOf = (one: Design, other: Design): string[] =>
+      resultRows(one, other, true)
+        .map(inLine)
+        .filter((line) => line.startsWith('saturation'));
+    const low = designOf(over(0.05, 1.1));
+    expect(rowsOf(now, now)).toEqual([]);
+    expect(rowsOf(now, low)).toMatchInlineSnapshot(`
+      [
+        "saturation of M1 | pass +503 mV at V(out) = 700 mV | fail −168 mV at V(out) = 50 mV | −670 mV",
+      ]
+    `);
+    // A transistor that leaves it in both designs has a row too.
+    expect(rowsOf(designOf(over(0.05, 1.79)), low)).toMatchInlineSnapshot(`
+      [
+        "saturation of M1 | fail −168 mV at V(out) = 50 mV | fail −168 mV at V(out) = 50 mV | 0 mV",
+        "saturation of M2 | fail −288 mV at V(out) = 1.79 V | pass +431 mV at V(out) = 1.1 V | +719 mV",
+      ]
+    `);
+    // Without an answer, a point where the transistor keeps its region says nothing about the worst one.
+    const open = designOf(amplifier({ checks: [{ ...checks[0], lhs: 'A0*sqrt(-1)' }] }));
+    expect(rowsOf(low, open)).toMatchInlineSnapshot(`
+      [
+        "saturation of M1 | fail −168 mV at V(out) = 50 mV | not calculated",
+      ]
+    `);
+  });
+
+  it('share a row where two transistors leave their region alike', () => {
+    // The stage twice, on one output voltage.
+    const { ports, imposed } = amplifier() as Required<FileSheet>;
+    const again = transistors.map((t, i) => ({ ...t, name: `M${i + 3}`, d: 'out2', g: `${t.g}2` }));
+    const twice = (min: number): Design =>
+      designOf({
+        ...withParam('V_out', { operatingRange: { min, max: 1.1 } }),
+        ports: [...ports, 'in2', 'vb2', 'out2'],
+        imposed: { ...imposed, out2: 'V_out', in2: 'find', vb2: 'find' },
+        transistors: [...transistors, ...again],
+      });
+    expect(resultRows(twice(0.7), twice(0.05), true).map(inLine)[1]).toMatchInlineSnapshot(
+      `"saturation of M1, M3 | pass +503 mV at V_out = 700 mV | fail −168 mV at V_out = 50 mV | −670 mV"`,
+    );
+  });
+
+  it('leave the reason of a verdict to a line where no row shows it', () => {
+    const low = designOf(withParam('V_out', { operatingRange: { min: 0.05, max: 1.1 } }));
+    expect([low.verdict, reasonText(low, 'now')]).toEqual(['non-compliant', undefined]);
+    expect(reasonText(now, 'now')).toBeUndefined();
+    const said = (lhs: string): string | undefined =>
+      reasonText(designOf(amplifier({ checks: [{ ...checks[0], lhs }] })), 'kept 14:20');
+    expect(said('A0*sqrt(-1)')).toBe('kept 14:20: The left side of gain gives no number.');
+    expect(said('A0 + sqrt(1 - V(out))')).toMatch(
+      /^kept 14:20 at V\(out\)\s=\s1\.1\sV: The left side of gain gives no number\.$/,
+    );
+    const unsized = transistors.map(({ ...t }) => {
+      if (t.name === 'M2') delete (t as { gm_id?: unknown }).gm_id;
+      return t;
+    });
+    expect(reasonText(designOf(amplifier({ transistors: unsized })), 'now')).toBe(
+      'now: 1 left to set.',
+    );
+  });
+
   it('have the range that each of two sheets asks, also where an end is an expression', () => {
     const { value } = params.find((p) => p.name === 'V_out') as { value: number };
     const asked = (operatingRange: object): string => {
@@ -184,12 +251,25 @@ describe('the results of two designs', () => {
     );
   });
 
+  it('show the miss of a requirement that has no number at another point', () => {
+    // No square root has a number at the high end of V(out), and the gain is the smallest at the low end.
+    const lhs = 'A0 + 0*sqrt(1 - V(out))';
+    const [low, high] = [15, 20].map((rhs) =>
+      designOf(amplifier({ checks: [{ ...checks[0], lhs, rhs }] })),
+    );
+    expect(inLine(resultRows(high, low, true)[0])).toContain(
+      '| fail 19.88 (≥ 20) at V(out) = 700 mV | not calculated (≥ 15)',
+    );
+    expect([low.verdict, missedIn(low)]).toEqual(['undetermined', []]);
+    expect([high.verdict, missedIn(high).length]).toEqual(['non-compliant', 1]);
+  });
+
   it('say why a verdict is what it is, by the missed requirements or by the first point without an answer', () => {
     const [first] = checks;
     const missed = designOf(amplifier({ checks: [{ ...first, rhs: '1000' }] }));
     expect(missed.verdict).toBe('non-compliant');
     expect(missedIn(missed).map(({ nameHtml }) => htmlPlain(nameHtml))).toEqual(['A0']);
-    expect(whyNot(missed, device)).toBeUndefined();
+    expect(whyNot(missed)).toBeUndefined();
     // It misses by more than the error of the table, so it decides both verdicts of a miss and no other one.
     const [miss] = missedChecks(missed.runs);
     const decides = (of: Partial<MissedCheck>, verdict: DesignVerdict): boolean =>
@@ -220,12 +300,12 @@ describe('the results of two designs', () => {
     const at = (lhs: string): Design => designOf(amplifier({ checks: [{ ...first, lhs }] }));
     const open = at('A0*sqrt(-1)');
     expect(open.verdict).toBe('undetermined');
-    expect(whyNot(open, device)).toEqual({ text: 'The left side of gain gives no number.' });
-    expect(whyNot(at('A0 + sqrt(1 - V(out))'), device)).toEqual({
+    expect(whyNot(open)).toEqual({ text: 'The left side of gain gives no number.' });
+    expect(whyNot(at('A0 + sqrt(1 - V(out))'))).toEqual({
       at: expect.stringMatching(/^V\(out\)\s=\s1\.1\sV$/),
       text: 'The left side of gain gives no number.',
     });
-    expect([missedIn(now), whyNot(now, device)]).toEqual([[], undefined]);
+    expect([missedIn(now), whyNot(now)]).toEqual([[], undefined]);
 
     // At this width, the gm/ID of M1 is about 12 /V. No requirement fails.
     const [m1, m2] = transistors;
@@ -234,7 +314,7 @@ describe('the results of two designs', () => {
       transistors: [{ ...m1, W: 1.5e-6 }, m2],
     });
     expect([outside.verdict, missedIn(outside)]).toEqual(['non-compliant', []]);
-    expect(whyNot(outside, device)?.text).toMatch(
+    expect(whyNot(outside)?.text).toMatch(
       /needs gm_id_in = 12\s\S+, but its range ends at 8\s\S+\.$/,
     );
 
@@ -245,7 +325,7 @@ describe('the results of two designs', () => {
     ]);
     const mixed = calculatedDesign(missed, several, device, isOpen);
     expect(mixed.verdict).toBe('undetermined');
-    expect(whyNot(mixed, device)?.text).toBe('The left side of gain gives no number.');
+    expect(whyNot(mixed)?.text).toBe('The left side of gain gives no number.');
   });
 
   it('can be shown for any damaged file that can be read', () => {

@@ -14,18 +14,10 @@ import type { SheetResult } from '../sheet';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import { readSheet, type FileCheck, type FileParam, type FileSheet } from '../sheet/file';
 import { block, partOf, sheet, table } from '../sheet/library.fixtures';
+import { gateArea } from '../sheet/goal';
 import type { LinedSheet } from '../sheet/lines';
 import type { DeviceTable } from '../types';
-import {
-  choiceMap,
-  gateArea,
-  joined,
-  readsOn,
-  roomAt,
-  type ChoiceMap,
-  type MapRow,
-  type Span,
-} from '.';
+import { choiceMap, joined, readsOn, roomAt, type ChoiceMap, type MapRow, type Span } from '.';
 import { ClearPart } from './room';
 
 /** A length in nanometres. */

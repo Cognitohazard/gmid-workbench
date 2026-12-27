@@ -322,7 +322,9 @@ function stated(b: Builder, lv: Level, from: TransistorLine, wired?: Wired): Siz
     b.relation(`g:${P}${k}`, 'given', P, `${P}${k}`, b.device(lv, k), how);
   for (const q of COORDINATES) b.device(lv, q);
 
-  const bound = (BINDABLE as readonly string[]).filter((k) => states[k] !== undefined);
+  const bound = (BINDABLE as readonly string[]).filter(
+    (k) => states[k] !== undefined && !(k === 'id' && wired?.isByVoltages),
+  );
   say('L', given('L'));
   // What gives the current of a transistor on the netlist is chosen with the node voltages (nodes).
   for (const k of bound) if (k !== 'id' || !wired) say(k, given(k));
@@ -335,7 +337,7 @@ function stated(b: Builder, lv: Level, from: TransistorLine, wired?: Wired): Siz
     lv,
     line,
     bound,
-    placed: wired ? placingOf(line) : 'point',
+    placed: wired && !wired.isByVoltages ? placingOf(line) : 'point',
     ...(wired ? { wired } : {}),
   };
 }
@@ -392,14 +394,15 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
   const noVds = line.diode === true || ignoresDrains(b);
   const noVsb = b.assume.has('no-body-effect');
   const bias = [d('L'), ...(noVds ? [] : [d('vds')]), ...(noVsb ? [] : [d('vsb')])];
-  const byCircuit = wired !== undefined && isOpenLine(line);
+  const byCircuit = wired !== undefined && (isOpenLine(line) || wired.isByVoltages);
   if (byCircuit && selector === undefined ? placed === 'open' : !typed.has('vgs'))
     say('vgs', [...bias, ...(placed === 'open' ? ['id_w'] : placers).map(d)]);
   if (byCircuit && selector === undefined)
     out.push(relationOf(`g:${P}vgs`, 'given', P, `${P}vgs`, d('vgs'), between(b, wired.ends.vgs)));
   // A line that states its gm and no width is also placed by that gm over its current. A current alone
   // places nothing.
-  const isByGm = placed === 'point' && placers.length === 1 && placers[0] !== 'id';
+  const isByOne = placed === 'point' && placers.length === 1 && !wired?.isByVoltages;
+  const isByGm = isByOne && placers[0] !== 'id';
   if (byCircuit && selector === undefined && isByGm)
     say('vgs', [...bias, ...[...placers, 'id'].map(d)]);
   const extensive =
@@ -507,6 +510,9 @@ function table(
 interface Wired {
   readonly gate: string;
   readonly source: string;
+  /** Whether its nodes place it, though its line states its width and its current. The current of a transistor that
+   *  conducts both ways can be zero or against the drawing, and no source voltage follows from that. */
+  readonly isByVoltages: boolean;
   /** The sign of its V_GS above the source. */
   readonly sign: 1 | -1;
   readonly ends: Readonly<Record<string, readonly [string, string]>>;
@@ -540,12 +546,20 @@ function netlistOf(b: Builder, relations: Relations): Netlist {
   const voltages = statementsOf(flat, sym, ids, (dev) => signs.get(dev.at));
   const currents: CurrentStatement[] = [];
   const lines: SizedLine[] = [];
+  const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
+  const byVoltages = new Set(
+    flat.devices.flatMap(({ at, line, on }) =>
+      line.bothWays && line.states.W && held.has(on.g) ? [at] : [],
+    ),
+  );
   for (const { at, line, name } of flat.devices) {
     const [id, W, density] = ['id', 'W', 'id_w'].map((q) => {
       ids.set(`${prefixAt(at)}${q}`, `d:${at.path}${q}`);
       return `d:${at.path}${q}`;
     });
     if (!signs.has(at) || b.opts.refused) continue;
+    const isByVoltages = byVoltages.has(at);
+    const isOpen = isOpenLine(line) || isByVoltages;
     const [current, width] = [line.states.id?.expr, line.states.W?.expr];
     const [idAt, widthAt] = [levelOfGiven(b, at, line, 'id'), levelOfGiven(b, at, line, 'W')];
     if (current !== undefined)
@@ -565,11 +579,10 @@ function netlistOf(b: Builder, relations: Relations): Netlist {
       id,
       W,
       density,
-      placed: placingOf(line),
-      isAsked: isOpenLine(line),
+      placed: isByVoltages ? 'point' : placingOf(line),
+      isAsked: isOpen,
       isEitherWay: flowsEitherWay(line),
-      isScaled:
-        isOpenLine(line) && BINDABLE.some((k) => k !== 'id' && EXTENSIVES.has(k) && line.states[k]),
+      isScaled: isOpen && BINDABLE.some((k) => k !== 'id' && EXTENSIVES.has(k) && line.states[k]),
       ...form,
     });
   }
@@ -595,6 +608,7 @@ function netlistOf(b: Builder, relations: Relations): Netlist {
     wired.set(at, {
       gate: on.g,
       source: on.s,
+      isByVoltages: byVoltages.has(at),
       sign: s.m,
       ends: { vgs: ends(on.g, on.s, s.m), vds: ends(on.d, on.s, s.m), vsb: ends(on.b, on.s, s.k) },
     });
@@ -817,7 +831,7 @@ function nodes(
   // something with no value. It stays the current, so the report can say what it waits on.
   const waiting = sizings.flatMap(({ lv, line }): [string, Written][] => {
     const id = `d:${lv.path}id`;
-    return line.states.id && !plan.currents.has(id) && !chosen.known.by(id)
+    return line.states.id && !plan.currents.has(id) && !chosen.known.has(id)
       ? [[id, typedIn(b, lv, line, 'id')]]
       : [];
   });

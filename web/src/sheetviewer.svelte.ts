@@ -2,7 +2,15 @@
 // transistors here. The Viewer reads the one that is picked, and it changes a value of it through the
 // sheet, so the sheet stays the one place where a design is kept.
 
-import type { AnyTable, Limit, SheetResult, SizingReport } from '@gmid/mostab-core';
+import {
+  ofChannel,
+  sheetFile,
+  type AnyTable,
+  type CurrentPath,
+  type Limit,
+  type SheetResult,
+  type SizingReport,
+} from '@gmid/mostab-core';
 import type { Snippet } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { ChoiceHost } from './choiceHost.svelte';
@@ -58,6 +66,10 @@ const rowsOf = ({ host }: ViewedSheet): TransistorRow[] =>
 
 const sizingOf = ({ result }: ViewedSheet, name: string): SizingReport | undefined =>
   result?.blocks?.find((b) => b.name === name)?.sizing;
+
+/** The quantity of a transistor at the point where its table is read, `v` as the sheet draws the transistor. */
+const readAt = (sized: SizingReport, quantity: string, v: number): number =>
+  ofChannel({ [quantity]: v }, sized)[quantity];
 
 /** Which transistor of which open sheet the Viewer shows. */
 export class SheetViewer {
@@ -146,16 +158,17 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
 
   const valueOf = (quantity: string): ViewedValue => {
     const { host, values } = now!.sheet;
-    return viewedValue(host.counted, host.rows, row!, quantity, values.howOf);
+    return viewedValue(host.counted, host.rows, row!, quantity, values.howOf, !!sized?.channel);
   };
-  /** The number that the sheet calculated for a quantity of the transistor. */
-  const numberOf = (quantity: string, name = row?.name): number | undefined =>
-    now?.sheet.values.numberOf(`${name}.${quantity}`);
-
   const sized = $derived.by(() => {
     const s = now && sizingOf(now.sheet, row!.name);
     return s?.ok ? s : undefined;
   });
+  /** The number that the sheet calculated for a quantity of the transistor. */
+  const numberOf = (quantity: string, name = row?.name): number | undefined => {
+    const v = now?.sheet.values.numberOf(`${name}.${quantity}`);
+    return v === undefined || !sized ? v : readAt(sized, quantity, v);
+  };
   /** The length that the sheet states now, which a transistor can take from another one. */
   const statedL = $derived.by((): number | undefined => {
     if (!now) return undefined;
@@ -175,11 +188,13 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
 
   const point = $derived.by((): SheetPoint | undefined => {
     if (!now) return undefined;
-    if (sized && isOfNow) return { L: sized.L, vgs: sized.vgs, W: sized.W, id: sized.id };
+    const id = sized && readAt(sized, 'id', sized.id);
+    if (sized && isOfNow)
+      return { L: sized.L, vgs: readAt(sized, SWEEP_AXIS, sized.vgs), W: sized.W, id };
     const L = statedL ?? sized?.L;
     if (!sized) return { L };
     // Until the sheet has its new numbers, the point is where its table has the new gm/ID.
-    return { L, gm_id: tried ?? statedGmId ?? numberOf(GM_ID), id: sized.id };
+    return { L, gm_id: tried ?? statedGmId ?? numberOf(GM_ID), id };
   });
 
   /** The value of each axis that the table holds. It is the number that the sheet has for the quantity, so
@@ -210,6 +225,11 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
     /** Whether the sheet gives the transistor a size. */
     get isSized() {
       return sized !== undefined;
+    },
+    /** Between which nodes the current flows, where that is against the drawing. */
+    get flows(): CurrentPath | undefined {
+      const { type } = row?.entry ?? {};
+      return sized?.channel && sheetFile.againstDrawing({ nodes: row?.entry, polarity: type });
     },
     valueOf,
     numberOf,

@@ -31,6 +31,12 @@ const TYPES = [
   ['n', 'n-channel'],
   ['p', 'p-channel'],
 ] as const;
+const REGIONS = [
+  ['saturation', 'saturation'],
+  ['triode', 'triode'],
+  ['none', 'none', 'works in either region, so none is required'],
+] as const;
+const BOTH_WAYS = 'both ways';
 
 /** The devices that a transistor can have. Without one, the calculation takes the active device or the
  *  one device of its type. */
@@ -67,11 +73,34 @@ export const transistorFields = (
     value: typeof t[key] === 'string' ? nodeName(t[key]) : '',
     isNode: true,
   })),
-  // A second placement has the device of the first one.
+  // A second placement has the region and the device of the first one, and a direction of its own.
+  ...('placed' in t
+    ? []
+    : [
+        {
+          key: 'region',
+          label: 'region',
+          value: String(t.region ?? 'saturation'),
+          options: REGIONS,
+        },
+      ]),
+  {
+    key: 'conducts',
+    label: 'conducts',
+    value: t.bidirectional ? BOTH_WAYS : '',
+    options: [
+      ['', t.type === 'p' ? 'source to drain' : 'drain to source'],
+      [BOTH_WAYS, BOTH_WAYS],
+    ],
+  },
   ...('placed' in t
     ? []
     : [deviceField(tables, t.type, typeof t.device === 'string' ? t.device : '')]),
 ];
+/** Why a transistor can't conduct both ways: `sized` is the one that has its region. */
+const regionFirst = (sized: string): Change => ({
+  refused: `A current turns round only in triode. Set the region of ${sized} to triode or none first.`,
+});
 
 export const blockFields = (row: BlockRow, tables: Tables): PartField[] =>
   row.tables.map(({ way, type, device }) => deviceField(tables, type, device, way));
@@ -113,10 +142,28 @@ export function freeName(file: FileSheet, letter: string): string {
 export function setTransistor(pair: Pair, row: TransistorRow, key: string, text: string): Change {
   if (key === 'name') return sheetFile.rename(pair, 'part', row.name, text);
   if (key === 'device') return sheetFile.setTable(pair, [row.name], text);
+  if (key === 'region') return setRegion(pair, row, text);
+  if (key === 'conducts') {
+    const isMarked = text === BOTH_WAYS;
+    return isMarked && sheetFile.regionOf(pair.sheet, row.name) === 'saturation'
+      ? regionFirst(row.entry.placed ?? row.name)
+      : sheetFile.setBothWays(pair, row.name, isMarked);
+  }
   if (key !== 'type') return sheetFile.setKey(pair, [...row.path, key], nodeOf(text));
   // A device of the other type can't stay.
   const without = sheetFile.setTable(pair, [row.name], '');
   return 'pair' in without ? sheetFile.setKey(without.pair, [...row.path, key], text) : without;
+}
+
+function setRegion(pair: Pair, { name, path }: TransistorRow, region: string): Change {
+  if (region !== 'saturation') return sheetFile.setKey(pair, [...path, 'region'], region);
+  const marked = sheetFile
+    .listOf(pair.sheet, 'transistors')
+    .find((t) => t.bidirectional && (t.name === name || t.placed === name));
+  if (!marked) return sheetFile.setKey(pair, [...path, 'region'], undefined);
+  return {
+    refused: `${marked.name} conducts both ways, and a current turns round only in triode. Set it to one way first.`,
+  };
 }
 
 export function setElement(
@@ -135,7 +182,9 @@ export function setOutside(pair: Pair, row: OutsideRow, key: string, text: strin
   return sheetFile.typeWord(pair, row.path, text);
 }
 
-export function addTransistor(pair: Pair, { name, type, d, g, s, b, device }: Texts): Change {
+export function addTransistor(pair: Pair, texts: Texts): Change {
+  const { name, type, d, g, s, b, region, conducts, device } = texts;
+  if (conducts && region === 'saturation') return regionFirst(name);
   const added = sheetFile.add(pair, 'transistors', {
     name,
     type: type === 'p' ? 'p' : 'n',
@@ -143,6 +192,8 @@ export function addTransistor(pair: Pair, { name, type, d, g, s, b, device }: Te
     g: nodeOf(g),
     s: nodeOf(s),
     b: nodeOf(b),
+    ...(region === 'triode' || region === 'none' ? { region } : {}),
+    ...(conducts ? { bidirectional: true } : {}),
   });
   return 'pair' in added && device ? sheetFile.setTable(added.pair, [name], device) : added;
 }

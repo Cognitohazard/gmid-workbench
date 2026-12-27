@@ -25,9 +25,11 @@ import {
   nodeVoltageName,
   noValueText,
   partFingerText,
+  pointsWithout,
   sameCondition,
   sheetFile,
   textOf,
+  RANGE_END_SEP,
   treeCheckResults,
   waitsText,
   worstPointByCheck,
@@ -44,11 +46,14 @@ import {
   type SheetBlockReport,
   type SheetElement,
   type SheetResult,
+  type TableError,
   type TreeSizings,
+  UNIT_SPACE,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
 import { fieldText } from './eng';
 import type { ErrorHost, ErrorMark, ErrorPoint } from './errorHost.svelte';
+import { errorText } from './errortext';
 import { idOf, numberText, type FieldView } from './filefields';
 import {
   SIGNS,
@@ -69,11 +74,12 @@ import {
   calculatedList,
   hasLesserForm,
   numberText as partText,
+  type ComparedText,
   type ListHead,
   type ListWords,
   type SumList,
 } from './sumlist';
-import { checkMark } from './verdict';
+import { checkMark, type CheckMark } from './verdict';
 
 export interface CalculatedFile {
   readonly counted: CountedFile;
@@ -111,6 +117,8 @@ export interface FileValues {
   /** What a transistor misses, by its name, or what the transistors inside a block miss, by that of the
    *  block. */
   readonly missesOf: (part: string) => readonly TransistorMiss[];
+  /** The region that each transistor must be in and its smallest width, by the ids of the checks. */
+  readonly limits: () => ReadonlyMap<string, TransistorLimit>;
   /** What the row of a transistor says where it is a switch that is off, "off", and the row of a block, "M1 is off". */
   readonly offIn: (part: string) => readonly string[];
   /** The fingers that make the width of a transistor. Absent where its table states no finger width. */
@@ -131,7 +139,7 @@ export interface FileValues {
   /** The list of the number under a name, for a place that shows it as `html`. */
   readonly howFor: (name: string, html: string) => (() => SumList) | undefined;
   /** The two numbers that a check compares, in the unit of its limit: "9.211 mV ≤ 10 mV". */
-  readonly comparedText: (check: string, read: Compares) => string;
+  readonly comparedText: (check: string, read: Compares, error?: TableError) => ComparedText;
   /** Whether the number of an expression rests on a lesser form: the expression reads a capacitance of a
    *  node that does, or it is the name of an equation that reads one. What follows from that equation has
    *  no mark of its own. Without a condition, the number is the one on the screen. */
@@ -155,6 +163,8 @@ export interface CircuitVoltages {
 export interface Saturation {
   /** Whether it is a switch that is off. It has no region then. */
   readonly isOff?: true;
+  /** Whether its current flows against the drawing. The end that is drawn as its drain acts as the source then. */
+  readonly isAgainst?: true;
   /** Absent where the table has none. */
   readonly vdsat?: number;
   /** The region that it must be in. */
@@ -213,6 +223,21 @@ export interface TransistorMiss {
   readonly whereHtml?: string;
 }
 
+/** What a transistor must keep, with its margin at the worst point. */
+export interface TransistorLimit {
+  /** The region, such as "saturation", or "smallest width". */
+  readonly name: string;
+  /** The transistor, with the blocks down to it, such as `bias.ref`. */
+  readonly transistor: string;
+  readonly status: CheckMark;
+  /** Empty where no margin tells the miss, because the transistor lacks a load. */
+  readonly marginHtml: string;
+  /** The margin to the edge of a region [V]. */
+  readonly volts?: number;
+  /** The point, where it is another one than the design on the screen. */
+  readonly whereHtml?: string;
+}
+
 export interface FingerCount {
   /** The number of fingers and the width of one, such as "9.6 × 1 µm". */
   readonly text: string;
@@ -239,6 +264,7 @@ export const NO_VALUES: FileValues = {
   componentFor: () => undefined,
   headroomFor: () => ({}),
   missesOf: () => [],
+  limits: () => new Map(),
   offIn: () => [],
   fingersFor: () => undefined,
   fingersApart: () => [],
@@ -253,7 +279,7 @@ export const NO_VALUES: FileValues = {
   listOf: () => undefined,
   howOf: () => undefined,
   howFor: () => undefined,
-  comparedText: () => '',
+  comparedText: () => ({ value: '', limit: '' }),
   isLesser: () => false,
   marksAll: () => false,
 };
@@ -271,12 +297,6 @@ const FINGER_RULE = 'sheet-finger-width';
 /** A number of fingers with three digits, or as a whole number. */
 const countText = (fingers: number): string =>
   String(fingers < 100 ? Number(fingers.toPrecision(3)) : Math.round(fingers));
-
-/** How far a value can be from the one that the design must reach, relative to the larger of the two. */
-const REACHED = 1e-3;
-const isClose = (value: number | undefined, asked: number): boolean =>
-  value !== undefined &&
-  Math.abs(value - asked) <= REACHED * Math.max(Math.abs(value), Math.abs(asked));
 
 const resultOf = (runs: readonly ConditionRun[], key: ConditionKey): SheetResult | undefined =>
   runs.find((r) => sameCondition(r.key, key))?.result;
@@ -323,12 +343,10 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   const { values } = result;
   const items = result.items ?? [];
   const worst = worstPointByCheck(runs);
-  /** The value that each left side was solved for. A search reaches it also where it is zero, and what the
-   *  tolerance of the search leaves is no share of zero. */
-  const isSolved = !result.structure && (result.solve?.kind ?? 'settled') === 'settled';
-  const solved = new Map(
-    (isSolved ? (result.required ?? []) : []).map((r) => [r.name, r.required] as const),
-  );
+  /** Whether a point is the design on the screen. */
+  const isHere = (at: ErrorPoint): boolean =>
+    at.rangeEnd === undefined && sameCondition(at.key, key);
+  const whereOf = (at: ErrorPoint): string => escapeHtml(pointName(at));
 
   /** The report of a block or of a transistor, by its path. */
   const reportAt = (path: readonly string[]) =>
@@ -354,16 +372,18 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const { unit, displayUnit } = sheetFile.unitsIn(
       sheetFile.at(file, sheetFile.entryOf(file, 'value', name) ?? []),
     );
-    // No expression of this sheet can read each quantity inside a block: that of a transistor, or a node.
+    // No expression of this sheet can read each quantity inside a block: that of a transistor, or a node. The
+    // same holds for a transistor of this sheet that has a mistake.
     const path = name.split('.');
     const quantity = path.pop()!;
-    const inBlock =
+    const isOfTransistor = path.length > 1 || file.transistors?.some((t) => t.name === path[0]);
+    const unread =
       nodeOfName(quantity) !== undefined
         ? 'V'
-        : path.length > 1
+        : isOfTransistor
           ? namespaceUnit(quantity)
           : undefined;
-    return { unit: unit ?? rows.reader.unitOf(name) ?? inBlock, displayUnit };
+    return { unit: unit ?? rows.reader.unitOf(name) ?? unread, displayUnit };
   }
 
   const evaluated = (expr: unknown): number | undefined => sheetFile.numberIn(expr, values);
@@ -440,10 +460,9 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     at: ErrorPoint,
     { valueHtml, marginHtml }: Pick<RequirementPoint, 'valueHtml' | 'marginHtml'>,
   ): Pick<RequirementPoint, 'valueList' | 'marginList'> {
-    const isHere = at.rangeEnd === undefined && sameCondition(at.key, key);
-    const where = isHere ? '' : `at ${escapeHtml(pointName(at))}`;
+    const where = isHere(at) ? '' : `at ${whereOf(at)}`;
     // The parts were calculated at this point, and only the point on the screen says how.
-    const here = { numberOf: partNumber(units), howOf: isHere ? howOf : () => undefined };
+    const here = { numberOf: partNumber(units), howOf: isHere(at) ? howOf : () => undefined };
     const { value, margin } = calculated ?? {};
     const listOf = (how: CalculatedValue | undefined, head: () => ListHead) =>
       how && (() => calculatedList(how, head(), here));
@@ -536,7 +555,16 @@ export function fileValues(calculated: CalculatedFile): FileValues {
    *  screen. */
   function worstElsewhere(id: string): ErrorPoint | undefined {
     const at = worst.get(id);
-    return at && (at.rangeEnd !== undefined || !sameCondition(at.key, key)) ? at : undefined;
+    return at && !isHere(at) ? at : undefined;
+  }
+
+  /** The other points where a check has no number, or their condition alone where that holds for all of its points. */
+  function withoutNumber(id: string): ErrorPoint[] {
+    const without = pointsWithout(runs, id).filter((at) => !isHere(at));
+    return runs.flatMap(({ key: of, points }) => {
+      const at = without.filter((p) => sameCondition(p.key, of));
+      return at.length === points.length ? [{ key: of }] : at;
+    });
   }
 
   /** What a check that fails says at a point, with its fix. */
@@ -547,40 +575,64 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return [...lines, fixText].join(' ');
   }
 
-  function missesOf(part: string): readonly TransistorMiss[] {
-    return [...checks].flatMap(([id, { region, minWidth }]): TransistorMiss[] => {
-      const path = id.split(PATH_SEP).slice(0, -1);
-      const name = region ?? (minWidth ? SMALLEST_WIDTH : undefined);
-      if (path[0] !== part || name === undefined) return [];
-      const elsewhere = worstElsewhere(id);
-      const at = elsewhere ?? { key };
-      const check = checkAt(runs, at, id);
-      if (check?.status !== 'fail') return [];
-      const inside = path.slice(1).join(PATH_SEP);
-      const what = inside ? `${name} of ${inside}` : name;
+  /** What a transistor must keep by the check `id`, with the check at its worst point. */
+  function limitOf(id: string, { region, minWidth }: CheckResult) {
+    const path = id.split(PATH_SEP).slice(0, -1);
+    const name = region ?? (minWidth ? SMALLEST_WIDTH : undefined);
+    const elsewhere = worstElsewhere(id);
+    const at = elsewhere ?? { key };
+    const check = name === undefined ? undefined : checkAt(runs, at, id);
+    if (name === undefined || !check) return undefined;
+    const [part, ...inside] = path;
+    const what = inside.length ? `${name} of ${inside.join(PATH_SEP)}` : name;
+    const needsLoad = check.needsLoadAt !== undefined;
+    const { within } =
+      check.status === 'fail' && !needsLoad
+        ? errors.check(`file:${id}`, at, check, { what, unit: minWidth ? 'm' : 'V' })
+        : {};
+    const limit: TransistorLimit = {
+      name,
+      transistor: path.join(PATH_SEP),
+      status: checkMark(check.status, within !== undefined),
+      marginHtml: needsLoad ? '' : escapeHtml(within?.margin ?? checkMarginText(check)),
+      ...(needsLoad || !check.region ? {} : { volts: check.margin }),
       // A width is the same at every point.
-      const where = elsewhere && !minWidth ? { whereHtml: escapeHtml(pointName(elsewhere)) } : {};
-      if (check.needsLoadAt !== undefined)
-        return [{ what, status: 'fail', says: saidOf(id, at), marginHtml: '', ...where }];
-      const { within } = errors.check(`file:${id}`, at, check, {
-        what,
-        unit: minWidth ? 'm' : 'V',
-      });
+      ...(elsewhere && !minWidth ? { whereHtml: whereOf(elsewhere) } : {}),
+    };
+    return { part, what, limit, at, check, within };
+  }
+
+  function missesOf(part: string): readonly TransistorMiss[] {
+    return [...checks].flatMap(([id, of]): TransistorMiss[] => {
+      const found = id.startsWith(`${part}${PATH_SEP}`) ? limitOf(id, of) : undefined;
+      if (found?.check.status !== 'fail') return [];
+      const { what, limit, at, check, within } = found;
+      const { marginHtml, whereHtml } = limit;
       const width = (v: number): string => formatDisplay(v, 'm', undefined, false, true);
       return [
         {
           what,
           status: within ? 'borderline' : 'fail',
-          ...(minWidth
+          ...(check.needsLoadAt === undefined ? {} : { says: saidOf(id, at) }),
+          ...(check.minWidth
             ? { valueHtml: escapeHtml(`${width(check.lhsValue)} / ${width(check.rhsValue)}`) }
             : {}),
-          marginHtml: escapeHtml(within?.margin ?? checkMarginText(check)),
+          marginHtml,
           ...(within ? { error: within.error } : {}),
-          ...where,
+          ...(whereHtml === undefined ? {} : { whereHtml }),
         },
       ];
     });
   }
+
+  const limits = (): ReadonlyMap<string, TransistorLimit> =>
+    new Map(
+      [...checks].flatMap(([id, check]) => {
+        // The checks of a range end have the id of the end before their own. The worst point covers them.
+        const limit = id.includes(RANGE_END_SEP) ? undefined : limitOf(id, check)?.limit;
+        return limit ? [[id, limit] as const] : [];
+      }),
+    );
 
   const off = switchesOff(result);
   function fingersFor(transistor: string): FingerCount | undefined {
@@ -623,9 +675,6 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       return { html: escapeHtml(millivoltText(headroom)), isShort: !!asked?.isShort };
     };
     const [own, least] = [here && numberAt(here, { key }), numberAt(worst, worst.at)];
-    const whereOf = (at: ErrorPoint): string => escapeHtml(pointName(at));
-    const isHere = (at: ErrorPoint): boolean =>
-      at.rangeEnd === undefined && sameCondition(at.key, key);
     const without = all.flatMap((h) => h.without).filter((at) => !isHere(at));
     return {
       transistor: device,
@@ -675,6 +724,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const vdsat = point ? point.vdsat : is && check.rhsValue;
     if (!point && !Number.isFinite(vdsat)) return undefined;
     return {
+      ...(report?.sizing?.channel ? { isAgainst: true } : {}),
       ...(Number.isFinite(vdsat) ? { vdsat } : {}),
       ...(is && {
         region: {
@@ -775,7 +825,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     for (const { key: at, result: run } of runs)
       for (const end of [undefined, ...(run?.rangeEnds ?? [])]) {
         const missed = missedAt((end ?? run)?.items, of);
-        const whereHtml = escapeHtml(pointName({ key: at, rangeEnd: end?.name }));
+        const whereHtml = whereOf({ key: at, rangeEnd: end?.name });
         if (missed) return { ...missed, elsewhere: { whereHtml, own } };
       }
     return undefined;
@@ -783,25 +833,24 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 
   /** What the design reaches where the file states what it must be. */
   function reached(row: RequirementRow): RequirementResult | ShownValue | undefined {
-    const { of, path } = row;
-    const target = sheetFile.at(counted.file, path);
-    const [v, asked] = [evaluated(of), evaluated(target)];
+    const { of } = row;
+    const v = evaluated(of);
     if (v === undefined) return missedAt(items, of) ?? waitsOf(of);
     const html = valueText(row, v);
     const own = { html, list: howFor(of, html) };
     const missed = missedElsewhere(of, own);
     if (missed) return missed;
-    if (asked === undefined) return own;
-    const isReached =
-      isClose(v, asked) || isClose(solved.get(sheetFile.withJoinedNames(of)), asked);
+    const required = result.required?.find((r) => r.name === sheetFile.withJoinedNames(of));
+    if (!required) return own;
     return {
       atDesign: {
         value: v,
         valueHtml: html,
         valueList: own.list,
         marginHtml: '',
-        status: isReached ? 'pass' : 'fail',
+        status: required.isReached ? 'pass' : 'fail',
       },
+      withoutHtml: [],
     };
   }
 
@@ -821,26 +870,37 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       return missing(on, () => check.detail);
     }
     const atDesign = pointOf(row, check, { key });
+    const withoutHtml = withoutNumber(check.id).map(whereOf);
     const tight = worstElsewhere(check.id);
     const there = tight && checkAt(runs, tight, check.id);
-    if (!there) return { atDesign };
+    if (!there) return { atDesign, withoutHtml };
     return {
       atDesign,
-      worst: { ...pointOf(row, there, tight), whereHtml: escapeHtml(pointName(tight)) },
+      worst: { ...pointOf(row, there, tight), whereHtml: whereOf(tight) },
+      withoutHtml,
     };
   }
 
   const requirementOf = (check: string): RequirementRow | undefined =>
     rows.requirements.find(({ path, of }) => checkOf(counted, path, of) === check);
 
-  function comparedText(check: string, { op, lhsValue, rhsValue }: Compares): string {
+  function comparedText(
+    check: string,
+    { op, lhsValue, rhsValue }: Compares,
+    error?: TableError,
+  ): ComparedText {
     const { region, minWidth } = checks.get(check) ?? {};
     const units = requirementOf(check)?.field.units;
     const text = (v: number): string =>
       region
         ? millivoltText(v)
         : formatDisplay(v, minWidth ? 'm' : units?.unit, units?.displayUnit, false, true);
-    return `${text(lhsValue)} ${SIGNS[op]} ${text(rhsValue)}`;
+    const as = region ? { unit: 'V' } : { unit: units?.unit, display: units?.displayUnit };
+    return {
+      value: text(lhsValue),
+      ...(error ? { error: `±${UNIT_SPACE}${errorText(lhsValue, error, as)}` } : {}),
+      limit: `${SIGNS[op]} ${text(rhsValue)}`,
+    };
   }
 
   function rowOf(check: string): string | undefined {
@@ -862,6 +922,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     componentFor,
     headroomFor,
     missesOf,
+    limits,
     offIn: (part) =>
       off.flatMap(([name, ...inside]) =>
         name === part ? [inside.length ? `${inside.join(PATH_SEP)} is off` : 'off'] : [],

@@ -6,6 +6,7 @@ import { designOf, fileOf, LIBRARY } from '../../src/sheet/library.fixtures';
 import { htmlPlain } from './labels';
 import { idOf, type FieldView, type Item } from './filefields';
 import { itemLine, passedHtml } from './fileitems';
+import { shown, switches, triodeTable, withSpaces } from './filevalues.fixtures';
 import { countedOf, fileRows, lineValue, type FileRows, type Opened } from './filerows';
 import { made, pairOf } from './pairs.fixtures';
 import { setByOptions } from './setbyoptions';
@@ -845,6 +846,128 @@ describe('what the author of a sheet wrote', () => {
         .map(({ text }) => text);
       expect(shown.sort(), path).toEqual(written.sort());
     }
+  });
+});
+
+describe('a current against the drawing', () => {
+  /** Each note as its row, its text and its buttons. */
+  const notes = ({ directionNotes }: FileRows): string[] =>
+    directionNotes.map(({ row, message }) =>
+      withSpaces(
+        [row, htmlPlain(message.html), ...message.fixes.map(({ html }) => `[${html}]`)].join(' '),
+      ),
+    );
+  const [M1, M2] = ['transistors.0', 'transistors.1'];
+  const untried = (from: string, to: string): string =>
+    `Its current may also flow from ${from} to ${to}, and that was not tried.`;
+  const known = (over: Partial<sheetFile.FileTransistor> = {}): FileSheet => {
+    const { imposed, transistors, ...rest } = switches(0.45, over);
+    return { ...rest, imposed: { ...imposed, out: 0.5 }, transistors: [transistors![0]] };
+  };
+
+  it('has its note at the transistor, with the other drawing and the mark as buttons', () => {
+    const { rows, counted } = shown(known(), triodeTable);
+    expect(notes(rows)).toEqual([
+      `${M1} Its current flows from out to in, and the sheet draws it the other way. ` +
+        '[swap drain and source] [mark as conducting both ways]',
+    ]);
+    const [swap, mark] = rows.directionNotes[0].message.fixes.map(({ change }) => made(change()));
+    const [was] = counted.pair.sheet.transistors!;
+    expect(swap.sheet.transistors).toEqual([{ ...was, d: 'out', s: 'in' }]);
+    expect(mark.sheet.transistors).toEqual([{ ...was, bidirectional: true }]);
+    // Each of them leaves the numbers of the design, and the calculation then has nothing to say.
+    for (const after of [swap, mark]) {
+      expect(after.design).toEqual(counted.pair.design);
+      expect(shown(after, triodeTable).rows.directionNotes).toEqual([]);
+    }
+  });
+
+  it('gives the mark together with triode where the transistor must be in saturation', () => {
+    const { rows, counted } = shown(known({ region: undefined }), triodeTable);
+    expect(notes(rows)[0]).toContain('[mark as conducting both ways, in triode]');
+    const { change } = rows.directionNotes[0].message.fixes[1];
+    expect(made(change()).sheet.transistors).toEqual([
+      { ...counted.pair.sheet.transistors![0], region: 'triode', bidirectional: true },
+    ]);
+  });
+
+  it('offers only the other drawing where the gate is on the drain or on the source', () => {
+    for (const g of ['in', 'out']) {
+      const { rows } = shown(known({ g, region: 'none' }), triodeTable);
+      expect(notes(rows)).toEqual([
+        `${M1} Its current flows from out to in, and the sheet draws it the other way. [swap drain and source]`,
+      ]);
+    }
+  });
+
+  it('has a note at each transistor whose other direction was not tried', () => {
+    const meeting = switches(0.45, { second: 'ref ck out gnd' });
+    const button = '[mark as conducting both ways]';
+    expect(notes(shown(meeting, triodeTable).rows)).toEqual([
+      `${M1} ${untried('out', 'in')} ${button}`,
+      `${M2} ${untried('out', 'ref')} ${button}`,
+    ]);
+  });
+
+  it('has a note without a button at a transistor in a block, whose sheet has the mark', () => {
+    const { transistors, ...rest } = switches(0.45, { second: 'ref ck out gnd' });
+    const inner = { formatVersion: 3, title: 'switch', ports: ['a', 'ck', 'y'] };
+    const [first, second] = transistors!;
+    const { rows } = shown(
+      {
+        ...{ ...rest, transistors: [second] },
+        blocks: [{ name: 'sw', ref: 'switch', ports: { a: 'in', ck: 'ck', y: 'out' } }],
+        sheets: [
+          { name: 'switch', sheet: { ...inner, transistors: [{ ...first, d: 'a', s: 'y' }] } },
+        ],
+      } as FileSheet,
+      triodeTable,
+    );
+    expect(notes(rows)).toContain(
+      `blocks.0 ${untried('out', 'in').replace('Its current', 'The current of sw.M1')}`,
+    );
+    // The line under the title has the same name for it, and not `M1 of sw` as for a value.
+    expect(rows.wordsFor('sw.M1')).toBeUndefined();
+    expect(htmlPlain(rows.wordsFor('sw.gm')!)).toBe('gm of sw');
+  });
+
+  it('has no note of an earlier calculation after the change', () => {
+    const before = shown(known(), triodeTable);
+    const [swap, mark] = before.rows.directionNotes[0].message.fixes;
+    const directions = [
+      {
+        device: 'M1',
+        says: [{ kind: 'text' as const, text: 'Its current flows from out to in.' }],
+        flows: { from: 'out', to: 'in' },
+        helps: ['swap' as const, 'mark' as const],
+      },
+    ];
+    const rowsAt = (pair: Pair) => fileRows(countedOf(pair), {}, { directions });
+    expect(rowsAt(before.counted.pair).directionNotes).toHaveLength(1);
+    for (const { change } of [swap, mark])
+      expect(rowsAt(made(change())).directionNotes).toEqual([]);
+  });
+
+  it('says in the title of the row that the transistor conducts both ways', () => {
+    const circuits = (over: Partial<sheetFile.FileTransistor>) =>
+      rowsOf(switches(0.6, over)).groups.flatMap((g) => g.rows.map((r) => r.circuit));
+    expect(circuits({})[0]).not.toContain('both ways');
+    expect(circuits({ bidirectional: true })[0]).toMatch(/, conducts both ways$/);
+  });
+
+  it('corrects a mark that does not go with saturation by either of the two', () => {
+    const rows = rowsOf(switches(0.6, { region: undefined, bidirectional: true }));
+    expect(rows.toCorrect.map(({ to }) => to)).toEqual([M1, M2]);
+    const { fixes } = rows.messages.get(M1)!;
+    expect(fixes.map(({ html }) => html)).toEqual(['require triode', 'remove the mark']);
+    for (const { change } of fixes)
+      expect(rowsOf(made(change())).toCorrect.map(({ to }) => to)).toEqual([M2]);
+  });
+
+  it('offers no other region where the gate is on one of the ends', () => {
+    const onDrain = switches(0.6, { first: 'in in out gnd', bidirectional: true });
+    const { fixes } = rowsOf(onDrain).messages.get(M1)!;
+    expect(fixes.map(({ html }) => html)).toEqual(['remove the mark']);
   });
 });
 

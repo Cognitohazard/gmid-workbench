@@ -403,6 +403,11 @@ for (const width of [1280, 400])
       'worst +31 % at load current 100 µA',
     );
     await expect(row('PM').locator('[data-worst]')).toHaveCount(0);
+    // Nothing says that I_q holds where it has no number.
+    await expect(row('Iq').getByRole('img', { name: 'not known at every corner' })).toHaveText('?');
+    await expect(row('Iq').locator('[data-without]')).toHaveText(
+      'not calculated at supply 1.62 V and 2 more',
+    );
     await expect(requirements(page).locator('[data-part]')).toHaveText('M9 has the least');
 
     // A line stays inside the window, with its list and its message.

@@ -18,6 +18,7 @@ import { setBy } from '../setters';
 import { statesWiring, wireOk } from '../flat';
 import { differenceText } from '../sources';
 import {
+  conductsOneWay,
   isDiode,
   isDrainOnSource,
   type LeftOut,
@@ -189,7 +190,7 @@ const IN_LINES: {
     Wf: fingerWidth,
     headroom,
     testbench: APART,
-    [BOTH_WAYS]: LATER,
+    [BOTH_WAYS]: 'bothWays',
     simplifications,
   },
   element: {
@@ -385,15 +386,40 @@ function linesOfFile(
       return isThere;
     });
 
+  /** Whether a transistor with the sizes and the region of `first` can have its mark for both ways, or none. The
+   *  finding says why it can't: V_DS passes through 0 V where the current turns round, so the transistor is not
+   *  saturated there, and with its gate on one end, it is off in one of the two directions. */
+  const canConductBothWays = (t: FileTransistor, first: FileSized): boolean => {
+    if (!t[BOTH_WAYS]) return true;
+    const { name } = t;
+    const refuse = (message: string): false => {
+      report(keyOf(at(t), BOTH_WAYS), message);
+      return false;
+    };
+    if (conductsOneWay({ diode: first.diode, nodes: t }))
+      return refuse(
+        `The gate of ${name} is on its ${t.g !== undefined && t.g === t.s ? 'source' : 'drain'}, so ${name} conducts one way only.`,
+      );
+    // A region that is wrong has a finding of its own.
+    if (first.region === undefined && Object.hasOwn(at(first).written, 'region')) return true;
+    if (first.region === 'triode' || first.region === 'none') return true;
+    const own = t === first ? '' : ` It has the region of ${first.name}.`;
+    return refuse(`${name} conducts both ways, so it can't be required in saturation.${own}`);
+  };
+
   /** The lines of the transistors of a sheet, each second placement with a line of its own. */
   const transistorLines = (all: readonly FileTransistor[], start: number): TransistorLine[] => {
     const sized = new Map(all.flatMap((t) => (isPlaced(t) ? [] : [[t, sizedLine(t)] as const])));
     return all.flatMap((t, i): TransistorLine[] => {
+      const first = isPlaced(t) ? firstOf(t, all) : t;
+      if (!first || !canConductBothWays(t, first)) return [];
       if (!isPlaced(t)) return [onNodes(t, t, sized.get(t)!, start + i)];
-      line(t, IN_LINES.transistor);
-      const first = firstOf(t, all);
-      if (!first) return [];
-      return [onNodes(t, first, { ...sized.get(first)!, ...sizesOf(first.name) }, start + i)];
+      // Which way its current flows follows from its own nodes, so it has a mark of its own.
+      const { bothWays: _, ...same } = sized.get(first)!;
+      const [own] = line<Partial<TransistorLine>, FileTransistor>(t, IN_LINES.transistor);
+      const { bothWays } = own;
+      const says = { ...same, ...sizesOf(first.name), ...(bothWays ? { bothWays } : {}) };
+      return [onNodes(t, first, says, start + i)];
     });
   };
 
@@ -588,19 +614,21 @@ function linesOfFile(
     if (fault.why === 'find') notYet.set(String(path), { ...place, message });
     else report(place, message);
   }
-  const goal = file.goal as { min?: Expression; max?: Expression } | undefined;
+  const goal = file.goal as { min?: Expression; max?: Expression } | 'none' | undefined;
+  const ends = goal === 'none' ? undefined : goal;
   const searched = searchedLength(whole);
-  if (goal && !isFollowed(whole, goal.min ?? goal.max, searched)) later(file, 'goal');
-  if (searched === undefined) return { lines: whole, ...others() };
+  if (ends && !isFollowed(whole, ends.min ?? ends.max, searched)) later(file, 'goal');
+  const read: LinedSheet = goal === 'none' ? { ...whole, goal } : whole;
+  if (searched === undefined) return { lines: read, ...others() };
   const { for: inputs = '', values = {} } = file.found ?? {};
   const found = Object.hasOwn(values, searched) && { value: values[searched], for: inputs };
-  const params = whole.params.map((p): SheetVar => {
+  const params = read.params.map((p): SheetVar => {
     if (p.name !== searched) return p;
     const { open: _, ...rest } = p;
-    const prefer = goal?.max === searched ? 'max' : 'min';
+    const prefer = ends?.max === searched ? 'max' : 'min';
     return { ...rest, prefer, ...(found ? { found } : {}) };
   });
-  return { lines: { ...whole, params }, ...others() };
+  return { lines: { ...read, params }, ...others() };
 }
 
 /** Whether a goal on `expr` is one that the calculation follows. It is where it names the length that the

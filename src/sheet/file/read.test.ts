@@ -7,7 +7,7 @@ import { SheetTree, treeOf } from '../structure';
 import { MAX_BLOCK_DEPTH } from '../types';
 import { countStatements } from '../count';
 import { damage, EXAMPLES, example, numbersFrom } from './file.fixtures';
-import { BOTH_WAYS, QUANTITIES, TRANSISTOR_KEYS, type FileSheet } from './form';
+import { QUANTITIES, TRANSISTOR_KEYS, type FileSheet } from './form';
 import { pathOf, placeOf, readSheet, type FileRead } from './read';
 import { openSheet } from './open';
 import { writeSheet } from './write';
@@ -383,11 +383,6 @@ describe('what the calculation does not read yet', () => {
       'the number of sigmas of one requirement',
       { checks: [{ id: 'c', kind: 'critical', lhs: 1, op: '>=', rhs: 0, sigmas: 4.5 }] },
       ['checks/0/sigmas'],
-    ],
-    [
-      'a mark for both ways',
-      { transistors: [{ ...M1, [BOTH_WAYS]: true }] },
-      [`transistors/0/${BOTH_WAYS}`],
     ],
     [
       'a quantity that no search starts from',

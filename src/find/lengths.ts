@@ -4,6 +4,7 @@
 import type { ConditionKey } from '../types';
 import { pointProbe, type CharacterizedDevice, type DeviceLookup } from '../corners';
 import type { LinedSheet, RunOptions } from '../sheet';
+import type { TableError } from '../sheet/tableshift';
 import { foundFor, openLength } from './inputs';
 import { middle, placeFor, toSimulate, type FindRange, type TransistorLength } from './places';
 import { Readings } from './readings';
@@ -19,12 +20,18 @@ export interface LengthFound {
   /** The length. Absent where none was found; `none` then says why. */
   readonly value?: number;
   readonly none?: NoValue;
+  /** What misses at the found length, each by less than the error of the table. The table then has no length
+   *  that passes every requirement. */
+  readonly misses?: readonly Limit[];
+  /** The stored lengths at which the design has no answer and no requirement is known to fail, where no length
+   *  passes. Absent where there is none. */
+  readonly open?: readonly number[];
   /** What fails at the next stored length closer to the preferred end. Absent where the found length is
    *  at that end of the range: no requirement limits it. */
   readonly by?: Limit;
-  /** The found length and that next one, each with what the requirement of `by` compares there. Neither has
-   *  a `read` where the design has no answer at the next one. */
-  readonly compared?: readonly [LengthRead, LengthRead];
+  /** The found length and that next one, each with what the requirement of `by` compares there. Where the found
+   *  length misses, that length and the one with the next smaller misses, each with its largest miss. */
+  readonly compared?: readonly LengthRead[];
   /** A length between two neighbours of the table at which the design could pass. It is an estimate from
    *  the margins at the two, and it is never the found one, because the table holds nothing there. */
   readonly between?: {
@@ -47,7 +54,11 @@ export interface LengthFound {
 /** A stored length with what one requirement compares there. */
 export interface LengthRead {
   readonly length: number;
+  readonly by: Limit;
+  /** Absent where the design has no answer there, and at a length that passes beside one with no answer. */
   readonly read?: RequirementRead;
+  /** The table error of the margin, where the requirement misses by less than that. */
+  readonly tableError?: TableError;
 }
 
 /** What lies on the other side of a found length. */
@@ -122,11 +133,21 @@ export function searchLength(
   const got = search.first();
   const found = 'why' in got ? undefined : got;
   const between = search.between(found);
+  const { near, next, open = [] } = found ? {} : search.nearest();
   const length: LengthFound = {
     name,
     prefer,
     range,
-    ...('why' in got ? { none: got } : { value: steps.value(got.at) }),
+    ...(near
+      ? {
+          value: steps.value(near.at),
+          misses: near.by.map((b) => search.limit(b, near.at)),
+          compared: [near, ...(next ? [next] : [])].map((m) => search.missAt(m)),
+        }
+      : 'why' in got
+        ? { none: got }
+        : { value: steps.value(got.at) }),
+    ...(open.length ? { open: open.map((n) => steps.value(n)) } : {}),
     ...(found?.by
       ? {
           by: search.limit(found.by, found.at, sideOf(prefer)),

@@ -218,6 +218,36 @@ describe('a value that is found outside its typed range', () => {
   });
 });
 
+describe('a statement in `required`', () => {
+  const reached = ({ result }: ConditionRun) => result!.required!.map((r) => [r.name, r.isReached]);
+
+  it('is reached at the design point, and one that sized a transistor can miss at a corner', () => {
+    // The voltage at x gives the width of M1, which is a diode. The input of M2 is found at each point.
+    const doc = linesOf({
+      imposed: { vdd: 1.8, c: 0.9, h: 'find' },
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'x'], value: 5e4 }],
+      transistors: [
+        { ...wired('M1', 'n', 'x x gnd gnd'), L: 5e-7 },
+        sized('M2', 'n', 'c h gnd gnd', 1e-5),
+      ],
+      required: { 'V(x)': 0.65, 'M2.id - 2e-5': 0 },
+    });
+    const [design, corner] = slower(doc);
+    expect(reached(design)).toEqual([
+      ['V(x)', true],
+      ['M2__id - 2e-5', true],
+    ]);
+    expect(reached(corner)).toEqual([
+      ['V(x)', false],
+      ['M2__id - 2e-5', true],
+    ]);
+    // The threshold voltage is 0.1 V higher there.
+    const [x] = corner.result!.required!;
+    expect(x.value).toBe(corner.result!.values['V(x)']);
+    expect(x.difference).toBeCloseTo(0.0884, 4);
+  });
+});
+
 describe('a sheet without a circuit', () => {
   const typed = (states: object, over: Partial<FileSheet> = {}) =>
     linesOfFile(oneTransistor({ L: 5e-7, vds: 0.9, ...states }, over));

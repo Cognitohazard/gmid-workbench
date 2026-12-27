@@ -39,6 +39,7 @@ import { differenceText, rangeText } from './eng';
 import type { ErrorHost } from './errorHost.svelte';
 import { channelOf, describeBinding, devicePdk, type Bench } from './families';
 import {
+  countText,
   countedOf,
   fileRows,
   openEntries,
@@ -50,7 +51,7 @@ import {
   type RequirementPoint,
   type RequirementRow,
 } from './filerows';
-import { checkAt, checkOf, fileValues, type FileValues } from './filevalues';
+import { fileValues, type FileValues, type TransistorLimit } from './filevalues';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { areaText } from './mapwords';
 import { shownAs, type ShownVerdict } from './verdict';
@@ -129,6 +130,8 @@ export interface Design {
   readonly values?: FileValues;
   /** The verdict that the design has on the screen. Undetermined while something in the sheet is left open. */
   readonly verdict: ShownVerdict;
+  /** The device that names the conditions. */
+  readonly primary?: CharacterizedDevice;
 }
 
 /** A sheet and its design with the lines, the count and the rows. */
@@ -208,9 +211,9 @@ export function calculatedDesign(
   const verdict = shownAs(
     designVerdict(openEntries(rows), over, closedIn(run, isClosed).length > 0),
   );
-  if (!result) return { counted, rows, runs, verdict };
+  if (!result) return { counted, rows, runs, verdict, primary };
   return {
-    ...{ counted, rows, runs, result, verdict },
+    ...{ counted, rows, runs, result, verdict, primary },
     values: fileValues({
       ...{ counted, rows, runs, result, key: run.key },
       errors: {
@@ -223,6 +226,17 @@ export function calculatedDesign(
       },
       pointName: pointNames({ counted }, runs, primary),
     }),
+  };
+}
+
+/** Gives a design to show: the design itself, or the last one that had its numbers while it is calculated again.
+ *  `of` tells which design it is, because the numbers of another one say nothing about it. */
+export function lastCalculated(): (design: Design, isWaiting: boolean, of?: unknown) => Design {
+  let last: { readonly of: unknown; readonly design: Design } | undefined;
+  return (design, isWaiting, of) => {
+    if (isWaiting) return last && last.of === of ? last.design : design;
+    if (design.result) last = { of, design };
+    return design;
   };
 }
 
@@ -250,7 +264,8 @@ export interface ResultRow {
   /** The limit, where both designs have it. */
   readonly limitHtml?: string;
   readonly one: ResultCell;
-  readonly other: ResultCell;
+  /** What the second design has, or why it has no value of its own. */
+  readonly other: ResultCell | { readonly reasonHtml: string };
   readonly difference?: string;
 }
 
@@ -261,26 +276,16 @@ interface Valued {
 }
 const NOT_CALCULATED: Valued = { cell: { missing: 'not calculated' } };
 
-/** Whether a requirement has a number at each checked point. */
-const isEverywhere = (runs: readonly ConditionRun[], id: string): boolean =>
-  runs.every(({ key, result }) =>
-    [undefined, ...(result?.rangeEnds ?? [])].every((end) => {
-      const check = checkAt(runs, { key, rangeEnd: end?.name }, id);
-      return !end?.error && check !== undefined && check.status !== 'na';
-    }),
-  );
-
 /** The value of a requirement at its worst checked point. A critical one without a number at one of the
- *  points has none, because the design is undetermined for that reason. */
-function worstOf({ values, runs, counted }: Design, row: RequirementRow): Valued {
+ *  points has none, because the design is undetermined for that reason, unless it fails at another point. */
+function worstOf({ values }: Design, row: RequirementRow): Valued {
   const given = values?.resultFor(row);
   if (given && 'why' in given && given.isMissed) return { cell: { missing: given.why } };
   if (!given || !('atDesign' in given))
     return given && 'html' in given ? { cell: { html: given.html } } : NOT_CALCULATED;
-  const id = checkOf(counted, row.path, row.of);
-  if (id !== undefined && row.kind?.isCritical && !isEverywhere(runs, id)) return NOT_CALCULATED;
-  const { atDesign, worst } = given;
+  const { atDesign, worst, withoutHtml } = given;
   const { value, valueHtml: html, status } = worst ?? atDesign;
+  if (row.kind?.isCritical && withoutHtml.length && status !== 'fail') return NOT_CALCULATED;
   const at = worst ? htmlPlain(worst.whereHtml) : 'the design point';
   return { value, cell: { html, status, at } };
 }
@@ -298,9 +303,8 @@ export const missedIn = (design: Design): readonly RequirementRow[] =>
  *  sized at. Undefined for a compliant design, and for a non-compliant one that misses a requirement. */
 export function whyNot(
   design: Design,
-  primary: CharacterizedDevice | undefined,
 ): { readonly at?: string; readonly text: string } | undefined {
-  const { counted, runs } = design;
+  const { counted, runs, primary } = design;
   const isMissed = missedIn(design).length > 0;
   const sized = runs.find((r) => r.design === 'sized');
   const nameOf = pointNames({ counted }, runs, primary);
@@ -319,6 +323,26 @@ export function whyNot(
       return { at, text: lineText(line) };
     }
   return undefined;
+}
+
+/** Whether a design misses what a transistor must keep. */
+const isMiss = (limit: TransistorLimit | undefined): boolean =>
+  limit?.status === 'fail' || limit?.status === 'borderline';
+
+/** Why a design has its verdict where no row of its results shows it, after the name of the design: "now: The
+ *  tool found no V(tail) that balances the currents of M1 and M2." A design with something left open says how
+ *  much. */
+export function reasonText(design: Design, name: string): string | undefined {
+  const { verdict, values } = design;
+  if (verdict === 'non-compliant' || verdict === 'borderline') {
+    const status = verdict === 'borderline' ? 'borderline' : 'fail';
+    const limits = [...(values?.limits().values() ?? [])];
+    if (missedIn(design).length || limits.some((l) => l.status === status)) return undefined;
+  }
+  const open = openEntries(design.rows);
+  if (open) return `${name}: ${countText(open)}.`;
+  const why = whyNot(design);
+  return why && `${name}${why.at === undefined ? '' : ` at ${why.at}`}: ${why.text}`;
 }
 
 const isHeadroom = ({ path }: RequirementRow): boolean => path.includes('headroom');
@@ -377,8 +401,47 @@ function requirementResult(
   };
 }
 
+/** The verdicts of a design that is not calculated at each point. */
+const WITHOUT_ANSWER: ReadonlySet<ShownVerdict> = new Set([
+  'undetermined',
+  'no-operating-point',
+  'not-calculated',
+]);
+
+/** The regions and the smallest widths of transistors that at least one of two designs misses, each at its worst
+ *  point. Transistors with the same numbers have one row. */
+function limitRows(designs: readonly [Design, Design]): ResultRow[] {
+  const [a, b] = designs.map(({ values }) => values?.limits());
+  const cell = ({ verdict }: Design, limit: TransistorLimit | undefined): ResultCell => {
+    const isOpen = WITHOUT_ANSWER.has(verdict);
+    if (!limit) return { missing: isOpen ? 'not calculated' : 'not asked' };
+    const { status, marginHtml, whereHtml } = limit;
+    // Without an answer, the worst point is not known, so a transistor in its region here can leave it elsewhere.
+    if (status === 'na' || (isOpen && !isMiss(limit))) return { missing: 'not calculated' };
+    const at = whereHtml === undefined ? 'the design point' : htmlPlain(whereHtml);
+    return { html: marginHtml || 'no load', status, at };
+  };
+  const rows = new Map<string, { readonly names: string[]; readonly row: ResultRow }>();
+  for (const id of new Set([...(a?.keys() ?? []), ...(b?.keys() ?? [])])) {
+    const limits = [a?.get(id), b?.get(id)] as const;
+    if (!limits.some(isMiss)) continue;
+    const { name, transistor } = (limits[0] ?? limits[1])!;
+    const [one, other] = [cell(designs[0], limits[0]), cell(designs[1], limits[1])];
+    const [from, to] = [one, other].map((c, i) => ('html' in c ? limits[i]?.volts : undefined));
+    const difference =
+      from === undefined || to === undefined ? '' : differenceText(from, to, { unit: 'V' }, true);
+    const row = { nameHtml: escapeHtml(name), one, other, ...(difference && { difference }) };
+    const key = JSON.stringify(row);
+    rows.set(key, { names: [...(rows.get(key)?.names ?? []), escapeHtml(transistor)], row });
+  }
+  return [...rows.values()].map(({ names, row }) => ({
+    ...row,
+    nameHtml: `${row.nameHtml} of ${names.join(', ')}`,
+  }));
+}
+
 /** A row with one number of each design. */
-function numberRow(
+export function numberRow(
   nameHtml: string,
   numbers: readonly (number | undefined)[],
   html: (value: number) => string,
@@ -423,8 +486,9 @@ function rangeRows(one: Design, other: Design): ResultRow[] {
   }));
 }
 
-/** The rows of results of two designs: each requirement, then the supply current and the gate area at the
- *  design point. Two different sheets also have the ranges that each one must work over. */
+/** The rows of results of two designs: each requirement, each limit of a transistor that one of them misses, and
+ *  then the supply current and the gate area at the design point. Two different sheets also have the ranges that
+ *  each one must work over. */
 export function resultRows(one: Design, other: Design, isOneSheet: boolean): ResultRow[] {
   const designs = [one, other] as const;
   const requirements = pairs(one.rows.requirements, other.rows.requirements, isOneSheet);
@@ -432,10 +496,11 @@ export function resultRows(one: Design, other: Design, isOneSheet: boolean): Res
     designs.map((design) => design.result && of(design.result, design));
   return [
     ...requirements.map((pair) => requirementResult(designs, pair)),
+    ...limitRows(designs),
     ...(isOneSheet ? [] : rangeRows(one, other)),
     numberRow(
       'supply current',
-      numbers((result, { counted: { file, lines } }) => supplyCurrent(file, lines, result)),
+      numbers((result, { counted: { lines } }) => supplyCurrent(lines, result)),
       (v) => escapeHtml(formatDisplay(v, 'A', undefined)),
     ),
     numberRow(

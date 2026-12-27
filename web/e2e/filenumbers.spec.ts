@@ -416,7 +416,10 @@ test('a requirement that fails at another condition shows its value there', asyn
   await sheetTab(panel, 'sweep');
   const sweep = panel.locator('[data-pane="sweep"]');
   await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
-  await expect(sweep).toContainText('for gm/ID of M1 from');
+  await expect(sweep.locator('[data-axis-title="x"]')).toContainText('gm/ID of M1');
+  const range = sweep.locator('[data-sweep-range-of]');
+  await expect(range.locator('b')).toHaveText('Feasible range at 2 conditions');
+  await expect(range.locator('[data-range]')).toHaveText(/^[\d.]+ to [\d.]+$/);
 });
 
 /** The OTA with an equation that reads the capacitance of its mirror node, and a requirement on it. */
@@ -511,6 +514,27 @@ test('a capacitance without a number opens no list, and the value says which col
   );
   await expect(row('equations.3')).toContainText('C(net1)');
   await expect(capacitance(page, opened).name).toHaveCount(0);
+});
+
+test('a requirement without a number at a condition has no ✓, and another one shows its miss there', async ({
+  page,
+}) => {
+  const lacking = (text: string): string => withoutColumn('CDD')(slow(text));
+  const tables = [table(N), table(N, lacking), table(P), table(P, lacking)];
+  const file = { ...withPole(), params: whole({ gain: 15 }).params };
+  const { line, row, design } = await open(page, file, tables);
+  await expect(line).toContainText('Compliant at tt');
+  await design.getByRole('button', { name: /^all conditions/ }).click();
+  await expect(line).toContainText('Non-compliant at 1 of 2 conditions');
+  const mark = (id: string): Locator => row(id).locator('.g');
+  await expect(mark('checks.0')).toHaveText('✓');
+  await expect(mark('checks.1')).toHaveText('✗');
+  await expect(row('checks.1')).toContainText('25.61 dB at the design point');
+  await expect(mark('checks.2')).toHaveText('?');
+  await expect(row('checks.2').locator('.value')).toHaveText(/^[\d.]+\sGHz$/);
+  await expect(row('checks.2').locator('[data-without]')).toHaveText(
+    /^not calculated at ss\s·\s−40\s°C$/,
+  );
 });
 
 test.describe('on a phone', () => {
