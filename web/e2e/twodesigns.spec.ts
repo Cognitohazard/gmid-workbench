@@ -79,6 +79,33 @@ test('a kept design stands beside the present one, with what differs and both re
   await expect(panel).toBeHidden();
 });
 
+test('the comparison shows which transistor leaves its region, and why a design is undetermined', async ({
+  page,
+}) => {
+  const { type, line } = await open(page, whole());
+  const { bar, panel, row } = comparison(page);
+  await expect(line).toContainText('Compliant at tt');
+  await bar('Keep').click();
+  await bar('Compare').click();
+  await type('V(vinp)', '0.98');
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*compliant/i);
+  await expect(row('saturation')).toHaveCount(0);
+  // A lower gm/ID gives M5 a larger V_DSAT than its V_DS.
+  await type('gm/ID of M6', '6');
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*non-compliant/i);
+  await expect(row('saturation of M5')).toHaveText(
+    /✓\s+\+209\smV\s+✗\s+−38\smV\s+−247\smV\s*$/,
+    SHOWN,
+  );
+  await expect(panel.locator('[data-why]')).toHaveCount(0);
+
+  await type('V(vdd)', '0.9');
+  await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*undetermined/i);
+  await expect(panel.locator('[data-why]')).toHaveText(
+    /^now: The tool could not calculate the circuit at any V\(tail\)/,
+  );
+});
+
 test('the comparison starts with the design before the last change where the designer has one design', async ({
   page,
 }) => {

@@ -14,28 +14,19 @@
   // the one before the last change, another design of the sheet, or another open sheet. It is calculated here
   // while the panel is open, with the tables that are loaded now and at the conditions of the present sheet.
   import { tick } from 'svelte';
-  import { VERDICT_WORDS, selectionRun, type ConditionRun } from '@gmid/mostab-core';
+  import { selectionRun, type ConditionRun } from '@gmid/mostab-core';
   import AskInPlace from './AskInPlace.svelte';
   import { EXAMPLE, pairOf, shownTitle, type DesignList } from './designs';
   import { differenceRows, differsHtml, isEvaluatedDifferently } from './differences';
   import Differences from './Differences.svelte';
   import type { ErrorHost } from './errorHost.svelte';
-  import {
-    calculatedDesign,
-    pairedConditions,
-    primaryFor,
-    resultRows,
-    widthRows,
-    type Design,
-    type ResultCell,
-    type ResultRow,
-  } from './designresults';
+  import { calculatedDesign, lastCalculated, pairedConditions, primaryFor } from './designresults';
+  import DesignTable from './DesignTable.svelte';
   import { devicePdk, type Bench } from './families';
-  import { MARKS, type CountedFile, type FileRows } from './filerows';
+  import type { CountedFile, FileRows } from './filerows';
   import { escapeHtml } from './labels';
   import { otherDesign } from './otherDesign.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
-  import { LOOK } from './verdict';
 
   let {
     counted,
@@ -181,21 +172,11 @@
   /** Whether each of the two is being calculated. The two columns then stand at different conditions, or
    *  one of them at an earlier change, so no row has a difference. */
   const waits = $derived([other.isCalculating, isCalculating] as const);
-  // What each column had before that. It stays in grey until the new numbers are there.
-  let lastOne: { readonly of: string; readonly design: Design } | undefined;
-  let lastNow: Design | undefined;
-  const shownOne = $derived.by(() => {
-    const one = other.design;
-    if (!one || !choice) return undefined;
-    if (waits[0]) return lastOne?.of === choice.value ? lastOne.design : one;
-    lastOne = { of: choice.value, design: one };
-    return one;
-  });
-  const shownNow = $derived.by(() => {
-    if (waits[1]) return lastNow ?? now;
-    if (now.result) lastNow = now;
-    return now;
-  });
+  const [keptOne, keptNow] = [lastCalculated(), lastCalculated()];
+  const shownOne = $derived(
+    other.design && choice && keptOne(other.design, waits[0], choice.value),
+  );
+  const shownNow = $derived(keptNow(now, waits[1]));
   const heads = $derived.by((): [string, string] => {
     const names = [choice?.name ?? '', choice?.isOther ? counted.file.title : 'now'];
     const [a, b] = names.map((name, i) => {
@@ -209,52 +190,9 @@
     { title: 'evaluated differently', rows: differences.filter(isEvaluatedDifferently) },
     { title: 'choices', rows: differences.filter((row) => !isEvaluatedDifferently(row)) },
   ]);
-  let hasWidths = $state(false);
 </script>
 
-{#snippet verdict({ verdict: word }: Design, isWaiting: boolean)}
-  <span class="cell" role="cell">
-    {#if isWaiting || word === 'calculating'}<span class="none" role="status">calculating</span>
-    {:else if word === 'not-calculated'}<span class="none">{VERDICT_WORDS[word]}</span>
-    {:else}<strong class={LOOK[word].cls} data-word>{VERDICT_WORDS[word]}</strong>{/if}
-  </span>
-{/snippet}
-
-{#snippet value(cell: ResultCell, isWaiting: boolean)}
-  <span
-    class="cell"
-    role="cell"
-    title={!isWaiting && 'at' in cell && cell.at ? `worst at ${cell.at}` : undefined}
-  >
-    {#if 'missing' in cell}
-      <!-- While the design is calculated, its verdict says so. -->
-      {#if !isWaiting || cell.missing === 'not asked'}<span class="none">{cell.missing}</span>{/if}
-    {:else}
-      <span class="said" class:old={isWaiting}>
-        {#if cell.status && !isWaiting}
-          {@const [look, glyph, words] = MARKS[cell.status]}
-          <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
-        {/if}
-        <span class="number">{@html cell.html}</span>
-      </span>
-    {/if}
-    {#if cell.limitHtml}<span class="limit">{@html cell.limitHtml}</span>{/if}
-  </span>
-{/snippet}
-
-{#snippet result(row: ResultRow)}
-  <div class="row" role="row" data-result>
-    <span class="name" role="rowheader"
-      >{@html row.nameHtml}
-      {#if row.limitHtml}<span class="limit">{@html row.limitHtml}</span>{/if}</span
-    >
-    {@render value(row.one, waits[0])}
-    {@render value(row.other, waits[1])}
-    <span class="difference" role="cell">{waits[0] || waits[1] ? '' : row.difference}</span>
-  </div>
-{/snippet}
-
-<div class="compare" data-compare-panel>
+<div class="designs-panel" data-compare-panel>
   <div class="with">
     <span class="label">Compare with</span>
     <QuantityPicker
@@ -270,40 +208,20 @@
   {#if !choice}
     <p class="none">The sheet has no other design, and no change to compare with.</p>
   {:else if shownOne}
-    <div class="table" role="table" aria-label="{heads[0]} and {heads[1]}">
-      <div class="row heads" role="row">
-        <span role="columnheader"></span>
-        <span role="columnheader">{heads[0]}</span>
-        <span role="columnheader">{heads[1]}</span>
-        <span role="columnheader">difference</span>
-      </div>
+    <DesignTable
+      designs={[shownOne, shownNow]}
+      {heads}
+      {waits}
+      isOneSheet={!choice.isOther}
+      hasWidths={!choice.isOther}
+    >
       {#if choice.isOther}
         <div class="own" data-own-equations>
           <span>evaluated differently</span><span>each sheet has its own equations</span>
         </div>
       {:else if differences.length}<Differences {groups} {heads} />
       {:else}<p class="none" data-no-difference>no difference</p>{/if}
-      <div class="row" role="row" data-verdicts>
-        <span class="name" role="rowheader">Verdict</span>
-        {@render verdict(shownOne, waits[0])}
-        {@render verdict(shownNow, waits[1])}
-        <span role="cell"></span>
-      </div>
-      <div class="title" role="row">
-        <span role="columnheader">results, each at its worst point</span>
-      </div>
-      {#each resultRows(shownOne, shownNow, !choice.isOther) as row, i (i)}{@render result(
-          row,
-        )}{/each}
-      {#if !choice.isOther}
-        <details class="widths" bind:open={hasWidths} data-widths>
-          <summary>widths</summary>
-          {#if hasWidths}{#each widthRows(shownOne, shownNow) as row (row.nameHtml)}{@render result(
-                row,
-              )}{/each}{/if}
-        </details>
-      {/if}
-    </div>
+    </DesignTable>
     {#if paired?.leftOut.length}
       <p class="none" data-left-out>
         Not compared at {paired.leftOut.join(', ')}, because only one of the two processes has it.
@@ -333,19 +251,6 @@
 </div>
 
 <style>
-  .compare {
-    /* The columns of every row in the panel: the name, the two designs and the difference. */
-    --two-columns: minmax(0, 1fr) 7.25rem 7.25rem 4.5rem;
-    --two-gap: var(--s-2);
-    container-type: inline-size;
-    padding: var(--s-3);
-    background: var(--bg);
-    border: 1px solid var(--field-edge);
-    border-radius: var(--r-panel);
-    box-shadow: 0 4px 14px var(--shadow);
-    font: var(--t-row);
-    font-size: calc(0.8125rem * var(--text-scale));
-  }
   .with {
     display: flex;
     align-items: center;
@@ -353,111 +258,19 @@
   }
   .label,
   .none,
-  .limit,
-  .difference,
-  .title,
-  .own,
-  .heads,
-  .old {
-    color: var(--muted);
-  }
-  .row {
-    display: grid;
-    grid-template-columns: var(--two-columns);
-    column-gap: var(--two-gap);
-    align-items: center;
-    min-height: 1.75rem;
-    padding: var(--s-0) 0;
-    border-top: 1px solid var(--rule);
-  }
-  .heads {
-    align-items: end;
-    margin-top: var(--s-1);
-    font: var(--t-note);
-    text-align: right;
-    border-top: 0;
-    border-bottom: 1px solid var(--rule);
-  }
-  .heads span {
-    overflow-wrap: anywhere;
-  }
-  .title,
   .own {
-    padding-top: var(--s-2);
-    font: var(--t-note);
-    border-top: 1px solid var(--rule);
-  }
-  .title + .row {
-    border-top: 0;
+    color: var(--muted);
   }
   .own {
     display: flex;
     justify-content: space-between;
     gap: var(--s-2);
+    padding-top: var(--s-2);
     padding-bottom: var(--s-1);
-    border-top: 0;
-  }
-  .own + .row {
-    border-top: 0;
-  }
-  .name {
-    overflow-wrap: anywhere;
-  }
-  .cell {
-    text-align: right;
-  }
-  .number,
-  .difference {
-    font: var(--t-value);
-    font-size: calc(0.8125rem * var(--text-scale));
-    white-space: nowrap;
-  }
-  .difference {
-    text-align: right;
-  }
-  .cell .limit {
-    display: block;
     font: var(--t-note);
-  }
-  .said {
-    display: inline-flex;
-    gap: var(--s-1);
-    align-items: baseline;
-  }
-  .g.ok,
-  .v-ok {
-    color: var(--ok);
-  }
-  .g.near {
-    color: var(--near);
-  }
-  .g.fail,
-  .v-fail,
-  .v-proved {
-    color: var(--fail);
-  }
-  .v-open {
-    color: var(--und);
-  }
-  strong {
-    padding: 0;
-    font-weight: 650;
-    background: none;
-    border: 0;
-  }
-  strong::first-letter {
-    text-transform: capitalize;
   }
   p {
     margin: var(--s-2) 0;
-  }
-  .widths {
-    padding: var(--s-1) 0;
-    border-top: 1px solid var(--rule);
-  }
-  .widths > summary {
-    color: var(--muted);
-    cursor: pointer;
   }
   .acts {
     margin-top: var(--s-2);
@@ -474,18 +287,9 @@
     text-decoration: underline;
   }
 
-  /* On a phone the limit stands under the name, and the columns are closer. */
   @container (width < 26rem) {
-    .table {
-      --two-columns: minmax(0, 1fr) 6.125rem 6.125rem 4rem;
-      --two-gap: var(--s-1);
-    }
     .label {
       display: none;
-    }
-    .name .limit {
-      display: block;
-      font: var(--t-note);
     }
   }
 </style>

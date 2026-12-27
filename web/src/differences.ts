@@ -10,7 +10,7 @@ import { differenceText } from './eng';
 import { describeBinding } from './families';
 import { numberText, type Item } from './filefields';
 import { SIGNS, requirementHtml } from './filerows';
-import { escapeHtml, qLabel, nodeName, voltageHtml } from './labels';
+import { escapeHtml, nodeName, qLabel, quantityWords, voltageHtml } from './labels';
 
 const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, placeInSheet, unitsIn } =
   sheetFile;
@@ -121,8 +121,6 @@ const KEY_WORDS: Readonly<Record<string, string>> = {
   testbench: 'test bench',
   tolPct: 'tolerance, %',
 };
-/** The quantities of a transistor that a designer calls by a word. */
-const QUANTITY_WORDS: Readonly<Record<string, string>> = { nf: 'fingers', Wf: 'finger width' };
 const TERMINALS: Readonly<Record<string, string>> = {
   d: 'drain',
   g: 'gate',
@@ -134,7 +132,6 @@ const TYPES: Readonly<Record<string, string>> = { n: 'n-channel', p: 'p-channel'
 /** The word for a key of the file, or none. The file can have any key, such as `constructor`. */
 const wordIn = (words: Readonly<Record<string, string>>, key: unknown): string | undefined =>
   Object.hasOwn(words, String(key)) ? words[String(key)] : undefined;
-const quantityWords = (key: string): string => wordIn(QUANTITY_WORDS, key) ?? qLabel(key);
 const keyWords = (key: string | number): string => wordIn(KEY_WORDS, key) ?? String(key);
 const listed = (part: Part): boolean =>
   ['params', 'blocks', 'transistors', 'elements', 'equations', 'checks', 'sheets'].includes(part);

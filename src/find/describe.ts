@@ -11,7 +11,7 @@ import type { ConditionKey } from '../types';
 import { UNIT_SPACE, formatDisplay } from '../units';
 import { conditionWords } from '../corners/describe';
 import type { CharacterizedDevice } from '../corners';
-import { sameLength } from '../corners/lengths';
+import { sameLength } from '../sheet/lengths';
 import { withSharedUnit } from '../sheet/quantity';
 import {
   andLines,

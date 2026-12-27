@@ -4,7 +4,7 @@
 import { choicesIn, sheetFile } from '@gmid/mostab-core';
 import { Fields, idOf, nodeRowId, valueOf, type FieldView } from './filefields';
 import type { CountedFile, FileRows } from './filerows';
-import { mathPlain, qLabel } from './labels';
+import { mathPlain, qLabel, quantityWords } from './labels';
 
 const { at, isFinger, statedAt } = sheetFile;
 
@@ -87,7 +87,7 @@ export function valuesInRows(
     if (typeof length !== 'string') writeValue(id, length, qLabel('L'));
     writeValue(id, finger?.field, 'finger width');
     writeValue(id, width?.factor, qLabel('W'));
-    for (const { quantity, field } of setBy) writeValue(id, field, qLabel(quantity));
+    for (const { quantity, field } of setBy) writeValue(id, field, quantityWords(quantity));
   }
   for (const { path, fields: views } of rows.blocks) {
     write(idOf(path), path);

@@ -38,6 +38,7 @@ import { runSheet, sweepSheet, withParams, type SheetResult } from './index';
 import { sizedNetlist, spiceText } from './spice';
 import { errorsAt, failsOf } from './tableerror';
 import type { Cause } from './states';
+import { withoutLengthNotes } from './trial.fixtures';
 
 const VOLTAGES = {
   vds: { min: 0, max: 1.8, step: 0.2 },
@@ -408,7 +409,7 @@ describe('a result whose errors come later', () => {
         verdict: 'non-compliant',
         notCompared: true,
       });
-      expect(second).toEqual(runConditions(sheet, devices, [TT], none, TT));
+      expect(second).toEqual(withoutLengthNotes(runConditions(sheet, devices, [TT], none, TT)));
       expect(second[0].result!.verdict).not.toHaveProperty('notCompared');
     }
   });

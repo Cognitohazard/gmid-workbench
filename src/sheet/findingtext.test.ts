@@ -16,8 +16,10 @@ import {
   fixOf,
   lineText,
   standardProblems,
+  verdictReason,
   verdictText,
 } from './describe';
+import { wired } from './file/circuits.fixtures';
 import {
   checkMarginText,
   marginText,
@@ -582,5 +584,29 @@ describe('the verdict over a block that cannot be read', () => {
         ['sheet', 'ld', 'not-read'],
         ['sheet', 'ldr', 'not-read'],
       ]);
+  });
+});
+
+describe('the reason of a verdict', () => {
+  it('has the full text of a requirement that fails inside a block', () => {
+    const inner: FileSheet = {
+      ...{ formatVersion: 3, title: 'stage', ports: ['d', 'g', 's'] },
+      transistors: [{ ...wired('M1', 'n', 'd g s s'), L: 5e-7, W: 1e-5 }],
+      checks: [{ id: 'gain', kind: 'critical', lhs: 'M1.gm_gds', op: '>=', rhs: 100 }],
+    };
+    const doc = linesOfFile({
+      ...{ formatVersion: 3, title: 'one block', imposed: { out: 0.9, in: 0.7 } },
+      blocks: [{ name: 'X1', ref: 'stage', ports: { d: 'out', g: 'in', s: 'gnd' } }],
+      sheets: [{ name: 'stage', sheet: inner }],
+    });
+    const { verdict, items } = runSheet(doc, table);
+    expect(verdict?.verdict).toBe('non-compliant');
+    const [what, ...detail] = verdictReason(verdict!, items).map((l) =>
+      lineText(l).replaceAll('\u00a0', ' '),
+    );
+    expect(what).toBe('gain in block X1 fails.');
+    expect(detail[0]).toMatch(
+      /^gm_gds of transistor M1 is .+, and gain in block X1 requires at least 100 V\/V\.$/,
+    );
   });
 });
