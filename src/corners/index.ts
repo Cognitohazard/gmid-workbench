@@ -161,7 +161,7 @@ import {
   type UnresolvedDevice,
   type WithNearPoint,
 } from '../sheet/states';
-import { verdictOver, type PointChecked } from '../sheet/verdict';
+import { isOfDesign, verdictOver, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
 import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
 import {
@@ -1817,15 +1817,15 @@ export interface ConditionAggregate {
   readonly checkedPoints: PointCounts;
   /** The points the margins below are read at (measuredPoints), and every point, with what the
    *  others are: not calculated, a point with no verdict, as in checkedPoints (`notCalculated`); or
-   *  calculated with no margin to read, because the verdict there says nothing of the design or the
-   *  run is not complete (`unreadable`). */
+   *  calculated with no margin to read, because the numbers there are not those of the design or no check
+   *  has one (`unreadable`). */
   readonly marginPoints: {
     readonly read: number;
     readonly unreadable: number;
     readonly notCalculated: number;
     readonly total: number;
   };
-  /** The smallest hard-check relative margin over every point whose checks were measured, with
+  /** The smallest hard-check relative margin over the margins of every point, with
    *  the check and the point that own it — where the sized design is closest to failing, or
    *  failing worst. `null` when no point produced a measurable margin. Clamped like every other
    *  margin comparison (see clampMargin); the clamp is monotone, so clamping the minimum is the
@@ -1918,9 +1918,9 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
 /** The aggregate's account of the points its margins are read at, and of the others. */
 function unreadPoints(
   runs: readonly ConditionRun[],
-  measured: readonly { readonly point: CompliancePoint }[],
+  measured: readonly MeasuredPoint[],
 ): ConditionAggregate['marginPoints'] {
-  const read = new Set(measured.map((m) => m.point));
+  const read = new Set(measured.flatMap((m) => (treeCheckResults(m.at).size ? [m.point] : [])));
   const out = { read: read.size, unreadable: 0, notCalculated: 0, total: 0 };
   for (const r of runs)
     for (const p of r.points) {
@@ -1944,27 +1944,35 @@ export function uniqueRuns(runs: readonly ConditionRun[]): ConditionRun[] {
   return [...byKey.values()];
 }
 
-/** The verdicts that say what the design is at a point, so that its numbers may be read there. */
-const MEASURED: ReadonlySet<DesignVerdict> = new Set(['compliant', 'non-compliant', 'borderline']);
+/** The verdicts that say what the design is at a point. */
+const DECIDED: ReadonlySet<DesignVerdict> = new Set(['compliant', 'non-compliant', 'borderline']);
 
-/** A point whose checks were measured, with the evaluation that measured it. */
+/** A point whose numbers are those of the design, with the evaluation that measured it. */
 interface MeasuredPoint {
   run: ConditionRun;
   point: CompliancePoint;
+  /** The checks that have a margin to read there. */
   at: { checks: readonly CheckResult[]; blocks?: readonly SheetBlockReport[] };
+  /** Whether the verdict says what the design is there. */
+  isDecided: boolean;
+  /** Whether every number is there too, so that no other check can be closer to its limit. */
+  isWhole: boolean;
 }
 
-/** One point of a run, where its checks were measured. A point counts where its verdict says what
- *  the design is there (compliant, non-compliant or borderline) and its run is complete (isComplete,
- *  incompleteOn): elsewhere its outcomes were read somewhere other than the point asked about, or
- *  not at all. */
+/** One point of a run, where its numbers are those of the design (isOfDesign). A check without a number of its own is
+ *  left out (readChecks), and it takes no other one with it. */
 function measuredAt(run: ConditionRun, index: number): MeasuredPoint | undefined {
   const point = run.points[index];
-  if (!point?.verdict || !MEASURED.has(point.verdict.verdict)) return undefined;
+  if (!point?.verdict || !isOfDesign(point.verdict)) return undefined;
   // points[0] is the run's own tree; points[i] mirrors result.rangeEnds[i - 1].
   const at = index === 0 ? run.result : run.result?.rangeEnds?.[index - 1];
-  if (!at?.items || !isComplete(at)) return undefined;
-  return { run, point, at: readChecks(at, at.items) };
+  if (!at?.items) return undefined;
+  const isDecided = DECIDED.has(point.verdict.verdict);
+  return {
+    ...{ run, point, isDecided },
+    at: readChecks(at, at.items),
+    isWhole: isDecided && isComplete(at),
+  };
 }
 
 /** The critical requirements that a point misses by less than the error of the table, by their tree keys. */
@@ -1984,14 +1992,14 @@ function nearMisses(
   );
 }
 
-/** Every point of `runs` whose checks were measured, in run order, the centre before the range
- *  ends — the one walk every margin fold reads. */
+/** Every point of `runs` whose numbers are those of the design (measuredAt), in run order, the centre before the
+ *  range ends — the one walk every margin fold reads. */
 const measuredPoints = (runs: readonly ConditionRun[]): MeasuredPoint[] =>
   runs.flatMap((run) => run.points.flatMap((_, i) => measuredAt(run, i) ?? []));
 
-/** The check outcomes of one complete point whose requirement's margin can be read there
- *  (marginReadable): a requirement failed for any other cause than failing gives no margin, whatever
- *  number its outcome carries. */
+/** The check outcomes of one point whose requirement's margin can be read there (marginReadable): a requirement
+ *  that is withheld, or that failed for any other cause than failing, gives no margin, whatever number its outcome
+ *  carries. */
 function readChecks(
   at: { checks: readonly CheckResult[]; blocks?: readonly SheetBlockReport[] },
   items: readonly Item[],
@@ -2042,15 +2050,14 @@ const missesOfOther = (v: Verdict | undefined): OtherMiss[] =>
  * closest to failing (bindingCheck, limitingCheck), with its margin clamped like every margin
  * comparison. A miss that is smaller than the error of the table decides only where no other is larger
  * than its own. A width is the same at every point, so one that is too small is named away from the
- * design's own point only where nothing else fails, and one that can be drawn is never named. Read
- * only where the point's checks were measured — the same points the aggregate's tightest margin is
- * read over — so `undefined` at a point not calculated, one that is undetermined or has no
- * operating point, or one with no finite margin. `index` is the point's place in run.points: 0 is
- * the centre.
+ * design's own point only where nothing else fails, and one that can be drawn is never named. `undefined` at a point
+ * not calculated, one that is undetermined or has no operating point, or one with no finite margin. Where a number is
+ * missing and no check fails, it is `undefined` too, because the check that has no number can be the closest one.
+ * `index` is the point's place in run.points: 0 is the centre.
  */
 export function pointCheck(run: ConditionRun, index: number): PointMargin | undefined {
   const m = measuredAt(run, index);
-  if (!m) return undefined;
+  if (!m?.isDecided) return undefined;
   const [other] = missesOfOther(m.point.verdict);
   if (other) {
     const { ref, fails } = other;
@@ -2064,20 +2071,20 @@ export function pointCheck(run: ConditionRun, index: number): PointMargin | unde
   const c =
     (own ? undefined : bindingCheck(others, decides)) ??
     bindingCheck(m.at, decides) ??
-    limitingCheck(others);
+    (m.isWhole ? limitingCheck(others) : undefined);
   return c && { ...c, marginPct: clampMargin(c.marginPct) };
 }
 
 /**
  * The requirement that is closest to breaking, or that fails worst, at one point of a run
  * (tightestRequirement), with its margin clamped: at one point what the aggregate's `tightest` is
- * over all of them. `undefined` where pointCheck reads nothing either, and where no requirement has
- * a margin.
+ * over all of them. `undefined` where a number is missing, where pointCheck reads nothing either, and where no
+ * requirement has a margin.
  */
 export function pointTightest(run: ConditionRun, index: number): NamedMargin | undefined {
   const m = measuredAt(run, index);
-  const c = m && tightestRequirement(m.at);
-  return c && { ...c, marginPct: clampMargin(c.marginPct) };
+  const c = m?.isWhole && tightestRequirement(m.at);
+  return c ? { ...c, marginPct: clampMargin(c.marginPct) } : undefined;
 }
 
 /** A check that a design misses at a point, with its numbers there in `fails`, or an advisory
@@ -2105,7 +2112,8 @@ export interface MissedCheck {
  * advisory requirement that gives no number, and fails nowhere, comes last. Each check is listed
  * once: at the point where it is named first by the same order. A
  * critical check with no number is not a miss: it leaves the verdict undetermined, and the verdict
- * gives its reason.
+ * gives its reason. An undetermined point still gives each advisory requirement that fails there, because the
+ * number of that requirement is known.
  */
 export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
   const unique = uniqueRuns(runs);
@@ -2122,7 +2130,7 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
   for (const run of unique)
     for (const point of run.points) {
       const v = point.verdict;
-      if (!v || !MEASURED.has(v.verdict)) continue;
+      if (!v || !isOfDesign(v)) continue;
       const add = (
         { kind, path, name }: ItemRef,
         critical: boolean,
@@ -2144,17 +2152,18 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
         const seen = missed.get(id);
         if (!seen || sooner(m, seen) < 0) missed.set(id, m);
       };
+      for (const m of v.missed ?? []) add(m, false, m.cause.data);
+      if (!DECIDED.has(v.verdict)) continue;
       for (const f of v.failed)
         if (f.kind === 'requirement' && f.cause.kind === 'fails') add(f, true, f.cause.data);
       for (const f of nearMisses(run, point).values()) add(f, true, f.cause.data);
       for (const o of missesOfOther(v)) add(o.ref, true, o.fails, o.otherPoint);
-      for (const m of v.missed ?? []) add(m, false, m.cause.data);
       for (const n of v.notCalculated ?? []) add(n, false);
     }
   return [...missed.values()].sort(sooner);
 }
 
-/** Where one check comes closest to failing, or fails worst, over every measured point. */
+/** Where one check comes closest to failing, or fails worst, over every point where it has a margin. */
 export interface CheckWorstPoint {
   /** The check's tree key: its id on the sheet itself, `block.id` for a block's check. */
   readonly id: string;
@@ -2177,10 +2186,22 @@ export interface CheckWorstPoint {
 /** What the points of one check are compared by: the margin as its text gives it (checkMarginText). */
 const tightness = (m: CheckMargin): number => voltsOf(m) ?? m.marginPct;
 
+/** The points of `runs` where a check has no margin to read, by its tree key: a point that is not calculated, one
+ *  whose numbers are not those of the design, and one where a number that the check reads is missing. */
+export const pointsWithout = (runs: readonly ConditionRun[], id: string): PointAt[] =>
+  uniqueRuns(runs).flatMap((run) =>
+    pointsOf(run).flatMap(({ at }, i) => {
+      const m = measuredAt(run, i);
+      const status = m && treeCheckResults(m.at).get(id)?.status;
+      return status === undefined || status === 'na' ? [at] : [];
+    }),
+  );
+
 /**
  * For each check, the point where its margin is smallest — the condition, and the range end or
- * the centre — over every point of `runs` whose checks were measured (the same points the
- * aggregate's tightest margin is read over). Every check that produced a finite margin somewhere
+ * the centre — over every point of `runs` where the check has a margin (the same margins the
+ * aggregate's tightest one is read over). A number that is missing at a point leaves out only the checks that
+ * read it (pointsWithout). Every check that produced a finite margin somewhere
  * is listed, whatever its kind: the question is where THIS check is tightest, not whether it
  * gates. The margin is relative to the limit, and in volts for a check that compares the headroom of a
  * transistor (voltsOf). A point where the check could not be computed (`na`) is not a reading of it. Ties go to

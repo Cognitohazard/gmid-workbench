@@ -184,6 +184,19 @@ describe('the results of two designs', () => {
     );
   });
 
+  it('show the miss of a requirement that has no number at another point', () => {
+    // No square root has a number at the high end of V(out), and the gain is the smallest at the low end.
+    const lhs = 'A0 + 0*sqrt(1 - V(out))';
+    const [low, high] = [15, 20].map((rhs) =>
+      designOf(amplifier({ checks: [{ ...checks[0], lhs, rhs }] })),
+    );
+    expect(inLine(resultRows(high, low, true)[0])).toContain(
+      '| fail 19.88 (≥ 20) at V(out) = 700 mV | not calculated (≥ 15)',
+    );
+    expect([low.verdict, missedIn(low)]).toEqual(['undetermined', []]);
+    expect([high.verdict, missedIn(high).length]).toEqual(['non-compliant', 1]);
+  });
+
   it('say why a verdict is what it is, by the missed requirements or by the first point without an answer', () => {
     const [first] = checks;
     const missed = designOf(amplifier({ checks: [{ ...first, rhs: '1000' }] }));

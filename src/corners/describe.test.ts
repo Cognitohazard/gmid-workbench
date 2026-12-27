@@ -818,11 +818,11 @@ group('the aggregate from real runs', () => {
   });
 
   it('says no margin was read, not that none is calculated, where no run point has one', () => {
-    // An equation with no value: the design point is calculated and undetermined, and still has a
-    // design, so every point is run and none reads a margin.
+    // An equation with a mistake: the design point is calculated and has its sizes, so every point is run. The
+    // values are not those of the sheet that the designer means, so none reads a margin.
     const doc = sheet('otas/five-transistor-ota.json', (f) => ({
       ...f,
-      equations: [...f.equations!, { name: 'y', expr: '1/0' }],
+      equations: [...f.equations!, { name: 'y', expr: '1/' }],
     }));
     const keys = [tt, key('ss', 125), key('ff', -40)];
     const agg = aggregateConditionRuns(runConditions(doc, libraryDevice, keys, noDevices, tt));
