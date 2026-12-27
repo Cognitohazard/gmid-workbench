@@ -24,10 +24,11 @@ import {
   decidesNothing,
   hasNumber,
   isFoundOutside,
+  isOpenBeside,
   isToJudgeBeside,
-  isUnjudged,
   type FailsData,
   type HeldValue,
+  type InputEnd,
   type Item,
   type ItemRef,
   type OutsideRangeData,
@@ -107,9 +108,12 @@ export interface PointTableErrors {
 export interface BesideRequired {
   /** Null where it was not found, and where the design misses several values together. */
   readonly nearest: number | null;
-  /** The critical requirements that fail there clearly: by more than the error of the tables and than the change of
-   *  the margin over the miss together. */
+  readonly inputs?: readonly InputEnd[];
+  /** The critical requirements that fail there clearly, with their error. It adds the change of the margin as far
+   *  inside as the error of the tables can move the required value. */
   readonly fails: readonly (ItemRef & { readonly data: FailsData })[];
+  /** The error of each other one that has a number at the required value and fails there. */
+  readonly errors: Readonly<Record<string, TableError>>;
 }
 
 /** Every number of one evaluation that can carry an error, by the names PointTableErrors uses. */
@@ -281,7 +285,7 @@ export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors 
   const others = (point.operatingPoints?.points ?? []).flatMap(({ toCompare }, listed) =>
     toCompare ? [{ ...errorsOf(design, atListed(point, listed)), listed }] : [],
   );
-  const beside = isBeside && items.some(isUnjudged) ? besideRequired(design, point) : undefined;
+  const beside = isBeside && items.some(isOpenBeside) ? besideRequired(design, point) : undefined;
   return { ...own, ...(others.length ? { others } : {}), ...(beside ? { beside } : {}) };
 }
 
@@ -289,38 +293,52 @@ export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors 
 const largest = <E extends TableError>(errors: readonly E[]): E =>
   errors.reduce((most, e) => (e.error > most.error ? e : most));
 
-/** The requirements of a design that fail clearly beside the required value that it just misses. */
+/** What the critical requirements of a design do beside the required value that it just misses. */
 function besideRequired(design: HeldDesign, { set, items = [] }: PointRun): BesideRequired {
   const found = nearestDesigns(design, set, items);
-  if (!found) return { nearest: null, fails: [] };
-  const { entry, nearest, further } = found;
+  if (!found) return { nearest: null, fails: [], errors: {} };
+  const { entry, nearest, further, inputs } = found;
   const { value } = nearest;
-  const missesOf = ({ res }: DesignBeside) =>
-    (res.items ?? []).flatMap((i) => {
-      const data = i.kind === 'requirement' && !decidesNothing(i) ? failsOf(i) : undefined;
-      return data ? [{ kind: i.kind, path: i.path, name: i.name, data }] : [];
-    });
-  const inside = new Map(missesOf(further).map((i) => [checkKey(i), i.data]));
-  const misses = missesOf(nearest).filter((i) => inside.has(checkKey(i)));
-  if (!misses.length) return { nearest: value, fails: [] };
+  const isMissed = (i: Item): boolean => isOpenBeside(i) && !!failsOf(i);
+  const [failing, numbered] = [(nearest.res.items ?? []).filter(isMissed), items.filter(isMissed)];
+  if (!failing.length && !numbered.length) return { nearest: value, inputs, fails: [], errors: {} };
+  const [atEnd, ...inside] = [nearest, ...further].map(({ res }) => numbersIn(res, []).checks);
   const marginsOf = ({ design, res }: DesignBeside) => errorsOf(design, { ...res, set }).checks;
   const own = marginsOf(nearest);
   // A shift of the tables can take the operating point away here. The error further inside has that shift too.
-  const isPart = misses.some((i) => own[checkKey(i)]?.margin.gaps?.length);
-  const all = isPart ? [own, marginsOf(further)] : [own];
-  const fails = misses.flatMap(({ data, ...i }) => {
-    const errors = all.flatMap((of) => of[checkKey(i)]?.margin ?? []);
-    const tableError = errors.length === all.length ? largest(errors) : undefined;
-    const change = Math.abs(inside.get(checkKey(i))!.margin - data.margin);
-    if (!tableError || !(Math.abs(data.margin) > tableError.error + change)) return [];
-    const { name, unit, value: required } = entry;
+  const isPart = failing.some((i) => own[checkKey(i)]?.margin.gaps?.length);
+  const all = isPart ? [own, marginsOf(further.at(-1)!)] : [own];
+  /** How far a margin can be from the one at the end, and undefined where that is not known. */
+  const errorOf = (key: string): TableError | undefined => {
+    const margin = atEnd.get(key)?.rawMargin ?? NaN;
+    const changes = inside.map((of) => Math.abs((of.get(key)?.rawMargin ?? NaN) - margin));
+    const errors = all.flatMap((of) => of[key]?.margin ?? []);
+    if (errors.length < all.length || !changes.every(Number.isFinite)) return undefined;
+    const most = largest(errors);
+    return { ...most, error: most.error + Math.max(...changes) };
+  };
+  const { name, unit, value: required } = entry;
+  const fails = failing.flatMap((i) => {
+    const { kind, path } = i;
+    const data = failsOf(i)!;
+    const tableError = errorOf(checkKey(i));
+    if (!tableError || Math.abs(data.margin) <= tableError.error) return [];
     const at: HeldValue = {
       ...{ path: blockFor([levelOf(i)])(entry.path), name, value: required, nearest: value },
       ...(unit ? { unit } : {}),
     };
-    return [{ ...i, data: { ...data, tableError, at } }];
+    return [{ kind, path, name: i.name, data: { ...data, tableError, at } }];
   });
-  return { nearest: value, fails };
+  // The other misses have a number at the required value, which no operating point has. It can be as far off as the
+  // number at the end is, and as far as it is from that one.
+  const errors = numbered.flatMap((i): [string, TableError][] => {
+    const key = checkKey(i);
+    const error = errorOf(key);
+    if (!error) return [];
+    const apart = Math.abs(failsOf(i)!.margin - atEnd.get(key)!.rawMargin);
+    return [[key, { ...error, error: error.error + apart }]];
+  });
+  return { nearest: value, inputs, fails, errors: Object.fromEntries(errors) };
 }
 
 /** A point of a design at the operating point `listed` of its list, in place of the one that the sheet shows. */

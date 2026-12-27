@@ -22,7 +22,7 @@ import {
   isOneOfSeveral,
   isToCompare,
   isToJudgeBeside,
-  isUnjudged,
+  isOpenBeside,
   isWithinTableError,
   rootsFirst,
   setOf,
@@ -246,7 +246,7 @@ const borderlineRule: VerdictRule = (items, failed) => {
     ? {
         verdict: 'borderline',
         failed,
-        ...(items.some(isToJudgeBeside) && items.some(isUnjudged)
+        ...(items.some(isToJudgeBeside) && items.some(isOpenBeside)
           ? { notCompared: true as const }
           : {}),
       }

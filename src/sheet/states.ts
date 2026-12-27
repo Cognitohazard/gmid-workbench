@@ -475,6 +475,16 @@ export interface HeldValue {
    *  The requirements are judged there. Null where they could not be calculated beside it, and absent where that
    *  was not tried. */
   readonly nearest?: number | null;
+  /** The inputs that a voltage nearer to it would need beyond the sources. */
+  readonly inputs?: readonly InputEnd[];
+}
+
+/** An input at the lowest or at the highest voltage of the sources. */
+export interface InputEnd {
+  readonly path: readonly string[];
+  readonly name: string;
+  readonly value: number;
+  readonly end: 'min' | 'max';
 }
 
 /** The required values without which the circuit can have an operating point, although it has none with them. The
@@ -495,13 +505,16 @@ export const isJudgedBeside = (i: Item): i is Extract<Item, { readonly status: '
 /** Such an item before its other requirements were judged beside the required value. */
 export function beforeJudged(i: Item): Item {
   if (!isJudgedBeside(i)) return i;
-  const held = heldIn(i.cause).map(({ nearest: _, ...h }) => h);
+  const held = heldIn(i.cause).map(({ nearest: _, inputs: __, ...h }) => h);
   return { ...i, cause: withHeld(i.cause, held) };
 }
 
-/** Whether a requirement has no number and can decide a verdict. */
-export const isUnjudged = (i: Item): boolean =>
-  i.kind === 'requirement' && i.status === 'withheld' && !decidesNothing(i);
+/** Whether a requirement can decide a verdict and does not hold at a point that is no operating point: it has no
+ *  number, or it fails with one that no design has. */
+export const isOpenBeside = (i: Item): boolean =>
+  i.kind === 'requirement' &&
+  (i.status === 'withheld' || i.status === 'failed') &&
+  !decidesNothing(i);
 
 /** The causes that can say that a circuit has no operating point. */
 type NoPointCause = Extract<

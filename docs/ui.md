@@ -432,12 +432,13 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   one of the points (see [several operating points](#several-operating-points)). Where the tool found no
   node voltage or no operating point, the line says so, for example
   `Borderline at tt · ◐ no V(tail) found, but the table error allows one`.
-- **A required voltage that is just missed** leaves the design without an operating point, so its numbers are
-  hatched. Under `why`, two lines say how far the circuit goes: `The circuit gives V(out) down to 0.28 V. The table
-  error allows 0.25 V.` A requirement that clearly fails at 0.28 V makes the design non-compliant. Only
-  such a requirement has a number, and `at V(out) = 0.28 V` stands under it. The same words follow the miss in the
-  line, in the corner table, in the chip of a corner and in the copied results. The reader then never takes the
-  number for one of the design.
+- **A required voltage that is just missed** leaves the design without an operating point, so its numbers are hatched.
+  Under `why`, two lines say how far the circuit goes: `The circuit gives V(out) down to 0.28 V. The table error
+  allows 0.25 V.` The first line names an input where a nearer voltage would need it beyond a supply, for example `The
+  circuit gives V(out) down to 0.28 V with V(inn) up to 1.8 V.` A requirement that clearly fails at 0.28 V makes the
+  design non-compliant. Only such a requirement has a number, and `at V(out) = 0.28 V` stands under it. The same words
+  follow the miss in the line, in the corner table, in the chip of a corner and in the copied results. The reader then
+  never takes the number for one of the design.
 - **A verdict that waits for the table error** reads `Calculating`, and the badge reads `— calculating`. The
   numbers, the ✗ and the red margin of the row show at once, because they are calculated. Only a miss that the
   error can still change waits, so a final verdict never changes by itself. A screen reader hears only the final

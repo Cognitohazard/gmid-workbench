@@ -144,8 +144,10 @@ function withMissOf(
     nodes.some(({ sheet, name }) => sheet === levelOf(i) && nodeVoltageName(name) === i.name);
   const known = items.filter(isNear).find(isAtNode);
   const direction = openByError([...devices.values()], { source: { simulate: 'design' } });
-  const told = known ? items : withNoPoint(items, stated, least, nodes, direction);
-  const miss = known ?? told.filter(isNear).find((i) => !items.includes(i));
+  const told = known
+    ? items.map((i) => (i === known ? withValues(known, stated, least) : i))
+    : withNoPoint(items, stated, least, nodes, direction);
+  const miss = told.filter(isNear).find((i) => !items.includes(i)) ?? known;
   if (!miss) return undefined;
   const waitsOn = pointerTo(miss);
   const isAfter = (i: ItemRef): boolean => i.kind === 'device' && devices.has(levelOf(i));
@@ -160,6 +162,12 @@ function withMissOf(
 }
 
 type Failed = Extract<Item, { readonly status: 'failed' }>;
+
+/** A miss with the required values that it follows from, where it does not name them yet. */
+const withValues = (i: Failed, stated: StatedCircuit, held: readonly RequiredEntry[]): Item =>
+  heldIn(i.cause).length
+    ? i
+    : { ...i, cause: withHeld(i.cause, heldBy(stated, held, [levelOf(i)])) };
 
 /** Items with the one that says that a circuit has no operating point at `nodes` with the required values `held`. */
 function withNoPoint(

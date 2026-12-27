@@ -927,13 +927,15 @@ const impossibleText = (d: ImpossibleData, ref?: ItemRef): Line[] =>
 
 /** That the voltage of a node lies where the circuit cannot take it, and what gives the node that voltage:
  *  "V(mir) = −3.4 mV, but node mir can take only 0 V to 1.01 V." */
-function beyondText({ node, limit, tableError }: BeyondData, ref?: ItemRef): Line[] {
+function beyondText({ node, limit, tableError, held = [] }: BeyondData, ref?: ItemRef): Line[] {
   const { volts, from } = node;
   const miss = quantityText(Math.abs(volts - limit), 'V', 2);
   return [
     canTakeLine(node, t`${nm(ref?.name ?? '', ref)}`),
     ...(from.gates.length ? needsLines([from], ref) : []),
     ...(tableError ? [missLine(miss, quantityText(tableError.error, 'V', 2))] : []),
+    ...(held.length === 1 ? nearestLines(held[0]) : []),
+    ...notCalculatedLines(held),
   ];
 }
 
@@ -1501,20 +1503,32 @@ function noPointText(d: NoPointData): Line[] {
         ]
       : []),
     ...(direction?.shown ? [] : allowedLines(direction?.reason)),
-    ...(held.some(({ nearest }) => nearest === null)
-      ? [t`The other requirements are not calculated.`]
-      : []),
+    ...notCalculatedLines(held),
   ];
 }
 
+/** That nothing says what the other requirements do beside values that a design just misses. */
+const notCalculatedLines = (held: readonly HeldValue[]): Line[] =>
+  held.some(({ nearest }) => nearest === null)
+    ? [t`The other requirements are not calculated.`]
+    : [];
+
 /** How far a circuit goes towards a value that its design misses by less than the error of the tables. Empty where
  *  that is not known. */
-export function nearestLines({ path, name, unit, value = NaN, nearest }: HeldValue): Line[] {
+export function nearestLines({ path, name, unit, value = NaN, ...of }: HeldValue): Line[] {
+  const { nearest, inputs = [] } = of;
   if (nearest === undefined || nearest === null) return [];
   const own = unknownName({ path, unknown: name });
+  const ends = inputs.map(
+    ({ path, name: unknown, value, end }) =>
+      t`${unknownName({ path, unknown })} ${end === 'max' ? 'up' : 'down'} to ${quantityText(value, 'V')}`,
+  );
+  const [given, asked] = [apartText(nearest, value, unit), apartText(value, nearest, unit)];
+  // Two values that read the same are told by how far they are apart.
+  const further = `${quantityText(Math.abs(value - nearest), unit, 2)} ${nearest > value ? 'less' : 'more'}`;
   return [
-    t`The circuit gives ${own} ${nearest > value ? 'down' : 'up'} to ${apartText(nearest, value, unit)}.`,
-    t`The table error allows ${apartText(value, nearest, unit)}.`,
+    t`The circuit gives ${own} ${nearest > value ? 'down' : 'up'} to ${given}${ends.length ? t` with ${andLines(ends)}` : []}.`,
+    t`The table error allows ${asked === given ? further : asked}.`,
   ];
 }
 

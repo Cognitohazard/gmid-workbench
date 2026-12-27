@@ -115,6 +115,61 @@ describe('a requirement beside a required voltage that is just missed', () => {
     expect(run(stages({ checks: [atLeast('gm2', 1.29e-3)] })).verdict).toBe('non-compliant');
   });
 
+  it('leaves it borderline where the error of the table can take the voltage further inside', () => {
+    // V(out) is 10 µV below the end, and the error moves the end by up to 0.4 mV. M1.gm / M1.gds is 82.6 at the end, and
+    // 0.3 mV further inside it is 2 less.
+    const atLeastGain = (rhs: number) =>
+      stages({
+        required: { 'V(out)': 0.2154 },
+        equations: [{ name: 'a1', expr: 'M1.gm / M1.gds', unit: '1' }],
+        checks: [atLeast('a1', rhs)],
+      });
+    expect(run(atLeastGain(84)).verdict).toBe('borderline');
+    const { verdict, failed } = run(atLeastGain(86));
+    expect(verdict).toBe('non-compliant');
+    expect(failsOf(failed.find((i) => i.name === 'a1')!)!.tableError!.error).toBeGreaterThan(1.5);
+  });
+
+  it('keeps the voltage on a table that is off by its error, and finds the input again', () => {
+    // M2 has a length between two stored ones, so its current has an error. At V(out) = 0.232 V, V(x) and the input
+    // follow from that current, and the error of M1.gm is more than twice the one with the same input.
+    const between = (rhs: number) =>
+      stages({
+        transistors: [
+          sized('M1', 'x in gnd gnd', { W: 1e-5 }),
+          sized('M2', 'out x gnd gnd', { W: 1.5e-6, L: 3.5e-7 }),
+        ],
+        elements: [resistor('R1', 'x', 4e4), resistor('R2', 'out', 2e3)],
+        required: { 'V(out)': 0.2312 },
+        checks: [atLeast('gm1', rhs)],
+      });
+    expect(run(between(3.5e-4)).verdict).toBe('borderline');
+    expect(run(between(1e-3)).verdict).toBe('non-compliant');
+  });
+
+  it('is judged there too where it has a number at the required voltage', () => {
+    // With 1.5 V, M2 needs a V(x) of 1.5002 V for a V(out) of 0.22978 V, and M2.gm follows from it. The circuit gives
+    // V(out) down to 0.229836 V, where M2.gm is 1.3721 mS.
+    const atSupply = (rhs: number) =>
+      stages({
+        imposed: { vdd: 1.5, in: 'find' },
+        required: { 'V(out)': 0.22978 },
+        checks: [atLeast('gm2', rhs)],
+      });
+    const near = run(atSupply(1.3735e-3));
+    expect(near.verdict).toBe('borderline');
+    expect(near.failed.map((i) => [i.name, i.cause.kind])).toEqual([
+      ['V(x)', 'impossible'],
+      ['gm2', 'fails'],
+    ]);
+    expect(near.said).toContain('The circuit gives V(out) down to 0.2298 V.');
+    expect(near.said).toMatch(/The table error allows 5\d µV less\./);
+    expect(near.said).toContain('gm2 misses by less than the error of the table.');
+    const clear = run(atSupply(1.385e-3));
+    expect(clear.verdict).toBe('non-compliant');
+    expect(clear.said).toContain('gm2 is calculated at V(out) = 0.2298 V.');
+  });
+
   it('decides nothing where it is advisory', () => {
     const { verdict, failed } = run(stages({ checks: [atLeast('gm2', 1, 'advisory')] }));
     expect(verdict).toBe('borderline');
@@ -130,6 +185,31 @@ describe('a requirement beside a required voltage that is just missed', () => {
     expect(verdict).toBe('non-compliant');
     expect(said).toContain('The region check of transistor M2 fails.');
     expect(said).toContain('The region check of transistor M2 is calculated at V(out) = 0.2154 V.');
+  });
+
+  it('names the input that would have to pass a supply for a nearer voltage', () => {
+    // M2 as a switch takes V(out) down towards V(s), and further with a higher gate. The length has a large error.
+    const pair = (name: string, nodes: string) => sized(name, nodes, { L: 7e-7 });
+    const load = (nodes: string) => ({ ...sized('', ''), ...wired('', 'p', nodes) });
+    const ota: Partial<FileSheet> = {
+      ports: ['inn'],
+      imposed: { vdd: 1.8, inp: 0.9 },
+      transistors: [
+        pair('M1', 'x inp s gnd'),
+        pair('M2', 'out inn s gnd'),
+        { ...load('x x vdd vdd'), name: 'M3' },
+        { ...load('out x vdd vdd'), name: 'M4' },
+      ],
+      elements: [{ name: 'I1', kind: 'I', value: 2e-5, between: ['s', 'gnd'] }],
+      feedback: { out: 'inn' },
+      required: { 'V(out)': 0.332 },
+      equations: [{ name: 'gm1', expr: 'M1.gm', unit: 'S' }],
+      checks: [atLeast('gm1', 1)],
+    };
+    const { verdict, said } = run(ota);
+    expect(verdict).toBe('non-compliant');
+    expect(said).toContain('The circuit gives V(out) down to 0.335 V with V(inn) up to 1.8 V.');
+    expect(said).toContain('gm1 is calculated at V(out) = 0.335 V.');
   });
 
   it('is judged at an end of the operating range too', () => {

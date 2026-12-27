@@ -78,13 +78,6 @@ export const asWritten = (design: HeldDesign): HeldDesign => ({
   complete: true,
 });
 
-/** The design that such a sheet gave in the run `sized`, held on the same tables. */
-export function heldFrom(design: HeldDesign, sized: SheetResult): HeldDesign {
-  const { doc, unrecorded } = sizedDesign(design.written, sized);
-  const sheet = boundByPath(withoutRange(doc));
-  return { ...design, sheet, sized, complete: !unrecorded.length };
-}
-
 /** A sheet without its operating range and with the table of each of its devices. */
 function withTables(
   doc: LinedSheet,
