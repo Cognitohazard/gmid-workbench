@@ -2,7 +2,8 @@
 // more than once in the range that is searched, and a circuit of known sizes can have several operating points.
 // Only the finished calculation shows what holds at each of them. So the sheet is calculated once more from each
 // other start. This moves nothing to make a requirement hold, because each solution meets the relation of every
-// search. Pure; zero DOM.
+// search. Among solutions with other sizes that meet everything, the goal of the sheet decides. It never decides
+// between two operating points of the same sizes, because the circuit does that. Pure; zero DOM.
 //
 // A requirement is read as its numbers say, without the error of the table (borderline.ts). A sweep and a map
 // do not calculate that error, and they have to take the same solution as the sheet.
@@ -32,13 +33,16 @@ import {
   type ListedPoint,
   type MeasuredMiss,
   type Miss,
+  type NoNumberAt,
   type OtherValue,
   type PointsStanding,
   type SheetResult,
 } from './types';
 
-/** The most other parts of a range that are calculated. A sheet that has more keeps its first solution. */
+/** The most other solutions that are calculated. */
 const MOST_OTHERS = 8;
+/** Two values of one search that are closer than this, as a part of a whole, are the same. */
+const SAME_VALUE = 1e-5;
 
 /** What does not hold in a design, and which of its items have no number, each by its key. */
 interface Standing {
@@ -46,10 +50,10 @@ interface Standing {
   readonly open: ReadonlySet<string>;
 }
 
-/** A solution with how it stands. All but the first one name the param whose search was changed. */
-interface Tried extends Standing {
-  readonly solution: Solution;
-  readonly param?: string;
+/** A solution with how it stands, and the part of its range that each search was sent to that was changed for it,
+ *  in the order of the searches. */
+interface Tried extends Standing, Design {
+  readonly parts: StartIn;
 }
 
 /** The order in which a reader is told what does not hold. */
@@ -116,6 +120,8 @@ export function standingOf(
 interface Choice extends Asked {
   /** The same sheet with the sizes of a design held. Undefined where the design has no size that the tool found. */
   readonly withSizes: (design: SheetResult) => Sized | undefined;
+  /** The places of the results that the goal of the sheet prefers. */
+  readonly preferred: (of: readonly SheetResult[]) => readonly number[];
 }
 
 interface Asked {
@@ -155,18 +161,22 @@ export function chosenSolution(
   { isHeld, isTrial }: { readonly isHeld?: boolean; readonly isTrial?: boolean },
 ): SheetResult {
   const { first, resultOf, withSizes } = choice;
+  /** The result of a design where its other operating points are known, and are asked for with `isAsked`. */
+  const amongPoints = ({ res, solution }: Design, isAsked: boolean): SheetResult => {
+    const { untried } = solution;
+    const sized = isAsked || (untried && !isHeld) ? withSizes(res) : undefined;
+    if (sized) return atSizes({ res, solution }, choice, sized);
+    const isKnown = !untried || untried.names.some((x) => solution.valueOf(x) === undefined);
+    return first.points || isKnown
+      ? res
+      : besideUntried({ res, solution }, choice, { ...choice, untried });
+  };
   const { res, solution }: Taken = first.points
     ? atPoint(choice, first.points)
     : isHeld
       ? { res: resultOf(first), solution: first }
-      : atValue(choice);
-  if (!solution) return res;
-  const design = { res, solution };
-  const { untried } = solution;
-  const sized = isHeld || (isTrial && !untried) ? undefined : withSizes(res);
-  if (sized) return atSizes(design, choice, sized);
-  const isKnown = !untried || untried.names.some((x) => solution.valueOf(x) === undefined);
-  return first.points || isKnown ? res : besideUntried(design, choice, { ...choice, untried });
+      : atValues(choice, (design) => amongPoints(design, true));
+  return solution ? amongPoints({ res, solution }, !isHeld && !isTrial) : res;
 }
 
 /** A design at the only operating point that was found, where not every value of the voltages `untried` was tried.
@@ -498,37 +508,119 @@ function suppliedIn({ nodes }: SheetResult): number | undefined {
   return given?.length ? given.reduce((sum, i) => sum + i, 0) : undefined;
 }
 
+/** Every solution of a sheet, up to a fixed number of others: the first one, then those with one search changed, then
+ *  those with two, and so on. A search is changed only after the ones before it, so each combination comes once. */
+function solutionsOf({ first, resultOf, solve }: Pick<Choice, 'first' | 'resultOf' | 'solve'>): {
+  all: Tried[];
+  isMore: boolean;
+} {
+  const at = (solution: Solution, parts: StartIn): Tried => {
+    const res = resultOf(solution);
+    return { solution, res, parts, ...standingOf(res.items ?? []) };
+  };
+  const all = [at(first, new Map())];
+  // The list grows while the loop runs, so each solution gives those with one change more.
+  for (const { solution, parts } of all)
+    for (const [param, part] of solution.otherParts([...parts.keys()].at(-1))) {
+      if (all.length > MOST_OTHERS) return { all, isMore: true };
+      const changed = new Map([...parts, [param, part]]);
+      const other = solve(changed);
+      const value = other.valueOf(param);
+      // A relation can also cross its target in a jump, which is no solution.
+      if (value !== undefined && !isSameValue(value, solution.valueOf(param)!))
+        all.push(at(other, changed));
+    }
+  return { all, isMore: false };
+}
+
 /**
- * The design is the first solution at which everything holds. If there is none, it is the first one at which
- * each transistor is in its region, each current source has at least 0 V across it and each value is in its
- * range, and else the first of all. One at which something more has no number is not taken. One search is
- * changed at a time. Its other values stand with the one that is taken (SolveRange.others).
+ * The design among the solutions of a sheet, where its searches can end at several values. It is the one that the
+ * goal of the sheet prefers, among those at which everything holds. Where the goal is the same, it is the one with
+ * the lowest values. A solution whose circuit can be at another operating point that passes too (`amongPoints`) is
+ * not compared by the goal. If all of them are so, the first one stands, because only a requirement can choose.
+ *
+ * If nothing passes, it is the solution that misses the fewest (leastMissed). One at which something more than at the
+ * first one has no number is never taken. The other values stand with the design (SolveRange.others).
  */
-function atValue({ first, resultOf, solve }: Choice): Design {
-  const res = resultOf(first);
-  const design = { res, solution: first };
-  const own: Tried = { solution: first, ...standingOf(res.items ?? []) };
-  if (!own.misses.length) return design;
-  const parts = first.otherParts();
-  if (!parts.length || parts.length > MOST_OTHERS) return design;
-  const others = parts.flatMap(([param, part]): Tried[] => {
-    const solution = solve(new Map([[param, part]]));
-    const at = standingOf(resultOf(solution).items ?? []);
-    return [...at.open].every((i) => own.open.has(i)) ? [{ solution, ...at, param }] : [];
-  });
-  if (!others.length) return design;
-  const isDesign = (t: Tried): boolean => t.misses.every((m) => m.kind === 'requirement');
-  const all = [own, ...others];
-  const one = all.find((t) => !t.misses.length) ?? all.find(isDesign) ?? own;
-  /** The values that `param` has in the solutions that were not taken. */
+export function atValues(
+  choice: Pick<Choice, 'first' | 'resultOf' | 'solve' | 'preferred'>,
+  amongPoints: (design: Design) => SheetResult,
+): Design {
+  const { all, isMore } = solutionsOf(choice);
+  const [own] = all;
+  if (all.length === 1) return own;
+  const isWhole = ({ open }: Standing): boolean => [...open].every((i) => own.open.has(i));
+  const isPassing = (t: Standing): boolean => !t.misses.length && isWhole(t);
+  const passing = all.filter(isPassing);
+  const fewest = Math.min(...passing.map(({ open }) => open.size));
+  const met = passing.filter(({ open }) => open.size === fewest);
+  const several = met.filter(
+    (t) => met.length > 1 && !isPassing(standingOf(amongPoints(t).items ?? [])),
+  );
+  const alone = met.filter((t) => !several.includes(t));
+  const best = choice.preferred(alone.map(({ res }) => res)).map((i) => alone[i]);
+  const params = [...new Set(all.flatMap(({ parts }) => [...parts.keys()]))];
+  const one = lowest(best, params) ?? met[0] ?? leastMissed(all.filter(isWhole));
+  const breaksAt = (t: Tried): OtherValue['breaks'] =>
+    t.misses[0] ??
+    noNumberAt(t.res.items ?? [], one.open) ??
+    (several.includes(t) ? { kind: 'several-points' } : undefined);
+  /** The other values of `param`, beside the design in all other searches. */
   const besides = (param: string): OtherValue[] =>
-    [own, ...others.filter((t) => t.param === param)].flatMap((t) => {
-      const value = t.solution.valueOf(param);
-      const [breaks] = t.misses;
-      return t === one || value === undefined ? [] : [{ value, ...(breaks ? { breaks } : {}) }];
-    });
-  const params = one.param === undefined ? new Set(others.map((t) => t.param!)) : [one.param];
-  let { solution } = one;
-  for (const param of params) solution = solution.withOthers(param, besides(param));
-  return { res: resultOf(solution), solution };
+    all
+      .filter((t) => t !== one && params.every((p) => p === param || isSamePart(t, one, p)))
+      .flatMap((t) => {
+        const value = t.solution.valueOf(param);
+        const breaks = breaksAt(t);
+        return value === undefined ? [] : [{ value, ...(breaks ? { breaks } : {}) }];
+      })
+      .sort((a, b) => a.value - b.value);
+  const solution = one.solution.withOthers({
+    values: new Map(params.map((param) => [param, besides(param)])),
+    ...(isMore ? { moreThan: MOST_OTHERS } : {}),
+  });
+  return { res: choice.resultOf(solution), solution };
+}
+
+/** Whether two values that a search found are one, within the accuracy of a search. */
+const isSameValue = (a: number, b: number): boolean =>
+  Math.abs(a - b) <= SAME_VALUE * Math.max(Math.abs(a), Math.abs(b));
+
+/** Whether the search of `param` was sent to the same part of its range for two solutions. */
+const isSamePart = (a: Tried, b: Tried, param: string): boolean =>
+  a.parts.get(param)?.[0] === b.parts.get(param)?.[0];
+
+/** The first solution that misses the fewest of its regions, its current sources and its typed ranges, and of these
+ *  the first that misses the fewest requirements. */
+const leastMissed = (of: readonly Tried[]): Tried => {
+  const limits = ({ misses }: Tried): number =>
+    misses.filter((m) => m.kind !== 'requirement').length;
+  return of.reduce((least, t) =>
+    (limits(t) - limits(least) || t.misses.length - least.misses.length) < 0 ? t : least,
+  );
+};
+
+/** The solution with the lowest values of `params`, where the first param counts first. */
+const lowest = (of: readonly Tried[], params: readonly string[]): Tried | undefined =>
+  of.reduce<Tried | undefined>((least, t) => {
+    if (!least) return t;
+    for (const param of params) {
+      const [a, b] = [t, least].map(({ solution }) => solution.valueOf(param) ?? NaN);
+      if (Number.isFinite(a - b) && !isSameValue(a, b)) return a < b ? t : least;
+    }
+    return least;
+  }, undefined);
+
+/** What has no number in a result: a transistor outside its table, else a value that was not found, else the first by
+ *  name. `known` has no number at the design either, so only a value that was not found counts of it. */
+function noNumberAt(items: readonly Item[], known: ReadonlySet<string>): NoNumberAt | undefined {
+  const isOutside = (i: Item): boolean => i.status === 'failed' && i.cause.kind === 'outside-table';
+  const isSearch = (i: Item): boolean => i.status === 'failed' && i.kind === 'search';
+  const open = items
+    .filter((i) => standingOf([i]).open.size && (isSearch(i) || !known.has(keyOf(i))))
+    .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
+  const one = open.find(isOutside) ?? open.find(isSearch) ?? open[0];
+  if (!one) return undefined;
+  const at = { kind: one.kind, path: one.path, name: one.name };
+  return { kind: 'no-number', at, ...(isOutside(one) ? { isOutside: true } : {}) };
 }

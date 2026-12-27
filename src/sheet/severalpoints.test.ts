@@ -346,7 +346,8 @@ describe('a circuit with several operating points', () => {
 
     it.each([
       ['a voltage', free({ required: { 'V(a)': 0.3 } }), 0.3],
-      ['a gm/ID', free({}, { gm_id: 14 }), 0.528],
+      // The balanced latch takes a larger width and more current, so the goal of the sheet does not take it.
+      ['a gm/ID', free({}, { gm_id: 14 }), 1.182],
       ['a current', free({}, { id: 1.5e-5 }), 0.45],
       ['the sum of two currents', free({ required: { 'M1.id + M2.id': 2.36e-5 } }), 0.61],
       ['a voltage between two nodes', free({ required: { 'V(a) - V(b)': 0.9 } }), 1.2],
@@ -367,8 +368,9 @@ describe('a circuit with several operating points', () => {
       const own = run(free({}, { W: 'M1.id/10' }));
       expect(own.designPoint!.verdict).toBe('compliant');
       expect(own.operatingPoints!.points).toHaveLength(3);
-      // The mirrored point has the same sum.
-      const sum = run(free({}, { W: '(M1.id + M2.id)/20' }));
+      // The mirrored point has the same sum. The requirement leaves out the balanced latch, which has another width.
+      const uneven = { checks: [required('V(a) + V(b)', '>=', 1.2)] };
+      const sum = run(free(uneven, { W: '(M1.id + M2.id)/20' }));
       expect(sum.designPoint!.verdict).toBe('undetermined');
       expect(sum.operatingPoints!.points).toHaveLength(3);
       expect(passes(sum)).toBe(2);
@@ -382,7 +384,8 @@ describe('a circuit with several operating points', () => {
     it('says that the circuit leaves the one where the tool found them', () => {
       const leaves = (file: Partial<FileSheet>) =>
         runSheet(linesOf(file), n, byName).leavesPoint ?? false;
-      expect(leaves(free({}, { gm_id: 14 }))).toBe(true);
+      const balanced = { checks: [required('V(a)', '<=', 0.6)] };
+      expect(leaves(free(balanced, { gm_id: 14 }))).toBe(true);
       expect(leaves(free({ required: { 'V(a)': 0.3 } }))).toBe(false);
     });
 

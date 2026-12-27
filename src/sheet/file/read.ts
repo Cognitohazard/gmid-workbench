@@ -588,19 +588,21 @@ function linesOfFile(
     if (fault.why === 'find') notYet.set(String(path), { ...place, message });
     else report(place, message);
   }
-  const goal = file.goal as { min?: Expression; max?: Expression } | undefined;
+  const goal = file.goal as { min?: Expression; max?: Expression } | 'none' | undefined;
+  const ends = goal === 'none' ? undefined : goal;
   const searched = searchedLength(whole);
-  if (goal && !isFollowed(whole, goal.min ?? goal.max, searched)) later(file, 'goal');
-  if (searched === undefined) return { lines: whole, ...others() };
+  if (ends && !isFollowed(whole, ends.min ?? ends.max, searched)) later(file, 'goal');
+  const read: LinedSheet = goal === 'none' ? { ...whole, goal } : whole;
+  if (searched === undefined) return { lines: read, ...others() };
   const { for: inputs = '', values = {} } = file.found ?? {};
   const found = Object.hasOwn(values, searched) && { value: values[searched], for: inputs };
-  const params = whole.params.map((p): SheetVar => {
+  const params = read.params.map((p): SheetVar => {
     if (p.name !== searched) return p;
     const { open: _, ...rest } = p;
-    const prefer = goal?.max === searched ? 'max' : 'min';
+    const prefer = ends?.max === searched ? 'max' : 'min';
     return { ...rest, prefer, ...(found ? { found } : {}) };
   });
-  return { lines: { ...whole, params }, ...others() };
+  return { lines: { ...read, params }, ...others() };
 }
 
 /** Whether a goal on `expr` is one that the calculation follows. It is where it names the length that the

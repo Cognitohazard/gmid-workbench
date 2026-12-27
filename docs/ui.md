@@ -830,6 +830,11 @@ it.` The balance of the currents at a node reads `0.7 V meets KCL at node out to
   gives that reason and no advice: `33.6 µA meets P1 too, but M1 is not in saturation there.` A requirement
   reads `20 µA meets Rin too, but noise is 5.2 nV there, and its limit is 5 nV.` An ideal current source reads
   `8.83 µA meets P1 too, but the source i2 would need less than 0 V across it there.`
+- The line also names what has no number at the other value. It reads `2.77 µA meets Pq too, but the tool finds
+  no V(o) there.` or `5.67 µA meets P1 too, but transistor M1 is outside its table there.` If the circuit can be
+  at more than one operating point there, the line ends with `but the circuit has several operating points there.`
+- The tool compares up to 8 other combinations of values. With more, the notes of the sheet say `More than 8 other
+  combinations meet the targets. 8 of them were compared.`
 - It never says that there is no further value, because the tool reads only some points of the range.
 - For a value in a block, the line stands in the notes of the sheet and names the value:
   `Narrow the range of I1 to take it.` A copied result names it at the start of its note.

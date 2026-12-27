@@ -1763,9 +1763,8 @@ export interface SolveRange {
   /** Where the param landed, where that is outside the author's range: a root the wiring's range
    *  holds and the author's does not. */
   outside?: number;
-  /** The other values in the author's range at which its relation holds, the lowest first. They are known
-   *  only where the two ends of the range did not bracket a solution, so that the search read values
-   *  between them. There can be more, because it reads only some. */
+  /** The other values in its range at which its relation holds, the lowest first. There can be more, because
+   *  only some points of the range are read. */
   others?: OtherValue[];
   /** What the other values meet: a law, or the two sides of the relation in a sheet that writes it itself.
    *  It is there where they are. */
@@ -1779,9 +1778,26 @@ export interface OtherValue {
   value: number;
   /** What does not hold there: a transistor is outside the region that it must be in, an ideal current source
    *  has less than 0 V across it, a value that follows from this one misses its range, or a critical
-   *  requirement fails. The device, the source and the param
-   *  go by their paths in the circuit. */
-  breaks?: Miss;
+   *  requirement fails. The device, the source and the param go by their paths in the circuit. Where all of
+   *  this holds, something has no number there that has one in the design, or the circuit can also be at
+   *  another operating point. */
+  breaks?: Miss | NoNumberAt | { kind: 'several-points' };
+}
+
+/** What has no number at one of several solutions. */
+export interface NoNumberAt {
+  kind: 'no-number';
+  at: ItemRef;
+  /** It is a transistor outside its table. */
+  isOutside?: true;
+}
+
+/** The other solutions of a sheet, as one of them is calculated. */
+export interface OtherSolutions {
+  /** The other values of each search, by the path of its param. */
+  readonly values: ReadonlyMap<string, readonly OtherValue[]>;
+  /** There are more of them than this number, which is how many were calculated. */
+  readonly moreThan?: number;
 }
 
 /** What does not hold in a design. */
@@ -1988,6 +2004,32 @@ export function devicesIn<T>(
 ): T[] {
   const out = res.sizing ? f(res.sizing, path || 'givens') : [];
   for (const c of res.blocks ?? []) out.push(...devicesIn(c, f, childPath(path, c.name)));
+  return out;
+}
+
+/** A transistor that a run sized, by path as findings name it. */
+export interface SizedTransistor {
+  readonly device: string;
+  readonly W: number;
+  readonly L: number;
+  /** The quantities that its table gave (SheetBlockReport.point). Absent for a block of a run that did not
+   *  keep them (RunOptions.operatingPoint). */
+  readonly point?: Record<string, number>;
+}
+
+/** Every transistor that the run `base` sized. */
+export function sizedDevices(base: SheetResult): SizedTransistor[] {
+  const out: SizedTransistor[] = [];
+  const walk = (reports: readonly SheetBlockReport[] | undefined, path: string): void => {
+    for (const rep of reports ?? []) {
+      const at = childPath(path, rep.name);
+      const { sizing, point } = rep;
+      if (sizing?.ok)
+        out.push({ device: at, W: sizing.W, L: sizing.L, ...(point ? { point } : {}) });
+      walk(rep.blocks, at);
+    }
+  };
+  walk(base.blocks, '');
   return out;
 }
 

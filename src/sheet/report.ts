@@ -116,7 +116,7 @@ import {
   splitProvide,
   addressOf,
   type CheckResult,
-  type OtherValue,
+  type OtherSolutions,
   type SheetBlockReport,
   type SheetResult,
   type SheetVar,
@@ -210,8 +210,8 @@ export interface Standing {
   /** The failures, in the order the solve met them. */
   readonly failed: readonly Failed[];
   readonly pairs: ReadonlyMap<string, PairNames>;
-  /** The other values that a search found for a param (SolveRange.others). */
-  readonly others: ReadonlyMap<string, readonly OtherValue[]>;
+  /** The other solutions, where the sheet has several. */
+  readonly others?: OtherSolutions;
   /** The voltages of known sizes for which not every value could be tried. */
   readonly untried?: Untried;
   /** Why the operating point that was found is not the design. Its voltages keep their values. */
@@ -1397,13 +1397,14 @@ export class Report {
 
   /** The other values of a param at which its relation holds, with what they meet (SolveRange.others). */
   private othersOf(path: string, { p, lhs, rhs }: Solved): OtherValues {
-    const others = this.on.others.get(path + p.name);
+    const others = this.on.others?.values.get(path + p.name);
     if (!others?.length) return {};
     const target = lawBehind(this.pass.of.circuit, path, p.name) ?? ([lhs, rhs] as const);
     return { others: [...others], target };
   }
 
-  /** The result with a note for each param of the sheet that has other values (SolveRange.others). */
+  /** The result with a note for each param of the sheet that has other values (SolveRange.others), and for
+   *  solutions that were not calculated. */
   private withOtherValues(
     res: SheetResult,
     { path }: CircuitLevel,
@@ -1419,6 +1420,15 @@ export class Report {
       const message = lines.map(lineText).join(' ');
       return [{ rule: 'sheet-other-value', severity: 'info', message, location: p.name }];
     });
+    const { moreThan } = this.on.others ?? {};
+    if (!path && moreThan !== undefined)
+      notes.push({
+        rule: 'sheet-other-value',
+        severity: 'info',
+        message:
+          `More than ${moreThan} other combinations meet the targets. ` +
+          `${moreThan} of them were compared.`,
+      });
     return notes.length ? { ...res, warnings: [...res.warnings, ...notes] } : res;
   }
 

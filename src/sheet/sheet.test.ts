@@ -2371,7 +2371,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     const res = evaluated(mk('sqrt(x - 1)', ['y', 5]), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(searchSaid(res)).toEqual([
-      'The tool found no x that meets y = 5. It is closest at x = 10, where y is 3. The tool read 16 ' +
+      'The tool found no x that meets y = 5. It is closest at x = 10, where y is 3. The tool read 24 ' +
         'values from 0 to 10, the range of x in the sheet. Below 1, y gives no number. Widen the range of x.',
     ]);
   });
@@ -3026,11 +3026,12 @@ describe('values to find — what the search guarantees', () => {
   });
 
   it('claims no proof where a range holds an even number of roots', () => {
-    // Two roots, 0.51 and 0.55. The search reads x = 0.5 and x = 0.5625, and the relation has one sign at both.
-    const res = evaluated(one('(x - 0.51)*(x - 0.55)', 0, 0, 1), dev);
+    // Two roots, 0.525 and 0.535, in a dip between x = 0.515 and x = 0.545. The search reads x = 0.5 and x = 0.5625,
+    // and the relation only rises from one point that it reads to the next.
+    const res = evaluated(one('min(1 + x, 100*abs(x - 0.53) - 0.5)', 0, 0, 1), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     const [said] = searchSaid(res);
-    expect(said).toMatch(/ It is closest at x = 0\.5, where y is 5e-4, and goal is 0\./);
+    expect(said).toMatch(/ It is closest at x = 0, where y is 1, and goal is 0\./);
     expect(said).not.toMatch(/no solution|prove/);
   });
 

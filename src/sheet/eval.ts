@@ -48,6 +48,7 @@ import {
 import { openCapacitances } from './capacitance';
 import { nameInFile } from './meaning';
 import { countedIn } from './count';
+import { preferredOf } from './goal';
 import { givenBy, type CircuitGraph } from './graph';
 import { treeOf } from './structure';
 import { valuesAt, type Pass } from './calculate';
@@ -68,6 +69,7 @@ import { lawIn, namesAt } from './laws';
 import { boundsIn } from './directions';
 import { withItems } from './report';
 import {
+  atValues,
   chosenSolution,
   itemPath,
   listedIn,
@@ -689,8 +691,9 @@ function evaluateNode(
       isSize: (param) => !open.has(param),
     };
   };
+  const preferred = (of: readonly SheetResult[]): number[] => preferredOf(stated, of);
   const res = chosenSolution(
-    { first, resultOf, solve, leaves, withSizes },
+    { first, resultOf, solve, leaves, withSizes, preferred },
     { isHeld: opts.cornerCheck, isTrial: opts.trial },
   );
   return leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res;
@@ -854,7 +857,15 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
       values: {},
     };
   }
-  const solution = solveTree(run);
+  const { solution } = atValues(
+    {
+      first: solveTree(run),
+      resultOf: (of) => resultOfSolution(run, undefined, of),
+      solve: (parts) => solveTree({ ...run, options: { ...run.options, parts } }),
+      preferred: (of) => preferredOf(stated, of),
+    },
+    ({ res }) => res,
+  );
   const { pass } = solution.report;
   const reads = readsOf(pass);
   const { res } = solution.report.at('');

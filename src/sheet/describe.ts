@@ -854,6 +854,15 @@ function missText(b: NonNullable<OtherValue['breaks']>): Line {
         return t`${itemName(b.at)} fails there`;
       return t`${nm(childPath(b.at.path.join(PATH_SEP), text.lhs))} is ${quantityText(lhs, unit)} there, and its limit is ${quantityText(rhs, unit)}`;
     }
+    case 'no-number': {
+      const what = itemName(b.at);
+      if (b.isOutside) return t`${what} is outside its table there`;
+      return b.at.kind === 'search'
+        ? t`the tool finds no ${what} there`
+        : t`${what} has no number there`;
+    }
+    case 'several-points':
+      return t`the circuit has several operating points there`;
   }
 }
 

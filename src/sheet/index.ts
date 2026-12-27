@@ -135,6 +135,7 @@ export type { HeldNodes, LooseNode, MovedNode } from './loose';
 export type { TypedMove, WeakValue } from './weak';
 export { CURRENT_ERROR, type Move, type NodeMoves } from '../smallsignal/moves';
 export * from './sensitivity';
+export { gateArea, supplyCurrent } from './goal';
 export * from './properties';
 export * from './spice';
 export { SIMULATORS, spiceNumber, type Simulator } from './simulators';

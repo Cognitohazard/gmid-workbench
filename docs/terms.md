@@ -235,6 +235,12 @@ The full circuit is the circuit as the sheet states it. Each verdict, check and 
 about the full circuit. See
 [A declared simplification](sheet-format.md#a-declared-simplification-simplifications).
 
+## Goal
+
+The goal decides between several designs of one sheet that meet every target. By default, it is the
+smallest supply current times gate area. The file writes `goal`, and `"none"` switches it off. See
+[Several values that meet a target](sheet-format.md#several-values-that-meet-a-target).
+
 ## Headroom
 
 The headroom of a transistor is its drain-source voltage less its V_DSAT. It is positive in

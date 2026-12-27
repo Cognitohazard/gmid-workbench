@@ -3,7 +3,6 @@
   // that was found, and the most room. Pointing at a place calculates its design, and a click writes the
   // two values into the sheet. Pointing at an edge says which requirement fails there first.
   import {
-    GOAL,
     choiceText,
     gateArea,
     paramLabelOf,
@@ -24,6 +23,7 @@
   } from './MapPlot.svelte';
   import type { MapHost } from './mapHost.svelte';
   import {
+    GATE_AREA,
     alsoText,
     areaText,
     colourText,
@@ -107,7 +107,7 @@
         ? [
             {
               kind: 'smallest' as const,
-              name: `smallest ${GOAL}`,
+              name: `smallest ${GATE_AREA}`,
               help: CONTROL_HELP.mapSmallest,
               ...map.smallest,
             },
@@ -123,7 +123,8 @@
 
   const coloured = $derived.by((): (MapColour & { unit?: string; name: string }) | undefined => {
     if (!map || !colour) return undefined;
-    if (colour === GOAL) return map.area && { name: GOAL, of: (p) => p.area, span: map.area };
+    if (colour === GATE_AREA)
+      return map.area && { name: GATE_AREA, of: (p) => p.area, span: map.area };
     const k = map.results.findIndex((r) => r.name === colour);
     const { name, unit, span } = map.results[k] ?? {};
     return name !== undefined && span ? { name, unit, of: (p) => p.values[k], span } : undefined;
@@ -242,7 +243,7 @@
               <tr>
                 <td></td>
                 {#each names as name, k (k)}<th scope="col">{name}</th>{/each}
-                <th scope="col">{GOAL}</th>
+                <th scope="col">{GATE_AREA}</th>
                 <th scope="col" title={CONTROL_HELP.mapRoom}>room</th>
                 <td></td>
               </tr>

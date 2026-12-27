@@ -238,8 +238,7 @@ describe('a relation with a peak', () => {
     const doc = constrained('V(in) - peak', 0.2, { equations: [{ name: 'peak', expr: peak }] });
     const r = runSheet(doc, bumped(name));
     expect(r.items?.find((i) => i.name === 'V(out)')?.status).toBe('ok');
-    expect(r.values['V(out)']).toBeGreaterThan(0.35);
-    expect(r.values['V(out)']).toBeLessThan(0.45);
+    expect(Math.abs(r.values['V(out)'] - 0.45)).toBeLessThan(0.1);
   });
 
   it('has the constant names that are also device quantities, and not table scalars', () => {

@@ -430,7 +430,7 @@ export function resultRows(one: Design, other: Design, isOneSheet: boolean): Res
     ...(isOneSheet ? [] : rangeRows(one, other)),
     numberRow(
       'supply current',
-      numbers((result, { counted: { file, lines } }) => supplyCurrent(file, lines, result)),
+      numbers((result, { counted: { lines } }) => supplyCurrent(lines, result)),
       (v) => escapeHtml(formatDisplay(v, 'A', undefined)),
     ),
     numberRow(

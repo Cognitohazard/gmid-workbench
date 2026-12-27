@@ -2,7 +2,6 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  GOAL,
   WITHHELD_NAME,
   choiceMap,
   groupDevices,
@@ -18,6 +17,7 @@ import { generateDemoDevice } from '../../src/demo';
 import { linesOfFile, oneTransistor } from '../../src/sheet/file/file.fixtures';
 import type { FileCheck, FileSheet } from '../../src/sheet/file';
 import {
+  GATE_AREA,
   alsoText,
   areaText,
   axisWords,
@@ -142,7 +142,7 @@ describe('the numbers of a design', () => {
   });
   it('writes a colour in the unit of the requirement on that result', () => {
     expect(colourText(100, { name: 'Av', unit: 'V/V' }, words)).toBe('40\u00a0dB');
-    expect(colourText(2e-12, { name: GOAL }, words)).toBe('2.00\u00a0µm²');
+    expect(colourText(2e-12, { name: GATE_AREA }, words)).toBe('2.00\u00a0µm²');
   });
 });
 
@@ -155,7 +155,7 @@ describe('a calculated place', () => {
   it('gives the value of the result that colours the map', () => {
     const [runs, plain] = [runsOf({ L_x: 1.2e-6 }), placeText(runsOf({ L_x: 1.2e-6 }), words)];
     expect(placeText(runs, words, { name: 'span', unit: 'm' })).toBe(`${plain} · span 2.4\u00a0µm`);
-    expect(placeText(runs, words, { name: GOAL })).toBe(plain);
+    expect(placeText(runs, words, { name: GATE_AREA })).toBe(plain);
     expect(placeText(runs, words, { name: 'gone' })).toBe(`${plain} · gone ${WITHHELD_NAME}`);
   });
   it('names the other requirements that fail beyond an edge', () => {
