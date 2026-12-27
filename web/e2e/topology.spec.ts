@@ -231,6 +231,41 @@ test('a choice without its tick keeps its number, and a reload keeps the tick an
   await expect(field(sp, 'Lowest gm/ID of in')).toHaveValue('6');
 });
 
+test('a gm/ID that is cleared keeps its range and its tick for the next number', async ({
+  page,
+}) => {
+  const sp = await ota(page);
+  const name = 'gm/ID of in';
+  await type(sp, `Lowest ${name}`, '8');
+  await sideTab(sp, 'design').click();
+  await typeValue(sp, name, '');
+  await expect(sp.locator('[data-file-design]')).toBeVisible();
+  await expect(valueField(sp, name)).toHaveValue('');
+  await typeValue(sp, name, '15');
+  await sideTab(sp, 'topology').click();
+  await expect(field(sp, `Lowest ${name}`)).toHaveValue('8');
+  await expect(field(sp, `Highest ${name}`)).toHaveValue('18');
+
+  // Without its tick, the row keeps its one field while it is empty, and the question waits for the number.
+  await tick(sp, name).uncheck();
+  await type(sp, name, '');
+  await expect(tick(sp, name)).not.toBeChecked();
+  await expect(line(sp)).toContainText(`1 left to set: ${name}`);
+  await line(sp).getByRole('button', { name }).click();
+  await expect(field(sp, name)).toBeFocused();
+  await type(sp, name, '14');
+  await expect(tick(sp, name)).not.toBeChecked();
+  await tick(sp, name).check();
+  await expect(field(sp, `Lowest ${name}`)).toHaveValue('8');
+
+  // Another quantity takes the place of the gm/ID and of its range.
+  await sideTab(sp, 'design').click();
+  const row = sp.locator('[data-row]', { has: page.getByLabel(name, { exact: true }) }).first();
+  await row.locator('.qtrigger').click();
+  await row.locator('.qopt[data-value="W"]').click();
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('1 left to set: W of in');
+});
+
 test('a tick that has to stay gives its reason on a click', async ({ page }) => {
   const sp = await ota(page, { 'gm/ID of in': 'find' });
   const reason = sp.locator('[data-kept]');

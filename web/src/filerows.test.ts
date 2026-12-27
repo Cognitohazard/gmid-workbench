@@ -211,6 +211,19 @@ describe('a statement that is one too many', () => {
   });
 });
 
+it('keeps the field of a gm/ID that has a range and no number', () => {
+  const M0 = ['transistors', 0, 'gm_id'];
+  const ranged = typed(complete, [[...M0, 'range', 'min'], '6'], [[...M0, 'range', 'max'], '18']);
+  const cleared = typed(ranged, [M0, '']);
+  const { left, groups } = rowsOf(cleared);
+  expect(left.map((item) => [inWords(item), item.to])).toEqual([
+    ['gm/ID of M0', 'transistors.0.gm_id'],
+  ]);
+  const [{ quantity, field }] = groups[0].rows[0].setBy;
+  expect([quantity, field.state, field.isLeft]).toEqual(['gm_id', 'empty', true]);
+  expect(typed(cleared, [M0, '12'])).toEqual(ranged);
+});
+
 it('gives the reason for each quantity that the sheet has already', () => {
   const row = rowsOf(ldo).groups[0].rows[0];
   const options = setByOptions(ldo, row, 'gm_id');

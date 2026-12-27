@@ -765,7 +765,7 @@ The side `This topology` of a sheet asks what the circuit can do with other valu
 }
 ```
 
-The result of the design is the same with and without the key. A value on `find` and an empty value have no number to keep, so the tool warns you about the key there and does not use it.
+The result of the design is the same with and without the key. If you clear the number, the key and the range wait for the next one. A value on `find` has no number to keep, so the tool warns you about the key there and does not use it.
 
 ### The entries of `requirements`
 

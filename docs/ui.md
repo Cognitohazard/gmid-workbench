@@ -610,9 +610,11 @@ transistors in the Design tab. The fields are the ones of the Design tab, so a c
 other. A gm/ID has no unit here either. `Undo` stands at the right end of the heading `Choices`, because a range has
 no field in the Design tab. The choices get more width than the targets, because each has two fields.
 
-- **The tick under `may change`** lets a choice take each value of its range. Every tick is on at first. Without its tick, the choice
-  keeps its number. The row then shows this number in one field, with `stays` behind it, and no range. The tick
-  is [stored in the design](sheet-format.md#the-entries-of-values).
+- **The tick under `may change`** lets a choice take each value of its range. Every tick is on at first. Without its
+  tick, the choice keeps its number. The row then shows this number in one field, with `stays` behind it, and no
+  range. The tick is [stored in the design](sheet-format.md#the-entries-of-values). It stays off while you clear the
+  number and type another one. The line counts the empty field as `1 left to set`, because the question needs the
+  number.
 - **A tick that has to stay** gives the reason under its row on a click. A value on `find` has no number that could
   stay. One choice has to change, because with none the question is that of `This design`.
 - **`now`** is the number of the open design. It is no field here, because it belongs to `This design`.

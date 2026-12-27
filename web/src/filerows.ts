@@ -727,11 +727,12 @@ function transistorRow(
   const width =
     tie && widthOf(file, fields, tie, [...path, 'W'], name, t.placed === undefined, places);
   const stated = QUANTITIES.filter((q) => q !== 'L' && t[q] !== undefined && !(q === 'W' && width));
-  const open = missing.flatMap(({ sheet, list, name: of, key }) =>
-    !sheet && list === 'transistors' && of === name && key !== 'L' && !stated.includes(key!)
-      ? [key!]
-      : [],
-  );
+  // A quantity that has a range and no number is missing by the name of its value.
+  const open = missing.flatMap((place) => {
+    const [list, at, key] = pathOf(file, place) ?? [];
+    const isOwn = list === 'transistors' && at === index && key !== undefined && key !== 'L';
+    return isOwn && !stated.includes(String(key)) ? [String(key)] : [];
+  });
   const field = (q: string, instead = q): FieldView =>
     fields.add([...path, q], `${qLabel(q)} of ${escapeHtml(name)}`, [...path, instead]);
   // A picked quantity takes the place of the one that the count names.
