@@ -124,3 +124,58 @@ export function stepped(
     if (!(size(moved, known) <= far)) return undefined;
   }
 }
+
+/** A circuit that is calculated again beside a known solution. `P` is one calculation of it. */
+export interface Stepped<P> {
+  /** The circuit with these values. */
+  readonly at: (values: readonly number[]) => P;
+  /** What the relation of each value misses there. */
+  readonly missesIn: (at: P) => readonly number[] | undefined;
+  /** Whether the relation of each value holds there. */
+  readonly holdsIn: (at: P) => boolean;
+  /** The range that each value stays in. */
+  readonly ranges: readonly (readonly [number, number])[];
+  readonly tolerance: Tolerance;
+}
+
+const missesOf =
+  <P>({ at, missesIn }: Stepped<P>): Misses =>
+  (values) =>
+    missesIn(at(values));
+
+/** The slopes of the relations of a circuit at a known solution, for each change beside it (foundBeside). */
+export const slopesBeside = <P>(
+  known: readonly number[],
+  circuit: Stepped<P>,
+): Slopes | undefined => {
+  const { ranges, tolerance } = circuit;
+  return slopesAt(known, missesOf(circuit), (x, i) =>
+    slopeTolerance(x, ranges[i], tolerance(x, i)),
+  );
+};
+
+/** The solution of a circuit beside the one that is known of almost the same circuit, with the calculation there,
+ *  which is the last one. Undefined where the steps don't reach a solution that lies in the ranges. */
+export function foundBeside<P>(
+  known: readonly number[],
+  circuit: Stepped<P>,
+  slopes: Slopes,
+): { readonly values: readonly number[]; readonly at: P } | undefined {
+  const { ranges, tolerance, missesIn, holdsIn } = circuit;
+  let at: P | undefined;
+  const misses: Misses = (values) => missesIn((at = circuit.at(values)));
+  /** The last calculation, where it is a solution at `values`. */
+  const solution = (values: readonly number[]) =>
+    at !== undefined &&
+    values.every((x, i) => x >= ranges[i][0] && x <= ranges[i][1]) &&
+    missesIn(at) &&
+    holdsIn(at)
+      ? { values, at }
+      : undefined;
+  const values = stepped(known, misses, slopes, tolerance);
+  const found = values && solution(values);
+  if (found) return found;
+  // Where a relation is far steeper than its slope says, a step can lead away from values that solve it already.
+  misses(known);
+  return solution(known);
+}

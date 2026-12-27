@@ -28,6 +28,7 @@
 import { nodeVoltageName, scalarScope } from '../expr';
 import type { QAWarning } from '../types';
 import { takesBias } from './bias';
+import { valuesAt, type Pass, type Trial } from './calculate';
 import { countStatements } from './count';
 import { withFingers } from './fingers';
 import { flatCircuit, statedAt } from './flat';
@@ -82,7 +83,21 @@ export interface SizedHardware {
 interface DesignPoint {
   readonly values?: Readonly<Record<string, number>>;
   readonly sizing?: SizingReport;
-  readonly blocks?: readonly SheetBlockReport[];
+  readonly blocks?: readonly (DesignPoint & Pick<SheetBlockReport, 'name'>)[];
+}
+
+/** The design point that a calculation gives, in the form of a result of it. */
+export function designPointOf(pass: Pass, path = ''): DesignPoint {
+  const level = pass.of.circuit.levels.get(path);
+  if (!level) return {};
+  if (isLine(level.at)) return { sizing: pass.sized.get(path)?.report };
+  return {
+    values: valuesAt(pass, path),
+    blocks: level.place.members.map(({ name }) => ({
+      name,
+      ...designPointOf(pass, `${path}${name}${PATH_SEP}`),
+    })),
+  };
 }
 
 /** What stays and what moves, which the wiring decides for every design of a sheet. A node, a requirement
@@ -772,6 +787,19 @@ function withRequired(
   const out = holdsAgain(sheet);
   sameStructure(out, first);
   return out;
+}
+
+/** The numbers in which a sheet differs from another one of the same structure, by the paths of their values. */
+export function numbersApart(sheet: LinedSheet, other: LinedSheet, path = ''): Trial {
+  const known = new Map(other.params.map((p) => [p.name, p.value]));
+  const own = sheet.params.flatMap(({ name, value }) =>
+    known.has(name) && !Object.is(known.get(name), value) ? [[`${path}${name}`, value]] : [],
+  );
+  const below = sheet.blocks.map(({ name, doc }, i) => {
+    const there = other.blocks[i]?.doc;
+    return doc && there ? numbersApart(doc, there, `${path}${name}${PATH_SEP}`) : {};
+  });
+  return Object.assign(Object.fromEntries(own), ...below) as Trial;
 }
 
 /** What a sized design says about each gate that stays at its voltage of the design point. */

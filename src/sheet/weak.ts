@@ -8,9 +8,9 @@ import { largestFirst } from '../smallsignal/moves';
 import type { Pass } from './calculate';
 import { fingerChoices } from './fingers';
 import { nodesIn } from './flat';
-import { foundPoint, missesIn, searchedIn, toleranceOf } from './foundpoint';
-import type { HeldDesign } from './held';
-import { SLOPE_OVER, slopesAt } from './step';
+import { slopesOf } from './beside';
+import type { LinedSheet } from './lines';
+import type { Solution } from './search';
 import { addressOf, GROUND, PATH_SEP, type SheetVar, type SizingReport } from './types';
 import { nodeId } from './voltages';
 
@@ -84,7 +84,7 @@ function thatCanMove(design: Pass): Loose[] {
 }
 
 /** The numbers that the designer typed, without the finger widths, because no table lies between two of them. */
-const typedNumbers = ({ written }: HeldDesign): SheetVar[] => {
+const typedNumbers = (written: LinedSheet): SheetVar[] => {
   const fingers = fingerChoices(written);
   return written.params.filter(
     ({ name, value, open }) => !open && !fingers.has(name) && Number.isFinite(value) && value !== 0,
@@ -92,40 +92,30 @@ const typedNumbers = ({ written }: HeldDesign): SheetVar[] => {
 };
 
 /**
- * The nodes and the widths of an open design (openDesign) that its typed values fix only weakly, one for each
- * cause. In a mirror, the gate voltage and both widths move together, and the same typed values move them. So one of
- * them stands for all: the node that moves furthest, or else the width that changes most.
+ * The nodes and the widths of a sheet that its typed values fix only weakly, one for each cause. In a mirror, the
+ * gate voltage and both widths move together, and the same typed values move them. So one of them stands for all:
+ * the node that moves furthest, or else the width that changes most. `solution` is what sized the sheet `written`.
  *
  * The answer is a straight line from the design. Where a move is large, the design with the other number lies closer
  * or further away, or there is none. So a large move is a sign, and its number says little. The nodes in `except` are
  * left out.
  */
 export function weakValues(
-  design: HeldDesign,
+  written: LinedSheet,
+  solution: Solution,
   except: ReadonlySet<string> = new Set(),
 ): WeakValue[] {
-  const known = foundPoint(design);
+  const { pass: known } = solution.report;
   const { of: calculation, trial } = known;
-  const ids = searchedIn(calculation);
-  const found = ids.map((id) => trial[id]);
-  const passes: Pass[] = [];
-  const slopes = slopesAt(
-    found,
-    (values) => {
-      const pass = calculation.run(Object.fromEntries(ids.map((id, i) => [id, values[i]])), known);
-      passes.push(pass);
-      return missesIn(pass, ids);
-    },
-    toleranceOf,
-  );
-  const missed = missesIn(known, ids);
-  if (!slopes || !missed) return [];
-  const [, ...moved] = passes;
+  const at = slopesOf(solution);
+  const missed = at?.missesIn(known);
+  if (!at || !missed) return [];
+  const { start, searched, slopes, moved, missesIn } = at;
   /** How far each typed value moves the searched ones, and the calculation with that typed value alone. */
-  const changes = typedNumbers(design).flatMap((typed) => {
+  const changes = typedNumbers(written).flatMap((typed) => {
     const change = { [typed.name]: typed.value * (1 + TYPED_ERROR) };
     const pass = calculation.run(trial, known, change);
-    const misses = missesIn(pass, ids);
+    const misses = missesIn(pass);
     return misses
       ? [{ typed, pass, by: slopes.movesFor(misses.map((x, i) => x - missed[i])) }]
       : [];
@@ -134,7 +124,7 @@ export function weakValues(
     const here = read(known);
     if (here === undefined || ('node' in loose.of && except.has(loose.of.node))) return [];
     const rates = moved.map((pass, i) => {
-      return ((read(pass) ?? NaN) - here) / (SLOPE_OVER * toleranceOf(found[i]));
+      return ((read(pass) ?? NaN) - here) / (pass.trial[searched[i].id] - start[i]);
     });
     const moving = changes
       .map(({ typed, pass, by }) => {

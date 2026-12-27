@@ -1216,7 +1216,7 @@ The search checks every corner and range end that you select. It ends a length a
 
 ### Sensitivities
 
-`sheetSensitivities` moves each choice by 1 % and reports how much each result and each margin changes. With the option `nextLengths`, it moves each length to the next one that the tables store, and `changePct` gives the change there in percent. The function `nextLengths` finds these lengths for a condition. `devicePropertySensitivities` moves one property of one transistor, such as its `gds`, and tells which equation depends on it. The second one keeps the operating point as it is.
+`sheetSensitivities` moves each choice by 1 % and reports how much each result and each margin changes. It sizes the design once, and then calculates it again with each changed choice, beside the values that it found. With the option `nextLengths`, it moves each length to the next one that the tables store, and `changePct` gives the change there in percent. The function `nextLengths` finds these lengths for a condition. `devicePropertySensitivities` moves one property of one transistor, such as its `gds`, and tells which equation depends on it. The second one keeps the operating point as it is.
 
 ## Results in a script
 
