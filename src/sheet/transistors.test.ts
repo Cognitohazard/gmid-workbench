@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
+import { describe as describeItem, lineText } from './describe';
 import { runSheet } from './index';
 import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
@@ -202,6 +203,40 @@ describe('the status of a transistor', () => {
     expect(itemsOf(res, 'M1')).toEqual([expect.objectContaining({ ...OWN, status: 'ok' })]);
     expect(m1Of(res)).toMatchObject({ status: 'ok', sizing: { off: {} } });
     expect(numberAt(res, 'V(out)')).toBeCloseTo(1, 3);
+  });
+
+  const noLength = one('M1', { L: '1/0' });
+  const inBlock: Partial<FileSheet> = {
+    blocks: [{ name: 'bias', ref: 'bias' }],
+    sheets: [{ name: 'bias', sheet: { formatVersion: 3, title: 'bias', transistors: [noLength] } }],
+  };
+  it.each<[string, Partial<FileSheet>, string]>([
+    [
+      'by its length',
+      { transistors: [noLength, one('M2', { L: 'M1.L' }), one('M3', { L: 'M2.L' })] },
+      'M1',
+    ],
+    [
+      'by its current',
+      { transistors: [noLength, one('M2', { id: 'M1.gm/10' }), one('M3', { id: 'M2.gm/10' })] },
+      'M1',
+    ],
+    [
+      'inside a block',
+      { transistors: [one('M2', { L: 'bias.M1.L' }), one('M3', { L: 'M2.L' })], ...inBlock },
+      'bias.M1',
+    ],
+  ])('names the first transistor of a chain that has no size, %s', (_, parts, first) => {
+    const equations = [{ name: 'a', expr: 'M3.gm', unit: 'S' }];
+    const { items = [] } = run({ formatVersion: 3, title: 'chain', ...parts, equations });
+    const said = items
+      .filter((i) => ['M2', 'M3', 'a'].includes(pathOfItem(i)))
+      .map((i) => describeItem(i, [], { list: items }).body.map(lineText).join(' '));
+    expect(said).toEqual(
+      ['a', 'Transistor M2', 'Transistor M3'].map(
+        (what) => `${what} is not calculated, because transistor ${first} cannot be sized.`,
+      ),
+    );
   });
 
   it('names a transistor outside its table by its path, also in the block', () => {

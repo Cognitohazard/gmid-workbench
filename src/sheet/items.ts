@@ -103,6 +103,7 @@ import {
   type ItemRef,
   type UnevaluableAt,
   type WithheldOn,
+  isOfPart,
   transistorRef,
 } from './states';
 import { endEntryNotWellFormed, verdictOf, verdictOver, type PointChecked } from './verdict';
@@ -1143,7 +1144,7 @@ function resolveOn(items: readonly Item[], o: WithheldOn, path: string, depth = 
     // An item of this sheet waits on the sheet around it, whose items are not in this list.
     const [on] = hit.on;
     const isNamed = fromOf(on) !== undefined;
-    if (!hit.path.length && on.frame === 'parent' && !isNamed) return on;
+    if (!isOfPart(hit) && on.frame === 'parent' && !isNamed) return on;
     const { frame: _frame, inputs: _inputs, ...next } = on as WithheldOn & { inputs?: unknown };
     if (depth >= items.length) return on;
     return resolveOn(items, isNamed ? on : (next as WithheldOn), path, depth + 1);
