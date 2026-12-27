@@ -18,7 +18,6 @@ import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import { linesWithLibrary, sheet, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { withoutRange, type NextLength } from './types';
-import { quantityText } from './quantity';
 
 const dev = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
@@ -285,59 +284,27 @@ describe('the device-property view: which property each formula leans on', () =>
   });
 });
 
-describe('pinning the solved values', () => {
+describe('the solved values of a result', () => {
   const doc = sheet('otas/five-transistor-ota.json');
   const base = evaluateSheet(withoutRange(doc), table);
   const TAIL = 'V(tail)';
 
-  it('names every solved value of the tree by path', () => {
-    const imposed = solvedValuesIn(base);
-    expect(imposed).toEqual({
+  it('have their names in the sheet as keys', () => {
+    expect(solvedValuesIn(base)).toEqual({
       [TAIL]: base.values[TAIL],
       mir_err: base.values.mir_err,
     });
   });
 
-  it('takes an imposed value as given, searches nothing, and says that it held it', () => {
-    // Imposed off its root, the value stays where it is put: a search would have moved it back.
-    const off = base.values[TAIL] + 0.05;
-    const res = evaluateSheet(withoutRange(doc), table, undefined, { imposed: { [TAIL]: off } });
-    expect(res.values[TAIL]).toBe(off);
-    expect(res.solve).toBeUndefined();
-    // The run names what it held, and says once that its relation was not checked: its verdict is
-    // not to be relied on.
-    expect(res.imposed).toEqual([TAIL]);
-    expect(res.warnings.filter((w) => w.rule === 'sheet-imposed').map((w) => w.message)).toEqual([
-      `The script sets ${TAIL} to ${quantityText(off, 'V')}, so no search ran for it. The tool did ` +
-        'not check what the sheet requires of it, and the verdict is undetermined.',
-    ]);
-    // A run with nothing imposed has neither.
-    expect(base.imposed).toBeUndefined();
-    expect(base.warnings.some((w) => w.rule === 'sheet-imposed')).toBe(false);
-    // Imposed at the root, the design is the base design.
-    const same = evaluateSheet(withoutRange(doc), table, undefined, {
-      imposed: solvedValuesIn(base),
-    });
-    expect(same.values).toEqual(base.values);
-  });
-
-  it('names a block’s imposed value by its path, and in the warning', () => {
+  it('have the path of their block in the key', () => {
     const parent = linesWithLibrary({
       formatVersion: 3,
       title: 'parent',
 
       blocks: [{ name: 'amp', ref: 'mirrors-bias/cascode-current-mirror' }],
     });
-    const solvedRun = evaluateSheet(parent, table);
-    const pins = solvedValuesIn(solvedRun);
-    const X = 'amp.V(x)';
-    expect(Object.keys(pins)).toContain(X);
-    const res = evaluateSheet(parent, table, undefined, { imposed: pins });
-    expect(res.imposed).toBeUndefined();
-    expect(res.blocks?.[0].imposed).toEqual(['V(x)']);
-    expect(res.warnings.find((w) => w.rule === 'sheet-imposed')?.message).toContain(
-      `The script sets ${X} to ${quantityText(pins[X], 'V')}, so no search ran for it.`,
-    );
+    const res = evaluateSheet(parent, table);
+    expect(solvedValuesIn(res)['amp.V(x)']).toBe(res.blocks![0].solved!['V(x)']);
   });
 
   it('marks a sheet where a solved value reads a small-signal property', () => {

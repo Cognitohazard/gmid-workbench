@@ -125,7 +125,7 @@ function movedIn(calculation: Pass['of']): ReadonlySet<number> {
   const { order, held } = calculation;
   for (const step of order.steps) {
     const path = step.kind === 'transistor' ? '' : `${step.level}${step.name}`;
-    // A value that a script gives stays where it is.
+    // A value that the circuit takes as given stays where it is (Run.imposed).
     if (step.kind !== 'transistor' && Object.hasOwn(held.imposed ?? {}, path)) continue;
     const isMoved =
       step.kind === 'param'

@@ -125,13 +125,13 @@ group('an undetermined verdict', () => {
     { columns: 'every column', gone: [], some: false },
     { columns: 'no capacitances', gone: CAPS, some: true },
     { columns: 'no capacitances and no noise', gone: [...CAPS, 'sth', 'sfl', 'gamma'], some: true },
-  ])('names a failed item or an imposed value in each library sheet: $columns', (c) => {
+  ])('names a failed item in each library sheet: $columns', (c) => {
     const t = c.gone.length ? withoutColumns(table, c.gone) : table;
     const open = loadLibrary()
       .map(({ file, doc }) => ({ file, v: runSheet(doc, t).verdict }))
       .filter((r) => r.v?.verdict === 'undetermined');
     if (c.some) expect(open.length).toBeGreaterThan(0);
-    const silent = open.filter((r) => !r.v?.failed.length && !r.v?.imposed?.length);
+    const silent = open.filter((r) => !r.v?.failed.length);
     expect(silent.map((r) => r.file)).toEqual([]);
   });
 });

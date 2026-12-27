@@ -86,7 +86,6 @@ import {
 } from './describe';
 import {
   failsCause,
-  isImposed,
   pointerTo,
   type AtEnd,
   type Attributes,
@@ -385,8 +384,7 @@ export function itemsOf(at: At, res: LevelResult, place: SheetPlace): Item[] {
   for (const p of params) {
     if (again(p.name)) continue;
     const w = written.find(
-      (i) =>
-        !i.path.length && i.name === p.name && (i.kind === 'search' || isMissed(i) || isImposed(i)),
+      (i) => !i.path.length && i.name === p.name && (i.kind === 'search' || isMissed(i)),
     );
     if (w) {
       out.push(w);
@@ -1639,7 +1637,6 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-kept-number': 'never-an-error',
   'sheet-noise-form': 'never-an-error',
   'sheet-passthrough': 'never-an-error',
-  'sheet-imposed': 'never-an-error',
   'sheet-length-between': 'never-an-error',
   'sheet-other-value': 'never-an-error',
   'sheet-polarity': 'never-an-error',
@@ -2365,7 +2362,6 @@ export function runVerdict(
     verdict: {
       ...over,
       failed: onceEach(failed),
-      ...(designPoint?.imposed ? { imposed: designPoint.imposed } : {}),
       ...(designPoint?.circuit ? { circuit: designPoint.circuit } : {}),
       ...(missed.length ? { missed } : {}),
       ...(notCalculated.length ? { notCalculated } : {}),

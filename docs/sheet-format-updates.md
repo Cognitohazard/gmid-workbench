@@ -144,6 +144,8 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 **Give `sizeDevice` the new number of a property in `property`.** It takes `{ key, value }`, for example `{ key: 'gds', value: 2e-6 }`, in place of `perturb` with a factor. `evaluateSheet` does not take `perturb`. `devicePropertySensitivities` gives how each result moves with each property.
 
+**The tool finds each value that a sheet leaves to it.** `evaluateSheet` does not take `imposed`, and a result, a block and a verdict have no list `imposed`. To set such a value yourself, type it in the sheet or the design, and take out the statement that gives it.
+
 **These functions have other names:**
 
 | Earlier name | Current name |

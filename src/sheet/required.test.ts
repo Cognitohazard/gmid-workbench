@@ -395,9 +395,4 @@ describe('what the question does not decide', () => {
     const { verdict } = run(ota({ 'M5.gm': 0.1 }));
     expect(verdict).toBe('undetermined');
   });
-
-  it('is a run at values that a script gives', () => {
-    const { failed } = run(ota({ 'M5.id': 1e-2 }), { imposed: { 'V(tail)': 0.2 } });
-    expect(failed.filter(({ cause }) => cause.kind === 'no-point')).toEqual([]);
-  });
 });

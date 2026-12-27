@@ -956,9 +956,6 @@ export interface SheetBlockReport {
   /** The values the block's own solved params came out at, by name; absent where it solves none
    *  (see solvedValuesIn). */
   solved?: Record<string, number>;
-  /** The block's own solved params imposed at given values instead of solved (see
-   *  SheetResult.imposed). */
-  imposed?: string[];
   /** What the block's own requirements come to (see SheetResult.required). */
   required?: readonly RequiredValue[];
   /** This block's items with their statuses (SheetResult.items), named within the block. */
@@ -1500,10 +1497,6 @@ export interface SheetResult {
   /** The values that the engine found for this sheet, by name, with the voltage of each node that it
    *  searched for. Absent where it found none (see solvedValuesIn). */
   solved?: Record<string, number>;
-  /** This sheet's own solved params that the evaluation imposed at given values instead of solving
-   *  (see EvaluateOptions.imposed), by name; a block's are on its report. Their relations were not
-   *  checked, so the verdict of such a run does not show that they hold. Absent where none was. */
-  imposed?: string[];
   /** Every item of this evaluation with its status — the sheet first, then its values, its
    *  searches, its device, its equations and checks, and each block's items under its name (see
    *  states.ts). */
@@ -1622,7 +1615,7 @@ export interface SimplificationRead {
  * there. `items` are that solve's search and device items, and each item that proves that this circuit has
  * no design. A proof among them decides the verdict only
  * where a search of the full circuit found nothing and proved nothing (verdictOf). `values` holds each
- * solved param found there, named as EvaluateOptions.imposed names it, and what the full circuit searches
+ * solved param found there, named as solvedValuesIn names it, and what the full circuit searches
  * for and this one gives without a search. `cost` reads each of the top sheet's relations on the full
  * circuit with every solved param held at those values: what the simplification costs.
  */
@@ -1675,7 +1668,7 @@ export interface SimplifiedReport {
     unsized?: { device: string; outside?: OutsideTable }[];
     /** The params of `from` and `middle` that are members of a group of more than two, searched
      *  while the others of their group are held. A param searched alone, and a member of a pair
-     *  (a search inside a search), reads no imposed value of its own. */
+     *  (a search inside a search), reads no held value of its own. */
     grouped: string[];
   };
   /** Each device the cost evaluation could not size, by its path (empty for the sheet's own), with
@@ -2077,9 +2070,8 @@ export const sizedDevices = (base: TreeReports): SizedTransistor[] =>
     sizing?.ok ? [{ device, W: values.W, L: values.L, values }] : [],
   );
 
-/** Every solved value of one evaluation's tree, keyed as EvaluateOptions.imposed reads them: the
- *  top sheet's own by name, a block's by its path (`amp.V_x`). Imposing them all keeps that design
- *  while something else moves, with no search. */
+/** Every solved value of one evaluation's tree: the top sheet's own by name, a block's by its path
+ *  (`amp.V_x`). */
 export function solvedValuesIn(
   res: Pick<SheetResult, 'solved' | 'blocks'>,
 ): Record<string, number> {
@@ -2088,21 +2080,6 @@ export function solvedValuesIn(
     for (const b of blocks ?? []) {
       const at = childPath(path, b.name);
       for (const [k, v] of Object.entries(b.solved ?? {})) out[childPath(at, k)] = v;
-      walk(b.blocks, at);
-    }
-  };
-  walk(res.blocks, '');
-  return out;
-}
-
-/** Every solved param imposed at a given value anywhere in one evaluation's tree (see
- *  SheetResult.imposed), by path as EvaluateOptions.imposed keys it. */
-export function imposedIn(res: Pick<SheetResult, 'imposed' | 'blocks'>): string[] {
-  const out = [...(res.imposed ?? [])];
-  const walk = (blocks: readonly SheetBlockReport[] | undefined, path: string): void => {
-    for (const b of blocks ?? []) {
-      const at = childPath(path, b.name);
-      for (const n of b.imposed ?? []) out.push(childPath(at, n));
       walk(b.blocks, at);
     }
   };

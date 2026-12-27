@@ -84,7 +84,7 @@ export const itemAt = (items: readonly Item[] | undefined, ref: ItemRef): Item |
   );
 
 /** Only the first of lines that read the same. */
-export const distinct = <T>(of: readonly T[], lineOf: (x: T) => Line): T[] => {
+const distinct = <T>(of: readonly T[], lineOf: (x: T) => Line): T[] => {
   const texts = of.map((x) => lineText(lineOf(x)));
   return of.filter((_, k) => texts.indexOf(texts[k]) === k);
 };
@@ -282,7 +282,7 @@ export function resultWords(o: {
       }
       // An item the list does not hold still has its clause: the core's own sentence for it.
       if (!item) {
-        lines.push(...verdictText({ ...v, imposed: [], failed: [f] }).map((line) => ({ line })));
+        lines.push(...verdictText({ ...v, failed: [f] }).map((line) => ({ line })));
         continue;
       }
       // A requirement of this sheet that fails leads in one line, in its words and its display

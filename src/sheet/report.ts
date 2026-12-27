@@ -1059,7 +1059,7 @@ export class Report {
   /** What the entries in `required` of a level come to (SheetResult.required) in its report. */
   private requiredAt(
     level: CircuitLevel,
-    { structure, solve, imposed }: SheetResult,
+    { structure, solve }: SheetResult,
   ): Pick<SheetResult, 'required'> {
     const { at, path } = level;
     const stated = isLine(at) ? undefined : (at.statedRequired ?? at.required);
@@ -1067,7 +1067,7 @@ export class Report {
     const values = valuesAt(this.pass, path);
     const scope = sheetScope(this.pass.of.circuit.tree, level, values);
     // The tolerance that a search leaves is no part of a required zero.
-    const hasSettled = !structure && !imposed && (solve?.kind ?? 'settled') === 'settled';
+    const hasSettled = !structure && (solve?.kind ?? 'settled') === 'settled';
     const required = Object.entries(stated).flatMap(([name, right]): RequiredValue[] => {
       const [a, b] = [name, right].map((x) => evalScalar(x, values, scope, () => {}, name) ?? NaN);
       const difference = a - b;
@@ -1142,7 +1142,6 @@ export class Report {
       ...(res.blocks ? { blocks: res.blocks } : {}),
       ...(res.solve ? { solve: res.solve } : {}),
       ...(res.solved ? { solved: res.solved } : {}),
-      ...(res.imposed ? { imposed: res.imposed } : {}),
       ...(res.required ? { required: res.required } : {}),
       items,
     };
@@ -1533,15 +1532,13 @@ export class Report {
   }
 
   /** A level's result with its items, its verdict and the values that the engine
-   *  found in it. Each param that the run imposes at a given value is named on it, because its relation
-   *  was not read. */
+   *  found in it. */
   private withReport(
     level: CircuitLevel,
     at: LinedSheet | TransistorLine,
     calculated: SheetResult,
   ): SheetResult {
     const { path, place } = level;
-    const { imposed } = this.pass.of.held;
     const pairs = new Map(
       place.params.flatMap((p) => {
         const pair = this.on.pairs.get(`${path}${p.name}`);
@@ -1561,9 +1558,7 @@ export class Report {
     const found = place.params.filter(engineSolved).map((p) => p.name);
     const values = found.filter((name) => Number.isFinite(res.values[name]));
     const solved = Object.fromEntries(values.map((name) => [name, res.values[name]]));
-    const out = values.length ? { ...res, solved } : res;
-    const held = found.filter((name) => imposed && Object.hasOwn(imposed, `${path}${name}`));
-    return held.length ? withImposedMarks(at, { ...out, imposed: held }, held) : out;
+    return values.length ? { ...res, solved } : res;
   }
 
   /** How each of the checks of a level was calculated, and each number in `values`. */
@@ -1849,34 +1844,6 @@ export const withItems = (
     ...runVerdict(resolved),
   };
 };
-
-/** The items of a run with each value to find that it imposed at a given one marked so: the value it
- *  was held at, and the relation that was not checked there, where the sheet writes one; and the
- *  verdict they give. */
-function withImposedMarks(
-  at: LinedSheet | TransistorLine,
-  res: SheetResult,
-  held: readonly string[],
-): SheetResult {
-  if (!res.items) return res;
-  const items = res.items.map((i): Item => {
-    const p = placeOf(at).params.find((q) => q.name === i.name);
-    if (!p || i.kind !== paramKind(p) || i.path.length || !held.includes(i.name)) return i;
-    if (i.status !== 'ok') return i;
-    return {
-      kind: i.kind,
-      path: i.path,
-      name: i.name,
-      status: 'ok',
-      attributes: {
-        kind: 'imposed',
-        value: res.values[i.name],
-        ...(p.unit !== undefined ? { unit: p.unit } : {}),
-      },
-    };
-  });
-  return { ...res, items, ...runVerdict(items) };
-}
 
 type OtherValues = Pick<SolveRange, 'others' | 'hasMoreOthers' | 'target'>;
 
