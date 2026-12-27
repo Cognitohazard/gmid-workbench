@@ -412,11 +412,13 @@ test('a requirement that fails at another condition shows its value there', asyn
   await expect(row('checks.1')).toContainText('25.61 dB at the design point');
   await expect(design.locator('table').getByRole('row')).toHaveCount(3);
 
-  // The Sweep tab names the choice as the designer does, and takes the range that the search looks in.
+  // The Sweep tab names the choice as the designer does, and shows its feasible range under the chart.
   await sheetTab(panel, 'sweep');
   const sweep = panel.locator('[data-pane="sweep"]');
   await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
-  await expect(sweep).toContainText('for gm/ID of M1 from');
+  await expect(sweep).toContainText('gm/ID of M1 (1/V)');
+  await expect(sweep).toContainText('Feasible range at 2 conditions');
+  await expect(sweep.locator('[data-range="M1.gm_id"]')).toHaveText(/^[\d.]+ to [\d.]+$/);
 });
 
 /** The OTA with an equation that reads the capacitance of its mirror node, and a requirement on it. */
