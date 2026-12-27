@@ -49,6 +49,7 @@ import {
 import { openCapacitances } from './capacitance';
 import { nameInFile, type Level } from './meaning';
 import { countedIn } from './count';
+import { preferredOf, supplyCurrent } from './goal';
 import { lengthsNotStored, storedBeside } from './lengths';
 import { givenBy, type CircuitGraph } from './graph';
 import { treeOf } from './structure';
@@ -71,6 +72,7 @@ import { boundsIn } from './directions';
 import { withItems } from './report';
 import { withRequired } from './required';
 import {
+  atValues,
   chosenSolution,
   itemPath,
   listedIn,
@@ -90,6 +92,7 @@ import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import {
   type SizedHardware,
+  isSameHardware,
   sizedDesign,
   idealGateWarnings,
   atRangeEnd,
@@ -647,6 +650,8 @@ export interface EvaluateOptions extends SolveOptions {
   rangePoint?: string;
   /** This is one trial of many, such as those of a search for a length (chosenSolution). */
   trial?: boolean;
+  /** The sheet is taken to have one solution, so no other one is looked for (sweepOf). */
+  hasOne?: boolean;
   /** What this same call returned for the document's own operating point, where the caller has it:
    *  the ends of the range are then asked of that result, and the point is not evaluated again. */
   centre?: SheetResult;
@@ -695,6 +700,7 @@ function evaluateNode(
     return { ...resultOf(first), ...listedIn(first) };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
   const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
+  const supplied = (res: SheetResult): number | undefined => supplyCurrent(stated, res);
   const withSizes = (design: SheetResult): Sized | undefined => {
     if (!hasDesign(design.items ?? [])) return undefined;
     const held = sizedDesign(stated, design);
@@ -707,6 +713,7 @@ function evaluateNode(
       resultOf: (solution) => resultOfSolution(sized, undefined, solution),
       solve: (parts) => solveTree({ ...sized, options: { ...sized.options, parts } }),
       leaves: (res) => leavesPoint(sized.circuit, solvedValuesIn(res)),
+      supplied,
       missedAt: (res, own) => statementsMissed(stated, own, res),
       beside: (point) => {
         const near = Object.fromEntries(
@@ -720,12 +727,20 @@ function evaluateNode(
       isSize: (param) => !open.has(param),
     };
   };
+  const preferred = (of: readonly SheetResult[]): number[] => preferredOf(stated, of);
+  const isOneCircuit = isOneCircuitIn(stated);
   const res = chosenSolution(
-    { first, resultOf, solve, leaves, withSizes },
-    { isHeld: opts.cornerCheck, isTrial: opts.trial },
+    { first, resultOf, solve, leaves, supplied, withSizes, preferred, isOneCircuit },
+    { isHeld: opts.cornerCheck, isTrial: opts.trial, hasOne: opts.hasOne },
   );
   return leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res;
 }
+
+/** Whether two results of a sheet are one circuit with the same sizes. */
+const isOneCircuitIn =
+  (doc: LinedSheet) =>
+  (a: SheetResult, b: SheetResult): boolean =>
+    isSameHardware(sizedDesign(doc, a), sizedDesign(doc, b));
 
 /** A circuit that is ready to be calculated. */
 function openRun(asked: Asked, options: EvaluateOptions): Run {
@@ -889,7 +904,16 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
       values: {},
     };
   }
-  const solution = solveTree(run);
+  const { solution } = atValues(
+    {
+      first: solveTree(run),
+      resultOf: (of) => resultOfSolution(run, undefined, of),
+      solve: (parts) => solveTree({ ...run, options: { ...run.options, parts } }),
+      preferred: (of) => preferredOf(stated, of),
+      isOneCircuit: isOneCircuitIn(stated),
+    },
+    ({ res }) => res,
+  );
   const { pass } = solution.report;
   const reads = readsOf(pass);
   const { res } = solution.report.at('');

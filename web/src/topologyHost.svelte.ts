@@ -75,12 +75,12 @@ export function topologyHost({ bench, files, calculation, words, verdict }: Topo
   let last = $state.raw<EarlierDesign & { readonly question: string }>();
   $effect(() => {
     if (!answeredRun || badgeVerdict !== 'compliant' || outside.length || !question) return;
-    const { file, lines } = files.counted;
+    const { lines } = files.counted;
     const result = homeRun?.result;
     last = {
       question,
       numbers: numbersOf(choices, result?.values),
-      current: result && supplyCurrent(file, lines, result),
+      current: result && supplyCurrent(lines, result),
       area: result && gateArea(lines, result),
     };
   });

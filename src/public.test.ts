@@ -80,6 +80,7 @@ const CALLS: Record<string, () => unknown> = {
   expressionSites: () => core.expressionSites(doc),
   foundIsCurrent: () => core.foundIsCurrent(doc, ''),
   gateArea: () => core.gateArea(doc, res),
+  supplyCurrent: () => core.supplyCurrent(doc, res),
   markTargets: () => core.markTargets(doc, ['GBW_target'], { GBW_target: false }),
   paramLabelOf: () => core.paramLabelOf(doc, 'VDD'),
   rangeEndNames: () => core.rangeEndNames(doc, res.rangeEnds ?? []),

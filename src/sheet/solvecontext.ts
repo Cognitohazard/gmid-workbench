@@ -8,7 +8,6 @@ import { flatCircuit, isDrainsOnly, wireAt } from './flat';
 import {
   OWN_DEVICE,
   PATH_SEP,
-  type OtherValue,
   type PointsStanding,
   type RegionMiss,
   type SolveFailure,
@@ -128,8 +127,6 @@ export interface Landed {
   x: number;
   slope: number;
   bracket?: Bracket;
-  /** The other values that a search of a typed range found (searchTyped). */
-  others?: readonly OtherValue[];
   /** For the outer member of a pair, the inner one. */
   inner?: Landed;
   /** The solve as what was found again at this value left it (SearchStep.inside). */
@@ -211,7 +208,6 @@ export interface SolveContext extends Standing {
   beyond: ReadonlySet<string>;
   readonly failed: Failed[];
   readonly pairs: Map<string, PairNames>;
-  readonly others: Map<string, readonly OtherValue[]>;
   /** Whether this is one trial of another search (runInside). */
   readonly isTrial?: true;
   /** Whether the typed ranges held no solution of the step that is searched, so that its params are searched
@@ -232,7 +228,7 @@ export interface SolveContext extends Standing {
   /** Why the operating point that was found is not the design (Standing.oneOf). */
   readonly oneOf?: readonly Failed[];
   /** Those of them that are searched alone, because Kirchhoff's current law does not give them. Such a search tries
-   *  its other solutions itself where a requirement fails (otherParts). */
+   *  its other solutions itself (otherParts). */
   retried?: ReadonlySet<string>;
   /** Whether the current of each source keeps its direction with the error of the tables (isDirectionKnown).
    *  Without it, each current has the direction that the tables give. */

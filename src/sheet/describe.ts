@@ -798,18 +798,25 @@ function targetOf(law: Law, unknown: string): { verb: string; what: Line } {
 const isNameOfValue = (side: string): boolean =>
   /^[A-Za-z_][\w.]*$/.test(side) || nodeOfName(side) !== undefined;
 
+/** The most other values that a line names. */
+const MOST_NAMED = 3;
+
 /** That other values of a choice meet the same target as the one that was found, with how to take one of
  *  them: "24.1 µA meets Rin too. Narrow the range to take it." Without a typed range, such as at an inner
  *  node, a requirement decides: "Add a requirement on V(out) to take it." Values at which everything holds
- *  stand alone. Where there are none, the first of the others stands there with what does not hold. A line
- *  that does not stand in the row of the choice names it (`isApart`): "Narrow the range of I1 to take it." */
+ *  stand alone, and three of them at most: "1.5, 2.5, 3.5 and 5 more meet y too." Where there are none, the
+ *  first of the others stands there with what does not hold. The voltage of a node can also differ between
+ *  the operating points of one circuit, so its line says that the sizes differ. A line that does not stand in
+ *  the row of the choice names it (`isApart`): "Narrow the range of I1 to take it." */
 export function otherValueLines(
   {
     others = [],
+    hasMoreOthers,
     target,
     param,
     author,
-  }: Pick<SolveRange, 'others' | 'target' | 'param' | 'author'>,
+    wires,
+  }: Pick<SolveRange, 'others' | 'hasMoreOthers' | 'target' | 'param' | 'author' | 'wires'>,
   unit: string | undefined,
   isApart = false,
 ): Line[] {
@@ -818,32 +825,39 @@ export function otherValueLines(
     'kind' in target
       ? targetOf(target, param)
       : { verb: 'meet', what: t`${ex(target[0])} = ${ex(target[1])}` };
+  const start = (of: readonly OtherValue[]): Line =>
+    wires?.length && of.every((o) => o.hasOtherSizes) ? t`With other sizes, ` : t``;
   const whole = others.filter((o) => !o.breaks);
   if (whole.length) {
-    const values = withSharedUnit(whole.map((o) => quantityText(o.value, unit)));
+    const named = whole.slice(0, MOST_NAMED).map((o) => quantityText(o.value, unit));
+    const rest = whole.length - named.length;
+    const values = [
+      ...withSharedUnit(named),
+      ...(hasMoreOthers ? ['more'] : rest ? [`${rest} more`] : []),
+    ];
     const isOne = values.length === 1;
     const advice = author
       ? t`Narrow the range${isApart ? t` of ${nm(param)}` : ''}`
       : t`Add a requirement on ${nm(param)}`;
     return [
-      t`${andLines(values.map((v) => t`${v}`))} ${isOne ? `${verb}s` : verb} ${what} too.`,
+      t`${start(whole)}${andLines(values.map((v) => t`${v}`))} ${isOne ? `${verb}s` : verb} ${what} too.`,
       t`${advice} to take ${isOne ? 'it' : 'one of them'}.`,
     ];
   }
   const [first] = others;
   if (!first?.breaks) return [];
   return [
-    t`${quantityText(first.value, unit)} ${verb}s ${what} too, but ${missText(first.breaks)}.`,
+    t`${start([first])}${quantityText(first.value, unit)} ${verb}s ${what} too, but ${missText(first.breaks)}.`,
   ];
 }
 
 /** What does not hold at another value of a choice (OtherValue.breaks). */
 function missText(b: NonNullable<OtherValue['breaks']>): Line {
+  const nameOf = (device: string): Line =>
+    device === OWN_DEVICE ? partName(device) : [nm(device)];
   switch (b.kind) {
-    case 'region': {
-      const part = b.device === OWN_DEVICE ? partName(b.device) : nm(b.device);
-      return t`${part} is not in ${b.region === 'triode' ? 'the triode region' : 'saturation'} there`;
-    }
+    case 'region':
+      return t`${nameOf(b.device)} is not in ${b.region === 'triode' ? 'the triode region' : 'saturation'} there`;
     case 'source':
       return t`${lowerFirst(sourceName(b.source))} would need less than 0 V across it there`;
     case 'range':
@@ -854,6 +868,17 @@ function missText(b: NonNullable<OtherValue['breaks']>): Line {
         return t`${itemName(b.at)} fails there`;
       return t`${nm(childPath(b.at.path.join(PATH_SEP), text.lhs))} is ${quantityText(lhs, unit)} there, and its limit is ${quantityText(rhs, unit)}`;
     }
+    case 'no-number': {
+      const { path, name } = b.at;
+      const device = [...path, ...(name === OWN_DEVICE && path.length ? [] : [name])];
+      if (b.isOutside) return t`${nameOf(device.join(PATH_SEP))} is outside its table there`;
+      const what = itemName(b.at);
+      return b.at.kind === 'search'
+        ? t`the tool finds no ${what} there`
+        : t`${what} has no number there`;
+    }
+    case 'several-points':
+      return t`the circuit has several operating points there`;
   }
 }
 

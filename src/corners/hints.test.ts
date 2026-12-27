@@ -6,7 +6,7 @@ import { scaleQuantities, signedMirrorDemo } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { FileSheet } from '../sheet/file';
 import { wired } from '../sheet/file/circuits.fixtures';
-import { linesOfFile, ratioMirror } from '../sheet/file/file.fixtures';
+import { linesOfFile, ratioMirror, sought } from '../sheet/file/file.fixtures';
 import { sheet, table, wholeFile } from '../sheet/library.fixtures';
 import { ADD_FEEDBACK, fixOf, nodeWithoutLoop } from '../sheet/describe';
 import type { LinedSheet } from '../sheet/lines';
@@ -70,18 +70,17 @@ describe('the hints about a node that only output resistances hold', () => {
   });
 
   it('say nothing of a latch that is in its other state at the other condition', () => {
-    const inverter = (n: string, p: string, on: string, W: string | undefined) => [
+    const inverter = (n: string, p: string, on: string, W: string) => [
       { ...wired(n, 'n', `${on} gnd gnd`), L: 5e-7, W, region: 'none' },
       { ...wired(p, 'p', `${on} vdd vdd`), L: 5e-7, W: 2e-6, region: 'none' },
     ];
     const latch = linesOfFile({
       formatVersion: 3,
       title: 'Latch',
+      // A width of 48 m has V(a) at 0.9 V too, with V(b) at 0 V.
+      params: [sought('Wn', 1e-10, 1e-6, 'm')],
       imposed: { vdd: 1.2 },
-      transistors: [
-        ...inverter('M1', 'M3', 'a b', undefined),
-        ...inverter('M2', 'M4', 'b a', 'M1.W'),
-      ],
+      transistors: [...inverter('M1', 'M3', 'a b', 'Wn'), ...inverter('M2', 'M4', 'b a', 'M1.W')],
       required: { 'V(a)': 0.9 },
       checks: [{ id: 'state', kind: 'critical', lhs: 'V(a) - V(b)', op: '>=', rhs: 0.3 }],
     } as FileSheet);

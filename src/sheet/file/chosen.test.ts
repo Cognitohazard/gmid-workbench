@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../../demo';
-import { lineText, runSheet, verdictReason } from '..';
+import { lineText, runSheet, sweepOf, sweepSheet, verdictReason, type SweepSample } from '..';
+import type { LinedSheet } from '../lines';
 import type { SheetResult } from '../types';
 import { sheetSensitivities } from '../sensitivity';
 import { apart, wired } from './circuits.fixtures';
@@ -54,12 +55,12 @@ describe('of two values that meet the same target', () => {
     ]);
   });
 
-  it('stays at the first one where neither passes, and the line says what the other one misses', () => {
+  it('takes the closest one where neither passes, and the line says what the other one misses', () => {
     const res = run(loaded({ checks: [limit('V(out)', '<=', 0.3)] }));
     expect(res.verdict?.verdict).toBe('non-compliant');
-    expect(apart(res.values.I1, LOWER)).toBeLessThan(1e-6);
+    expect(apart(res.values.I1, HIGHER)).toBeLessThan(1e-6);
     expect(others(res)).toEqual([
-      '27.2\u00a0µA meets P1 too, but V(out) is 0.442\u00a0V there, and its limit is 0.3\u00a0V.',
+      '8.83\u00a0µA meets P1 too, but V(out) is 1.36\u00a0V there, and its limit is 0.3\u00a0V.',
     ]);
   });
 
@@ -185,19 +186,230 @@ describe('the other values of a search', () => {
     ]);
   });
 
-  it('are tried up to eight, and with more the first value stays', () => {
+  it('are tried up to eight, and with more the result says so', () => {
     const roots = (n: number): number[] => Array.from({ length: n }, (_, i) => i + 0.5);
     const at = (n: number): SheetResult =>
       run(valued(product(roots(n)), [limit('x', '>=', n - 1)], 16));
-    expect(at(8).values.x).toBeCloseTo(7.5, 5);
-    expect(at(10).values.x).toBeCloseTo(0.5, 5);
+    const more =
+      'More than 8 other combinations of the found values meet the targets. 8 of them were compared.';
+    expect(at(9).values.x).toBeCloseTo(8.5, 5);
+    expect(others(at(9))).not.toContain(more);
+    expect(at(10).values.x).toBeCloseTo(8.5, 5);
     expect(at(10).verdict?.verdict).toBe('non-compliant');
+    expect(others(at(10))).toContain(more);
+  });
+
+  it('are named up to three, the nearest to the found one first, with how many are left', () => {
+    const of = (roots: readonly number[]): string =>
+      others(run(valued(product(roots), [], 16)))[0].replace(/ meet .* too/, ' meet y too');
+    expect(of([0.5, 1.5, 2.5, 3.5, 4.5, 5.5])).toBe(
+      '1.5, 2.5, 3.5 and 2 more meet y too. Narrow the range to take one of them.',
+    );
+    expect(of([0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5])).toBe(
+      '1.5, 2.5, 3.5 and more meet y too. Narrow the range to take one of them.',
+    );
+  });
+
+  it('are found where two of them are close together', () => {
+    const res = run(valued(product([5.1, 5.4]), [limit('x', '>=', 5.2)], 16));
+    expect(res.values.x).toBeCloseTo(5.4, 5);
+    expect(others(res)).toEqual([expect.stringMatching(/^5\.1 meets .* its limit is 5\.2\.$/)]);
+  });
+
+  it('are found for a pair of values that are searched together', () => {
+    const pair = (checks: FileSheet['checks']): SheetResult =>
+      run({
+        ...valued('x + y - 5', checks),
+        params: [sought('x', 0.1, 4.9), sought('y', 0.1, 4.9)],
+        required: { 'x + y': 5, 'x*y': 4 },
+        ...{ ports: [], imposed: {}, transistors: [], elements: [], equations: [] },
+      });
+    const low = pair([]);
+    expect([low.values.x, low.values.y]).toEqual([expect.closeTo(1, 5), expect.closeTo(4, 5)]);
+    expect(others(low)).toEqual(['4 meets x + y = 5 too. Narrow the range to take it.']);
+    const high = pair([limit('x', '>=', 3)]);
+    expect([high.values.x, high.values.y]).toEqual([expect.closeTo(4, 5), expect.closeTo(1, 5)]);
   });
 
   it('meet the requirement that the value itself has to meet', () => {
     expect(others(run(valued('(x - r)*(x - 3*r)')))[0]).toMatch(
       /^4\.38 meets \(x - r\)\*\(x - 3\*r\) = 0 too\./,
     );
+  });
+});
+
+/** A transistor at 100 µA whose gate loads its own output. Two sizes reach the target: 1.01 µm in strong inversion, and
+ *  156 µm in weak inversion, where the gate is most of the load. */
+const loadedByItself = (
+  transistor: object,
+  over: Partial<FileSheet> = {},
+): SheetResult & { readonly width: number } => {
+  const res = run({
+    formatVersion: 3,
+    title: 'transistor that loads itself',
+    ports: ['in'],
+    imposed: { vdd: 1.8, out: 0.9, in: 'find' },
+    elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'gnd'], value: 1e6 }],
+    transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, id: 1e-4, ...transistor }],
+    equations: [{ name: 'speed', expr: 'M1.gm/(40f + 1n*M1.W)', unit: '1/s' }],
+    required: { speed: 1.2e10 },
+    ...over,
+  });
+  expect(res.verdict?.verdict).toBe('compliant');
+  return { ...res, width: res.values.M1__W };
+};
+
+describe('of two sizes that meet every target', () => {
+  const SMALL = 1.01165e-6;
+  const LARGE = 1.56387e-4;
+
+  it('takes the one that the goal prefers, whichever quantity of the transistor is found', () => {
+    const all = [
+      loadedByItself({}),
+      loadedByItself({ gm_id: 'g' }, { params: [sought('g', 3, 25, '1/V')] }),
+      loadedByItself({ W: 'w' }, { params: [sought('w', 1e-6, 1e-3, 'm')] }),
+    ];
+    for (const { width } of all) expect(apart(width, SMALL)).toBeLessThan(1e-4);
+    expect(all.map(others)).toEqual([
+      ['With other sizes, 0.395\u00a0V meets speed too. Add a requirement on V(in) to take it.'],
+      ['With other sizes, 0.395\u00a0V meets speed too. Add a requirement on V(in) to take it.'],
+      ['156\u00a0µm meets speed too. Narrow the range to take it.'],
+    ]);
+  });
+
+  it('takes the lowest value where the sheet has no goal', () => {
+    // The gate voltage is the value that is found, and it is lower for the larger transistor.
+    expect(apart(loadedByItself({}, { goal: 'none' }).width, LARGE)).toBeLessThan(1e-4);
+  });
+
+  it('does not let the goal win over a requirement', () => {
+    const weak = loadedByItself({}, { checks: [limit('V(in)', '<=', 0.5)] });
+    expect(apart(weak.width, LARGE)).toBeLessThan(1e-4);
+  });
+});
+
+describe('a value that leaves something else without a number', () => {
+  it('is passed over where nothing is found from it', () => {
+    // B has a value only at A = 8.
+    const res = run({
+      formatVersion: 3,
+      title: 'one value from another',
+      params: [sought('A', 0.5, 9.4), sought('B', 0, 10)],
+      equations: [
+        { name: 'P', expr: 'A*(10 - A)' },
+        { name: 'Q', expr: 'B*B - A' },
+      ],
+      required: { P: 16, Q: -5 },
+    });
+    expect(res.verdict?.verdict).toBe('compliant');
+    expect(res.values.A).toBeCloseTo(8, 5);
+    expect(others(res)).toEqual(['2 meets P too, but the tool finds no B there.']);
+  });
+
+  it('is passed over where a transistor is outside its table', () => {
+    const file = loaded({
+      params: [sought('I1', 2e-6, 4.6e-5, 'A')],
+      imposed: { vdd: 2.4, in: 'find' },
+      equations: [{ name: 'P1', expr: 'V(out)*I1', unit: 'W' }],
+    });
+    const res = run(file);
+    expect(res.values.I1).toBeCloseTo(4.233e-5, 8);
+    expect(others(res)).toEqual(['5.67\u00a0µA meets P1 too, but M1 is outside its table there.']);
+  });
+});
+
+describe('a latch of two transistors with the same size', () => {
+  const load = (node: string) => ({
+    ...{ name: `R${node}`, kind: 'R' as const, between: ['vdd', node] as const, value: 5e4 },
+  });
+  const latch = (required: FileSheet['required'], tail: Partial<FileSheet> = {}): SheetResult => {
+    const s = tail.elements ? 't' : 'gnd';
+    const any = { L: 5e-7, region: 'none' as const };
+    return run({
+      formatVersion: 3,
+      title: 'latch',
+      imposed: { vdd: 1.2 },
+      required,
+      ...tail,
+      transistors: [
+        { ...wired('M1', 'n', `a b ${s} gnd`), ...any, ...(tail.params ? { W: 'w' } : {}) },
+        { ...wired('M2', 'n', `b a ${s} gnd`), ...any, W: 'M1.W' },
+      ],
+      elements: [load('a'), load('b'), ...(tail.elements ?? [])],
+    } as FileSheet);
+  };
+
+  it('has the same size whichever of its two nodes is the low one', () => {
+    const [a, b] = ['V(a)', 'V(b)'].map((node) => latch({ [node]: 0.3 }));
+    expect([a, b].map((res) => res.verdict?.verdict)).toEqual(['compliant', 'compliant']);
+    expect(apart(a.values.M1__W, 6.0781e-8)).toBeLessThan(1e-4);
+    expect(apart(b.values.M1__W, a.values.M1__W)).toBeLessThan(1e-6);
+    expect(others(b)).toEqual([
+      'With other sizes, 0.3\u00a0V meets V(b) too, but the circuit has several operating points there.',
+    ]);
+  });
+
+  it('is found where the current of one transistor is almost zero', () => {
+    // M2 is off, so the tail resistor has only 1 pA more than the load of M1. V(t) is 5 nV above the voltage at which
+    // M2 would have no current.
+    const res = latch(
+      { 'V(a)': 0.2 },
+      {
+        params: [sought('w', 1e-7, 2e-4, 'm')],
+        elements: [{ name: 'RT', kind: 'R', between: ['t', 'gnd'], value: 5e3 }],
+        checks: [limit('V(b)', '>=', 1.1)],
+      },
+    );
+    expect(res.verdict?.verdict).toBe('compliant');
+    expect(apart(res.values.w, 1.01836e-7)).toBeLessThan(1e-4);
+    expect(others(res)).toEqual([
+      'With other sizes, 0.2\u00a0V meets V(a) too, but V(b) is 0.2\u00a0V there, and its limit is 1.1\u00a0V.',
+    ]);
+  });
+});
+
+describe('a sweep over a value that gives the search more solutions', () => {
+  /** x can be 1 at each level. Below a level of 2, it can also be the square root of `2 - level` away from 6. */
+  const file = valued('(x - 1)*((x - 6)^2 + level - 2)', [limit('x', '>=', 4)], 16);
+  const withLevel = (level: number): FileSheet => ({
+    ...file,
+    params: [
+      ...file.params!,
+      { name: 'level', owner: 'choice', value: level, range: { min: 0.5, max: 3.5 } },
+    ],
+  });
+
+  it('gives the design of each sample as the sheet by itself does', () => {
+    const { x, values, windows } = sweepSheet(
+      linesOfFile(withLevel(1)),
+      'level',
+      table,
+      41,
+      undefined,
+      {
+        windows: true,
+      },
+    );
+    const found = values.find(({ name }) => name === 'x')!.y;
+    expect(x).toHaveLength(41);
+    const own = x.map((level) => expect.closeTo(run(withLevel(level)).values.x, 5) as number);
+    expect(found).toEqual(own);
+    expect(found[0]).toBeCloseTo(6 - Math.sqrt(1.5), 5);
+    expect(found[40]).toBeCloseTo(1, 5);
+    expect(windows).toEqual([expect.objectContaining({ lo: 0.5, hi: expect.closeTo(2, 2) })]);
+  });
+
+  it('looks for them only next to a sample that has several', () => {
+    const asked: number[] = [];
+    const doc = linesOfFile(withLevel(1));
+    const sample = (d: LinedSheet, _: unknown, hasOne: boolean): SweepSample => {
+      if (!hasOne) asked.push(d.params.find(({ name }) => name === 'level')!.value);
+      return { res: runSheet(d, table), verdict: null, complete: false };
+    };
+    const { x } = sweepOf(doc, 'level', 41, sample, undefined, 'not-checked');
+    // The samples at the ends of each part, and all of them up to the first of these above 2.
+    const expected = x.filter((level, i) => i % 4 === 0 || level < x[24]);
+    expect(asked.sort((a, b) => a - b)).toEqual(expected);
   });
 });
 
@@ -242,7 +454,7 @@ describe('a value that puts another one outside its typed range', () => {
     expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values['V(out)']).toBeCloseTo(0.7, 6);
     expect(others(res)).toEqual([
-      '0.4\u00a0V meets (V(out) - 0.4)*(V(out) - 0.7) = 0\u00a0V² too, but V_b is 1.05\u00a0V there, ' +
+      'With other sizes, 0.4\u00a0V meets (V(out) - 0.4)*(V(out) - 0.7) = 0\u00a0V² too, but V_b is 1.05\u00a0V there, ' +
         'and its range starts at 1.3\u00a0V.',
     ]);
     expect(run(follower(1, 1.2)).values['V(out)']).toBeCloseTo(0.4, 6);
@@ -258,7 +470,7 @@ describe('a value that puts another one outside its typed range', () => {
     const res = run(file);
     expect(res.values['V(out)']).toBeCloseTo(0.7, 6);
     expect(others(res)).toEqual([
-      '0.8\u00a0V meets y too. Add a requirement on V(out) to take it.',
+      'With other sizes, 0.8\u00a0V meets y too. Add a requirement on V(out) to take it.',
     ]);
     const asked = run({ ...file, checks: [limit('V(out)', '>=', 0.75)] });
     expect(asked.verdict?.verdict).toBe('compliant');
@@ -276,10 +488,12 @@ describe('a value that puts another one outside its typed range', () => {
           ...range,
         }),
       );
-    expect(inputs({})).toEqual(['1.35\u00a0V meets y too. Narrow the range to take it.']);
+    expect(inputs({})).toEqual([
+      'With other sizes, 1.35\u00a0V meets y too. Narrow the range to take it.',
+    ]);
     const open = { name: 'V_b', owner: 'choice', value: 'find', unit: 'V' } as const;
     expect(inputs({ params: [open] })).toEqual([
-      '1.35\u00a0V meets y too. Add a requirement on V_b to take it.',
+      'With other sizes, 1.35\u00a0V meets y too. Add a requirement on V_b to take it.',
     ]);
   });
 
@@ -289,12 +503,32 @@ describe('a value that puts another one outside its typed range', () => {
     expect(res.values['V(out)']).toBeCloseTo(0.7, 6);
   });
 
-  it('stays where the other value misses the range too', () => {
+  it('is taken where it misses the range by less', () => {
     const res = run(follower(1.6, 1.8));
     expect(res.verdict?.verdict).toBe('non-compliant');
-    expect(res.values['V(out)']).toBeCloseTo(0.4, 6);
+    expect(res.values['V(out)']).toBeCloseTo(0.7, 6);
     expect(reason(res)).toEqual([
-      '(V(out) - 0.4)*(V(out) - 0.7) = 0\u00a0V² needs V_b = 1.05\u00a0V, but its range starts at 1.6\u00a0V.',
+      '(V(out) - 0.4)*(V(out) - 0.7) = 0\u00a0V² needs V_b = 1.41\u00a0V, but its range starts at 1.6\u00a0V.',
+    ]);
+  });
+
+  it('is not taken for a transistor with almost no V_DS, which is wide enough for any requirement', () => {
+    const { params: _, ...circuit } = follower(1, 1.8);
+    const near = (checks: FileSheet['checks'] = []): SheetResult =>
+      run({
+        ...circuit,
+        imposed: { vdd: 1.8, in: 'find' },
+        transistors: [{ ...wired('M1', 'n', 'vdd in out out'), L: 5e-7, gm_id: 12 }],
+        required: { '(V(out) - 1.7)*(V(out) - 1.7999)': 0 },
+        checks,
+      });
+    const res = near();
+    expect(res.verdict?.verdict).toBe('non-compliant');
+    expect(others(res)).toEqual([expect.stringContaining('but M1 is not in saturation there.')]);
+    const wide = near([limit('M1.W', '>=', 10 * res.values.M1__W)]);
+    expect([res, wide].map(({ values }) => values['V(out)'])).toEqual([
+      expect.closeTo(1.7, 6),
+      expect.closeTo(1.7, 6),
     ]);
   });
 });

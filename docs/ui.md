@@ -832,15 +832,25 @@ A grey line under the row of a found value, or of a node, says that another valu
 because the tool takes only one of them:
 
 - It names the target, as `P1 sets it` does, for example `27.2 µA meets P1 too. Narrow the range to take
-it.` The balance of the currents at a node reads `0.7 V meets KCL at node out too.`
+it.` The balance of the currents at a node reads `With other sizes, 0.7 V meets KCL at node out too.`
+- In the row of a node, the line starts with `With other sizes,`, because one circuit can also have several
+  operating points, and the line under the title names those. The row of W, I_D or gm/ID does not need it.
+- It names three values at most, the nearest to the found one first: `1.5, 2.5, 3.5 and 5 more meet y too. Narrow
+  the range to take one of them.` If the tool did not compare them all, it reads `1.5, 2.5, 3.5 and more meet y too.`
 - It has no button. The two fields of the range stand in the same row, and the designer says there which
   value is meant. A row without these two fields, such as that of an inner node, has another advice, because
-  a requirement decides there: `0.7 V meets KCL at node out too. Add a requirement on V(out) to take it.`
+  a requirement decides there: `With other sizes, 0.7 V meets KCL at node out too. Add a requirement on V(out) to
+  take it.`
 - Only a value that would do in full stands there with this advice. If the one other value takes a transistor
   out of its region, another found value out of its range, or a critical requirement past its limit, the line
   gives that reason and no advice: `33.6 µA meets P1 too, but M1 is not in saturation there.` A requirement
   reads `20 µA meets Rin too, but noise is 5.2 nV there, and its limit is 5 nV.` An ideal current source reads
   `8.83 µA meets P1 too, but the source i2 would need less than 0 V across it there.`
+- The line also names what has no number at the other value. It reads `2.77 µA meets Pq too, but the tool finds
+  no V(o) there.` or `5.67 µA meets P1 too, but M1 is outside its table there.` If the circuit can be
+  at more than one operating point there, the line ends with `but the circuit has several operating points there.`
+- The tool compares up to 8 other combinations of values. With more, the notes of the sheet say `More than 8 other
+  combinations of the found values meet the targets. 8 of them were compared.`
 - It never says that there is no further value, because the tool reads only some points of the range.
 - For a value in a block, the line stands in the notes of the sheet and names the value:
   `Narrow the range of I1 to take it.` A copied result names it at the start of its note.

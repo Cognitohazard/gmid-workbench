@@ -25,7 +25,7 @@ import {
   type SheetVar,
 } from '../sheet';
 import type { ConditionKey, DeviceTable } from '../types';
-import { gateArea } from './goal';
+import { gateArea } from '../sheet/goal';
 import {
   middle,
   placeFor,

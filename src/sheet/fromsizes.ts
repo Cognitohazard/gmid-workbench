@@ -254,17 +254,19 @@ const FOUND_TO = 4e-14;
 /** The transistors that are not in their stated region at voltages that were found together, by the voltages alone.
  *  What a search still has to find has no value here. */
 function missedRegionsAt(ctx: SolveContext, values: PointVoltages): RegionMiss[] {
-  const { circuit } = ctx.run;
   const open = [...ctx.unknowns.keys()].filter((name) => !values.has(name));
-  const { sized } = calculationOf(ctx.run, [...ctx.unfound.keys(), ...open]).run(
-    voltagesOf(values),
+  return missedRegionsIn(
+    calculationOf(ctx.run, [...ctx.unfound.keys(), ...open]).run(voltagesOf(values)),
   );
-  return [...circuit.levels.values()].flatMap(({ path, at }): RegionMiss[] => {
+}
+
+/** The transistors of a calculation that are not in their stated region. One without a size is not among them. */
+export const missedRegionsIn = ({ of, sized }: Pass): RegionMiss[] =>
+  [...of.circuit.levels.values()].flatMap(({ path, at }): RegionMiss[] => {
     const region = isLine(at) ? missedRegion(at, sized.get(path) ?? {}) : undefined;
     const device = path.slice(0, -PATH_SEP.length) || OWN_DEVICE;
     return region ? [{ kind: 'region', device, region }] : [];
   });
-}
 
 /** Says that no values of the params of a part of the circuit are an operating point together. Each sheet that has
  *  some of them fails. */

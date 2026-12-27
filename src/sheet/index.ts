@@ -78,6 +78,7 @@ import {
   type DesignVerdict,
   type Item,
   type SampleStop,
+  hasDesign,
 } from './states';
 import { endMeasured, ownChecks, readableIn, type RunChecks } from './readable';
 import { namedResults } from './sensitivity';
@@ -145,6 +146,7 @@ export type { HeldNodes, LooseNode, MovedNode } from './loose';
 export type { TypedMove, WeakValue } from './weak';
 export { CURRENT_ERROR, type Move, type NodeMoves } from '../smallsignal/moves';
 export * from './sensitivity';
+export { gateArea, supplyCurrent } from './goal';
 export * from './properties';
 export * from './spice';
 export { SIMULATORS, spiceNumber, type Simulator } from './simulators';
@@ -477,6 +479,19 @@ export interface SweepSample {
   readonly complete: boolean;
 }
 
+/** Evaluates a sheet at one value of what is swept. */
+type TakeSample = (doc: LinedSheet, findings: readonly QAWarning[], hasOne: boolean) => SweepSample;
+
+/** Into how many parts of the range the samples of a sweep are put, to look for other solutions at the ends of each
+ *  part first (sweepOf). */
+const SWEEP_PARTS = 10;
+
+/** Whether a sheet has one solution at a sample: each value was found, and no search has another one. */
+const hasOneSolution = ({ res }: SweepSample): boolean =>
+  !!res &&
+  hasDesign(res.items ?? []) &&
+  !res.warnings.some(({ rule }) => rule === 'sheet-other-value');
+
 /**
  * The one way a sheet is traced across one parameter's slider range: at each of some evenly spaced
  * samples, or at each of the given values inside the range, override that parameter, hand the document to `sample` to evaluate, and collect every
@@ -488,13 +503,18 @@ export interface SweepSample {
  * sample the verdict that `runSheet` gives it. Returns an empty sweep with the reason (SheetSweep.none)
  * where `param` cannot be swept. `withEnds` gives it other ends. `sample` receives the resolved sheet
  * with the sample's value written in, its transistors as lines.
+ *
+ * To look for the other solutions of a sheet takes about a quarter of the time of a sample. So the samples at the
+ * ends of each part of the range come first (SWEEP_PARTS). If the sheet has one solution at both ends of a part, it
+ * is taken to have one between them too, and `sample` receives that as `hasOne`. A second solution that only a value
+ * between two ends has is then not found.
  */
 export function sweepOf(
   doc: LinedSheet,
   param: string,
   samples: number | readonly number[],
-  sample: (doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample,
-  probe: ((doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample) | undefined,
+  sample: TakeSample,
+  probe: TakeSample | undefined,
   range: SheetSweep['range'],
 ): SheetSweep {
   const v = doc.params.find((p) => p.name === param);
@@ -581,8 +601,22 @@ export function sweepOf(
   /** Each sample's items, which say why a curve has a gap there. */
   const itemsAt: (readonly Item[])[] = [];
 
-  for (const t of x) {
-    const s = sample(withParams(sheet, { [param]: t }), findings);
+  const take = (t: number, hasOne: boolean, by = sample): SweepSample =>
+    by(withParams(sheet, { [param]: t }), findings, hasOne);
+  // Given values can be loaded finger widths, and these are apart from each other.
+  const step =
+    typeof samples === 'number' ? Math.max(1, Math.floor((x.length - 1) / SWEEP_PARTS)) : 1;
+  const last = x.length - 1;
+  const isEnd = (i: number): boolean => i % step === 0 || i === last;
+  const ends = x.map((t, i) => (isEnd(i) ? take(t, false) : undefined));
+  /** Whether the sheet has one solution at both ends of the part that holds the sample `i`, or what follows it. */
+  const isOneFrom = (i: number): boolean => {
+    const from = i - (i % step);
+    return [from, Math.min(from + step, last)].every((end) => hasOneSolution(ends[end]!));
+  };
+
+  for (const [i, t] of x.entries()) {
+    const s = ends[i] ?? take(t, isOneFrom(i));
     const { res } = s;
     passed.push(passes(s));
     verdicts.push(s.verdict && trialVerdict(s.verdict));
@@ -634,7 +668,7 @@ export function sweepOf(
     stop: stops[i],
   }));
   const at = (t: number): PastEdge & { ok: boolean } => {
-    const s = probe(withParams(sheet, { [param]: t }), findings);
+    const s = take(t, isOneFrom(x.filter((from) => from <= t).length - 1), probe);
     return {
       ok: passes(s),
       failing: s.res ? failingAt(s.res) : [],
@@ -726,8 +760,8 @@ export function sweepSheet(
   const range = opts.range ?? 'not-checked';
   const over = withEnds(doc, param, opts.ends);
   const swept = range === 'checked' ? over : withoutRange(over);
-  const sample = (d: LinedSheet, findings: readonly QAWarning[]): SweepSample => {
-    const res = evaluateSheet(d, table, resolveDevice, { settings: opts.settings });
+  const sample: TakeSample = (d, findings, hasOne) => {
+    const res = evaluateSheet(d, table, resolveDevice, { settings: opts.settings, hasOne });
     const { items, rangeEnds, verdict } = judged(d, res, findings);
     return {
       res: rangeEnds ? { ...res, rangeEnds } : res,
