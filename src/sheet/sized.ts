@@ -166,7 +166,7 @@ export function sizedDesign(
 const SAME = 1e-5;
 
 /** Whether two designs of a sheet are one circuit with the same sizes and the same bias. */
-export const isSameCircuit = (a: SizedHardware, b: SizedHardware): boolean =>
+export const isSameHardware = (a: SizedHardware, b: SizedHardware): boolean =>
   holdsSame(a.doc, b.doc);
 
 function holdsSame(a: unknown, b: unknown): boolean {

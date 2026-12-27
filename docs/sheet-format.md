@@ -875,7 +875,7 @@ The design is a combination that meets every critical requirement, with each tra
 
 The supply current is everything that the supplies deliver in the circuit as drawn, so it includes the reference branch of a mirror. An equation of the sheet that adds up currents does not change it. Without a supply, the current into `gnd` counts. Without any current, the gate area alone counts. If two designs cost the same, the tool takes the lowest value. A goal with `min` or `max` chooses [a length](#a-length-found-from-the-requirements). The table then holds at each length.
 
-If no combination meets everything, the tool takes the one that misses the fewest regions, current sources and typed ranges. If two are equal in this, the one that misses fewer requirements counts. A combination that leaves more of the sheet without a number is never taken.
+If no combination meets everything, the tool takes the one that misses the fewest regions, current sources and typed ranges. If two are equal in this, it takes the one that comes closer to what it misses, and then the one that misses fewer requirements. A combination that leaves more of the sheet without a number is never taken.
 
 A note names each other value, for example `27.2 µA meets P1 too. Narrow the range to take it.` If the value would not do, the note gives the reason, for example `2.77 µA meets Pq too, but the tool finds no V(o) there.` If there are more than 8 other combinations, a note says that 8 of them were compared.
 
@@ -1139,6 +1139,8 @@ The ends come from `ends`. Without `ends`, they are the range that you typed for
 | `no-ends` | Neither `ends` nor a typed range gives the two ends. |
 
 If the sheet has an operating range, the verdicts are those of the design point alone, and `leavesOutEnds` says so. Write `range: 'checked'` to check the range ends at each sample too. A part in `windows` is located to a small fraction of a step. `below` and `above` name the requirement that fails beyond each edge.
+
+A search can end at [several values](#several-values-that-meet-a-target), and to look for them takes time. So a sweep looks for them first at samples that are about a tenth of its range apart. Between two of these samples with one solution each, it calculates only that one. If the sheet has a second solution only between them, the sweep does not show it.
 
 A sweep has a curve for each equation, each found value and each node voltage. Each transistor of the sheet has curves of `gm_id`, `W`, `id`, `vgs` and `vds`. Each other quantity that an equation or a requirement reads has one too. For a curve of `M1.cgg`, add an equation that reads it.
 

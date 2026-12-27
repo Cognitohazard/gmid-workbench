@@ -54,7 +54,7 @@ describe('a node voltage that states no range', () => {
     expect(searched).toHaveLength(23);
   });
 
-  it('lands where each transistor is in its region, then below that, and then above', () => {
+  it('lands where each transistor is in its region, and else where it comes the closest to that', () => {
     // The current sink is in saturation from 0.28 V, and the follower to about 0.7 V.
     const landing = (...roots: number[]): number => {
       // The last factor keeps a relation with one root from being solved without a search.
@@ -64,8 +64,9 @@ describe('a node voltage that states no range', () => {
       return r.values['V(out)'];
     };
     expect(landing(0.05, 0.5, 0.85)).toBeCloseTo(0.5, 4);
-    expect(landing(0.05, 0.85)).toBeCloseTo(0.05, 4);
-    expect(landing(0.05, 0.85, 0.88)).toBeCloseTo(0.05, 4);
+    expect(landing(0.05, 0.85)).toBeCloseTo(0.85, 4);
+    expect(landing(0.05, 0.85, 0.88)).toBeCloseTo(0.85, 4);
+    expect(landing(0.27, 0.88)).toBeCloseTo(0.27, 4);
     expect(landing(0.85)).toBeCloseTo(0.85, 4);
   });
 

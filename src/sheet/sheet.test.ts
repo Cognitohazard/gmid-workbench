@@ -2371,7 +2371,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     const res = evaluated(mk('sqrt(x - 1)', ['y', 5]), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(searchSaid(res)).toEqual([
-      'The tool found no x that meets y = 5. It is closest at x = 10, where y is 3. The tool read 24 ' +
+      'The tool found no x that meets y = 5. It is closest at x = 10, where y is 3. The tool read 20 ' +
         'values from 0 to 10, the range of x in the sheet. Below 1, y gives no number. Widen the range of x.',
     ]);
   });

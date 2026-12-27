@@ -1001,6 +1001,9 @@ const TURN_STEPS = 10;
 /** How far beside a known solution, or beside the end of the numbers, a relation is read, in the tolerance of the
  *  search. */
 const BESIDE = 4;
+/** The last part of the way to the end of the numbers, as a part of the whole way (towardEnd). With 16 parts of a
+ *  range of 1.8 V, it is the last 2 mV. */
+const NEAR_END = 1 / 64;
 
 /**
  * The relation of `u` read at the ends of the equal parts of its range: in equal steps for a voltage and where the
@@ -1047,22 +1050,35 @@ function equalPoints(
  * The points with a number on the way from one of two points to the other one, if only one of the two has a number. At
  * a supply, the numbers end at the supply itself. In all other cases, the search halves its way to their end. It goes
  * closer than its tolerance only where the relation comes closer to its target there.
+ *
+ * A transistor close to its supply carries less current the closer it comes. So a solution can still lie there after
+ * the relation has moved away from its target. In the last part of the way (NEAR_END), the search ends where the
+ * relation still moves away. It can miss a solution behind such a stretch.
  */
 function towardEnd(s: Searcher, p: Probe, q: Probe): Probe[] {
   if ((p.g === undefined) === (q.g === undefined)) return [];
   let [known, without] = q.g === undefined ? [p, q] : [q, p];
+  const left = (): number => Math.abs(known.x - without.x);
   const besideOf = (x: number, by: number): Probe | undefined =>
     s.probe(x + Math.sign(known.x - without.x) * by * s.tol(x));
   const last = besideOf(without.x, FINEST);
   if (last?.g !== undefined) return [last];
   const found: Probe[] = [];
+  const near = left() * NEAR_END;
+  // A point can itself be the end of a table.
+  const next = besideOf(known.x, -1);
+  if (next && next.g === undefined) without = next;
   const comeTo = (edge: number): void => {
-    while (Math.abs(known.x - without.x) > edge * s.tol(known.x)) {
+    while (left() > edge * s.tol(known.x)) {
       const m = s.probe((known.x + without.x) / 2);
       // No number lies between two neighbours, so the middle is one of the two.
       if (!m || m === known || m === without) return;
       if (m.g === undefined) without = m;
-      else found.push((known = m));
+      else {
+        const isAway = missOf(m) >= missOf(known);
+        found.push((known = m));
+        if (isAway && left() < near) return;
+      }
     }
   };
   comeTo(1);

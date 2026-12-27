@@ -1763,9 +1763,11 @@ export interface SolveRange {
   /** Where the param landed, where that is outside the author's range: a root the wiring's range
    *  holds and the author's does not. */
   outside?: number;
-  /** The other values in its range at which its relation holds, the lowest first. There can be more, because
-   *  only some points of the range are read. */
+  /** The other values in its range at which its relation holds, the nearest to the found one first. There can be
+   *  more, because only some points of the range are read. */
   others?: OtherValue[];
+  /** There are more such values, and the sheet was not calculated at them. */
+  hasMoreOthers?: true;
   /** What the other values meet: a law, or the two sides of the relation in a sheet that writes it itself.
    *  It is there where they are. */
   target?: Law | readonly [lhs: string, rhs: string];
@@ -1782,6 +1784,8 @@ export interface OtherValue {
    *  this holds, something has no number there that has one in the design, or the circuit can also be at
    *  another operating point. */
   breaks?: Miss | NoNumberAt | { kind: 'several-points' };
+  /** A transistor has another size there. */
+  hasOtherSizes?: true;
 }
 
 /** What has no number at one of several solutions. */
@@ -1798,6 +1802,8 @@ export interface OtherSolutions {
   readonly values: ReadonlyMap<string, readonly OtherValue[]>;
   /** There are more of them than this number, which is how many were calculated. */
   readonly moreThan?: number;
+  /** The searches that have values among those that were not calculated. */
+  readonly moreOf?: ReadonlySet<string>;
 }
 
 /** What does not hold in a design. */

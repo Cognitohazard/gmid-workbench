@@ -424,7 +424,8 @@ describe('a circuit with several operating points', () => {
       expect(high.values.M1__W).toBeCloseTo(low.values.M1__W, 12);
       const none = run(follows([required('V(a) + V(b)', '<=', 0.2)]));
       expect(none.designPoint!.verdict).toBe('non-compliant');
-      expect(none.values['V(a)']).toBeCloseTo(run(follows()).values['V(a)'], 9);
+      // The sum is 1.35 V at the two outer points and 1.49 V at the middle one, so an outer one is closer.
+      expect(none.values['V(a)'] + none.values['V(b)']).toBeCloseTo(1.35, 2);
     });
 
     it('takes the only one that passes where a transistor carries almost no current', () => {
