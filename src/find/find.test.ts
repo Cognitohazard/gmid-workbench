@@ -701,8 +701,10 @@ describe('a search where every stored length misses, and one by less than the ta
     }),
   ]);
   const keys = [TT];
+  /** The ends that the gate voltage has to work over. */
+  type Ends = { readonly min?: number; readonly max?: number };
   /** A transistor of 5 µm at typed voltages, with checks. Its current falls with its length. */
-  const biased = (checks: FileCheck[], L?: number, low?: number) =>
+  const biased = (checks: FileCheck[], L?: number, operatingRange?: Ends) =>
     linesOfFile(
       oneTransistor(
         { W: '5u', L: 'L_x', vgs: 'V_G', vds: 0.5, vsb: 0.4, region: 'none' },
@@ -711,7 +713,7 @@ describe('a search where every stored length misses, and one by less than the ta
             { name: 'L_x', label: 'L of x', owner: 'choice', value: L ?? 'find', unit: 'm' },
             {
               ...{ name: 'V_G', owner: 'spec', value: 0.6, unit: 'V' },
-              ...(low ? { operatingRange: { min: low } } : {}),
+              ...(operatingRange ? { operatingRange } : {}),
             },
           ],
           checks,
@@ -723,15 +725,15 @@ describe('a search where every stored length misses, and one by less than the ta
   /** A number at one length, and the table error of the margin that it misses. */
   const readAt = (l: number, lhs = 'M1.id', low?: number): [number, number] => {
     const target = 2 * runOf(biased([least(lhs, 0)], l)).result!.checks[0].lhsValue;
-    const { result } = runOf(biased([least(lhs, target)], l, low));
+    const { result } = runOf(biased([least(lhs, target)], l, low ? { min: low } : undefined));
     const { items } = low === undefined ? result! : result!.rangeEnds![0];
     const [cause] = items!.flatMap((i) => (i.status === 'failed' ? [i.cause] : []));
     if (cause?.kind !== 'fails') throw new Error('the requirement does not fail');
     return [cause.data.lhs, cause.data.tableError!.error];
   };
   /** What the search finds, and what the design with that length reads. */
-  const found = (checks: FileCheck[], low?: number) => {
-    const doc = biased(checks, undefined, low);
+  const found = (checks: FileCheck[], over?: Ends) => {
+    const doc = biased(checks, undefined, over);
     const result = findLength(doc, dev, keys, () => undefined);
     const l = result.length!;
     const { verdict } = runOf(withFindResult(doc, result)).result!;
@@ -823,10 +825,14 @@ describe('a search where every stored length misses, and one by less than the ta
 
   it('compares every checked point, and leaves what the length does not move to the verdict', () => {
     const [atLow, by] = readAt(150 * nm, 'M1.id', 0.55);
-    const near = found([least('M1.id', atLow + 0.5 * by)], 0.55);
+    const near = found([least('M1.id', atLow + 0.5 * by)], { min: 0.55 });
     expect(near).toMatchObject({ length: 0.15, ends: ['V_G=lo'], verdict: 'borderline' });
     const fixed = found([least('M1.id', most + 0.5 * error), least('V_G', 0.7, 'gate')]);
     expect(fixed).toMatchObject({ length: 0.15, misses: ['current'], verdict: 'non-compliant' });
+    // It fails at the higher voltage too, where it is not at its worst.
+    const both = [least('M1.id', atLow + 0.5 * by), least('V_G', 0.7, 'gate')];
+    const everywhere = found(both, { min: 0.55, max: 0.65 });
+    expect(everywhere).toMatchObject({ length: 0.15, ends: ['V_G=lo'], verdict: 'non-compliant' });
   });
 });
 
