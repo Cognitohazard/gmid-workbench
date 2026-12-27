@@ -9,7 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { generateDemoDevice, VA_PER_L, BODY_FACTOR, COX, DRAIN_SHARES } from '../demo';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
-import { linesOfFile, withSheets as withSheetsOf, withTyped } from './file/file.fixtures';
+import {
+  linesOfFile,
+  withSheets as withSheetsOf,
+  withTyped,
+  transistorAt,
+} from './file/file.fixtures';
 import type { FileDesign, FileSheet } from './file';
 import type { LinedSheet } from './lines';
 import { gdsOf } from './library.math';
@@ -21,13 +26,16 @@ import {
   withParams,
   type SheetBlockReport,
   type SheetResult,
-  type SizingReport,
+  type TreeChecks,
+  type TreeReports,
+  pointCheckResults,
 } from './types';
 import type { DeviceTable } from '../types';
 
 export { VA_PER_L, BODY_FACTOR };
 // The demo model's closed forms live in library.math.ts, which has no import-time work; they
 // are re-exported here so a suite already holding the fixtures needs no second import.
+export { sizedAt as block, transistorAt } from './file/file.fixtures';
 export { relErr, par, va, gdsOf, pelgromIrelRatio } from './library.math';
 
 const SHEETS_DIR = fileURLToPath(new URL('../../sheets', import.meta.url));
@@ -332,22 +340,16 @@ export const vgsAtGmId = (gmId: number, L = 0.5e-6): number => {
   return (lo + hi) / 2;
 };
 
-/** What a run says of a transistor or a block, by its path, such as `tail` or `bias.ref`. */
+/** What a run says of a block, by its path. */
 export const partOf = (r: Pick<SheetResult, 'blocks'>, path: string): SheetBlockReport => {
   const [name, ...rest] = path.split('.');
   const part = r.blocks!.find((b) => b.name === name)!;
   return rest.length ? partOf(part, rest.join('.')) : part;
 };
 
-/** The sizing report of a transistor, by its path. */
-export const block = (r: Pick<SheetResult, 'blocks'>, path: string): SizingReport =>
-  partOf(r, path).sizing!;
-
 /** The check that a transistor is in the region that it is held to, by its path. */
-export const regionOf = (
-  r: Pick<SheetResult, 'blocks'>,
-  path: string,
-): SheetResult['checks'][number] => partOf(r, path).checks.find((c) => c.id === 'region')!;
+export const regionOf = (r: TreeReports, path: string): SheetResult['checks'][number] =>
+  transistorAt(r, path).checks.find((c) => c.id === 'region')!;
 
 /** The voltage of a node, by its name. */
 export const levelOf = (r: Pick<SheetResult, 'nodes'>, node: string): number =>
@@ -359,16 +361,11 @@ export const levelOf = (r: Pick<SheetResult, 'nodes'>, node: string): number =>
  *  on the node by gm + gmb. */
 export const seriesTol = (gmId: number): number => (1 + BODY_FACTOR) * gmId * 1.8 * SOLVE_TOL_REL;
 
-/** Every hard check that fails anywhere in an evaluation, the sheet's own by id and a block's
- *  as `block.id`. */
-export const hardFailsIn = (r: Pick<SheetResult, 'checks' | 'blocks'>): string[] => [
-  ...r.checks.filter((c) => isHardCheck(c.kind) && c.status === 'fail').map((c) => c.id),
-  ...(r.blocks ?? []).flatMap((b) =>
-    b.checks
-      .filter((c) => isHardCheck(c.kind) && c.status === 'fail')
-      .map((c) => `${b.name}.${c.id}`),
-  ),
-];
+/** Every hard check that fails anywhere in an evaluation, by its path. */
+export const hardFailsIn = (r: TreeChecks): string[] =>
+  [...pointCheckResults(r)]
+    .filter(([, c]) => isHardCheck(c.kind) && c.status === 'fail')
+    .map(([key]) => key);
 
 /** The region that the engine holds each transistor of a sheet to, by the name of the transistor: the one
  *  that the sheet states, else saturation. A diode-connected transistor has none, because its drain is

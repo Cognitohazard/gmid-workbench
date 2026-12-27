@@ -10,7 +10,7 @@ import type { CircuitGraph } from './graph';
 import { partsOf } from './meaning';
 import { reach, relationsOf } from './graph';
 import { type SheetTree } from './structure';
-import { blockPath, OWN_DEVICE, PATH_SEP } from './types';
+import { blockPath, PATH_SEP } from './types';
 import type { Pass } from './calculate';
 import type { Circuit } from './circuit';
 import type { TableErrorReason } from './proof';
@@ -92,7 +92,7 @@ export function withinTableError(
 export const withOwnLength = (tree: SheetTree, devices: readonly string[]): string => {
   const byName = [...devices].sort();
   const own = byName.find((device) => {
-    const lv = tree.levels.get(device === OWN_DEVICE ? '' : device + PATH_SEP);
+    const lv = tree.levels.get(device + PATH_SEP);
     const source = lv && lengthSource(tree, lv);
     return source && source.at === lv.parent && source.param === `${lv.line!.name}.L`;
   });

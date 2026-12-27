@@ -548,7 +548,7 @@ A value without a unit is not compared, and neither is an expression that reads 
 
 A table holds one width, and the tool scales it. Currents, transconductances and capacitances are proportional to the width. The noise densities follow from that. Ratios such as gm/ID and voltages such as V_DSAT do not depend on the width.
 
-A column that the tool does not know can't be scaled, so it keeps the value at the width of the table. The sizing report of the transistor lists it under `passthrough`.
+A column that the tool does not know can't be scaled, so it keeps the value at the width of the table. The [`sizing`](#a-transistor-in-the-result) of the transistor lists it under `passthrough`.
 
 ## Requirements (`checks`)
 
@@ -1218,7 +1218,7 @@ The search checks every corner and range end that you select. It ends a length a
 
 ### Sensitivities
 
-`sheetSensitivities` moves each choice by 1 % and reports how much each result and each margin changes. With the option `nextLengths`, it moves each length to the next one that the tables store, and `changePct` gives the change there in percent. The function `nextLengths` finds these lengths for a condition. `devicePropertySensitivities` moves one property of one transistor, such as its `gds`, and tells which equation depends on it. The second one keeps the operating point as it is.
+`sheetSensitivities` moves each choice by 1 % and reports how much each result and each margin changes. It sizes the design once, and then calculates it again with each changed choice, beside the values that it found. With the option `nextLengths`, it moves each length to the next one that the tables store, and `changePct` gives the change there in percent. The function `nextLengths` finds these lengths for a condition. `devicePropertySensitivities` moves one property of one transistor, such as its `gds`, and tells which equation depends on it. The second one keeps the operating point as it is.
 
 ## Results in a script
 
@@ -1243,7 +1243,8 @@ sheetFile.numberAt(result, 'gain:limit'); // 20
 | `designPoint` | the verdict of the design point alone |
 | `rangeEnds` | each end of the operating range, with its `name` and its `verdict` |
 | `checks` | each requirement with its two sides, its margin and its status |
-| `blocks` | a report for each block and each transistor |
+| `transistors` | [the numbers and the status of each transistor](#a-transistor-in-the-result) of the sheet |
+| `blocks` | a report for each block, with its own `verdict`, `checks`, `items`, `transistors` and `blocks` |
 | `items` | [every item with its status and its cause](#items-statuses-and-causes) |
 | `operatingPoints`, `leavesPoint` | [the operating points of a circuit that has several](#several-operating-points) |
 | `calculated` | [how each number was calculated](#the-calculation-of-a-number) |
@@ -1257,6 +1258,29 @@ for (const line of verdictReason(result.verdict, result.items)) console.log(line
 // gain in block X1 fails.
 // gm_gds of transistor M1 is 24.3 V/V, and gain in block X1 requires at least 100 V/V.
 ```
+
+### A transistor in the result
+
+`transistors` has one entry for each transistor of the sheet, in the order of the file. This example prints the status and three numbers of each one:
+
+```js
+for (const { name, status, values } of result.transistors)
+  console.log(name, status, values.W, values.gm, values.vgs);
+// M1 ok 0.00000149 0.000126 0.517
+console.log(result.transistors[0].checks.map(({ id, status }) => [id, status]));
+// [ [ 'region', 'pass' ] ]
+```
+
+| Field of a transistor | Content |
+|---|---|
+| `name` | its name in the sheet. The report of a block has the transistors of that block. |
+| `status` | `ok` where it was calculated, else `failed` or `withheld`. Its [item](#items-statuses-and-causes) says why. |
+| `values` | every number of the transistor in SI units, by the name that an expression reads after `M1.`, such as `gm_id` |
+| `checks` | the requirement on its region, and the one on its smallest width where the table gives one |
+| `sizing` | what the numbers rest on, such as the source of the noise in `noise`, the lesser forms in `fallbacks` and the [reads beyond the table](#a-read-beyond-the-table) in `outside` |
+| `calculated` | [how each number was calculated](#the-calculation-of-a-number), with the option `operatingPoint` |
+
+A transistor has no verdict, because a verdict is about a sheet. A transistor without a size has in `values` only the numbers that are known.
 
 ### A required value in the result
 
@@ -1283,7 +1307,7 @@ result.calculated.find((c) => c.name === 'GBW');
 | `sum` | as the sum of the capacitances on a node |
 | `margin` | as the distance from the limit of a requirement |
 
-The numbers of a block or a transistor stand in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A result at another condition, or at an end of an operating range, has only those of its requirements and the capacitances `C(x)`. A number that you typed has no entry. If the current of a transistor flows [against the drawing](#a-transistor-that-conducts-both-ways-bidirectional), the entry of its current and of each read of its table has the two nodes in `flows`. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
+The numbers of a transistor stand in `calculated` of its entry in `transistors`, and those of a block in `calculated` of its report in `blocks`. A requirement in `checks` has its own `calculated`, with the `value` of its left side and its `margin`. A result at another condition, or at an end of an operating range, has only those of its requirements and the capacitances `C(x)`. A number that you typed has no entry. If the current of a transistor flows [against the drawing](#a-transistor-that-conducts-both-ways-bidirectional), the entry of its current and of each read of its table has the two nodes in `flows`. Without the option, `calculated` has only the capacitances `C(x)` that the sheet reads.
 
 ### Several corners
 

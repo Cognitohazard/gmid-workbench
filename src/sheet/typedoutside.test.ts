@@ -57,13 +57,13 @@ describe('a typed value outside the table, on a sheet with a search', () => {
     // The tail node waits on the pair. The search for it does not run, so it is no failure.
     expect(res.items?.find((i) => i.name === 'V(tail)')).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'device', path: ['in'], cause: 'outside-table' }],
+      on: [{ kind: 'transistor', path: [], name: 'in', cause: 'outside-table' }],
     });
     expect(res.solve).toBeUndefined();
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.verdict?.failed.map((f) => [f.kind, ...f.path])).toEqual([
-      ['device', 'in'],
-      ['device', 'inr'],
+    expect(res.verdict?.failed.map((f) => [f.kind, ...f.path, f.name])).toEqual([
+      ['transistor', 'in'],
+      ['transistor', 'inr'],
     ]);
     expect(errors(res)).toEqual(
       ['in', 'inr'].map(

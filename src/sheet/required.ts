@@ -18,6 +18,7 @@ import {
 import {
   heldIn,
   isWithinTableError,
+  pathOfItem,
   pointerTo,
   withHeld,
   type HeldValue,
@@ -150,7 +151,8 @@ function withMissOf(
   const miss = told.filter(isNear).find((i) => !items.includes(i)) ?? known;
   if (!miss) return undefined;
   const waitsOn = pointerTo(miss);
-  const isAfter = (i: ItemRef): boolean => i.kind === 'device' && devices.has(levelOf(i));
+  const isAfter = (i: ItemRef): boolean =>
+    i.kind === 'transistor' && devices.has(pathOfItem(i) + PATH_SEP);
   return told.map((i): Item => {
     if (i.status === 'failed' && isAfter(i)) {
       const { cause: _, ...of } = i;

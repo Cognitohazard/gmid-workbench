@@ -237,10 +237,9 @@
   /** How many operating points the circuit has at a condition, where it has several. */
   const operatingPointsAt = ({ result }: ConditionRun): number | undefined =>
     result?.operatingPoints?.points.length;
-  /** The note a run that held the design carries for each device whose current it held as an
-   *  ideal source (RangeEndReport / ConditionRun `assumedSource`): that device's givens name
-   *  neither a width nor a current, so the current is held by assumption, not by anything the
-   *  sheet authors. */
+  /** The note a run that held the design carries for each transistor whose current it held as an
+   *  ideal source (RangeEndReport / ConditionRun `assumedSource`): the sheet states neither a width
+   *  nor a current for it, so the current is held by assumption. */
   const assumedSourceNotes = (paths: readonly string[] | undefined): string[] =>
     paths?.length
       ? [

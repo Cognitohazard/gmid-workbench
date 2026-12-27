@@ -111,7 +111,7 @@ const ASSUMPTION_TARGETS: readonly string[] = ['vgs', 'vth'];
  * works, and it silently makes every number downstream depend on how carefully somebody re-typed a
  * voltage.
  *
- * Detected structurally, never by name: for each bias axis a child's givens declare, take the free
+ * Detected structurally, never by name: for each bias axis a transistor of a child declares, take the free
  * names of the expression feeding it, keep the ones that are parent params, and look for a check
  * that puts one of those params and something the same child provides inside a single absolute
  * difference. The absolute difference is the discriminator — it is the sheet asserting the two are
@@ -808,7 +808,7 @@ function simplificationProblems(doc: LinedSheet): QAWarning[] {
       // The bare form, on each device it covers down to a nearer declaration.
       for (const device of triodeCovered(covers))
         problem(
-          `the simplification "${name}" declared on ${where} reads transistor "${device}" at a drain voltage equal to its gate voltage, and its givens declare it in triode — type the drain voltage in the simplification`,
+          `the simplification "${name}" declared on ${where} reads transistor "${device}" at a drain voltage equal to its gate voltage, and the sheet declares it in triode — type the drain voltage in the simplification`,
           { kind: 'entry', field: 'name', value: name, key: device, problem: 'triode' },
         );
     }

@@ -9,7 +9,7 @@ import {
   type CurrentPath,
   type Limit,
   type SheetResult,
-  type SizingReport,
+  type TransistorReport,
 } from '@gmid/mostab-core';
 import type { Snippet } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
@@ -64,12 +64,12 @@ export interface ViewerEntry extends Viewed {
 const rowsOf = ({ host }: ViewedSheet): TransistorRow[] =>
   host.rows.groups.flatMap((g) => g.rows) ?? [];
 
-const sizingOf = ({ result }: ViewedSheet, name: string): SizingReport | undefined =>
-  result?.blocks?.find((b) => b.name === name)?.sizing;
+const reportOf = ({ result }: ViewedSheet, name: string): TransistorReport | undefined =>
+  result?.transistors?.find((t) => t.name === name);
 
 /** The quantity of a transistor at the point where its table is read, `v` as the sheet draws the transistor. */
-const readAt = (sized: SizingReport, quantity: string, v: number): number =>
-  ofChannel({ [quantity]: v }, sized)[quantity];
+const readAt = ({ sizing }: TransistorReport, quantity: string, v: number): number =>
+  ofChannel({ [quantity]: v }, sizing ?? {})[quantity];
 
 /** Which transistor of which open sheet the Viewer shows. */
 export class SheetViewer {
@@ -158,11 +158,18 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
 
   const valueOf = (quantity: string): ViewedValue => {
     const { host, values } = now!.sheet;
-    return viewedValue(host.counted, host.rows, row!, quantity, values.howOf, !!sized?.channel);
+    return viewedValue(
+      host.counted,
+      host.rows,
+      row!,
+      quantity,
+      values.howOf,
+      !!sized?.sizing?.channel,
+    );
   };
   const sized = $derived.by(() => {
-    const s = now && sizingOf(now.sheet, row!.name);
-    return s?.ok ? s : undefined;
+    const t = now && reportOf(now.sheet, row!.name);
+    return t?.sizing?.ok ? t : undefined;
   });
   /** The number that the sheet calculated for a quantity of the transistor. */
   const numberOf = (quantity: string, name = row?.name): number | undefined => {
@@ -188,10 +195,12 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
 
   const point = $derived.by((): SheetPoint | undefined => {
     if (!now) return undefined;
-    const id = sized && readAt(sized, 'id', sized.id);
-    if (sized && isOfNow)
-      return { L: sized.L, vgs: readAt(sized, SWEEP_AXIS, sized.vgs), W: sized.W, id };
-    const L = statedL ?? sized?.L;
+    const id = sized && readAt(sized, 'id', sized.values.id);
+    if (sized && isOfNow) {
+      const { L, W, vgs } = sized.values;
+      return { L, vgs: readAt(sized, SWEEP_AXIS, vgs), W, id };
+    }
+    const L = statedL ?? sized?.values.L;
     if (!sized) return { L };
     // Until the sheet has its new numbers, the point is where its table has the new gm/ID.
     return { L, gm_id: tried ?? statedGmId ?? numberOf(GM_ID), id };
@@ -229,7 +238,9 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
     /** Between which nodes the current flows, where that is against the drawing. */
     get flows(): CurrentPath | undefined {
       const { type } = row?.entry ?? {};
-      return sized?.channel && sheetFile.againstDrawing({ nodes: row?.entry, polarity: type });
+      return (
+        sized?.sizing?.channel && sheetFile.againstDrawing({ nodes: row?.entry, polarity: type })
+      );
     },
     valueOf,
     numberOf,

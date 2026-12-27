@@ -45,8 +45,8 @@ const leftIn = (lines: LinedSheet): string[] =>
 function sizeOf(res: SheetResult): Record<string, number> {
   const sizes = [...sizesOf(res)].flatMap(([path, at]) => {
     if (!at.ok) throw new Error(`${path} has no size`);
-    const { L, W, id, vgs, bias } = at;
-    return Object.entries({ L, W, id, vgs, ...bias }).map(([q, x]) => [`${path}.${q}`, x]);
+    const { L, W, id, vgs, vds, vsb } = at;
+    return Object.entries({ L, W, id, vgs, vds, vsb }).map(([q, x]) => [`${path}.${q}`, x]);
   });
   return Object.fromEntries(sizes) as Record<string, number>;
 }

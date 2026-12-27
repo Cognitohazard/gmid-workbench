@@ -12,7 +12,7 @@ import { describe as describeItem } from './describe';
 import { type LinedSheet } from './lines';
 import type { FileElement, FileSheet, FileTransistor } from './file';
 import { ota, settings, sizesOf, wired } from './file/circuits.fixtures';
-import { linesOfFile, m1Of } from './file/file.fixtures';
+import { linesOfFile, m1Of, transistorAt } from './file/file.fixtures';
 import { chain } from './followers.fixtures';
 import { relErr, sheet as librarySheet } from './library.fixtures';
 import { NO_ANSWER_NOTE, evaluateSheet, withParams } from './index';
@@ -68,7 +68,7 @@ describe("the voltages of a p-channel transistor on the direction of its table's
     const [plain, ...others] = [t, signed, negateAxis(signed, 'vsb')].map((on) => {
       const r = runSheet(cascode, on);
       expect(r.nodes!.state).toBe('checked-clean');
-      return { gate: r.nodes!.levels.g.level, W: m1Of(r).sizing!.W, vgs: m1Of(r).sizing!.vgs };
+      return { gate: r.nodes!.levels.g.level, W: m1Of(r).values.W, vgs: m1Of(r).values.vgs };
     });
     // The gate is one V_GS below the source at 1.4 V.
     expect(plain.gate).toBeCloseTo(1.4 - plain.vgs, 12);
@@ -182,11 +182,11 @@ describe('components', () => {
       transistors: [{ ...wired('M1', 'n', 'd d gnd gnd'), L: 1e-6, gm_id: 10 }],
     });
     const r = runSheet(linesOfFile(reference), t);
-    expect(m1Of(r).sizing!.id).toBeCloseTo(2e-5, 18);
+    expect(m1Of(r).values.id).toBeCloseTo(2e-5, 18);
     const d = r.nodes!.balance.find((b) => b.wire === 'd')!;
     expect(d.branches).toEqual([
       { terminal: 'Iref', current: 20e-6 },
-      { terminal: 'M1.d', current: -m1Of(r).sizing!.id },
+      { terminal: 'M1.d', current: -m1Of(r).values.id },
     ]);
     expect(d.residual).toBeCloseTo(0, 18);
     expect(r.nodes!.balance.find((b) => b.wire === 'vdd')).toMatchObject({
@@ -245,11 +245,11 @@ describe('components', () => {
       );
     for (const ohms of [1e3, 1e4]) {
       const r = behind(ohms);
-      const { id, bias } = sizesOf(r).get(on)!;
+      const { id, vds } = sizesOf(r).get(on)!;
       const { levels } = r.nodes!;
       expect(r.verdict?.verdict).toBe('compliant');
       expect(levels[node].level - levels.y.level).toBeCloseTo(ohms * id, 9);
-      expect(bias!.vds).toBeCloseTo(levels.y.level - levels.tail.level, 9);
+      expect(vds).toBeCloseTo(levels.y.level - levels.tail.level, 9);
       expect(wiring(r)).toEqual([]);
     }
   });
@@ -361,7 +361,7 @@ describe('a transistor with its drain and its source on one node', () => {
       ),
     );
     expect(r.simplified!.outcome).toBe('found');
-    const read = (name: string) => r.blocks!.find((b) => b.name === name)!.simplification!.read;
+    const read = (name: string) => transistorAt(r, name).simplification!.read;
     expect(read('M5')).toMatchObject({ vds: 'own-gate' });
     expect(read('Mc')).toBeNull();
   });

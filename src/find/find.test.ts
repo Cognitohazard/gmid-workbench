@@ -166,7 +166,7 @@ describe('the length it finds', () => {
           amp(1, [], { value: v }, { m1: { id: '2u' } }),
           valuesOf(device.conditions[0]),
         ),
-      ).sizing!.W;
+      ).values.W;
     const [dev] = groupDevices([demo({ minWidth: width(612 * nm) })]);
     const l = find(doc, dev).length!;
     expect(um(l.value)).toBe(0.7);
@@ -968,7 +968,7 @@ describe('the feasible range of a choice', () => {
       typed(1, [], [{ name: 'gmid', owner: 'choice', value, unit: '1/V' }], {
         m1: { L: '0.35u', gm_id: 'gmid', id: '2u' },
       });
-    const narrow = m1Of(evaluateSheet(doc(12), valuesOf(device.conditions[0]))).sizing!.W;
+    const narrow = m1Of(evaluateSheet(doc(12), valuesOf(device.conditions[0]))).values.W;
     const [dev] = groupDevices([demo({ minWidth: narrow * 0.9998 })]);
     const { searched, ends } = range(doc(16), 'gmid', dev);
     expect(ends).toEqual([{ at: 12, by: 'M1.min-width' }, { at: searched!.hi }]);

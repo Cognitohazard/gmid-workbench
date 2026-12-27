@@ -15,7 +15,7 @@ import type { DeviceTable } from '../types';
 import { whyUnmeasured } from './eval';
 import { runSheet } from './index';
 import { loadLibrary, table as demoTable } from './library.fixtures';
-import { outsideIn, isHardCheck, type SheetBlockReport, type SheetResult } from './types';
+import { outsideIn, isHardCheck, type SheetResult, pointCheckResults } from './types';
 
 const MEASURE = process.env.GMID_MEASURE;
 
@@ -30,13 +30,9 @@ function ending(res: SheetResult | undefined, error: string | undefined): string
   const out: string[] = [];
   const why = whyUnmeasured(res);
   out.push(`verdict: ${res.verdict?.verdict}${why ? ` — ${why}` : ''}`);
-  const failing: string[] = [];
-  const walk = (n: { checks: SheetResult['checks']; blocks?: SheetBlockReport[] }, at: string) => {
-    for (const c of n.checks)
-      if (isHardCheck(c.kind) && c.status === 'fail') failing.push(`${at}${c.id} (${c.text})`);
-    for (const b of n.blocks ?? []) walk(b, `${at}${b.name}.`);
-  };
-  walk(res, '');
+  const failing = [...pointCheckResults(res)]
+    .filter(([, c]) => isHardCheck(c.kind) && c.status === 'fail')
+    .map(([path, c]) => `${path} (${c.text})`);
   if (failing.length) out.push(`hard checks failing: ${failing.join('; ')}`);
   const s = res.solve;
   out.push(

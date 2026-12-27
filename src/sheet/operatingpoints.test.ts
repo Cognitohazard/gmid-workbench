@@ -14,7 +14,7 @@ import {
 } from './describe';
 import { evaluateSheet, type EvaluateOptions } from './eval';
 import { runSheet } from './index';
-import { blockLists, runVerdict } from './items';
+import { listedReports, runVerdict } from './items';
 import { heldOn, wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import { split, type FileElement, type FileSheet } from './file';
@@ -1228,7 +1228,7 @@ describe('a circuit without an operating point', () => {
         : i,
     ) as unknown as Item[];
     for (const held of [false, true]) {
-      const [block] = blockLists(sheet, items, end.blocks, { held, simplified })!;
+      const [block] = listedReports(items, end, { held, simplified }).blocks!;
       const { designPoint } = runVerdict(items, { held, simplified });
       const word = held ? 'undetermined' : 'no-operating-point';
       expect(wordsOf(block, designPoint)).toEqual([word, word]);

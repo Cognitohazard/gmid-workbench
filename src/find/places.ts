@@ -5,7 +5,8 @@ import { conditionKeyOf } from '../condition';
 import type { PointProbe } from '../corners';
 import { lengthsIn, SAME_LENGTH, sameLength, sharedLengths } from '../sheet/lengths';
 import type { AnyTable } from '../types';
-import type { NextLength, SheetBlockReport, SheetVar } from '../sheet';
+import { PATH_SEP, devicesIn } from '../sheet';
+import type { NextLength, SheetVar } from '../sheet';
 import { chainOf } from '../sheet/depends';
 import { lengthsFrom, setBy } from '../sheet/setters';
 import { fingerChoices } from '../sheet/fingers';
@@ -235,10 +236,10 @@ function gmIdsOf(
   chain: readonly { readonly name: string }[],
   set: Values,
 ): readonly [number, number] | undefined {
-  let at: Pick<SheetBlockReport, 'sizing' | 'blocks'> | undefined = probe.at(set, probe.points[0])
-    .run.result;
-  for (const { name } of chain) at = at?.blocks?.find((b) => b.name === name);
-  return at?.sizing?.gmIds;
+  const { result } = probe.at(set, probe.points[0]).run;
+  const path = chain.map(({ name }) => name).join(PATH_SEP);
+  const [found] = result ? devicesIn(result, (t, device) => (device === path ? [t] : [])) : [];
+  return found?.sizing?.gmIds;
 }
 
 /** A sheet, with the tables of each of its transistors. */

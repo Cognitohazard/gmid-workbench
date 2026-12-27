@@ -17,7 +17,7 @@ import {
   type StructureRelation,
 } from './graph';
 import { partsOf, type NoMeanings } from './meaning';
-import { OWN_DEVICE, PATH_SEP, parses, type CurrentPath } from './types';
+import { PATH_SEP, parses, type CurrentPath } from './types';
 
 /** The cause a name the structure gate withholds carries (SheetResult.withheld): the sheet's own
  *  item, which fails with the problems. No param, block or device has this name. */
@@ -174,7 +174,7 @@ export interface StructureGate {
 
 /**
  * What a quantity with no number follows from: a param of the sheet at `level` that was not found, the
- * transistor of that level, which failed itself (OWN_DEVICE), a part of that sheet that is not
+ * transistor at `level`, which failed itself (originOfTransistor), a part of that sheet that is not
  * supported, or that sheet itself, where `name` is empty (STRUCTURE). The sheet itself stands for a
  * block that is not evaluated or that its parent gives no number, and for the problems of the structure
  * gate.
@@ -184,7 +184,16 @@ export interface Origin {
   readonly name: string;
   /** Whether it is a part that is not supported. */
   readonly isPart?: true;
+  /** Whether it is a transistor that failed itself. `name` is empty. */
+  readonly isTransistor?: true;
 }
+
+/** The transistor at a level, which failed itself, as what a quantity waits on. */
+export const originOfTransistor = (level: string): Origin => ({
+  level,
+  name: STRUCTURE,
+  isTransistor: true,
+});
 
 /** A part that is not supported, by its path, as what a quantity waits on. */
 export const originOfPart = (part: string): Origin => {
@@ -430,7 +439,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       );
     if (devices.length)
       for (const u of reachedFrom(cycle))
-        if (!withheld.has(u)) withheld.set(u, { level: devices[0], name: OWN_DEVICE });
+        if (!withheld.has(u)) withheld.set(u, originOfTransistor(devices[0]));
   }
 
   const exchanged = opts.exchanged ?? new Map<string, CurrentPath>();
@@ -443,7 +452,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       return x.reads.some(isOwn) ? [`p:${x.about}`] : [];
     });
     for (const u of reachedFrom(openIn(read)))
-      if (!withheld.has(u)) withheld.set(u, { level, name: OWN_DEVICE });
+      if (!withheld.has(u)) withheld.set(u, originOfTransistor(level));
   }
 
   // A name that nothing defines may be the param's own device read through a column, and an

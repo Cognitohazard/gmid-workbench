@@ -15,6 +15,7 @@ import { flatCircuit, nodesIn } from './flat';
 import { isLine, namesProvided, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
 import { idOf, widthInvariant, type NameMeaning } from './meaning';
+import { blockPath } from './types';
 import {
   tarjan,
   type CircuitGraph,
@@ -731,6 +732,7 @@ export class Calculation {
     const { perturb, unresolved, withheld, loops } = this.held;
     const exchanged = this.held.exchanged?.get(step.level);
     const input = {
+      device: blockPath(step.level),
       table,
       states: step.states,
       stated,

@@ -132,7 +132,7 @@ describe('an equation and a check that read one quantity of a transistor with no
   it('both name the column that the table lacks', () => {
     // The name of this column is also the name of a constant, which M1 does not read.
     const bare = withQuantities((q) => ['gamma', 'sth'].forEach((k) => q.delete(k)));
-    const by = { kind: 'device', path: ['M1'] };
+    const by = { kind: 'transistor', path: [], name: 'M1' };
     for (const item of readBy('gamma', 0.5e-6, bare))
       expect(item).toMatchObject({
         status: 'failed',
@@ -146,7 +146,7 @@ describe('an equation and a check that read one quantity of a transistor with no
       for (const item of readBy(q, 5e-3, more))
         expect(item, q).toMatchObject({
           status: 'withheld',
-          on: [{ kind: 'device', path: ['M1'], cause: 'outside-table' }],
+          on: [{ kind: 'transistor', path: [], name: 'M1', cause: 'outside-table' }],
         });
   });
 });

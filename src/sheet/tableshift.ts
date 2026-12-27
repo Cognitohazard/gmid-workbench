@@ -52,7 +52,7 @@ export interface MostShift {
 
 /** A device read between two stored points of an axis of its table. */
 export interface ReadBetween {
-  /** The block path of the device, or `givens` for the sheet's own. */
+  /** The path of the device. */
   readonly device: string;
   readonly axis: string;
   readonly at: number;
@@ -85,7 +85,10 @@ export type TableErrorGap =
   | { readonly why: 'no-result'; readonly axis: string };
 
 /** The coordinate a sized device is read at along each axis of its table. */
-export function readAt(s: SizingReport, axis: string): number | undefined {
+export function readAt(
+  s: Pick<SizingReport, 'L' | 'vgs' | 'bias' | 'channel'>,
+  axis: string,
+): number | undefined {
   if (axis === 'l') return s.L;
   const { vgs, bias } = s.channel ?? s;
   if (axis === 'vgs') return vgs;

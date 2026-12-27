@@ -62,7 +62,7 @@ describe('a param declared twice', () => {
     expect(res.values.CL).toBeUndefined();
     expect(res.values.CL_eff).toBeUndefined();
     expect(res.items?.find((i) => i.name === 'CL_eff')?.status).toBe('withheld');
-    expect(res.items?.find((i) => i.kind === 'device' && i.path[0] === 'in')?.status).toBe(
+    expect(res.items?.find((i) => i.kind === 'transistor' && i.name === 'in')?.status).toBe(
       'withheld',
     );
     // What does not read the param is still evaluated.

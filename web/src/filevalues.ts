@@ -52,7 +52,8 @@ import {
   type SheetElement,
   type SheetResult,
   type TableError,
-  type TreeSizings,
+  type TransistorReport,
+  type TreeReports,
   UNIT_SPACE,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
@@ -353,11 +354,13 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     at.rangeEnd === undefined && sameCondition(at.key, key);
   const whereOf = (at: ErrorPoint): string => escapeHtml(pointName(at));
 
-  /** The report of a block or of a transistor, by its path. */
-  const reportAt = (path: readonly string[]) =>
+  /** The report of a block by its path, and that of the sheet itself without one. */
+  const blockAt = (path: readonly string[]) =>
     path.reduce<
-      Pick<SheetBlockReport, 'blocks' | 'values' | 'sizing' | 'point' | 'wiringValues'> | undefined
+      Pick<SheetBlockReport, 'transistors' | 'blocks' | 'values' | 'wiringValues'> | undefined
     >((at, name) => at?.blocks?.find((b) => b.name === name), result);
+  const transistorAt = (path: readonly string[]): TransistorReport | undefined =>
+    blockAt(path.slice(0, -1))?.transistors?.find((t) => t.name === path[path.length - 1]);
 
   /** What the design must reach exactly, by its joined name. */
   const mustReach = new Set(
@@ -405,13 +408,13 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 
   function marksAll(table: string): boolean {
     const isOf = (c: CalculatedValue): boolean => hasLesserForm(c, table);
-    const inBlocks = ({ blocks = [] }: TreeSizings): boolean =>
-      blocks.some((b) => b.calculated?.some(isOf) || inBlocks(b));
+    const inParts = ({ transistors = [], blocks = [] }: TreeReports): boolean =>
+      [...transistors, ...blocks].some((r) => r.calculated?.some(isOf)) || blocks.some(inParts);
     const read = [
       ...rows.equations.flatMap(({ equation }) => equation?.expr ?? []),
       ...rows.requirements.map(({ of }) => of),
     ].flatMap((expr) => rows.reader.capacitancesIn(expr));
-    return !inBlocks(result) && !result.calculated?.some((c) => isOf(c) && !read.includes(c.name));
+    return !inParts(result) && !result.calculated?.some((c) => isOf(c) && !read.includes(c.name));
   }
 
   // How a number was calculated
@@ -530,7 +533,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   function componentFor(component: string, kind: SheetElement['kind']): ShownValue | undefined {
     const path = component.split('.');
     const name = path.pop()!;
-    const v = reportAt(path)?.wiringValues?.elements[name];
+    const v = blockAt(path)?.wiringValues?.elements[name];
     return v === undefined
       ? undefined
       : { html: escapeHtml(formatDisplay(v, ELEMENT_UNITS[kind], undefined, false, true)) };
@@ -643,7 +646,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   function fingersFor(transistor: string): FingerCount | undefined {
     const [count, width] = ['nf', 'Wf'].map((q) => numberOf(`${transistor}.${q}`));
     if (count === undefined || width === undefined) return undefined;
-    const table = reportAt(transistor.split('.'))?.sizing?.partFinger;
+    const table = transistorAt(transistor.split(PATH_SEP))?.sizing?.partFinger;
     return {
       text: `${countText(count)} × ${fingerText(width)}`,
       ...(table === undefined ? {} : { warning: partFingerText([transistor], table, width) }),
@@ -665,7 +668,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (warning.rule !== FINGER_RULE) return false;
     if (warning.symbol !== undefined) return rows.groups.some(isAbout(warning));
     // The transistors inside a block have no row.
-    const narrow = devicesIn(result, ({ partFinger }, name) => (partFinger ? [name] : []));
+    const narrow = devicesIn(result, ({ sizing }, name) => (sizing?.partFinger ? [name] : []));
     return narrow.every((name) => !name.includes(PATH_SEP));
   }
 
@@ -695,7 +698,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (node === GROUND) return 0;
     const path = node.split(PATH_SEP);
     const name = nodeVoltageName(path.pop()!);
-    const v = reportAt(path)?.values?.[name];
+    const v = blockAt(path)?.values?.[name];
     if (Number.isFinite(v)) return v;
     if (!path.length && result.withheld?.[name] !== undefined) return undefined;
     // A supply that no value of the sheet reads has its voltage only in the check of the wiring.
@@ -712,24 +715,22 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const path = source.split(PATH_SEP);
     const name = path.pop()!;
     const v = path.length
-      ? reportAt(path)?.wiringValues?.elements[name]
+      ? blockAt(path)?.wiringValues?.elements[name]
       : evaluated(counted.lines.elements?.find((e) => e.name === name)?.value);
     return v === undefined ? undefined : Math.abs(v);
   }
 
   function saturationOf(transistor: string): Saturation | undefined {
-    const report = reportAt(transistor.split(PATH_SEP));
-    if (report?.sizing?.off) return { isOff: true };
+    const { sizing, values = {} } = transistorAt(transistor.split(PATH_SEP)) ?? {};
+    if (sizing?.off) return { isOff: true };
     const check = checks.get(`${transistor}${PATH_SEP}${REGION_CHECK_ID}`);
     const is = check?.region;
     const margin = is === 'saturation' ? headrooms.get(transistor)?.here?.headroom : check?.margin;
     const shortOfHtml = headroomFor(transistor)?.shortOfHtml;
-    // The design at another condition has the numbers of the check only.
-    const point = report?.point;
-    const vdsat = point ? point.vdsat : is && check.rhsValue;
-    if (!point && !Number.isFinite(vdsat)) return undefined;
+    const { vdsat = is && check.rhsValue } = values;
+    if (!sizing?.ok && !Number.isFinite(vdsat)) return undefined;
     return {
-      ...(report?.sizing?.channel ? { isAgainst: true } : {}),
+      ...(sizing?.channel ? { isAgainst: true } : {}),
       ...(Number.isFinite(vdsat) ? { vdsat } : {}),
       ...(is && {
         region: {
@@ -751,7 +752,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (!on.length && cause && cause !== joined && joined.split('__')[0] !== cause)
       return { waitsFor: [escapeHtml(cause)] };
     const part = name.split(PATH_SEP).slice(0, -1);
-    if (reportAt(part)?.sizing?.off?.isOpen)
+    if (transistorAt(part)?.sizing?.off?.isOpen)
       return {
         why: `${VERDICT_WORDS['not-calculated']}, because ${part.join(PATH_SEP)} is off and this point is outside its table`,
       };
@@ -1001,13 +1002,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 }
 
 /** The path of each switch that is off in a result. */
-const switchesOff = (
-  { blocks = [] }: Pick<SheetBlockReport, 'blocks'>,
-  above: readonly string[] = [],
-): (readonly string[])[] =>
-  blocks.flatMap((block) => {
-    const path = [...above, block.name];
-    return [...(block.sizing?.off ? [path] : []), ...switchesOff(block, path)];
-  });
+const switchesOff = (result: TreeReports): (readonly string[])[] =>
+  devicesIn(result, ({ sizing }, path) => (sizing?.off ? [path.split(PATH_SEP)] : []));
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;

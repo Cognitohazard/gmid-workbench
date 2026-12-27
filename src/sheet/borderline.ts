@@ -10,7 +10,7 @@
 // change costs nothing. Pure; zero DOM.
 
 import type { HeldDesign } from './held';
-import { blockLists, endVerdict, runVerdict } from './items';
+import { endVerdict, listedReports, runVerdict } from './items';
 import type { LinedSheet } from './lines';
 import { mostApartFirst } from './severalpoints';
 import {
@@ -85,20 +85,20 @@ export function comparedWithTable(
     if (!of) return e;
     const { items, ...point } = of;
     if (!items) return { ...e, ...point };
-    const blocks = blockLists(sheet, items, e.blocks, { held: true });
+    const reports = listedReports(items, e, { held: true });
     const verdict = endVerdict(items);
-    return { ...e, ...point, items, ...(blocks ? { blocks } : {}), verdict };
+    return { ...e, ...point, items, ...reports, verdict };
   });
   if (!own && !rangeEnds?.some((e, i) => e !== res.rangeEnds![i])) return res;
   const items = own?.items ?? res.items!;
-  const blocks = own?.items
-    ? blockLists(sheet, items, res.blocks, { held, simplified: res.simplified?.items })
-    : res.blocks;
+  const reports = own?.items
+    ? listedReports(items, res, { held, simplified: res.simplified?.items })
+    : {};
   return {
     ...res,
     ...(own ? { leavesPoint: own.leavesPoint } : {}),
     items,
-    ...(blocks ? { blocks } : {}),
+    ...reports,
     ...(rangeEnds ? { rangeEnds } : {}),
     ...runVerdict(items, { ends: rangeEnds, simplified: res.simplified?.items, held }),
   };

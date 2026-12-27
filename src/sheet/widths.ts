@@ -7,36 +7,32 @@
 import { partFingerText } from '../finger';
 import type { QAWarning } from '../types';
 import { andList } from '../units';
-import type { RunChecks } from './readable';
+import { transistorsIn, type LinedSheet } from './lines';
 import {
-  OWN_DEVICE,
   PATH_SEP,
   devicesIn,
-  treeCheckResults,
+  pointCheckResults,
   type CheckResult,
-  type SheetBlockReport,
-  type TreeSizings,
+  type TreeChecks,
+  type TreeReports,
   type WidthsNotChecked,
 } from './types';
 
 /** The check of one transistor's width. */
 export interface DeviceWidth {
-  /** The tree key of the check (treeCheckResults): `stage1.tail.min-width`. */
+  /** The tree key of the check (pointCheckResults): `stage1.tail.min-width`. */
   readonly id: string;
-  /** The transistor by the path of its block: `stage1.tail`. Empty for the sheet's own device. */
+  /** The transistor by the path of its block: `stage1.tail`. */
   readonly device: string;
   readonly check: CheckResult;
 }
 
 /** The check of each transistor's width in one evaluated sheet, blocks included, the smallest margin
  *  first. One that gives no number, because the transistor is not sized, comes last. */
-export function widthsOf(res: {
-  readonly checks: readonly CheckResult[];
-  readonly blocks?: readonly SheetBlockReport[];
-}): DeviceWidth[] {
+export function widthsOf(res: TreeChecks): DeviceWidth[] {
   const least = ({ check }: DeviceWidth): number =>
     Number.isFinite(check.marginPct) ? check.marginPct : Infinity;
-  return [...treeCheckResults({ checks: res.checks, blocks: res.blocks })]
+  return [...pointCheckResults(res)]
     .filter(([, check]) => check.minWidth)
     .map(([id, check]) => ({
       id,
@@ -48,18 +44,19 @@ export function widthsOf(res: {
 
 /** The checks of one evaluated sheet without those of the widths, blocks included. A width that can be
  *  drawn limits nothing else, and it is the same at every corner. */
-export function withoutWidths<T extends RunChecks>(at: T): T {
+export function withoutWidths<T extends TreeChecks>(at: T): T {
   return {
     ...at,
     checks: at.checks.filter((c) => !c.minWidth),
+    ...(at.transistors ? { transistors: at.transistors.map(withoutWidths) } : {}),
     ...(at.blocks ? { blocks: at.blocks.map(withoutWidths) } : {}),
   };
 }
 
 /** The tables of one evaluation that give no smallest width, each once. Undefined where every table
  *  that a transistor is sized on gives one. */
-export function widthsNotChecked(res: TreeSizings): WidthsNotChecked | undefined {
-  const read = devicesIn(res, (s) => (s.minWidth ? [s.minWidth] : []));
+export function widthsNotChecked(res: TreeReports): WidthsNotChecked | undefined {
+  const read = devicesIn(res, ({ sizing }) => (sizing?.minWidth ? [sizing.minWidth] : []));
   const none = read.filter((m) => m.smallest === undefined);
   if (!none.length) return undefined;
   return { tables: [...new Set(none.map((m) => m.table))], all: none.length === read.length };
@@ -78,25 +75,22 @@ export function widthsNotCheckedText({ tables, all }: WidthsNotChecked): string 
 
 /** One warning for each table that some transistors are narrower than one finger of, which names a few of
  *  them. A sheet of a format without a key for a finger width is only asked for a table. */
-export function partFingerWarnings(res: TreeSizings): QAWarning[] {
+export function partFingerWarnings(sheet: LinedSheet, res: TreeReports): QAWarning[] {
   const found = new Map<string, { table: string; finger: number; on: string[] }>();
-  const parts = devicesIn(res, ({ partFinger: table, Wf: finger }, on) =>
-    table !== undefined && finger !== undefined ? [{ table, finger, on }] : [],
-  );
-  for (const { table, finger, on } of parts) {
+  const transistors = new Map(devicesIn(res, (t, device) => [[device, t] as const]));
+  for (const { device } of transistorsIn(sheet)) {
+    const { sizing, values } = transistors.get(device) ?? {};
+    const [table, finger] = [sizing?.partFinger, values?.Wf];
+    if (table === undefined || finger === undefined) continue;
     const id = `${table} ${finger}`;
     const known = found.get(id) ?? { table, finger, on: [] };
     found.set(id, known);
-    known.on.push(on);
+    known.on.push(device);
   }
-  return [...found.values()].map(({ table, finger, on }) => {
-    // What the sheet itself sizes comes first, before its blocks.
-    const names = on.map((name) => (name === OWN_DEVICE ? 'The transistor of the sheet' : name));
-    return {
-      rule: 'sheet-finger-width',
-      severity: 'warning',
-      message: partFingerText(names, table, finger),
-      location: on[0],
-    };
-  });
+  return [...found.values()].map(({ table, finger, on }) => ({
+    rule: 'sheet-finger-width',
+    severity: 'warning',
+    message: partFingerText(on, table, finger),
+    location: on[0],
+  }));
 }

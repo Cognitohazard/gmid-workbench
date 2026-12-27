@@ -61,7 +61,7 @@ import {
 import {
   aboutTheSheet,
   endsLeftOut,
-  blockLists,
+  listedReports,
   runVerdict,
   noValueOn,
   givesValue,
@@ -103,7 +103,6 @@ export {
 } from './eval';
 export { MARGIN_PCT_CAP, typedTexts } from './quantity';
 export { MARGIN_SNAP_REL } from '../constants';
-export { operatingPointOf } from './report';
 export type { BindingNamer, DeviceResolver } from './circuit';
 export { namedBindings, type NamedBinding } from './devices';
 export {
@@ -156,8 +155,8 @@ export * as sheetFile from './file';
 export interface RunOptions {
   /** The tolerances and caps to evaluate under (see Settings). Absent: DEFAULT_SETTINGS. */
   readonly settings?: Settings;
-  /** Keep each sized block's full operating point on its report, and how each value was calculated (see
-   *  `operatingPoint` and `calculated` in EvaluateOptions). */
+  /** Keep how each value was calculated, and where the current of a transistor turns round (see `calculated`
+   *  and `turns` in EvaluateOptions). */
   readonly operatingPoint?: boolean;
   /** The run is a trial among many, so a requirement that fails is not compared with the error of the table
    *  (borderline.ts). Its verdict then says that it can still change (Compared.notCompared). */
@@ -199,7 +198,7 @@ export function runSheet(
   const pre = validateSheet(sheet);
   const res = evaluateSheet(sheet, table, resolveDevice, {
     settings: opts.settings,
-    ...(opts.operatingPoint ? { operatingPoint: true, calculated: true, turns: true } : {}),
+    ...(opts.operatingPoint ? { calculated: true, turns: true } : {}),
     ...(opts.trial ? { trial: true } : {}),
   });
   // What the tables of the transistors give is said once for the run, and not by every evaluation
@@ -233,11 +232,11 @@ export function withCheck(
 ): SheetResult {
   const { items, ...verdicts } = judged(sheet, res, pre, held);
   // Each block's own list is the run's list, validation's findings included, under its path.
-  const blocks = blockLists(sheet, items, res.blocks, { held, simplified: res.simplified?.items });
+  const reports = listedReports(items, res, { held, simplified: res.simplified?.items });
   return {
     ...withValidation([...pre, ...bound], res, sheet, items),
     ...verdicts,
-    ...(blocks ? { blocks } : {}),
+    ...reports,
     items,
   };
 }
@@ -283,7 +282,7 @@ function judged(
       sheet,
       'validation',
     );
-    const blocks = blockLists(sheet, list, e.blocks, { held: true });
+    const reports = listedReports(list, e, { held: true });
     // An end refused on its own entry is not run: it carries nothing its run evaluated, no set
     // values, no checks, no landing and no verdict.
     if (own.length)
@@ -295,10 +294,10 @@ function judged(
         solved: {},
         warnings: [],
         items: list,
-        ...(blocks ? { blocks } : {}),
+        ...reports,
       };
     const { verdict: _verdict, ...rest } = e;
-    return { ...rest, items: list, ...(blocks ? { blocks } : {}), ...withVerdict(list) };
+    return { ...rest, items: list, ...reports, ...withVerdict(list) };
   });
   return {
     items,
@@ -353,7 +352,7 @@ function isAbsentWithoutLimit(id: string): boolean {
  * shared by the limiting check, the range-end aggregate, and any search that scores
  * a design point by its worst margin. A check is measurable when it gates the design (hard),
  * produced a finite relative margin at all, and is not parked exactly on its own boundary: two
- * mechanisms put it there by construction — a spec set by its own givens, and a range
+ * mechanisms put it there by construction — a spec that sets the size, and a range
  * end landing on the very value its check compares against — and the near-zero snap makes
  * both read exactly 0. A tautology admitted as the minimum is the answer forever, hiding every
  * check that can actually move.
@@ -625,7 +624,7 @@ export function sweepOf(
     itemsAt.push(res?.items ?? []);
     for (const c of curves.values()) c.y.push(sampleValue(res, c.name));
     const byPath = new Map<string, CheckResult>();
-    if (res) indexTreeResults(res.checks, res.blocks, '', byPath);
+    if (res) indexTreeResults(res, '', byPath);
     failedAt.push(res ? failingAt(res) : []);
     for (const rl of checks) {
       const rr = byPath.get(rl.id);

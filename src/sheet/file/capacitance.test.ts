@@ -1,6 +1,7 @@
 // The capacitance of a node, which an expression of a sheet file reads as `C(out)`: what adds up to it,
 // what the result says about each part, and what stands in the place of a number where there is none.
 
+import { m1Of } from './file.fixtures';
 import { describe, expect, it } from 'vitest';
 import type { DeviceTable } from '../../types';
 import { circuitOfSheet } from '../../smallsignal/sheet';
@@ -377,7 +378,7 @@ describe('a node of a block', () => {
     // The sheet around it reads the same node by its own name.
     expect(calculatedIn(res, 'C(mid)').equation).toBe(equationOf(a));
     expect(quantity(res, 'at_mid')).toBe(a.values!.at_out);
-    const [m1, m2] = [a, b].map((x) => x.blocks![0].provides);
+    const [m1, m2] = [a, b].map((x) => m1Of(x).values);
     expect(apart(a.values!.at_out, m1.cdd + m2.cgg)).toBeLessThan(1e-14);
     expect(apart(b.values!.at_out, m2.cdd + 2e-13)).toBeLessThan(1e-14);
   });

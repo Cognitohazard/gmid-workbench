@@ -34,7 +34,7 @@ describe('a transistor that depends on its own operating point', () => {
       ok: false,
       loop: expect.arrayContaining(['M1.vgs', 'c.p']),
     });
-    const onM1 = { status: 'withheld', on: [{ kind: 'device', path: ['M1'], name: 'givens' }] };
+    const onM1 = { status: 'withheld', on: [{ kind: 'transistor', path: [], name: 'M1' }] };
     for (const name of ['p', 'x'])
       expect(res.items?.find((i) => i.path[0] === 'c' && i.name === name)).toMatchObject(onM1);
   });
@@ -59,7 +59,8 @@ describe('a transistor that depends on its own operating point', () => {
     const alone = runSheet(linesOfFile(oneTransistor({ ...bias, id: 10e-6 })), table);
     expect(res.items).toContainEqual(
       expect.objectContaining({
-        path: ['A'],
+        kind: 'transistor',
+        name: 'A',
         status: 'failed',
         cause: expect.objectContaining({ data: expect.objectContaining({ why: 'loop' }) }),
       }),
@@ -70,7 +71,7 @@ describe('a transistor that depends on its own operating point', () => {
       const item = res.items?.find((i) => i.name === name && i.path.join() === path.join());
       return item?.status === 'withheld' ? item.on.map((r) => [...r.path, r.name].join('.')) : item;
     };
-    expect(on('twice')).toEqual(['A.givens']);
-    expect(on('givens', ['B'])).toEqual(['A.givens']);
+    expect(on('twice')).toEqual(['A']);
+    expect(on('B')).toEqual(['A']);
   });
 });

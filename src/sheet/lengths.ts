@@ -10,9 +10,8 @@ import { chainOf } from './depends';
 import type { LinedSheet } from './lines';
 import type { Level } from './meaning';
 import { lengthSource, type LengthSource } from './setters';
-import { reportAt } from './sized';
 import { treeOf } from './structure';
-import type { SheetResult } from './types';
+import { reportAt, type TreeReports } from './types';
 
 /** The nearest lengths on both sides of a length that all its tables store. One is absent where the tables
  *  share no length on that side. */
@@ -89,7 +88,7 @@ type TablesOf = (
 ) => readonly { readonly key: ConditionKey; readonly table: AnyTable }[];
 
 /** A calculation of a sheet, for the lengths that an expression gives. */
-export type LengthsOf = Pick<SheetResult, 'sizing' | 'blocks'>;
+export type LengthsOf = TreeReports;
 
 /**
  * Every length of `sheet` that a table of a transistor does not store, each once and in the order of the
@@ -114,7 +113,7 @@ export function lengthsNotStored(
   return [...byPlace.values()].flatMap(({ source: { at, param, typed }, readers }) => {
     // A transistor that is not calculated yet has the same length as the others.
     const length =
-      typed ?? readers.map((lv) => reportAt(result, lv.path)?.sizing?.L).find((l) => l);
+      typed ?? readers.map((lv) => reportAt(result, lv.path)?.values?.L).find((l) => l);
     if (length === undefined) return [];
     const tables = readers.map(tablesOf);
     const around = storedAround(
