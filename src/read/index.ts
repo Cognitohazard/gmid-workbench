@@ -402,6 +402,13 @@ class FineTable {
       : this.#part(name, outer, f, f + 1)[0];
   }
 
+  /** The points [from, to) of a line for a caller that keeps them (alone). */
+  partAlone(name: string, outer: number, from: number, to: number): Float64Array {
+    return name.startsWith(DIAGONAL)
+      ? this.#points(name, outer, from, to)
+      : this.#part(name, outer, from, to);
+  }
+
   /** The logarithms of the column `name` at the stored points of the last axis, NaN where the value is not
    *  above zero. */
   logs(name: string, outer: number): Float64Array {
@@ -1063,6 +1070,8 @@ export interface FineLines {
   readonly axes: readonly PointAxis[];
   /** The value at one point of the last axis. It is not kept. */
   readonly value: (places: readonly number[], last: number) => number;
+  /** The values at the points [from, to) of the last axis. They are not kept either. */
+  readonly part: (places: readonly number[], from: number, to: number) => Float64Array;
   /** The logarithms at the stored points of the last axis. Between two points along a fixed coordinate, it
    *  gives those of both. The caller must not change them. A grid along V_DS = V_GS has none, because its
    *  curve does not run through stored points alone. */
@@ -1093,6 +1102,16 @@ export function fineLines(
       fine.use();
       const outer = outerOf(places);
       return corners.reduce((sum, c) => sum + c.w * fine.alone(name, outer + c.outer, last), 0);
+    },
+    part: (places, from, to) => {
+      fine.use();
+      const outer = outerOf(places);
+      const out = new Float64Array(to - from);
+      for (const c of corners) {
+        const own = fine.partAlone(name, outer + c.outer, from, to);
+        for (let k = 0; k < out.length; k++) out[k] += c.w * own[k];
+      }
+      return out;
     },
     logs: (places) => {
       if (from.diode) throw new Error('A grid along vds = vgs has no curve of its own.');

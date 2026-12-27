@@ -59,15 +59,11 @@ export type ProofReason =
       /** The current source that alone keeps the node at the end of the range where the relation misses. */
       readonly currentSource?: SourceRead;
     }
-  /** For the outer search of a pair, `name` is the inner value, and the wiring gives it no range. */
-  | { readonly kind: 'inner-range'; readonly name: string }
   /** The unknown is settled together with others by repetition. */
   | { readonly kind: 'group'; readonly members: readonly string[] }
   /** The relation reads `name`, an unknown found earlier whose root is not shown to be the only
    *  one in its own range. */
   | { readonly kind: 'earlier'; readonly name: string }
-  /** The relation reads `name`, which is found again inside its block at each trial value. */
-  | { readonly kind: 'block-search'; readonly name: string }
   /** The search is of a block's param, and what its parent sets for the block may still be moving. */
   | { readonly kind: 'block' };
 
@@ -92,10 +88,6 @@ export type ProofDirection =
       readonly past?: readonly PastEnd[];
       /** The sheet also declares a simplification, and this proof is about its full circuit. */
       readonly fullCircuit?: true;
-      /** The search is the outer one of a pair: the proof covers every value of `inner` that
-       *  solves its own relation. At some values of `inner`, the transistor `outside` is outside its region, and
-       *  they are left out. */
-      readonly nested?: { readonly inner: string; readonly outside?: string };
       /** Where most of the error of the tables comes from, where a transistor behind the proof is read between
        *  two stored lengths. The relation misses by more than that error. */
       readonly source?: ErrorSource;

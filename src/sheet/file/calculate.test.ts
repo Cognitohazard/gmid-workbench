@@ -1910,12 +1910,20 @@ it('names the voltage that was not found where a transistor waits for another on
   );
   const { lines } = readSheet({ ...sheet, params });
   const [low] = evaluateSheet(lines!, table, undefined, { settings }).rangeEnds!;
-  // The search for a drain voltage of the input pair fails, so its tail voltage is not calculated either.
-  for (const name of ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'])
-    expect([name, noValueText(low.items!, name)]).toEqual([
+  // The drain voltage and the tail voltage of the input pair are among the voltages that have no solution together.
+  const waits = Object.fromEntries(
+    ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'].map((name) => [
       name,
-      'Not calculated, because no value was found for V(foldr).',
-    ]);
+      noValueText(low.items!, name),
+    ]),
+  );
+  const noValueFor = (node: string) => `Not calculated, because no value was found for ${node}.`;
+  expect(waits).toEqual({
+    'V(fold)': noValueFor('V(fold)'),
+    'V(tail)': noValueFor('V(tail)'),
+    in__gm: noValueFor('V(fold)'),
+    tail__gm: noValueFor('V(tail)'),
+  });
 });
 
 describe('a column that only the table of a transistor has', () => {

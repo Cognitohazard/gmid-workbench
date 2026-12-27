@@ -1,0 +1,141 @@
+// Values of a sheet that depend on one another, found all at once.
+
+import { describe, expect, it } from 'vitest';
+import { generateEkvDevice } from '../demo/ekv';
+import { evaluateSheet } from './eval';
+import { linesOfFile } from './file/file.fixtures';
+import { wired } from './file/circuits.fixtures';
+import { table } from './library.fixtures';
+import type { FileSheet } from './file';
+import type { SheetResult } from './types';
+
+const run = (sheet: Partial<FileSheet>): SheetResult =>
+  evaluateSheet(linesOfFile({ formatVersion: 3, title: 't', ...sheet }), table);
+
+const ohms = (name: string, a: string, b: string, value: number | string) => ({
+  name,
+  kind: 'R' as const,
+  between: [a, b] as [string, string],
+  value,
+});
+
+/** One current through three transistors, with the gm of the middle one typed. */
+const threeInSeries = (gm: number): Partial<FileSheet> => ({
+  imposed: { vdd: 1.8, i1: 0.8, i2: 1.1, i3: 1.4 },
+  transistors: [
+    { ...wired('M1', 'n', 'a i1 gnd gnd'), L: 5e-7, W: 1e-5, region: 'none' },
+    { ...wired('M2', 'n', 'b i2 a gnd'), L: 5e-7, gm, region: 'none' },
+    { ...wired('M3', 'n', 'out i3 b gnd'), L: 5e-7, W: 1e-5, region: 'none' },
+  ],
+  elements: [ohms('RL', 'vdd', 'out', 1e3)],
+});
+
+describe('voltages that depend on one another', () => {
+  it('are found through the capacitance of a node', () => {
+    // The resistor at the source reads the capacitance at the drain, which moves with both voltages.
+    const res = run({
+      imposed: { vdd: 1.8, in: 0.9 },
+      transistors: [{ ...wired('M1', 'n', 'out in s gnd'), L: 5e-7, W: 1e-5 }],
+      elements: [ohms('RL', 'vdd', 'out', 5e3), ohms('Rs', 's', 'gnd', '1e3*(1 + C(out)/1e-13)')],
+    });
+    expect(res.verdict?.verdict).toBe('compliant');
+    expect(res.values['V(out)']).toBeCloseTo(0.74616, 4);
+    expect(res.values['V(s)']).toBeCloseTo(0.23184, 4);
+  });
+
+  it('are found where one current passes three transistors', () => {
+    const { values, verdict } = run(threeInSeries(3e-3));
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.M2__gm).toBeCloseTo(3e-3, 9);
+    for (const id of [values.M1__id, values.M2__id]) expect(id / values.M3__id).toBeCloseTo(1, 6);
+    expect((1.8 - values['V(out)']) / 1e3 / values.M3__id).toBeCloseTo(1, 6);
+  });
+});
+
+describe('a gm that no width can give', () => {
+  // A wider M2 has a smaller V_DS, so its gm rises towards 8.39 mS at V_DS = 0. The table is off by 0.2 % there.
+  const real = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0, max: 1.8, step: 0.025 },
+    vsb: { min: 0, max: 0.9, step: 0.1 },
+  });
+  it.each([
+    [8.28e-3, 'compliant'],
+    [8.41e-3, 'borderline'],
+    [8.44e-3, 'no-operating-point'],
+    [8e-2, 'no-operating-point'],
+  ])('at %s S reads %s', (gm, reads) => {
+    const res = evaluateSheet(
+      linesOfFile({ formatVersion: 3, title: 't', ...threeInSeries(gm) }),
+      real,
+    );
+    expect(res.verdict?.verdict).toBe(reads);
+  });
+});
+
+/** A width that the tool finds. */
+const width = (name: string) => ({
+  ...{ name, owner: 'choice' as const, unit: 'm', value: 'find' as const },
+  range: { min: 1e-7, max: 1e-3 },
+});
+
+describe('widths that depend on one another', () => {
+  it.each([
+    ['M1', 'M2'],
+    ['M2', 'M1'],
+  ])('follow from their sum and their difference, with the names %s and %s', (a, b) => {
+    const { values, verdict } = run({
+      params: [width('W1'), width('W2')],
+      imposed: { d: 0.9, g: 0.9 },
+      transistors: [
+        { ...wired(a, 'n', 'd g gnd gnd'), L: 5e-7, W: 'W1' },
+        { ...wired(b, 'n', 'd g gnd gnd'), L: 5e-7, W: 'W2' },
+      ],
+      required: { 'W1 + W2': 1e-5, 'W1 - W2': 2e-6 } as unknown as FileSheet['required'],
+    });
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.W1 * 1e6).toBeCloseTo(6, 6);
+    expect(values.W2 * 1e6).toBeCloseTo(4, 6);
+  });
+
+  it('are found from a target for the offset, together with the voltage at the source', () => {
+    const { values, verdict } = run({
+      params: [width('W1')],
+      imposed: { vdd: 1.8, g: 0.7 },
+      transistors: [{ ...wired('M1', 'n', 'out g s gnd'), L: 5e-7, W: 'W1' }],
+      elements: [ohms('RL', 'vdd', 'out', 2e3), ohms('Rs', 's', 'gnd', 5e2)],
+      required: {
+        'pelgrom_vos(5e-9, 1e-8, W1, M1.L, M1.gm_id)': 1.5e-3,
+      } as unknown as FileSheet['required'],
+    });
+    expect(verdict?.verdict).toBe('compliant');
+    // The offset of a pair is the mismatch of V_TH and that of the current over gm/ID.
+    const area = Math.sqrt(values.W1 * 5e-7);
+    expect(Math.hypot(5e-9, 1e-8 / values.M1__gm_id) / area).toBeCloseTo(1.5e-3, 8);
+    expect(values['V(s)'] / 5e2 / values.M1__id).toBeCloseTo(1, 6);
+  });
+
+  // Two transistors as diodes, and a pair of equal widths that each drive the other output. With 0.6 V at both
+  // outputs, the pair is wider than the diodes, and the smallest disturbance then moves the outputs apart.
+  it.each([
+    ['a', 'b'],
+    ['b', 'a'],
+  ])('are those of a circuit that stays, with 0.6 V at %s', (at, other) => {
+    const diode = (name: string, node: string) => wired(name, 'n', `${node} ${node} gnd gnd`);
+    const { values, verdict } = run({
+      params: [width('Wx')],
+      imposed: { vdd: 1.8 },
+      transistors: [
+        { ...diode('D1', at), L: 5e-7, W: 5e-6 },
+        { ...diode('D2', other), L: 5e-7, W: 5e-6 },
+        { ...wired('X1', 'n', `${at} ${other} gnd gnd`), L: 5e-7, W: 'Wx' },
+        { ...wired('X2', 'n', `${other} ${at} gnd gnd`), L: 5e-7, W: 'Wx' },
+      ],
+      elements: [ohms('R1', 'vdd', at, 4.5e3), ohms('R2', 'vdd', other, 4.5e3)],
+      required: { [`V(${at})`]: 0.6 } as unknown as FileSheet['required'],
+    });
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.Wx * 1e6).toBeCloseTo(6.4438, 3);
+    expect(values[`V(${other})`]).toBeCloseTo(0.64954, 4);
+  });
+});

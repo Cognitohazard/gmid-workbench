@@ -2,7 +2,8 @@
 // file. They never use a word of the calculation, or a name that only its expressions have.
 
 import { describe, expect, it } from 'vitest';
-import { ota, wired, withoutMirrorBias } from './circuits.fixtures';
+import { ota, wired } from './circuits.fixtures';
+import { sought } from './file.fixtures';
 import type { FileDesign, FileSheet } from './form';
 import { readSheet } from './read';
 import { signedMirrorDemo } from '../../demo';
@@ -227,12 +228,13 @@ describe('the reason for a value that is not found', () => {
   });
 
   it('is the limit of the calculations', () => {
-    const file = ota({
-      required: { 'V(out)': 'V(x)' },
-      transistors: withoutMirrorBias(ota()),
-    });
+    const names = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `x${i}`);
+    const file = sheet({
+      params: names.map((name) => sought(name, 0, 10)),
+      required: Object.fromEntries(names.map((name, i) => [`${name}^3 + ${name}`, 18 + i])),
+    } as Partial<FileSheet>);
     expect(reasonOf(run(file, { solveEvaluations: 100 }))[0]).toBe(
-      'The tool stopped at its limit of 100 calculations, while it searched for V(tail).',
+      'The tool stopped at its limit of 100 calculations, while it searched for x8.',
     );
   });
 });

@@ -1,0 +1,277 @@
+// Finds values of a sheet that depend on one another, all at once. It reads what is known of the circuit from its
+// last calculation, writes the conditions on the values (conditions.ts), and lists every set of values that meets
+// all of them (cut.ts). Pure; zero DOM.
+
+import { nodeOfName } from '../expr';
+import type { OutsideTable } from '../types';
+import { asStated, type Circuit } from './circuit';
+import { conditionsOf, WIDTHS, type ConditionDevice } from './conditions';
+import { farthestOf, farthestOutside } from './currentspan';
+import { partsLeft, solutionsOf, type Box, type CutOptions } from './cut';
+import { boundsIn } from './directions';
+import { flatCircuit, polarityOf, wireAt } from './flat';
+import { readersIn } from './graph';
+import { isLine, type LinedSheet } from './lines';
+import { partsOf } from './meaning';
+import type { PointVoltages } from './severalpoints';
+import { directionBy } from './sizedvoltages';
+import { evaluate, readsSome, type SolveContext, type Unknown } from './solvecontext';
+import type { Range } from './span';
+import { statedCircuit } from './statedcircuit';
+import type { NoPointData } from './states';
+import { blockPath } from './types';
+import { nodeId } from './voltages';
+
+/** A node voltage is narrow at 20 µV, and a W at the same part of its logarithm (conditions.ts). The search stops at
+ *  a number of readings and never after a time, so every computer gives the same answer. */
+const CUT: CutOptions = { narrow: 20e-6, finest: 1e-8, most: 400_000 };
+
+/** How far around a value its range goes, as a part of the value, or in volts for a voltage. Rounding moves a value
+ *  by less. */
+const AROUND = 1e-9;
+
+/** How far past the known voltages a node can lie that only gates connect to [V]. */
+const PAST = 1;
+
+/** Every set of values that was found. */
+export interface FoundTogether {
+  /** The values of each set by the paths of their params. The set with the lowest values comes first. */
+  readonly points: readonly PointVoltages[];
+  /** Every value was tried. If not, the search came to its limit, and there can be others. */
+  readonly isAll: boolean;
+}
+
+/** What was found on each circuit, by everything that the search reads beside the circuit. A run that calculates each
+ *  of several designs reads the same again. */
+const SEARCHED = new WeakMap<Circuit, Map<string, FoundTogether>>();
+
+/** The unknown of the count that a value to find stands for. */
+function countedAs({ run }: SolveContext, { id, path, p }: Unknown): string {
+  const level = run.circuit.tree.levels.get(path);
+  const node = nodeOfName(p.name);
+  return node !== undefined && level ? nodeId(wireAt(level, node)) : `p:${id}`;
+}
+
+/** Some params that are found together, by the unknowns of the count that they stand for. */
+interface Group {
+  readonly members: ReadonlyMap<string, Unknown>;
+  /** The unknowns that move with them. */
+  readonly moves: ReadonlySet<string>;
+  /** The others that wait for a param that is still to be found. */
+  readonly waits: ReadonlySet<string>;
+}
+
+function groupOf(ctx: SolveContext, names: readonly string[], later: readonly string[]): Group {
+  const readers = readersIn(ctx.run.circuit.graph);
+  // A param that is neither found here nor later has its value already, or is held at a trial value.
+  const open = new Set([...names, ...later]);
+  const isHeld = (id: string): boolean => {
+    const name = id.replace(/^p:/, '');
+    return id !== name && ctx.unknowns.has(name) && !open.has(name);
+  };
+  const behind = (from: Iterable<string>): Set<string> => {
+    const all = new Set(from);
+    for (const id of all)
+      for (const reader of readers.get(id) ?? []) if (!isHeld(reader)) all.add(reader);
+    return all;
+  };
+  const members = new Map(
+    names.map((name) => {
+      const u = ctx.unknowns.get(name)!;
+      return [countedAs(ctx, u), u] as const;
+    }),
+  );
+  const asParams = (of: readonly string[]): string[] => of.map((name) => `p:${name}`);
+  const moves = behind([...asParams(names), ...members.keys()]);
+  const waits = behind(asParams(later));
+  for (const id of moves) waits.delete(id);
+  for (const name of later) waits.add(countedAs(ctx, ctx.unknowns.get(name)!));
+  return { members, moves, waits };
+}
+
+/** The ranges that a search runs over. */
+export interface SearchRanges {
+  readonly of: (u: Unknown) => Range;
+  /** The typed ranges of the params that are calculated from the ones to find, where they count too. */
+  readonly calculated?: ReadonlyMap<string, Range>;
+}
+
+/** The typed ranges of the params that are calculated from the params `names`, by the unknown of the count. */
+export function typedWith(ctx: SolveContext, names: readonly string[]): ReadonlyMap<string, Range> {
+  const { levels, tree } = ctx.run.circuit;
+  return new Map(
+    [...levels.values()].flatMap(({ path, at }) => {
+      if (isLine(at)) return [];
+      // The structure says what the file leaves open, also where a line gives the value.
+      const { params } = asStated(tree.levels.get(path)?.at as LinedSheet);
+      return params.flatMap(({ name, open, range }): [string, Range][] => {
+        const id = `${path}${name}`;
+        const isCalculated = open && !ctx.unknowns.has(id) && readsSome(ctx, id, names);
+        return isCalculated && range?.min !== undefined && range.max !== undefined
+          ? [[`p:${id}`, [range.min, range.max]]]
+          : [];
+      });
+    }),
+  );
+}
+
+/**
+ * Every set of values of the params `names` at which the sheet holds, with each param in its range. The params `later` are still to be found, so nothing is known of what depends on them. Gives the reason
+ * instead, where a statement of these params can't be written as a condition. The relations `without` (relations.ts)
+ * don't have to hold.
+ */
+export function valuesTogether(
+  ctx: SolveContext,
+  names: readonly string[],
+  later: readonly string[],
+  ranges: SearchRanges,
+  without?: ReadonlySet<string>,
+): FoundTogether | { readonly why: string } {
+  const { circuit } = ctx.run;
+  const pass = evaluate(ctx);
+  const { cell } = pass.of.order;
+  const { members, moves, waits } = groupOf(ctx, names, later);
+  const numberOf = (id: string): number | undefined => {
+    if (moves.has(id) || waits.has(id)) return undefined;
+    // What a line states has its number also where its transistor has none yet.
+    for (const key of [id, id.replace(/^d:/, 's:')]) {
+      const x = pass.values[cell.get(key) ?? -1];
+      if (x !== undefined) return x;
+    }
+    return undefined;
+  };
+  const numbers = [...circuit.graph.unknowns].map(({ id }) => [id, numberOf(id)] as const);
+  let before = SEARCHED.get(circuit);
+  if (!before) SEARCHED.set(circuit, (before = new Map()));
+  const searched = [...[...members.values()].map(ranges.of), ...(ranges.calculated ?? [])];
+  const key = [names, later, [...(without ?? [])], searched, numbers.map(([, x]) => x)].join('|');
+  const known = before.get(key);
+  if (known) return known;
+  const voltages = numbers.flatMap(([id, x]) => (id.startsWith('n:') ? (x ?? []) : []));
+  const [low, high] = [Math.min(0, ...voltages), Math.max(0, ...voltages)];
+  const conditions = conditionsOf(circuit, [...members.keys()], {
+    numberOf,
+    isOut: (id) => waits.has(id),
+    rangeOf: (id) => {
+      const u = members.get(id);
+      return u ? ranges.of(u) : ranges.calculated?.get(id);
+    },
+    nodeRange: (isGate) => (isGate ? [low - PAST, high + PAST] : [low, high]),
+    ...(without ? { without } : {}),
+  });
+  if ('why' in conditions) return conditions;
+  const { found, ...all } = solutionsOf(conditions.problem, CUT);
+  // A jump over zero is no solution, but without another one the search says that it is left.
+  const isAll = found.length ? all.isAllButJumps : all.isAll;
+  const points = found.map(
+    ({ values }): PointVoltages =>
+      new Map(
+        [...members].map(([id, { id: name, p }]) => {
+          const at = conditions.valueAt(id, values);
+          const by = AROUND * (nodeOfName(p.name) === undefined ? Math.abs(at) : 1);
+          return [name, { at, low: at - by, high: at + by }];
+        }),
+      ),
+  );
+  const order = [...names].sort();
+  points.sort((a, b) => {
+    const name = order.find((x) => a.get(x)!.at !== b.get(x)!.at);
+    return name === undefined ? 0 : a.get(name)!.at - b.get(name)!.at;
+  });
+  const out = { points, isAll };
+  before.set(key, out);
+  return out;
+}
+
+/** The width to which the ranges are cut for a proof. The error of a table moves a voltage by about as much. */
+const PROOF: Pick<CutOptions, 'narrow' | 'most'> = { narrow: 1e-3, most: 400_000 };
+
+/** The most places that a proof reads. The first ones can be on the end of a table. */
+const SOME = 8;
+
+/**
+ * What a failed search for params together (valuesTogether) shows. They have no values with the error of the tables
+ * either, or this error can give them some, or they can have some where a transistor is outside its table.
+ *
+ * Everything that a table gave is open again here, with its error. So the voltages that were found before are among
+ * the values to find. The direction of a current counts only where the typed values show it. Empty where a param is no
+ * node voltage, because only its typed range was tried.
+ */
+export function noneTogether(
+  ctx: SolveContext,
+  names: readonly string[],
+  later: readonly string[],
+): Pick<NoPointData, 'direction' | 'outside' | 'widths'> {
+  const { circuit } = ctx.run;
+  const { members, waits } = groupOf(ctx, names, later);
+  if ([...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
+  const { isSized, isOpenAt, range } = statedCircuit(circuit);
+  const bounds = boundsIn(circuit);
+  const problemWith = (hasOutside: boolean, hasError = true) =>
+    conditionsOf(circuit, [...members.keys()], {
+      numberOf: (id) => {
+        const [least, most] = bounds.of(id);
+        return least === most ? least : undefined;
+      },
+      isOut: (id) => waits.has(id),
+      rangeOf: (id) => (members.has(id) ? range : undefined),
+      nodeRange: () => range,
+      currentIn: bounds.of,
+      proof: { hasOutside, hasError },
+    });
+  const conditions = problemWith(true);
+  if ('why' in conditions) return {};
+  const devices = flatCircuit(circuit.tree.levels.values()).devices.flatMap((device) => {
+    const read = conditions.devices.find(({ path }) => path === device.at.path);
+    const { name, on } = device;
+    return read
+      ? [{ ...read, device: name, polarity: polarityOf(device), bodyOnSource: on.b === on.s }]
+      : [];
+  });
+  const nodes = conditions.names.flatMap((id) => (id.startsWith('n:') ? [id.slice(2)] : []));
+  let outside: OutsideTable | undefined;
+  const direction = directionBy(devices, {
+    isOpen: isOpenAt(new Set(nodes)),
+    isSized,
+    allows: () => {
+      const all = partsLeft(conditions.problem, PROOF, SOME);
+      if (!all.parts.length) return all.isAll ? false : undefined;
+      // Past the end of a table, the tables as they are can already hold what the search looks for.
+      const asTheyAre = problemWith(true, false);
+      if ('why' in asTheyAre) return undefined;
+      outside = outsideAt(devices, partsLeft(asTheyAre.problem, PROOF, SOME).parts);
+      if (outside) return undefined;
+      const inside = problemWith(false);
+      if ('why' in inside) return undefined;
+      const { parts, isAll } = partsLeft(inside.problem, PROOF, 1);
+      if (!parts.length && isAll) outside = outsideAt(devices, all.parts);
+      return parts.length ? true : undefined;
+    },
+  });
+  if (outside) return { outside };
+  const widths = conditions.names.flatMap((id) => {
+    const { kind, path, name } = partsOf(id);
+    return kind === 'device' && name === 'W' ? [blockPath(path)] : [];
+  });
+  return { direction, ...(widths.length ? { widths: { devices: widths, range: WIDTHS } } : {}) };
+}
+
+/** The voltage of a transistor that lies the farthest outside its table in the middle of one of the `places`. */
+const outsideAt = (
+  devices: readonly (ConditionDevice & {
+    readonly device: string;
+    readonly polarity: 'n' | 'p';
+  })[],
+  places: readonly Box[],
+): OutsideTable | undefined =>
+  farthestOf(
+    places.flatMap(({ low, high }) => {
+      const middle = low.map((x, i) => (x + high[i]) / 2);
+      return devices.flatMap(({ device, voltsAt, ...of }): OutsideTable[] => {
+        const way = of.polarity === 'p' ? -1 : 1;
+        const [vds, vsb, vgs] = voltsAt(middle).map((v) => way * v);
+        const read = farthestOutside({ ...of, W: 1 }, { d: vds, g: vgs, s: 0, b: -vsb });
+        return read ? [{ device, ...read }] : [];
+      });
+    }),
+  );

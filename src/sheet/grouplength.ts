@@ -1,0 +1,195 @@
+// Finds a length that depends on the other values of a group, together with them. The conditions of a group have no
+// slope along a length (conditions.ts), so the length is searched for around the others. Each trial is the sheet with
+// that length typed and without the line that gives it. The other values are found together there (together.ts), and
+// the line is then read at each solution. Pure; zero DOM.
+
+import type { Circuit } from './circuit';
+import { lineLaw } from './laws';
+import type { LinedSheet } from './lines';
+import { setBy } from './setters';
+import { voltagesOf, type PointVoltages } from './severalpoints';
+import { agreesAt, evaluate, relationSides, type SolveContext, type Unknown } from './solvecontext';
+import type { Range } from './span';
+import type { SearchEnd } from './states';
+import { valuesTogether, type FoundTogether, type SearchRanges } from './together';
+
+/** How close the two sides of the line come at the length that is found, as a part of them. */
+const CLOSE = 1e-9;
+/** The most lengths that are tried between two neighbours. */
+const MOST = 60;
+/** How close two lengths are, as a part of them, where it stops looking for one between them at which a solution
+ *  ends: 0.01 nm in 1 µm. */
+const NEAR = 1e-5;
+/** How far around a length its range goes, as a part of it. */
+const AROUND = 1e-9;
+
+/** One solution of the others at a trial length, with how far its line is above the target there. */
+interface At {
+  readonly point: PointVoltages;
+  readonly above: number;
+  readonly lhs: number;
+  readonly rhs: number;
+  readonly isMet: boolean;
+}
+
+export interface FoundAtLengths extends FoundTogether {
+  /** The line at each stored length where it has a number, for the solution that comes the closest to its target. */
+  readonly tried: readonly SearchEnd[];
+  /** The param whose relation is the line. */
+  readonly by: Unknown;
+}
+
+/** What a trial length gives: its solutions, the highest first. Undefined where they are not all known. */
+interface Trial {
+  readonly length: number;
+  readonly all: readonly At[] | undefined;
+}
+
+/** The length among the params of a group that has other params too. Undefined where it has none, or several. */
+export function lengthAmong(members: readonly Unknown[]): Unknown | undefined {
+  const [length, more] = members.filter(({ range }) => range.quantity === 'l');
+  return more || members.length < 2 ? undefined : length;
+}
+
+/** A line that the sheet requires, as the relation of one of the params of a group and by its id (relations.ts). */
+interface GroupLine {
+  readonly of: Unknown;
+  readonly id: string;
+}
+
+/** The line that the length of a group follows from: the one that the length is searched with, or the first one of the
+ *  others. Undefined where only laws of the circuit hold these params. */
+function lineAmong(
+  { tree, levels }: Circuit,
+  members: readonly Unknown[],
+  length: Unknown,
+): GroupLine | undefined {
+  const lines = [length, ...members].flatMap((of): GroupLine[] => {
+    const law = tree.lawOf(`p:${of.id}`);
+    if (law?.kind !== 'line') return [];
+    const { required = {} } = levels.get(law.path)?.at as LinedSheet;
+    const line = Object.entries(required).find((sides) => {
+      const { left, right } = lineLaw(...sides, law.path);
+      return left === law.left && right === law.right;
+    });
+    return line ? [{ of, id: `r:${law.path}${line[0]}` }] : [];
+  });
+  return lines[0];
+}
+
+/** The lengths that the tables of its transistors store in a range, with the two ends of the range. */
+function storedIn({ top, levels }: Circuit, { id }: Unknown, [lo, hi]: Range): number[] {
+  const stored = (setBy(top.at as LinedSheet, 'L').get(id) ?? []).flatMap(({ path }) => {
+    const axis = levels.get(path)?.table?.grid.axes.find(({ name }) => name === 'l');
+    return [...(axis?.values ?? [])];
+  });
+  const inside = stored.filter((x) => x > lo && x < hi);
+  return [...new Set([lo, ...inside, hi])].sort((a, b) => a - b);
+}
+
+/**
+ * Every set of values of the params `names` at which the sheet holds, where one of them is the length `u`. It reads
+ * the stored lengths first. Where the number of solutions whose line lies above its target differs between two
+ * neighbours, it looks for the length between them where the line holds. This can miss two lengths between two
+ * neighbours, so it never shows that there is none.
+ */
+export function valuesAtLengths(
+  ctx: SolveContext,
+  u: Unknown,
+  names: readonly string[],
+  later: readonly string[],
+  ranges: SearchRanges,
+): FoundAtLengths | { readonly why: string } {
+  const members = names.map((name) => ctx.unknowns.get(name)!);
+  const line = lineAmong(ctx.run.circuit, members, u);
+  if (!line) return { why: `no line gives ${u.id}` };
+  const others = names.filter((name) => name !== u.id);
+  let why: string | undefined;
+  const trialAt = (length: number): Trial => {
+    const at = { ...ctx, at: { ...ctx.at, [u.id]: length } };
+    const found = valuesTogether(at, others, later, ranges, new Set([line.id]));
+    if ('why' in found) why = found.why;
+    if ('why' in found || !found.isAll) return { length, all: undefined };
+    const all = found.points.flatMap((point): At[] => {
+      const pass = evaluate(at, { ...at.at, ...voltagesOf(point) });
+      const { lhs, rhs } = relationSides(pass, line.of);
+      if (lhs === undefined || rhs === undefined) return [];
+      return [{ point, above: lhs - rhs, lhs, rhs, isMet: agreesAt(pass, line.of, CLOSE) }];
+    });
+    const isKnown = all.length === found.points.length;
+    return { length, all: isKnown ? all.sort((a, b) => b.above - a.above) : undefined };
+  };
+
+  const trials: Trial[] = [];
+  for (const length of storedIn(ctx.run.circuit, u, ranges.of(u))) {
+    trials.push(trialAt(length));
+    if (why !== undefined) return { why };
+  }
+  let isAll = trials.every(({ all }) => all);
+  const points: PointVoltages[] = trials.flatMap((t) => metAt(t, u));
+  for (const [i, high] of trials.slice(1).entries()) {
+    const low = trials[i];
+    if (!low.all || !high.all) continue;
+    const [least, most] = [low, high].map(aboveIn).sort((a, b) => a - b);
+    for (let place = least; place < most; place++) {
+      const met = between(low, high, place, trialAt);
+      if (met) points.push(...metAt(met, u));
+      else isAll = false;
+    }
+  }
+  points.sort((a, b) => a.get(u.id)!.at - b.get(u.id)!.at);
+  return {
+    points: points.filter((p, i) => !i || !isSame(p, points[i - 1])),
+    isAll,
+    by: line.of,
+    tried: trials.flatMap(({ length: x, all = [] }): SearchEnd[] => {
+      const [closest] = [...all].sort((a, b) => Math.abs(a.above) - Math.abs(b.above));
+      return closest ? [{ x, lhs: closest.lhs, rhs: closest.rhs }] : [];
+    }),
+  };
+}
+
+/** The solutions of a trial at which the line holds too, each with the length. */
+const metAt = ({ length, all = [] }: Trial, { id }: Unknown): PointVoltages[] =>
+  all.flatMap(({ isMet, point }) => {
+    const by = AROUND * length;
+    const own = { at: length, low: length - by, high: length + by };
+    return isMet ? [new Map([...point, [id, own]])] : [];
+  });
+
+const isSame = (a: PointVoltages, b: PointVoltages): boolean =>
+  [...a].every(([name, { low, high }]) => b.get(name)!.low <= high && b.get(name)!.high >= low);
+
+const aboveIn = ({ all = [] }: Trial): number => all.filter(({ above }) => above > 0).length;
+
+/** The length between two others where the line holds at the solution in one `place` of their order. This solution is
+ *  above the target at one of the two. Undefined where the line holds at none, or where the solutions of a trial are
+ *  not known. */
+function between(
+  low: Trial,
+  high: Trial,
+  place: number,
+  trialAt: (length: number) => Trial,
+): Trial | undefined {
+  const isAbove = (t: Trial): boolean => aboveIn(t) > place;
+  const wasAbove = isAbove(low);
+  let ends = [low, high].map((t) => ({ t, y: t.all![place]?.above }));
+  for (let n = 0, kept = -1; n < MOST; n++) {
+    const [[a, p], [b, q]] = ends.map(({ t, y }) => [Math.log(t.length), y] as const);
+    // Where one of the two has no such solution, only the number of solutions tells the two sides apart.
+    const isOneSided = p === undefined || q === undefined;
+    if (b - a < (isOneSided ? NEAR : Number.EPSILON * 8)) return undefined;
+    const part = isOneSided ? 0.5 : p / (p - q);
+    const t = trialAt(Math.exp(a + (b - a) * Math.min(Math.max(part, 0.001), 0.999)));
+    if (!t.all) return undefined;
+    const at = t.all[place];
+    if (at?.isMet) return t;
+    const isLow = isAbove(t) === wasAbove;
+    // An end that stays twice counts half as much, so that both ends close in.
+    const side = isLow ? 1 : 0;
+    if (kept === side) ends[side].y = ends[side].y && ends[side].y / 2;
+    kept = side;
+    ends = isLow ? [{ t, y: at?.above }, ends[1]] : [ends[0], { t, y: at?.above }];
+  }
+  return undefined;
+}

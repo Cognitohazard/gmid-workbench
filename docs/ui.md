@@ -132,7 +132,8 @@ is never the only sign. The chart colours `--s1` to `--s4` and the colormap of t
 lines apart, and they never mark a state.
 
 **Show a simplified circuit as a step toward the design, never as the design.** The engine solves
-the simplified circuit first, and then it starts the full circuit from that result. The values of
+the simplified circuit apart. Where it finds no answer for the full circuit by itself, it starts again from
+that result. The values of
 the simplified circuit have their own colour (`--sim`, `--sim-tint`) and no status colour. They
 never enter a field, a check, a verdict or an export. Only a proof on the simplified circuit can decide a
 verdict, and the line then names that circuit (see [the simplified circuit](#the-simplified-circuit)).

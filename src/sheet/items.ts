@@ -482,7 +482,6 @@ export function itemsOf(at: At, res: LevelResult, place: SheetPlace): Item[] {
                 value: res.values[p.name],
                 range,
                 inFirstRange: range.outside === undefined,
-                settledInSet: false,
               },
             }
           : {}),
