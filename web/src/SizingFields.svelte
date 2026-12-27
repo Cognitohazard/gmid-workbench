@@ -3,25 +3,17 @@
   // them, and its noise and matching. The numbers come from sizing.svelte.ts. A transistor of a sheet has
   // the numbers of the sheet. It has a field for each choice of the designer, and each other value says
   // what sets it.
-  import {
-    addressOf,
-    feasibleText,
-    formatQuantity,
-    lengthText,
-    paramLabelOf,
-  } from '@gmid/mostab-core';
+  import { formatQuantity, lengthText } from '@gmid/mostab-core';
   import { tick } from 'svelte';
-  import { limitsOf, spokenRange } from './choicerange';
+  import ChoiceRange from './ChoiceRange.svelte';
   import { GM_ID, LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
-  import FeasibleBar from './FeasibleBar.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FingerField from './FingerField.svelte';
   import Help from './Help.svelte';
   import ReaderMark from './ReaderMark.svelte';
-  import LimitName from './LimitName.svelte';
   import { fieldMark, fieldText, unitBeside } from './eng';
   import { typeset } from './errortext';
   import { copyText } from './export';
@@ -278,7 +270,16 @@
     {#if message?.html}<FileMessage {message} onMake={(change) => void host.make(change)} />{/if}
     {@render lengthNote(q)}
     {#if choice && number !== undefined}
-      {@render reach(choice, (q === GM_ID ? point.tried : undefined) ?? number)}
+      <div class="reach">
+        <ChoiceRange
+          choices={sheet!.choices}
+          doc={sheet!.host.counted.lines}
+          name={choice}
+          value={(q === GM_ID ? point.tried : undefined) ?? number}
+          typed
+          limitOf={sheet!.limitOf}
+        />
+      </div>
     {/if}
   {:else}
     {@render lengthNote(q)}
@@ -323,44 +324,6 @@
       ? host.rows.lengthNotes.get(length.id)
       : undefined}
   {#if note}<FileMessage message={note} isNote onMake={(change) => void host.make(change)} />{/if}
-{/snippet}
-
-<!-- The feasible range of a choice, as the Sensitivity tab of the sheet has it. -->
-{#snippet reach(name: string, value: number)}
-  {@const { choices, host, limitOf } = sheet!}
-  {@const lines = host.counted.lines}
-  {@const label = paramLabelOf(lines, name)}
-  {@const range = choices.range(name)}
-  {@const p = lines.params.find((q) => q.name === name)!}
-  {@const hasNone = choices.searched?.has(name) === false}
-  {@const text = range ? feasibleText(range, p) : hasNone ? 'no range given' : ''}
-  {@const { low, high } = limitsOf(range)}
-  <div class="reach" data-reach={addressOf(name)}>
-    <FeasibleBar
-      spoken={spokenRange(label, text, range, (l) => limitOf(l).name)}
-      {value}
-      typed
-      searched={choices.searched?.get(name)}
-      {range}
-      ask={choices.ready && !range && !hasNone && !choices.isAsked(name)
-        ? `find the range of ${label}`
-        : undefined}
-      onAsk={() => choices.find([name])}
-    />
-    <div class="ends">
-      <span
-        >{#if low}<LimitName words={limitOf(low)} side="low" />{/if}</span
-      >
-      <span class="between" data-range={addressOf(name)}
-        >{#if choices.isAsked(name)}finding…
-          <button type="button" class="stop" onclick={choices.stop}>stop</button
-          >{:else}{text}{/if}</span
-      >
-      <span
-        >{#if high}<LimitName words={limitOf(high)} side="high" />{/if}</span
-      >
-    </div>
-  </div>
 {/snippet}
 
 <aside class="sizing" aria-label="Operating point and size" bind:this={root}>
@@ -769,32 +732,11 @@
   .pending .set {
     color: var(--muted);
   }
-  /* The feasible range stands under its field, as wide as the field. A mark at an end of the bar is half
-     outside. */
+  /* The feasible range stands under its field, as wide as the field. */
   .reach {
     margin: 0 calc(var(--unit) + var(--end)) var(--s-1) var(--name);
     font: var(--t-note);
     color: var(--muted);
-  }
-  .reach > :global(.fbar) {
-    margin: 0 -0.5rem;
-  }
-  .ends {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    column-gap: var(--s-1);
-    min-height: 1rem;
-  }
-  .ends > :last-child {
-    text-align: right;
-  }
-  .stop {
-    padding: 0;
-    border: 0;
-    background: none;
-    font: inherit;
-    color: var(--accent);
-    cursor: pointer;
   }
   /* The table error stands inside the field, at the end that the value leaves free. */
   .row .fld :global(.terr) {

@@ -1,20 +1,17 @@
-// The sentences under a sweep and a map: where the design passes, what stops it past each edge, and
-// why a sample or a cell has no value. A reason is a clause that the core builds from the result
-// (stopClause, gapGroups), so it reads as the verdict of a single run does.
+// The sentences under the chart of a sweep: why a stretch is hatched, and why the curve of a result has a
+// gap. A reason is a clause that the core builds from the result (gapGroups), so it reads as the verdict of
+// a single run does.
 import {
   UNIT_SPACE,
-  VERDICT_WORDS,
   gapGroups,
   lengthText,
   lineText,
-  stopClause,
   stopLines,
   upperFirst,
   type ConditionSweep,
   type Line,
   type SampleStop,
   type SweepCurve,
-  type SweepWindow,
 } from '@gmid/mostab-core';
 
 /** One sentence: its text, then the reason that ends it, where it gives one. */
@@ -25,8 +22,6 @@ export interface Sentence {
   readonly stop?: SampleStop;
   /** Where that sample is, for a sentence about more than one: "VD = 1.225 V". */
   readonly at?: string;
-  /** The reasons that "why" lists, for a sentence that only counts them. */
-  readonly others?: readonly Sentence[];
 }
 
 /** How the panel names what a sweep holds. */
@@ -35,16 +30,8 @@ export interface SweepNames {
   readonly param: string;
   /** One of its values, with its unit. */
   readonly value: (v: number) => string;
-  /** A check, by its id. */
-  readonly check: (id: string) => string;
-  /** The sized design that a corner check keeps. */
-  readonly hardware: string;
-  /** The condition where that design was sized. */
+  /** The condition where the design was sized. */
   readonly sizedAt: string;
-  /** The found length that the sweep keeps. */
-  readonly kept?: KeptLength;
-  /** The condition of the sweep, where the sheet is checked at others too. */
-  readonly at?: string;
 }
 
 /** A length that the search found and that every sample of a sweep or a map keeps. */
@@ -76,15 +63,9 @@ export const sentenceText = (s: Sentence): string =>
 
 const textLine = (text: string): Line => [{ kind: 'text', text }];
 
-/** The text that opens with a sentence's "why": the other reasons it counts, or its item's own, less
- *  the line that repeats the sentence's reason. A sentence about several samples first names the
- *  one that the text describes. */
+/** The text that opens with a sentence's "why": the one of its item, less the line that repeats the
+ *  sentence's reason. A sentence about several samples first names the one that the text describes. */
 export const whyLines = (s: Sentence): readonly Line[] => {
-  if (s.others)
-    return s.others.map((o) => [
-      ...textLine(o.text),
-      ...(o.clause ? [...o.clause, ...textLine('.')] : []),
-    ]);
   const said = s.clause && `${lineText(upperFirst(s.clause))}.`;
   const lines = s.stop ? stopLines(s.stop).filter((l) => lineText(l) !== said) : [];
   return s.at && lines.length ? [textLine(`This is the reason at ${s.at}.`), ...lines] : lines;
@@ -111,15 +92,6 @@ const spansText = (spans: readonly Span[], n: SweepNames): string =>
     ),
   );
 
-/** The lengths that a sweep or a map keeps, which its first sentence starts with: "L of ld at
- *  345 nm". */
-const keptText = ({ name, value }: KeptLength): string => `${name} at ${lengthText(value)}`;
-
-/** `said`, which starts with a lower-case word, as a sentence about the kept length where there is
- *  one: "With L of ld at 345 nm, the sheet is …". */
-export const withKept = (kept: KeptLength | undefined, said: string): string =>
-  kept ? `With ${keptText(kept)}, ${said}` : `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
-
 /** That a sweep or a map does not find the length again at each value. `isCurrent`: it belongs to the
  *  design as set. */
 export function keptSentence({ name, value }: KeptLength, isCurrent: boolean): string {
@@ -127,115 +99,6 @@ export function keptSentence({ name, value }: KeptLength, isCurrent: boolean): s
   return isCurrent
     ? `${stays}, the length found for the design as set. After an edit, it is found again.`
     : `${stays}. This length is out of date.`;
-}
-
-/** The reasons that these samples give, as text. */
-const clauseTexts = (stops: readonly (SampleStop | undefined)[]): ReadonlySet<string> =>
-  new Set(gapGroups(stops.map((stop) => ({ stop }))).map((g) => lineText(g.clause)));
-
-/** `lead`, then why there is no design: the design has none here, or none where it is sized. */
-const stopSentence = (
-  lead: string,
-  stop: SampleStop | undefined,
-  n: SweepNames,
-  at?: number,
-): Sentence => {
-  const clause = stop && stopClause(stop);
-  if (!clause) return { text: `${lead}, there is no design.` };
-  return {
-    text: stop.unsized
-      ? `${lead}, there is no design to check, because at ${n.sizedAt} `
-      : `${lead}, `,
-    clause,
-    stop,
-    ...(at !== undefined ? { at: pointText(n.param, n.value(at)) } : {}),
-  };
-};
-
-/** `n` of `of` samples or cells: "at 16 of the 61 swept values", "at every swept value". */
-const shareText = (n: number, of: number, one: string): string =>
-  n === of ? `every ${one}` : `${n} of the ${of} ${one}s`;
-
-/** What stops a window at each edge that lies inside the range: the checks that fail there, or why
- *  there is no design. */
-const edgeSentences = (w: SweepWindow, n: SweepNames): Sentence[] =>
-  (
-    [
-      ['Below', w.lo, w.below, w.belowStop],
-      ['Above', w.hi, w.above, w.aboveStop],
-    ] as const
-  ).flatMap(([side, at, failing, stop]) => {
-    if (!failing) return [];
-    const lead = `${side} ${n.value(at)}`;
-    return failing.length
-      ? [
-          {
-            text: `${lead}, ${listText(failing.map(n.check))} ${failing.length > 1 ? 'fail' : 'fails'}.`,
-          },
-        ]
-      : [stopSentence(lead, stop, n)];
-  });
-
-/** The check that fails at the most samples, and the most common reason for no design where the
- *  chart has no hatch: the hatch has its own sentence. */
-function blockerSentences(s: ConditionSweep, hatched: readonly Hatch[], n: SweepNames): Sentence[] {
-  const fails = new Map<string, number>();
-  for (const id of s.failing.flat()) fails.set(id, (fails.get(id) ?? 0) + 1);
-  const [check] = [...fails].sort((a, b) => b[1] - a[1]);
-  const [gap] = gapGroups(
-    s.stops.map((stop, i) => ({ stop: isHatched(hatched, i) ? null : stop, x: s.x[i] })),
-  );
-  const share = (count: number): string => shareText(count, s.x.length, 'swept value');
-  return [
-    ...(check ? [{ text: `${n.check(check[0])} fails at ${share(check[1])}.` }] : []),
-    ...(gap?.first.stop
-      ? [stopSentence(`At ${share(gap.count)}`, gap.first.stop, n, gap.first.x)]
-      : []),
-  ];
-}
-
-/** Where the design is compliant, and what stops it past each edge. Where no value passes, what stops the
- *  most values. A design is compliant only where every point that it checks passes, so a sweep that leaves
- *  some of them out names the ones that it asked. */
-export function windowSentences(
-  s: ConditionSweep,
-  windows: readonly SweepWindow[],
-  hatched: readonly Hatch[],
-  n: SweepNames,
-): Sentence[] {
-  const held = s.design === 'checked';
-  const { kept } = n;
-  if (!windows.length) {
-    const range = spansText([{ lo: s.x[0], hi: s.x[s.x.length - 1] }], n);
-    return [
-      {
-        text: withKept(
-          kept,
-          held
-            ? `no value of ${n.param} ${range} keeps ${n.hardware} ${VERDICT_WORDS.compliant}.`
-            : `no value of ${n.param} ${range} gives a ${VERDICT_WORDS.compliant} design.`,
-        ),
-      },
-      ...blockerSentences(s, hatched, n),
-    ];
-  }
-  const values = `for ${n.param} ${spansText(windows, n)}.`;
-  const own = s.leavesOutEnds ? 'at its design values' : '';
-  const asked = [n.at ? `at ${n.at}` : '', own].filter(Boolean).join(', ');
-  const meets = 'the sheet meets every critical requirement';
-  const said = !asked
-    ? `the design is ${VERDICT_WORDS.compliant} ${values}`
-    : kept
-      ? `${meets} ${asked} ${values}`
-      : `${asked}, ${meets} ${values}`;
-  return [
-    {
-      text: held
-        ? `With ${kept ? `${keptText(kept)} and ` : ''}${n.hardware}, the design is ${VERDICT_WORDS.compliant} ${values}`
-        : withKept(kept, said),
-    },
-    ...windows.flatMap((w) => edgeSentences(w, n)),
-  ];
 }
 
 /** The samples from `from` to `to` that `gap` gives a reason for or marks as open, as stretches of
@@ -268,10 +131,9 @@ function reasonSpans(
   return [...out.values()];
 }
 
-/** Why the chart is hatched, for each stretch whose reason no window edge beside it gives. */
+/** Why the chart is hatched, with the stretches of one reason together. */
 export function hatchedSentences(
   s: ConditionSweep,
-  windows: readonly SweepWindow[],
   hatched: readonly Hatch[],
   n: SweepNames,
 ): Sentence[] {
@@ -280,16 +142,9 @@ export function hatchedSentences(
     { text: string; clause?: Line; stop?: SampleStop; at?: string; spans: Span[] }
   >();
   for (const h of hatched) {
-    const told = clauseTexts(
-      windows.flatMap((w) => [
-        w.hi === h.lo ? w.aboveStop : undefined,
-        w.lo === h.hi ? w.belowStop : undefined,
-      ]),
-    );
     for (const { clause, unsized, spans } of reasonSpans(h.from, h.to, (i) => ({
       stop: s.stops[i],
     }))) {
-      if (clause && told.has(lineText(clause))) continue;
       const text = clause
         ? `, because ${unsized ? `at ${n.sizedAt} ` : ''}`
         : s.design === 'checked'
@@ -315,16 +170,13 @@ export function hatchedSentences(
   }));
 }
 
-/** Where the curve of one result has a gap that the hatch does not cover, and why. The text behind
- *  the reason is left out where a window edge gives the same reason with its text. */
+/** Where the curve of one result has a gap that the hatch does not cover, and why. */
 export function gapSentences(
   s: ConditionSweep,
   curve: SweepCurve,
-  windows: readonly SweepWindow[],
   hatched: readonly Hatch[],
   n: SweepNames,
 ): Sentence[] {
-  const told = clauseTexts(windows.flatMap((w) => [w.belowStop, w.aboveStop]));
   return reasonSpans(0, s.x.length - 1, (i) =>
     curve.y[i] === null && !isHatched(hatched, i)
       ? { on: curve.on[i], stop: s.stops[i] }
@@ -336,7 +188,7 @@ export function gapSentences(
     );
     if (!clause) return { text: `The curve has a gap ${where}, where ${curve.name} has no value.` };
     const on = curve.on[spans[0].i];
-    const stop = told.has(lineText(clause)) ? undefined : stopOn(s.stops[spans[0].i], on);
+    const stop = stopOn(s.stops[spans[0].i], on);
     const oneSample = spans.length === 1 && spans[0].i === spans[0].j;
     // "r gives no number" says that the curve of r has a gap, and not why.
     const own = on?.kind === 'value' && !on.path.length && on.name === curve.name;

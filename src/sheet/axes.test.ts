@@ -198,12 +198,9 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     const doc = mk();
     const on = sweepSheet(doc, 'x_floor', dev, 5, undefined, {
       range: 'checked',
-      windows: true,
     });
-    const off = sweepSheet(doc, 'x_floor', dev, 5, undefined, { windows: true });
-    const bare = sweepSheet(withoutRange(doc), 'x_floor', dev, 5, undefined, {
-      windows: true,
-    });
+    const off = sweepSheet(doc, 'x_floor', dev, 5);
+    const bare = sweepSheet(withoutRange(doc), 'x_floor', dev, 5);
     expect(on.range).toBe('checked');
     const corners = rangePoints(doc).map((p) => p.name);
     expect(corners).toHaveLength(4);

@@ -11,21 +11,19 @@
     lengthText,
     paramLabelOf,
     WITHHELD_NAME,
-    type FeasibleRange,
-    type Limit,
     type LinedSheet,
     type SheetVar,
     type sheetFile,
   } from '@gmid/mostab-core';
   import { changeIn, IF_RISES, inGroups, nextText, type Group } from './changes';
   import type { ChoiceHost } from './choiceHost.svelte';
-  import { END_WORDS, limitsOf, spokenRange } from './choicerange';
+  import { spokenRange } from './choicerange';
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP } from './help';
   import FeasibleBar from './FeasibleBar.svelte';
   import FileMessage from './FileMessage.svelte';
   import type { Message } from './filefields';
-  import LimitName, { type LimitWords } from './LimitName.svelte';
+  import RangeLimit, { type LimitOpeners } from './RangeLimit.svelte';
   import ValueField from './ValueField.svelte';
   import Why from './Why.svelte';
 
@@ -55,11 +53,6 @@
     checks: readonly { readonly id: string; readonly name: string; readonly title: string }[];
     /** The value of a choice in the design on the screen, found or typed. */
     valueOf: (p: SheetVar) => number;
-    /** A requirement that ends a range, in words. `next` is the length beyond that end, where the choice
-     *  is a length. */
-    limitOf: (l: Limit, next?: number) => LimitWords;
-    /** Goes to the field of an end of the range that the designer typed, where it has one. */
-    endOf?: (name: string, end: 'min' | 'max') => (() => void) | undefined;
     /** Why a choice gives no change, in the words of the sheet. */
     whyText: (why: string) => string;
     /** Why no range can be calculated now. */
@@ -70,7 +63,7 @@
     /** What the designer should know about the typed value of a choice, with what the buttons change. */
     noteOf: (name: string) => Message | undefined;
     onMake: (change: sheetFile.Change) => void;
-  } = $props();
+  } & LimitOpeners = $props();
 
   let picked = $state<string>();
   const rankedBy = $derived(checks.find((c) => c.id === picked) ?? checks[0]);
@@ -108,22 +101,6 @@
   /** Whether a column names the next length. */
   const hasNext = $derived(groups.some((g) => g.kind === 'length'));
 </script>
-
-{#snippet limit(
-  name: string,
-  side: 'low' | 'high',
-  l: Limit | undefined,
-  range: FeasibleRange | undefined,
-)}
-  {@const k = side === 'low' ? 0 : 1}
-  {@const next = range?.searched?.lengths && range.ends?.[k].fails}
-  {@const isEnd = range?.ends && host.searched?.get(name)?.ends[k] === 'range'}
-  {@const open = isEnd ? endOf?.(name, k ? 'max' : 'min') : undefined}
-  {#if l}<LimitName words={limitOf(l, next)} {side} />{:else if open}<LimitName
-      words={{ name: END_WORDS.range, title: 'Change this end of the range', open }}
-      {side}
-    />{/if}
-{/snippet}
 
 <!-- What the changes of a group of rows are for. A narrow table shows one change, so it names its
   requirement. -->
@@ -199,7 +176,6 @@
             {@const { name } = p}
             {@const label = paramLabelOf(doc, name)}
             {@const range = host.range(name)}
-            {@const { low, high } = limitsOf(range)}
             {@const found = finds(p)}
             {@const value = valueOf(p)}
             {@const text = range
@@ -233,7 +209,7 @@
                   /></span
                 ></td
               >
-              <td class="low">{@render limit(name, 'low', low, range)}</td>
+              <td class="low"><RangeLimit choices={host} {name} side="low" {limitOf} {endOf} /></td>
               <td class="track"
                 ><FeasibleBar
                   spoken={spokenRange(label, text, range, (l) => limitOf(l).name)}
@@ -245,7 +221,9 @@
                   onAsk={() => host.find([name])}
                 /></td
               >
-              <td class="high">{@render limit(name, 'high', high, range)}</td>
+              <td class="high"
+                ><RangeLimit choices={host} {name} side="high" {limitOf} {endOf} /></td
+              >
               <td
                 class="m range"
                 class:short={hasNext}

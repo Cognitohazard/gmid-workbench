@@ -7,6 +7,7 @@
     addressOf,
     conditionKeyId,
     sameCondition,
+    engineSolved,
     sweepable as isSweepable,
     limitName,
     limitPlace,
@@ -26,6 +27,7 @@
     sizedNetlist,
     sheetFile,
     type Limit,
+    type LinedSheet,
     type SheetVar,
     type SweepEnds,
     type SolveRange,
@@ -39,6 +41,7 @@
   import { calculationHost } from './calculationHost.svelte';
   import { choiceHost } from './choiceHost.svelte';
   import ChoiceMap from './ChoiceMap.svelte';
+  import ChoiceRange from './ChoiceRange.svelte';
   import type { OpenSheet } from './Compare.svelte';
   import { conversionLine } from './conversion';
   import ConversionNote from './ConversionNote.svelte';
@@ -84,7 +87,7 @@
   import Remarks from './Remarks.svelte';
   import RestsOn from './RestsOn.svelte';
   import { ERROR_UNKNOWN, resultNotes } from './resultNotes.svelte';
-  import { itemKey, keyOf, inLine, resultWords } from './resultWords.svelte';
+  import { itemKey, keyOf, resultWords } from './resultWords.svelte';
   import Sensitivity, { type FirstCheck } from './Sensitivity.svelte';
   import SheetHead, { type OpenSheets } from './SheetHead.svelte';
   import { sheetTables } from './sheetTables.svelte';
@@ -100,6 +103,7 @@
   import TopologyLine from './TopologyLine.svelte';
   import { sideOf } from './topologyrows';
   import VerdictLine from './VerdictLine.svelte';
+  import { NEAR_MISS } from './verdict';
   import { verdictWords } from './verdictWords.svelte';
   import Why from './Why.svelte';
 
@@ -450,13 +454,24 @@
     if (miss?.fails && !miss.otherPoint) return first(keyOf(miss.ref), miss.at);
     return verdict.tightest && first(verdict.tightest.id, verdict.tightest);
   });
+  const sweepEnds = $derived(sheetFile.sweepEnds(pair.design));
+  /** The sheet with the ends that its file keeps for a sweep, on each value that has no range of its own. */
+  const withSweepEnds = (doc: LinedSheet): LinedSheet => ({
+    ...doc,
+    params: doc.params.map((p) => {
+      const ends = isSweepable(p) || engineSolved(p) ? undefined : sweepEnds.get(addressOf(p.name));
+      return ends ? { ...p, ...ends } : p;
+    }),
+  });
   const choices = choiceHost({
     calculation,
+    withSweepEnds,
     check: () => firstCheck?.key,
     open: () => isShown('sensitivity'),
     needsRows: () =>
       isShown('design') && host.canvas.view === 'voltages' && host.canvas.transistor !== undefined,
     needsSearched: () => isShown('sweep') || viewer?.isShown(id) === true,
+    needsRange: () => (isShown('sweep') && active && !active2 ? active : undefined),
   });
   /** Opens the row or the card of a check in the Design tab, where it has one. */
   const openCheck = (id: string): (() => void) | undefined => {
@@ -500,7 +515,6 @@
 
   // ── Sweep: vary one slider parameter across its range and chart every check's
   // relative margin. Only finitely-bounded params can be swept (the sweep walks [min,max]).
-  const sweepEnds = $derived(sheetFile.sweepEnds(pair.design));
   /** The ends of a sweep of a value: its range, or those that its file keeps for a sweep. A choice without
    *  them has the range in which the Sensitivity tab looks for its feasible values. */
   const endsOf = (p: SheetVar): SweepEnds | undefined => {
@@ -534,6 +548,7 @@
     calculation,
     axes: () => (twoD ? [active, active2] : undefined),
     sheet: () => cfg,
+    withSweepEnds,
     write: typeValues,
   });
   /** What the words of a limit name their items from, with the checks of the design. */
@@ -737,7 +752,8 @@
       class="rng sfound"
       class:busy={search.state === 'finding'}
       data-found={name}
-      >{#if finding}{finding}{:else if found}{@const { by } = found}{@const label = lineText(
+      >{#if finding}{finding}{:else if found}{@const by =
+          found.by ?? found.misses?.[0]}{@const label = lineText(
           setByText(found, findWords),
         )}<Listed
           listOf={() => foundList(found, foundWords(labelHtml))}
@@ -745,9 +761,11 @@
           >{#if found.value === undefined}{label}{:else}<button
               type="button"
               class="whylength"
+              class:near={found.misses}
               data-list-of={found.name}
               aria-expanded="false"
-              >{by?.id === undefined
+              >{#if found.misses}<span class="half" aria-hidden="true">{NEAR_MISS}</span
+                >&nbsp;{/if}{by?.id === undefined
                 ? label
                 : `${lineText(limitName(by, findWords))} sets it`}</button
             >{/if}</Listed
@@ -1073,11 +1091,29 @@
           {onSweep2}
           shown={tab === 'sweep'}
           noChoices={openItems || undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET}
-          words={{ hardware, checkText: checkIdText, seriesLabel, sizedWords, inLine }}
+          words={{ hardware, seriesLabel, sizedWords }}
           {pointLines}
           {links}
           {styleVersion}
         >
+          {#snippet feasible(plot)}
+            {@const swept = calculation.shownParam(active)}
+            {#if swept}
+              <ChoiceRange
+                {choices}
+                doc={cfg}
+                name={active}
+                value={swept.value}
+                typed={active !== search.open}
+                limitOf={limitWords}
+                endOf={rangeEndOf}
+                under={{
+                  ...plot,
+                  lead: multi ? `Feasible range at ${keys.length} conditions` : 'Feasible range',
+                }}
+              />
+            {/if}
+          {/snippet}
           {#snippet mapControls()}
             <MapControls
               host={map}
@@ -1360,6 +1396,13 @@
     cursor: pointer;
     text-decoration: underline dotted;
     text-underline-offset: 0.3em;
+  }
+  .whylength.near {
+    color: var(--near);
+  }
+  /* The other font cuts the circle off. */
+  .half {
+    font-family: var(--mono);
   }
   .whylength:global([aria-expanded='true']) {
     background: var(--accent-tint);

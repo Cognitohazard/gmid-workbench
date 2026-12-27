@@ -15,11 +15,9 @@ import {
 } from '../corners';
 import {
   MARGIN_SNAP_REL,
-  choiceKnobs,
   nameIn,
   namedResults,
   sampleValue,
-  sweepable,
   type LinedSheet,
   type RunOptions,
   type SheetVar,
@@ -35,6 +33,7 @@ import {
   type SearchedRange,
   type Steps,
 } from './places';
+import { movable } from './range';
 import { Readings, type DesignState, type Values } from './readings';
 import type { Limit, NoValue } from './result';
 import { ClearPart, joined, readsOn, type Span } from './room';
@@ -202,12 +201,6 @@ export function roomAt(map: MapRows, x: number, y: number): number | undefined {
     : undefined;
 }
 
-/** Whether the map can move a param: a choice, or any other param with a range that a sweep walks. */
-const movable = (doc: LinedSheet, name: string): SheetVar | undefined => {
-  const p = doc.params.find((q) => q.name === name);
-  return p && (sweepable(p) || choiceKnobs(doc).includes(p)) ? p : undefined;
-};
-
 /**
  * The map of the choices `names` of `doc`, the first one across. Each row is one value of the first
  * choice, with every stretch of the second at which each hard requirement passes at every point that
@@ -230,7 +223,8 @@ export function choiceMap(
   const primary = 'conditions' in device ? device : groupDevices([device])[0];
   const asked = keys ?? primary.keys;
   const probe = pointProbe(doc, primary, asked, deviceOf, base, opts);
-  const [x, y] = names.map((at) => movable(probe.doc, nameIn(probe.doc, at)));
+  const params = movable(probe.doc);
+  const [x, y] = names.map((at) => params.find((p) => p.name === nameIn(probe.doc, at)));
   const places = x && y && x !== y ? placesOf(probe, [x, y]) : [undefined, undefined];
   const [px, py] = places;
   if (!x || !y || !px || !py || 'why' in px || 'why' in py)

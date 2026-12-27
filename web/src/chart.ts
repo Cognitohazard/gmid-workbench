@@ -226,6 +226,8 @@ export interface ChartEvents {
   onPoint?: (at: { x: number; y: number } | undefined) => void;
   /** A click on a line, by its index in `lines`. */
   onLine?: (line: number) => void;
+  /** Where the plot starts and ends across, in CSS px on the chart's element, after each draw. */
+  onPlot?: (from: number, to: number) => void;
 }
 
 export class ChartAdapter {
@@ -867,11 +869,10 @@ export class ChartAdapter {
   private publishShape(self: uPlot): void {
     const { bbox } = self;
     const dpr = devicePixelRatio;
-    this.el.dataset.plotBox = JSON.stringify(
-      [bbox.left, bbox.top, bbox.left + bbox.width, bbox.top + bbox.height].map((v) =>
-        Math.round(v / dpr),
-      ),
-    );
+    const sides = [bbox.left, bbox.top, bbox.left + bbox.width, bbox.top + bbox.height];
+    const [left, top, right, bottom] = sides.map((v) => Math.round(v / dpr));
+    this.el.dataset.plotBox = JSON.stringify([left, top, right, bottom]);
+    this.on.onPlot?.(left, right);
     this.el.dataset.strips = '';
     if (!this.strips || !this.yRange) return;
     const [lo, hi] = this.yRange;

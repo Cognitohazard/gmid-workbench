@@ -44,11 +44,14 @@ import {
   type SheetBlockReport,
   type SheetElement,
   type SheetResult,
+  type TableError,
   type TreeSizings,
+  UNIT_SPACE,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
 import { fieldText } from './eng';
 import type { ErrorHost, ErrorMark, ErrorPoint } from './errorHost.svelte';
+import { errorText } from './errortext';
 import { idOf, numberText, type FieldView } from './filefields';
 import {
   SIGNS,
@@ -69,6 +72,7 @@ import {
   calculatedList,
   hasLesserForm,
   numberText as partText,
+  type ComparedText,
   type ListHead,
   type ListWords,
   type SumList,
@@ -131,7 +135,7 @@ export interface FileValues {
   /** The list of the number under a name, for a place that shows it as `html`. */
   readonly howFor: (name: string, html: string) => (() => SumList) | undefined;
   /** The two numbers that a check compares, in the unit of its limit: "9.211 mV ≤ 10 mV". */
-  readonly comparedText: (check: string, read: Compares) => string;
+  readonly comparedText: (check: string, read: Compares, error?: TableError) => ComparedText;
   /** Whether the number of an expression rests on a lesser form: the expression reads a capacitance of a
    *  node that does, or it is the name of an equation that reads one. What follows from that equation has
    *  no mark of its own. Without a condition, the number is the one on the screen. */
@@ -253,7 +257,7 @@ export const NO_VALUES: FileValues = {
   listOf: () => undefined,
   howOf: () => undefined,
   howFor: () => undefined,
-  comparedText: () => '',
+  comparedText: () => ({ value: '', limit: '' }),
   isLesser: () => false,
   marksAll: () => false,
 };
@@ -833,14 +837,23 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   const requirementOf = (check: string): RequirementRow | undefined =>
     rows.requirements.find(({ path, of }) => checkOf(counted, path, of) === check);
 
-  function comparedText(check: string, { op, lhsValue, rhsValue }: Compares): string {
+  function comparedText(
+    check: string,
+    { op, lhsValue, rhsValue }: Compares,
+    error?: TableError,
+  ): ComparedText {
     const { region, minWidth } = checks.get(check) ?? {};
     const units = requirementOf(check)?.field.units;
     const text = (v: number): string =>
       region
         ? millivoltText(v)
         : formatDisplay(v, minWidth ? 'm' : units?.unit, units?.displayUnit, false, true);
-    return `${text(lhsValue)} ${SIGNS[op]} ${text(rhsValue)}`;
+    const as = region ? { unit: 'V' } : { unit: units?.unit, display: units?.displayUnit };
+    return {
+      value: text(lhsValue),
+      ...(error ? { error: `±${UNIT_SPACE}${errorText(lhsValue, error, as)}` } : {}),
+      limit: `${SIGNS[op]} ${text(rhsValue)}`,
+    };
   }
 
   function rowOf(check: string): string | undefined {

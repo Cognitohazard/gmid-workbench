@@ -13,12 +13,15 @@ import type { PointProbe, ProbedPoint } from '../corners';
 import { pointReason } from '../corners/describe';
 import {
   isHardCheck,
+  isWithinTableError,
   marginOf,
   type CornerKey,
   type Line,
   type NodesReport,
   type SheetBlockReport,
 } from '../sheet';
+import { checkKey } from '../sheet/tableerror';
+import type { TableError } from '../sheet/tableshift';
 import type { RequirementRead } from './result';
 
 /** The value of each choice that a question sets, by name. */
@@ -34,6 +37,9 @@ export type Searched = 'design' | 'length';
 export interface Reading {
   readonly answered: boolean;
   readonly margins: ReadonlyMap<string, RequirementRead>;
+  /** The table error of each requirement that misses by less than it. Only a point that was compared has one
+   *  (Readings.compared). */
+  readonly near: ReadonlyMap<string, TableError>;
   /** The voltage of every node, where the wiring of the sheet gives all of them. */
   readonly nodes?: readonly number[];
   readonly corner?: CornerKey;
@@ -70,20 +76,34 @@ function readingOf(got: ProbedPoint, atRangeEnd: boolean, of: Searched): Reading
       margins.set(id, { ...marginOf(c), op, lhsValue, rhsValue });
     }
   }
+  const near = (got.report?.items ?? []).flatMap((i): [string, TableError][] => {
+    const cause = i.kind === 'requirement' && i.status === 'failed' ? i.cause : undefined;
+    const error = cause?.kind === 'fails' && isWithinTableError(cause) && cause.data.tableError;
+    return error ? [[checkKey(i), error]] : [];
+  });
   const index = atRangeEnd ? 1 : 0;
   const corner = got.run.points[index]?.corner;
   const nodes = got.report && nodesOf(got.report);
   return {
     answered,
     margins,
+    near: new Map(near),
     ...(nodes ? { nodes } : {}),
     ...(corner ? { corner } : {}),
     ...(answered ? {} : { reason: pointReason({ run: got.run, index }).lines }),
   };
 }
 
+/** The readings of one design, by the index of the point. */
+interface Kept {
+  readonly values: Values;
+  readonly at: Reading[];
+  /** Those with each miss compared with the error of the table. */
+  readonly compared: Reading[];
+}
+
 export class Readings {
-  readonly #kept = new Map<string, { readonly values: Values; readonly at: Reading[] }>();
+  readonly #kept = new Map<string, Kept>();
   /** Every point, the ones that are likely to fail first. */
   readonly #order: readonly number[];
   readonly #deciding: Set<number>;
@@ -128,20 +148,37 @@ export class Readings {
     this.#deciding.add(point);
   }
 
-  /** What the point of that index gives with the choices at the values of `set`. */
-  at(set: Values, point: number): Reading {
+  /** What is known of the design with the choices at the values of `set`. */
+  #of(set: Values): Kept {
     // The names in one order, so that the same values are the same design whoever asks.
     const values = Object.fromEntries(Object.entries(set).sort(([a], [b]) => (a < b ? -1 : 1)));
     const key = JSON.stringify(values);
-    let kept = this.#kept.get(key);
-    if (!kept) this.#kept.set(key, (kept = { values, at: [] }));
-    if (!kept.at[point]) {
+    const kept = this.#kept.get(key) ?? { values, at: [], compared: [] };
+    this.#kept.set(key, kept);
+    return kept;
+  }
+
+  /** What the point of that index gives with the choices at the values of `set`. */
+  at(set: Values, point: number): Reading {
+    const { values, at } = this.#of(set);
+    if (!at[point]) {
       const place = this.probe.points[point];
       const got = this.probe.at(values, place);
-      kept.at[point] = readingOf(got, place.rangeEnd !== undefined, this.of);
+      at[point] = readingOf(got, place.rangeEnd !== undefined, this.of);
       this.onPoint(values, point, got);
     }
-    return kept.at[point];
+    return at[point];
+  }
+
+  /** The same with each miss compared with the error of the table, as in the finished design. */
+  compared(set: Values, point: number): Reading {
+    const { values, compared } = this.#of(set);
+    const place = this.probe.points[point];
+    return (compared[point] ??= readingOf(
+      this.probe.compared(values, place),
+      place.rangeEnd !== undefined,
+      this.of,
+    ));
   }
 
   /** Every design that was calculated, and what is known of it: it passes at every point, it fails at

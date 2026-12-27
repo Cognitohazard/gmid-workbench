@@ -195,25 +195,18 @@ group('a sweep', () => {
   it('passes where the sample reads compliant', () => {
     const s = sweepSheet(ghost, 'gm_id_in', table, 5, undefined, {
       range: 'checked',
-      windows: true,
     });
     // An equation reads a name that nothing defines, so a requirement that fails decides no sample.
     expect(s.verdicts).toEqual(Array(5).fill('undetermined'));
-    expect(s.windows).toEqual([]);
     const plain = sweepSheet(stage(), 'gm_id_in', table, 5, undefined, {
       range: 'checked',
-      windows: true,
     });
     // The first sample leaves the range at one end. Each one is what a run of the same values gives.
     expect(plain.verdicts).toEqual(['non-compliant', ...Array(4).fill('compliant')]);
     expect(plain.verdicts).toEqual(
       plain.x.map((gm_id_in) => runSheet(stage([], [], gm_id_in), table).verdict?.verdict),
     );
-    expect(plain.windows).toHaveLength(1);
-    const [{ lo, below }] = plain.windows!;
-    expect(lo).toBeGreaterThan(plain.x[0]);
-    expect(lo).toBeLessThanOrEqual(plain.x[1]);
-    expect(below).toEqual(['V_out=lo@M1.region']);
+    expect(plain.failing).toEqual([['V_out=lo@M1.region'], [], [], [], []]);
   });
 
   it('leaves a gap where a value’s item is not ok, though the withheld record holds none', () => {
@@ -248,7 +241,6 @@ group('a sweep', () => {
         verdict: 'compliant',
         complete: false,
       }),
-      undefined,
       'not-checked',
     );
     expect(s.values.find((c) => c.name === 'y')?.y).toEqual([null, null, null]);
@@ -346,10 +338,8 @@ group('a validation error on a requirement’s own entry only', () => {
     );
     const s = sweepSheet(badTolerance, 'gm_id_in', table, 3, undefined, {
       range: 'checked',
-      windows: true,
     });
     expect(s.verdicts).toEqual(['undetermined', 'undetermined', 'undetermined']);
-    expect(s.windows).toEqual([]);
   });
 });
 
@@ -385,7 +375,7 @@ group('each sample of a sweep', () => {
     status: marginPct < 0 ? 'fail' : 'pass',
   });
 
-  it('carries a sized design’s verdict, passes where it is compliant, and gaps where none is given', () => {
+  it('carries the verdict of each sample, and none where the sampler gives none', () => {
     const verdicts = ['compliant', null, 'non-compliant'] as const;
     let i = 0;
     const s = sweepOf(
@@ -397,11 +387,9 @@ group('each sample of a sweep', () => {
         verdict: verdicts[i++],
         complete: true,
       }),
-      () => ({ verdict: 'non-compliant', complete: true }),
       'not-checked',
     );
     expect(s.verdicts).toEqual(['compliant', null, 'non-compliant']);
-    expect(s.windows?.map((w) => [w.lo, w.hi])).toEqual([[0, expect.any(Number)]]);
   });
 
   it('charts a range end from the requirements whose own margin may be read', () => {
@@ -458,7 +446,6 @@ group('each sample of a sweep', () => {
         verdict: 'compliant',
         complete: true,
       }),
-      undefined,
       'checked',
     );
     expect(s.checks.find((c) => c.rangeEnd === 'x=hi')?.marginPct).toEqual([-0.5, -0.5]);

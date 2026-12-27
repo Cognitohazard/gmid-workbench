@@ -2554,6 +2554,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
     const swept = sweepAtCondition(doc, param, device, ss, noDevices, {
       base: tt,
       points: 3,
+      trial: true,
     });
     expect([swept.key, swept.base, swept.design]).toEqual([ss, tt, 'checked']);
     swept.x.forEach((x, i) => {

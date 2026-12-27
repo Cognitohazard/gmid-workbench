@@ -226,7 +226,8 @@ fingers is `nf` there, and you can give it in place of the width `W`. See
 
 A found length is a channel length that the tool searches from the requirements of the sheet. It is
 always a length that the table of the transistor stores. You leave it open with `find`. The design
-can write `goal` with `min` or `max`, for the shortest or the longest length that passes. See
+can write `goal` with `min` or `max`, for the shortest or the longest length that passes. If none passes,
+it can be a length that misses by less than the [table error](#table-error). See
 [A length found from the requirements](sheet-format.md#a-length-found-from-the-requirements).
 
 ## Full circuit
@@ -555,8 +556,8 @@ The screen counts what is missing as [left to set](#left-to-set). See
 ## Sweep
 
 In a table, a sweep is an axis column with two or more values. In a sheet, a sweep calculates the
-design across the range of one value. The edge of a window that lies between two samples is located
-by bisection. See [Sweeps](sheet-format.md#sweeps).
+design across the range of one value. Each sample has the verdict of the design with that number. See
+[Sweeps](sheet-format.md#sweeps).
 
 ## Table
 

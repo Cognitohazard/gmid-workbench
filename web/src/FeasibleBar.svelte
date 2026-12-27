@@ -13,6 +13,7 @@
     typed,
     searched,
     range,
+    along,
     ask,
     onAsk,
   }: {
@@ -26,14 +27,17 @@
     searched: SearchedRange | undefined;
     /** Undefined while it is not calculated. */
     range: FeasibleRange | undefined;
+    /** The place of a value in percent, where the bar follows the axis of a chart. Else the bar covers
+     *  `searched`, on its own scale. */
+    along?: (v: number) => number;
     /** What a click on the bar does while the range is not calculated. Undefined where it does nothing. */
     ask: string | undefined;
     onAsk: () => void;
   } = $props();
 
-  const axis = $derived(searched && plotAxis(searched, 100));
+  const place = $derived(along ?? (searched && plotAxis(searched, 100).at));
   /** A value as a place on the bar, in percent. */
-  const at = (v: number): number => (axis ? Math.min(Math.max(axis.at(v), 0), 100) : 50);
+  const at = (v: number): number => (place ? Math.min(Math.max(place(v), 0), 100) : 50);
   type Span = { kind: 'removed' | 'allowed' | 'open' | 'gap'; from: number; to: number };
   const conflict = $derived(range?.none?.why === 'conflict' ? range.none : undefined);
   const gap = $derived(
@@ -41,31 +45,36 @@
   );
   const spans = $derived.by((): Span[] => {
     if (!searched || !range) return [{ kind: 'open', from: 0, to: 100 }];
+    // A chart can go on past the values that were searched.
+    const [start, stop] = [at(searched.lo), at(searched.hi)];
+    const outside: Span[] = [
+      { kind: 'open', from: 0, to: start },
+      { kind: 'open', from: stop, to: 100 },
+    ];
+    const drawn = (spans: Span[]): Span[] => [...outside, ...spans].filter((s) => s.to > s.from);
     if (gap)
-      return [
-        { kind: 'removed', from: 0, to: gap[0] },
+      return drawn([
+        { kind: 'removed', from: start, to: gap[0] },
         { kind: 'gap', from: gap[0], to: gap[1] },
-        { kind: 'removed', from: gap[1], to: 100 },
-      ];
-    if (!range.ends) return [{ kind: 'removed', from: 0, to: 100 }];
+        { kind: 'removed', from: gap[1], to: stop },
+      ]);
+    if (!range.ends) return drawn([{ kind: 'removed', from: start, to: stop }]);
     const [lo, hi] = range.ends;
     // Beyond an end, the limit was asked up to the value where it passes again, and no further.
     const beyond = ({ again, fails }: typeof lo, end: number): number =>
       again === undefined ? end : at(fails ?? again);
-    const [low, high] = [beyond(lo, 0), beyond(hi, 100)];
+    const [low, high] = [beyond(lo, start), beyond(hi, stop)];
     /** The first value beyond an end that is known to fail: one step for a choice of any value. */
     const failed = (e: typeof lo): number => at((searched.lengths && e.fails) ?? e.at);
-    return (
-      [
-        { kind: 'open', from: 0, to: low },
-        { kind: 'removed', from: low, to: failed(lo) },
-        { kind: 'open', from: failed(lo), to: at(lo.at) },
-        { kind: 'allowed', from: at(lo.at), to: at(hi.at) },
-        { kind: 'open', from: at(hi.at), to: failed(hi) },
-        { kind: 'removed', from: failed(hi), to: high },
-        { kind: 'open', from: high, to: 100 },
-      ] satisfies Span[]
-    ).filter((s) => s.to > s.from);
+    return drawn([
+      { kind: 'open', from: start, to: low },
+      { kind: 'removed', from: low, to: failed(lo) },
+      { kind: 'open', from: failed(lo), to: at(lo.at) },
+      { kind: 'allowed', from: at(lo.at), to: at(hi.at) },
+      { kind: 'open', from: at(hi.at), to: failed(hi) },
+      { kind: 'removed', from: failed(hi), to: high },
+      { kind: 'open', from: high, to: stop },
+    ]);
   });
   const brackets = $derived.by(() => {
     if (gap)

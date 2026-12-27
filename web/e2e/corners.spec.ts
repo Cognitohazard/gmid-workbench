@@ -882,7 +882,9 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await pickSweep(sp, 'gm_id');
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(caption).toContainText('with the design re-sized at tt for each value');
-  await expect(sp.locator('.feas')).toContainText('The design is compliant for gm/ID');
+  const range = sp.locator('[data-sweep-range-of="gm_id"]');
+  await expect(range.locator('b')).toHaveText('Feasible range');
+  await expect(range.locator('[data-range]')).toHaveText(/^[\d.]+ to [\d.]+$/);
 
   // Several conditions: still one chart, at the condition picked beside the sweep — the one the
   // design is sized at until another is picked. No curve per condition, no condition legend.
@@ -898,9 +900,9 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await expect(caption).toContainText(
     'margin at ss · −40 °C for the hardware sized at tt, built once and kept as gm/ID changes',
   );
-  await expect(sp.locator('.feas')).toContainText(
-    'With the hardware sized at tt, the design is compliant for',
-  );
+  // The range covers every condition of the design, whichever one the chart shows.
+  await expect(range.locator('b')).toHaveText('Feasible range at 2 conditions');
+  await expect(range.locator('[data-range]')).toHaveText(/^[\d.]+ to [\d.]+$/);
 
   // One corner asked about alone and sized there: the chart re-sizes there too. Sized at the
   // nominal and held there, it is the held chart.
