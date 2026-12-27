@@ -143,7 +143,23 @@ export {
 export type { HeldNodes, LooseNode, MovedNode } from './loose';
 export type { TypedMove, WeakValue } from './weak';
 export { CURRENT_ERROR, type Move, type NodeMoves } from '../smallsignal/moves';
-export * from './sensitivity';
+export {
+  namedResults,
+  SENSITIVITY_REL_STEP,
+  sheetSensitivities,
+  type NamedResult,
+  type SensitivityOptions,
+} from './sensitivity';
+export { sheetReason } from './reasons';
+export type {
+  CauseKey,
+  MovedValue,
+  ReasonAsked,
+  ReasonCause,
+  ReasonInShort,
+  ReasonPart,
+  SheetReason,
+} from './reasons';
 export { gateArea, supplyCurrent } from './goal';
 export * from './properties';
 export * from './spice';

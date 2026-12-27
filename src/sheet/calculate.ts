@@ -32,6 +32,7 @@ import {
   sizeTransistor,
   type Sized,
   type Stated,
+  type TransistorInput,
 } from './transistor';
 import {
   engineSolved,
@@ -729,6 +730,40 @@ export class Calculation {
     return movesWith(name, property.key) ? undefined : v;
   }
 
+  /** What a transistor of the circuit is calculated from, with what its line states in `states`. */
+  private inputOf(
+    { path, table, names, bySimplification }: CircuitLevel,
+    states: TransistorInput['states'],
+    stated: Stated,
+    property?: ChangedProperty,
+  ): TransistorInput {
+    const { unresolved } = this.held;
+    return {
+      device: blockPath(path),
+      table,
+      states,
+      stated,
+      bySimplification,
+      isUnwired: this.circuit.tree.refused,
+      isIdle: this.idle.has(path),
+      ...(names ? { columns: names.columns } : {}),
+      ...(property?.level === path ? { property } : {}),
+      ...(!table && unresolved ? { unresolved } : {}),
+    };
+  }
+
+  /** The transistor of the level `path` as its table gives it where its line states `states` alone. */
+  sizedBy(path: string, states: ReadonlyMap<string, number>): Sized | undefined {
+    const level = this.circuit.levels.get(path);
+    return (
+      level?.line &&
+      sizeTransistor(
+        level.line,
+        this.inputOf(level, states, (k) => states.get(k)),
+      )
+    );
+  }
+
   private transistor(
     step: Extract<Step, { kind: 'transistor' }>,
     level: CircuitLevel,
@@ -745,26 +780,15 @@ export class Calculation {
     },
     put: (cell: number, v: number | undefined) => void,
   ): void {
-    const { line, table, names, bySimplification } = level;
+    const { line } = level;
     if (!line) return;
     const stated: Stated = (k) => {
       const c = step.states.get(k);
       return c === undefined ? undefined : values[c];
     };
-    const { unresolved, withheld, loops } = this.held;
+    const { withheld, loops } = this.held;
     const exchanged = this.held.exchanged?.get(step.level);
-    const input = {
-      device: blockPath(step.level),
-      table,
-      states: step.states,
-      stated,
-      bySimplification,
-      isUnwired: this.circuit.tree.refused,
-      isIdle: this.idle.has(step.level),
-      ...(names ? { columns: names.columns } : {}),
-      ...(property?.level === step.level ? { property } : {}),
-      ...(!table && unresolved ? { unresolved } : {}),
-    };
+    const input = this.inputOf(level, step.states, stated, property);
     const loop = loops?.get(step.level);
     const size =
       step.part === 'point'
