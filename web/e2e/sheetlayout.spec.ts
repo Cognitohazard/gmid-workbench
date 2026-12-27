@@ -42,6 +42,8 @@ test('sheet layout: the verdict stays above four tabs, each label says what its 
   await pickSweep(sp, 'CM_dc');
   await expect(tabs.nth(1)).toHaveText(/^Sweep · \S/);
   await sheetTab(sp, 'sensitivity');
+  // The Sweep tab started the search for the range of its value, and the button would stop that one.
+  await expect(tabs.nth(2)).toHaveText('Sensitivity');
   await sp.locator('[data-find-ranges]').click();
   await expect(tabs.nth(2)).toHaveText('Sensitivity · running');
   await sp.locator('[data-find-ranges]').click();
