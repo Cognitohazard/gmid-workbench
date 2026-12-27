@@ -9,7 +9,7 @@ import type { ConditionKey } from '../types';
 import type { SheetResult } from '../sheet';
 import type { LinedSheet } from '../sheet/lines';
 import type { DesignVerdict } from '../sheet/states';
-import { marginOf, rangePoints, type NamedMargin } from '../sheet/types';
+import { marginOf, rangePoints } from '../sheet/types';
 import { evaluateHeld } from '../sheet/held';
 import { heldAt, type HeldOptions } from './held';
 import {
@@ -18,6 +18,7 @@ import {
   pointTightest,
   uniqueRuns,
   type CharacterizedDevice,
+  type PointMargin,
   type ConditionRun,
   type DeviceLookup,
   type PointAt,
@@ -50,7 +51,7 @@ export interface CornerCell extends PointAt {
   /** The check that the cell names, with its margin. At a corner that does not comply, it is the
    *  critical check that fails worst. At one that complies, it is the tightest requirement, or the
    *  tightest physical check where no requirement has a margin. Absent where there is none. */
-  readonly check?: NamedMargin;
+  readonly check?: PointMargin;
   /** The number of critical checks that fail at the corner. */
   readonly fails: number;
 }
@@ -71,10 +72,18 @@ export interface CornerTable {
 
 /** The critical checks that fail at one point of a run, the one to name first. A width is as small at
  *  every corner, so pointCheck names another check before it where the design is not sized. */
-function failsAt(run: ConditionRun, index: number): NamedMargin[] {
+function failsAt(run: ConditionRun, index: number): PointMargin[] {
   const fails = missedChecks([{ ...run, points: [run.points[index]] }]).flatMap((m) =>
     m.critical && m.fails
-      ? [{ id: [...m.ref.path, m.ref.name].join('.'), ...marginOf(m.fails) }]
+      ? [
+          {
+            id: [...m.ref.path, m.ref.name].join('.'),
+            ...marginOf(m.fails),
+            ...(m.otherPoint
+              ? { other: { ref: m.ref, fails: m.fails, otherPoint: m.otherPoint } }
+              : {}),
+          },
+        ]
       : [],
   );
   const first = pointCheck(run, index)?.id;

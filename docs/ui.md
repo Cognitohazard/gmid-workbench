@@ -415,9 +415,11 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   leads to the card of that block, and the cursor stays where it is. More than six values show the first five and `3 more`, which opens
   the rest.
 - **A borderline design** shows its miss in the same form, with ◐ in place of the ✗. One hint follows after
-  the last dot, and it says what to simulate (`nearHint`). The hint names one transistor where the length of
+  the last dot, and it says what settles the verdict, mostly what to simulate (`nearHint`). The hint names one transistor where the length of
   that transistor gives most of the error. In `simulate the design to find out`, the words `the design` open the
-  netlist export. After a value that misses its typed range, the hint is a sentence of its own. A design without sizes gets the point to add to the table instead. Where the tool found no
+  netlist export. After a value that misses its typed range, the hint is a sentence of its own. A design without
+  sizes gets the point to add to the table instead. A miss at another operating point gets a requirement that chooses
+  one of the points (see [several operating points](#several-operating-points)). Where the tool found no
   node voltage or no operating point, the line says so, for example
   `Borderline at tt · ◐ no V(tail) found, but the table error allows one`.
 - **A verdict that waits for the table error** reads `Calculating`, and the badge reads `— calculating`. The
@@ -1198,6 +1200,23 @@ points pass, because the sizes are of that point. The sentence above the list is
 tool found the sizes.` If only a different point passes, the tool finds the sizes again there, and the sheet shows that
 point. If the tool can't find them there, the next sentence names the point: `Only the one at V(a) = 157.9 mV passes.`
 
+Where another point misses by less than its table error, the verdict is borderline. The line gives the miss of that
+point with its numbers, and the voltage that names the point:
+
+`Borderline at tt · ◐ V(b) 17.19 mV ± 57 % / 22 mV −22 % at another operating point, V(a) = 1.2 V · add a requirement on
+V(a) to choose one · 2 more operating points`
+
+- The hint names no simulation, because a simulation can also show that both points pass. The sheet is then
+  undetermined. A requirement settles it in each case.
+- The count has no voltages here, because the miss names the point. The list under the line has them.
+- With several conditions, the condition follows the voltage, for example `V(a) = 1.2 V, at ss, −40 °C`.
+- The row of the requirement shows ✓, because the numbers in the panel are of the point that passes.
+
+A value that you typed can miss there too, for example a gm/ID that gives a width. The line then has the word `typed` in
+place of a limit, and no percentage, because the value can be off to both sides:
+`gm/ID of M6 11.98 ± 12 % / typed 12 at another operating point, V(b) = 1.67 V`. The two numbers never read the same, so the
+first one gets as many digits as it needs. A typed current reads `drain current of M6`, and a required voltage reads `V(c)`.
+
 A requirement does not choose a point in two cases, and this sentence is then left out. The line gives the reason:
 
 - `3 operating points, and 1 could not be calculated`
@@ -1368,7 +1387,9 @@ gives the margin of the requirement that binds. Where no margin was read, it giv
 detail lines of the reason and its fix open from `why`. A row with nothing more to say has no `why`.
 For a circuit without an operating point, the detail has the words of the line under the title, and
 `why` holds the whole reason. Where the circuit has several operating points at a condition, their number follows
-the margin, for example `saturation of M1 +193 mV · 3 operating points`.
+the margin, for example `saturation of M1 +193 mV · 3 operating points`. Where a requirement is missed at a point that
+the sheet does not show, the detail gives that margin, as in `V(b) −22 % at another of 3 operating points`. For a typed
+value it gives both numbers, as in `gm/ID of M6 11.98 / typed 12 at another of 3 operating points`.
 
 A block card shows the worst verdict of its own block over every point that is checked (`blockOver` in
 `src/corners/index.ts`). It counts only the requirements of that block, so the card that fails shows

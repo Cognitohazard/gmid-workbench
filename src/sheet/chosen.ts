@@ -22,7 +22,7 @@ import {
   type PointVoltages,
   type StartIn,
 } from './severalpoints';
-import { decidesNothing, type FailsData, type Item, type ItemRef } from './states';
+import { decidesNothing, isMeasured, type FailsData, type Item, type ItemRef } from './states';
 import {
   childPath,
   OWN_DEVICE,
@@ -30,6 +30,7 @@ import {
   PROVIDE_SEP,
   REGION_CHECK_ID,
   type ListedPoint,
+  type MeasuredMiss,
   type Miss,
   type OtherValue,
   type PointsStanding,
@@ -132,7 +133,7 @@ interface Asked {
 export interface Sized extends Asked {
   /** What the sheet states that does not hold at an operating point of these sizes. `own` is the result of these sizes
    *  at the point at which they were found. */
-  readonly missedAt: (res: SheetResult, own: SheetResult) => readonly Miss[];
+  readonly missedAt: (res: SheetResult, own: SheetResult) => readonly MeasuredMiss[];
   /** Solves the sheet as it is written beside an operating point of these sizes, which `point` is the result of. */
   readonly beside: (point: SheetResult) => Solution;
   /** Whether a value to find is part of the sizes, so it is the same at every operating point. */
@@ -192,16 +193,25 @@ function besideUntried(
 const missedIn = (res: SheetResult, isSize?: Sized['isSize']): ReadonlySet<string> =>
   standingOf(res.items ?? [], isSize).missed;
 
-/** A result with each item marked that another operating point can meet (Status.openBy). */
-export function withOpenMisses(res: SheetResult, { openMisses }: Solution): SheetResult {
-  if (!openMisses) return res;
-  const items = res.items?.map((i) =>
-    i.status === 'failed' && openMisses.items.has(keyOf(i))
-      ? { ...i, openBy: openMisses.cause }
-      : i,
-  );
+/** A result with what other operating points say of its items: each miss that another one can meet (Status.openBy),
+ *  and on the sheet, that one of them is still to be compared (isToCompare). */
+export function withOtherPoints(
+  res: SheetResult,
+  { openMisses, toCompare }: Solution,
+): SheetResult {
+  if (!openMisses && !toCompare) return res;
+  const items = res.items?.map((i): Item => {
+    if (i.status === 'failed' && openMisses?.items.has(keyOf(i)))
+      return { ...i, openBy: openMisses.cause };
+    return toCompare && isTopSheet(i) && i.status === 'ok'
+      ? { ...i, attributes: { kind: 'sheet', toCompare } }
+      : i;
+  });
   return { ...res, ...(items ? { items } : {}) };
 }
+
+/** Whether an item is about the sheet as a whole. */
+const isTopSheet = ({ kind, path }: ItemRef): boolean => kind === 'sheet' && !path.length;
 
 /** The operating points of a run that takes one of them by the voltages that it is given. */
 export const listedIn = ({ points }: Solution): Pick<SheetResult, 'operatingPoints'> =>
@@ -211,6 +221,23 @@ export const listedIn = ({ points }: Solution): Pick<SheetResult, 'operatingPoin
 interface TriedPoint extends Standing, Design, Pick<ListedPoint, 'voltages'> {
   /** The relation of each voltage holds there. If not, only the misses that follow from the voltages are known. */
   readonly isRead: boolean;
+  /** The items that miss there, where nothing else does (ListedPoint.toCompare). */
+  readonly toCompare?: readonly Item[];
+}
+
+/** The items that miss at a point, each by an amount that has an error. */
+const measuredIn = ({ items = [] }: SheetResult): readonly Item[] =>
+  items.filter((i) => i.status === 'failed' && !decidesNothing(i) && isMeasured(i.cause));
+
+/** What a sheet states that does not hold at a point, as the item that says so. */
+function itemOf(m: MeasuredMiss): Item {
+  if (m.kind === 'requirement') {
+    return { ...m.at, status: 'failed', cause: { kind: 'fails', data: m.data } };
+  }
+  const { param, kind: _, ...data } = m;
+  const path = param.split(PATH_SEP);
+  const name = path.pop()!;
+  return { kind: 'search', path, name, status: 'failed', cause: { kind: 'outside-range', data } };
 }
 
 /** The sheet calculated at one operating point. `missedAt` says what it states besides its requirements that does not
@@ -218,7 +245,7 @@ interface TriedPoint extends Standing, Design, Pick<ListedPoint, 'voltages'> {
 function triedAt(
   { solve, resultOf }: Asked,
   point: PointVoltages,
-  missedAt: (res: SheetResult) => readonly Miss[] = () => [],
+  missedAt: (res: SheetResult) => readonly MeasuredMiss[] = () => [],
 ): TriedPoint {
   const solution = solve(startAt(point));
   const res = resultOf(solution);
@@ -226,13 +253,18 @@ function triedAt(
   const regions = (solution.missedRegions ?? []).filter(
     ({ device }) => !misses.some((m) => m.kind === 'region' && m.device === device),
   );
+  const isRead = !solution.missedRegions;
+  const stated = missedAt(res);
   return {
-    misses: [...regions, ...misses, ...missedAt(res)],
+    misses: [...regions, ...misses, ...stated],
     open,
     res,
     solution,
     voltages: voltagesOf(point),
-    isRead: !solution.missedRegions,
+    isRead,
+    ...((misses.length || stated.length) && isRead
+      ? { toCompare: [...measuredIn(res), ...stated.map(itemOf)] }
+      : {}),
   };
 }
 
@@ -271,15 +303,30 @@ const withPoints = (
   standing: PointsStanding,
   tried: readonly TriedPoint[],
   { shown, sized }: { readonly shown?: TriedPoint; readonly sized?: TriedPoint },
-): SheetResult => ({
-  ...res,
-  operatingPoints: {
-    ...(shown ? { shown: tried.indexOf(shown) } : {}),
-    ...(sized ? { sizesAt: tried.indexOf(sized) } : {}),
-    ...standing,
-    points: tried.map(listedPoint),
-  },
-});
+): SheetResult => {
+  const isOnly = !!shown && !shown.misses.length;
+  return {
+    ...res,
+    operatingPoints: {
+      ...(shown ? { shown: tried.indexOf(shown) } : {}),
+      ...(sized ? { sizesAt: tried.indexOf(sized) } : {}),
+      ...standing,
+      points: tried.map((t) => ({
+        ...listedPoint(t),
+        ...(isOnly && t.toCompare ? { toCompare: t.toCompare } : {}),
+      })),
+    },
+  };
+};
+
+/** The result of the only point at which everything holds, `design`. If another one can still pass with the error of
+ *  the tables, its verdict waits for that (withOtherPoints). */
+const resultOfOnly = (
+  { res, solution }: Design,
+  tried: readonly TriedPoint[],
+  resultOf: Asked['resultOf'],
+): SheetResult =>
+  tried.some((t) => t.toCompare) ? resultOf({ ...solution, toCompare: true }) : res;
 
 /**
  * The design of a circuit whose sizes are typed is the only operating point at which everything holds
@@ -296,7 +343,9 @@ function atPoint(choice: Choice, points: readonly PointVoltages[]): Taken {
     leaves(t.res),
   );
   const taken = design ?? (unbroken || first.untried ? undefined : leastBroken(tried));
-  const res = taken?.res ?? resultOf(first.withStanding(standing));
+  const res = design
+    ? resultOfOnly(design, tried, resultOf)
+    : (taken?.res ?? resultOf(first.withStanding(standing)));
   return {
     res: withPoints(res, standing, tried, { shown: taken }),
     ...(taken ? { solution: taken.solution } : {}),
@@ -340,9 +389,12 @@ function atSizes(design: Design, choice: Choice, sized: Sized): SheetResult {
   };
   if (isMany) return { ...keptOpen({}), ...listedIn(sized.first) };
   const held = triedAt(sized, points[own]).res;
-  const tried = points.map((point, i) =>
+  const tried = points.map((point, i): TriedPoint =>
     i === own
-      ? { misses, open, res, solution, voltages: voltagesOf(point), isRead: true }
+      ? {
+          ...{ misses, open, res, solution, voltages: voltagesOf(point), isRead: true },
+          ...(misses.length ? { toCompare: measuredIn(res) } : {}),
+        }
       : triedAt(sized, point, (at) => sized.missedAt(at, held)),
   );
   const at = tried[own];
@@ -351,10 +403,15 @@ function atSizes(design: Design, choice: Choice, sized: Sized): SheetResult {
   );
   const { standing, unbroken } = compared;
   const isOpen = unbroken ? compared.design !== at : !!untried && canPass.size > 0;
-  if (!isOpen) return withPoints(res, standing, tried, { shown: at, sized: at });
+  const only = (from: Design, shown: TriedPoint): SheetResult =>
+    withPoints(
+      shown.misses.length ? from.res : resultOfOnly(from, tried, choice.resultOf),
+      ...([standing, tried, { shown, sized: shown }] as const),
+    );
+  if (!isOpen) return only(at, at);
   const other = compared.design && designBeside(compared.design, choice, sized);
-  return other && [...standingOf(other.items ?? []).open].every((i) => open.has(i))
-    ? withPoints(other, standing, tried, { shown: compared.design, sized: compared.design })
+  return other && [...standingOf(other.res.items ?? []).open].every((i) => open.has(i))
+    ? only(other, compared.design!)
     : withPoints(keptOpen(standing, compared.design), standing, tried, { sized: at });
 }
 
@@ -375,10 +432,11 @@ function designBeside(
   { voltages, res: point }: TriedPoint,
   { resultOf }: Choice,
   { beside }: Sized,
-): SheetResult | undefined {
-  const res = resultOf(beside(point));
+): Design | undefined {
+  const solution = beside(point);
+  const res = resultOf(solution);
   const isThere = isSamePoint(voltages, (name) => valueAt(res, name));
-  return isThere && !standingOf(res.items ?? []).misses.length ? res : undefined;
+  return isThere && !standingOf(res.items ?? []).misses.length ? { res, solution } : undefined;
 }
 
 /** An operating point as the result lists it. */

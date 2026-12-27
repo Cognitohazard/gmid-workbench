@@ -72,7 +72,7 @@ import {
   itemPath,
   listedIn,
   standingOf,
-  withOpenMisses,
+  withOtherPoints,
   type Sized,
 } from './chosen';
 import { statementsMissed } from './stated';
@@ -725,7 +725,7 @@ function resultOfSolution(
   // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = (of: SheetResult): SheetResult => {
-    const r = withOpenMisses(of, solution);
+    const r = withOtherPoints(of, solution);
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };
     const lists = blockLists(doc, r.items, r.blocks, asked);

@@ -490,6 +490,12 @@ export const reportAt = (base: DesignPoint, path: string): DesignPoint | undefin
     .slice(0, -1)
     .reduce<DesignPoint | undefined>((at, name) => at?.blocks?.find((b) => b.name === name), base);
 
+/** The number of an expression of the sheet at `path`, with the values that a design point reports. */
+export function numberAt(base: DesignPoint, path: string, expr: string): number {
+  const values = reportAt(base, path)?.values ?? {};
+  return evalFinite(expr, values, scalarScope(values), NO_WARN, expr) ?? NaN;
+}
+
 /** What a design point reports for a value by its path. */
 export const valueAt = (base: DesignPoint, id: string): number => {
   const path = sheetOf(id);

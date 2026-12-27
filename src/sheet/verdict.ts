@@ -20,6 +20,7 @@ import {
   isImposed,
   isMeasured,
   isOneOfSeveral,
+  isToCompare,
   isWithinTableError,
   rootsFirst,
   setOf,
@@ -27,7 +28,7 @@ import {
 
 /** The items that failed, the roots first. A miss that another operating point can meet (Status.openBy) counts as
  *  the voltages that leave it open. It is left out where the list has these voltages. */
-function failedItems(items: readonly Item[]): (ItemRef & { cause: Cause })[] {
+export function failedItems(items: readonly Item[]): (ItemRef & { cause: Cause })[] {
   const failed = items.flatMap((i) => (i.status === 'failed' ? [i] : []));
   const isNamed = failed.some((i) => isOneOfSeveral(i.cause));
   return rootsFirst(
@@ -217,7 +218,11 @@ const missesRule: VerdictRule = (_items, failed) => {
 /** Rule 5. */
 const okRule: VerdictRule = (items, failed) =>
   failed.length === 0 && items.every((i) => i.status !== 'withheld')
-    ? { verdict: 'compliant', failed: [] }
+    ? {
+        verdict: 'compliant',
+        failed: [],
+        ...(items.some(isToCompare) ? { notCompared: true as const } : {}),
+      }
     : undefined;
 
 /** Rule 6. */
@@ -317,7 +322,11 @@ export function verdictOver<P>(
       ...(by.every((p) => p.verdict?.notCompared) ? { notCompared: true as const } : {}),
     };
   }
-  return { verdict: 'compliant', decidedBy: [] };
+  return {
+    verdict: 'compliant',
+    decidedBy: [],
+    ...(points.some((p) => p.verdict?.notCompared) ? { notCompared: true as const } : {}),
+  };
 }
 
 /** The verdicts of a point that decide over several points, the first that any point has. */

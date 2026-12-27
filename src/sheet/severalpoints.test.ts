@@ -1,12 +1,21 @@
 // Which operating point a sheet shows where the known sizes of its circuit give several.
 
 import { describe, expect, it } from 'vitest';
-import { groupDevices, runConditions } from '../corners';
+import { groupDevices, missedChecks, pointCheck, runConditions, withTableErrors } from '../corners';
 import { SLOW, TYPICAL, deviceOf, devices } from '../corners/conditions.fixtures';
+import { tableErrorDevice, tableErrors } from '../corners/tableerror';
 import { scaleQuantities, signedMirrorDemo } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { lineText, noPointLine, textOf, type Line } from './describe';
+import {
+  lineText,
+  nearPointText,
+  noPointLine,
+  textOf,
+  typedName,
+  verdictReason,
+  type Line,
+} from './describe';
 import { evaluateSheet, type EvaluateOptions } from './eval';
 import type { FileSheet } from './file';
 import { wired } from './file/circuits.fixtures';
@@ -14,6 +23,7 @@ import { linesOfFile } from './file/file.fixtures';
 import { runSheet } from './index';
 import { table } from './library.fixtures';
 import { pointsText, type PointsText } from './pointstext';
+import { typedTexts } from './quantity';
 import type { ListedPoint, SheetResult } from './types';
 
 const n = ekvTable();
@@ -35,7 +45,7 @@ const sized = (name: string, type: 'n' | 'p', nodes: string, W: number, region: 
   W,
   region,
 });
-const R = (name: string, a: string, b: string, value: number) => ({
+const R = (name: string, a: string, b: string, value: number | string) => ({
   ...{ name, kind: 'R' as const, value },
   between: [a, b] as [string, string],
 });
@@ -79,6 +89,19 @@ const listedAt = ({ operatingPoints }: Pick<SheetResult, 'operatingPoints'>, nod
 /** A text with plain spaces between the numbers and their units. */
 const textIn = (line: Line): string => lineText(line).replace(/\u00a0/g, ' ');
 const textsOf = (lines: readonly Line[]): string[] => lines.map(textIn);
+
+/** The table at two conditions. At the second one each current is 20 % smaller. */
+const twoConditions = () => {
+  const slower = scaleQuantities(n, { id: 0.8, gm: 0.8, gds: 0.8, gmb: 0.8 });
+  const [device] = groupDevices(
+    ([TYPICAL, SLOW] as const).map((condition, i) => ({
+      ...[n, slower][i],
+      id: { device: 'n', condition },
+    })),
+  );
+  const pick = Object.assign(() => device, { ...deviceOf, nameOf: (x: string) => x });
+  return { device, pick, keys: [TYPICAL, SLOW] };
+};
 
 describe('a circuit with several operating points', () => {
   it('lists each of them, with the voltage of every node', () => {
@@ -607,6 +630,289 @@ describe('a circuit with several operating points', () => {
     });
   });
 
+  describe('with another one that misses by less than the error of the tables', () => {
+    const apart = required('abs(V(a) - V(b))', '>=', 0.4, 'apart');
+    /** A latch at a length that the table doesn't store. V(b) is low at one of its states and has to be above
+     *  `least`. */
+    const above = (least: number, L = 6e-7, more: FileSheet['checks'] = []): Partial<FileSheet> => {
+      const file = latch('none', { checks: [apart, required('V(b)', '>=', least), ...more] });
+      return { ...file, transistors: file.transistors!.map((m) => ({ ...m, L })) };
+    };
+    const compared = (file: Partial<FileSheet>) => {
+      const res = runSheet(linesOf(file), n, byName);
+      return { ...res, verdict: res.verdict! };
+    };
+    /** The lower voltage of the two states. */
+    const lowAt = (L?: number): number => run(above(1, L)).values['V(a)'];
+    /** The voltage of the other point that the verdict names, and what misses there. */
+    const nearIn = ({ verdict }: ReturnType<typeof compared>) =>
+      verdict.failed.flatMap(({ cause }) =>
+        cause.kind === 'several-points' && cause.data.near ? [cause.data.near] : [],
+      );
+
+    it.each([1e-4, 1e-3])('is borderline %s V above its voltage', (more) => {
+      const res = compared(above(lowAt() + more));
+      expect(res.verdict.verdict).toBe('borderline');
+      const [near, ...others] = nearIn(res);
+      expect(others).toEqual([]);
+      expect(near.at).toBeCloseTo(1.2, 4);
+      expect(near.misses.map(({ name }) => name)).toEqual(['c1']);
+      // The sheet keeps the numbers of the point that passes.
+      expect(res.values['V(b)']).toBeCloseTo(1.2, 4);
+      expect(res.operatingPoints).toMatchObject({ passing: { fits: 1 } });
+      expect(run(above(lowAt() + more)).verdict).toMatchObject({
+        ...{ verdict: 'compliant', notCompared: true },
+      });
+    });
+
+    it('is compliant where it misses by more, or where the table stores the length', () => {
+      for (const file of [above(lowAt() + 0.05), above(lowAt(5e-7) + 1e-3, 5e-7)]) {
+        const res = compared(file);
+        expect(res.verdict.verdict).toBe('compliant');
+        expect(res.verdict).not.toHaveProperty('notCompared');
+      }
+    });
+
+    it('is compliant where the other one misses something else clearly', () => {
+      const chosen = required('V(b) - V(a)', '>=', 0.1, 'chosen');
+      expect(compared(above(lowAt() + 1e-3, 6e-7, [chosen])).verdict.verdict).toBe('compliant');
+    });
+
+    it('says which one, and what settles it', () => {
+      const { verdict } = compared(above(lowAt() + 1e-3));
+      const [open] = verdict.failed;
+      const { name, body, fix } = textOf(open.cause, open);
+      expect(name).toBe('borderline');
+      expect(textsOf(body)).toEqual([
+        'At another operating point, with V(a) = 1.2 V, c1 misses by less than the error of the table.',
+      ]);
+      expect(textIn(fix!)).toBe('Add a requirement on V(a) to choose one.');
+      const { cause } = open;
+      if (cause.kind !== 'several-points' || !cause.data.near) throw new Error(cause.kind);
+      expect(textIn(nearPointText({ ...cause.data, near: cause.data.near }))).toBe(
+        'at another operating point, V(a) = 1.2 V',
+      );
+      expect(noPointLine(verdict)).toBeUndefined();
+      const both = compared(
+        above(lowAt() + 1e-3, 6e-7, [required('V(b)*2', '>=', 2 * lowAt() + 1e-3, 'c2')]),
+      );
+      const [open2] = both.verdict.failed;
+      expect(textsOf(textOf(open2.cause, open2).body)[0]).toContain('c1 and c2 miss by less than');
+    });
+
+    it('is settled by a requirement on the voltage that it names', () => {
+      const settled = (op: '<=' | '>=') =>
+        compared(above(lowAt() + 1e-3, 6e-7, [required('V(a)', op, 0.6, 'chosen')]));
+      expect(settled('<=').verdict.verdict).toBe('compliant');
+      // The requirement chooses the other point, and the sheet gives the miss as its own.
+      const other = settled('>=');
+      expect(other.values['V(a)']).toBeCloseTo(1.2, 4);
+      expect(other.verdict).toMatchObject({ verdict: 'borderline', failed: [{ name: 'c1' }] });
+    });
+
+    it('gives its miss to the line and to the corner, with its own errors', () => {
+      const { device, pick } = twoConditions();
+      const lines = linesOf(above(lowAt() + 1e-3));
+      const runs = runConditions(lines, device, [TYPICAL], pick, TYPICAL);
+      const { points } = runs[0].result!.operatingPoints!;
+      const low = lowAt();
+      const [miss, ...more] = missedChecks(runs);
+      expect(more).toEqual([]);
+      expect(miss).toMatchObject({
+        ref: { name: 'c1' },
+        critical: true,
+        fails: { rhs: low + 1e-3 },
+      });
+      expect(miss.fails!.lhs).toBeCloseTo(low, 6);
+      const { near } = miss.otherPoint!;
+      expect(points[near.point].voltages['V(b)']).toBe(miss.fails!.lhs);
+      expect(pointCheck(runs[0], 0)).toMatchObject({
+        ...{ id: 'c1', marginPct: miss.fails!.marginPct, other: { otherPoint: { points: 3 } } },
+      });
+      const first = runConditions(lines, device, [TYPICAL], pick, TYPICAL, { trial: true });
+      const [errors] = tableErrors(lines, device, TYPICAL, pick, TYPICAL, { runs: first });
+      const other = errors.others!.find(({ listed }) => listed === near.point)!;
+      expect(other.checks.c1.lhs.error).toBe(miss.fails!.tableError!.error);
+      expect(errors.checks.c1.lhs.error).toBeLessThan(other.checks.c1.lhs.error / 10);
+      const by = tableErrorDevice(lines, device, TYPICAL, pick, TYPICAL, other, {
+        ...{ check: 'c1', side: 'lhs' },
+      });
+      // M2 holds V(b) low there.
+      expect(by).toMatchObject({ device: 'M2', axis: 'l', at: 6e-7 });
+    });
+
+    it('is borderline too where the tool finds the sizes', () => {
+      const file = (least: number): Partial<FileSheet> => ({
+        ...above(least),
+        imposed: { vdd: 1.2, y: 0.8 },
+        required: { 'M3.gm': 1e-4 },
+        transistors: [
+          ...above(least).transistors!.map((m) => ({ ...m, W: 'M3.W/2' })),
+          { ...sized('M3', 'n', 'z y gnd gnd', 1, 'none'), W: undefined },
+        ],
+        elements: [...latch('none').elements!, R('R3', 'vdd', 'z', 1e4)],
+      });
+      const low = Math.min(...listedAt(run(file(0)), 'a'));
+      expect(compared(file(low + 1e-3)).verdict.verdict).toBe('borderline');
+      expect(compared(file(low + 0.2)).verdict.verdict).toBe('compliant');
+    });
+
+    describe('a typed value', () => {
+      /** A latch that shares the supply resistor RS with M6, so each value of M6 is a little different at each of its
+       *  states. RB is `ratio` times RA. `m6` and `more` give the width of M6, and the latch has the same width. */
+      const besideLatch = (
+        m6: Partial<NonNullable<FileSheet['transistors']>[number]>,
+        { L = 6e-7, ratio = 1, ...more }: Partial<FileSheet> & { L?: number; ratio?: number } = {},
+      ): Partial<FileSheet> => {
+        const part = (name: string, nodes: string) => ({
+          ...sized(name, 'n', nodes, 1, 'none'),
+          L,
+        });
+        return {
+          imposed: { vdd: 1.2 },
+          transistors: [
+            { ...part('M1', 'a b gnd gnd'), W: 'M6.W' },
+            { ...part('M2', 'b a gnd gnd'), W: 'M6.W' },
+            { ...part('M6', 'c c gnd gnd'), W: undefined, ...m6 },
+          ],
+          elements: [
+            ...[R('RS', 'vdd', 'x', 1e3), R('RC', 'x', 'c', 5e4)],
+            ...[R('RA', 'x', 'a', 5e4), R('RB', 'x', 'b', ratio * 5e4)],
+          ],
+          ...more,
+        };
+      };
+      /** Why a verdict is not compliant. */
+      const reasonOf = ({ verdict, items = [] }: ReturnType<typeof compared>): string =>
+        verdictReason(verdict, items).map(textIn).join(' ');
+
+      it.each([
+        ['gm/ID', besideLatch({ gm_id: 12 }), 'gm/ID of M6'],
+        ['gm/ID, above and below it', besideLatch({ gm_id: 12 }, { ratio: 1.3 }), 'gm/ID of M6'],
+        ['current', besideLatch({}, { required: { 'M6.id': 1.2e-5 } }), 'drain current of M6'],
+        ['voltage', besideLatch({}, { required: { 'V(c)': 0.55 } }), 'V(c)'],
+      ])('leaves it borderline if it is off by less than its error: a %s', (_, file, name) => {
+        const res = compared(file);
+        expect(res.verdict.verdict).toBe('borderline');
+        const [near] = nearIn(res);
+        expect(near.misses.map(typedName).map(textIn)).toEqual([name]);
+        expect(reasonOf(res)).toContain(`the typed ${name} misses by less than the error`);
+      });
+
+      it('leaves it compliant if the table stores the length, or if it is off by more', () => {
+        const stored = compared(besideLatch({ gm_id: 12 }, { L: 5e-7 }));
+        // At another state, M1 itself is almost off or has almost no voltage.
+        const { transistors: [m1, ...others] = [], ...rest } = besideLatch({ W: 2e-6 });
+        const ofLatch = { ...m1, W: undefined, gm_id: 14 };
+        const far = compared({ ...rest, transistors: [ofLatch, ...others] });
+        for (const res of [stored, far]) {
+          expect(res.verdict.verdict).toBe('compliant');
+          expect(res.operatingPoints).toMatchObject({
+            points: { length: 3 },
+            passing: { fits: 1 },
+          });
+        }
+      });
+
+      it('leaves it compliant if a requirement fails there by more', () => {
+        const checks = [required('abs(V(a) - V(b))', '<=', 0.3, 'balanced')];
+        const { verdict } = compared(besideLatch({ gm_id: 12 }, { checks }));
+        expect(verdict.verdict).toBe('compliant');
+      });
+
+      it('is compared with its equation where it is a size', () => {
+        const file = besideLatch({ W: 2e-6 });
+        const elements = [...file.elements!.slice(0, 2), R('RB', 'x', 'b', 5e4)];
+        const res = compared({ ...file, elements: [...elements, R('RA', 'x', 'a', '0.6/M6.id')] });
+        expect(res.verdict.verdict).toBe('borderline');
+        const [{ misses }] = nearIn(res);
+        expect(misses.map(typedName).map(textIn)).toEqual(['RA']);
+        const { cause } = misses[0];
+        if (cause.kind !== 'fails') throw new Error(cause.kind);
+        const { lhs, rhs, unit, tableError } = cause.data;
+        expect(lhs).toBeCloseTo(0.6 / res.values.M6__id, 0);
+        expect(unit).toBe('ohm');
+        // The resistance is held, so the error is that of 0.6 V over the current.
+        expect(tableError!.error).toBeGreaterThan(Math.abs(lhs - rhs));
+      });
+
+      it('gives its two sides with digits that tell them apart', () => {
+        const res = compared(besideLatch({ gm_id: 12 }));
+        const [{ misses }] = nearIn(res);
+        const { cause } = misses[0];
+        if (cause.kind !== 'fails') throw new Error(cause.kind);
+        const textsOfSides = (sides: Parameters<typeof typedTexts>[0]) =>
+          Object.values(typedTexts(sides)).map((text) => text.replace(/\s/g, ' '));
+        expect(textsOfSides(cause.data)).toEqual(['11.99', '12']);
+        const volts = { lhs: 0.79257, rhs: 0.79, unit: 'V' };
+        expect(textsOfSides(volts)).toEqual(['792.6 mV', '790 mV']);
+        const ohms = { lhs: 48172.96, rhs: 48172.31, unit: 'ohm' };
+        expect(textsOfSides(ohms)).toEqual(['48.173 kΩ', '48.17 kΩ']);
+      });
+
+      it('gives its miss to the line and to the corner, with its own error', () => {
+        const { device, keys, pick } = twoConditions();
+        const lines = linesOf(besideLatch({ gm_id: 12 }));
+        const runs = runConditions(lines, device, [TYPICAL], pick, TYPICAL);
+        const [miss, ...more] = missedChecks(runs);
+        expect(more).toEqual([]);
+        expect(miss.ref).toEqual({ kind: 'value', path: [], name: 'M6__gm_id' });
+        expect(pointCheck(runs[0], 0)?.other?.ref).toEqual(miss.ref);
+        const first = runConditions(lines, device, [TYPICAL], pick, TYPICAL, { trial: true });
+        const [errors] = tableErrors(lines, device, TYPICAL, pick, TYPICAL, { runs: first });
+        const { near } = miss.otherPoint!;
+        const other = errors.others!.find(({ listed }) => listed === near.point)!;
+        expect(other.checks.M6__gm_id.margin.error).toBe(miss.fails!.tableError!.error);
+        expect(
+          tableErrorDevice(lines, device, TYPICAL, pick, TYPICAL, other, {
+            ...{ check: 'M6__gm_id', side: 'lhs' },
+          }),
+        ).toMatchObject({ device: 'M6', axis: 'l' });
+        // The sizes are held at another condition, so a typed value says nothing there.
+        const [, slow] = runConditions(lines, device, keys, pick, TYPICAL);
+        expect(slow.points[0].verdict!.verdict).toBe('undetermined');
+      });
+    });
+
+    it('is compared at each condition and at each range end', () => {
+      const { device, keys, pick } = twoConditions();
+      const lines = linesOf(above(lowAt() + 0.01));
+      const runs = runConditions(lines, device, keys, pick, TYPICAL);
+      expect(runs.map(({ points }) => points[0].verdict?.verdict)).toEqual([
+        'borderline',
+        'borderline',
+      ]);
+      // With less supply voltage, the low state is closer to the limit.
+      const over = {
+        name: 'VDD',
+        owner: 'spec',
+        value: 1.2,
+        operatingRange: { min: 0.95 },
+      } as const;
+      const ends = compared({ ...above(lowAt() + 0.025), params: [over], imposed: { vdd: 'VDD' } });
+      expect(ends.designPoint!.verdict).toBe('compliant');
+      expect(ends.rangeEnds!.map((end) => end.verdict!.verdict)).toEqual([
+        'borderline',
+        'compliant',
+      ]);
+      expect(ends.verdict).toMatchObject({
+        ...{ verdict: 'borderline', decidedBy: [{ rangeEnd: ends.rangeEnds![0].name }] },
+      });
+    });
+
+    it('reads the same where the errors come later', () => {
+      const { device, pick } = twoConditions();
+      const lines = linesOf(above(lowAt() + 1e-3));
+      const first = runConditions(lines, device, [TYPICAL], pick, TYPICAL, { trial: true });
+      const errors = tableErrors(lines, device, TYPICAL, pick, TYPICAL, { runs: first });
+      const errorsOf = (end?: string) => errors.find(({ rangeEnd }) => rangeEnd === end);
+      expect(first[0].result!.verdict).toMatchObject({ verdict: 'compliant', notCompared: true });
+      expect(withTableErrors(lines, first, () => (_, end) => errorsOf(end))).toEqual(
+        runConditions(lines, device, [TYPICAL], pick, TYPICAL),
+      );
+    });
+  });
+
   it('gives the same answer for any order and any name of its parts', () => {
     const file = latch('saturation');
     const turned = {
@@ -620,15 +926,7 @@ describe('a circuit with several operating points', () => {
   });
 
   it('is chosen again at each condition', () => {
-    const slower = scaleQuantities(n, { id: 0.8, gm: 0.8, gds: 0.8, gmb: 0.8 });
-    const [device] = groupDevices(
-      ([TYPICAL, SLOW] as const).map((condition, i) => ({
-        ...[n, slower][i],
-        id: { device: 'n', condition },
-      })),
-    );
-    const pick = Object.assign(() => device, { ...deviceOf, nameOf: (x: string) => x });
-    const keys = [TYPICAL, SLOW];
+    const { device, keys, pick } = twoConditions();
     const runs = runConditions(
       ...([linesOf(latch('saturation')), device, keys, pick, TYPICAL] as const),
     );

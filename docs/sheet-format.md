@@ -895,7 +895,7 @@ At the design point, each value that you type must hold there too. That is a gm/
 
 | Points that pass | Result |
 |---|---|
-| one | The sheet shows this point. |
+| one | The sheet shows this point. If another one misses by less than the [table error](#table-error), the verdict is borderline. |
 | two or more | The verdict is undetermined. Add a requirement on one of the voltages to choose a point. If you typed the sizes, no voltage is shown. If the tool found them, the sheet shows the point at which it found them. |
 | none | The sheet shows the point that misses the least. The tool first compares the number of transistors outside their region, and then the largest miss of a requirement. If the tool found the sizes, the sheet shows the point at which it found them. |
 
@@ -957,7 +957,7 @@ A verdict is about the design with the values that it has. It does not say if ot
 | `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. It is also the verdict where all sizes are typed and the circuit can't give a required current. |
 | `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't hold a required voltage, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
 | `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio. |
-| `borderline` | What fails misses by less than the [table error](#table-error). |
+| `borderline` | What fails misses by less than the [table error](#table-error), or [another operating point](#several-operating-points) does. |
 | `compliant` | Every critical requirement holds. |
 
 The points are the design point, each end of the operating range, and each corner that you select. The verdict of the design has the same words, and the first line that applies gives it:
@@ -1058,6 +1058,8 @@ A transistor is usually read between the points that its table stores. The curve
 The error along each axis adds to the others. Transistors with the same length and the same table are shifted together, so errors that cancel in a matched pair cancel here too. The errors at two lengths are not alike, so they add. A stored point has no error, so a stored length removes the largest part of it. It is an estimate from the table alone, so the real error can be larger or smaller. The app marks a number whose error is above 1 %, or above 0.086 dB for a value in dB.
 
 A critical requirement that misses by less than its table error makes the verdict `borderline`. Take a gain of 23.69 dB with a limit of 23.75 dB and a table error of 0.44 dB. The table can't tell this miss from a pass. The result says what to simulate, for example one transistor at its length. A found value that misses its typed range by less than its table error is borderline too.
+
+A circuit can have [several operating points](#several-operating-points), of which one passes. If another one misses by less than its table error, the table can't tell whether that one passes too. With two that pass, the verdict is undetermined. The sheet keeps the numbers of the point that passes, and the verdict is borderline. For example, `V(b)` of a latch must be at least 73 mV. It is 1.2 V in one state, and 72 mV with an error of 30 mV in the other. A requirement that `V(b)` is above `V(a)` chooses the first state, and the verdict is then compliant. A value that you typed counts in the same way. For example, a width follows from a typed gm/ID of 12, and the gm/ID is 11.98 in the other state, with an error of 1.5.
 
 A requirement that fails takes a wider estimate between two stored lengths, and so does a proof. A real device can change its behaviour between two lengths, and the stored curves do not show it. So the error of the same number can be larger where its requirement fails.
 

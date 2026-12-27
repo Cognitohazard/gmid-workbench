@@ -152,11 +152,13 @@ import {
   incompleteOn,
   isComplete,
   marginReadable,
+  type FailsData,
   type Item,
   type ItemRef,
   type MissedRequirement,
   type SampleStop,
   type UnresolvedDevice,
+  type WithNearPoint,
 } from '../sheet/states';
 import { verdictOver, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
@@ -2013,6 +2015,30 @@ function readChecks(
   };
 }
 
+/** The margin of a check at a point of a run. */
+export interface PointMargin extends NamedMargin {
+  /** The miss of another operating point, where the margin is not of the one that the sheet shows. */
+  readonly other?: OtherMiss;
+}
+
+/** What another operating point misses. */
+export interface OtherMiss {
+  readonly ref: ItemRef;
+  readonly fails: FailsData;
+  readonly otherPoint: WithNearPoint;
+}
+
+/** What another operating point misses by less than the error of the table, where that leaves the verdict of a point
+ *  open: a requirement, or a typed value. */
+const missesOfOther = (v: Verdict | undefined): OtherMiss[] =>
+  (v?.failed ?? []).flatMap(({ cause: c }) => {
+    if (c.kind !== 'several-points' || !c.data.near) return [];
+    const otherPoint = { ...c.data, near: c.data.near };
+    return otherPoint.near.misses.flatMap(({ kind, path, name, cause }) =>
+      cause.kind === 'fails' ? [{ ref: { kind, path, name }, fails: cause.data, otherPoint }] : [],
+    );
+  });
+
 /**
  * The check that decides one point of a run: the worst failing hard check there, else the one
  * closest to failing (bindingCheck, limitingCheck), with its margin clamped like every margin
@@ -2024,9 +2050,15 @@ function readChecks(
  * operating point, or one with no finite margin. `index` is the point's place in run.points: 0 is
  * the centre.
  */
-export function pointCheck(run: ConditionRun, index: number): NamedMargin | undefined {
+export function pointCheck(run: ConditionRun, index: number): PointMargin | undefined {
   const m = measuredAt(run, index);
   if (!m) return undefined;
+  const [other] = missesOfOther(m.point.verdict);
+  if (other) {
+    const { ref, fails } = other;
+    const id = [...ref.path, ref.name].join(PATH_SEP);
+    return { id, ...marginOf(fails), marginPct: clampMargin(fails.marginPct), other };
+  }
   const others = withoutWidths(m.at);
   const own = run.design === 'sized' && index === 0;
   const near = m.point.verdict?.verdict === 'non-compliant' ? nearMisses(run, m.point) : undefined;
@@ -2051,7 +2083,7 @@ export function pointTightest(run: ConditionRun, index: number): NamedMargin | u
 }
 
 /** A check that a design misses at a point, with its numbers there in `fails`, or an advisory
- *  requirement that gives no number there. */
+ *  requirement that gives no number there. Another operating point can also miss a typed value (isTypedMiss). */
 export interface MissedCheck {
   readonly ref: ItemRef;
   /** Whether it decides the verdict: a critical requirement or a physical limit. */
@@ -2063,6 +2095,8 @@ export interface MissedCheck {
   /** Whether the point is the one a headline is about: the centre of the run that sized the design,
    *  or of the first run where none of them did. */
   readonly atDesign: boolean;
+  /** The operating point that misses it, where that is not the one that the sheet shows. */
+  readonly otherPoint?: WithNearPoint;
 }
 
 /**
@@ -2095,6 +2129,7 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
         { kind, path, name }: ItemRef,
         critical: boolean,
         fails?: MissedCheck['fails'],
+        otherPoint?: WithNearPoint,
       ): void => {
         const id = [...path, name].join(PATH_SEP);
         const m: MissedCheck = {
@@ -2106,6 +2141,7 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
             ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
           },
           atDesign: run === home && point.rangeEnd === undefined,
+          ...(otherPoint ? { otherPoint } : {}),
         };
         const seen = missed.get(id);
         if (!seen || sooner(m, seen) < 0) missed.set(id, m);
@@ -2113,6 +2149,7 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
       for (const f of v.failed)
         if (f.kind === 'requirement' && f.cause.kind === 'fails') add(f, true, f.cause.data);
       for (const f of nearMisses(run, point).values()) add(f, true, f.cause.data);
+      for (const o of missesOfOther(v)) add(o.ref, true, o.fails, o.otherPoint);
       for (const m of v.missed ?? []) add(m, false, m.cause.data);
       for (const n of v.notCalculated ?? []) add(n, false);
     }
