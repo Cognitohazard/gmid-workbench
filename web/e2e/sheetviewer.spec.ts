@@ -99,8 +99,8 @@ test('the name of a transistor opens its curves at the point that the sheet calc
 
 test('a value that is not a choice names what sets it, and leads there', async ({ page }) => {
   const { design } = await view(page, 'M1');
-  await expect(number(page, 'vds')).toHaveAttribute('title', 'V(net1) and V(tail) set it.');
-  await expect(number(page, 'W')).toHaveAttribute('title', 'L, gm/ID and ID set it.');
+  await expect(number(page, 'vds')).toHaveAttribute('title', 'VGS of M3, VDD and V(tail) set it.');
+  await expect(number(page, 'W')).toHaveAttribute('title', 'ID and ID/W set it.');
   await expect(field(page, 'id')).toHaveCount(0);
   await number(page, 'id').click();
   await expect(page.getByRole('tab', { name: 'Sheets' })).toHaveAttribute('aria-selected', 'true');
@@ -190,7 +190,7 @@ test('a wrong text stays in its field with its message, and an equation takes th
 
   await type(page, 'gm_id', 'M3.gm_id');
   await expect(number(page, 'gm_id')).toHaveText('8');
-  await expect(number(page, 'gm_id')).toHaveAttribute('title', 'The equation M3.gm_id sets it.');
+  await expect(number(page, 'gm_id')).toHaveAttribute('title', 'gm/ID of M3 sets it.');
   await expect(number(page, 'gm_id')).toBeFocused();
   await settled(page);
   await pointOnCurve(charts(page).first());

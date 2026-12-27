@@ -108,6 +108,10 @@ const atPlace = (l: Limit, w: FindWords): Line => t`at ${limitPlace(l, w)}`;
 const endsAtTable = ({ value, range, prefer }: LengthFound): boolean =>
   !range || value === range.table[prefer === 'min' ? 0 : 1];
 
+/** What ends the lengths at a found one that no requirement limits: "the shortest in the table". */
+export const lengthEnd = (l: LengthFound): string =>
+  endsAtTable(l) ? `the ${PREFERRED[l.prefer]} in the table` : 'the end of your range';
+
 /** Whether the search left out some lengths of the tables (FindRange.leftOut). A text then speaks of the lengths that
  *  were tried, and not of the lengths of the table. */
 const isPart = ({ range }: LengthFound): boolean => range?.leftOut !== undefined;

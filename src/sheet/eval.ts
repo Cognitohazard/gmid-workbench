@@ -72,7 +72,7 @@ import {
   itemPath,
   listedIn,
   standingOf,
-  withOpenMisses,
+  withOtherPoints,
   type Sized,
 } from './chosen';
 import { statementsMissed } from './stated';
@@ -608,8 +608,9 @@ export interface EvaluateOptions extends SolveOptions {
   operatingPoint?: boolean;
   /** Keep how each value and each margin was calculated (SheetResult.calculated, CheckResult.calculated).
    *  Asked for by the run that a designer reads. It is apart from `operatingPoint` because the many runs
-   *  that measure the error of the tables read points, and would take about 50 % longer with it. */
-  calculated?: boolean;
+   *  that measure the error of the tables read points, and would take about 50 % longer with it. `checks`
+   *  keeps it for the checks alone, as each end of the operating range and each held condition does. */
+  calculated?: boolean | 'checks';
   /** Ask only this point of the operating range, by its name in rangePoints: a probe that reads one check
    *  living on one point need not run the others. Absent: every point is asked. */
   rangePoint?: string;
@@ -724,7 +725,7 @@ function resultOfSolution(
   // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = (of: SheetResult): SheetResult => {
-    const r = withOpenMisses(of, solution);
+    const r = withOtherPoints(of, solution);
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };
     const lists = blockLists(doc, r.items, r.blocks, asked);
@@ -1151,7 +1152,7 @@ function evaluateWithRange(
       : sizedDesign(stated, base);
   const settings = opts.settings ?? DEFAULT_SETTINGS;
   const reports = rangeEnds.map((e) =>
-    runRangeEnd(e, held, base, table, resolveDevice, settings, opts.imposed),
+    runRangeEnd(e, held, base, table, resolveDevice, settings, opts),
   );
   return withEnds(reports);
 }
@@ -1280,7 +1281,7 @@ function runRangeEnd(
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   settings: Settings,
-  imposed: EvaluateOptions['imposed'],
+  { imposed, calculated }: Pick<EvaluateOptions, 'imposed' | 'calculated'>,
 ): RangeEndReport {
   // Copied per report rather than shared: the transformation allocates one list for the whole
   // document, and a consumer that sorted or de-duplicated one report's copy in place would be
@@ -1399,7 +1400,12 @@ function runRangeEnd(
     atRangeEnd(held.doc, over),
     (stated) => {
       const doc = withSearches({ doc: stated, table, resolveDevice });
-      const asked = { cornerCheck: true, settings, ...(imposed ? { imposed } : {}) };
+      const asked = {
+        cornerCheck: true,
+        settings,
+        ...(imposed ? { imposed } : {}),
+        ...(calculated ? ({ calculated: 'checks' } as const) : {}),
+      };
       return { doc, centre: evaluateNode(doc, table, resolveDevice, asked) };
     },
     imposed ? undefined : (doc) => openCircuit({ doc, table, resolveDevice }),

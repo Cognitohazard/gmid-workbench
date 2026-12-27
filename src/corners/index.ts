@@ -152,19 +152,32 @@ import {
   incompleteOn,
   isComplete,
   marginReadable,
+  type FailsData,
   type Item,
   type ItemRef,
   type MissedRequirement,
   type SampleStop,
   type UnresolvedDevice,
+  type WithNearPoint,
 } from '../sheet/states';
 import { verdictOver, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
 import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
-import { sizedDesign, withNominalRange, type SizedHardware } from '../sheet/sized';
-import { holdDesign, type HeldDesign } from '../sheet/held';
+import {
+  sizedDesign,
+  withNominalRange,
+  type HoldOptions,
+  type SizedHardware,
+} from '../sheet/sized';
+import { holdDesign, openDesign, type HeldDesign } from '../sheet/held';
 import { unwalkedReport } from '../sheet/wiring';
-import { evaluateSheet, loadedFingers, tableWarnings, whyUnmeasured } from '../sheet/eval';
+import {
+  evaluateSheet,
+  loadedFingers,
+  tableWarnings,
+  whyUnmeasured,
+  type EvaluateOptions,
+} from '../sheet/eval';
 import { bindDeclaredPolarity } from '../sheet/polarity';
 import {
   devicesOf,
@@ -1129,6 +1142,18 @@ export function withTableErrors(
   });
 }
 
+/** The table of a sheet at a condition, and what gives each of its devices one there. */
+const projectedAt = (
+  sheet: LinedSheet,
+  primaryDevice: CharacterizedDevice,
+  key: ConditionKey,
+  deviceOf: DeviceLookup,
+) =>
+  [
+    valuesOf(tableAt(primaryDevice, key, fingerOf(withFingers(sheet)))),
+    projectingResolver(deviceOf, key, primaryDevice),
+  ] as const;
+
 /** The design that the run `sized` gave a resolved sheet, held at a condition. */
 export const designAt = (
   sheet: LinedSheet,
@@ -1137,14 +1162,20 @@ export const designAt = (
   key: ConditionKey,
   deviceOf: DeviceLookup,
   settings: Settings | undefined,
+  options?: HoldOptions,
 ): HeldDesign =>
-  holdDesign(
-    sheet,
-    sized,
-    valuesOf(tableAt(primaryDevice, key, fingerOf(withFingers(sheet)))),
-    projectingResolver(deviceOf, key, primaryDevice),
-    settings,
-  );
+  holdDesign(sheet, sized, ...projectedAt(sheet, primaryDevice, key, deviceOf), settings, options);
+
+/** The same design at the condition that it was sized at, with its sizes open (openDesign). */
+export const openDesignAt = (
+  sheet: LinedSheet,
+  sized: SheetResult,
+  primaryDevice: CharacterizedDevice,
+  key: ConditionKey,
+  deviceOf: DeviceLookup,
+  settings: Settings | undefined,
+): HeldDesign =>
+  openDesign(sheet, sized, ...projectedAt(sheet, primaryDevice, key, deviceOf), settings);
 
 /** runConditions on a sheet already prepared — the one place a design is sized at one condition
  *  and held at the others, shared by the condition runs and the held sweep (sweepAtCondition). */
@@ -1178,7 +1209,8 @@ function runSet(
     return keys.map((key) => declined(key, { kind: 'no-design', reason: 'no-base' }));
 
   // The design's own run alone keeps each device's full operating point and how each value was calculated
-  // (see RunOptions.operatingPoint): a checked condition reads the same devices elsewhere.
+  // (see RunOptions.operatingPoint): a checked condition reads the same devices elsewhere. It keeps how each
+  // check was calculated, because the panel shows a check at the point where it is worst.
   const sized = runPrepared(
     prepared,
     primaryDevice,
@@ -1186,16 +1218,17 @@ function runSet(
     deviceOf,
     undefined,
     settings,
-    operatingPoint,
+    operatingPoint ? { operatingPoint: true, calculated: true } : {},
   );
   const asked = keys.some((k) => sameCondition(k, at)) ? keys : [at, ...keys];
   if (asked.length === 1) return [sized];
 
   const held = heldFrom(prepared, sized, at);
+  const checked = operatingPoint ? ({ calculated: 'checks' } as const) : {};
   return asked.map((key): ConditionRun => {
     if (sameCondition(key, at)) return sized;
     if (!('issue' in held))
-      return runPrepared(prepared, primaryDevice, key, deviceOf, held, settings);
+      return runPrepared(prepared, primaryDevice, key, deviceOf, held, settings, checked);
     return declined(key, held.issue, held.items);
   });
 }
@@ -1219,7 +1252,7 @@ function heldFrom(
       },
       items,
     };
-  return withNominalRange(sizedDesign(prepared.doc, sized.result, moves), sized.result);
+  return withNominalRange(sizedDesign(prepared.doc, sized.result, { moves }), sized.result);
 }
 
 /** What one checked point of a design gives a search (PointProbe). */
@@ -1285,7 +1318,7 @@ export function pointProbe(
   const ends = rangePoints(prepared.doc).map((e) => e.name);
   const bound = boundForRun(prepared.doc, primaryDevice, deviceOf).doc;
   const run = (p: PreparedRun, key: ConditionKey, held?: SizedHardware, end?: EndAsked) =>
-    runPrepared(p, primaryDevice, key, deviceOf, held, opts.settings, false, end);
+    runPrepared(p, primaryDevice, key, deviceOf, held, opts.settings, {}, end);
 
   /** The design at one set of values: its run where it is sized, the design held from it, and each
    *  condition's own point, each made once and only where it is asked for. With `kept`, the design is
@@ -1525,7 +1558,7 @@ function runPrepared(
   deviceOf: DeviceLookup,
   held?: SizedHardware,
   settings?: Settings,
-  operatingPoint = false,
+  keep: Pick<EvaluateOptions, 'operatingPoint' | 'calculated'> = {},
   end?: EndAsked,
 ): ConditionRun {
   const design = held ? 'checked' : 'sized';
@@ -1585,7 +1618,7 @@ function runPrepared(
   const evaluated = evaluateSheet(toRun, primary, resolve, {
     cornerCheck: held !== undefined,
     settings,
-    ...(operatingPoint ? { operatingPoint: true, calculated: true } : {}),
+    ...keep,
     ...end,
   });
   // As runSheet does: what the tables of the transistors give is said once for this run, with the
@@ -1982,6 +2015,30 @@ function readChecks(
   };
 }
 
+/** The margin of a check at a point of a run. */
+export interface PointMargin extends NamedMargin {
+  /** The miss of another operating point, where the margin is not of the one that the sheet shows. */
+  readonly other?: OtherMiss;
+}
+
+/** What another operating point misses. */
+export interface OtherMiss {
+  readonly ref: ItemRef;
+  readonly fails: FailsData;
+  readonly otherPoint: WithNearPoint;
+}
+
+/** What another operating point misses by less than the error of the table, where that leaves the verdict of a point
+ *  open: a requirement, or a typed value. */
+const missesOfOther = (v: Verdict | undefined): OtherMiss[] =>
+  (v?.failed ?? []).flatMap(({ cause: c }) => {
+    if (c.kind !== 'several-points' || !c.data.near) return [];
+    const otherPoint = { ...c.data, near: c.data.near };
+    return otherPoint.near.misses.flatMap(({ kind, path, name, cause }) =>
+      cause.kind === 'fails' ? [{ ref: { kind, path, name }, fails: cause.data, otherPoint }] : [],
+    );
+  });
+
 /**
  * The check that decides one point of a run: the worst failing hard check there, else the one
  * closest to failing (bindingCheck, limitingCheck), with its margin clamped like every margin
@@ -1993,9 +2050,15 @@ function readChecks(
  * operating point, or one with no finite margin. `index` is the point's place in run.points: 0 is
  * the centre.
  */
-export function pointCheck(run: ConditionRun, index: number): NamedMargin | undefined {
+export function pointCheck(run: ConditionRun, index: number): PointMargin | undefined {
   const m = measuredAt(run, index);
   if (!m) return undefined;
+  const [other] = missesOfOther(m.point.verdict);
+  if (other) {
+    const { ref, fails } = other;
+    const id = [...ref.path, ref.name].join(PATH_SEP);
+    return { id, ...marginOf(fails), marginPct: clampMargin(fails.marginPct), other };
+  }
   const others = withoutWidths(m.at);
   const own = run.design === 'sized' && index === 0;
   const near = m.point.verdict?.verdict === 'non-compliant' ? nearMisses(run, m.point) : undefined;
@@ -2020,7 +2083,7 @@ export function pointTightest(run: ConditionRun, index: number): NamedMargin | u
 }
 
 /** A check that a design misses at a point, with its numbers there in `fails`, or an advisory
- *  requirement that gives no number there. */
+ *  requirement that gives no number there. Another operating point can also miss a typed value (isTypedMiss). */
 export interface MissedCheck {
   readonly ref: ItemRef;
   /** Whether it decides the verdict: a critical requirement or a physical limit. */
@@ -2032,6 +2095,8 @@ export interface MissedCheck {
   /** Whether the point is the one a headline is about: the centre of the run that sized the design,
    *  or of the first run where none of them did. */
   readonly atDesign: boolean;
+  /** The operating point that misses it, where that is not the one that the sheet shows. */
+  readonly otherPoint?: WithNearPoint;
 }
 
 /**
@@ -2064,6 +2129,7 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
         { kind, path, name }: ItemRef,
         critical: boolean,
         fails?: MissedCheck['fails'],
+        otherPoint?: WithNearPoint,
       ): void => {
         const id = [...path, name].join(PATH_SEP);
         const m: MissedCheck = {
@@ -2075,6 +2141,7 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
             ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
           },
           atDesign: run === home && point.rangeEnd === undefined,
+          ...(otherPoint ? { otherPoint } : {}),
         };
         const seen = missed.get(id);
         if (!seen || sooner(m, seen) < 0) missed.set(id, m);
@@ -2082,6 +2149,7 @@ export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
       for (const f of v.failed)
         if (f.kind === 'requirement' && f.cause.kind === 'fails') add(f, true, f.cause.data);
       for (const f of nearMisses(run, point).values()) add(f, true, f.cause.data);
+      for (const o of missesOfOther(v)) add(o.ref, true, o.fails, o.otherPoint);
       for (const m of v.missed ?? []) add(m, false, m.cause.data);
       for (const n of v.notCalculated ?? []) add(n, false);
     }

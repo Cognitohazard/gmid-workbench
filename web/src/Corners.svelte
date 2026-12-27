@@ -30,7 +30,11 @@
     type MissedCheck,
     type CompliancePoint,
     type Line,
-    type NamedMargin,
+    type OtherMiss,
+    type PointMargin,
+    isTypedMiss,
+    typedName,
+    typedTexts,
   } from '@gmid/mostab-core';
   import { noiseLine } from './approx';
   import type { Calculation } from './calculationHost.svelte';
@@ -182,8 +186,14 @@
       return why ? [{ text: lineText(why) }] : [];
     }
     const { centre, end } = rowPoints(r);
+    const count = operatingPointsAt(r);
     /** A check with its margin, and the table error of that margin where it is the larger. */
-    const margin = (c: NamedMargin, rangeEnd?: string, lead = '') => {
+    const margin = (c: PointMargin, rangeEnd?: string, lead = '') => {
+      if (c.other) {
+        return {
+          text: `${lead}${otherMissText(c.other)} at another of ${c.other.otherPoint.points} operating points`,
+        };
+      }
       if (r.design !== 'sized' && ofWidth(c.id))
         return { text: `${lead}${checkIdText(c.id)}${SAME_WIDTH}` };
       const within = withinAt({ key: r.key, rangeEnd }, c.id);
@@ -200,14 +210,19 @@
           ? [margin(end.at, end.pt.rangeEnd, lead)]
           : [{ text: `${lead}${pointWord(end.pt)}` }]),
       ...(centre ? [margin(centre, undefined, end ? 'with its design values: ' : '')] : []),
-      ...pointCounts(r),
+      // A miss at another operating point gives the count too.
+      ...(count && !centre?.other ? [{ text: `${count} operating points` }] : []),
     ];
   };
-  /** How many operating points the circuit has at a condition, where it has several. */
-  const pointCounts = ({ result }: ConditionRun): { text: string }[] => {
-    const n = result?.operatingPoints?.points.length;
-    return n ? [{ text: `${n} operating points` }] : [];
+  /** What another operating point misses: a requirement with its margin, or a typed value. */
+  const otherMissText = ({ ref, fails }: OtherMiss): string => {
+    if (!isTypedMiss(ref)) return `${checkIdText(keyOf(ref))} ${checkMarginText(fails)}`;
+    const { value, typed } = typedTexts(fails);
+    return `${lineText(typedName(ref))} ${value} / typed ${typed}`;
   };
+  /** How many operating points the circuit has at a condition, where it has several. */
+  const operatingPointsAt = ({ result }: ConditionRun): number | undefined =>
+    result?.operatingPoints?.points.length;
   /** The note a run that held the design carries for each device whose current it held as an
    *  ideal source (RangeEndReport / ConditionRun `assumedSource`): that device's givens name
    *  neither a width nor a current, so the current is held by assumption, not by anything the

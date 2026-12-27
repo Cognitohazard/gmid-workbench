@@ -2,9 +2,11 @@
 // number of each part. The equations are those of the order of calculation, so the one in a result is the
 // one that was evaluated, and only its names are those of a sheet file. Pure; zero DOM.
 
-import { derivedFrom, type FallbackNote } from '../derive';
+import { definitionAt, derivedFrom, fallbacksWhereRead, type FallbackNote } from '../derive';
 import { sizingEquations } from '../device';
 import { CONSTANT_UNITS } from '../constants';
+import { parse } from '../expr';
+import { readUnit, statedUnit, unitSpelling } from '../expr/units';
 import { FINGERS, SIZING_SCALARS, namespaceUnit } from '../namespace';
 import {
   valueOf,
@@ -18,9 +20,11 @@ import {
 import { capacitancesIn } from './capacitance';
 import { sidesOf } from './checks';
 import type { CircuitLevel } from './circuit';
+import { REF } from './flat';
 import { FINGER } from './lines';
 import { idOf, nameInFile, partsOf, widthInvariant } from './meaning';
-import { placedBy } from './transistor';
+import type { SheetTree } from './structure';
+import { placedBy, type Sized } from './transistor';
 import {
   PATH_SEP,
   PROVIDE_SEP,
@@ -33,6 +37,7 @@ import {
   type CheckResult,
   type CircuitLaw,
   type TableRead,
+  type Terminal,
 } from './types';
 import { unitAt } from './units';
 import { STATEMENT_KINDS, capacitanceId } from './voltages';
@@ -145,7 +150,33 @@ function howOf(pass: Pass, id: string): How | undefined {
   if (kind === 'device') return ofTransistor(pass, circuit.levels.get(path)!, name);
   const step = order.givenBy.get(order.cell.get(id) as number);
   if (step?.kind !== 'expression') return undefined;
+  const stated = kind === 'node' ? statedVoltage(circuit.tree, name) : undefined;
+  if (stated) return { kind: 'expression', ...asWritten(pass, stated.path, stated.expr) };
   return byReading(pass, id, step.reading, lawOf(pass, id));
+}
+
+/** The expression that the sheet gives for the voltage of a node, and where it stands. The calculation has it
+ *  as a sum with a number before each term, so `V(vdd)/3` would read as `0.3333333333333333*V(vdd)`.
+ *  Undefined where the sheet gives one name or one number, which the calculation has as it is. */
+function statedVoltage(tree: SheetTree, node: string): { expr: string; path: string } | undefined {
+  const by = tree.nodes?.givers.get(node)?.by;
+  if (by?.kind !== STATEMENT_KINDS.anchor || by.a !== node || by.b !== REF || !by.expr)
+    return undefined;
+  const { src, at } = by.expr;
+  // A value that takes the place of the voltage of a node has brackets around it.
+  const expr = src.replace(/(?<![\w.])\(([\w.]+|V\(\w+\))\)/g, '$1');
+  return /^\s*([\w.]+|V\(\w+\))\s*$/.test(expr) ? undefined : { expr, path: at.path };
+}
+
+/** An expression in the words of the sheet at `path`, with its parts. */
+function asWritten(pass: Pass, path: string, expr: string): ReturnType<typeof written> {
+  const parts = new Map(
+    [...pass.of.circuit.tree.meanings(expr, path)].flatMap(([name, m]) => {
+      const read = m.kind === 'value' ? scalarOf(pass, m.at.path, m.name) : partOf(pass, idOf(m));
+      return read ? [[name, read] as const] : [];
+    }),
+  );
+  return written(expr, parts);
 }
 
 /** How a reading gave the value of `id`. A value that only has the number of another one by the same name,
@@ -195,8 +226,15 @@ function searchOf(
 ): How {
   const [left, right] = [lhs, rhs].map((side) => {
     const value = valueOf(side, pass);
-    const { equation: expr, parts } = equationOf(pass, side);
-    return { side: { expr, ...(value === undefined ? {} : { value }) }, parts };
+    const { equation: expr, parts, unit } = equationOf(pass, side);
+    return {
+      side: {
+        expr,
+        ...(unit === undefined ? {} : { unit }),
+        ...(value === undefined ? {} : { value }),
+      },
+      parts,
+    };
   });
   return {
     kind: 'search',
@@ -218,8 +256,12 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
   const step = cell === undefined ? undefined : order.givenBy.get(cell);
   if (step?.kind === 'statement') {
     const isWritten = line.states[name]?.expr === step.reading.src;
-    const law = isWritten ? undefined : VOLTAGES.has(name) ? KVL : lawOf(pass, id);
-    return byReading(pass, id, step.reading, law, isWritten ? 'expression' : 'size');
+    const ends = isWritten ? undefined : ENDS_OF[name];
+    const law = isWritten ? undefined : ends ? KVL : lawOf(pass, id);
+    return (
+      (ends && !step.reading.names.length && betweenNodes(pass, level, ends)) ||
+      byReading(pass, id, step.reading, law, isWritten ? 'expression' : 'size')
+    );
   }
   const own = (kind: { kind: 'size' } | ({ kind: 'law' } & CircuitLaw), src: string): How => ({
     ...kind,
@@ -238,11 +280,51 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
   return ['L', 'vsb', 'vds'].includes(name) ? undefined : readOf(pass, level, states, name);
 }
 
-const VOLTAGES: ReadonlySet<string> = new Set(['vgs', 'vds', 'vsb']);
+/** The terminals that each voltage of a transistor is between. */
+const ENDS_OF: Readonly<Record<string, readonly [Terminal, Terminal] | undefined>> = {
+  vgs: ['g', 's'],
+  vds: ['d', 's'],
+  vsb: ['s', 'b'],
+};
+/** A voltage that the calculation has as 0 because its two nodes are at one voltage, such as those of a closed
+ *  switch, as the difference of the two. Undefined where the terminals are on one node. */
+function betweenNodes(
+  pass: Pass,
+  { line, parent }: CircuitLevel,
+  ends: readonly Terminal[],
+): How | undefined {
+  const [one, other] = ends.map((t) => line?.nodes?.[t]);
+  return one === other || !one || !other || !parent
+    ? undefined
+    : { kind: 'law', ...KVL, ...asWritten(pass, parent.path, `V(${one}) - V(${other})`) };
+}
 /** What is zero in a transistor that carries no current, whatever its table has there. */
 const ZERO_AT_REST: ReadonlySet<string> = new Set(['id', 'id_w', 'gm', 'gmb']);
 const KVL: CircuitLaw = { law: 'KVL' };
 const NO_CURRENT: CircuitLaw = { law: 'no-current' };
+
+/** What the size of a transistor follows from. */
+const BEFORE_SIZE: ReadonlySet<string> = new Set(['gm_id', 'id_w']);
+
+/** The definition of a quantity that no column of the table holds, with the numbers that went into it.
+ *  Undefined for one that a column gives. */
+function definitionOf(
+  name: string,
+  { bases, quantities: { W, w0 } = {} }: Sized,
+): (Pick<TableRead, 'width'> & ReturnType<typeof written>) | undefined {
+  const definition = bases && definitionAt(bases, name);
+  if (!definition) return undefined;
+  const isOfTable = BEFORE_SIZE.has(name);
+  const parts = Object.entries(definition.reads).map(([n, value]): CalculatedPart => {
+    const unit = namespaceUnit(n) ?? CONSTANT_UNITS[n];
+    return {
+      name: n,
+      ...(unit === undefined ? {} : { unit }),
+      value: isOfTable && !widthInvariant(n) ? (value * w0) / W : value,
+    };
+  });
+  return { equation: definition.expr, parts, ...(isOfTable ? { width: w0 } : {}) };
+}
 
 /** The read of the table that gave a quantity. */
 function readOf(
@@ -252,8 +334,9 @@ function readOf(
   name: string,
 ): How | undefined {
   const by = placedBy({ states });
-  if (!by || !table) return undefined;
-  const { bias, fallbacks: all = [] } = pass.sized.get(path)?.report ?? {};
+  const sized = pass.sized.get(path);
+  if (!by || !table || !sized) return undefined;
+  const { bias, fallbacks: all = [] } = sized.report;
   // A simplified circuit reads another V_DS than that of the transistor.
   const values = { ...valuesAt(pass, path), ...bias };
   // No name stands for the gm of a metre of width.
@@ -264,9 +347,17 @@ function readOf(
   const at = Object.fromEntries(
     place.flatMap((k) => (values[k] === undefined ? [] : [[k, values[k]]])),
   );
-  const fallbacks = all.filter((f) => derivedFrom([f.quantity])(name));
-  const read: TableRead = { table: table.id.device, at, ...(isDiode ? { isDiode } : {}) };
-  return { kind: 'table', read, parts: [], ...(fallbacks.length ? { fallbacks } : {}) };
+  const { width, ...definition } = definitionOf(name, sized) ?? { parts: [] };
+  const read: TableRead = {
+    table: table.id.device,
+    at,
+    ...(isDiode ? { isDiode } : {}),
+    ...(width === undefined ? {} : { width }),
+  };
+  const { bases } = sized;
+  const lesser = [...all, ...(bases ? fallbacksWhereRead((n) => Object.hasOwn(bases, n)) : [])];
+  const fallbacks = lesser.filter((f) => derivedFrom([f.quantity])(name));
+  return { kind: 'table', read, ...definition, ...(fallbacks.length ? { fallbacks } : {}) };
 }
 
 // A requirement --------------------------------------------------------------------------------------
@@ -335,14 +426,8 @@ function sideOf(
   }
   const unit = unitAt(tree, expr, path);
   const part = { name: as, ...(unit === undefined ? {} : { unit }), value };
-  const parts = new Map(
-    [...names].flatMap(([name, m]) => {
-      const read = m.kind === 'value' ? scalarOf(pass, m.at.path, m.name) : partOf(pass, idOf(m));
-      return read ? [[name, read] as const] : [];
-    }),
-  );
   if (!names.size || (first && expr.trim() === first[0])) return { part };
-  const how = written(expr, parts);
+  const how = asWritten(pass, path, expr);
   return {
     part: { ...part, expr: how.equation },
     value: { ...part, kind: 'expression', ...how },
@@ -401,8 +486,12 @@ function unitOf(pass: Pass, id: string): { unit?: string } {
   return unit === undefined ? {} : { unit };
 }
 
-/** An expression of the calculation as a sheet file writes it, with its parts. */
-function equationOf(pass: Pass, reading: Reading): ReturnType<typeof written> {
+/** An expression of the calculation as a sheet file writes it, with its parts, and with its unit where each
+ *  part states one. */
+function equationOf(
+  pass: Pass,
+  reading: Reading,
+): ReturnType<typeof written> & { readonly unit?: string } {
   const { ids } = indexOf(pass.of.order);
   const parts = new Map<string, CalculatedPart>();
   for (const [name, cell] of reading.cells) parts.set(name, partOf(pass, ids[cell]));
@@ -410,7 +499,14 @@ function equationOf(pass: Pass, reading: Reading): ReturnType<typeof written> {
     const part = scalarOf(pass, at.level, at.name);
     if (part) parts.set(name, part);
   }
-  return written(reading.src, parts);
+  const { unit } = readUnit(parse(reading.src), (name) => {
+    const part = parts.get(name);
+    return part && statedUnit(name, part.unit);
+  });
+  return {
+    ...written(reading.src, parts),
+    ...(unit && !unit.unstated.length ? { unit: unitSpelling(unit) } : {}),
+  };
 }
 
 /** An expression with the name of its part in place of each name that has one. */

@@ -71,7 +71,10 @@ export function choiceRowsOf({ pair, lines, count }: CountedFile): ChoiceRow[] {
         ...fields.add([...entry, 'range', key], `${word} ${nameHtml}`),
         isLeft: noEnd.includes(key),
       });
-      const value = fields.add(path, nameHtml);
+      const value = {
+        ...fields.add(path, nameHtml),
+        isLeft: choice.isHeld && choice.value === undefined,
+      };
       return {
         choice,
         nameHtml,
@@ -152,17 +155,21 @@ function toCorrect(rows: FileRows, choices: readonly ChoiceRow[]): Item[] {
   ];
 }
 
-/** What is still open in a sheet. A choice without a number doesn't stop the question. */
+/** What is still open in a sheet. A choice without a number doesn't stop the question, unless it is held: the
+ *  question keeps its number, so it has to have one. */
 export function stillOpen(rows: FileRows, choices: readonly ChoiceRow[]): StillOpen {
   const entries = openEntries({ ...rows, toCorrect: toCorrect(rows, choices) });
   if (!entries) return { choices: 0 };
   if (entries.kind === 'choice open') return { choices: rows.choices.count };
-  const own = new Set(
-    choices.flatMap(({ choice: { address }, value, min, max }) =>
-      [rows.fieldFor(address) ?? value, min, max].map(({ id }) => id),
-    ),
-  );
-  const items = entries.items.filter(({ to }) => entries.kind === 'to correct' || !own.has(to));
+  const rowOf = ({ to }: Item): ChoiceRow | undefined =>
+    choices.find(({ choice: { address }, value, min, max }) =>
+      [rows.fieldFor(address) ?? value, min, max].some(({ id }) => id === to),
+    );
+  const items = entries.items.flatMap((item): Item[] => {
+    const row = entries.kind === 'to correct' ? undefined : rowOf(item);
+    if (!row) return [item];
+    return row.choice.isHeld ? [{ nameHtml: row.nameHtml, to: row.value.id }] : [];
+  });
   return {
     ...(items.length ? { stops: { items, kind: entries.kind } } : {}),
     choices: entries.items.length - items.length,

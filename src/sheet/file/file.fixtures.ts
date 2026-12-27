@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import type { LinedSheet } from '../lines';
 import type { SheetBlockReport, SheetResult } from '../types';
 import type { FileDesign, FileParam, FileSheet } from './form';
-import { filled } from './pair';
+import { filled, type Pair } from './pair';
 import { readSheet } from './read';
 import { split } from './split';
 
@@ -58,6 +58,34 @@ export const amplifier = (over: Partial<Record<keyof FileSheet, unknown>> = {}):
     checks: [{ id: 'gain', kind: 'critical', lhs: 'A0', op: '>=', rhs: 15 }],
     ...over,
   }) as FileSheet;
+
+/** A mirror with the ratio of its widths typed beside its two currents. */
+export const ratioMirror = (output: number, L = 2e-6): Pair => ({
+  sheet: {
+    formatVersion: 3,
+    title: 'Mirror',
+    imposed: { vdd: null, o: null },
+    transistors: [
+      { ...{ name: 'ref', type: 'n', d: 'g', g: 'g', s: 'gnd', b: 'gnd' }, region: 'none' },
+      {
+        ...{ name: 'out', type: 'n', d: 'o', g: 'g', s: 'gnd', b: 'gnd' },
+        ...{ L: 'ref.L', W: 'K*ref.W', region: 'none' },
+      },
+    ],
+    elements: [{ name: 'Iref', kind: 'I', between: ['vdd', 'g'] }],
+    required: { 'out.id': null },
+    params: [{ name: 'K', owner: 'choice', unit: '1' }],
+  } as unknown as FileSheet,
+  design: {
+    formatVersion: 3,
+    title: 'Mirror',
+    sheet: 'Mirror',
+    values: {
+      ...{ 'V(vdd)': 1.8, 'V(o)': 0.9, 'ref.L': L, K: 2 },
+      ...{ 'Iref.value': 1e-5, 'out.id': output },
+    },
+  },
+});
 
 /** What the calculation reads of a sheet file, with the numbers of a design where it has none itself. A key
  *  that is undefined is left out, as in the text of a file. A sheet that can't be calculated as it is written

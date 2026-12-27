@@ -143,9 +143,13 @@
         </span>
         <span class="value"
           ><FileValue
-            what={row.of}
+            what={row.nameHtml}
             value={shown
-              ? { html: shown.point.valueHtml, mark: shown.point.mark }
+              ? {
+                  html: shown.point.valueHtml,
+                  mark: shown.point.mark,
+                  list: shown.point.valueList,
+                }
               : lineValue(row.of, row.waitsFor, value)}
           /></span
         >
@@ -153,7 +157,11 @@
           class="margin"
           class:neg={shown?.point.status === 'fail'}
           class:near={shown?.point.status === 'borderline'}
-          >{@html shown?.point.marginHtml ?? ''}</span
+          >{#if shown?.point.marginHtml}<FileValue
+              what="margin of {row.nameHtml}"
+              value={{ html: shown.point.marginHtml, list: shown.point.marginList }}
+              isNext={shown.point.valueList !== undefined}
+            />{/if}</span
         >
         {#if row.kind}
           {@const { path, isCritical } = row.kind}
@@ -179,7 +187,12 @@
         {#if shown?.isElsewhere}
           <span class="note" data-worst
             >at {@html result!.worst!.whereHtml}<span class="own"
-              >{@html result!.atDesign.valueHtml} at the design point</span
+              ><FileValue
+                what={row.nameHtml}
+                value={{ html: result!.atDesign.valueHtml, list: result!.atDesign.valueList }}
+                isNext
+                isInText
+              /> at the design point</span
             ></span
           >
         {:else if result?.worst}
@@ -187,7 +200,16 @@
             class="note"
             class:neg={result.worst.status === 'fail'}
             class:near={result.worst.status === 'borderline'}
-            data-worst>worst {@html result.worst.marginHtml} at {@html result.worst.whereHtml}</span
+            data-worst
+            ><span
+              >worst <FileValue
+                what="worst margin of {row.nameHtml}"
+                value={{ html: result.worst.marginHtml, list: result.worst.marginList }}
+                isNext
+                isInText
+              />
+              at {@html result.worst.whereHtml}</span
+            ></span
           >
         {/if}
         {#if shown?.point.within}

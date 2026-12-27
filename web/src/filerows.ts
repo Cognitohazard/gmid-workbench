@@ -8,7 +8,9 @@
 import {
   GROUND,
   andList,
+  kclLine,
   lengthText,
+  lineText,
   nodeVoltageName,
   placeWords,
   sheetFile,
@@ -42,6 +44,7 @@ import {
 } from './rownotes';
 import { heldPathOf, statedPlaces, type CoveredPlace } from './simplifications';
 import { mistakeWords } from './typingwords';
+import type { SumList } from './sumlist';
 import { NEAR_MISS, type CheckMark } from './verdict';
 
 const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf, statedAt } =
@@ -204,16 +207,21 @@ export interface EquationRow {
   readonly waitsFor: readonly string[];
 }
 
-/** What stands at the place of a number: the number with its unit and its table error, the names of what it
- *  waits for as safe HTML, or why it has none. */
+/** What stands at the place of a number: the number with its unit, its table error and the list of how it was
+ *  calculated, the names of what it waits for as safe HTML, or why it has none. A number that the designer
+ *  typed has no list. */
 export type ShownValue =
-  | { readonly html: string; readonly mark?: ErrorMark }
+  | { readonly html: string; readonly mark?: ErrorMark; readonly list?: () => SumList }
   | { readonly waitsFor: readonly string[] }
   | { readonly why: string };
 
 /** The table error that a number shows. */
 export const markOf = (value: ShownValue | undefined): ErrorMark | undefined =>
   value && 'html' in value ? value.mark : undefined;
+
+/** Whether a press on what stands at the place of a number opens a list. A place without a number says why. */
+export const hasList = (value: ShownValue | undefined): boolean =>
+  !value || !('html' in value) || value.list !== undefined;
 
 /** The most names that the text of a hatched cell gives. */
 const MOST_NAMES = 2;
@@ -232,6 +240,9 @@ export interface RequirementPoint {
   readonly value: number;
   readonly valueHtml: string;
   readonly marginHtml: string;
+  /** How the value and the margin were calculated at this point. */
+  readonly valueList?: () => SumList;
+  readonly marginList?: () => SumList;
   readonly status: Exclude<CheckMark, 'na'>;
   readonly mark?: ErrorMark;
   /** Set where the margin is smaller than its table error, so the table can't decide. */
@@ -699,7 +710,7 @@ function simplifiedRow(file: FileSheet, fields: Fields, place: CoveredPlace): Si
   return { place, held: isNegative ? { ...held, text: held.text.slice(1) } : held };
 }
 
-const distinct = (items: readonly Item[]): Item[] => [
+export const distinct = (items: readonly Item[]): Item[] => [
   ...new Map(items.map((item) => [`${item.quantityHtml} ${item.nameHtml}`, item])).values(),
 ];
 
@@ -716,11 +727,12 @@ function transistorRow(
   const width =
     tie && widthOf(file, fields, tie, [...path, 'W'], name, t.placed === undefined, places);
   const stated = QUANTITIES.filter((q) => q !== 'L' && t[q] !== undefined && !(q === 'W' && width));
-  const open = missing.flatMap(({ sheet, list, name: of, key }) =>
-    !sheet && list === 'transistors' && of === name && key !== 'L' && !stated.includes(key!)
-      ? [key!]
-      : [],
-  );
+  // A quantity that has a range and no number is missing by the name of its value.
+  const open = missing.flatMap((place) => {
+    const [list, at, key] = pathOf(file, place) ?? [];
+    const isOwn = list === 'transistors' && at === index && key !== undefined && key !== 'L';
+    return isOwn && !stated.includes(String(key)) ? [String(key)] : [];
+  });
   const field = (q: string, instead = q): FieldView =>
     fields.add([...path, q], `${qLabel(q)} of ${escapeHtml(name)}`, [...path, instead]);
   // A picked quantity takes the place of the one that the count names.
@@ -1088,7 +1100,7 @@ function itemFor(file: FileSheet, { path, id, labelHtml }: FieldView): Item {
 
 /** The item for a place of the file. A place without a field leads to its row. One field can show several
  *  places, and a row can show another quantity than the count names. */
-function itemOf(file: FileSheet, fields: Fields, place: Place): Item {
+export function itemOf(file: FileSheet, fields: Fields, place: Place): Item {
   const { sheet } = place;
   // The sheet of a block has no rows here, so the item leads to the block.
   const block = sheet && { sheet: '', list: 'blocks', name: sheet.split('.')[0] };
@@ -1264,10 +1276,15 @@ function lengthNotes(
 
 /** Why a statement is one too many. The current balance of a node gives the value, or the other
  *  statements do. */
-function givenBy(what: string, balances: readonly string[], others: readonly string[]): string {
-  if (balances.length === 1)
-    return `KCL at ${escapeHtml(nodeName(balances[0]))} already gives ${what}.`;
-  if (balances.length || !others.length) return `KCL already gives ${what}.`;
+export function givenBy(
+  what: string,
+  balances: readonly string[],
+  others: readonly string[],
+): string {
+  if (balances.length || !others.length) {
+    const law = kclLine(balances.length === 1 ? nodeName(balances[0]) : undefined);
+    return `${escapeHtml(lineText(law))} already gives ${what}.`;
+  }
   const by = others.length > 3 ? [...others.slice(0, 2), `${others.length - 2} more`] : others;
   return `${andList(by)} already ${by.length > 1 ? 'give' : 'gives'} ${what}.`;
 }
@@ -1413,70 +1430,8 @@ export function itemLine(
 }
 
 // ---------------------------------------------------------------------------------------------
-// What can set a transistor
+// The place of a value
 // ---------------------------------------------------------------------------------------------
-
-/** The quantities that a designer sets a transistor by, beside its length. */
-const SET_BY = ['gm_id', 'vstar', 'ft', 'gm', 'W', 'id'] as const;
-
-export interface SetByOption {
-  readonly quantity: string;
-  /** Why the quantity can't be stated, because the sheet gives it already. */
-  readonly givenHtml?: string;
-}
-
-/** The statements that a number for the quantity `q` of a transistor would disagree with, because they give
- *  it already. */
-function conflictWith(
-  { sheet, design }: Pair,
-  { path, name }: Pick<TransistorRow, 'path' | 'name'>,
-  q: string,
-): StatementCount['tooMany'][number] | undefined {
-  const { address } = statedAt({ sheet, design }, [...path, q]);
-  const { lines } = sheetFile.readSheet(sheet, sheetFile.withHeld(design, address, { value: 1 }));
-  const last = { sheet: '', list: 'transistors', name, key: q } as const;
-  return (
-    lines &&
-    sheetFile
-      .countStatements(lines, { last })
-      .tooMany.find(({ statements: [first] }) => first.name === name && first.key === q)
-  );
-}
-
-/** The nodes whose current balance gives the drain current of a transistor that states none. */
-export const balancesOfCurrent = (pair: Pair, row: TransistorRow): readonly string[] =>
-  conflictWith(pair, row, 'id')?.balances ?? [];
-
-/** The quantities that can take the place of `quantity` in the row of a transistor, with the reason for
- *  each one that the sheet gives already. */
-export function setByOptions(
-  pair: Pair,
-  { path, name }: TransistorRow,
-  quantity: string,
-): SetByOption[] {
-  const field = [...path, quantity];
-  const { param, address } = statedAt(pair, field);
-  const without: Pair = {
-    sheet: sheetFile.withEntry(pair.sheet, field, undefined),
-    design: param ? pair.design : sheetFile.withHeld(pair.design, address, {}),
-  };
-  const file = sheetFile.filled(without);
-  const others = SET_BY.filter((q) => q !== quantity && at(file, [...path, q]) === undefined);
-  const options = [quantity, ...others].map((q): SetByOption => {
-    const conflict = q === quantity ? undefined : conflictWith(without, { path, name }, q);
-    if (!conflict) return { quantity: q };
-    const fields = new Fields(pair);
-    const others = distinct(
-      conflict.statements.slice(1).map((p) => itemOf(sheetFile.filled(pair), fields, p)),
-    );
-    return {
-      quantity: q,
-      givenHtml: givenBy(qLabel(q), conflict.balances, others.map(inWords)),
-    };
-  });
-  const order = (q: string): number => [...SET_BY, q].indexOf(q);
-  return options.sort((a, b) => order(a.quantity) - order(b.quantity));
-}
 
 /** The place of a value in the row of a transistor or of a block. */
 function placeInRow(sheet: FileSheet, [list, index, key, param]: Path): Place | undefined {

@@ -101,7 +101,7 @@ export {
   withVerdict,
   type EvaluateOptions,
 } from './eval';
-export { MARGIN_PCT_CAP } from './quantity';
+export { MARGIN_PCT_CAP, typedTexts } from './quantity';
 export { MARGIN_SNAP_REL } from '../constants';
 export { operatingPointOf } from './report';
 export type { BindingNamer, DeviceResolver } from './circuit';
@@ -130,6 +130,10 @@ export * from './states';
 export * from './verdict';
 export * from './describe';
 export * from './pointstext';
+export * from './hinttext';
+export type { HeldNodes, LooseNode, MovedNode } from './loose';
+export type { TypedMove, WeakValue } from './weak';
+export { CURRENT_ERROR, type Move, type NodeMoves } from '../smallsignal/moves';
 export * from './sensitivity';
 export * from './properties';
 export * from './spice';

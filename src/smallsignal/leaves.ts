@@ -6,7 +6,7 @@
 import { Calculation } from '../sheet/calculate';
 import type { Circuit } from '../sheet/circuit';
 import type { LinedSheet } from '../sheet/lines';
-import { circuitOfSheet } from './sheet';
+import { circuitOfSheet, type SheetCircuit } from './sheet';
 import { solveAt, type SmallSignalCircuit, type Solved } from './solve';
 
 /** The most times that the effect of the errors is repeated (isAlwaysNegative). */
@@ -18,7 +18,7 @@ export function conductancesAt(
   circuit: Circuit,
   found: Readonly<Record<string, number>>,
   without?: ReadonlySet<string>,
-): SmallSignalCircuit | undefined {
+): SheetCircuit | undefined {
   const of = circuitOfSheet(new Calculation(circuit, { imposed: found }).run({}), without);
   return 'kind' in of ? undefined : of;
 }

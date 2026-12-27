@@ -9,6 +9,7 @@ import {
   PATH_SEP,
   PROVIDE_SEP,
   REGION_CHECK_ID,
+  VERDICT_WORDS,
   askedHeadrooms,
   checkMarginText,
   formatDisplay,
@@ -42,6 +43,7 @@ import { fieldText } from './eng';
 import type { ErrorHost, ErrorMark, ErrorPoint } from './errorHost.svelte';
 import { idOf, numberText, type FieldView } from './filefields';
 import {
+  SIGNS,
   markOf,
   noValueWords,
   type CountedFile,
@@ -51,9 +53,16 @@ import {
   type RequirementRow,
   type ShownValue,
 } from './filerows';
-import { asTool, escapeHtml, qLabel } from './labels';
+import { asTool, escapeHtml, nameHtml, nameParts, qLabel } from './labels';
 import type { NumberFor, ValueFor } from './sheetnames';
-import { capacitanceList, hasLesserForm, type SumList } from './sumlist';
+import {
+  calculatedList,
+  hasLesserForm,
+  numberText as partText,
+  type ListHead,
+  type ListWords,
+  type SumList,
+} from './sumlist';
 import { checkMark } from './verdict';
 
 export interface CalculatedFile {
@@ -97,7 +106,14 @@ export interface FileValues {
    *  conducts, or a voltage of the design, holds it. */
   readonly restsOn: (node: string) => string | undefined;
   readonly leastHeadroom?: LeastHeadroom;
+  /** What adds up to the capacitance of a node that an expression reads. Absent for each other name. */
   readonly listOf: ListOf;
+  /** How the calculation got the number under a name. Absent for a number that the designer typed. */
+  readonly howOf: ListWords['howOf'];
+  /** The list of the number under a name, for a place that shows it as `html`. */
+  readonly howFor: (name: string, html: string) => (() => SumList) | undefined;
+  /** The two numbers that a check compares, in the unit of its limit: "9.211 mV ≤ 10 mV". */
+  readonly comparedText: (check: string, read: Compares) => string;
   /** Whether the number of an expression rests on a lesser form: the expression reads a capacitance of a
    *  node that does, or it is the name of an equation that reads one. What follows from that equation has
    *  no mark of its own. Without a condition, the number is the one on the screen. */
@@ -152,8 +168,9 @@ export interface HeadroomNumber {
   readonly isShort: boolean;
 }
 
-/** What adds up to the number that an expression reads by this name. Absent where the name has no list, or
- *  no number. */
+type Compares = Pick<CheckResult, 'op' | 'lhsValue' | 'rhsValue'>;
+
+/** The list that a name or a number opens. Absent where it has none. */
 export type ListOf = (name: string) => SumList | undefined;
 
 export interface TransistorHeadroom {
@@ -206,6 +223,9 @@ export const NO_VALUES: FileValues = {
   restsOn: () => undefined,
   rowOf: () => undefined,
   listOf: () => undefined,
+  howOf: () => undefined,
+  howFor: () => undefined,
+  comparedText: () => '',
   isLesser: () => false,
   marksAll: () => false,
 };
@@ -323,9 +343,72 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return !inBlocks(result) && !result.calculated?.some((c) => isOf(c) && !read.includes(c.name));
   }
 
+  // How a number was calculated
+  /** The number of a part of an equation, in the unit that its name has on the sheet. A gain stands as a
+   *  ratio, because an equation reads it so. The limit of a requirement has no name, and it stands in the
+   *  unit `of` the requirement. */
+  const partNumber =
+    (of?: FieldView['units']): ListWords['numberOf'] =>
+    ({ name, unit, value = NaN }) => {
+      const own = of && unit === of.unit ? of : unitsOf(name);
+      const display = own.displayUnit === 'dB' ? undefined : own.displayUnit;
+      return escapeHtml(partText(value, unit ?? own.unit, display));
+    };
+  const howOf = (name: string): CalculatedValue | undefined => sheetFile.calculatedAs(result, name);
+  const words: ListWords = { numberOf: partNumber(), howOf };
+  /** The ratio that an equation gives for a gain that the screen has in dB. */
+  const ratioHtml = (
+    { unit, value = NaN }: CalculatedValue,
+    display: string | undefined,
+  ): string =>
+    display === 'dB' ? `= ${escapeHtml(formatDisplay(value, unit, undefined, false, true))}` : '';
+
   function listOf(name: string): SumList | undefined {
-    const calculated = result.calculated?.find((c) => c.name === name);
-    return calculated && capacitanceList(calculated);
+    const how = howOf(name);
+    if (how?.kind !== 'sum' || how.value === undefined) return undefined;
+    return calculatedList(how, { nameHtml: '' }, words);
+  }
+
+  function howFor(name: string, html: string): (() => SumList) | undefined {
+    const how = howOf(name);
+    if (!how || how.value === undefined) return undefined;
+    const { quantity, of } = nameParts(name);
+    const head: ListHead = {
+      nameHtml: qLabel(quantity),
+      wordsHtml: of ?? ratioHtml(how, unitsOf(name).displayUnit),
+      totalHtml: html,
+      of: of && name.slice(0, -quantity.length - 1),
+    };
+    return () => calculatedList(how, head, words);
+  }
+
+  /** The lists of the two numbers of a requirement at a point. */
+  function listsOf(
+    { nameHtml: name, field: { units } }: RequirementRow,
+    { calculated }: CheckResult,
+    at: ErrorPoint,
+    { valueHtml, marginHtml }: Pick<RequirementPoint, 'valueHtml' | 'marginHtml'>,
+  ): Pick<RequirementPoint, 'valueList' | 'marginList'> {
+    const isHere = at.rangeEnd === undefined && sameCondition(at.key, key);
+    const where = isHere ? '' : `at ${escapeHtml(pointName(at))}`;
+    // The parts were calculated at this point, and only the point on the screen says how.
+    const here = { numberOf: partNumber(units), howOf: isHere ? howOf : () => undefined };
+    const { value, margin } = calculated ?? {};
+    const listOf = (how: CalculatedValue | undefined, head: () => ListHead) =>
+      how && (() => calculatedList(how, head(), here));
+    const inWords = (...parts: string[]): string => parts.filter(Boolean).join(' ');
+    return {
+      valueList: listOf(value, () => ({
+        nameHtml: name,
+        wordsHtml: inWords(ratioHtml(value!, units.displayUnit), where),
+        totalHtml: valueHtml,
+      })),
+      marginList: listOf(margin, () => ({
+        nameHtml: 'margin',
+        wordsHtml: inWords(`of ${name}`, where),
+        totalHtml: marginHtml,
+      })),
+    };
   }
 
   function numberFor(name: string): string | undefined {
@@ -340,8 +423,10 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const v = numberOf(name);
     if (v === undefined) return waitsOf(name);
     const { unit, displayUnit: display } = unitsOf(name);
+    const html = escapeHtml(numberFor(name)!);
     return {
-      html: escapeHtml(numberFor(name)!),
+      html,
+      list: howFor(name, html),
       mark: errors.value(`file:${name}`, { key }, name, v, { what: nameHtml(name), unit, display }),
     };
   }
@@ -531,6 +616,11 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const cause = result.withheld?.[joined];
     if (!on.length && cause && cause !== joined && joined.split('__')[0] !== cause)
       return { waitsFor: [escapeHtml(cause)] };
+    const part = name.split(PATH_SEP).slice(0, -1);
+    if (reportAt(part)?.sizing?.off?.isOpen)
+      return {
+        why: `${VERDICT_WORDS['not-calculated']}, because ${part.join(PATH_SEP)} is off and this point is outside its table`,
+      };
     return missing(on, () => noValueText(items, joined) ?? (on.length ? waitsText(on) : undefined));
   }
 
@@ -564,8 +654,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       unit,
       display,
     });
-    return {
-      value: check.lhsValue,
+    const numbers = {
       valueHtml:
         check.transistor !== undefined
           ? escapeHtml(millivoltText(check.lhsValue))
@@ -575,6 +664,11 @@ export function fileValues(calculated: CalculatedFile): FileValues {
         check.currentSource && !marks.within
           ? ''
           : escapeHtml(marks.within?.margin ?? checkMarginText(check)),
+    };
+    return {
+      value: check.lhsValue,
+      ...numbers,
+      ...listsOf(row, check, at, numbers),
       status: checkMark(check.status, marks.within !== undefined) as 'pass',
       mark: marks.lhs,
       within: marks.within,
@@ -592,11 +686,18 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const [v, asked] = [evaluated(of), evaluated(target)];
     if (v === undefined) return waitsOf(of);
     const html = valueText(row, v);
-    if (asked === undefined) return { html };
+    const list = howFor(of, html);
+    if (asked === undefined) return { html, list };
     const isReached =
       isClose(v, asked) || isClose(solved.get(sheetFile.withJoinedNames(of)), asked);
     return {
-      atDesign: { value: v, valueHtml: html, marginHtml: '', status: isReached ? 'pass' : 'fail' },
+      atDesign: {
+        value: v,
+        valueHtml: html,
+        valueList: list,
+        marginHtml: '',
+        status: isReached ? 'pass' : 'fail',
+      },
     };
   }
 
@@ -605,7 +706,10 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const id = checkOf(counted, row.path, row.of);
     const check = id === undefined ? undefined : checkAt(runs, { key }, id);
     const value = check && check.status !== 'na' ? undefined : evaluated(row.of);
-    if (value !== undefined) return { html: valueText(row, value) };
+    if (value !== undefined) {
+      const html = valueText(row, value);
+      return { html, list: howFor(row.of, html) };
+    }
     if (!check) return waitsOf(row.of);
     if (check.status === 'na') {
       const item = items.find((i) => i.kind === 'requirement' && !i.path.length && i.name === id);
@@ -622,8 +726,21 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
+  const requirementOf = (check: string): RequirementRow | undefined =>
+    rows.requirements.find(({ path, of }) => checkOf(counted, path, of) === check);
+
+  function comparedText(check: string, { op, lhsValue, rhsValue }: Compares): string {
+    const { region, minWidth } = checks.get(check) ?? {};
+    const units = requirementOf(check)?.field.units;
+    const text = (v: number): string =>
+      region
+        ? millivoltText(v)
+        : formatDisplay(v, minWidth ? 'm' : units?.unit, units?.displayUnit, false, true);
+    return `${text(lhsValue)} ${SIGNS[op]} ${text(rhsValue)}`;
+  }
+
   function rowOf(check: string): string | undefined {
-    const row = rows.requirements.find(({ path, of }) => checkOf(counted, path, of) === check);
+    const row = requirementOf(check);
     if (row) return idOf(row.path);
     const [part, inside] = check.split(PATH_SEP);
     const place = inside === undefined ? undefined : sheetFile.entryOf(counted.file, 'part', part);
@@ -653,6 +770,9 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     restsOn,
     leastHeadroom,
     listOf,
+    howOf,
+    howFor,
+    comparedText,
     isLesser,
     marksAll,
   };
@@ -669,12 +789,3 @@ const switchesOff = (
   });
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
-
-/** The name of a value in words: "gm of M1", or "V(tail) in amp" for a node inside a block. */
-export function nameHtml(name: string): string {
-  const at = name.lastIndexOf('.');
-  const quantity = name.slice(at + 1);
-  if (at < 0) return qLabel(quantity);
-  const joins = nodeOfName(quantity) === undefined ? 'of' : 'in';
-  return `${qLabel(quantity)} ${joins} ${escapeHtml(name.slice(0, at))}`;
-}

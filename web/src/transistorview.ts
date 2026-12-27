@@ -3,17 +3,11 @@
 //
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
-import { GROUND, andList, nodeVoltageName, sheetFile } from '@gmid/mostab-core';
-import { GM_ID, LENGTH_AXIS } from './dashboard';
+import { nodeOfName, nodeVoltageName, sheetFile, type CalculatedValue } from '@gmid/mostab-core';
+import { LENGTH_AXIS } from './dashboard';
 import { idOf, type FieldView } from './filefields';
-import {
-  balancesOfCurrent,
-  nodeName,
-  type CountedFile,
-  type FileRows,
-  type TransistorRow,
-} from './filerows';
-import { htmlPlain, qPlain } from './labels';
+import type { CountedFile, FileRows, TransistorRow } from './filerows';
+import { sourceText } from './sumlist';
 
 /** Transistors of a sheet that have one entry in the Viewer, because their length and their gm/ID are the
  *  same. The voltages and the size are those of the first one. */
@@ -32,7 +26,8 @@ export interface ViewedValue {
   readonly number?: number;
   /** The name that the calculation has for the choice. */
   readonly choice?: string;
-  /** What sets a value without a field, as a sentence without its period: "KCL at ibias sets it". */
+  /** What sets a value without a field, as a sentence: "KCL at node ibias sets it.". Absent until the sheet
+   *  is calculated. */
   readonly setBy?: string;
   /** The id of the row or the field in the Design tab that has more. */
   readonly to: string;
@@ -69,85 +64,70 @@ export function viewedTransistors(
   });
 }
 
-/** The two nodes of each voltage of a transistor. */
-const VOLTAGES: Readonly<Record<string, readonly ['d' | 'g' | 's', 's' | 'b']>> = {
-  vgs: ['g', 's'],
-  vds: ['d', 's'],
-  vsb: ['s', 'b'],
-};
-/** The quantities that set the operating point of a transistor at its voltages. */
-const OF_POINT = [GM_ID, 'vstar', 'ft'];
+/** How the calculation got a number, by its name, such as `M1.vgs`. */
+export type HowOf = (name: string) => CalculatedValue | undefined;
 
-/** The value `quantity` of a transistor, by the name that the tables have for it. */
+/** The value `quantity` of a transistor, by the name that the tables have for it. What sets a value that
+ *  the sheet does not state is what the calculation read, as the list of the number has it. */
 export function viewedValue(
   counted: Pick<CountedFile, 'pair' | 'file' | 'lines'>,
-  rows: Pick<FileRows, 'notes' | 'messages' | 'itemFor'>,
+  rows: Pick<FileRows, 'messages' | 'itemFor'>,
   row: TransistorRow,
   quantity: string,
+  howOf: HowOf,
 ): ViewedValue {
-  const { pair, file } = counted;
-  const { itemFor } = rows;
+  const { file } = counted;
+  const { length, width } = row;
   const own = idOf(row.path);
-  const setBy = (names: readonly string[], to = own): ViewedValue => ({
-    setBy: `${andList(names)} ${names.length > 1 ? 'set' : 'sets'} it`,
-    to,
-  });
+  const how = howOf(`${row.name}.${quantity}`);
+  const { node, ...source } = sourceOf(how, row.name);
+  const ofField = (field: FieldView): ViewedValue =>
+    fieldValue(counted, rows, field) ?? {
+      // No equation gives a length that the search found.
+      ...(field.state === 'find' ? { setBy: 'The tool finds it.' } : {}),
+      ...source,
+      to: field.id,
+    };
 
-  const ends = VOLTAGES[quantity]?.flatMap((k) => row.entry[k] ?? []);
-  if (ends) {
-    const nodes = ends.filter((node, i) => node !== GROUND && ends.indexOf(node) === i);
-    const names = (nodes.length ? nodes : [GROUND]).map((n) => `V(${nodeName(n)})`);
-    return setBy(names, nodes.length ? itemFor(nodeVoltageName(nodes[0])).to : own);
-  }
-
-  const { length, width, setBy: stated } = row;
   if (quantity === LENGTH_AXIS)
     return typeof length === 'string'
-      ? setBy([length], rowOf(file, length))
-      : fieldValue(counted, rows, length);
-  const field = stated.find((s) => s.quantity === quantity)?.field;
-  if (field) return fieldValue(counted, rows, field);
+      ? { setBy: `${length} sets it.`, to: rowOf(file, length) ?? own }
+      : ofField(length);
+  const field = row.setBy.find((s) => s.quantity === quantity)?.field;
+  if (field) return ofField(field);
 
   if (quantity === 'W' && width) {
     const { of, factor } = width;
-    const { setBy: says } = setBy([of]);
     const times = factor && (factor.number ?? factor.text);
     return times === undefined
-      ? setBy([of], rowOf(file, of))
-      : { setBy: `${says}: W is ${times} × ${of}`, to: factor!.id };
+      ? { setBy: `${of} sets it.`, to: rowOf(file, of) ?? own }
+      : { setBy: `${of} sets it: W is ${times} × ${of}.`, to: factor!.id };
   }
-  const point = stated.filter((s) => OF_POINT.includes(s.quantity)).map((s) => s.quantity);
-  if (quantity === 'id' && !stated.some((s) => s.quantity === 'gm')) {
-    const nodes = balancesOfCurrent(pair, row);
-    if (nodes.length === 1)
-      return setBy([`KCL at ${nodeName(nodes[0])}`], itemFor(nodeVoltageName(nodes[0])).to);
-    return nodes.length ? setBy(['KCL']) : setBy(['W', qPlain('vgs')]);
-  }
-  // What the row states sets the rest, with the current that the circuit gives.
-  const others = stated.map((s) => s.quantity);
-  const by = [...(point.length || !width ? [] : ['W']), ...others];
-  // Without another statement, the nodes give the point. gm/ID then follows without the current.
-  if (by.every((q) => q === 'id'))
-    return setBy(['L', qPlain('vgs'), ...(quantity === GM_ID ? [] : [qPlain('id')])]);
-  const all = by.length > 1 ? by : [...by, 'id'];
-  return setBy(['L', ...all.map((q) => (q === 'W' ? q : qPlain(q)))]);
+  return { ...source, to: node === undefined ? own : rows.itemFor(nodeVoltageName(node)).to };
 }
 
-/** What stands in a field of a row: a number that the designer chooses, or what gives the value. A text
- *  with a mistake stays in its field, beside its message. */
+/** What gave a number, with the node where it leads: that of the currents, or the first one whose voltage
+ *  the number is made of. */
+function sourceOf(
+  how: CalculatedValue | undefined,
+  of: string,
+): Pick<ViewedValue, 'setBy'> & { readonly node?: string } {
+  if (!how) return {};
+  const atNode = 'law' in how && how.law === 'KCL' ? how.node : undefined;
+  const nodes = how.kind === 'table' ? [] : how.parts.flatMap((p) => nodeOfName(p.name) ?? []);
+  return { setBy: sourceText(how, of), node: atNode ?? nodes[0] };
+}
+
+/** What stands in a field of a row: a number that the designer chooses. A text with a mistake stays in its
+ *  field, beside its message. Undefined where an equation or a search gives the value. */
 function fieldValue(
   { pair, lines }: Pick<CountedFile, 'pair' | 'lines'>,
-  { notes, messages }: Pick<FileRows, 'notes' | 'messages'>,
+  { messages }: Pick<FileRows, 'messages'>,
   field: FieldView,
-): ViewedValue {
+): ViewedValue | undefined {
   const { id, state, path } = field;
-  if (state === 'find') {
-    const note = notes.get(id);
-    const by = note?.by && htmlPlain(note.by.nameHtml);
-    return { setBy: by ? `${by} ${note.says}` : 'The tool finds it', to: note?.by?.to ?? id };
-  }
-  if (state === 'typed' && field.number === undefined && !messages.has(id))
-    return { setBy: `The equation ${field.text} sets it`, to: id };
+  const isEquation = state === 'typed' && field.number === undefined && !messages.has(id);
+  if (state === 'find' || isEquation) return undefined;
   const { value, name } = sheetFile.statedAt(pair, path);
   const isChoice = lines.params.some((p) => p.name === name && p.role === 'choice');
   return {

@@ -40,6 +40,7 @@
     type BindKey,
     type Sizing,
   } from './sizing.svelte';
+  import { waitingText } from './sumlist';
 
   let { sizing, point }: { sizing: Sizing; point: ViewedPoint } = $props();
 
@@ -263,7 +264,7 @@
           type="button"
           class="set"
           class:own={q === 'W'}
-          title={v === undefined ? `${setBy}, and it is ${noValueWords(value)}.` : `${setBy}.`}
+          title={v === undefined ? waitingText(noValueWords(value)) : setBy}
           onclick={() => sheet!.goTo(to)}
           >{#if v === undefined}<span class="hatch"></span>{:else}{text}{/if}</button
         ><ErrorMark {mark} about={qPlain(q)} /></span

@@ -110,6 +110,31 @@ describe('the side of the topology', () => {
   });
 });
 
+describe('a choice that is held and has no number', () => {
+  it.each(['gm/ID of in', 'L of in, inr'])('stops the question until it has one: %s', (name) => {
+    const rowIn = (pair: Pair) =>
+      choicesOf(pair).find(({ nameHtml }) => htmlPlain(nameHtml) === name)!;
+    const { nameHtml, choice, value } = rowIn(ota);
+    const held = made(sheetFile.hold(ota, choice.address, true));
+    const cleared = typed(held, { [name]: '' });
+    const row = rowIn(cleared);
+    expect([row.choice.isHeld, row.value.state, row.value.isLeft]).toEqual([true, 'empty', true]);
+    // Its name leads to its field in the list of the choices.
+    const items = [{ nameHtml, to: value.id }];
+    expect(openIn(cleared)).toEqual({ stops: { items, kind: 'left to set' }, choices: 0 });
+    expect(openIn(typed(ota, { [name]: '' }))).toEqual({ choices: 1 });
+    // The design with the number that it had meets the question again only with this number.
+    const numbers = numbersOf(choicesOf(ota));
+    const isAsked = (text: string): boolean =>
+      isAskedFor(numbers, choicesOf(typed(cleared, { [name]: text })));
+    expect([isAsked(''), isAsked(value.text), isAsked(`1.1*${choice.value}`)]).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+});
+
 describe('the side that a sheet opens on', () => {
   it('is the design while a supply, a load or a target has no number', () => {
     const { stops } = openIn(empty);

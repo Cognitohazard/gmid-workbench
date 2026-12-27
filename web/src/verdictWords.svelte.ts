@@ -19,6 +19,8 @@ import {
   paramLabel,
   lineText,
   nearProofLine,
+  chooseHint,
+  unknownName,
   type ConditionRun,
   type MissedCheck,
   type CompliancePoint,
@@ -68,6 +70,15 @@ const leadCount = (lines: readonly ReasonLine[]): number => {
  *  directly, so the badge doesn't flicker while a number is typed or dragged. */
 const OLD_VERDICT_MS = 200;
 
+/** What settles a borderline verdict. */
+type NearHint =
+  | { readonly text: string; readonly isDesign: boolean; readonly choose?: undefined }
+  | { readonly choose: Line };
+
+/** The voltage that names one of several operating points, by its path and name. */
+const idOfFirst = ({ members: [{ path, unknown }] }: NonNullable<MissedCheck['otherPoint']>) =>
+  keyOf({ kind: 'search', path, name: unknown });
+
 export type VerdictWords = ReturnType<typeof verdictWords>;
 
 export function verdictWords(o: {
@@ -97,9 +108,12 @@ export function verdictWords(o: {
     sheetVerdict === 'compliant' || (!!missed.length && decidesVerdict(missed[0], sheetVerdict)),
   );
   /** Whether a check that is missed has a row on this sheet. The line names the first one, and its
-   *  count leads to the others, so no reason repeats them. */
+   *  count leads to the others, so no reason repeats them. The line also says that another operating point
+   *  misses it. */
   const saidByLine = (f: ItemRef): boolean => {
     const id = keyOf(f);
+    if (f.kind === 'search')
+      return missed.some((m) => m.otherPoint && idOfFirst(m.otherPoint) === id);
     return (
       f.kind === 'requirement' &&
       missed.some((m) => keyOf(m.ref) === id) &&
@@ -223,9 +237,12 @@ export function verdictWords(o: {
     return undefined;
   });
   /** What settles a borderline verdict: a transistor to simulate at its length, the whole design, or a point
-   *  that the table needs. */
-  const nearHint = $derived.by((): { text: string; isDesign: boolean } | undefined => {
+   *  that the table needs. Where another operating point misses a requirement, one more requirement settles it
+   *  (`choose`). */
+  const nearHint = $derived.by((): NearHint | undefined => {
     if (sheetVerdict !== 'borderline') return undefined;
+    const other = byValues ? missed[0].otherPoint : undefined;
+    if (other) return { choose: chooseHint(unknownName(other.members[0])) };
     const at = byValues ? missed[0].at : undefined;
     const points = runs.flatMap((r) =>
       r.points.filter(
@@ -316,7 +333,7 @@ export function verdictWords(o: {
     // The values to correct take the place of the reason in the line.
     const isNamed = toCorrect.length > 0 || !!noPoint || noValueFor.length > 0;
     // The line itself says what to simulate.
-    const told = nearHint && `${capital(nearHint.text)}.`;
+    const told = nearHint && 'text' in nearHint && `${capital(nearHint.text)}.`;
     const reasons = reasonLines.filter(({ line }) => lineText(line) !== told);
     const n = isNamed ? 0 : leadCount(reasons);
     const lines = reasons.map(({ line }) => line);

@@ -60,7 +60,7 @@ export function slopeTolerance(
 }
 
 /** The slopes of the relations at `values`. Undefined where a relation has no number, or where the slopes give no
- *  single answer. */
+ *  single answer. It reads the relations at `values` first, and then with each value moved alone, in their order. */
 export function slopesAt(
   values: readonly number[],
   misses: Misses,

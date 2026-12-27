@@ -1,6 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test';
 import { N, OTA, P, changed, slow, table, whole, withColumn, withoutColumn } from './circuit';
-import { confirmImport, open, sheetTab } from './helpers';
+import { confirmImport, open, openList, sheetTab } from './helpers';
 
 // The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
 // the title says what stops the ones that are missing.
@@ -34,10 +34,13 @@ test('without a table, the line names it and each cell says what it waits for', 
   await expect(line.locator('[data-load-missing]')).toHaveAttribute('title', /M3 and M4/);
   // The current mirror of the tail needs no p-channel transistor.
   await expect(row('transistors.4').locator('.value.W .number')).toHaveText('515.7 nm');
-  await expect(row('transistors.2').locator('.value.W').getByRole('img')).toHaveAttribute(
-    'title',
-    'not calculated, because transistor M3 has no table',
+  // A press on a hatched cell says the same, because a phone has no pointer to rest on it.
+  const cell = row('transistors.2').locator('.value.W').getByRole('button');
+  await expect(cell).toHaveAccessibleName(
+    'W of M3 not calculated, because transistor M3 has no table',
   );
+  await cell.click();
+  await expect(openList(page)).toContainText('Not calculated, because transistor M3 has no table.');
 });
 
 test('a cell names the empty field that it waits for', async ({ page }) => {
@@ -46,10 +49,8 @@ test('a cell names the empty field that it waits for', async ({ page }) => {
   await field('gm/ID of M1').fill('');
   await field('gm/ID of M1').press('Enter');
   await expect(line).toContainText('1 left to set: gm/ID of M1');
-  await expect(row('equations.2').getByRole('img')).toHaveAttribute(
-    'title',
-    'waits for gm/ID of M1',
-  );
+  await row('equations.2').locator('[data-number]').click();
+  await expect(openList(page)).toContainText('This waits for gm/ID of M1.');
   await type('gm/ID of M1', '12');
   await expect(row('equations.2')).toContainText('19.07');
 });
@@ -72,7 +73,8 @@ test('a length that is left to the tool is found from the requirements', async (
   await type('Av', '27');
   await expect(length).toHaveValue('1 µ');
   await expect(under).toHaveText('Av sets it');
-  await under.getByRole('button', { name: 'Av' }).click();
+  await under.getByRole('button', { name: 'Av sets it' }).click();
+  await openList(page).getByRole('button', { name: 'Av' }).first().click();
   await expect(row('checks.1')).toHaveClass(/sflash/);
 
   // Undo takes back what was typed, and not what the search found.
@@ -212,7 +214,7 @@ test('an equation reads a column that only the table of its transistor has', asy
   const { line, design, row, panel } = await open(page, sheet, [table(P)]);
   await expect(line).toContainText('no n-channel table');
   await expect(line).not.toContainText('to correct');
-  await expect(row('equations.3').getByRole('img')).toHaveAttribute('title', /^waits for /);
+  await expect(row('equations.3').locator('[data-number]')).toHaveAccessibleName(/ waits for /);
 
   await page.locator('.load input[type=file]').setInputFiles([table(N, withColumn('RG', 120))]);
   await confirmImport(page);
@@ -456,12 +458,12 @@ test('the capacitance of a node opens the list of its parts, the largest first',
   await list.getByText('gate, drain').hover();
   await page.waitForTimeout(300);
   await expect(list).toBeVisible();
-  await row('equations.0').hover();
+  await row('equations.0').locator('.number').hover();
   await expect(list).toBeHidden();
 
   // A click keeps it open. A press on the list leaves it, and a press elsewhere closes it.
   await name.click();
-  await row('equations.0').hover();
+  await row('equations.0').locator('.number').hover();
   await page.waitForTimeout(300);
   await list.getByText('gate, drain').click();
   await expect(list).toBeVisible();
@@ -505,7 +507,9 @@ test('a capacitance without a number opens no list, and the value says which col
 }) => {
   const opened = await open(page, withPole(), without('CDD'));
   const { row } = opened;
-  await expect(row('equations.3').getByRole('img')).toHaveAttribute('title', /no column for cdd/);
+  await expect(row('equations.3').locator('[data-number]')).toHaveAccessibleName(
+    /no column for cdd/,
+  );
   await expect(row('equations.3')).toContainText('C(net1)');
   await expect(capacitance(page, opened).name).toHaveCount(0);
 });

@@ -5,6 +5,7 @@ import {
   formatQuantity,
   isPureNumberUnit,
   nodeIn,
+  nodeOfName,
   plainNumber,
   UNIT_SPACE,
   spellUnit,
@@ -100,6 +101,22 @@ export function qLabel(expr: string): string {
     return withQualifier(qLabel(expr.slice(0, us)), expr.slice(us + 1));
   }
   return escapeHtml(expr);
+}
+
+/** A quantity of a transistor or a voltage, by its name in the file: "gm of M1", or "V(tail) in amp" for a
+ *  node inside a block. */
+export function nameHtml(name: string): string {
+  const { quantity, of } = nameParts(name);
+  return of === undefined ? qLabel(quantity) : `${qLabel(quantity)} ${of}`;
+}
+
+/** The two parts of such a name: the quantity, and "of M1" or "in amp" as safe HTML. */
+export function nameParts(name: string): { readonly quantity: string; readonly of?: string } {
+  const at = name.lastIndexOf('.');
+  const quantity = name.slice(at + 1);
+  if (at < 0) return { quantity };
+  const joins = nodeOfName(quantity) === undefined ? 'of' : 'in';
+  return { quantity, of: `${joins} ${escapeHtml(name.slice(0, at))}` };
 }
 
 /**

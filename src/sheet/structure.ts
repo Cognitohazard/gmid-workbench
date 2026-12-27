@@ -37,7 +37,7 @@ import {
 } from './flat';
 import { formsOf, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
-import { balanceLaws, isOfPart, lineLaw, quantityLaw } from './laws';
+import { balanceLaws, lineLaw, quantityLaw } from './laws';
 import { add, atomPoly, factorsOf, mul, picked, scale, type Poly } from './linear';
 import {
   chooseWithSearches,
@@ -1003,11 +1003,8 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
     b.laws.set(id, law ?? lawOf(currents ?? Object.values(binds), over));
   };
   for (const [id, how] of plan.shares) noteLaw(id, how);
-  for (const [id, { at, binds }] of plan.currents) {
-    // Its node follows from the other currents there, so a typed current alone shows none.
-    const others = Object.values(binds).filter(isOfPart);
-    noteLaw(id, { at, binds, currents: others.length ? [id, ...others] : [] });
-  }
+  for (const [id, { at, binds }] of plan.currents)
+    noteLaw(id, { at, binds, currents: [id, ...Object.values(binds)] });
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
