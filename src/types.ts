@@ -516,42 +516,29 @@ export class SizingQuantityError extends Error {
   }
 }
 
+/** What a table reaches of a quantity over the gate voltages of one length. */
+export interface TableReach {
+  /** The lowest and the highest value. */
+  readonly held: readonly [number, number];
+  readonly L: number;
+  /** The gm/ID at the lowest and at the highest value. */
+  readonly gmId?: readonly [number, number];
+  /** The other quantity that is stated, where it sets how large the transistor is and so what the table reaches. */
+  readonly beside?: string;
+}
+
+/** No gate voltage gives a quantity the value that it has to have. */
 export class LookupRangeError extends LookupError {
   override name = 'LookupRangeError';
   constructor(
     readonly key: string,
     readonly target: number,
-    readonly min: number,
-    readonly max: number,
-    readonly L: number,
+    readonly reach: TableReach,
   ) {
-    super(`inverse lookup: ${key} ${target} out of range [${min}, ${max}] for L=${L}`);
-  }
-
-  /**
-   * The same failure expressed in a quantity `scale` times smaller — for a caller that
-   * inverted an internally rescaled target (a per-width density) and must report the number
-   * its own caller actually asked for. Rebuilt through the constructor, so there is one
-   * wording for both.
-   */
-  rescaled(scale: number): LookupRangeError {
-    return new LookupRangeError(
-      this.key,
-      this.target / scale,
-      this.min / scale,
-      this.max / scale,
-      this.L,
-    );
+    const [min, max] = reach.held;
+    super(`inverse lookup: ${key} ${target} out of range [${min}, ${max}] for L=${reach.L}`);
   }
 }
-
-/** The wording of `LookupRangeError`'s message, with the failing quantity as capture 1 and the
- *  target and the reachable [min, max] as captures 2-4 — for a caller that can only see the
- *  message, because the typed error was flattened into a string before reaching it. Lives beside
- *  the constructor above so the two are edited together: a reworded message that left this
- *  behind would silently stop matching. Anyone holding the error itself should read its fields
- *  instead. */
-export const LOOKUP_RANGE_MESSAGE = /inverse lookup: (id|gm) (\S+) out of range \[(\S+), (\S+)\]/;
 
 /**
  * A bias axis, or the length, that a device was not sized at. Either its table does not sweep the
@@ -583,13 +570,11 @@ export interface AxisGap {
  * path below it (`pair`, `amp.load`). The sizer, which does not know the device's name, leaves it
  * empty for its caller to fill.
  */
-export interface OutsideTable {
+export interface OutsideTable extends Partial<TableReach> {
   readonly device: string;
   readonly quantity: string;
   readonly asked: number;
   readonly held: readonly [number, number];
-  /** The length that `held` is for, where the table holds another range at another length. */
-  readonly L?: number;
   /** The voltage is that of the channel, which has its source at the drain of the drawing. */
   readonly isExchanged?: true;
 }

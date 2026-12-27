@@ -24,7 +24,7 @@ import {
   treeCheckResults,
   withoutRange,
   rangePoints,
-  solvedValuesIn,
+  solutionIn,
   withParams,
 } from './types';
 import type {
@@ -228,7 +228,7 @@ export function sheetSensitivities(
       : incompleteReason(res.items);
   const base = at({});
   // A search can have several solutions, and a small step must not go from one to another.
-  const near = solvedValuesIn(base);
+  const near = solutionIn(base);
   const baseOutside = outsideIn(base);
   if (baseOutside.length) {
     return dead(

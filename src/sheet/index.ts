@@ -713,4 +713,4 @@ export {
   type StructureSet,
   type StructureUnknown,
 } from './graph';
-export { widthInvariant, type UnknownKind } from './meaning';
+export type { UnknownKind } from './meaning';

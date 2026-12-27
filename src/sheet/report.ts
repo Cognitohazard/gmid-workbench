@@ -39,7 +39,14 @@ import {
   type CircuitLevel,
   type UnreadMember,
 } from './circuit';
-import { lineText, otherValueLines, structureMessage, textOf, untriedLine } from './describe';
+import {
+  lineText,
+  otherTransistorLines,
+  otherValueLines,
+  structureMessage,
+  textOf,
+  untriedLine,
+} from './describe';
 import { boundsIn, type SheetBounds } from './directions';
 import { gatesTo, lawBehind, namesAt } from './laws';
 import { turnedAt } from './against';
@@ -111,6 +118,7 @@ import {
   GROUND,
   OWN_DEVICE,
   PATH_SEP,
+  gateId,
   childPath,
   engineSolved,
   failedParams,
@@ -1011,6 +1019,12 @@ export class Report {
       for (const w of level.names?.notes ?? []) say(w);
       for (const message of notes)
         say({ rule: 'sheet-givens', severity: 'warning', message, location: 'givens' });
+      const { others } = this.sizingOf(level) ?? {};
+      const hasGoal = (this.pass.of.circuit.top.at as LinedSheet).goal !== 'none';
+      const lines = others ? otherTransistorLines(others, hasGoal) : [];
+      const message = lines.map(lineText).join(' ');
+      if (message)
+        say({ rule: 'sheet-other-value', severity: 'info', message, location: 'givens' });
       return;
     }
     const reading =
@@ -1175,7 +1189,10 @@ export class Report {
     const scope = sheetScope(this.pass.of.circuit.tree, level, values);
     // The tolerance that a search leaves is no part of a required zero.
     const hasSettled = !structure && !imposed && (solve?.kind ?? 'settled') === 'settled';
+    // A value to find that is only a name for a quantity of a transistor asks nothing of the circuit.
+    const finds = new Set(at.params.flatMap((p) => (p.open === 'find' ? [p.name] : [])));
     const required = Object.entries(stated).flatMap(([name, right]): RequiredValue[] => {
+      if (splitProvide(name) && finds.has(right)) return [];
       const [a, b] = [name, right].map((x) => evalScalar(x, values, scope, () => {}, name) ?? NaN);
       const difference = a - b;
       if (!Number.isFinite(difference)) return [];
@@ -1189,7 +1206,12 @@ export class Report {
   /** The sizing of the transistor of a level, with what leaves a quantity from the circuit without a
    *  number (SizingReport.unread). */
   private sizingOf({ path, line }: CircuitLevel): SizingReport | undefined {
-    const report = this.pass.sized.get(path)?.report;
+    const { report, others } = this.pass.sized.get(path) ?? {};
+    const values = this.on.others?.values.get(gateId(path));
+    if (report && others && values?.length) {
+      const more = this.on.others?.moreOf?.has(gateId(path)) ? { hasMore: true as const } : {};
+      return { ...report, others: { stated: others.stated, values, ...more } };
+    }
     if (report?.given === undefined || line?.states[report.given]) return report;
     const { cell } = this.pass.of.order;
     const read = [...(this.statement(path, report.given)?.cells.values() ?? [])];

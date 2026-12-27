@@ -4,21 +4,13 @@
 // depends on what (structure.ts) are made from it. Pure; zero DOM.
 
 import {
-  parse,
-  type ExprNode,
   namesOf,
   nodeCapacitanceName,
   nodeOfCapacitance,
   nodeOfName,
   nodeVoltageName,
 } from '../expr';
-import {
-  BASE_KEYS,
-  DERIVED_QUANTITIES,
-  PER_WIDTH_KEYS,
-  SIZING_SCALARS,
-  TABLE_AFFIX,
-} from '../namespace';
+import { PER_WIDTH_KEYS, TABLE_AFFIX } from '../namespace';
 import { CONSTANTS } from '../constants';
 import {
   GROUND,
@@ -49,88 +41,6 @@ import { entryLeftOut, hasParts, nodesIn, wireAt } from './flat';
 import { capacitanceId } from './voltages';
 
 export type UnknownKind = 'param' | 'equation' | 'device' | 'node' | 'component' | 'capacitance';
-
-type Degree = number | null; // null: a sum of unlike degrees, read as width-dependent
-
-/** The width degree of an expression over the base namespace: a per-width base is degree one, a
- *  voltage or a constant zero; products add, quotients subtract, a sum of unlike degrees is
- *  `null`. Degree zero is width-invariant. */
-function degree(n: ExprNode): Degree {
-  switch (n.type) {
-    case 'Literal':
-      return 0;
-    case 'Identifier':
-      return PER_WIDTH_KEYS.has(n.name) ? 1 : 0;
-    case 'UnaryExpression':
-      return degree(n.argument);
-    case 'BinaryExpression': {
-      const a = degree(n.left);
-      const b = degree(n.right);
-      if (a === null || b === null) return null;
-      switch (n.operator) {
-        case '*':
-          return a + b;
-        case '/':
-          return a - b;
-        case '+':
-        case '-':
-          return a === b ? a : null;
-        case '^':
-          if (n.right.type === 'Literal' && typeof n.right.value === 'number')
-            return a * n.right.value;
-          return a === 0 && b === 0 ? 0 : null;
-        default:
-          return a === 0 && b === 0 ? 0 : null;
-      }
-    }
-    case 'CallExpression': {
-      const args = n.arguments.map(degree);
-      if (args.some((d) => d === null)) return null;
-      const ds = args as number[];
-      const name = n.callee.type === 'Identifier' ? n.callee.name : '';
-      if (name === 'sqrt') return ds[0] / 2;
-      if (name === 'abs' || name === 'min' || name === 'max' || name === 'par')
-        return ds.every((d) => d === ds[0]) ? ds[0] : null;
-      return ds.every((d) => d === 0) ? 0 : null;
-    }
-    case 'ConditionalExpression': {
-      const a = degree(n.consequent);
-      const b = degree(n.alternate);
-      return a !== null && a === b ? a : null;
-    }
-  }
-}
-
-const INVARIANCE = new Map<string, boolean>();
-
-/**
- * Whether a device quantity is width-invariant: a terminal voltage, a ratio of per-width
- * quantities, a sizing scalar. Read off the namespace — a derived quantity's own definition
- * decides — so a quantity added there is classed without a list here. A name the namespace does
- * not know (a pass-through column) is read as width-dependent, the safe direction: it then reads
- * the width, and a loop through it is reported rather than missed.
- */
-export function widthInvariant(q: string): boolean {
-  const hit = INVARIANCE.get(q);
-  if (hit !== undefined) return hit;
-  let out: boolean;
-  if (q === 'W' || PER_WIDTH_KEYS.has(q)) out = false;
-  else if (BASE_KEYS.has(q) || META_PUBLISHED.has(q)) out = true;
-  else if ((SIZING_SCALARS as readonly string[]).includes(q)) out = true;
-  else {
-    const def = DERIVED_QUANTITIES.find((d) => d.key === q);
-    if (!def) out = false;
-    else {
-      try {
-        out = degree(parse(def.expr)) === 0;
-      } catch {
-        out = false;
-      }
-    }
-  }
-  INVARIANCE.set(q, out);
-  return out;
-}
 
 /** One place of the tree where names are read: a sheet, or a transistor line. */
 export interface Level extends Place {

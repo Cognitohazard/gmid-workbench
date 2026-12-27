@@ -382,11 +382,11 @@ describe('a range end the data or the sheet cannot speak for', () => {
     const [lo, hi] = evaluateSheet(doc, dev).rangeEnds!;
     expect(lo.verdict?.verdict).toBe('undetermined');
     expect(lo.error).toMatch(
-      /^Transistor M1 asks for a drain current of 1\u00a0fA\. The table holds drain currents from /,
+      /^I_D of transistor M1 is 1\u00a0fA\. At L = .+ and this W the table has at least .+, at gm\/ID /,
     );
     expect(hi.verdict?.verdict).toBe('undetermined');
     expect(hi.error).toMatch(
-      /^Transistor M1 asks for a drain current of 1\u00a0A\. The table holds drain currents from /,
+      /^I_D of transistor M1 is 1\u00a0A\. At L = .+ and this W the table has at most .+, at gm\/ID /,
     );
     expect(outsideIn(hi).map((r) => r.quantity)).toEqual(['id']);
   });

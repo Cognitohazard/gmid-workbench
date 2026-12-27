@@ -31,6 +31,9 @@ import {
   withAddresses,
   imposedIn,
   childPath,
+  gateId,
+  sizedDevices,
+  solutionIn,
   solvedValuesIn,
   engineSolved,
   lastSolveFailure,
@@ -379,7 +382,10 @@ function imposedWarnings(
     location: 'params',
   });
   const used = imposedIn(res);
-  const unused = Object.keys(imposed).filter((n) => !used.includes(n));
+  // A gate voltage only tells which transistor is meant, where several have what a line states.
+  const isGate = (n: string): boolean =>
+    sizedDevices(res).some((x) => n === gateId(`${x.device}${PATH_SEP}`));
+  const unused = Object.keys(imposed).filter((n) => !used.includes(n) && !isGate(n));
   const them = (names: readonly string[]): string => (names.length > 1 ? 'them' : 'it');
   return [
     ...(used.length
@@ -654,7 +660,7 @@ function evaluateNode(
   if (opts.imposed || opts.perturb || opts.near || opts.parts)
     return { ...resultOf(first), ...listedIn(first) };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
-  const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
+  const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solutionIn(res));
   const supplied = (res: SheetResult): number | undefined => supplyCurrent(stated, res);
   const withSizes = (design: SheetResult): Sized | undefined => {
     if (!hasDesign(design.items ?? [])) return undefined;
@@ -667,12 +673,12 @@ function evaluateNode(
       first: solveTree(sized),
       resultOf: (solution) => resultOfSolution(sized, undefined, solution),
       solve: (parts) => solveTree({ ...sized, options: { ...sized.options, parts } }),
-      leaves: (res) => leavesPoint(sized.circuit, solvedValuesIn(res)),
+      leaves: (res) => leavesPoint(sized.circuit, solutionIn(res)),
       supplied,
       missedAt: (res, own) => statementsMissed(stated, own, res),
       beside: (point) => {
         const near = Object.fromEntries(
-          Object.entries(solvedValuesIn(design)).map(([id, own]) => {
+          Object.entries(solutionIn(design)).map(([id, own]) => {
             const there = valueAt(point, id);
             return [id, Number.isFinite(there) ? there : own];
           }),

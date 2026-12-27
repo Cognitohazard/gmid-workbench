@@ -51,7 +51,7 @@ describe('a node voltage that states no range', () => {
       }
       return nodes.length ? [file] : [];
     });
-    expect(searched).toHaveLength(23);
+    expect(searched).toHaveLength(22);
   });
 
   it('lands where each transistor is in its region, and else where it comes the closest to that', () => {
@@ -362,7 +362,7 @@ describe('a length that states no range', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve).toMatchObject({ kind: 'no-solution', unknown: 'L_d', from: 'table' });
     expect(r.solve && 'message' in r.solve ? r.solve.message : '').toMatch(
-      /^The tool found no L_d that meets M1\.W = 500\snm\. .* the lengths that the table holds\. Load a table that holds a wider range of lengths\.$/,
+      /^The tool found no L_d that meets V\(d\) = V_GS of transistor M1\. .* the lengths that the table holds\. Load a table that holds a wider range of lengths\.$/,
     );
   });
 });

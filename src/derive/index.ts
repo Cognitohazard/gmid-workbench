@@ -18,6 +18,7 @@ import type {
 import {
   BASE_KEYS,
   DERIVED_QUANTITIES,
+  OTHER_END,
   columnAffixedAs,
   isPassthroughKey,
   passthroughName,
@@ -386,6 +387,9 @@ export function derivedFrom(roots: readonly string[]): (name: string) => boolean
   return reads;
 }
 
+/** Whether a quantity is one of the drain or of the source, or is defined through one. */
+export const throughAnEnd = derivedFrom([...OTHER_END.keys()]);
+
 const throughGamma = derivedFrom(['gamma']);
 
 /**
@@ -507,3 +511,4 @@ export function deriveColumn(
 export * from './availability';
 export * from './capacitance';
 export * from './readernotes';
+export * from './width';

@@ -15,6 +15,7 @@ import {
   PATH_SEP,
   childPath,
   failedParams,
+  gateId,
   SIMPLIFICATION_NAMES,
   firstSimplification,
   type StartRefusal,
@@ -2758,10 +2759,13 @@ export interface Solution {
   /** The value that a search found, by the path of its param. */
   valueOf(param: string): number | undefined;
   /** Each part of a range in which a search could have landed on another value, with every other search where
-   *  it landed: of the searches that come after that of `after`, or of all. It reads the ends of the equal
+   *  it landed: of the searches that come after that of `after`, or of all. The gate voltages of other transistors
+   *  that have what a line states come before these (gateId). It reads the ends of the equal
    *  parts of each range (equalPoints). Of two values that are found together, it changes the outer one. A
    *  search that another one repeats, or that finds its value in a larger group, has none. */
   otherParts(after?: string): readonly (readonly [param: string, at: Range])[];
+  /** Whether another transistor has what a line states. */
+  readonly hasOtherGates: boolean;
   /** The same solution, with the other values of its searches. */
   withOthers(others: OtherSolutions): Solution;
   /** The range read for each solved param, by path (rangesOfTree). */
@@ -2990,10 +2994,21 @@ export function solveTree(run: Run): Solution {
       marginBetween: (...of) => marginBetween(on, ...of),
       marginOfDirection: (...of) => marginOfDirection(on, ...of),
     });
+    const gates = new Map(
+      [...at.sized].map(
+        ([
+          level,
+          {
+            report: { ok, vgs },
+          },
+        ]) => [gateId(level), ok ? vgs : undefined],
+      ),
+    );
     return {
       report,
-      valueOf: (param) => solvedAt(at, { id: param }),
-      otherParts: (after) => otherParts(on, steps, after),
+      valueOf: (param) => solvedAt(at, { id: param }) ?? gates.get(param),
+      otherParts: (after) => [...otherGates(at, after), ...otherParts(on, steps, after)],
+      hasOtherGates: [...at.sized.values()].some(({ others }) => others),
       withOthers: (others) => solutionOf({ ...on, others }, at),
       ranges: ctx.ranges,
       ...(ctx.points ? { points: ctx.points } : {}),
@@ -3020,6 +3035,18 @@ export function solveTree(run: Run): Solution {
     };
   };
   return solutionOf(ctx);
+}
+
+/** The gate voltages of the other transistors that have what a line states, in the order in which the transistors are
+ *  calculated: of those after that of `after`, or of all. */
+function otherGates({ sized }: Pass, after?: string): (readonly [string, Range])[] {
+  const all = [...sized].map(([level, { others }]) => ({ id: gateId(level), others }));
+  const from = all.findIndex(({ id }) => id === after);
+  // The searches come after the transistors.
+  if (after !== undefined && from < 0) return [];
+  return all
+    .slice(from + 1)
+    .flatMap(({ id, others }) => (others?.gates ?? []).map((v) => [id, [v, v]] as const));
 }
 
 /** The other parts that the searches of a solved circuit could have landed in (Solution.otherParts). A voltage

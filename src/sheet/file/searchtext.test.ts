@@ -319,11 +319,14 @@ describe('a number that a message quotes', () => {
     const said = [0.5, 0.9].map((gm) => {
       const { lines, findings } = read(gm);
       expect(findings).toEqual([]);
-      return reasonOf(evaluateSheet(lines!, table, devices))[0];
+      return linesIn(evaluateSheet(lines!, table, devices))
+        .map(lineText)
+        .join(' ');
     });
+    for (const line of said) expect(line).toContain(`Change ${name} to a value from `);
     expect(said).toEqual([
-      expect.stringContaining(` meets ${name} = 0.5 S.`),
-      expect.stringContaining(` meets ${name} = 0.9 S.`),
+      expect.stringMatching(/gm of transistor .*M1 is 0\.5\sS\./),
+      expect.stringMatching(/gm of transistor .*M1 is 0\.9\sS\./),
     ]);
   });
 });

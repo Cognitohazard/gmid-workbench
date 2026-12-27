@@ -80,8 +80,8 @@ describe('a target that no gate voltage meets', () => {
       const { verdict, items } = run(readSheet(file, design).lines!, [typical])[0];
       return verdictReason(verdict!, items!).map(lineText).join(' ');
     });
-    expect(said[0]).toMatch(/M1\.gm = 0\.5\sS/);
-    expect(said[1]).toMatch(/M1\.gm = 0\.9\sS/);
+    expect(said[0]).toMatch(/gm of transistor M1 is 0\.5\sS\./);
+    expect(said[1]).toMatch(/gm of transistor M1 is 0\.9\sS\./);
   });
 });
 

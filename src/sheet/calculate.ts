@@ -7,14 +7,13 @@
 // from the same order (report.ts). Pure; zero DOM.
 
 import { namesOf, nodeCapacitanceName, nodeVoltageName } from '../expr';
-import { compileExpr, DERIVED_FORMS } from '../derive';
-import { BINDABLE } from '../device';
+import { compileExpr, DERIVED_FORMS, widthInvariant } from '../derive';
 import type { CompiledExpr, Scope } from '../types';
 import type { Circuit, CircuitLevel } from './circuit';
 import { flatCircuit, nodesIn } from './flat';
 import { isLine, namesProvided, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
-import { idOf, widthInvariant, type NameMeaning } from './meaning';
+import { idOf, type NameMeaning } from './meaning';
 import {
   tarjan,
   type CircuitGraph,
@@ -32,7 +31,7 @@ import {
   type Sized,
   type Stated,
 } from './transistor';
-import { isConstantName, joinProvide, type CurrentPath } from './types';
+import { SIZING_QUANTITIES, gateId, isConstantName, joinProvide, type CurrentPath } from './types';
 import { refusalAt } from './units';
 import { nodeId } from './voltages';
 
@@ -141,7 +140,7 @@ const partOf = (name: string): 'point' | 'size' => (widthInvariant(name) ? 'poin
  *  names. The point reads none about its scale, except on a line that states nothing else to place it:
  *  the ratio of the two that it does bind then does. */
 function statedFor(part: 'whole' | 'point' | 'size', stated: readonly string[]): readonly string[] {
-  const binds = (n: string): boolean => (BINDABLE as readonly string[]).includes(n);
+  const binds = (n: string): boolean => SIZING_QUANTITIES.includes(n);
   const places = (n: string): boolean => n === 'id_w' || (binds(n) && widthInvariant(n));
   return part === 'point' && stated.some(places)
     ? stated.filter((n) => !binds(n) || widthInvariant(n))
@@ -393,6 +392,9 @@ function sumOf(src: string, terms: readonly Term[]): Reading {
 export interface Held {
   /** Params held at given values, by path, whatever gives them otherwise. */
   readonly imposed?: Readonly<Record<string, number>>;
+  /** The gate voltage that a transistor is taken near, by its path (gateId), where several have what its line states.
+   *  One of `imposed` counts too. */
+  readonly gates?: Readonly<Record<string, number>>;
   /** One small-signal property of one transistor taken larger: `device` is the level of it, as a
    *  path prefix. */
   readonly perturb?: Readonly<{ level: string; key: string; factor: number }>;
@@ -728,7 +730,8 @@ export class Calculation {
       const c = step.states.get(k);
       return c === undefined ? undefined : values[c];
     };
-    const { perturb, unresolved, withheld, loops } = this.held;
+    const { perturb, unresolved, withheld, loops, gates, imposed } = this.held;
+    const near = own(gates, gateId(step.level)) ?? own(imposed, gateId(step.level));
     const exchanged = this.held.exchanged?.get(step.level);
     const input = {
       table,
@@ -737,6 +740,7 @@ export class Calculation {
       bySimplification,
       isUnwired: this.circuit.tree.refused,
       isIdle: this.idle.has(step.level),
+      ...(near === undefined ? {} : { near }),
       ...(names ? { columns: names.columns } : {}),
       ...(perturb?.level === step.level
         ? { perturb: { key: perturb.key, factor: perturb.factor } }

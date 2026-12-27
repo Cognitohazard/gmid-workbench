@@ -341,8 +341,9 @@ describe('an item that gives no number', () => {
       status: 'withheld',
       on: [{ kind: 'device', path: ['in'], name: 'givens' }],
     });
-    // One cause, one failed item.
-    expect(res.items?.filter((i) => i.status === 'failed').map((i) => i.kind)).toEqual(['device']);
+    // The gm over the gm/ID is a current without the table, and it takes V(out) below ground.
+    const failed = res.items?.filter((i) => i.status === 'failed').map((i) => i.name);
+    expect(failed).toEqual(['V(out)', 'givens']);
     expectSound(res);
   });
 });

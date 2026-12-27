@@ -11,7 +11,6 @@
 
 import { LOGIC_WORDS } from '../../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES, FINGERS } from '../../namespace';
-import { BINDABLE } from '../../device';
 import {
   CHECK_OPS,
   ELEMENT_KINDS,
@@ -569,7 +568,6 @@ export const QUANTITIES: readonly string[] = [
     'gm_id',
     'id',
     'gm',
-    ...BINDABLE,
     ...[...BASE_QUANTITIES, ...DERIVED_QUANTITIES]
       .map((q) => q.key)
       .filter((k) => k !== 'l' && k !== 'w'),

@@ -14,7 +14,8 @@ import {
 } from './index';
 import { generateDemoDevice, offAtZeroVds, signedMirrorDemo, withColumns } from '../demo';
 import { interp1 } from '../grid';
-import { lookup, lookupByGmId } from '../lookup';
+import { sizeDevice } from '../device';
+import { lookup } from '../lookup';
 import { foldedDemo } from '../lookup/fold.fixtures';
 import { UT } from '../constants';
 import { andList, formatQuantity } from '../units';
@@ -358,7 +359,7 @@ describe('familyCurvesXY (X as an expression, parametric in a sweep)', () => {
     expect(foldedText('vds', [0.2, 1])).toMatch(/^At VDS = 200\u00a0mV and 1\u00a0V, several VGS/);
     expect(familyCurvesXY(folded, 'gm_id', 'id_w', 'vgs', null).warning).toMatch(/^Several VGS/);
     // The cursor reads the point the sizer sizes at.
-    const at = lookupByGmId(folded, 20, L).at.vgs;
+    const at = sizeDevice({ table: folded, L, gm_id: 20, id: 1e-5 }).vgs;
     expect(invertX(folded, 'gm_id', 20, 'vgs', { l: L })).toBeCloseTo(at, 9);
     expect(familyCurvesXY(dev, 'gm_id', 'id_w', 'vgs', 'l').warning).toBe('');
   });

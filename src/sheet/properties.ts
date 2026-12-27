@@ -19,7 +19,7 @@ import {
   devicesIn,
   outsideIn,
   sizedDevices,
-  solvedValuesIn,
+  solutionIn,
   treeCheckResults,
   withoutRange,
   type SheetResult,
@@ -109,7 +109,7 @@ export function devicePropertySensitivities(
     );
   if (!isComplete(base))
     return empty(`The sheet does not evaluate at its own values. ${incompleteReason(base.items)}`);
-  const imposed = solvedValuesIn(base);
+  const imposed = solutionIn(base);
 
   // Rows. The solved values are held, so they cannot move; a requirement whose two sides no
   // property moves is a requirement on voltages or regions, refused below once the probes show it.

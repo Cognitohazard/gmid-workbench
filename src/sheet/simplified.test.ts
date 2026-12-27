@@ -128,7 +128,7 @@ describe('a solved value near zero on the simplified circuit', () => {
         {
           simplifications: BARE,
           params: [sought('I', 1e-12, 1e-3, 'A')],
-          required: { 'M1.gm': gm },
+          required: { '2*M1.gm': 2 * gm },
           equations: [{ name: 'inv', expr: '1/I' }],
         },
       ),

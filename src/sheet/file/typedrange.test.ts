@@ -209,8 +209,13 @@ describe('the typed range of a quantity of a transistor', () => {
     const wide = (range: object): SheetResult =>
       run(
         amplifier('W1', 'm', range, {
-          required: { 'M1.gm': 1e-4 },
-          transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, id: 1e-5, W: 'W1' }],
+          imposed: { out: 0.4, in: 0.6 },
+          required: { 'M1.gm + M2.gm': 2e-4 },
+          transistors: ['M1', 'M2'].map((name) => ({
+            ...wired(name, 'n', 'out in gnd gnd'),
+            L: 5e-7,
+            W: 'W1',
+          })),
         }),
       );
     const why = 'because the tool has no range of its own for a width.';
@@ -221,7 +226,9 @@ describe('the typed range of a quantity of a transistor', () => {
     const small = wide({ min: 1e-9, max: 2e-9 });
     expect(small.verdict?.verdict).toBe('undetermined');
     expect(small.values.W1).toBeUndefined();
-    expect(reason(small)[0]).toMatch(/at any W1 that it tried, from 1\snm to 2\snm\.$/);
+    expect(reason(small)[0]).toMatch(
+      /^The tool found no W1 that meets M1\.gm \+ M2\.gm = 200\sµS\.$/,
+    );
   });
 });
 

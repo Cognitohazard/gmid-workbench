@@ -10,7 +10,7 @@ import { sizedDesign } from './sized';
 import { circuitGraph } from './structure';
 import type { StructureAssumption } from './types';
 import { decomposeGraph, type CircuitGraph } from './graph';
-import { widthInvariant } from './meaning';
+import { widthInvariant } from '../derive';
 import { runTrial as runSheet } from './trial.fixtures';
 
 /** Each sheet of the library, read once. */
@@ -459,7 +459,7 @@ const CENSUS: readonly string[] = [
   'stages/cs-amp-current-source-load [verify] solved 0; loops []; cycles 0; unresolved 0; order',
   'stages/cs-amp-diode-load [size] solved 0; loops []; cycles 0; unresolved 0; order',
   'stages/cs-amp-diode-load [verify] solved 0; loops []; cycles 0; unresolved 0; order',
-  'stages/cs-amp-resistive-load [size] solved 1; loops []; cycles 0; unresolved 0; order V(out)',
+  'stages/cs-amp-resistive-load [size] solved 0; loops []; cycles 0; unresolved 0; order',
   'stages/cs-amp-resistive-load [verify] solved 0; loops []; cycles 0; unresolved 0; order',
   'stages/sampling-switch [size] solved 0; loops []; cycles 0; unresolved 0; order',
   'stages/sampling-switch [verify] solved 0; loops []; cycles 0; unresolved 0; order',
@@ -489,7 +489,6 @@ const CENSUS_UNDER: Readonly<
     'otas/gain-boosted-cascode-ota [verify] solved 4; loops []; cycles 0; unresolved 0; order out_share V(ar) V(br) V(tail)',
     'otas/telescopic-cascode-ota [size] solved 5; loops []; cycles 0; unresolved 0; order V(a) V(ar) V(b) V(br) V(tail)',
     'otas/telescopic-cascode-ota [verify] solved 6; loops []; cycles 0; unresolved 0; order out_share V(ar) V(br) V(a) V(b) V(tail)',
-    'stages/cs-amp-resistive-load [size] solved 0; loops []; cycles 0; unresolved 0; order',
     'stages/source-follower [size] solved 0; loops []; cycles 0; unresolved 0; order',
     'stages/source-follower [verify] solved 0; loops []; cycles 0; unresolved 0; order',
   ],

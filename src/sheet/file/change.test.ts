@@ -237,6 +237,23 @@ describe('typing a value', () => {
     expect(made(typeValue(reached, ['required', 'V(out)'], ''))).toEqual(pair());
   });
 
+  it.each<[string, EntryPath, string, Partial<FileSheet>]>([
+    ['a gm/ID', gmId, 'M1.gm_id', {}],
+    ['a current', ['transistors', 0, 'id'], 'M1.id', {}],
+    ['a required voltage', ['required', 'V(x)'], 'V(x)', { required: { 'V(x)': null } }],
+  ])('keeps what the design says of %s whose number is cleared', (_, at, address, keys) => {
+    const range = { min: 6, max: 18 };
+    for (const others of [{ range }, { held: true as const }, { range, note: 'as laid out' }]) {
+      const p = saying(two, keys);
+      const typed = holding(p, { values: { [address]: { value: 12, ...others } } });
+      const cleared = made(typeValue(typed, at, ''));
+      expect(values(cleared)).toEqual({ [address]: others });
+      expect(made(typeValue(cleared, at, '12'))).toEqual(typed);
+    }
+    const alone = holding(saying(two, keys), { values: { [address]: 12 } });
+    expect(values(made(typeValue(alone, at, '')))).toBeUndefined();
+  });
+
   it('keeps a node held whose voltage is still to set', () => {
     const sizes = { 'V(vdd)': 1.8, 'R1.value': 1e4, 'M1.L': 1e-6 };
     const held = pair(

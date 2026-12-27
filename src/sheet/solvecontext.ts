@@ -41,7 +41,8 @@ import type { PointVoltages, StartIn } from './severalpoints';
 
 /** What a caller asks of the solve of a sheet. */
 export interface SolveOptions {
-  /** Where the run starts: the part of its range that the search of a param reads, by the param's path. Voltages
+  /** Where the run starts: the part of its range that the search of a param reads, by the param's path. For a
+   *  transistor, it is the gate voltage that it is taken near (gateId). Voltages
    *  that follow from known sizes are found together, and their ranges say which operating point is meant. A run
    *  that is given one looks for no other solution (chosenSolution). */
   parts?: StartIn;
@@ -267,13 +268,15 @@ export function calculationOf(
   { asked, circuit, gates, options }: Run,
   unfound: Iterable<string>,
 ): Calculation {
-  const { imposed, perturb } = options;
+  const { imposed, perturb, near, parts } = options;
+  const middles = [...(parts ?? [])].map(([id, [low, high]]) => [id, (low + high) / 2] as const);
   const unresolved = asked.resolveDevice?.ownDevice;
   return new Calculation(circuit, {
     withheld: new Set([...gates.withheld.keys(), ...[...unfound].map((id) => `p:${id}`)]),
     loops: gates.loops,
     exchanged: gates.exchanged,
     ...(imposed ? { imposed } : {}),
+    gates: { ...near, ...Object.fromEntries(middles) },
     ...(perturb
       ? {
           perturb: {

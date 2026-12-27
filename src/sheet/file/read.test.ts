@@ -375,7 +375,6 @@ describe('the names in a file', () => {
 });
 
 describe('what the calculation does not read yet', () => {
-  const M1 = { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
   it.each<[string, Partial<Record<keyof FileSheet, unknown>>, string[]]>([
     ['a goal', { goal: { min: 'M1.W' } }, ['goal']],
     ['a number of sigmas', { sigmas: 3 }, ['sigmas']],
@@ -383,11 +382,6 @@ describe('what the calculation does not read yet', () => {
       'the number of sigmas of one requirement',
       { checks: [{ id: 'c', kind: 'critical', lhs: 1, op: '>=', rhs: 0, sigmas: 4.5 }] },
       ['checks/0/sigmas'],
-    ],
-    [
-      'a quantity that no search starts from',
-      { transistors: [{ ...M1, vnth_m: 1e-8 }] },
-      ['transistors/0/vnth_m'],
     ],
     [
       'a measured equation',

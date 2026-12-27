@@ -4,7 +4,6 @@ import {
   sizeDevice,
   sizeableLengths,
   widthCopies,
-  OP_SELECTORS,
   mismatch,
   thermalNoise,
   integratedNoise,
@@ -25,11 +24,14 @@ import {
 } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { PHYS, GAMMA_DEFAULT } from '../constants';
-import { compileExpr, evalColumn, fallbackMessage } from '../derive';
+import { compileExpr, evalColumn, fallbackMessage, widthInvariant, widthPower } from '../derive';
 import { validate } from '../qa';
 import { ExprError } from '../types';
 import { demoCsvWith, importOne, ueffAt, withUeff } from '../import/passthrough.fixtures';
 import { columnOf } from '../read';
+
+/** Some quantities of a transistor: ratios, those that grow with the width, and those that fall with it. */
+const SCALED = ['gm_id', 'ft', 'gm_gds', 'vstar', 'gm', 'gds', 'cgg', 'ro', 'svth', 'vnth'];
 
 /** A known operating point: forward-lookup the demo at (L, vgs) to get a self-consistent (gm, id, gm/id). */
 function knownPoint(table: DeviceTable, L: number, vgs: number) {
@@ -856,14 +858,12 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
     expect(byVstar.W / byGmId.W).toBeCloseTo(1, 6);
   });
 
-  it('refuses two operating-point selectors, naming the two supplied and the remedy', () => {
-    const overDetermined = (): unknown => sizeDevice({ table, L, ft: 1e9, gm_id: 15 });
-    expect(overDetermined).toThrow(/both set the operating point/);
-    expect(overDetermined).toThrow(/gm_id and ft/);
-    expect(overDetermined).not.toThrow(/vstar/); // the two supplied, not the whole list
-    expect(overDetermined).toThrow(/\{gm, id, W\}/); // remedy is a SIZE quantity, never a selector
+  it('refuses two quantities that no width changes, and names them', () => {
+    expect(() => sizeDevice({ table, L, ft: 1e9, gm_id: 15 })).toThrow(
+      /ft and gm_id do not depend on W/,
+    );
     expect(() => sizeDevice({ table, L, gm_gds: 40, vstar: 0.2 })).toThrow(
-      /both set the operating point/,
+      /gm_gds and vstar do not depend on W/,
     );
   });
 
@@ -883,18 +883,17 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
     expect(sizeableLengths({ table, L, ft: absurd, id: 2e-5 })).toEqual([]);
   });
 
-  it('every operating-point selector is width-invariant — the property the bind rule rests on', () => {
-    // If a per-width quantity were ever added to OP_SELECTORS it would pin the operating
-    // point differently at every size, and the bind would silently size wrong. Scaling the
-    // current 7x must scale the width 7x and leave every selector untouched.
+  it('scales each quantity by the power of the width that its definition gives', () => {
     const pt = knownPoint(table, L, 0.6);
     const small = sizeDevice({ table, L, gm_id: pt.gm_id, id: pt.id });
     const big = sizeDevice({ table, L, gm_id: pt.gm_id, id: pt.id * 7 });
 
     expect(big.W / small.W).toBeCloseTo(7, 6);
-    for (const key of OP_SELECTORS) {
-      expect(big.quantities[key] / small.quantities[key]).toBeCloseTo(1, 9);
-    }
+    for (const key of SCALED)
+      expect(big.quantities[key] / small.quantities[key], key).toBeCloseTo(
+        7 ** widthPower(key)!,
+        9,
+      );
   });
 
   it('a stored column never shadows a derived target — the namespace definition wins', () => {
@@ -932,15 +931,19 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
     const e = caught as LookupRangeError;
     expect(e.key).toBe('ft');
     expect(e.target).toBe(target);
-    expect(e.L).toBe(L);
-    expect(e.min).toBeLessThan(e.max);
+    const { held, gmId, beside } = e.reach;
+    expect(e.reach.L).toBe(L);
+    expect(held[0]).toBeLessThan(held[1]);
     // The top of the range is the fT at the top of the vgs sweep on this slice.
     const vgsAxis = table.grid.axes.find((a) => a.name === 'vgs') as { values: Float64Array };
     const vgsTop = vgsAxis.values[vgsAxis.values.length - 1];
-    expect(e.max / lookup(table, { l: L, vgs: vgsTop }).values.ft).toBeCloseTo(1, 9);
+    const top = lookup(table, { l: L, vgs: vgsTop }).values;
+    expect(held[1] / top.ft).toBeCloseTo(1, 9);
+    expect(gmId![1] / top.gm_id).toBeCloseTo(1, 9);
+    // The size of the transistor changes nothing of it.
+    expect(beside).toBeUndefined();
 
-    // A width-first bind reports the gm the caller asked for, NOT the internal density
-    // target (gm·w0/W) the lookup actually inverted.
+    // Beside a width, the error has the gm that was asked for, and what the table reaches at that width.
     const w0 = table.meta.W as number;
     let wide: unknown;
     try {
@@ -951,6 +954,7 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
     expect(wide).toBeInstanceOf(LookupRangeError);
     expect((wide as LookupRangeError).key).toBe('gm');
     expect((wide as LookupRangeError).target).toBe(1e-12);
+    expect((wide as LookupRangeError).reach.beside).toBe('W');
   });
 
   it('sizes a signed PMOS table identically — magnitudes bind, the axis stays signed', () => {
@@ -1089,7 +1093,7 @@ describe('sizeDevice — a bound gate-source voltage', () => {
     const one = sizeDevice({ table: demo, L: demoL, vgs: 0.6, id: 2e-5 });
     const seven = sizeDevice({ table: demo, L: demoL, vgs: 0.6, id: 7 * 2e-5 });
     expect(seven.W / one.W).toBeCloseTo(7, 9);
-    for (const key of OP_SELECTORS) {
+    for (const key of SCALED.filter(widthInvariant)) {
       expect(Number.isFinite(one.quantities[key])).toBe(true);
       expect(seven.quantities[key] / one.quantities[key]).toBeCloseTo(1, 9);
     }
@@ -1172,9 +1176,9 @@ describe('sizeDevice — a bound gate-source voltage', () => {
     );
   });
 
-  it('is an operating-point selector, so it cannot be paired with another one', () => {
+  it('needs a quantity beside it that depends on W', () => {
     expect(() => sizeDevice({ table: gateTieAt(0), L: GT_L, vgs: 0.4, gm_id: 2 })).toThrow(
-      /both set the operating point/,
+      /vgs and gm_id do not depend on W/,
     );
     expect(() => sizeDevice({ table: gateTieAt(0), L: GT_L, vgs: 0.4 })).toThrow(/EXACTLY two/);
   });
@@ -1203,14 +1207,20 @@ describe('sizeDevice where one gm/ID has several gate voltages', () => {
   const L = table.grid.axes[0].values[0];
   const id = 1e-5;
 
-  it('sizes from the one nearest strong inversion, however gm/ID is given, and says so', () => {
+  it('sizes the narrowest one, however gm/ID is given, and lists the others', () => {
     const at = sizeDevice({ table, L, id, gm_id: 20 });
-    expect(at.warnings.join()).toMatch(/at 3 gate voltages.*the nearest to strong inversion/);
+    expect(at.others).toHaveLength(2);
     for (const q of [{ gm: 20 * id }, { vstar: 2 / 20 }]) {
       const r = sizeDevice({ table, L, id, ...q });
       expect(r.W / at.W).toBeCloseTo(1, 2);
-      expect(r.warnings).toEqual(at.warnings);
+      expect(r.others).toHaveLength(2);
     }
+    // The gate voltage of another one gives that one, which is wider.
+    const [second, third] = at.others.map((near) => sizeDevice({ table, L, id, gm_id: 20, near }));
+    expect(second.vgs).toBe(at.others[0]);
+    expect(second.gm_id).toBe(20);
+    expect(second.W).toBeGreaterThan(at.W);
+    expect(third.W).toBeGreaterThan(second.W);
     // The width grows smoothly with gm/ID up to where gm/ID turns back, near 22.5 1/V.
     let before = sizeDevice({ table, L, id, gm_id: 15 }).W;
     for (let g = 15.25; g < 22.5; g += 0.25) {
@@ -1221,14 +1231,12 @@ describe('sizeDevice where one gm/ID has several gate voltages', () => {
     }
   });
 
-  it('says so of a device placed there by another quantity, and calls no point the nearest', () => {
+  it('has no other one where a gate voltage or a current density is given', () => {
     for (const q of [{ vgs: 0.33 }, { id: lookup(table, { l: L, vgs: 0.33 }).values.id }]) {
       const r = sizeDevice({ table, L, W: table.meta.W!, ...q });
-      expect(r.warnings).toHaveLength(1);
-      expect(r.warnings[0]).toMatch(/at 3 gate voltages.*This device is at 330\u00a0mV\.$/);
+      expect(r.vgs).toBeCloseTo(0.33, 9);
+      expect([r.others, r.warnings]).toEqual([[], []]);
     }
-    // A device in deeper weak inversion that no gm/ID placed there has one bias point.
-    expect(sizeDevice({ table, L, W: table.meta.W!, vgs: 0.1 }).warnings).toEqual([]);
   });
 });
 
@@ -1266,16 +1274,15 @@ describe('sizeDevice where gm/ID hardly sets W', () => {
           expect(sizeDevice({ table: t, L: l, id: 1e-3, gm_id }).warnings).toEqual([]);
   });
 
-  it('gives no number at the top of gm/ID, and leaves a turn of gm/ID to its own warning', () => {
+  it('gives no number at the top of gm/ID, and says nothing at a turn of gm/ID', () => {
     const leaky = leakyDemo();
     const short = leaky.grid.axes[0].values[0];
     const [, top] = gmIdRange(leaky, short);
     expect(sizeDevice({ table: leaky, L: short, id, gm_id: top }).warnings).toEqual([
       'At gm/ID 28.8, several widths fit. Set W and ID instead.',
     ]);
-    const folded = sizeDevice({ table: foldedDemo(), L, id, gm_id: 22.2 }).warnings;
-    expect(folded).toHaveLength(1);
-    expect(folded[0]).toMatch(/at 3 gate voltages/);
+    const folded = sizeDevice({ table: foldedDemo(), L, id, gm_id: 22.2 });
+    expect([folded.warnings, folded.others.length]).toEqual([[], 2]);
   });
 });
 

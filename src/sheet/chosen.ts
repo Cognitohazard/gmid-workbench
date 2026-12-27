@@ -192,7 +192,7 @@ export function chosenSolution(
       ? res
       : besideUntried({ res, solution }, choice, { ...choice, untried });
   };
-  const own = isHeld || hasOne ? resultOf(first) : undefined;
+  const own = isHeld || (hasOne && !first.hasOtherGates) ? resultOf(first) : undefined;
   const { res, solution }: Taken = first.points
     ? atPoint(choice, first.points)
     : own && (isHeld || !standingOf(own.items ?? []).misses.length)
@@ -606,9 +606,16 @@ export function atValues(
     t.misses[0] ??
     noNumberAt(t.res.items ?? [], one.open) ??
     (several.includes(t) ? { kind: 'several-points' } : undefined);
-  const widths = widthsIn(one.res);
-  const hasOtherSizes = ({ res }: Tried): boolean =>
-    [...widthsIn(res)].some(([device, W]) => !isSameValue(W, widths.get(device) ?? W));
+  const sized = new Map(sizedDevices(one.res).map((x) => [x.device, x]));
+  /** The transistors of another design that differ from those of the one that is taken. */
+  const devicesOf = ({ res }: Tried): Pick<OtherValue, 'devices'> => {
+    if (choice.isOneCircuit(res, one.res)) return {};
+    const devices = sizedDevices(res).filter((x) => {
+      const { W, vgs } = sized.get(x.device) ?? x;
+      return !isSameValue(x.W, W) || !isSameValue(x.vgs, vgs);
+    });
+    return devices.length ? { devices } : {};
+  };
   /** The other values of `param`, beside the design in all other searches, the nearest one first. */
   const besides = (param: string): OtherValue[] => {
     const own = one.solution.valueOf(param) ?? NaN;
@@ -618,8 +625,7 @@ export function atValues(
         const value = t.solution.valueOf(param);
         if (value === undefined) return [];
         const breaks = breaksAt(t);
-        const sizes = hasOtherSizes(t) ? ({ hasOtherSizes: true } as const) : {};
-        return [{ value, ...(breaks ? { breaks } : {}), ...sizes }];
+        return [{ value, ...(breaks ? { breaks } : {}), ...devicesOf(t) }];
       })
       .sort((a, b) => Math.abs(a.value - own) - Math.abs(b.value - own));
   };
@@ -629,10 +635,6 @@ export function atValues(
   });
   return { res: choice.resultOf(solution), solution };
 }
-
-/** The width of each transistor of a result that has one, by its path. */
-const widthsIn = (res: SheetResult): ReadonlyMap<string, number> =>
-  new Map(sizedDevices(res).map(({ device, W }) => [device, W]));
 
 /** Whether two values that a search found are one, within the accuracy of a search. */
 const isSameValue = (a: number, b: number): boolean =>

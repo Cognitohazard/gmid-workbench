@@ -3,6 +3,7 @@
 // them. They hold the wiring and the names in each expression, and no table and no value. An unknown has
 // the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
 
+import { quantitiesIn, widthInvariant } from '../derive';
 import { FINGERS } from '../namespace';
 import { isSupply } from '@gmid/circuit-drawing';
 import { nodeOfName } from '../expr';
@@ -37,17 +38,10 @@ import {
   type PartEntry,
   type TransistorLine,
 } from './lines';
-import {
-  COORDINATES,
-  partsOf,
-  SheetNames,
-  widthInvariant,
-  type Level,
-  type TableNames,
-} from './meaning';
+import { COORDINATES, partsOf, SheetNames, type Level, type TableNames } from './meaning';
 import { decomposeGraph, reach, type StructureGraph } from './graph';
 import { expressionSites } from './sites';
-import { nodesOn, type SheetVar, GROUND, type DeviceNodes } from './types';
+import { nodesOn, SIZING_QUANTITIES, type SheetVar, GROUND, type DeviceNodes } from './types';
 import { problemAt, type ExpressionProblem } from './units';
 import { capacitanceId, nodeId } from './voltages';
 
@@ -83,7 +77,14 @@ export interface Relation {
   readonly node?: string;
   /** What adds up to the capacitance of a node, which the engine adds up by itself. */
   readonly parts?: readonly NodePart[];
+  /** Whether a transistor on its nodes states it beside its width. */
+  readonly isOfSized?: true;
 }
+
+/** Whether a statement is what a circuit has to give, so that the circuit is there without it: an entry in `required`,
+ *  or a quantity of a transistor that also states its width. */
+export const isRequired = ({ at, isOfSized }: Relation): boolean =>
+  at?.list === 'required' || isOfSized === true;
 
 /** What gives the voltage of a node: the balance of its currents, something outside the sheet, which
  *  feeds it or drives the gates on it, another node that parts without a current join it to, or a part
@@ -761,20 +762,9 @@ export class Relations {
     }
   }
 
-  /** The table of a transistor, which gives its current at its size and its voltages. The circuit alone
-   *  gives the current of one that carries none. */
-  private current(lv: Level): void {
-    const of = `d:${lv.path}`;
-    const id = `${of}id`;
-    const point = ['W', 'L', ...VOLTAGES].map((q) => `${of}${q}`);
-    const reads = [id, ...(this.idle.has(lv) ? [] : point)];
-    this.laws.push({ id: `t:${id}`, reads, gives: [id, `${of}W`] });
-  }
-
   /** What the line of a transistor states, and what stands in for its nodes where it has none. */
   private transistor(lv: Level, line: TransistorLine, isCircuit: boolean): void {
     for (const q of [...COORDINATES, 'gm_id']) this.quantity(lv, q);
-    this.current(lv);
     // Without a current, only what the table gives at V_DS = 0 needs the width.
     if (this.idle.has(lv)) this.quantity(lv, 'gds');
     for (const [key, said] of Object.entries(line.states)) {
@@ -795,7 +785,10 @@ export class Relations {
       }
       const is = this.is(this.quantity(lv, key), expr, from, false);
       // The designer states the size at the first placement, so a second one has nothing to clear.
-      if (line.placed === undefined) this.statements.push({ id, ...is, at });
+      const isOfSized =
+        this.placed.has(lv) && !!line.states.W && key !== 'W' && SIZING_QUANTITIES.includes(key);
+      if (line.placed === undefined)
+        this.statements.push({ id, ...is, at, ...(isOfSized && { isOfSized }) });
       else this.laws.push({ id, ...is });
       if (isOfPoint(key)) this.isPoint(expr, from, false);
     }
@@ -808,29 +801,42 @@ export class Relations {
       this.known.push({ id: `s:${id(q)}`, reads: [id(q)] });
   }
 
-  /** The table gives each other quantity at the size and the voltages. A gm/ID gives a V_GS or a length,
-   *  and no voltage of the drain or the body, because it hardly changes with these. */
+  /**
+   * The table gives each quantity at the length and the voltages. What grows with the width comes as a ratio to the
+   * I_D, which is an unknown of its own such as `d:M1.gds/id`, and that of gm is the gm/ID. The definitions of the
+   * namespace join these. So two of gm, I_D and gm/ID give the third one at any drain voltage, and a gm/ID with an f_T
+   * says nothing of the size. A transistor without a current has the ratio to its width instead.
+   *
+   * A gm/ID gives a V_GS or a length, and no voltage of the drain or the body, because it hardly changes with these.
+   */
   private table(lv: Level, all: ReadonlySet<string>): void {
-    const { path } = lv;
-    const [L, vgs, ...others] = ['L', ...VOLTAGES].map((q) => `d:${path}${q}`);
-    for (const q of all) {
-      if (COORDINATES.includes(q)) continue;
-      const id = `d:${path}${q}`;
-      if (q === FINGERS) {
-        const gives = [id, `d:${path}W`];
-        this.laws.push({ id: `t:${id}`, reads: gives, gives });
-        continue;
-      }
-      if (q === 'gm' && !this.idle.has(lv)) {
-        // It is the current times gm/ID, so two of the three give the third one.
-        const gives = [id, `d:${path}gm_id`, `d:${path}id`];
-        this.laws.push({ id: `t:${id}`, reads: gives, gives });
-        continue;
-      }
-      const gives = [id, ...(widthInvariant(q) ? [] : [`d:${path}W`])];
-      const point = q === 'gm_id' ? [L, vgs] : [L, vgs, ...others];
-      this.laws.push({ id: `t:${id}`, reads: [...gives, ...point], gives });
-    }
+    const of = (q: string): string => `d:${lv.path}${q}`;
+    const size = this.idle.has(lv) ? 'W' : 'id';
+    const point = ['L', ...VOLTAGES].map(of);
+    const seen = new Set(['L', ...VOLTAGES]);
+    const law = (gives: readonly string[], reads: readonly string[] = []): void =>
+      void this.laws.push({ id: `t:${gives[0]}`, reads: [...gives, ...reads], gives });
+    /** What the length and the voltages alone give of a quantity. */
+    const ratio = (q: string): string =>
+      widthInvariant(q) ? q : q === 'gm' && size === 'id' ? 'gm_id' : `${q}/${size}`;
+    const add = (q: string): void => {
+      if (seen.has(q)) return;
+      seen.add(q);
+      if (q === FINGERS) return law([of(q), of('W')]);
+      if (q === 'gm_id') return law([of(q)], point.slice(0, 2));
+      const parts = quantitiesIn(q);
+      parts.forEach(add);
+      // The definition of a resistance or of a noise power reads what the transistor has at its size.
+      if (!widthInvariant(q) && parts.length) return law([of(q)], parts.map(of));
+      if (q === size) return;
+      // The circuit alone gives the current of a transistor that carries none.
+      if (q === 'id') return law([of(q)]);
+      if (!widthInvariant(q)) law([of(q), of(size)], [of(ratio(q))]);
+      if (ratio(q) === 'gm_id') return add('gm_id');
+      const ratios = parts.filter((part) => part !== size).map((part) => of(ratio(part)));
+      law([of(ratio(q))], parts.length ? ratios : point);
+    };
+    all.forEach(add);
   }
 }
 

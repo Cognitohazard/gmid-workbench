@@ -4,6 +4,7 @@
 // declaration says. One graph says what depends on what (structure.ts), with the names that the
 // tables give, and everything that asks about dependence reads that graph. Pure; zero DOM.
 
+import { widthInvariant } from '../derive';
 import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
 import { noTableMessage } from './describe';
@@ -12,6 +13,7 @@ import {
   belowOf,
   isLine,
   namesProvided,
+  lineSizedFrom,
   partWord,
   placeOf,
   readsScalar,
@@ -28,10 +30,9 @@ import {
 import { axesOf, typedNumber, type Placed } from './forms';
 import { statesWiring } from './flat';
 import { docExpressions } from './sites';
-import { hasEnd } from './relations';
+import { hasEnd, hasRange } from './relations';
 import { type CircuitGraph, reach } from './graph';
-import { isSetByGm, treeOf, SheetTree } from './structure';
-import { widthInvariant } from './meaning';
+import { SheetTree } from './structure';
 import type { NotReadData, UnresolvedDevice } from './states';
 import { tableNames, type TableNames } from './transistor';
 import { netlistRefused } from './validate';
@@ -45,6 +46,7 @@ import {
   splitProvide,
   structureOrigin,
   type SimplificationName,
+  type SheetVar,
 } from './types';
 
 /** How a caller names a device binding in a sentence: the binding as a sheet stores it, in, and
@@ -414,7 +416,7 @@ export function openCircuit(asked: Asked): Circuit {
  * A sheet from a file where each operating point that the tool finds is what the circuit gives. A file
  * states `gm_id: g` with `g` to find. The line is then calculated as one that leaves out its
  * gm/ID, and `g` is the gm/ID that the transistor has. A second line that states `g` follows the first one.
- * A line that states its gm gives its current in the same way, where that needs no search.
+ * A line that states another quantity gives its current in the same way, where the current has no range to search.
  * A value that a requirement reads follows from that requirement, so it stays as it is. So does one of
  * `kept`, by their paths: a value that the run sets, or one that is searched for in its typed range.
  */
@@ -434,26 +436,30 @@ export function withPointsRead(doc: LinedSheet, kept: readonly string[] = []): L
   );
   const stays = new Set(kept);
   const sides = Object.entries(doc.required ?? {}).flat();
-  // A requirement on a gm reads the gm/ID of the transistor too (openOf in structure.ts).
-  const points = doc.transistors.flatMap((line) =>
-    isSetByGm(line) && sides.some((side) => side.trim() === joinProvide(line.name, 'gm'))
-      ? (line.states.gm_id?.expr ?? [])
-      : [],
-  );
-  const required = namesBehind(doc, [...sides, ...points]);
-  const from = new Map<string, { line: string; quantity: string }>();
-  const gives = ({ states }: TransistorLine, q: string, name: string): boolean =>
-    q === 'id'
-      ? !!states.gm && !treeOf(doc).graph.searched.flat().includes(name)
-      : q !== 'L' && widthInvariant(q);
-  for (const { name, open } of doc.params) {
+  const required = namesBehind(doc, sides);
+  const from = new Map<string, { readonly line: string; readonly quantity: string }>();
+  /** What the line of a transistor states beside a quantity to set it. */
+  const beside = (line: TransistorLine, q: string): string[] =>
+    lineSizedFrom(line).filter((other) => other !== q);
+  /** Whether a transistor gives a quantity that grows with its width, from what its line states beside it. A value with
+   *  a range is searched for there instead. */
+  const givesScaled = (line: TransistorLine, q: string, p: SheetVar): boolean =>
+    !hasRange(p) && beside(line, q).some((other) => other !== 'W' && !widthInvariant(other));
+  for (const p of doc.params) {
+    const { name, open } = p;
     if (open !== 'find' || required.has(name) || stays.has(name)) continue;
-    for (const line of doc.transistors) {
+    const readers = doc.transistors.flatMap((line) => {
       const quantity = Object.keys(line.states).find(
-        (q) => line.states[q]?.expr.trim() === name && gives(line, q, name),
+        (q) =>
+          line.states[q]?.expr.trim() === name &&
+          q !== 'L' &&
+          (widthInvariant(q) || givesScaled(line, q, p)),
       );
-      if (quantity && !from.has(name)) from.set(name, { line: line.name, quantity });
-    }
+      return quantity ? [{ line: line.name, quantity, by: beside(line, quantity).length }] : [];
+    });
+    // One that states something beside the value gives it, and the others follow.
+    const giver = readers.find(({ by }) => by > 0) ?? readers[0];
+    if (giver) from.set(name, giver);
   }
   const leavesOut = (line: TransistorLine): TransistorLine => {
     const own = [...from.values()].filter((x) => x.line === line.name);
@@ -517,7 +523,12 @@ export function withSearches(asked: Asked): LinedSheet {
       isLine(b) || !b.doc ? b : { ...b, doc: within(b.doc, `${path}${b.name}${PATH_SEP}`) },
     );
     const others = doc.params.filter((p) => !found.some(({ name }) => name === p.name));
-    return found.length ? { ...below, params: [...others, ...found] } : below;
+    // Designs with other numbers share the list, and each has its own value of the design point.
+    const own = found.map((p) => {
+      const inDesign = doc.params.find(({ name }) => name === p.name)?.inDesign;
+      return inDesign === p.inDesign ? p : { ...p, inDesign };
+    });
+    return found.length ? { ...below, params: [...others, ...own] } : below;
   };
   const out = within(asked.doc, '');
   if (out !== asked.doc) {

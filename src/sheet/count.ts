@@ -37,10 +37,11 @@ import {
 } from './relations';
 import { flatCircuit, openSwitchesAt, wireAt, type FlatUnknown } from './flat';
 import { oneTerminalNodes } from './nodes';
+import { withPointsRead } from './circuit';
 import { decomposeGraph, reach } from './graph';
 import { partsOf, type Level, type SheetNames, type TableNames } from './meaning';
 import { SheetTree } from './structure';
-import { PATH_SEP, isMadeName } from './types';
+import { PATH_SEP, isMadeName, isNeeded } from './types';
 import { nodeId } from './voltages';
 
 export type { StatementPlace } from './relations';
@@ -192,10 +193,12 @@ function countOf(
   // The calculation searches for some of the values to find. A sheet that is not complete has no list of them
   // yet, so the statements that are there tell which ones need a search.
   const isComplete = !(toSet.length || conflicts.length || unread.length || all.unsupported.length);
-  const whole = new SheetTree(sheet, { columns });
+  let whole: SheetTree | undefined;
   const isSearched = (id: string): boolean => {
     if (isComplete)
-      return whole.graph.searched.flat().includes(partsOf(id).path + partsOf(id).name);
+      return (whole ??= new SheetTree(withPointsRead(sheet), { columns })).graph.searched
+        .flat()
+        .includes(partsOf(id).path + partsOf(id).name);
     if (without.has(settledBy(id))) return false;
     const loop = reach([id], (u) => settledBy(u)?.reads);
     return !followsIn(loop, id, relations, all.points);
@@ -787,14 +790,27 @@ interface Giver {
 
 const bestFirst = (a: Giver, b: Giver): number => a.rank - b.rank || a.far - b.far;
 
-/** The statements that can give a value, the best one first: what the design must reach, and then what a
- *  transistor states about itself. A length and a tie to another transistor come later, and a voltage
- *  that a feedback loop holds comes last. */
+/** Whether a statement takes its number from a value, as a field that has only the name of the value does. A quantity
+ *  of a transistor that follows from the value and another one, such as an I_D that is a share of a current, is what
+ *  the design must reach. */
+const takes = ({ at, reads, said = [] }: Relation, id: string): boolean => {
+  if (at!.list === 'required' || !reads.includes(id)) return false;
+  const { expr, binds } = said.at(-1)!;
+  return (
+    at!.list !== 'transistors' || at!.key === 'L' || at!.key === 'W' || binds[expr.trim()] === id
+  );
+};
+
+/** The statements that can give a value, the best one first. What the design must reach comes first, also as a gm or
+ *  another quantity of a transistor that grows with its width. The other quantities of a transistor come next, then a
+ *  length and a tie to another transistor, and last a voltage that a feedback loop holds. */
 function giversOf(id: string, all: Relations, { settledBy, wayFrom }: Settled): Giver[] {
   const rankFor = (r: Relation): number => {
     const { list, key } = r.at!;
     if (list === 'required') return isHeld(r.at!, all) ? 3 : 0;
-    return list === 'transistors' && key !== 'L' && !isTie(r) ? 1 : 2;
+    if (r.reads.includes(id)) return 0;
+    if (list !== 'transistors' || key === 'L' || isTie(r)) return 2;
+    return isNeeded(key!) ? 0 : 1;
   };
   const by = settledBy(id);
   const out: Giver[] = [];
@@ -803,10 +819,7 @@ function giversOf(id: string, all: Relations, { settledBy, wayFrom }: Settled): 
   for (let far = 1; left.length && ends.size; far++) {
     const next = left.filter(({ reads }) => reads.some((u) => ends.has(u)));
     left = left.filter((r) => !next.includes(r));
-    // A transistor that has the value in one of its fields takes it from there.
-    const giving = next.filter(
-      (r) => all.statements.includes(r) && (r.at!.list === 'required' || !r.reads.includes(id)),
-    );
+    const giving = next.filter((r) => all.statements.includes(r) && !takes(r, id));
     out.push(...giving.map((r) => ({ r, rank: rankFor(r), far })));
     ends = new Set(next.flatMap(({ reads }) => reads));
   }

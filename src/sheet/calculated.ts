@@ -2,7 +2,13 @@
 // number of each part. The equations are those of the order of calculation, so the one in a result is the
 // one that was evaluated, and only its names are those of a sheet file. Pure; zero DOM.
 
-import { definitionAt, derivedFrom, fallbacksWhereRead, type FallbackNote } from '../derive';
+import {
+  definitionAt,
+  derivedFrom,
+  fallbacksWhereRead,
+  widthInvariant,
+  type FallbackNote,
+} from '../derive';
 import { sizingEquations } from '../device';
 import { CONSTANT_UNITS } from '../constants';
 import { parse } from '../expr';
@@ -21,8 +27,8 @@ import { capacitancesIn } from './capacitance';
 import { sidesOf } from './checks';
 import type { CircuitLevel } from './circuit';
 import { REF } from './flat';
-import { FINGER, againstDrawing } from './lines';
-import { idOf, nameInFile, partsOf, widthInvariant } from './meaning';
+import { FINGER, againstDrawing, statedCurrent } from './lines';
+import { idOf, nameInFile, partsOf } from './meaning';
 import type { SheetTree } from './structure';
 import { isOfDrawing, ofChannel, placedBy, type Sized } from './transistor';
 import {
@@ -263,10 +269,16 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
   const id = `d:${path}${name}`;
   const cell = states.get(name);
   const step = cell === undefined ? undefined : order.givenBy.get(cell);
-  if (step?.kind === 'statement') {
-    const isWritten = line.states[name]?.expr === step.reading.src;
-    const ends = isWritten ? undefined : ENDS_OF[name];
-    const law = isWritten ? undefined : ends ? KVL : lawOf(pass, id);
+  // A current that the gm and the gm/ID of the line give is no statement of the sheet.
+  const isMade = name === 'id' && !line.states.id;
+  const known = [...states.keys()].filter((q) => !(isMade && q === 'id'));
+  const { channel } = pass.sized.get(path)?.report ?? {};
+  const src = sizingEquations(known, !!channel).get(name);
+  const stated = name === 'id' ? statedCurrent(line) : line.states[name];
+  const isWritten = step?.kind === 'statement' && stated?.expr === step.reading.src;
+  const ends = isWritten ? undefined : ENDS_OF[name];
+  const law = isWritten ? undefined : ends ? KVL : lawOf(pass, id);
+  if (step?.kind === 'statement' && !(isWritten && src !== undefined)) {
     return (
       (ends && !step.reading.names.length && betweenNodes(pass, level, ends)) ||
       byReading(pass, id, step.reading, law, isWritten ? 'expression' : 'size')
@@ -283,8 +295,6 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
   if (name === 'vds' && line.diode === true) return own({ kind: 'law', ...KVL }, 'vgs');
   if (pass.sized.get(path)?.report.id === 0 && ZERO_AT_REST.has(name))
     return own({ kind: 'law', ...NO_CURRENT }, '0');
-  const { channel } = pass.sized.get(path)?.report ?? {};
-  const src = sizingEquations([...states.keys()], !!channel).get(name);
   if (src !== undefined) return own({ kind: 'size' }, src);
   // What the line leaves out is no read of the table.
   return ['L', 'vsb', 'vds'].includes(name) ? undefined : readOf(pass, level, states, name);
@@ -355,7 +365,8 @@ function readOf(
     sized.report,
   );
   // No name stands for the gm of a metre of width.
-  const first = namespaceUnit(by.quantity) === undefined ? (by.ratio ?? []) : [by.quantity];
+  const isNamed = namespaceUnit(by.quantity) !== undefined;
+  const first = by.pair ?? (isNamed ? [by.quantity] : (by.ratio ?? []));
   const isDiode = line!.diode === true;
   const isScaled = !widthInvariant(name) && namespaceUnit(name) !== undefined;
   const place = [...first, 'L', ...(isDiode ? [] : ['vds']), 'vsb', ...(isScaled ? ['W'] : [])];

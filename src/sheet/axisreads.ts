@@ -88,12 +88,7 @@ export interface TypedOutside {
   readonly quantity: string;
   readonly value: number;
   /** The transistors that read it outside their tables, each with the range that its table holds. */
-  readonly reads: readonly {
-    readonly device: string;
-    readonly held: readonly [number, number];
-    /** The length that `held` is for, over every voltage of the table (OutsideTable.L). */
-    readonly L?: number;
-  }[];
+  readonly reads: readonly Omit<OutsideTable, 'quantity' | 'asked'>[];
   /** The range that all those tables hold; absent where they share no value. */
   readonly held?: readonly [number, number];
   /** For a length typed without its prefix: the length that was meant, which all of them hold. */
@@ -111,25 +106,21 @@ export function typedOutside(
 ): TypedOutside[] {
   const tree = treeOf(doc);
   const found = new Map<string, TypedOutside>();
-  const read = (path: readonly string[], o: OutsideTable): void => {
+  const read = (path: readonly string[], { quantity, asked, ...reach }: OutsideTable): void => {
     const lv = tree.levels.get(path.map((b) => b + PATH_SEP).join(''));
-    const by = lv && setterOf(tree, lv, o.quantity).typed;
+    const by = lv && setterOf(tree, lv, quantity).typed;
     if (!by) return;
-    const id = `${by.at.path}${by.param} ${o.quantity}`;
-    const { held: ofTable, L } = o;
-    const reads = [
-      ...(found.get(id)?.reads ?? []),
-      { device: path.join('.'), held: ofTable, ...(L === undefined ? {} : { L }) },
-    ];
+    const id = `${by.at.path}${by.param} ${quantity}`;
+    const reads = [...(found.get(id)?.reads ?? []), { ...reach, device: path.join('.') }];
     const lo = Math.max(...reads.map((r) => r.held[0]));
     const hi = Math.min(...reads.map((r) => r.held[1]));
     const held = lo <= hi ? ([lo, hi] as const) : undefined;
-    const meant = held && o.quantity === 'l' ? meantLength(o.asked, held) : undefined;
+    const meant = held && quantity === 'l' ? meantLength(asked, held) : undefined;
     found.set(id, {
       path: chainOf(by.at).map((m) => m.name),
       param: by.param,
-      quantity: o.quantity,
-      value: o.asked,
+      quantity,
+      value: asked,
       reads,
       ...(held ? { held } : {}),
       ...(meant !== undefined ? { meant } : {}),

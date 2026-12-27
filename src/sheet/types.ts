@@ -23,12 +23,13 @@ import type { LinedSheet, OffSwitch, Place, TransistorLine } from './lines';
 import {
   compileExpr,
   metaScalars,
+  widthInvariant,
+  widthPower,
   type FallbackNote,
   type NoiseSource,
   type ReaderNote,
 } from '../derive';
 import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
-import { BINDABLE } from '../device';
 import type { SlopeEnd } from '../read';
 import { namesOf } from '../expr';
 import { CONSTANTS } from '../constants';
@@ -238,17 +239,41 @@ export const engineCheck = (
  *  rather than
  *  dying on the sizer's extra-axis error because a hand-copied list went stale.
  *
- *  vgs stays out even though the givens may now name it, and the exclusion is load-bearing: a
- *  bias axis is SLICED before sizing, which would collapse the very axis the sizing works
- *  along and leave nothing to place an operating point on. vgs reaches GIVENS_KEYS as a
- *  BINDABLE selector instead, and is consumed by sizeDevice — never by applyGivensBias. */
+ *  A bias axis is sliced before the sizing. `vgs` stays out, because the sizing finds the transistor along it. A
+ *  sheet that states a V_GS gives it to the sizing as one of its two quantities (SIZING_QUANTITIES). */
 export const BIAS_AXES: readonly string[] = BASE_QUANTITIES.filter(
   (q) => q.axis && q.key !== 'vgs' && q.key !== 'l',
 ).map((q) => q.key);
 
-/** The quantities that a sheet may state for a transistor besides `L`: those that size it, and its
- *  voltages. */
-export const GIVENS_KEYS: ReadonlySet<string> = new Set<string>([...BINDABLE, ...BIAS_AXES]);
+/** The quantities that can set a transistor beside its length and its drain and body voltages, which is each one that a
+ *  table gives. Where a transistor states more of them than it needs, the first ones of this order set it. */
+export const SIZING_QUANTITIES: readonly string[] = [
+  ...new Set([
+    ...['gm_id', 'vgs', 'W', 'id', 'gm'],
+    ...[...BASE_QUANTITIES, ...DERIVED_QUANTITIES]
+      .map((q) => q.key)
+      .filter((k) => !['l', 'w', ...BIAS_AXES].includes(k) && widthPower(k) !== undefined),
+  ]),
+];
+
+const RANK: ReadonlyMap<string, number> = new Map(SIZING_QUANTITIES.map((q, i) => [q, i]));
+
+/** The quantities that set a transistor on its table, of the ones that it states: at most two, and at most one of them
+ *  is a quantity that the width does not change. The circuit has to meet each other one. */
+export function sizedFrom(stated: Iterable<string>): string[] {
+  const known = new Set(stated);
+  // A current over a width says nothing beside the two.
+  if (known.has('W') && known.has('id')) known.delete('id_w');
+  const all = [...known].filter((q) => RANK.has(q)).sort((a, b) => RANK.get(a)! - RANK.get(b)!);
+  const free = all.find(widthInvariant);
+  const scaled = all.filter((q) => !widthInvariant(q));
+  return free === undefined ? scaled.slice(0, 2) : [free, ...scaled.slice(0, 1)];
+}
+
+/** Whether a quantity that a transistor states is one that the design has to reach, such as a gm. It grows with the
+ *  width, and it is neither the width nor the current. */
+export const isNeeded = (q: string): boolean =>
+  RANK.has(q) && q !== 'W' && q !== 'id' && !widthInvariant(q);
 
 /**
  * Whether a transistor states its drain voltage: as `vds`, or by its gate on its drain. One that does not
@@ -594,12 +619,12 @@ export const META_PUBLISHED: ReadonlySet<string> = new Set(
   Object.keys(sheetScalars({ W: 1, temp: 27 })),
 );
 
-/** Every name a sized device puts in its sheet's scope: the namespace quantities, the selectors,
- *  what the sizer adds beside them (SIZING_SCALARS), and the table's own scalars. */
+/** Every name a sized device puts in its sheet's scope: the namespace quantities, its width, what the sizer adds
+ *  beside them (SIZING_SCALARS), and the table's own scalars. */
 export const DEVICE_NAMES: ReadonlySet<string> = new Set([
   ...BASE_KEYS,
   ...DERIVED_QUANTITIES.map((d) => d.key),
-  ...BINDABLE,
+  'W',
   ...SIZING_SCALARS,
   ...META_PUBLISHED,
 ]);
@@ -1330,6 +1355,8 @@ export interface SizingReport {
   Wf?: number;
   vgs: number;
   id: number;
+  /** The other transistors that have the two quantities that set this one. */
+  others?: OtherTransistors;
   /** The lowest and the highest gm/ID that the table gives at this length and at the voltages the
    *  device is read at. Present on a sizing that succeeded. */
   gmIds?: readonly [number, number];
@@ -1803,7 +1830,8 @@ export interface SolveRange {
   note: string;
 }
 
-/** Another value of a solved param at which its relation holds (SolveRange.others). */
+/** Another value of a solved param at which its relation holds (SolveRange.others), or another transistor that has
+ *  what a line states (SizingReport.others). Its value is then the gate voltage. */
 export interface OtherValue {
   value: number;
   /** What does not hold there: a transistor is outside the region that it must be in, an ideal current source
@@ -1812,8 +1840,17 @@ export interface OtherValue {
    *  this holds, something has no number there that has one in the design, or the circuit can also be at
    *  another operating point. */
   breaks?: Miss | NoNumberAt | { kind: 'several-points' };
-  /** A transistor has another size there. */
-  hasOtherSizes?: true;
+  /** The transistors that differ there, where it is another design. Absent where it is another operating point of the
+   *  same circuit. */
+  devices?: readonly SizedTransistor[];
+}
+
+/** The other transistors that have the quantities that set one, with the numbers of these. */
+export interface OtherTransistors {
+  readonly stated: Readonly<Record<string, number>>;
+  readonly values: readonly OtherValue[];
+  /** There are more of them, which were not calculated. */
+  readonly hasMore?: true;
 }
 
 /** What has no number at one of several solutions. */
@@ -2046,20 +2083,24 @@ export interface SizedTransistor {
   readonly device: string;
   readonly W: number;
   readonly L: number;
+  readonly vgs: number;
   /** The quantities that its table gave (SheetBlockReport.point). Absent for a block of a run that did not
    *  keep them (RunOptions.operatingPoint). */
   readonly point?: Record<string, number>;
 }
 
 /** Every transistor that the run `base` sized. */
-export function sizedDevices(base: SheetResult): SizedTransistor[] {
+export function sizedDevices(base: Pick<SheetResult, 'blocks'>): SizedTransistor[] {
   const out: SizedTransistor[] = [];
   const walk = (reports: readonly SheetBlockReport[] | undefined, path: string): void => {
     for (const rep of reports ?? []) {
       const at = childPath(path, rep.name);
       const { sizing, point } = rep;
       if (sizing?.ok)
-        out.push({ device: at, W: sizing.W, L: sizing.L, ...(point ? { point } : {}) });
+        out.push({
+          ...{ device: at, W: sizing.W, L: sizing.L, vgs: sizing.vgs },
+          ...(point ? { point } : {}),
+        });
       walk(rep.blocks, at);
     }
   };
@@ -2084,6 +2125,21 @@ export function solvedValuesIn(
   walk(res.blocks, '');
   return out;
 }
+
+/** The gate voltage of a transistor among the values that a run found, by the path of the transistor as a prefix:
+ *  `M1.vgs`. It tells which transistor was taken where several have what the line states. */
+export const gateId = (level: string): string => `${level}vgs`;
+
+/** Every solved value of one evaluation's tree (solvedValuesIn), with the gate voltage of each transistor. They say
+ *  which solution of the sheet the evaluation is, so another one can stay at it. */
+export const solutionIn = (
+  res: Pick<SheetResult, 'solved' | 'blocks'>,
+): Readonly<Record<string, number>> => ({
+  ...solvedValuesIn(res),
+  ...Object.fromEntries(
+    sizedDevices(res).map(({ device, vgs }) => [gateId(`${device}${PATH_SEP}`), vgs]),
+  ),
+});
 
 /** Every solved param imposed at a given value anywhere in one evaluation's tree (see
  *  SheetResult.imposed), by path as EvaluateOptions.imposed keys it. */

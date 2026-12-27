@@ -90,8 +90,8 @@ describe('the size of a transistor that gives no number', () => {
       'names the two statements that both set the operating point',
       sheet({ transistors: [{ ...M1, ft: 1e9 }] }),
       [
-        'One of ft of M1, gm/ID of M1, the source-body voltage of M1, L of M1 and the drain-source voltage of M1 is one too many, because the others already give it. ' +
-          'Remove ft of M1, or another one of them.',
+        'One of gm/ID of M1, ft of M1, the source-body voltage of M1, L of M1 and the drain-source voltage of M1 is one too many, because the others already give it. ' +
+          'Remove gm/ID of M1, or another one of them.',
       ],
     ],
   ]);
