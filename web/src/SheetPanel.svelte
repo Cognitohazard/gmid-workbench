@@ -401,8 +401,8 @@
   );
 
   // ── The Sensitivity tab: how the design moves with each choice, and how far each choice can go.
-  /** The check that the line under the title names first, and where it is read: what the design misses,
-   *  or its tightest requirement. */
+  /** The check that the line under the title names first, and where it is read: what the design misses at the
+   *  operating point that the sheet shows, or its tightest requirement there. */
   const firstCheck = $derived.by((): FirstCheck | undefined => {
     const [miss] = missed;
     const first = (id: string, { rangeEnd }: ErrorPoint): FirstCheck => ({
@@ -410,7 +410,7 @@
       rangeEnd,
       key: rangeEnd === undefined ? id : `${rangeEnd}${RANGE_END_SEP}${id}`,
     });
-    if (miss?.fails) return first(keyOf(miss.ref), miss.at);
+    if (miss?.fails && !miss.otherPoint) return first(keyOf(miss.ref), miss.at);
     return verdict.tightest && first(verdict.tightest.id, verdict.tightest);
   });
   const choices = choiceHost({
@@ -497,9 +497,10 @@
     ...findWords,
     checks: result ? treeCheckResults(result) : new Map<string, CheckResult>(),
   });
-  /** The first critical requirement that is missed, as the map names it. */
+  /** The first critical requirement that is missed, as the map names it. The map reads the operating point that
+   *  the sheet shows. */
   const missedLabel = $derived.by(() => {
-    const miss = missed.find((m) => m.critical);
+    const miss = missed.find((m) => m.critical && !m.otherPoint);
     return miss && checkLabelOf(shownSheet, keyOf(miss.ref));
   });
 

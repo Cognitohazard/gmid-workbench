@@ -63,6 +63,8 @@ import type {
   DesignVerdict,
   DidNotSettleData,
   NoPointData,
+  NearPoint,
+  WithNearPoint,
   SeveralPointsData,
   FailsData,
   HeldVoltage,
@@ -1349,7 +1351,7 @@ export function nearProofLine(v: Verdict, where?: string): Line {
 export function noPointLine(v: Verdict): Line | undefined {
   const causes = v.failed.map(({ cause }) => cause);
   const several = causes.find((c) => c.kind === 'several-points');
-  if (several) return severalPointsClause(several.data);
+  if (several) return several.data.near ? undefined : severalPointsClause(several.data);
   const point = causes.find((c) => c.kind === 'no-point' || heldIn(c).length);
   if (!point || !v.failed.every((f) => f.kind === 'search' && f.cause.kind !== 'outside-range'))
     return undefined;
@@ -1446,9 +1448,24 @@ const severalPointsClause = (d: Omit<SeveralPointsData, 'members'>): Line =>
     ? t`another operating point is possible`
     : t`${String(d.points)} operating points${notTakenClause(d)}`;
 
-/** Why the voltages of a circuit are not known, where it has several operating points or can have several. */
+/** What another operating point misses by less than the error of the tables. */
+const nearPointClause = ({ misses }: NearPoint): Line =>
+  misses.length === 1
+    ? withinErrorClause(misses[0])
+    : t`${andLines(misses.map(missName))} miss by less than the error of the table`;
+
+/** Where the other point is: its first voltage that tells the two apart. */
+export const nearPointText = ({ near, members }: WithNearPoint): Line =>
+  t`at another operating point, ${unknownName(members[0])} = ${quantityText(near.at, 'V')}`;
+
+/** Why the voltages of a circuit are not known, where it has several operating points or can have several, or why
+ *  the tables leave one of them open. */
 const severalPointsText = (d: SeveralPointsData): Line[] => {
-  const { onlyAt, members } = d;
+  const { onlyAt, members, near } = d;
+  if (near)
+    return [
+      t`At another operating point, with ${unknownName(members[0])} = ${quantityText(near.at, 'V')}, ${nearPointClause(near)}.`,
+    ];
   const at =
     onlyAt === undefined ? [] : t`, at ${unknownName(members[0])} = ${quantityText(onlyAt, 'V')}`;
   if (!d.untried) return [t`The circuit has ${severalPointsClause(d)}${at}.`];
@@ -1482,9 +1499,12 @@ export function notTakenClause(d: Omit<SeveralPointsData, 'members'>): Line {
  *  Undefined where more than this is missing. If only one of them passes, a further requirement would not lead the
  *  search there. */
 export const choosesText = (d: Omit<SeveralPointsData, 'members'>, on: Line): Line | undefined =>
-  d.unknown || isOtherNeeded(d) || d.points > MOST_POINTS || d.passing?.fits === 1
+  !d.near && (d.unknown || isOtherNeeded(d) || d.points > MOST_POINTS || d.passing?.fits === 1)
     ? undefined
-    : t`Add a requirement on ${on} to choose one.`;
+    : capitalized(t`${chooseHint(on)}.`);
+
+/** The requirement that chooses one of several operating points. A near one misses it clearly, or it passes. */
+export const chooseHint = (on: Line): Line => t`add a requirement on ${on} to choose one`;
 
 /** How far the input of a feedback loop can move the voltage that the loop has to hold. */
 function atEndsLine({ path, name, by, atEnds }: NonNullable<NoPointData['held']>[number]) {
@@ -2879,6 +2899,20 @@ function withinLine({
 /** Whether a requirement that fails misses by less than the error of the table. */
 const isBorderline = (data: FailsData): boolean => isWithinTableError({ kind: 'fails', data });
 
+/** What an item that misses is called: a requirement, or a typed value that does not hold at another operating point. */
+const missName = (f: FailedAt): Line =>
+  isTypedMiss(f) ? t`the typed ${typedName(f)}` : itemName(f);
+
+/** Whether a miss is that of a typed value (statementsMissed). */
+export const isTypedMiss = ({ kind }: ItemRef): boolean => kind === 'value';
+
+/** The name of a typed value: `gm/ID of M1`, `drain current of M1` or `V(out)`. */
+export function typedName({ path, name }: ItemRef): Line {
+  const sheet = path.map((p) => p + PATH_SEP).join('');
+  const { what, of } = placeWords({ sheet, list: 'required', name });
+  return of === undefined ? [nm(what)] : t`${QUANTITY_WORDS[what]?.one ?? nm(what)} of ${nm(of)}`;
+}
+
 /** That a requirement fails, or that it misses by less than the error of the table. */
 const failsClause = (d: FailsData): string =>
   isBorderline(d) ? 'misses by less than the error of the table' : 'fails';
@@ -3916,11 +3950,15 @@ export function withinErrorClause(f: FailedAt): Line {
   const by = 'by less than the error of the table';
   switch (f.cause.kind) {
     case 'fails':
-      return t`${itemName(f)} ${failsClause(f.cause.data)}`;
+      return t`${missName(f)} ${failsClause(f.cause.data)}`;
     case 'outside-range':
       return t`${itemName(f)} misses its range ${by}`;
     case 'impossible':
       return t`${itemName(f)} misses what the circuit can take ${by}`;
+    case 'several-points':
+      return f.cause.data.near
+        ? t`${nearPointClause(f.cause.data.near)} at another operating point`
+        : withheldClause(pointerTo(f));
     default:
       return t`${withheldClause(pointerTo(f))}, but the error of the table allows one`;
   }

@@ -1796,6 +1796,9 @@ export type Miss =
 /** A transistor that is not in its stated region. */
 export type RegionMiss = Extract<Miss, { kind: 'region' }>;
 
+/** A value that is off by an amount that has an error. */
+export type MeasuredMiss = Extract<Miss, { kind: 'range' | 'requirement' }>;
+
 /** What holds at several operating points of one circuit. */
 export interface PointsStanding {
   /** At how many of them everything holds, and whether a region alone fails at each of the others. Absent where
@@ -1833,6 +1836,10 @@ export interface ListedPoint {
   readonly supplyCurrent?: number;
   /** What does not hold there. Absent where the sheet was not calculated at this point. */
   readonly misses?: readonly Miss[];
+  /** The items that fail there, where another point is the only one at which everything holds. If each of them
+   *  misses by less than the error of the tables, the tables do not say which of the two the design has
+   *  (borderline.ts). Absent where something else decides against this point. */
+  readonly toCompare?: readonly Item[];
 }
 
 /**

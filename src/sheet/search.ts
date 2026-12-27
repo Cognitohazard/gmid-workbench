@@ -2708,6 +2708,8 @@ export interface Solution {
   /** The items that miss at this operating point and that another one can meet, by their key, and why that is not
    *  known. */
   readonly openMisses?: { readonly items: ReadonlySet<string>; readonly cause: Cause };
+  /** Another operating point is still to be compared with the error of the tables (ListedPoint.toCompare). */
+  readonly toCompare?: true;
   /** Where the searches of the top sheet started, where the simplified circuit gave them a start. */
   readonly start?: Start;
   /** Where the top sheet settled: the slope of each param's relation at its root (tolOf), and the

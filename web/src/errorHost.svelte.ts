@@ -62,10 +62,18 @@ export interface ErrorHostOpts {
   missesOnly?: boolean;
 }
 
+/** What the marks of a check read of it. */
+type ShownCheck = Pick<
+  CheckResult,
+  'id' | 'lhsValue' | 'rhsValue' | 'rawMargin' | 'status' | 'region' | 'transistor'
+>;
+
 /** A point of a run: a condition, and the end of the operating range where it is one. */
 export interface ErrorPoint {
   readonly key: ConditionKey;
   readonly rangeEnd?: string;
+  /** The place of the operating point in its list, where it is not the one that the sheet shows. */
+  readonly listed?: number;
 }
 
 /** What a number is, for its mark: its name as safe HTML, and how it is written. */
@@ -121,7 +129,7 @@ interface Asked extends ErrorPoint {
 const pointId = ({ key, rangeEnd }: ErrorPoint): string =>
   `${conditionKeyId(key)}|${rangeEnd ?? ''}`;
 const askedId = (a: Asked): string =>
-  `${pointId(a)}|${'value' in a.of ? a.of.value : `${a.of.side} ${a.of.check}`}`;
+  `${pointId(a)}|${a.listed ?? ''}|${'value' in a.of ? a.of.value : `${a.of.side} ${a.of.check}`}`;
 
 export interface ErrorHost {
   readonly state: ErrorState;
@@ -150,7 +158,7 @@ export interface ErrorHost {
   check(
     place: string,
     point: ErrorPoint | undefined,
-    check: CheckResult,
+    check: ShownCheck,
     as: Marked,
     worst?: ErrorPoint & { readonly check: CheckResult },
   ): CheckMarks;
@@ -283,8 +291,11 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     if (!asked && !part) estimator.release();
   });
 
-  const errorsAt = (point: ErrorPoint | undefined): PointTableErrors | undefined =>
-    point && now?.points.get(pointId(point));
+  const errorsAt = (point: ErrorPoint | undefined): PointTableErrors | undefined => {
+    const errors = point && now?.points.get(pointId(point));
+    if (point?.listed === undefined) return errors;
+    return errors?.others?.find((e) => e.listed === point.listed);
+  };
 
   function mark(
     place: string,

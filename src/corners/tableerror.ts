@@ -20,6 +20,7 @@ import { fixTable } from '../series';
 import {
   changeWith,
   errorOf,
+  atListed,
   errorsAt,
   noErrors,
   type CheckTableError,
@@ -126,8 +127,9 @@ export function tableErrorDevice(
     ...options,
     partly: true,
   });
-  const point = pointOf(run, errors.rangeEnd);
-  if (!design || !point) return undefined;
+  const shown = pointOf(run, errors.rangeEnd);
+  if (!design || !shown) return undefined;
+  const point = errors.listed === undefined ? shown : atListed(shown, errors.listed);
   const change = changeWith(design, point, of, { axis, by: mostly.by });
   return causeOf(change(mostly.devices), reads, ({ device }) => change([device]));
 }

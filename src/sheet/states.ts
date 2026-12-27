@@ -508,6 +508,22 @@ export interface SeveralPointsData extends PointsStanding {
   /** The sheet still has its numbers, at the only operating point that was found or at the one at which its sizes
    *  were found. */
   readonly hasNumbers?: true;
+  /** The sheet has its numbers at the only point at which everything holds. This is another one, which misses that
+   *  by less than the error of the tables. */
+  readonly near?: NearPoint;
+}
+
+/** Several operating points of which one is a near one. */
+export type WithNearPoint = SeveralPointsData & Required<Pick<SeveralPointsData, 'near'>>;
+
+/** An operating point that the tables cannot tell from one at which everything holds. */
+export interface NearPoint {
+  /** Its place in the list of the operating points. */
+  readonly point: number;
+  /** The voltage of the first of the members there [V]. */
+  readonly at: number;
+  /** What misses there, each with its error. */
+  readonly misses: Verdict['failed'];
 }
 
 /** That a circuit with fixed sizes has no operating point with the error of the tables, or that this error can give
@@ -760,7 +776,8 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   'outside-range': ['value', 'search'],
   // On a transistor, that the typed values contradict each other. On a value, the voltage of a node.
   impossible: ['value', 'device'],
-  fails: ['requirement'],
+  // On a value, that a typed value does not hold at another operating point of the circuit (ListedPoint.toCompare).
+  fails: ['requirement', 'value'],
 };
 
 /** Whether a cause may occur on an item of this kind (OCCURS_ON). */
@@ -779,9 +796,14 @@ export interface Fallback {
 /** What an item that is ok carries. A value or a device: the quantities computed by a fallback. A
  *  search: where it landed, the range and where it came from, whether the root lay in the range
  *  searched first, and whether it was found by repeated searches and verified. A requirement: its
- *  sides, its margin, whether the margin is narrow, and whether it sits exactly on its limit. */
+ *  sides, its margin, whether the margin is narrow, and whether it sits exactly on its limit. The sheet:
+ *  whether another operating point can still leave its verdict open. */
 export type Attributes =
-  | { readonly kind: 'sheet' }
+  | {
+      readonly kind: 'sheet';
+      /** Another operating point is not compared with the error of the tables yet (ListedPoint.toCompare). */
+      readonly toCompare?: true;
+    }
   | { readonly kind: 'value' | 'device'; readonly fallbacks?: readonly Fallback[] }
   | {
       /** A value to find that the run imposed at a given one instead of finding it. The point evaluated is
@@ -1083,7 +1105,8 @@ export type MissedRequirement = AtEnd<
 /** Whether a verdict can still change once its misses are compared with the error of the table. */
 export interface Compared {
   /** The verdict is non-compliant, and each miss that decides it still waits for that comparison: a requirement
-   *  that fails, or a found value outside its range. It can still become borderline, or undetermined. */
+   *  that fails, or a found value outside its range. It can still become borderline, or undetermined. Or the
+   *  verdict is compliant, and the misses of another operating point wait for it. It can then become borderline. */
   readonly notCompared?: true;
 }
 
@@ -1126,7 +1149,8 @@ export function stopOf(v: Verdict | undefined): SampleStop | null {
   const hasNumbers =
     verdict === 'non-compliant'
       ? !failed.length || failed.some((f) => isMeasured(f.cause))
-      : verdict === 'borderline' && failed.every((f) => isMeasured(f.cause));
+      : verdict === 'borderline' &&
+        failed.every((f) => isMeasured(f.cause) || isOneOfSeveral(f.cause));
   return hasNumbers ? null : { failed };
 }
 
@@ -1142,6 +1166,7 @@ export function isWithinTableError(c: Cause): boolean {
   if (c.kind === 'fails') return isBelowError(c.data.margin, c.data.tableError);
   if (isFoundOutside(c)) return isBelowError(c.data.value - c.data.limit, c.data.tableError);
   if (c.kind === 'impossible') return c.data.why === 'wiring' && !!c.data.tableError;
+  if (c.kind === 'several-points') return !!c.data.near;
   const reason = openBy(c);
   return !!reason && !reason.gap && !setOf(c);
 }
@@ -1217,6 +1242,10 @@ export const marginReadable = (i: Item): boolean =>
  *  the verdict and that requirement's own status. */
 export const isComplete = (res: { items?: readonly Item[] }): boolean =>
   res.items !== undefined && incompleteOn(res.items).length === 0;
+
+/** Whether an item says that another operating point still waits for the error of the tables. */
+export const isToCompare = (i: Item): i is Item & { readonly status: 'ok' } =>
+  i.status === 'ok' && i.attributes?.kind === 'sheet' && !!i.attributes.toCompare;
 
 /** Whether an item is a value to find that the run imposed at a given one instead of finding it. */
 export const isImposed = (

@@ -9,13 +9,15 @@ import { Relations } from './relations';
 import { NO_WARN, evalFinite } from './scalar';
 import { reportAt } from './sized';
 import {
+  ELEMENT_UNITS,
   joinProvide,
   PATH_SEP,
   structureOrigin,
-  type Miss,
+  type MeasuredMiss,
   type SheetResult,
   type SheetVar,
 } from './types';
+import { unitAt } from './units';
 
 /** An equation of a sheet, in the names of the sheet at a path. */
 interface Equation {
@@ -28,6 +30,8 @@ interface Equation {
   readonly rhs: string;
   /** The names that both sides read. */
   readonly reads: readonly string[];
+  /** The unit of both sides, where it is known. */
+  readonly unit: string | undefined;
 }
 
 interface Stated {
@@ -54,19 +58,25 @@ function statedIn(sheet: LinedSheet): Stated {
         if (!at || rhs === undefined) return [];
         const { list, name, key = '', sheet: path } = at;
         const reads = said.flatMap(({ binds }) => Object.keys(binds));
-        if (list === 'required') return [{ path, name, lhs: said[0].expr, rhs, reads }];
+        const unitOf = (expr: string): string | undefined => unitAt(all.tree, expr, path);
+        if (list === 'required') {
+          const lhs = said[0].expr;
+          return [{ path, name, lhs, rhs, reads, unit: unitOf(lhs) ?? unitOf(rhs) }];
+        }
         if (list !== 'transistors') return [];
         const own = joinProvide(name, key);
+        const unit = unitOf(own);
         return key === 'W' || key === 'L'
-          ? [{ path, name: own, rhs, reads }]
-          : [{ path, name: own, lhs: own, rhs, reads: [...reads, own] }];
+          ? [{ path, name: own, rhs, reads, unit }]
+          : [{ path, name: own, lhs: own, rhs, reads: [...reads, own], unit }];
       }),
       ...[...all.tree.levels.values()].flatMap(({ at, path }): Equation[] =>
         isLine(at)
           ? []
-          : (at.elements ?? []).map(({ name, value }) => {
+          : (at.elements ?? []).map(({ name, kind, value }) => {
               const rhs = String(value);
-              return { path, name, rhs, reads: Object.keys(all.tree.reads(rhs, path).binds) };
+              const reads = Object.keys(all.tree.reads(rhs, path).binds);
+              return { path, name, rhs, reads, unit: ELEMENT_UNITS[kind] };
             }),
       ),
     ].filter(({ reads }) => reads.length),
@@ -83,13 +93,17 @@ function statedIn(sheet: LinedSheet): Stated {
  * Every statement holds at `own`. Between the stored points of a table, a value that gives a size and the same value
  * that is read back from this size can differ by 0.02 %. So each statement is compared with what it gives at `own`.
  */
-export function statementsMissed(sheet: LinedSheet, own: SheetResult, res: SheetResult): Miss[] {
+export function statementsMissed(
+  sheet: LinedSheet,
+  own: SheetResult,
+  res: SheetResult,
+): MeasuredMiss[] {
   const { equations, ranges } = statedIn(sheet);
   const valuesIn = (of: SheetResult, path: string): Readonly<Record<string, number>> =>
     reportAt(of, path)?.values ?? {};
   const placeOf = (path: string): string[] => path.split(PATH_SEP).slice(0, -1);
   return [
-    ...equations.flatMap(({ path, name, lhs, rhs, reads }): Miss[] => {
+    ...equations.flatMap(({ path, name, lhs, rhs, reads, unit }): MeasuredMiss[] => {
       const at = (expr: string, of: Readonly<Record<string, number>>): number =>
         evalFinite(expr, of, scalarScope(of), NO_WARN, expr) ?? NaN;
       const [values, before] = [res, own].map((of) => valuesIn(of, path));
@@ -122,11 +136,12 @@ export function statementsMissed(sheet: LinedSheet, own: SheetResult, res: Sheet
             margin,
             marginPct: margin / Math.max(Math.abs(right), Number.MIN_VALUE),
             hard: true,
+            ...(unit === undefined ? {} : { unit }),
           },
         },
       ];
     }),
-    ...ranges.flatMap(({ path, param: { name, unit, range } }): Miss[] => {
+    ...ranges.flatMap(({ path, param: { name, unit, range } }): MeasuredMiss[] => {
       const [value, before] = [res, own].map((of) => valuesIn(of, path)[name]);
       const isMoved = Math.abs(value - before) > SAME * Math.abs(before);
       const end = isMoved ? endMissed(range!, value) : undefined;
