@@ -46,6 +46,20 @@ describe('the list of a transistor', () => {
     `);
   });
 
+  it('has the fingers that give a width', () => {
+    const [first, ...others] = ota().transistors!;
+    const { gm_id: _, ...wires } = first as Record<string, unknown>;
+    const file = ota({ transistors: [{ ...wires, nf: 5, Wf: 5e-7 }, ...others] });
+    expect(listOf('M1.W', shown(file))).toMatchInlineSnapshot(`
+      [
+        "W | of M1 | 2.5 µm",
+        "(nf)*Wf",
+        "nf | 5",
+        "Wf | 500 nm",
+      ]
+    `);
+  });
+
   it('has the balance of the currents for a current that KCL gives', () => {
     expect(listOf('M1.id')).toMatchInlineSnapshot(`
       [

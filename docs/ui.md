@@ -1130,6 +1130,25 @@ These places outside the rows have the finger width too:
 - The Picker has the field `finger width` as the last one of the specification, because a library sheet states
   none. The search uses it for each sheet, and `Open` gives it to the design.
 
+**`Use whole fingers` rounds the number of fingers of each transistor.** The link stands in the heading of
+`Transistors` while the design has a number to round. It opens a panel over the rows, with the open design beside
+the same design in whole fingers (`WholeFingers.svelte`). The panel is the table of
+[two designs side by side](#two-designs-side-by-side) with other first rows (`wholerows.ts`):
+
+- The first rows have the fingers of each matched group, now and rounded, as in `M1, M2 9.6 10 +4 %`. Each finger
+  width has its own heading. The numbers are those of the exported netlist.
+- Whole numbers can miss the ratio of a mirror. A line under its rows then has both ratios, as in
+  `ratio 1.37 asked, 4 to 3 fingers give 1.333`.
+- A transistor that the design can't round stays as it is, and the reason stands in place of its rounded number.
+  The reasons are `W follows from the circuit`, `W is 3*W_unit`, `set in bias` for a transistor in a block, and
+  `shares gm_id_casc with casc_p` where one choice sets several transistors.
+- The verdict and the results follow. A requirement that fails is red, and the button still works, because the
+  designer decides.
+
+Nothing changes while the panel is open. The button `Use whole fingers` writes the numbers into the design, and
+the cursor goes to `Undo`, which takes all of them back at once. `set by` then reads `fingers`, and the gm/ID is a
+result. `Cancel` and Escape close the panel. The link goes away when nothing is left to round.
+
 ### The canvas of a sheet with a circuit
 
 The switch `Rows | Canvas | Voltages` stands above the right column of the
@@ -2344,7 +2363,7 @@ now, so a difference never comes from a table.
 
 `Compare` opens a panel under the bar (`Compare.svelte`). It is not a dialog, and it stays open while you
 change a row beside it. Escape in the panel or on the button closes it, and the cursor returns to the
-button. The list `Compare with` has these entries:
+button. It covers the same rows as the panel of `Use whole fingers`, so opening one of them closes the other. The list `Compare with` has these entries:
 
 - `before the last change` is the design that `Undo` gives back.
 - The other designs of the sheet have the order of their list, with `example` last. The panel opens with the last
@@ -2355,7 +2374,8 @@ button. The list `Compare with` has these entries:
 Beside the name of a design stand the choices in which it differs from the present one, for
 example `gm/ID of MP 10, of M1 15`. After three choices the list gives only a count.
 
-The columns of the table are the other design, `now` and `difference`. The rows come in this order:
+The columns of the table are the other design, `now` and `difference` (`DesignTable.svelte`). The rows come in
+this order:
 
 - `evaluated differently` has the equations, the connections and the blocks with another version. A
   difference in the results can come from these rows alone. Two expressions that are too wide for their
@@ -2366,11 +2386,16 @@ The columns of the table are the other design, `now` and `difference`. The rows 
   two sheets that differs has a row (`differences.ts`).
 - `Verdict` has the word of each design in its colour, and it is the verdict that the design has when it is open.
   It says `calculating` while that design is calculated, and while the verdict
-  [waits for the table error](#the-checks-and-the-verdict).
+  [waits for the table error](#the-checks-and-the-verdict). Where no row of the results shows why a design is
+  not compliant, a grey line under the verdict gives the reason after the head of its column. An undetermined
+  design has one, as in `whole fingers: The left side of gain gives no number.`
 - `results, each at its worst point` has each requirement with its mark. A miss that is smaller than the table
   error has ◐ in place of ✗. The value is the one at the worst point that is checked, and pointing at the value
-  names the point. The supply current and the gate area stand at the design point. `widths` opens the width of
-  each transistor.
+  names the point. After the requirements comes each region that a transistor leaves in one of the two designs, as
+  in `saturation of casc_p, casc_pr`, with the mark and the margin of both designs. Transistors with the same
+  numbers share a row, and a region that both designs keep has none. The same holds for a width below the
+  smallest of the table. The supply current and the gate area stand at the design point. `widths` opens the
+  width of each transistor.
 
 These rules hold for the results (`designresults.ts`):
 

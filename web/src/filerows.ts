@@ -42,7 +42,7 @@ import {
   isFingerOpen,
   type FingerView,
 } from './fingerrows';
-import { escapeHtml, htmlPlain, nodeName, qLabel, voltageHtml } from './labels';
+import { escapeHtml, htmlPlain, nodeName, qLabel, quantityWords, voltageHtml } from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import {
   authorNotesOf,
@@ -795,7 +795,7 @@ function transistorRow(
     return isOwn && !stated.includes(String(key)) ? [String(key)] : [];
   });
   const field = (q: string, instead = q): FieldView =>
-    fields.add([...path, q], `${qLabel(q)} of ${escapeHtml(name)}`, [...path, instead]);
+    fields.add([...path, q], `${quantityWords(q)} of ${escapeHtml(name)}`, [...path, instead]);
   // A picked quantity takes the place of the one that the count names.
   const picked = quantities?.get(name);
   const isPicked = picked !== undefined && !stated.includes(picked);

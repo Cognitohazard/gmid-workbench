@@ -469,7 +469,7 @@ function partOf(pass: Pass, id: string): CalculatedPart {
 /** A number of a table that an expression reads as it is, such as the temperature. A constant is no part. */
 function scalarOf(pass: Pass, path: string, name: string): CalculatedPart | undefined {
   const value = pass.of.circuit.levels.get(path)?.scalars[name];
-  const unit = CONSTANT_UNITS[name];
+  const unit = namespaceUnit(name) ?? CONSTANT_UNITS[name];
   return value === undefined
     ? undefined
     : { name: path + name, ...(unit === undefined ? {} : { unit }), value };

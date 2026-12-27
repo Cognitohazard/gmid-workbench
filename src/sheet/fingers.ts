@@ -140,7 +140,7 @@ function matchOf(tree: SheetTree, lv: Level): Level | undefined {
 
 /** Whether a quantity says how strongly a transistor is on, such as gm/ID. A length and the voltages of the
  *  drain and the body don't. */
-const isOfSize = (q: string): boolean => isOfPoint(q) && !['L', 'vds', 'vsb'].includes(q);
+export const isOfSize = (q: string): boolean => isOfPoint(q) && !['L', 'vds', 'vsb'].includes(q);
 
 /** The transistor that each transistor matches (matchOf), by the paths of the two. */
 export function matchesIn(sheet: LinedSheet): ReadonlyMap<string, string> {

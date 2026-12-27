@@ -101,6 +101,7 @@
   import { sideOf } from './topologyrows';
   import VerdictLine from './VerdictLine.svelte';
   import { verdictWords } from './verdictWords.svelte';
+  import WholeFingers from './WholeFingers.svelte';
   import Why from './Why.svelte';
 
   let {
@@ -574,6 +575,15 @@
   });
   let asksToClose = $state(false);
 
+  /** The fingers of the open design. They stay while the design is calculated again. */
+  let lastFingers: sheetFile.WholeFingers | undefined;
+  const fingers = $derived.by(() => {
+    if (presentDesign.isCalculating) return lastFingers;
+    const at = answeredRun && sizedDesign ? calculation.homeRun?.result : undefined;
+    lastFingers = at && sheetFile.wholeFingers(pair, boundBy(host.counted.lines).doc, at);
+    return lastFingers;
+  });
+
   // ── The netlist export, and the comparison with a netlist.
   let spiceOpen = $state(false);
   /** Opens the netlist export. `from` gets the cursor back. */
@@ -823,9 +833,11 @@
 {/snippet}
 
 <!-- What stands after `Undo` in the bar over the rows of a sheet file. -->
-{#snippet keepAndCompare()}
+{#snippet keepAndCompare(isOpen: boolean, onOpen: (isOpen: boolean) => void)}
   <KeepAndCompare
     {...presentDesign}
+    {isOpen}
+    {onOpen}
     {errors}
     before={host.before}
     designs={list}
@@ -834,6 +846,20 @@
     {netlist}
     isCircuit={!!wiring}
   />
+{/snippet}
+
+<!-- What stands under the heading of the transistors while the designer looks at whole fingers. -->
+{#snippet wholeFingers(onClose: (isChanged: boolean) => void)}
+  {#if fingers}<WholeFingers
+      {...presentDesign}
+      {fingers}
+      {errors}
+      onUse={(change) => {
+        host.make(change);
+        onClose(true);
+      }}
+      onCancel={() => onClose(false)}
+    />{/if}
 {/snippet}
 
 {#snippet cornerControl()}<CornerControl {calculation} {bench} />{/snippet}
@@ -1048,6 +1074,7 @@
           before={cornerControl}
           after={openItems ? undefined : belowEquations}
           tools={keepAndCompare}
+          wholeFingers={fingers?.change && wholeFingers}
           searched={searchedNote}
           {hintHtmlOf}
           {hints}
