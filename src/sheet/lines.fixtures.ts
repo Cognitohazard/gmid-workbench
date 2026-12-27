@@ -6,4 +6,4 @@ import { atMostOnePoint, type OnePoint } from './onepoint';
 
 /** Whether a sheet with fixed sizes has at most one operating point, from the circuit of its searched voltages. */
 export const onePointOf = (circuit: Circuit): OnePoint =>
-  atMostOnePoint(circuitOfVoltages(circuit, circuit.graph.searched.flat(), false));
+  atMostOnePoint(circuitOfVoltages(circuit, circuit.graph.searched.flat()));

@@ -109,7 +109,10 @@ function made(sheet: LinedSheet, sources: Directions): SheetBounds {
 
   let rounding = 0;
   const boundsNow = (isWiring: boolean): Bounds => {
-    const bounds = typedBounds(all, { rounding, directions, isWiring });
+    const bounds = typedBounds(all, {
+      ...{ rounding, directions },
+      without: isWiring ? ['transistors', 'required'] : [],
+    });
     const ends = [...places.keys()].flatMap(bounds.of).filter(Number.isFinite);
     rounding = Math.max(rounding, ...ends.map((x) => CURRENT_ROUNDING * Math.abs(x)));
     return bounds;

@@ -67,7 +67,7 @@ import type {
   WithNearPoint,
   SeveralPointsData,
   FailsData,
-  HeldVoltage,
+  HeldValue,
   Item,
   ItemRef,
   Law,
@@ -1247,8 +1247,10 @@ function noErrorLines(gap: ProofGap | undefined): Line[] {
       ];
     case 'size':
       return [t`The width of ${partName(gap.device)} comes from a table, so it can be off too.`];
-    case 'supply':
-      return [t`The sheet does not give the voltage of a supply.`];
+    case 'source':
+      return [
+        t`The sheet does not give every source, so a node can lie outside the searched range.`,
+      ];
     case 'limit':
       return [t`The tool reached its calculation limit before it could check this.`];
     default:
@@ -1361,8 +1363,9 @@ export function noPointLine(v: Verdict): Line | undefined {
   const several = causes.find((c) => c.kind === 'several-points');
   if (several) return several.data.near ? undefined : severalPointsClause(several.data);
   const point = causes.find((c) => c.kind === 'no-point' || heldIn(c).length);
-  if (!point || !v.failed.every((f) => f.kind === 'search' && f.cause.kind !== 'outside-range'))
-    return undefined;
+  const isOfPoint = ({ kind, cause: c }: Verdict['failed'][number]): boolean =>
+    c.kind === 'no-point' || (kind === 'search' && c.kind !== 'outside-range');
+  if (!point || !v.failed.every(isOfPoint)) return undefined;
   // A part of the circuit that has no solution by itself says more than one that has to hold a voltage.
   const held = causes.every((c) => heldIn(c).length) ? heldIn(point) : [];
   const isShown = isProof(point);
@@ -1375,16 +1378,16 @@ export function noPointLine(v: Verdict): Line | undefined {
   return t`no ${by} ${isShown ? 'gives' : 'found for'} ${heldText([one], '=')}${but}`;
 }
 
-/** Some node voltages with their values, for example "V(out) at 0.4 V". */
-const heldText = (
-  of: readonly Pick<HeldVoltage, 'path' | 'name' | 'value'>[],
-  is: 'at' | '=' = 'at',
-): Line =>
+/** Some values with their numbers, for example "V(out) at 0.4 V" or "M5.id = 100 µA". Without a number, it is the
+ *  other value that each one has to equal, or the value that the sheet requires. */
+const heldText = (of: readonly HeldValue[], is: 'at' | '=' = 'at'): Line =>
   andLines(
-    of.map(
-      ({ path, name, value }) =>
-        t`${unknownName({ path, unknown: name })} ${is} ${quantityText(value, 'V')}`,
-    ),
+    of.map(({ path, name, value, unit, equals }) => {
+      const own = unknownName({ path, unknown: name });
+      if (equals !== undefined) return t`${own} = ${unknownName({ path, unknown: equals })}`;
+      if (value === undefined) return t`the required ${own}`;
+      return t`${own} ${unit === 'V' ? is : '='} ${quantityText(value, unit)}`;
+    }),
   );
 
 /** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
@@ -1404,8 +1407,13 @@ function noPointText(d: NoPointData): Line[] {
   const tried = [
     held.length
       ? t`KCL has no solution with ${heldText(held)}.`
-      : t`KCL has no solution for ${andLines(names)} together.`,
-    t`The tool went through every value${held.length ? t` of ${andLines(names)}` : []} from ${low} to ${high}.`,
+      : t`KCL has no solution for ${andLines(names)}${names.length > 1 ? ' together' : ''}.`,
+    // With a value for every node, nothing is left to go through.
+    ...(names.length
+      ? [
+          t`The tool went through every value${held.length ? t` of ${andLines(names)}` : []} from ${low} to ${high}.`,
+        ]
+      : []),
     ...others,
   ];
   const reached = held.length === 1 ? atEndsLine(held[0]) : undefined;
@@ -1413,7 +1421,7 @@ function noPointText(d: NoPointData): Line[] {
     ...(reached ? [reached] : tried),
     ...(past
       ? [
-          t`With ${heldText(past.values)} there is a solution, but the source ${unknownName({ path: past.source.path, unknown: past.source.name })} would then need less than 0 V across it.`,
+          t`With ${heldText(past.values.map((v) => ({ ...v, unit: 'V' })))} there is a solution, but the source ${unknownName({ path: past.source.path, unknown: past.source.name })} would then need less than 0 V across it.`,
         ]
       : []),
     ...(direction?.shown ? [] : allowedLines(direction?.reason)),
