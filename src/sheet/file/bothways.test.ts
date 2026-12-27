@@ -681,6 +681,31 @@ describe('the note at a transistor', () => {
     expect(meeting({ region: undefined })).toEqual([]);
   });
 
+  it('is not there where only the typed range of an input ends too low', () => {
+    // The current flows as drawn, and V(in) is above the output. The end of its range is not its voltage.
+    const row = (min: number, max: number): FileSheet =>
+      circuit(
+        { in: 'V_in', ck: VDD },
+        [sw('M1', 'n', 'in ck m gnd', plainly), sw('M2', 'n', 'm ck out gnd', plainly)],
+        {
+          params: [
+            { name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range: { min, max } },
+          ],
+          required: { 'V(out)': 0.6 },
+          elements: [part('I', 'I1', 'out', 'gnd', 1e-5)],
+        },
+      );
+    const inside = run(row(0.6, 0.7));
+    expect(verdictOf(inside)).toBe('compliant');
+    expect(V(inside, 'in')).toBeCloseTo(0.61, 3);
+    const below = run(row(0.3, 0.5));
+    expect(verdictOf(below)).toBe('non-compliant');
+    expect(reasonOf(below)[0]).toBe(
+      'KCL for the currents of I1 and M1 needs V_in = 0.61 V, but its range ends at 0.5 V.',
+    );
+    expect(notesOf(row(0.3, 0.5))).toEqual([]);
+  });
+
   it('says that a typed current with a minus sign needs the mark', () => {
     const typed = { ...plainly, W: undefined, id: -1e-5, region: 'none' };
     const file = circuit({ in: 0.5, ck: VDD, out: 0.45 }, [sw('M1', 'n', 'in ck out gnd', typed)]);

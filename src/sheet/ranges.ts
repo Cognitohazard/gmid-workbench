@@ -367,18 +367,23 @@ export function readWiringRanges(
           `${wireName(lo.wire)}, below it, is placed at ${quantityText(lo.v, unitOf(name))}, not ` +
           `below ${wireName(hi.wire)}, above it, at ${quantityText(hi.v, unitOf(name))}`,
         wires: sw.wires,
-        noRoom: {
-          devices: [
-            ...new Set(
-              [
-                ...sw.below.filter(({ wire }) => wire === lo.wire),
-                ...sw.above.filter(({ wire }) => wire === hi.wire),
-              ].map(({ device }) => device),
-            ),
-          ].sort(cmp),
-          below: lo,
-          above: hi,
-        },
+        // The end of a typed range is no voltage of the node there, so it says nothing of the current.
+        ...([lo, hi].every(({ wire }) => voltageOf(wire) !== undefined)
+          ? {
+              noRoom: {
+                devices: [
+                  ...new Set(
+                    [
+                      ...sw.below.filter(({ wire }) => wire === lo.wire),
+                      ...sw.above.filter(({ wire }) => wire === hi.wire),
+                    ].map(({ device }) => device),
+                  ),
+                ].sort(cmp),
+                below: lo,
+                above: hi,
+              },
+            }
+          : {}),
       };
     return {
       ...{ range: [lo.v, hi.v], below: lo.wire, above: hi.wire },
