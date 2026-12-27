@@ -368,7 +368,7 @@ export class ChoiceSearch {
    *  smallest misses (`near`), the values that have no answer and no larger miss (`open`), and of all others the one
    *  with the smallest misses (`next`). A requirement that the choice does not move is left to the verdict here too. */
   nearest(): { near?: NearMiss; next?: NearMiss; open: readonly number[] } {
-    for (const p of this.readings.deciding)
+    for (const p of [...this.readings.deciding, ...this.readings.others])
       this.#unmoved.push(...this.#blockersAt(this.#stops[0], p).filter((b) => !this.#moves(b)));
     const all = this.#stops.flatMap((at) => this.#nearAt(at) ?? []);
     const near = all.filter(({ by }) => by.every(({ id }) => id !== undefined));
