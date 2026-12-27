@@ -280,13 +280,14 @@ const NOT_CALCULATED: Valued = { cell: { missing: 'not calculated' } };
  *  points has none, because the design is undetermined for that reason, unless it fails at another point. */
 function worstOf({ values }: Design, row: RequirementRow): Valued {
   const given = values?.resultFor(row);
-  if (given && 'why' in given && given.isMissed) return { cell: { missing: given.why } };
+  if (given && 'why' in given && given.isMissed && !given.isNear)
+    return { cell: { missing: given.why } };
   if (!given || !('atDesign' in given))
     return given && 'html' in given ? { cell: { html: given.html } } : NOT_CALCULATED;
   const { atDesign, worst, withoutHtml } = given;
   const { value, valueHtml: html, status } = worst ?? atDesign;
   if (row.kind?.isCritical && withoutHtml.length && status !== 'fail') return NOT_CALCULATED;
-  const at = worst ? htmlPlain(worst.whereHtml) : 'the design point';
+  const at = htmlPlain(worst?.whereHtml ?? atDesign.besideHtml ?? 'the design point');
   return { value, cell: { html, status, at } };
 }
 

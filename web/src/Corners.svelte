@@ -19,6 +19,7 @@
     deviceName,
     noPointLine,
     checkLabelOf,
+    besideText,
     checkMarginText,
     paramLabelOf,
     lineText,
@@ -180,11 +181,21 @@
   /** That no operating point of a circuit with fixed sizes was found at a condition. */
   const noPointIn = ({ points: [{ verdict }] }: ConditionRun): Line | undefined =>
     verdict && noPointLine(verdict);
+  /** The miss of a point that has no operating point: a requirement that fails beside a required value. */
+  const besideIn = (r: ConditionRun, pt: CompliancePoint): string | undefined => {
+    const { ref, fails } = missAt(r, pt) ?? {};
+    return (
+      fails?.at &&
+      `${checkIdText(keyOf(ref!))} ${checkMarginText(fails)} at ${lineText(besideText(fails.at))}`
+    );
+  };
   /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
    *  read gives its reason here, and any other gives its margins. The rest of the reason is one
    *  click away (runDetail). */
   const runSummary = (r: ConditionRun): { text: string; within?: CheckMarks['within'] }[] => {
     if (unread(r)) {
+      const beside = besideIn(r, r.points[0]);
+      if (beside) return [{ text: beside }];
       const why = noPointIn(r) ?? pointLines(r, r.points[0])[0];
       return why ? [{ text: lineText(why) }] : [];
     }
@@ -211,7 +222,7 @@
         ? []
         : end.at && misses(end.pt)
           ? [margin(end.at, end.pt.rangeEnd, lead)]
-          : [{ text: `${lead}${pointWord(end.pt)}` }]),
+          : [{ text: `${lead}${besideIn(r, end.pt) ?? pointWord(end.pt)}` }]),
       ...(centre ? [margin(centre, undefined, end ? 'with its design values: ' : '')] : []),
       // A miss at another operating point gives the count too.
       ...(count && !centre?.other ? [{ text: `${count} operating points` }] : []),
@@ -255,7 +266,10 @@
   /** The rest of a row's reason, behind its "why": the detail and the fix of the condition's own
    *  reason, or the whole reason of the range end that the row names with no margin. */
   const runDetail = (r: ConditionRun): readonly Line[] => {
-    if (unread(r)) return pointLines(r, r.points[0]).slice(noPointIn(r) ? 0 : 1);
+    if (unread(r)) {
+      const isShort = noPointIn(r) || besideIn(r, r.points[0]);
+      return pointLines(r, r.points[0]).slice(isShort ? 0 : 1);
+    }
     const { end } = rowPoints(r);
     return end && !end.at ? pointLines(r, end.pt) : [];
   };

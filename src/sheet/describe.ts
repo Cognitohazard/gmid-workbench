@@ -910,13 +910,15 @@ const impossibleText = (d: ImpossibleData, ref?: ItemRef): Line[] =>
 
 /** That the voltage of a node lies where the circuit cannot take it, and what gives the node that voltage:
  *  "V(mir) = −3.4 mV, but node mir can take only 0 V to 1.01 V." */
-function beyondText({ node, limit, tableError }: BeyondData, ref?: ItemRef): Line[] {
+function beyondText({ node, limit, tableError, held = [] }: BeyondData, ref?: ItemRef): Line[] {
   const { volts, from } = node;
   const miss = quantityText(Math.abs(volts - limit), 'V', 2);
   return [
     canTakeLine(node, t`${nm(ref?.name ?? '', ref)}`),
     ...(from.gates.length ? needsLines([from], ref) : []),
     ...(tableError ? [missLine(miss, quantityText(tableError.error, 'V', 2))] : []),
+    ...(held.length === 1 ? nearestLines(held[0]) : []),
+    ...notCalculatedLines(held),
   ];
 }
 
@@ -1471,7 +1473,10 @@ function noPointText(d: NoPointData): Line[] {
       : []),
     ...others,
   ];
+  const near = held.length === 1 ? nearestLines(held[0]) : [];
   const reached = held.length === 1 ? atEndsLine(held[0]) : undefined;
+  const { lengths = [] } = direction && !direction.shown ? direction.reason : {};
+  if (near.length) return [...near, ...betweenLengthsLines(lengths)];
   return [
     ...(reached ? [reached] : tried),
     ...(past
@@ -1480,8 +1485,38 @@ function noPointText(d: NoPointData): Line[] {
         ]
       : []),
     ...(direction?.shown ? [] : allowedLines(direction?.reason)),
+    ...notCalculatedLines(held),
   ];
 }
+
+/** That nothing says what the other requirements do beside values that a design just misses. */
+const notCalculatedLines = (held: readonly HeldValue[]): Line[] =>
+  held.some(({ nearest }) => nearest === null)
+    ? [t`The other requirements are not calculated.`]
+    : [];
+
+/** How far a circuit goes towards a value that its design misses by less than the error of the tables. Empty where
+ *  that is not known. */
+export function nearestLines({ path, name, unit, value = NaN, ...of }: HeldValue): Line[] {
+  const { nearest, inputs = [] } = of;
+  if (nearest === undefined || nearest === null) return [];
+  const own = unknownName({ path, unknown: name });
+  const ends = inputs.map(
+    ({ path, name: unknown, value, end }) =>
+      t`${unknownName({ path, unknown })} ${end === 'max' ? 'up' : 'down'} to ${quantityText(value, 'V')}`,
+  );
+  const [given, asked] = [apartText(nearest, value, unit), apartText(value, nearest, unit)];
+  // Two values that read the same are told by how far they are apart.
+  const further = `${quantityText(Math.abs(value - nearest), unit, 2)} ${nearest > value ? 'less' : 'more'}`;
+  return [
+    t`The circuit gives ${own} ${nearest > value ? 'down' : 'up'} to ${given}${ends.length ? t` with ${andLines(ends)}` : []}.`,
+    t`The table error allows ${asked === given ? further : asked}.`,
+  ];
+}
+
+/** The value beside which a requirement was judged, in place of the one that the design misses (FailsData.at). */
+export const besideText = ({ path, name, unit, value = NaN, nearest }: HeldValue): Line =>
+  t`${unknownName({ path, unknown: name })} = ${apartText(nearest ?? value, value, unit)}`;
 
 /** That a circuit can have another operating point, because not every one of these voltages was tried. */
 export const untriedLine = (
@@ -3020,7 +3055,8 @@ const failsClause = (d: FailsData): string =>
  */
 export function failsBrief(d: FailsData, ref: ItemRef, side: (v: number) => string): Line {
   const margin = Math.abs(d.rhs) > 0 ? t`, margin ${checkMarginText(d)}` : t``;
-  return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}`;
+  const at = d.at ? t` at ${besideText(d.at)}` : [];
+  return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}${at}`;
 }
 
 /** Why a device whose sheet states no region has a region check at all. */
@@ -3056,7 +3092,18 @@ const checkedPart = (ref: Pick<ItemRef, 'path'> | undefined, device?: string): L
 const idleName = (ref: ItemRef | undefined): Line =>
   ref?.path.length ? [nm(ref.path.join(PATH_SEP))] : t`the transistor`;
 
-function failsText(d: FailsData, ref?: ItemRef): Line[] {
+/** The value beside which a requirement was judged, where its design has no operating point (FailsData.at). */
+export function judgedLines(d: FailsData, ref?: ItemRef): Line[] {
+  const what = d.region ? t`The region check of ${checkedPart(ref)}` : ref ? itemName(ref) : t`It`;
+  return d.at ? [t`${what} is calculated at ${besideText(d.at)}.`] : [];
+}
+
+const failsText = (d: FailsData, ref?: ItemRef): Line[] => [
+  ...failedLines(d, ref),
+  ...judgedLines(d, ref),
+];
+
+function failedLines(d: FailsData, ref?: ItemRef): Line[] {
   // The check of a region requirement: its sides are the engine's, from the region, so the text
   // names the part it tests. A sheet's own check of the same name has no region here, and reads as
   // any other check does.

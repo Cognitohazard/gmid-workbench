@@ -56,6 +56,13 @@ export function holdDesign(
   return { written: doc, ...withTables(held.doc, primary, resolve), sized, complete, settings };
 }
 
+/** A held design with its sheet as it was written, on the same tables. */
+export const asWritten = (design: HeldDesign): HeldDesign => ({
+  ...design,
+  sheet: boundByPath(withoutRange(design.written)),
+  complete: true,
+});
+
 /** A sheet without its operating range and with the table of each of its devices. */
 function withTables(
   doc: LinedSheet,
@@ -66,17 +73,18 @@ function withTables(
   const tables = new Map<string, DeviceTable>();
   for (const [device, { table }] of devicesOf(bound, { table: primary }, resolve))
     if (table) tables.set(device, table);
-  // Each device is bound by its own path, so that one device can be given another table alone.
-  const own = (d: LinedSheet, path: string): LinedSheet =>
-    mapMembers(d, (b) => {
-      const at = childPath(path, b.name);
-      return isLine(b) ? { ...b, device: at } : { ...b, doc: b.doc && own(b.doc, at) };
-    });
-  const sheet = own(bound, '');
+  const sheet = boundByPath(bound);
   // The tables of its devices and the ends of its operating range change nothing about what depends on what.
   if (sheet !== doc) sameStructure(sheet, doc);
   return { sheet, tables };
 }
+
+/** A sheet with each device bound by its own path, so that one device can be given another table alone. */
+const boundByPath = (doc: LinedSheet, path = ''): LinedSheet =>
+  mapMembers(doc, (b) => {
+    const at = childPath(path, b.name);
+    return isLine(b) ? { ...b, device: at } : { ...b, doc: b.doc && boundByPath(b.doc, at) };
+  });
 
 /** One evaluation of the held design with the params in `set` at those values, each device on the
  *  table that `tables` gives it. Undefined where a value it holds was not recorded. */
