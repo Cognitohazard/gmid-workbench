@@ -22,8 +22,11 @@ import {
   va,
   VGS_GMID10_L05,
 } from '../sheet/library.fixtures';
+import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, oneTransistor, searching, sought } from '../sheet/file/file.fixtures';
-import { generateDemoDevice, withoutColumns } from '../demo';
+import { generateDemoDevice, signedMirrorDemo, withoutColumns } from '../demo';
+import { EKV_DEFAULT_LENGTHS, generateEkvDevice } from '../demo/ekv';
+import { ekvTable } from '../demo/ekv.fixtures';
 import { runSheet, bindingCheck, sheetFile, withParams, type LinedSheet } from '../sheet';
 import { nameAt } from '../sheet/types';
 import type { DeviceResolver } from '../sheet/eval';
@@ -765,6 +768,54 @@ describe('the search', () => {
     const hand = runSheet(withParams(doc, c.knobs), table);
     expect(hand.verdict?.verdict).toBe('compliant');
     expect(hand.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
+  });
+
+  describe('the length of a transistor', () => {
+    const storing = (...lengths: number[]): DeviceTable =>
+      generateEkvDevice({
+        lengths,
+        vgs: { min: 0, max: 1.8, step: 0.02 },
+        vds: { min: 0, max: 1.8, step: 0.1 },
+        vsb: { min: 0, max: 0.6, step: 0.3 },
+      });
+    const n = storing(5e-7, 1e-6, 2e-6);
+
+    it('moves only to a length that the table stores', () => {
+      const spec = { CL: 1e-12, Av_target: 80, GBW_target: 5e6 };
+      const c = pick(CS, spec, undefined, undefined, ekvTable());
+      expect(c.verdict).toBe('closed');
+      expect(EKV_DEFAULT_LENGTHS).toContain(c.knobs[nameAt('load.L')]);
+    });
+
+    it.each([
+      ['the longest one', 'L', [5e-7, 1e-6, 2e-6], 2e-6],
+      ['one that both tables store', 'L', [2.5e-7, 1e-6], 1e-6],
+      ['one that gives each transistor a stored length', '2*L', [5e-7, 1e-6, 2e-6], 1e-6],
+      ['none where the tables share none', 'L', [2.5e-7, 7e-7], undefined],
+    ])('moves to %s', (_, ofM2, lengths, found) => {
+      const p = signedMirrorDemo(storing(...lengths));
+      const both = Object.assign((name: string) => ({ n, p })[name], {
+        byPolarity: (type: 'n' | 'p') => [type],
+      });
+      const range = { min: 1.8e-7, max: 2e-6 };
+      const doc = valuesOnly({
+        params: [{ name: 'L', owner: 'choice', unit: 'm', value: 5e-7, range }],
+        imposed: { vdd: 1.8 },
+        transistors: [
+          { ...wired('M1', 'n', 'a a gnd gnd'), L: 'L', gm_id: 12 },
+          { ...wired('M2', 'p', 'b b vdd vdd'), L: ofM2, gm_id: 12 },
+        ],
+        elements: [
+          { name: 'R1', kind: 'R', between: ['vdd', 'a'], value: 5e4 },
+          { name: 'R2', kind: 'R', between: ['b', 'gnd'], value: 5e4 },
+        ],
+        // No length gives this gain, and a longer one gives more.
+        checks: [{ id: 'gain', kind: 'critical', lhs: 'M1.gm/M1.gds', op: '>=', rhs: 1e6 }],
+      });
+      const c = pickTopology({}, { path: 'two lengths', doc }, n, both);
+      expect(c.verdict).toBe('did-not-close');
+      expect(c.knobs).toEqual(found === undefined ? {} : { L: found });
+    });
   });
 
   /** A sheet with a choice k, and with a value x that no search finds at any k: y is from 1 to 31. */
