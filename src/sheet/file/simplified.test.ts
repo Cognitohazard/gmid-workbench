@@ -251,7 +251,7 @@ describe('drain effects ignored in some transistors', () => {
     const data = { device: 'm2', quantity: 'vds', asked: 2, held: [0, 1.8] } as const;
     const items = plain.items!.map((i): Item =>
       i.kind === 'search' && i.status === 'failed'
-        ? { ...i, kind: 'device', path: ['m2'], cause: { kind: 'outside-table', data } }
+        ? { ...i, kind: 'transistor', name: 'm2', cause: { kind: 'outside-table', data } }
         : i,
     );
     const { verdict } = runVerdict(items, { simplified: r.simplified!.items });
@@ -534,9 +534,9 @@ describe('a simplified circuit beside the full one', () => {
 
   it('says on each transistor how it is read', () => {
     const { r, plain } = both(ota());
-    expect(plain.blocks!.some((b) => b.simplification)).toBe(false);
+    expect(plain.transistors!.some((t) => t.simplification)).toBe(false);
     const read = { name: NAME, vds: 'own-gate', at: [] };
-    expect(r.blocks!.map((b) => [b.name, b.simplification])).toEqual(
+    expect(r.transistors!.map((t) => [t.name, t.simplification])).toEqual(
       ['M1', 'M2', 'M3', 'M4', 'M5'].map((n) => [n, { read, diode: n === 'M3' }]),
     );
   });
@@ -557,7 +557,7 @@ describe('a simplified circuit beside the full one', () => {
       vsb: { min: 0, max: 0.9, step: 0.05 },
     });
     const { r } = both(libraryFile('source-follower'), one);
-    const own = r.simplified!.items.find((i) => i.kind === 'device')!;
+    const own = r.simplified!.items.find((i) => i.kind === 'transistor')!;
     const { segments, fixText } = describeItem(own);
     for (const l of segments) expect(standardProblems(l), lineText(l)).toEqual([]);
     expect(segments.map(lineText).map((l) => l.replaceAll('\u00a0', ' '))).toEqual([

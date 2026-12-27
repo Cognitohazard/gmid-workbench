@@ -21,7 +21,7 @@ const item = (res: SheetResult, name: string): Item | undefined =>
   res.items?.find((i) => i.name === name && !i.path.length);
 /** The item of the transistor M1. */
 const deviceItem = (res: SheetResult): Item | undefined =>
-  res.items?.find((i) => i.kind === 'device' && i.path.join() === 'M1');
+  res.items?.find((i) => i.kind === 'transistor' && i.name === 'M1');
 const sheetItem = (res: SheetResult): Item | undefined =>
   res.items?.find((i) => i.kind === 'sheet' && !i.path.length);
 

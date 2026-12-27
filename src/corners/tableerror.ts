@@ -11,7 +11,6 @@ import type { ConditionKey, DeviceTable } from '../types';
 import {
   hasDesign,
   isBelowError,
-  OWN_DEVICE,
   rangeEndFinished,
   type CheckResult,
   type LinedSheet,
@@ -190,7 +189,7 @@ export function sizingTableErrors(
   if (!stored) return undefined;
   const at = (axis: string): number | undefined =>
     axis === 'l' ? L : axis === 'vgs' ? stored.vgs : bias[axis];
-  const device: DeviceSpan = { device: OWN_DEVICE, table, closest: at, other: at };
+  const device: DeviceSpan = { device: '', table, closest: at, other: at };
   const { axes, reads, gaps } = shiftsOf([device], false);
   const runs = axes.map(({ table: of, axis, marks, devices }) => ({
     table: of,

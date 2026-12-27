@@ -35,7 +35,6 @@ import {
   block,
   regionOf,
   regionsIn,
-  partOf,
   seriesTol,
   va,
   gdsOf,
@@ -48,6 +47,7 @@ import {
   vgsAtGmId,
   sheet as libSheet,
   withNumbers,
+  transistorAt,
 } from './library.fixtures';
 
 const sheet = (file: string) => libSheet(`mirrors-bias/${file}`);
@@ -97,12 +97,12 @@ describe('tier-2 goldens: cascode current mirror', () => {
     expect(res.values.I_out).toBe(casc.id);
     // The node is the mirror device's drain, and the cascode's source: its body bias, and what
     // is left of the output level is its drain-source voltage.
-    expect(mirror.bias?.vds).toBeCloseTo(node, 12);
-    expect(casc.bias?.vsb).toBeCloseTo(node, 12);
-    expect(casc.bias?.vds).toBeCloseTo(V_OUT - node, 12);
+    expect(mirror.vds).toBeCloseTo(node, 12);
+    expect(casc.vsb).toBeCloseTo(node, 12);
+    expect(casc.vds).toBeCloseTo(V_OUT - node, 12);
     // The mirror device is on the reference device's gate, with its source at ground like it.
     expect(mirror.vgs).toBeCloseTo(vRef, 12);
-    expect(mirror.bias?.vsb).toBe(0);
+    expect(mirror.vsb).toBe(0);
   });
 
   it('sizes each output device at exactly K times the matching reference width', () => {
@@ -229,9 +229,9 @@ describe('tier-2 goldens: cascode current mirror', () => {
     // The same node identity and the same series connection.
     expect(relErr(b.node, b.vRef + b.vCasc - b.casc.vgs)).toBeLessThan(1e-6);
     expect(relErr(b.casc.id, b.mirror.id)).toBeLessThan(seriesTol(10));
-    expect(b.mirror.bias?.vds).toBeCloseTo(b.node, 12);
-    expect(b.casc.bias?.vsb).toBeCloseTo(b.node, 12);
-    expect(b.casc.bias?.vds).toBeCloseTo(over.V_out - b.node, 12);
+    expect(b.mirror.vds).toBeCloseTo(b.node, 12);
+    expect(b.casc.vsb).toBeCloseTo(b.node, 12);
+    expect(b.casc.vds).toBeCloseTo(over.V_out - b.node, 12);
     // The output current through the MIRROR device's Early voltage, the cascode's r_o through
     // its own, and the floor from the node.
     const id = (over.K * I_IN * (VA + b.node)) / (VA + b.vRef);
@@ -313,8 +313,8 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     // cascode's drain; its source is the reference node. So it is read at a drain-source voltage
     // of the reference device's gate less that node, with that node as its body bias.
     expect(refCasc.id).toBe(res.values.ref__id);
-    expect(refCasc.bias?.vsb).toBeCloseTo(lo, 12);
-    expect(refCasc.bias?.vds).toBeCloseTo(vRef - lo, 12);
+    expect(refCasc.vsb).toBeCloseTo(lo, 12);
+    expect(refCasc.vds).toBeCloseTo(vRef - lo, 12);
     // At the reference device's inversion level it needs BODY_FACTOR·lo more gate-source voltage
     // than the reference device does; the body bias falls between two slices of the table, which
     // interpolates it to about 0.2 mV (see the fixture table's note).
@@ -341,12 +341,12 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     expect(res.values.I_out).toBe(casc.id);
     // The node is the mirror device's drain and the cascode's source: its body bias, and what is
     // left of the output level is its drain-source voltage.
-    expect(mirror.bias?.vds).toBeCloseTo(node, 12);
-    expect(casc.bias?.vsb).toBeCloseTo(node, 12);
-    expect(casc.bias?.vds).toBeCloseTo(V_OUT - node, 12);
+    expect(mirror.vds).toBeCloseTo(node, 12);
+    expect(casc.vsb).toBeCloseTo(node, 12);
+    expect(casc.vds).toBeCloseTo(V_OUT - node, 12);
     // The mirror device is on the reference device's gate, with its source at ground like it.
     expect(mirror.vgs).toBeCloseTo(vRef, 12);
-    expect(mirror.bias?.vsb).toBe(0);
+    expect(mirror.vsb).toBe(0);
   });
 
   it('sizes each output device at exactly K times the matching reference width', () => {
@@ -525,8 +525,8 @@ describe('tier-2 goldens: degenerated current mirror', () => {
     const source = res.values['V(sout)'];
     expect(relErr(source, res.values.V_s)).toBeLessThan(1e-5);
     expect(out.vgs).toBeCloseTo(res.values.ref__vgs + V_DEG - source, 12);
-    expect(out.bias?.vsb).toBeCloseTo(source, 12);
-    expect(out.bias?.vds).toBeCloseTo(0.9 - source, 12);
+    expect(out.vsb).toBeCloseTo(source, 12);
+    expect(out.vds).toBeCloseTo(0.9 - source, 12);
     // Its saturation region is the compliance floor: the output must clear the resistor drop and
     // the device's own saturation voltage.
     const region = regionOf(res, 'out');
@@ -826,7 +826,7 @@ describe('tier-2: the regions the mirror and bias devices are held to', () => {
         'pass',
       ]);
       expect([device, relErr(check.lhsValue, Math.abs(vds(res))) < 1e-9]).toEqual([device, true]);
-      expect(check.rhsValue).toBe(partOf(res, device).provides.vdsat);
+      expect(check.rhsValue).toBe(transistorAt(res, device).values.vdsat);
     }
   });
 

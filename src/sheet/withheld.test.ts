@@ -80,9 +80,9 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(check(res, 'zcap')?.status).toBe('na');
     // The block whose override reads it is not evaluated: nothing sized, nothing provided.
     const reads = res.blocks?.find((b) => b.name === 'reads');
-    expect(reads).toMatchObject({ provides: {}, checks: [] });
+    expect(reads).toMatchObject({ provides: {}, checks: [], transistors: [{ values: {} }] });
     expect(reads?.verdict).toBeUndefined();
-    expect(reads?.sizing).toBeUndefined();
+    expect(reads?.transistors?.[0].sizing).toBeUndefined();
     // The failure's own message is unchanged and stays the first error.
     const first = res.warnings.find((w) => w.severity === 'error');
     expect(first?.rule).toBe('sheet-solve');
@@ -98,10 +98,10 @@ describe('a failed top-level search withholds what it did not find', () => {
       expect(res.values[n], n).toBe(ref.values[n]);
       expect(withheldIn(res, n), n).toBe(false);
     }
-    expect(res.sizing).toEqual(ref.sizing);
+    expect(m1Of(res)).toEqual(m1Of(ref));
     expect(check(res, 'upos')).toEqual(check(ref, 'upos'));
     const apart = (r: SheetResult) => r.blocks?.find((b) => b.name === 'apart');
-    expect(apart(res)?.sizing).toEqual(apart(ref)?.sizing);
+    expect(apart(res)?.transistors).toEqual(apart(ref)?.transistors);
     expect(apart(res)?.provides).toEqual(apart(ref)?.provides);
   });
 
@@ -514,7 +514,7 @@ describe('a transistor waits on an equation that it reads and that has no number
 
   it('names the equation, and says nothing of how the transistor is written', () => {
     const res = runSheet(lone('extra'), dev);
-    expect(res.items?.find((i) => i.kind === 'device')).toMatchObject({
+    expect(res.items?.find((i) => i.kind === 'transistor')).toMatchObject({
       status: 'withheld',
       on: [{ kind: 'value', name: 'extra', cause: 'cannot-evaluate' }],
     });

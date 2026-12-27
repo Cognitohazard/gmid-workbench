@@ -2,7 +2,7 @@
 // these sizes give no operating point, or several, this says why the voltages are not found. Zero DOM.
 
 import type { OutsideTable } from '../types';
-import { OWN_DEVICE, PATH_SEP, type RegionMiss } from './types';
+import { blockPath, type RegionMiss } from './types';
 import { searchPlan, type SearchStep } from './graph';
 import type { Pass } from './calculate';
 import { missedRegion } from './checks';
@@ -264,8 +264,7 @@ function missedRegionsAt(ctx: SolveContext, values: PointVoltages): RegionMiss[]
 export const missedRegionsIn = ({ of, sized }: Pass): RegionMiss[] =>
   [...of.circuit.levels.values()].flatMap(({ path, at }): RegionMiss[] => {
     const region = isLine(at) ? missedRegion(at, sized.get(path) ?? {}) : undefined;
-    const device = path.slice(0, -PATH_SEP.length) || OWN_DEVICE;
-    return region ? [{ kind: 'region', device, region }] : [];
+    return region ? [{ kind: 'region', device: blockPath(path), region }] : [];
   });
 
 /** Says that no values of the params of a part of the circuit are an operating point together. Each sheet that has

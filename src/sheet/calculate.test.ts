@@ -89,20 +89,20 @@ describe('the order of the calculation', () => {
     const res = runSheet(loaded({ id: 'I', gm_id: 12 }), table);
     expect(res.verdict?.verdict).toBe('compliant');
     expect(res.values.V_out).toBeCloseTo(0.6, 12);
-    expect(m1Of(res).sizing?.bias?.vds).toBeCloseTo(0.6, 12);
+    expect(m1Of(res).values.vds).toBeCloseTo(0.6, 12);
   });
 
   it('finds a loop where the current follows from the drain voltage', () => {
     // A stated width and gm/ID leave the current to the table, which reads the drain voltage.
     const res = runSheet(loaded({ W: 1e-5, gm_id: 12 }), table);
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(itemOf(res, 'givens', ['M1'])).toMatchObject({
+    expect(itemOf(res, 'M1')).toMatchObject({
       status: 'failed',
       cause: { kind: 'not-determined', data: { why: 'loop' } },
     });
     expect(itemOf(res, 'V_out')).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'device', path: ['M1'], name: 'givens' }],
+      on: [{ kind: 'transistor', path: [], name: 'M1' }],
     });
   });
 
@@ -280,6 +280,7 @@ describe('the operating point of a transistor', () => {
   const line = (states: Record<string, number>) =>
     linesOfFile(oneTransistor({ L: 5e-7, vds: 0.6, ...states })).transistors[0];
   const inputOf = ({ states }: ReturnType<typeof line>) => ({
+    device: 'M1',
     table,
     states: new Set(Object.keys(states)),
     stated: (k: string) => states[k] && Number(states[k].expr),

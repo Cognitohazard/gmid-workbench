@@ -26,7 +26,6 @@ import {
 import { decidesNothing, isMeasured, type FailsData, type Item, type ItemRef } from './states';
 import {
   childPath,
-  OWN_DEVICE,
   PATH_SEP,
   PROVIDE_SEP,
   REGION_CHECK_ID,
@@ -67,8 +66,7 @@ const ORDER: readonly Miss['kind'][] = ['region', 'source', 'range', 'requiremen
 function failedMiss({ kind, path, name }: ItemRef, data: FailsData): Miss {
   const inst = path.join(PATH_SEP);
   const { region, currentSource } = data;
-  if (region && name === REGION_CHECK_ID)
-    return { kind: 'region', device: inst || OWN_DEVICE, region };
+  if (region && name === REGION_CHECK_ID) return { kind: 'region', device: inst, region };
   // A source that stands for a load limits the voltage of its node.
   if (currentSource?.range) {
     const { node, volts, least, most } = currentSource.range;

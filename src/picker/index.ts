@@ -47,11 +47,12 @@ import {
   sheetSensitivities,
   sweepSheet,
   sweepable,
-  treeCheckResults,
+  pointCheckResults,
   validateSheet,
   withoutRange,
   withFound,
   withParams,
+  type ItemRef,
 } from '../sheet';
 import type {
   DesignVerdict,
@@ -618,7 +619,7 @@ function placed(
 function failText(res: RunChecks, doc: Sheet, id: string): string {
   const whole = withFound(doc);
   const label = checkLabelOf(whole, id);
-  const r = treeCheckResults({ checks: res.checks, blocks: res.blocks }).get(id);
+  const r = pointCheckResults(res).get(id);
   if (!r || !Number.isFinite(r.lhsValue) || !Number.isFinite(r.rhsValue)) return `${label} fails.`;
   const side = (v: number): string => checkSideText(whole, id, v);
   const [is, limit] = [side(r.lhsValue), side(r.rhsValue)];
@@ -810,8 +811,8 @@ function missedTargetsOf(
   const missed: MissedTarget[] = [];
   const notCalculated: NonNullable<PickerCandidate['notCalculated']> = [];
   for (const { check: c, field } of targetsOf(doc, fields)) {
-    const own = (i: { path: readonly string[]; name: string }): boolean =>
-      i.path.length === 0 && i.name === c.id;
+    const own = (i: ItemRef): boolean =>
+      i.kind === 'requirement' && i.path.length === 0 && i.name === c.id;
     const named = { ...(field ? { name: field.name } : {}), id: c.id };
     const at = ({ end }: { end?: string }): Placed =>
       end === undefined ? {} : { place: placeOf(doc, res, end) };
@@ -1232,7 +1233,9 @@ export function runCaveats(res: SheetResult): RunCaveats {
     items++;
   }
   for (const [label, devices] of byLabel) sentences.push(`noise: ${label} — ${devices.join(', ')}`);
-  const defaulted = devicesIn(res, (s, at) => (s.assumed ?? []).map((axis) => [at, axis] as const));
+  const defaulted = devicesIn(res, ({ sizing }, at) =>
+    (sizing?.assumed ?? []).map((axis) => [at, axis] as const),
+  );
   sentences.push(...byAxis(defaulted, (axis) => `${axis} left at its default`));
   items += defaulted.length;
   const outside = outsideIn(res).map((r) => [r.device, r.quantity] as const);
@@ -1249,7 +1252,7 @@ export function runCaveats(res: SheetResult): RunCaveats {
     if (w.rule !== 'sheet-polarity' || w.severity !== 'warning') continue;
     const at = w.location ?? '';
     if (at === 'polarity' || at.endsWith(`${PATH_SEP}polarity`))
-      unreadPolarity.push(deviceName(at.slice(0, -'polarity'.length - 1) || 'givens'));
+      unreadPolarity.push(deviceName(at.slice(0, -'polarity'.length - 1)));
     else otherPolarity.push(deviceName(at));
   }
   if (otherPolarity.length) {

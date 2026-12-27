@@ -173,7 +173,7 @@ export const SIZED_META: ReadonlySet<string> = new Set(
   [...META_PUBLISHED].filter((k) => PER_WIDTH_KEYS.has(k)),
 );
 
-/** The device coordinates every sized device has as unknowns, whatever its givens name. */
+/** The device coordinates every sized device has as unknowns, whatever its lines name. */
 export const COORDINATES: readonly string[] = ['L', 'vgs', 'vds', 'vsb', 'W', 'id'];
 
 /** Why a name stands for nothing in a sheet file, where it reads a node or a part. The sheet:

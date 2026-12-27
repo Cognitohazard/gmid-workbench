@@ -16,7 +16,7 @@ import { isComplete, marginReadable } from './states';
 import { verdictOf } from './verdict';
 import { incompleteText, standardProblems } from './describe';
 import { stands, withoutRange, type CheckResult, type SheetResult } from './types';
-import { loadLibrary, table } from './library.fixtures';
+import { loadLibrary, sheet, table } from './library.fixtures';
 import { withoutColumns } from '../demo';
 
 /** The gain of the stage, and its gain-bandwidth product with a load of 1 pF. */
@@ -463,7 +463,7 @@ group('the result of a corner check', () => {
   });
 
   it('gives each block the word of its point, where it is sized and where it is checked', () => {
-    const doc = withoutRange(stage());
+    const doc = withoutRange(sheet('mirrors-bias/widlar-current-source.json'));
     const base = evaluateSheet(doc, table, undefined);
     const res = evaluateSheet(sizedDesign(doc, base).doc, table, undefined, {
       cornerCheck: true,

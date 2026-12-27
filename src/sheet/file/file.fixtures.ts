@@ -3,7 +3,12 @@
 
 import { readFileSync } from 'node:fs';
 import type { LinedSheet } from '../lines';
-import type { SheetBlockReport, SheetResult } from '../types';
+import {
+  devicesIn,
+  type TransistorReport,
+  type TransistorSizing,
+  type TreeReports,
+} from '../types';
 import type { FileDesign, FileParam, FileSheet } from './form';
 import { filled, type Pair } from './pair';
 import { readSheet } from './read';
@@ -135,9 +140,27 @@ export const searching = (
   required: FileSheet['required'],
   over: Partial<FileSheet> = {},
 ): FileSheet => ({ formatVersion: 3, title: 'search', params, required, ...over });
+
 /** What a run says of the transistor M1 of its sheet. */
-export const m1Of = (res: Pick<SheetResult, 'blocks'>): SheetBlockReport =>
-  res.blocks!.find((b) => b.name === 'M1')!;
+export const m1Of = (res: TreeReports): TransistorReport => transistorAt(res, 'M1');
+
+/** What a run says of a transistor, by its path, such as `M1` or `bias.M1`. */
+export const transistorAt = (res: TreeReports, path: string): TransistorReport =>
+  devicesIn(res, (t, device) => (device === path ? [t] : []))[0];
+
+/** The main numbers of a transistor, and what they rest on. */
+export type SizedPart = TransistorSizing &
+  Readonly<Record<'W' | 'L' | 'Wf' | 'vgs' | 'id' | 'vds' | 'vsb', number>>;
+const sizedPart = ({ sizing, values }: TransistorReport): SizedPart => {
+  const { W, L, Wf, vgs, id, vds, vsb } = values;
+  return { ...sizing!, W, L, Wf, vgs, id, vds, vsb };
+};
+/** Those of the transistor at a path, such as `tail` or `bias.ref`. */
+export const sizedAt = (res: TreeReports, path: string): SizedPart =>
+  sizedPart(transistorAt(res, path));
+/** Those of each transistor for which a sizing was tried, by its path. */
+export const sizesOf = (res: TreeReports): Map<string, SizedPart> =>
+  new Map(devicesIn(res, (t, path) => (t.sizing ? [[path, sizedPart(t)] as const] : [])));
 
 /** Numbers between 0 and 1 that are the same in each run. */
 export function numbersFrom(seed: number): () => number {

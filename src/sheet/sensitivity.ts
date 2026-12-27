@@ -19,7 +19,6 @@ import {
   engineSolved,
   GROUND,
   joinProvide,
-  OWN_DEVICE,
   sweepable,
   treeCheckResults,
   withoutRange,
@@ -480,7 +479,7 @@ function result(
       ...blank,
       why:
         cause !== undefined
-          ? `${name} is withheld at the design, because it follows from ${cause === OWN_DEVICE ? 'the sheet’s own device' : cause}.`
+          ? `${name} is withheld at the design, because it follows from ${cause}.`
           : `${name} has no value at the design.`,
     };
   const at = taken.map(({ res, why }) =>

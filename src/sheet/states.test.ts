@@ -136,7 +136,7 @@ group('the closed list of causes', () => {
     expect(causeFits('search', proved)).toBe(true);
     expect(causeFits('value', proved)).toBe(false);
     expect(causeFits('requirement', hardFail)).toBe(true);
-    expect(causeFits('device', hardFail)).toBe(false);
+    expect(causeFits('transistor', hardFail)).toBe(false);
   });
 
   it('has a short name for every cause', () => {
@@ -162,7 +162,7 @@ group('a part that is not supported', () => {
   const why = (items: Item[]): string[] => verdictText(verdictOf(items)).map(lineText);
 
   it('leaves the design undetermined and is named by the verdict', () => {
-    const items = [ok('sheet', ''), ok('device', 'givens'), part('Q1'), part('XA', ['bias'])];
+    const items = [ok('sheet', ''), ok('transistor', 'M1'), part('Q1'), part('XA', ['bias'])];
     expect(verdictOf(items)).toMatchObject({
       verdict: 'undetermined',
       failed: [
@@ -190,9 +190,9 @@ group('a part that is not supported', () => {
 
   it('leaves the numbers that do not follow from it', () => {
     const q = part('Q1');
-    const apart = [ok('sheet', ''), ok('device', 'givens'), q];
+    const apart = [ok('sheet', ''), ok('transistor', 'M1'), q];
     expect([hasDesign(apart), isComplete({ items: apart })]).toEqual([true, true]);
-    const read = [ok('sheet', ''), waits('device', 'givens', q), waits('value', 'P', q), q];
+    const read = [ok('sheet', ''), waits('transistor', 'M1', q), waits('value', 'P', q), q];
     expect([hasDesign(read), isComplete({ items: read })]).toEqual([false, false]);
     expect(incompleteMessage(read)).toBe(
       'not supported\nQ1 is not supported.\n' +
@@ -273,7 +273,7 @@ group('the verdict of a point, by its rules in order', () => {
 
   it('reads a sheet with no device and no search as compliant', () => {
     expect(verdictOf([sheet, ok('value', 'a')]).verdict).toBe('compliant');
-    expect(verdictOf([sheet, ok('device', 'givens')]).verdict).toBe('compliant');
+    expect(verdictOf([sheet, ok('transistor', 'M1')]).verdict).toBe('compliant');
   });
 
   it('reads anything else as undetermined, listing each failed item', () => {
@@ -782,8 +782,8 @@ group('the texts a reader sees, by the message standard', () => {
         return [
           [c],
           [c, ref('value', 'gain')],
-          [c, ref('device', 'in')],
-          [c, ref('device', 'givens', [])],
+          [c, ref('transistor', 'in')],
+          [c, ref('transistor', 'ref', ['bias'])],
           ...(['lhs', 'rhs', 'both'] as const).map((side): [Cause, ItemRef] => [
             { kind: 'cannot-evaluate', data: { ...c.data, side } },
             ref('requirement', 'gain-spec'),
@@ -791,7 +791,7 @@ group('the texts a reader sees, by the message standard', () => {
         ];
       }),
       [{ kind: 'outside-table', data: outside }],
-      [{ kind: 'outside-table', data: { ...outside, device: 'givens', quantity: 'vds' } }],
+      [{ kind: 'outside-table', data: { ...outside, device: 'M1', quantity: 'vds' } }],
       [{ kind: 'not-read', data: { where: 'amp', message: '' } }],
       [{ kind: 'not-read', data: { where: '', message: '' } }],
       ...(['range-missing', 'netlist'] as const).flatMap((why): [Cause][] => [
@@ -843,7 +843,7 @@ group('the texts a reader sees, by the message standard', () => {
     for (const [c, r] of causes) {
       const f = textOf(c, r);
       texts.push(...f.segments);
-      for (const k of ['sheet', 'value', 'device', 'search', 'requirement'] as const)
+      for (const k of ['sheet', 'value', 'transistor', 'search', 'requirement'] as const)
         for (const path of [[], ['bias']])
           texts.push(
             ...describe({
@@ -1160,7 +1160,7 @@ group('the texts of the data an item now carries', () => {
   it('names the quantity on each side of a region check', () => {
     const region: Item = {
       kind: 'requirement',
-      path: [],
+      path: ['M1'],
       name: 'region',
       status: 'failed',
       cause: failsCause({
@@ -1175,8 +1175,8 @@ group('the texts of the data an item now carries', () => {
       }),
     };
     expect(describe(region).lines.slice(0, 2)).toEqual([
-      'The region check of the device of this sheet fails.',
-      'The drain-source voltage of the device of this sheet is 0.25\u00a0V, and saturation needs at least 0.551\u00a0V.',
+      'The region check of transistor M1 fails.',
+      'The drain-source voltage of transistor M1 is 0.25\u00a0V, and saturation needs at least 0.551\u00a0V.',
     ]);
     for (const l of describe(region).segments) expect(standardProblems(l)).toEqual([]);
   });
@@ -1276,7 +1276,7 @@ group('the texts of the data an item now carries', () => {
         why: 'no-column',
         name: 'cdd',
         reason: '',
-        by: { kind: 'device', path: ['M1'], name: 'givens' },
+        by: { kind: 'transistor', path: [], name: 'M1' },
       },
     });
     expect(rowReason(column)).toBe(
@@ -1292,14 +1292,14 @@ group('the texts of the data an item now carries', () => {
         path: [],
         name: 'gain',
         status: 'withheld',
-        on: [{ kind: 'device', path: [], name: 'givens', cause: 'cannot-evaluate' }],
+        on: [{ kind: 'transistor', path: [], name: 'M1', cause: 'cannot-evaluate' }],
       }),
-    ).toBe('Not calculated, because the device of this sheet cannot be sized.');
+    ).toBe('Not calculated, because transistor M1 cannot be sized.');
   });
 
   it('says which given of a device gives no number, why, and what to change', () => {
     const given = (data: Partial<CannotEvaluateData>): Item =>
-      failed('device', 'givens', {
+      failed('transistor', 'M1', {
         kind: 'cannot-evaluate',
         data: {
           why: 'not-finite',
@@ -1309,22 +1309,22 @@ group('the texts of the data an item now carries', () => {
           ...data,
         },
       });
-    const head = 'The device of this sheet cannot be sized, because gm_id gives no number.';
+    const head = 'Transistor M1 cannot be sized, because gm_id gives no number.';
     const fix = (i: Item): string | undefined => {
       const f = describe(i).fix;
       return f && lineText(f);
     };
     const undefinedName = given({ why: 'not-defined', name: 'typo' });
     check(undefinedName, [head, 'gm_id reads typo, and the sheet does not define typo.']);
-    expect(fix(undefinedName)).toBe('Define typo, or change gm_id of the device of this sheet.');
+    expect(fix(undefinedName)).toBe('Define typo, or change gm_id of transistor M1.');
     check(given({ notFinite: ['a'] }), [head, 'gm_id reads a, which gives no number.']);
     const divides = given({ operation: { kind: 'zero-divisor', part: 'z' } });
     check(divides, [head, 'gm_id divides by z, which is zero.']);
-    expect(fix(divides)).toBe('Change z or gm_id of the device of this sheet.');
+    expect(fix(divides)).toBe('Change z or gm_id of transistor M1.');
     const column = given({
       why: 'no-column',
       name: 'cgd',
-      by: { kind: 'device', path: ['in'], name: 'givens' },
+      by: { kind: 'transistor', path: [], name: 'in' },
     });
     check(column, [head, 'The table of transistor in holds no column for cgd.']);
     expect(fix(column)).toBe('Load a table that holds a column for cgd.');
@@ -1333,17 +1333,17 @@ group('the texts of the data an item now carries', () => {
       syntax: { expression: '12 +* a', at: 4, problem: '' },
     });
     check(syntax, [head, 'gm_id has a syntax error at character 5 of 12 +* a.']);
-    expect(fix(syntax)).toBe('Correct the syntax of gm_id of the device of this sheet.');
+    expect(fix(syntax)).toBe('Correct the syntax of gm_id of transistor M1.');
   });
 
   it('says what a table lacks on each axis, what the sheet asks for, and the table to load', () => {
     const lacks = (gaps: AxisGap[], why: 'no-sweep' | 'no-bias' = 'no-sweep'): Item =>
-      failed('device', 'givens', {
+      failed('transistor', 'M1', {
         kind: 'cannot-evaluate',
         data: { why, name: gaps.map((g) => g.axis).join(', '), reason: '', gaps },
       });
     const says = (i: Item, lines: string[], fix: string): void => {
-      check(i, ['The device of this sheet cannot be sized.', ...lines]);
+      check(i, ['Transistor M1 cannot be sized.', ...lines]);
       expect(lineText(describe(i).fix!)).toBe(fix);
     };
     says(
@@ -1384,13 +1384,19 @@ group('the texts of the data an item now carries', () => {
 group('the text of a block’s transistor read beyond its table, in its parent’s list', () => {
   it('names the block’s part, and the block’s param that sets the reading', () => {
     const i: Item = {
-      kind: 'device',
-      path: ['ref_casc'],
-      name: 'givens',
+      kind: 'transistor',
+      path: [],
+      name: 'ref_casc',
       status: 'failed',
       cause: {
         kind: 'outside-table',
-        data: { device: 'givens', quantity: 'vsb', asked: 0.937, held: [0, 0.9], setBy: 'vsb_rc' },
+        data: {
+          device: 'ref_casc',
+          quantity: 'vsb',
+          asked: 0.937,
+          held: [0, 0.9],
+          setBy: 'vsb_rc',
+        },
       },
     };
     expect(describe(i).lines).toEqual([
@@ -1495,7 +1501,7 @@ group('a text for every item the types allow', () => {
         },
       },
     ];
-    const kinds: Item['kind'][] = ['sheet', 'value', 'device', 'search', 'requirement'];
+    const kinds: Item['kind'][] = ['sheet', 'value', 'transistor', 'search', 'requirement'];
     for (const cause of causes)
       for (const kind of kinds) {
         const item: Item = {
@@ -1588,9 +1594,7 @@ group('the texts the audit of the item data asked for', () => {
     expect(entry('tolerance', 'eq')).toEqual([
       'The tolerance of check eq is not a number of zero or more.',
     ]);
-    expect(entry('device', 'givens')).toEqual([
-      'The entry of the device of this sheet is not well formed.',
-    ]);
+    expect(entry('device', 'M1')).toEqual(['The entry of transistor M1 is not well formed.']);
     expect(entry('block', 'bias')).toEqual(['The entry of block bias is not well formed.']);
     expect(entry('expression', 'CM_in')).toEqual(['The expression of CM_in is not well formed.']);
     expect(entry('range-end', 'operatingAxes')).toEqual([
@@ -1877,9 +1881,9 @@ group('why a run is not complete, as one string', () => {
   it('gives each finding’s name, then its lines, one to a line', () => {
     const items: Item[] = [
       { kind: 'sheet', path: [], name: '', status: 'ok' },
-      failed('device', 'givens', {
+      failed('transistor', 'M1', {
         kind: 'outside-table',
-        data: { device: 'givens', quantity: 'l', asked: 5e-6, held: [180e-9, 2e-6] },
+        data: { device: 'M1', quantity: 'l', asked: 5e-6, held: [180e-9, 2e-6] },
       }),
     ];
     const [f] = incompleteText(items);

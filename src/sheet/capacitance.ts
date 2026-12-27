@@ -4,12 +4,12 @@
 // and no value. Pure; zero DOM.
 
 import { blocksWithoutSheet, flatCircuit, type FlatCircuit } from './flat';
-import { originOfPart, STRUCTURE, type Origin } from './gate';
+import { originOfPart, originOfTransistor, STRUCTURE, type Origin } from './gate';
 import { isLine } from './lines';
 import { expressionSites } from './sites';
 import type { CircuitGraph } from './graph';
 import { partsOf, type Level, type SheetNames } from './meaning';
-import { OWN_DEVICE, PATH_SEP, TERMINALS, childPath, type Terminal } from './types';
+import { PATH_SEP, TERMINALS, childPath, type Terminal } from './types';
 
 /** A part that adds to the capacitance of a node. Its name is its path from the top of the circuit. */
 export type NodePart =
@@ -87,9 +87,7 @@ export function openCapacitances(
   const nodes = unknowns.filter(({ kind }) => kind === 'capacitance');
   if (!nodes.length) return new Map();
   const { unsupported, unwired, halfWired } = flatCircuit(levels.values());
-  const loose = [...unwired, ...halfWired].map((name): Origin => {
-    return { level: name + PATH_SEP, name: OWN_DEVICE };
-  });
+  const loose = [...unwired, ...halfWired].map((name) => originOfTransistor(name + PATH_SEP));
   const placed = [
     ...unsupported.map(({ name, nodes, leftOut }) => ({
       from: leftOut ? { level: '', name: STRUCTURE } : originOfPart(name),

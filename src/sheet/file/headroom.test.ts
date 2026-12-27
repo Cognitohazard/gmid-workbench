@@ -12,9 +12,9 @@ import { entryOfItem } from '../items';
 import { checkLabelOf, checkSideText, checkUnitOf } from '../labels';
 import { askedHeadrooms, sweepSheet, withParams } from '../index';
 import { runTrial as runSheet } from '../trial.fixtures';
-import { sheet, table } from '../library.fixtures';
+import { sheet, table, partOf, transistorAt } from '../library.fixtures';
 import { checkMarginText, millivoltText } from '../quantity';
-import { marginOf, type CheckResult, type SheetBlockReport, type SheetResult } from '../types';
+import { marginOf, type CheckResult, type SheetResult } from '../types';
 import { validateSheet } from '../validate';
 import type { LinedSheet } from '../lines';
 import type { FileSheet, FileSized } from './form';
@@ -83,16 +83,12 @@ const linesIn = (file: FileSheet): LinedSheet => {
   return lines!;
 };
 const run = (file: FileSheet, on: DeviceTable = table): SheetResult =>
-  evaluateSheet(linesIn(file), on, undefined, { operatingPoint: true });
+  evaluateSheet(linesIn(file), on);
 
-const blockAt = (res: { blocks?: readonly SheetBlockReport[] }, path: string): SheetBlockReport =>
-  path.split('.').reduce<{
-    blocks?: readonly SheetBlockReport[];
-  }>((at, name) => at.blocks!.find((b) => b.name === name)!, res) as SheetBlockReport;
 /** V_DS less V_DSAT of a sized transistor. */
 const headroomIn = (res: SheetResult, path: string): number => {
-  const { sizing, point } = blockAt(res, path);
-  return Math.abs(sizing!.bias!.vds) - Math.abs(point!.vdsat);
+  const { vds, vdsat } = transistorAt(res, path).values;
+  return Math.abs(vds) - Math.abs(vdsat);
 };
 const checkIn = (res: { checks: readonly CheckResult[] }, id = 'least headroom'): CheckResult =>
   res.checks.find((c) => c.id === id)!;
@@ -158,13 +154,13 @@ describe('the least headroom of a sheet file', () => {
 
   it('reads a limit that is an expression, also one of a transistor', () => {
     const res = run(stack({ headroom: least('M2.vdsat/4') }));
-    expect(checkIn(res).rhsValue).toBeCloseTo(blockAt(res, 'M2').point!.vdsat / 4, 9);
+    expect(checkIn(res).rhsValue).toBeCloseTo(transistorAt(res, 'M2').values.vdsat / 4, 9);
   });
 
   it('holds beside the one of the sheet that uses it as a block', () => {
     const inner = stack({ headroom: least(0.1) });
     const res = run(withBlock(inner, { headroom: least(0.05, 'advisory') }));
-    expect(checkIn(blockAt(res, 'cas'))).toMatchObject({ transistor: 'M1', status: 'fail' });
+    expect(checkIn(partOf(res, 'cas'))).toMatchObject({ transistor: 'M1', status: 'fail' });
     expect(checkIn(res)).toMatchObject({ transistor: 'cas.M1', status: 'pass' });
     expect(res.verdict?.verdict).toBe('non-compliant');
     expect(saidOf(res, 'least headroom', ['cas'])).toMatch(
@@ -175,7 +171,7 @@ describe('the least headroom of a sheet file', () => {
   it('covers each transistor of a block, also one that states less there', () => {
     const inner = stack({ transistors: [{ ...M1, headroom: least(0.01) }, M2] });
     const res = run(withBlock(inner, { headroom: least(0.1) }));
-    expect(checkIn(blockAt(res, 'cas'), 'least headroom of M1').status).toBe('pass');
+    expect(checkIn(partOf(res, 'cas'), 'least headroom of M1').status).toBe('pass');
     expect(checkIn(res)).toMatchObject({ transistor: 'cas.M1', status: 'fail' });
   });
 

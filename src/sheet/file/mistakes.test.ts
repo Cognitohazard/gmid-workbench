@@ -101,10 +101,10 @@ describe('a sheet with a mistake', () => {
     }));
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(decidedBy(res)).toEqual([['value', 'bias.z', undefined]]);
-    const own = Object.fromEntries(res.blocks!.map((b) => [b.name, b.verdict?.verdict]));
-    const { bias, ...others } = own;
-    expect(bias).toBe('undetermined');
-    expect(new Set(Object.values(others))).toEqual(new Set(['compliant']));
+    expect(res.blocks!.map((b) => [b.name, b.verdict?.verdict])).toEqual([
+      ['bias', 'undetermined'],
+    ]);
+    expect(new Set(res.transistors!.map((m) => m.status))).toEqual(new Set(['ok']));
   });
 });
 
@@ -146,7 +146,7 @@ describe('a block whose parent gives it no value', () => {
     const lines = [`twice in block c ${why}`, `Transistor c.M1 ${why}`];
     const text = (items: readonly Item[], within: string[]): string[] =>
       items
-        .filter((i) => i.name === 'twice' || i.kind === 'device')
+        .filter((i) => i.name === 'twice' || i.kind === 'transistor')
         .flatMap((i) => describeItem(i, within).lines);
     expect(text(res.items!, [])).toEqual(lines);
     expect(text(res.blocks![0].items!, ['c'])).toEqual(lines);
@@ -159,11 +159,8 @@ describe('a transistor outside its table', () => {
     const res = changed((f) => ({
       params: f.params!.map((p) => (p.name === 'L_in' ? { ...p, value: 0.5 } : p)),
     }));
-    const tail = (items: readonly Item[] | undefined, path: string): Item | undefined =>
-      items?.find((i) => i.kind === 'device' && i.path.join() === path);
+    const tail = res.items?.find((i) => i.kind === 'transistor' && i.name === 'tail');
     const why = ['Transistor tail is not calculated, because transistor in is outside its table.'];
-    expect(describeItem(tail(res.items, 'tail')!).lines).toEqual(why);
-    const own = res.blocks!.find((b) => b.name === 'tail')!;
-    expect(describeItem(tail(own.items, '')!, ['tail']).lines).toEqual(why);
+    expect(describeItem(tail!).lines).toEqual(why);
   });
 });

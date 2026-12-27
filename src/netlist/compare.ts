@@ -1117,7 +1117,7 @@ export function compareNetlist(
   const sheet = sheetSide(net, options.table ?? ((d) => d.device));
   const whole = netlistSide(circuit);
   const ports = portsOf(net, sheet.devices);
-  const unwired = unwiredDevices(doc).map((name) => (name === 'givens' ? '' : name));
+  const unwired = unwiredDevices(doc);
   const top = circuit.top === true;
 
   const chosen = new Map(options.ports ?? []);

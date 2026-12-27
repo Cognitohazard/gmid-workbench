@@ -7,7 +7,7 @@ import { sizeDevice } from '../device';
 import { scalarScope } from '../expr';
 import { fixTable } from '../series';
 import { SOLVE_TOL_REL, evaluateSheet } from './eval';
-import { loadLibrary, sheet, table } from './library.fixtures';
+import { loadLibrary, sheet, table, transistorAt } from './library.fixtures';
 import { calculatedAs, readSheet, split, type FileSheet } from './file';
 import { ota, wired } from './file/circuits.fixtures';
 import { evalScalar } from './scalar';
@@ -20,6 +20,8 @@ import {
   type CheckResult,
   type SheetBlockReport,
   type SheetResult,
+  devicesIn,
+  TreeReports,
 } from './types';
 
 /** An expression with the numbers of the parts of a record in place of their names. */
@@ -56,11 +58,13 @@ function recordsOf(res: SheetResult): { at: string; c: CalculatedValue }[] {
   const ofChecks = (checks: readonly CheckResult[]) =>
     checks.flatMap(({ calculated: c }) => [c?.value, c?.margin].filter((x) => x !== undefined));
   const under = (
-    x: SheetResult | SheetBlockReport,
+    x: TreeReports & Pick<SheetBlockReport, 'checks' | 'calculated'>,
     path: string,
   ): { at: string; c: CalculatedValue }[] => [
     ...[...(x.calculated ?? []), ...ofChecks(x.checks)].map((c) => ({ at: path, c })),
-    ...(x.blocks ?? []).flatMap((b) => under(b, `${path}${b.name}.`)),
+    ...[...(x.transistors ?? []), ...(x.blocks ?? [])].flatMap((b) =>
+      under(b, `${path}${b.name}.`),
+    ),
   ];
   return under(res, '');
 }
@@ -91,7 +95,7 @@ function wrongIn(records: ReturnType<typeof recordsOf>): string[] {
   });
 }
 
-const asked = { operatingPoint: true, calculated: true } as const;
+const asked = { calculated: true } as const;
 
 describe.each(loadLibrary())('$file', ({ doc, design }) => {
   const res = evaluateSheet(doc, table, undefined, asked);
@@ -106,15 +110,15 @@ describe.each(loadLibrary())('$file', ({ doc, design }) => {
     const left = Object.keys(res.values).filter((n) => !isMadeName(n) && !splitProvide(n));
     const said = res.calculated?.map((c) => c.name);
     expect(left.filter((n) => !said?.includes(n) && !given.includes(n))).toEqual([]);
-    const inPoints = (blocks: readonly SheetBlockReport[] = [], path = ''): string[] =>
-      blocks.flatMap(({ name, point = {}, calculated, blocks: below }) => [
-        ...Object.keys(point)
-          .filter((q) => !calculated?.some((c) => c.name === q))
-          // The columns of the size have the numbers of L and W.
-          .map((q) => `${path}${name}.${['l', 'w'].includes(q) ? q.toUpperCase() : q}`),
-        ...inPoints(below, `${path}${name}.`),
-      ]);
-    expect(inPoints(res.blocks).filter((n) => !given.includes(n))).toEqual([]);
+    const unsaid = devicesIn(res, ({ values, calculated }, path) =>
+      Object.keys(values)
+        .filter((q) => !calculated?.some((c) => c.name === q))
+        .map((q) => `${path}.${q}`),
+    );
+    // The finger width, the temperature and the numbers that say how a transistor is sized have no record.
+    const bare = ['Wf', 'w0', 'ceiling', 'feasible', 'T', 'UT'];
+    const isBare = (n: string): boolean => bare.includes(n.split('.').at(-1)!);
+    expect(unsaid.filter((n) => !given.includes(n) && !isBare(n))).toEqual([]);
     expect(records.filter(({ c }) => JSON.stringify(c).includes('__'))).toEqual([]);
   });
 });
@@ -253,7 +257,7 @@ describe('the record of a value', () => {
 
   it('is the read of the table with the point, which is on the diagonal for a diode', () => {
     const width = at('in.W')!.value;
-    const { vds, vsb } = res.blocks!.find((b) => b.name === 'in')!.point!;
+    const { vds, vsb } = transistorAt(res, 'in').values;
     expect(at('in.gds')).toMatchObject({
       kind: 'table',
       read: { table: table.id.device, at: { gm_id: 16, L: 1e-6, vds, vsb, W: width } },
@@ -285,8 +289,8 @@ describe('the record of a value', () => {
     expect(at('CL')).toBeUndefined();
     expect(at('in.gm_id')).toBeUndefined();
     const typed = evaluateSheet(sheet('stages/sampling-switch.json'), table, undefined, asked);
-    const [sw] = typed.blocks!;
-    expect(sw.sizing?.W).toBeGreaterThan(0);
+    const [sw] = typed.transistors!;
+    expect(sw.values.W).toBeGreaterThan(0);
     expect(calculatedAs(typed, `${sw.name}.W`)).toBeUndefined();
     expect(calculatedAs(typed, `${sw.name}.id`)).toMatchObject({ kind: 'size' });
   });
@@ -300,7 +304,7 @@ describe('the record of a value', () => {
   });
 
   it('is only in a run that asks for it, but for the capacitance of a node', () => {
-    const plain = evaluateSheet(sheet(OTA), table, undefined, { operatingPoint: true });
+    const plain = evaluateSheet(sheet(OTA), table);
     expect(plain.calculated!.map((c) => c.name)).toEqual(['C(out)', 'C(mir)']);
     expect(plain.checks.some((c) => c.calculated)).toBe(false);
     expect(calculatedAs(plain, 'in.W')).toBeUndefined();
@@ -338,7 +342,9 @@ describe('the record of a value', () => {
     expect(ends.map((c) => c.calculated?.margin?.value)).toEqual(ends.map((c) => c.marginPct));
     for (const end of res.rangeEnds!) expect(end).not.toHaveProperty('calculated');
     // The region of a transistor is a requirement too.
-    const regions = res.rangeEnds!.flatMap(({ blocks = [] }) => blocks.flatMap((b) => b.checks));
+    const regions = res.rangeEnds!.flatMap(({ transistors = [] }) =>
+      transistors.flatMap((m) => m.checks),
+    );
     expect(regions.length).toBeGreaterThan(0);
     for (const c of regions) expect(c.calculated?.margin).toMatchObject({ unit: 'V' });
     const plain = evaluateSheet(lines!, table).rangeEnds!;
@@ -365,7 +371,7 @@ describe('the record of a value', () => {
     const vgs = calculatedAs(signed, 'ld.vgs')!;
     expect(vgs.value).toBeLessThan(0);
     expect(vgs).toMatchObject({ law: 'KVL', equation: 'V(mir) - V(vdd)' });
-    const [region] = signed.blocks!.find((b) => b.name === 'ld')!.checks;
+    const [region] = transistorAt(signed, 'ld').checks;
     expect(region.calculated?.margin).toMatchObject({
       unit: 'V',
       equation: 'abs(ld.vds) - ld.vdsat',
@@ -432,7 +438,7 @@ describe('the size of a transistor', () => {
     const { lines, findings } = readSheet(sized(states));
     expect(findings).toEqual([]);
     const res = evaluateSheet(lines!, table, undefined, asked);
-    const { calculated } = res.blocks![0];
+    const { calculated } = res.transistors![0];
     const said = Object.fromEntries(calculated!.map((c) => [c.name, c]));
     for (const [name, equation] of Object.entries(equations))
       expect(said[name]).toMatchObject({ kind: 'size', equation });
