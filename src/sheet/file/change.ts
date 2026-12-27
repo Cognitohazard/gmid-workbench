@@ -17,6 +17,7 @@
 import type { Fix } from '../../expr/typing';
 import { formatDisplay } from '../../units';
 import { countStatements, type StatementPlace } from '../count';
+import { FINGER } from '../lines';
 import { GROUND, idSepProblem, isObject, PATH_SEP } from '../types';
 import { addressAt, fieldPath, limitOf, numberOf, wordsOf } from './address';
 import { choicesOf } from './choices';
@@ -93,7 +94,7 @@ import {
   withoutUnread,
   type Pair,
 } from './pair';
-import { readSheet } from './read';
+import { fingerToFind, readSheet } from './read';
 import { lineReader } from './reads';
 import { factorIn, without, withoutFollowers, withoutStatement } from './remove';
 import type { EntryPath } from './text';
@@ -309,6 +310,9 @@ export function typeValue(pair: Pair, path: EntryPath, text: string): Change {
   return changed(pair, next, now?.[0] === 'equations' ? now : path);
 }
 
+/** Whether a path leads to the finger width of a transistor or of the sheet. */
+const isFinger = (path: EntryPath): boolean => path.at(-1) === FINGER && path[0] !== 'blocks';
+
 const hasRange = (name: string): Refused => ({
   refused: `${name} has a range, so it takes a number. Remove the range first.`,
 });
@@ -372,7 +376,11 @@ function withTyped(pair: Pair, path: EntryPath, text: string): Pair | Refused {
   const field = fieldAt(sheet, path) ?? valueField(sheet, path);
   if (!field) return withKey(pair, path, typed);
   if (typed === '') return withoutNumber(pair, path);
-  if (typed === FIND) return withFind(pair, path, field);
+  if (typed === FIND) {
+    const of = at(sheet, [...path.slice(0, 2), 'name']);
+    if (isFinger(path)) return { refused: fingerToFind(of === undefined ? '' : String(of)) };
+    return withFind(pair, path, field);
+  }
   const read = readNumber(typed, unitsAt(pair, path, field));
   if ('refused' in read) return read;
   if ('expression' in read) return withExpressionAt(pair, path, read.expression);
@@ -424,6 +432,8 @@ function withoutNumber(pair: Pair, path: EntryPath): Pair {
   const { param, paramAt, address, by, held } = statedAt(pair, path);
   const [list, name, key] = path;
   const { value: _, ...others } = held;
+  // A transistor without a finger width of its own has that of the sheet, also where it read a choice.
+  if (isFinger(path)) return withoutStatement(pair, path);
   if (param) {
     // A choice that nothing reads and that has no number says nothing.
     if (list === 'params' && param.owner === 'choice' && readsOf(sheet, address) === 0)

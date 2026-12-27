@@ -16,6 +16,7 @@ import {
   sheetFile,
   shortList,
   structureMessage,
+  type FingerAsked,
   type LengthBetween,
   type Mistake,
   type SheetResult,
@@ -33,6 +34,15 @@ import {
   type FieldView,
   type Message,
 } from './filefields';
+import {
+  fingerFaults,
+  fingerOffers,
+  followed,
+  hasFingers,
+  isFinger,
+  isFingerOpen,
+  type FingerView,
+} from './fingerrows';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import {
@@ -47,8 +57,19 @@ import { mistakeWords } from './typingwords';
 import type { SumList } from './sumlist';
 import { NEAR_MISS, type CheckMark } from './verdict';
 
-const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf, statedAt } =
-  sheetFile;
+const {
+  FINGER,
+  QUANTITIES,
+  at,
+  entryOf,
+  fieldAt,
+  fieldsOf,
+  listOf,
+  ownName,
+  pathOf,
+  readsOf,
+  statedAt,
+} = sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
 type Pair = sheetFile.Pair;
@@ -89,6 +110,9 @@ export interface TransistorRow {
   readonly entry: AnyTransistor;
   /** Its length, or the name of the transistor that it takes the length from. */
   readonly length: FieldView | string;
+  /** Its finger width. Absent where the screen has none, and where the transistor has the one of the transistor
+   *  that it takes the width from. */
+  readonly finger?: FingerView;
   /** The transistor that it takes the width from, with the factor. */
   readonly width?: WidthView;
   /** What sets it beside the length: each quantity with its field. None where the rest of the sheet
@@ -276,6 +300,8 @@ export interface Item {
 
 export interface FileRows {
   readonly reader: sheetFile.LineReader;
+  /** The finger width of the sheet. Absent while there is none to choose (hasFingers). */
+  readonly finger?: FieldView;
   readonly groups: readonly TransistorGroup[];
   readonly outside: readonly OutsideRow[];
   readonly nodes: readonly NodeRow[];
@@ -367,11 +393,13 @@ export interface FieldOffer {
   readonly instead?: Path;
   /** The current source that the test bench gets, whose current the designer types instead. */
   readonly source?: BiasSource;
+  /** What the entry types into the field. */
+  readonly typed?: string;
 }
 type BiasSource = ReturnType<typeof sheetFile.biasSources>[number];
 
 export interface FieldOffers {
-  readonly headingHtml: string;
+  readonly headingHtml?: string;
   readonly offers: readonly FieldOffer[];
 }
 
@@ -397,6 +425,8 @@ export interface CountedFile {
   readonly file: FileSheet;
   readonly lines: sheetFile.LinedSheet;
   readonly findings: readonly sheetFile.FileFinding[];
+  /** What the file states and the tool doesn't calculate with. */
+  readonly notYet: sheetFile.FileRead['notYet'];
   readonly count: StatementCount;
 }
 
@@ -410,6 +440,8 @@ export interface Known {
   readonly lengths?: LengthsRead;
   /** The nodes that only switches which are off reach. */
   readonly held?: readonly HeldNode[];
+  /** The finger width of each transistor, beside those that are loaded for it. */
+  readonly fingers?: readonly FingerAsked[];
 }
 
 /** A node that holds its charge, so the designer types its voltage. */
@@ -424,6 +456,11 @@ export const heldNodes = ({ structure = [] }: Pick<SheetResult, 'structure'>): H
   structure.flatMap((f) =>
     f.off ? (f.statements ?? []).map((at) => ({ at, says: structureMessage([f]) })) : [],
   );
+
+const FINGER_WORDS = 'finger width';
+/** The place of the finger width of the sheet. The count of the statements doesn't name it, because only the
+ *  loaded tables tell whether a sheet needs one. */
+const SHEET_FINGER: sheetFile.LineEntry = { sheet: '', list: FINGER, name: '' };
 
 const TERMINALS = { d: 'drain', g: 'gate', s: 'source', b: 'body' } as const;
 
@@ -475,16 +512,17 @@ function unsupportedIn(file: FileSheet, lines: sheetFile.LinedSheet): Item[] {
 /** Reads a sheet with its design, and counts its statements. `last` is the place that the designer changed
  *  last. */
 export function countedOf(pair: Pair, last?: Place): CountedFile {
-  const { lines, findings } = sheetFile.readSheet(pair.sheet, pair.design);
+  const { lines, findings, notYet } = sheetFile.readSheet(pair.sheet, pair.design);
   const file = sheetFile.filled(pair);
-  return { pair, file, lines, findings, count: sheetFile.countStatements(lines, { last }) };
+  const count = sheetFile.countStatements(lines, { last });
+  return { pair, file, lines, findings, notYet, count };
 }
 
 /** The rows of a sheet and its design. */
 export function fileRows(
-  { pair, file, lines, findings, count }: CountedFile,
+  { pair, file, lines, findings, notYet, count }: CountedFile,
   { quantities, places, turns }: Opened = {},
-  { columnsOf, outside: outsideTable = [], lengths, held = [] }: Known = {},
+  { columnsOf, outside: outsideTable = [], lengths, held = [], fingers = [] }: Known = {},
 ): FileRows {
   const isTyped = ({ at: place }: HeldNode): boolean =>
     at(file, pathOf(file, place)!) !== undefined;
@@ -499,16 +537,34 @@ export function fileRows(
   const withoutPrefix = outsideTable.flatMap((o) =>
     o.meant && !o.path.length && isTypedStill(file, o) ? [idOf(pathOfValue(file, o.param)!)] : [],
   );
-  const fields = new Fields(pair, allMissing, reader.unitOf, new Set(withoutPrefix));
+  const isFingerLeft = fingers.some(isFingerOpen) && at(file, [FINGER]) === undefined;
+  const fields = new Fields(
+    pair,
+    [...allMissing, ...(isFingerLeft ? [SHEET_FINGER] : [])],
+    reader.unitOf,
+    new Set(withoutPrefix),
+  );
   const isShown = (path: Path): boolean =>
     at(file, path) !== undefined ||
     !!places?.has(idOf(path)) ||
     missing.some((p) => idAt(file, p) === idOf(path));
 
+  const inSheet = <F extends sheetFile.FileRead['notYet'][number]>(f: F): F => ({
+    ...f,
+    path: (f.inDesign && sheetFile.placeInSheet(pair.sheet, f.path)) || f.path,
+  });
+  const wrong = [
+    ...findings.filter(({ severity }) => severity === 'error').map(inSheet),
+    // The other ones have no field here.
+    ...notYet.map(inSheet).filter(({ path }) => isFinger(path)),
+  ];
+  const isWrong = wrong.some(({ path }) => isFinger(path));
+  const asked = hasFingers(fingers) || isWrong ? fingers : undefined;
+  const finger = asked && fields.add([FINGER], FINGER_WORDS);
   const groups = sheetFile.tiedGroups(file).map(({ members, kind }): TransistorGroup => ({
     kind,
     rows: members.map((i) =>
-      transistorRow({ pair, file }, fields, missing, i, { quantities, places }),
+      transistorRow({ pair, file }, fields, missing, i, { quantities, places }, asked),
     ),
   }));
   const outside = outsideRows({ pair, file, lines }, fields, missing, places);
@@ -571,6 +627,7 @@ export function fileRows(
       : [fields.add(['params', i, 'value'], qLabel(String(name)))],
   );
   const inRows = valuesInRows({ pair, file }, fields, {
+    finger,
     groups,
     outside,
     nodes,
@@ -584,6 +641,7 @@ export function fileRows(
   const fieldFor = (name: string): FieldView | undefined =>
     fields.at(pathOf(file, { sheet: '', list: 'params', name, key: 'value' }));
   const itemOfName = (name: string): Item => {
+    if (finger && name === FINGER) return itemFor(file, finger);
     const node = sheetFile.nodeOfVoltage(name);
     // What is typed in the row of a transistor, such as `M1.id`.
     const [part, key] = name.split('.');
@@ -604,10 +662,11 @@ export function fileRows(
     pair,
     file,
     fields,
-    findings,
+    wrong,
     count,
     (view) => (limits.includes(view.id) ? undefined : reader.mistakeAt(view.path)),
     outsideTable,
+    fingers,
   );
   const expressions = [
     ...equations.flatMap((row) =>
@@ -621,12 +680,14 @@ export function fileRows(
 
   const toSet = fields.inOrder(
     distinct([
+      ...(finger?.isLeft ? [itemFor(file, finger)] : []),
       ...allMissing.map((place) => itemToSet(file, fields, place)),
       ...equations.filter((row) => !row.equation).map(lineItem),
     ]),
   );
   return {
     reader,
+    finger,
     groups,
     outside,
     nodes,
@@ -678,8 +739,12 @@ export function fileRows(
       return isShown || fieldFor(name)?.state !== 'find' ? undefined : item.nameHtml;
     },
     offersAt(view) {
-      const at = left.find((l) => itemOf(file, fields, l.at).to === view.id);
-      return at && offersFor({ pair, file, lines }, fields, view, at);
+      if (isFinger(view.path)) {
+        const [list, i] = view.path;
+        return fingerOffers(fingers, list === FINGER ? undefined : at(file, [list, i, 'name']));
+      }
+      const open = left.find((l) => itemOf(file, fields, l.at).to === view.id);
+      return open && offersFor({ pair, file, lines }, fields, view, open);
     },
     nextLeft(id) {
       const place = fields.placeOf(id);
@@ -720,6 +785,7 @@ function transistorRow(
   missing: readonly Place[],
   index: number,
   { quantities, places }: Opened,
+  fingers: readonly FingerAsked[] | undefined,
 ): TransistorRow {
   const t = listOf(file, 'transistors')[index] as AnyTransistor;
   const [path, name] = [['transistors', index], String(t.name)];
@@ -746,6 +812,12 @@ function transistorRow(
       quantity,
       field: field(quantity, quantity === picked && isPicked ? open[0] : quantity),
     }));
+  const own = [...path, FINGER];
+  const isOwn = t.Wf !== undefined || !!places?.has(idOf(own));
+  const finger = (): FingerView => ({
+    follows: followed(fingers!, name),
+    ...(isOwn ? { field: fields.add(own, `${FINGER_WORDS} of ${escapeHtml(name)}`) } : {}),
+  });
   return {
     index,
     path,
@@ -753,6 +825,7 @@ function transistorRow(
     circuit: circuitOf(t),
     entry: t,
     length: sheetFile.lengthTie(pair.sheet, index) ?? field('L'),
+    ...(fingers && (t.Wf !== undefined || !width) ? { finger: finger() } : {}),
     width,
     setBy,
   };
@@ -1084,7 +1157,12 @@ function itemNamed(place: Place, to: string): Item {
   if (key === undefined && ['transistors', 'elements', 'blocks'].includes(list))
     return { nameHtml: escapeHtml(name ? sheet + name : `an entry of ${list}`), to };
   const { what, of } = placeWords(place);
-  if (of !== undefined) return { quantityHtml: qLabel(what), nameHtml: escapeHtml(of), to };
+  if (of !== undefined)
+    return {
+      quantityHtml: what === FINGER ? FINGER_WORDS : qLabel(what),
+      nameHtml: escapeHtml(of),
+      to,
+    };
   const node = sheetFile.nodeOfVoltage(what);
   return { nameHtml: node === undefined ? qLabel(what) : voltageHtml(node), to };
 }
@@ -1122,15 +1200,17 @@ function corrections(
   pair: Pair,
   file: FileSheet,
   fields: Fields,
-  findings: readonly sheetFile.FileFinding[],
+  wrong: readonly Pick<sheetFile.FileFinding, 'path' | 'message'>[],
   { tooMany, unread }: StatementCount,
   mistakeAt: (view: FieldView) => Mistake | undefined,
   outside: readonly TypedOutside[],
+  fingers: readonly FingerAsked[],
 ): Pick<FileRows, 'toCorrect' | 'messages'> {
   const messages = new Map<string, Message>();
   const toCorrect: Item[] = [];
-  const add = (item: Item, message: Message): void => {
-    if (!toCorrect.some(({ to }) => to === item.to)) toCorrect.push(item);
+  const isNamed = (item: Item | undefined): boolean => toCorrect.some(({ to }) => to === item?.to);
+  const add = (item: Item, message: Message, isKnown = isNamed(item)): void => {
+    if (!isKnown) toCorrect.push(item);
     const said = messages.get(item.to);
     messages.set(
       item.to,
@@ -1139,20 +1219,17 @@ function corrections(
             html: `${said.html} ${message.html}`,
             fixes: [...said.fixes, ...message.fixes],
             isOfRange: said.isOfRange && message.isOfRange,
+            lead: said.lead ?? message.lead,
           }
         : message,
     );
   };
-  const mistakes = findings.filter(({ severity }) => severity === 'error');
-  for (const { path: said, message, inDesign, isOfRange } of [
-    ...mistakes.map((finding) => ({ ...finding, isOfRange: false })),
-    ...sheetFile.rangeFaults(pair).map((fault) => ({
-      ...fault,
-      inDesign: false,
-      isOfRange: fault.path.at(-2) === 'range',
-    })),
+  for (const { path, message, isOfRange } of [
+    ...wrong.map((finding) => ({ ...finding, isOfRange: false })),
+    ...sheetFile
+      .rangeFaults(pair)
+      .map((fault) => ({ ...fault, isOfRange: fault.path.at(-2) === 'range' })),
   ]) {
-    const path = (inDesign && sheetFile.placeInSheet(pair.sheet, said)) || said;
     const field = fields.at(path);
     const [list, index] = path;
     const name = at(file, [list, index, 'name']) ?? at(file, [list, index, 'id']) ?? index ?? list;
@@ -1190,6 +1267,19 @@ function corrections(
       html: `${escapeHtml(sheet + name)} carries no current, so ${qLabel(key)} can't set W. Type W.`,
       fixes: [],
     });
+  }
+  for (const { transistors, field, block, text } of fingerFaults(fingers, file, fields)) {
+    const lead = field && itemFor(file, field);
+    // A block has no field for it, so its message leads to the field that gives the finger width.
+    const inBlock = block && {
+      quantityHtml: FINGER_WORDS,
+      nameHtml: escapeHtml(andList(transistors)),
+      to: block,
+    };
+    const item = inBlock ?? lead;
+    const message = { html: escapeHtml(text), fixes: [], ...(inBlock ? { lead } : {}) };
+    // One correction of the field that gives the finger width is one for the block too.
+    if (item) add(item, message, isNamed(item) || isNamed(lead));
   }
   for (const { statements, balances, find } of tooMany) {
     const items = distinct(statements.map((place) => itemOf(file, fields, place)));

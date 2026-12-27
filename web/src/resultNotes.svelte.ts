@@ -6,6 +6,7 @@
 import {
   sameCondition,
   nodeVoltageName,
+  isFingerProblem,
   isProofOfKnown,
   namingRangeEnds,
   formatEng,
@@ -14,6 +15,7 @@ import {
   VERDICT_WORDS,
   PATH_SEP,
   tellsFinding,
+  unresolvedDevice,
   unitsNotCheckedText,
   widthsNotCheckedText,
   DEVICE_NAMES,
@@ -140,6 +142,17 @@ export function resultNotes(o: {
       unchosenTypes.some((m) => m.blocks.includes(location))
     );
   };
+  /** The transistors that have no table because of their finger width, by their paths. */
+  const withoutFinger = $derived.by((): readonly string[] =>
+    (result?.items ?? []).flatMap((item) => {
+      const device = item.status === 'failed' ? unresolvedDevice(item) : undefined;
+      return device && isFingerProblem(device.problem) ? [item.path.join(PATH_SEP)] : [];
+    }),
+  );
+  /** Whether a warning says why such a transistor is not sized. The field for the finger width tells that. */
+  const isAtFinger = (w: QAWarning): boolean =>
+    w.severity === 'error' &&
+    withoutFinger.some((at) => w.location === at || w.location === `${at}${PATH_SEP}givens`);
   /** Whether known values alone prove what the verdict says (isProofOfKnown). No search can then succeed, so
    *  what one says to change would not help. */
   const provedByKnown = $derived.by(
@@ -149,7 +162,8 @@ export function resultNotes(o: {
       shownVerdict.failed.some(({ cause }) => isProofOfKnown(cause)),
   );
   /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
-   *  at a field or the mark ≈ of a value tells it, or it says how much waits on a finding. */
+   *  at a field, the mark ≈ of a value or the ! at a transistor tells it, or it says how much waits on a
+   *  finding. */
   const isRestated = (w: QAWarning): boolean =>
     w.rule === 'sheet-follow-on' ||
     (w.rule === 'sheet-solve' && provedByKnown) ||
@@ -157,6 +171,8 @@ export function resultNotes(o: {
     (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
     (w.about?.kind === 'entry' && w.about.field === 'vds') ||
     (w.rule === 'sheet-param' && toCorrect.some((o) => !o.path.length && o.param === w.location)) ||
+    values.tellsFingers(w) ||
+    isAtFinger(w) ||
     toldFindings.has(w) ||
     isPrompted(w);
   const restatedWarnings = $derived(

@@ -494,9 +494,8 @@ test('a value that rests on a lesser form has its mark wherever it shows', async
   const { line, row, panel } = await open(page, withPole(5e9), without('CDG'));
   await expect(line).toContainText(/p_mir ≈ 3\.207\sGHz \/ 5\sGHz/);
   await expect(row('checks.2')).toContainText(/≈ 3\.207\sGHz/);
-  // The mark tells it, so the warning stands with the notes and not with the others.
-  await expect(panel.locator('[data-warnings]')).toContainText('narrower than one finger');
-  await expect(panel.locator('[data-warnings]')).not.toContainText('cdg');
+  // The mark tells it, so the warning stands with the notes.
+  await expect(panel.locator('[data-warnings]')).toHaveCount(0);
   await sheetTab(panel, 'details');
   await panel.locator('[data-range-notes] summary').click();
   await expect(panel.locator('[data-range-notes]')).toContainText('cdg is read as cgd');

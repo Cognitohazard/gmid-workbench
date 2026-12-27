@@ -21,6 +21,7 @@
     deviceProblemText,
     fingerProblemText,
     fingerText,
+    fingersAsked,
     lineText,
     nm,
     SPEC_FIELDS,
@@ -41,14 +42,18 @@
     type PickerVerdict,
     type SpecName,
     type ConditionKey,
-    type sheetFile,
+    sheetFile,
+    parseDisplay,
     checkMarginText,
     VERDICT_WORDS,
   } from '@gmid/mostab-core';
   import { SvelteSet } from 'svelte/reactivity';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
-  import { fieldMark, markInvalid, valueText } from './eng';
+  import { fieldMark, fieldText, markInvalid, valueText } from './eng';
+  import FileField from './FileField.svelte';
+  import type { FieldView } from './filefields';
+  import { fingerOffers, hasFingers } from './fingerrows';
   import { disabledWhy } from './disabled';
   import {
     SPEC_VIEW,
@@ -73,6 +78,8 @@
   // rather than a wider default. That is also why nothing here falls back to the active table —
   // an undesignated device means the bench has not said what nominal IS, and searching some
   // other condition would answer a question nobody asked.
+  const { FINGER } = sheetFile;
+
   let {
     bench,
     onOpen,
@@ -189,11 +196,12 @@
     const [issue] = preflightCondition(sheet, primaryDevice, key, deviceOf).issues;
     if (issue?.kind === 'finger-width') {
       // The same for each library sheet, whichever of its transistors lack a table.
-      const candidates = issue.loaded.map(fingerText);
+      const { finger, loaded } = issue;
       const has = t`The library sheets have`;
-      const [what] = fingerProblemText(nm(issue.device), { candidates, has });
-      const rest = candidates.length > 2 ? 'all but one' : 'one';
-      return `${lineText(what)}. Remove the tables of ${rest} of them.`;
+      const [what, fix] = fingerProblemText(nm(issue.device), {
+        ...{ candidates: loaded.map(fingerText), finger, has },
+      });
+      return `${lineText(what)}. ${finger === undefined ? 'Type one above.' : lineText(fix)}`;
     }
     if (issue && 'device' in issue && bench.isClosed(issue.device, key))
       return lineText(
@@ -232,6 +240,42 @@
     }
   }
 
+  // ── The finger width. A library sheet states none, so with tables of several the designer gives one to each
+  // circuit that is searched.
+  let typedFinger = $state<number>();
+  const fingersOfSheets = $derived(
+    primary
+      ? SEARCHABLE_SHEETS.flatMap(({ path }) => {
+          const doc = linesAt(path);
+          return doc ? fingersAsked(doc, primary, bench.deviceOf) : [];
+        })
+      : [],
+  );
+  const hasFinger = $derived(hasFingers(fingersOfSheets));
+  const finger = $derived(hasFinger ? typedFinger : undefined);
+  let ranFinger = $state<number>();
+  const fingerField = $derived<FieldView>({
+    ...{ path: [FINGER], id: FINGER, labelHtml: 'finger width', unit: 'm', units: { unit: 'm' } },
+    state: finger === undefined ? 'empty' : 'typed',
+    text: finger === undefined ? '' : fieldText(finger, 'm'),
+    isLeft: finger === undefined,
+  });
+  /** Takes the typed finger width, or gives the reason why it can't be one. */
+  function typeFinger(text: string): string | undefined {
+    if (text === '') {
+      typedFinger = undefined;
+      return undefined;
+    }
+    try {
+      const v = parseDisplay(text, 'm', undefined);
+      if (!(v > 0 && Number.isFinite(v))) return `${text} is not a finger width.`;
+      typedFinger = v;
+      return undefined;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }
+
   function setField(name: SpecName, v: number | null): void {
     if (v === null) {
       const { [name]: _drop, ...rest } = spec;
@@ -252,6 +296,7 @@
     const key = nominalKey;
     const device = primary;
     const deviceOf = bench.deviceOf;
+    const width = finger;
     // The search runs on the page, so the page holds the tables that it sizes on until it ends: each
     // device with the values of its table at that condition, read when the first sheet needs it.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one search
@@ -271,6 +316,7 @@
     const settings = solverSettings();
     ranSpec = frozen;
     ranMarks = critical;
+    ranFinger = width;
     ranCondition = conditionKeyId(key);
     ranRevision = bench.revision;
     ranSettings = JSON.stringify(settings);
@@ -290,7 +336,8 @@
     const step = async (): Promise<void> => {
       if (mine !== token) return;
       const path = SEARCHABLE_SHEETS[i]?.path;
-      const doc = path && linesAt(path);
+      const lines = path && linesAt(path);
+      const doc = lines && width !== undefined ? { ...lines, [FINGER]: width } : lines;
       if (!doc) {
         running = false;
         elapsed = performance.now() - t0;
@@ -370,6 +417,7 @@
     if (results.length === 0) return null;
     if (SPEC_FIELDS.some((f) => (spec[f.name] ?? null) !== (ranSpec[f.name] ?? null)))
       return 'spec';
+    if (finger !== ranFinger) return 'spec';
     // The box of an empty field is not on the form, so only a typed target can differ by it.
     const boxMoved = ({ name, target: t }: SpecFieldView): boolean =>
       t !== undefined &&
@@ -521,7 +569,10 @@
   function open(c: PickerCandidate): void {
     const pair = exampleAt(c.path);
     if (!pair) return;
-    onOpen({ sheet: pair.sheet, design: pickedDesign(pair, c, ranSpec, ranMarks) });
+    const design = pickedDesign(pair, c, ranSpec, ranMarks);
+    // The circuit is sized with the finger width that it was searched with.
+    const own = ranFinger === undefined ? {} : { [FINGER]: ranFinger };
+    onOpen({ sheet: pair.sheet, design: { ...design, ...own } });
     opened = c.title;
   }
 </script>
@@ -749,6 +800,17 @@
         {/if}
       </div>
     {/each}
+    {#if hasFinger}
+      <div class="sf fld" data-spec-finger>
+        <span class="k">finger width <span class="u">m</span></span>
+        <FileField
+          view={fingerField}
+          onType={typeFinger}
+          offersNow={() => fingerOffers(fingersOfSheets)}
+          onPick={({ typed }) => void typeFinger(typed!)}
+        />
+      </div>
+    {/if}
   </div>
 
   <!-- The search runs at one named condition. Without a designated nominal there is no such

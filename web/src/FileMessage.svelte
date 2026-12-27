@@ -3,18 +3,22 @@
   // makes a correction by itself. A note says what the designer should know about a value that can stay.
   import type { sheetFile } from '@gmid/mostab-core';
   import type { Message } from './filefields';
+  import { inWords } from './filerows';
 
   let {
     message,
     id,
     isNote = false,
     onMake,
+    onGo,
   }: {
     message: Message;
     /** What the field names, so that a screen reader reads the message there. */
     id?: string;
     isNote?: boolean;
     onMake: (change: sheetFile.Change) => void;
+    /** Goes to the field that a message leads to. */
+    onGo?: (id: string) => void;
   } = $props();
 </script>
 
@@ -28,6 +32,11 @@
   {#each message.fixes as { html, change }, i (i)}
     <button type="button" class="btn" onclick={() => onMake(change())}>{@html html}</button>
   {/each}
+  {#if message.lead}{@const { lead } = message}<button
+      type="button"
+      class="link"
+      onclick={() => onGo?.(lead.to)}>{@html inWords(lead)}</button
+    >{/if}
 </p>
 
 <style>
@@ -45,5 +54,16 @@
   }
   .note {
     color: var(--near);
+  }
+  .link {
+    padding: 0;
+    font: inherit;
+    color: var(--accent);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
   }
 </style>

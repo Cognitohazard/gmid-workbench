@@ -212,6 +212,14 @@ function formAt(file: FileSheet, path: Path): Form | undefined {
   return valueForm(definition && isOwn ? at(entry, ['expr']) : said, unitsIn(field));
 }
 
+/** The finger width of a transistor that states none of its own: that of the one that it matches, or that of the
+ *  sheet. */
+function followedFinger(file: FileSheet, name: string): Form | undefined {
+  const { lines } = sheetFile.readSheet(file);
+  const by = lines && sheetFile.fingersFrom(lines).get(name);
+  return by ? plain(`as ${by}`) : by === undefined ? undefined : formAt(file, ['Wf']);
+}
+
 /** The values between which the tool looks for one, or over which the design must work. */
 function rangeForm(range: unknown, units: Units): Form | undefined {
   if (range === undefined) return undefined;
@@ -326,7 +334,13 @@ class Rows {
       const path = entryIn(file, place);
       return path && formAt(file, [...path, ...key]);
     };
-    return this.row(...this.named(place), form);
+    const named = this.named(place);
+    if (part !== 'transistors' || key[0] !== 'Wf') return this.row(...named, form);
+    const has = (file: FileSheet): Form | undefined =>
+      form(file) ?? (entryIn(file, place) && followedFinger(file, name));
+    const rows = this.row(...named, has);
+    // Where both have one finger width, the row says which of them states it.
+    return rows.length ? rows : this.row(...named, form);
   }
 
   /** The kind and the name of a field. */

@@ -98,14 +98,36 @@ function withoutTransistor(pair: Pair, index: number): Pair {
   const before = pair.sheet;
   const { design } = pair;
   const gone = at(before, ['transistors', index]) as Partial<FileSized>;
-  const { name, type, Wf, region, headroom, simplifications } = gone;
+  const { name, Wf, region, headroom, simplifications } = gone;
   let next = withEntry(before, ['transistors', index], undefined);
   if (typeof name !== 'string' || namesIn(next, 'part').includes(name))
     return { sheet: next, design };
 
   const isSize = (key: string): boolean => QUANTITIES.includes(key) && !OF_ITS_PLACE.has(key);
+  const isOnTable = (other: Partial<FileSized>, one: Partial<FileSized> = gone): boolean =>
+    other.type === one.type &&
+    design.tables?.[String(other.name)] === design.tables?.[String(one.name)];
+  const inFields = listOf(filled(pair), 'transistors') as Partial<FileSized & FilePlaced>[];
   /** What the removed one states, in the sheet or in the design. */
-  const whole = at(filled(pair), ['transistors', index]) as Partial<FileSized>;
+  const whole = inFields[index];
+  /** The transistor that one matches, whose finger width it has where it states none. */
+  const matchOf = (t: Partial<FileSized & FilePlaced>) => {
+    const partner = t.placed ?? widthFrom(t.W)?.of;
+    const of = partner === undefined ? undefined : inFields.find((x) => x.name === partner);
+    return of && (t.placed !== undefined || isOnTable(t, of)) ? of : undefined;
+  };
+  /** The transistors that have the finger width of the removed one without saying so. */
+  const followers = inFields.filter(
+    (t) => t.placed === undefined && t.Wf === undefined && matchOf(t) === whole,
+  );
+  /** The one that states the finger width of the removed one. */
+  let holder: typeof whole | undefined = whole;
+  for (let left = inFields.length; holder && holder.Wf === undefined; left--)
+    holder = left ? matchOf(holder) : undefined;
+  // They say it from here on, and so they keep the finger width.
+  if (holder === whole)
+    for (const t of followers)
+      next = withEntry(next, [...entryOf(next, 'part', t.name)!, FINGER], `${name}.${FINGER}`);
   const sizes = Object.fromEntries(Object.entries(gone).filter(([key]) => isSize(key)));
   const isSame = (said: unknown, quantity: string): boolean =>
     typeof said === 'string' && said.trim() === `${name}.${quantity}`;
@@ -126,8 +148,7 @@ function withoutTransistor(pair: Pair, index: number): Pair {
     (t) =>
       isSame(t.W, 'W') &&
       (isSame(t.L, 'L') || (t.L !== undefined && t.L === gone.L)) &&
-      t.type === type &&
-      design.tables?.[String(t.name)] === design.tables?.[name],
+      isOnTable(t),
   );
   const partner = second >= 0 ? second : tied;
   if (partner >= 0) {
@@ -180,6 +201,11 @@ function withoutTransistor(pair: Pair, index: number): Pair {
       const factor = factorIn(next, path);
       const left = { sheet: withEntry(next, path, undefined), design: numbers };
       ({ sheet: next, design: numbers } = withoutUnread(left, factor));
+      // Without its width, it no longer matches the one that has the finger width.
+      const part = path.slice(0, 2);
+      const isFollower = followers.some((t) => t.name === at(next, [...part, 'name']));
+      if (path[2] === 'W' && isFollower && holder && holder !== whole)
+        next = withEntry(next, [...part, FINGER], `${String(holder.name)}.${FINGER}`);
     }
   }
   return { sheet: next, design: numbers };
