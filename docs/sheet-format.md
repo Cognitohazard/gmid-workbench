@@ -846,7 +846,12 @@ Some values have no formula. An example is the tail node of a pair, because its 
 
 ### The range a node voltage is searched in
 
-The nodes around it limit a node voltage. A transistor or a resistor does not take a node above the highest or below the lowest of its neighbours. The tail node of an n-channel pair is therefore between ground and the drains above it. A current source can take a node further, so the range then ends at the supplies. The tool gets this range from the circuit, so you type none.
+The nodes around it limit a node voltage. A transistor or a resistor does not take a node above the highest or below the lowest of its neighbours. The tail node of an n-channel pair is therefore between ground and the drains above it. A current source can take a node further, so the range then ends at the supplies. It ends at a voltage source on top of a supply if this gives a higher voltage. The tool gets this range from the circuit, so you type none.
+
+Two kinds of source can take a node further still:
+
+- In a sheet without a supply, a current source of the test bench can pull a node up. An example is the reference current of a mirror that you check alone. This node is searched up to the largest V_DS in the tables.
+- A voltage source between two nodes can take both past the supplies. The search ends at the supplies all the same. If the equations of the circuit give a voltage past them, this voltage stands.
 
 To say which voltages you accept, give the node a range in the design:
 
