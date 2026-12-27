@@ -23,7 +23,7 @@ import type { ProofReason } from './proof';
 import type { Settings } from './settings';
 import type {
   Cause,
-  HeldVoltage,
+  HeldValue,
   ItemRef,
   Law,
   NoPointDirection,
@@ -240,7 +240,7 @@ export interface SolveContext extends Standing {
    *  with, and whether this holds with the error of the tables. Absent where it was not compared (findFromSizes). */
   readonly noneFromSizes: Map<
     string,
-    { readonly held: readonly HeldVoltage[]; readonly direction?: NoPointDirection }
+    { readonly held: readonly HeldValue[]; readonly direction?: NoPointDirection }
   >;
   /** The most repetitions a set of the top sheet's own params took to settle (settle); 0 where it
    *  has none. */

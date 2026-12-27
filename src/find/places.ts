@@ -241,6 +241,17 @@ function gmIdsOf(
   return at?.sizing?.gmIds;
 }
 
+/** A sheet, with the tables of each of its transistors. */
+export type SheetOnTables = Pick<PointProbe, 'doc' | 'tables'>;
+
+/** The lengths that a search tries for the choice `p` (lengthsOf). There are none where the tables share none in its
+ *  range. Undefined where `p` is not the length of a transistor. */
+export function lengthsTried(on: SheetOnTables, p: SheetVar): readonly number[] | undefined {
+  if (!setBy(on.doc, 'L').has(p.name)) return undefined;
+  const length = lengthsOf(on, p, {});
+  return 'why' in length ? [] : length.stored;
+}
+
 /** What the table of a transistor says of the lengths that a search tries. */
 interface TableRead {
   readonly table: TableOf;
@@ -255,7 +266,7 @@ interface TableRead {
 }
 
 /** The tables of each transistor whose length is the length `p` or follows from it. */
-const readsOf = (probe: PointProbe, p: SheetVar, beside: Values): TableRead[] =>
+const readsOf = (probe: SheetOnTables, p: SheetVar, beside: Values): TableRead[] =>
   lengthsFrom(probe.doc, p.name).flatMap(({ of, at }) => {
     const path = chainOf(of).map((m) => m.name);
     return probe.tables(chainOf(of)).map((values): TableRead => {
@@ -292,7 +303,7 @@ export function nextLengthOf(probe: PointProbe, p: SheetVar): NextLength | undef
 
 /** The lengths that a search of the length `p` tries: each one that every table stores, inside what the
  *  sheet accepts. A length that follows from it, such as `2*L_in`, is stored too. */
-function lengthsOf(probe: PointProbe, p: SheetVar, beside: Values): FindRange | NoValue {
+function lengthsOf(probe: SheetOnTables, p: SheetVar, beside: Values): FindRange | NoValue {
   const all = readsOf(probe, p, beside);
   const without = all.find(({ lengths }) => !lengths.length);
   if (!all.length || without)

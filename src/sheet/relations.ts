@@ -131,7 +131,7 @@ const isPositive = (id: string): boolean => {
 const unknownsOf = ({ at }: FlatDevice): string => `d:${at.path}`;
 
 /** The unknown that stands for a current at a node. */
-const currentId = (c: NodeCurrent): string =>
+export const currentId = (c: NodeCurrent): string =>
   'device' in c ? `${unknownsOf(c.device)}id` : componentId(c.element);
 
 /** The voltage of a node as a form. */

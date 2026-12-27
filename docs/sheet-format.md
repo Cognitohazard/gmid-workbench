@@ -211,6 +211,8 @@ To calculate a circuit at one moment of a slow or stepped waveform, hold the mov
 
 Each statement here takes one decision away from the designer. For example, `in.id` equal to `tail.id/2` fixes a current, so the design can't also type that current. The result lists each statement with the value that it reached.
 
+If you type every size, the circuit exists without these statements. They are then what you ask of it. If no operating point has the voltages and the currents that you require, the design is non-compliant, and the result names the ones that the circuit can't give. For example, a tail transistor that is 5 µm wide can't carry 10 mA. If the circuit has no operating point without them either, the verdict is no operating point. A size can also follow from a required value, such as a width from a required current. No circuit exists without that value, so the verdict is then no operating point too.
+
 ### A loop outside the sheet (`feedback`)
 
 An amplifier is often used inside a loop that keeps its output at a voltage by its input. `feedback` states this. The key is the node that the loop holds, and the value is the node that the loop drives:
@@ -954,8 +956,8 @@ A verdict is about the design with the values that it has. It does not say if ot
 
 | Verdict | Meaning |
 |---|---|
-| `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. It is also the verdict where all sizes are typed and the circuit can't give a required current. |
-| `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't hold a required voltage, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
+| `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. This holds whatever the sheet requires. |
+| `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't give a required voltage or current, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
 | `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio. |
 | `borderline` | What fails misses by less than the [table error](#table-error), or [another operating point](#several-operating-points) does. |
 | `compliant` | Every critical requirement holds. |
@@ -987,7 +989,7 @@ The result lists every value, transistor, search, requirement and part under `it
 | `no-solution` | It is proved that no value exists. |
 | `no-crossing` | No value was found, and nothing is proved. |
 | `none-in-range` | No value exists in the range that you typed. |
-| `no-point` | No operating point is left. |
+| `no-point` | No operating point is left. `held` lists the required voltages and currents without which the circuit can have one. |
 | `several-points` | The circuit has several operating points, and nothing chooses one. |
 | `did-not-settle` | Values that depend on one another still move. |
 | `limit` | The run used all its calculations. |

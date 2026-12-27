@@ -159,7 +159,7 @@ export const ofSimplified = (c: Cause): Cause => {
 
 /** Whether a statement of the sheet can be the one that is wrong where known values contradict each other: one
  *  that cannot be read, or one too many. Nothing that is still to set or to load can end a contradiction. */
-const isContradicted = (sheet: Failed): boolean =>
+export const isContradicted = (sheet: Failed): boolean =>
   sheet.some(
     ({ cause: c }) =>
       (c.kind === 'not-read' && !c.data.device) ||

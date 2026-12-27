@@ -820,20 +820,26 @@ describe('a circuit without an operating point', () => {
   });
 
   it('is undetermined, where a width comes from a table', () => {
-    const { imposed, transistors, elements } = pair(3e-3);
-    const { W: _, ...bias } = { ...sized('MB', 'n', 'vb2 vb2 gnd gnd', 1e-6), gm_id: 10 };
-    const { verdict, texts } = run({
-      imposed,
-      transistors: [
-        ...transistors!.map((t, i) => (i ? t : { ...t, g: 'vb2' })),
-        bias as (typeof transistors & object)[number],
-      ],
-      elements: [...elements!, { name: 'I2', kind: 'I', between: ['vdd', 'vb2'], value: 1e-5 }],
-    });
+    // The gate of M1 has the voltage of the diode MB, whose width follows from its gm/ID.
+    const biased = (id: number) => {
+      const { imposed, transistors, elements } = pair(id);
+      const { W: _, ...bias } = { ...sized('MB', 'n', 'vb2 vb2 gnd gnd', 1e-6), gm_id: 10 };
+      return run({
+        imposed,
+        transistors: [
+          ...transistors!.map((t, i) => (i ? t : { ...t, g: 'vb2' })),
+          bias as (typeof transistors & object)[number],
+        ],
+        elements: [...elements!, { name: 'I2', kind: 'I', between: ['vdd', 'vb2'], value: 1e-5 }],
+      });
+    };
+    const { verdict, texts } = biased(1e-4);
     expect(verdict).toBe('undetermined');
     expect(texts[0]).toContain(
       'The width of transistor MB comes from a table, so it can be off too.',
     );
+    // No voltage of that gate up to the supply is enough for 3 mA, so the width doesn't matter.
+    expect(biased(3e-3).verdict).toBe('no-operating-point');
   });
 
   it('leaves a single voltage to its own search, and proves that it has none', () => {

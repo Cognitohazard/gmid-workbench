@@ -359,7 +359,8 @@ applies decides:
 | A critical requirement fails at a point.                                             | `✗ non-compliant`      | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V`                                                              |
 | A value that follows from the others is outside its typed range.                     | `✗ non-compliant`      | `Non-compliant at tt: ID of M1 = 20 µA needs ID of M5 = 40 µA, but its range ends at 10 µA.`                                          |
 | The sized design has no operating point at a corner.                                 | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V`                                                                          |
-| The circuit cannot hold a required voltage.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V`                                                            |
+| The circuit cannot give a required voltage.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V`                                                            |
+| The circuit cannot give a required current.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point with ID of M5 = 10 mA`                                                                    |
 | No operating point has every transistor in its region.                               | `✗ non-compliant`      | `Non-compliant at tt: No V(out) meets V(out) = V(in) − V_GS of transistor M1.` The proof stands under `why` and names the transistor. |
 | A corner has no answer, or was not calculated.                                       | `? undetermined`       | `Undetermined at CM_dc = 0.95 V`, then the reason                                                                                     |
 | What fails misses by less than the table error.                                      | `◐ borderline`         | `Borderline at tt · ◐ Av 23.69 dB ± 0.44 dB / 23.75 dB −1 % · simulate M1 at L = 300 nm to find out`                                  |
@@ -400,7 +401,7 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
 - **A value outside its typed range** is told in one sentence with the value, what needs it and the end that it
   misses. The end shows up to four digits, because the designer typed it. If a requirement also fails, the line
   shows the requirement, and the sentence opens from `why`.
-- **A point where the circuit cannot hold a required voltage** gives this voltage with the input that moves, for
+- **A point where the circuit cannot give a required voltage** gives this voltage with the input that moves, for
   example `✗ no V(vinn) gives V(out) = 400 mV at ff, 125 °C`. The circuit can have an operating point with a
   different output voltage there, so the table of the corners says `✗ non-compliant` and not
   `⊘ no operating point`. If a part of the circuit has no operating point by itself, such as the bias, the corner
@@ -408,7 +409,9 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
 - **A hint after such a point** says what else can give an operating point, for example
   `Another supply or V(vinp) may give one.` It names the other input of a differential pair, and in other circuits it
   says `Another supply or input voltage may give one.` A link to `Find how far each can go` follows where the
-  sheet has a named value that this search can change.
+  sheet has a named value that this search can change. Where no feedback loop has to give the required value, the
+  typed sizes can be the limit. The hint then says `Other sizes, another supply or another input voltage may give
+  one.`, and the link ends with `looks for such a voltage.`
 - **A typed value outside its table** is counted as `to correct`, for example
   `Undetermined at tt · 2 to correct: L of in · L of ld`. The count and the names come from the engine
   (`typedOutside`). Each name leads to its field and puts the cursor there. A value that a block holds
@@ -914,6 +917,9 @@ hold:
   for nope.` Where the entry of a part has a mistake, it names the part, as in `This waits for M1.` Without a
   table it says `Not calculated, because transistor M3 has no table.` Where currents only leave a node, it
   says `Not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it there.`
+- A required voltage or current that the circuit is proved to miss has the mark `✗` and a hatch, whose
+  list says `The circuit cannot give it.` The row of the transistor has the same hatch in place of its I_D. Where only
+  another point misses it, the row of the requirement also has `at ss · −40 °C` and `40 µA at the design point`.
 - A number of the design has its address as its name, such as `M1.gm_id`. The Sensitivity tab and the Sweep
   tab say `gm/ID of M1`.
 - A sentence names a value that the tool found as its row does. If the row of an input shows V(in) and not
@@ -2104,6 +2110,10 @@ raises the current, as long as that makes the worst miss smaller (`leastCurrent`
 `src/picker/index.ts`). A margin or a miss that is read at an
 end names it, for example `tightest: gain at CM_dc = 1.35 V`.
 
+The search moves the length of a transistor only to one that its table stores, because the table holds nothing between
+two lengths. Where one length sets several transistors, each of their tables has to store it (`lengthsTried` in
+`src/find/places.ts`).
+
 By default, the results put the best margin first. Compliant designs come first, then non-compliant
 designs, each group in order of margin. Undetermined designs and those with no operating point follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
@@ -2749,6 +2759,9 @@ reason itself, for example `The source iref would need less than 0 V across it.`
 transistors that need the voltage, and what to raise. A calculated node voltage that the circuit cannot take
 is told in the same way, for example `V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V.` A search that
 found no value then stands with the notes too.
+
+Sometimes it is proved that no voltages fit the circuit as a whole. A warning that asks for a table with a wider
+range then stands with the notes (`provedForCircuit`), because no other table can give such voltages.
 
 A sheet that is not imported gives its first error. An error of the netlist, of a key or of the
 sizing of a device has its cause and its fix, in the words that the panel uses for the same error
