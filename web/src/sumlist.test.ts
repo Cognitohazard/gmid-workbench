@@ -408,18 +408,25 @@ describe('the list of a hatched cell', () => {
 describe('the list of a length that the search found', () => {
   const read = (lhsValue: number, margin: number) =>
     ({ op: '<=', lhsValue, rhsValue: 10e-3, margin, marginPct: margin / 10e-3 }) as const;
+  const by = { id: 'offset', at: { key: { corner: 'ss', temp: 27 } } } as NonNullable<
+    LengthFound['by']
+  >;
   const found: LengthFound = {
     ...{ name: 'M3.L', prefer: 'min', value: 1e-6, tried: [], count: 5, unmoved: [] },
-    by: { id: 'offset', at: { key: { corner: 'ss', temp: 27 } } } as LengthFound['by'],
+    by,
     compared: [
-      { length: 1e-6, read: read(9.211e-3, 0.789e-3) },
-      { length: 7e-7, read: read(10.23e-3, -0.23e-3) },
-    ] as unknown as LengthFound['compared'],
+      { length: 1e-6, by, read: read(9.211e-3, 0.789e-3) },
+      { length: 7e-7, by, read: read(10.23e-3, -0.23e-3) },
+    ],
   };
   const words = (over: Partial<FoundWords> = {}): FoundWords => ({
     nameHtml: 'L of M3',
     find: { doc: complete.counted.lines, keys: [{ corner: 'ss', temp: 27 }] },
-    compared: (_check, { lhsValue }) => `${(lhsValue * 1e3).toPrecision(4)} mV ≤ 10 mV`,
+    compared: (_check, { lhsValue }, error) => ({
+      value: `${(lhsValue * 1e3).toPrecision(4)} mV`,
+      ...(error ? { error: '± 0.5 mV' } : {}),
+      limit: '≤ 10 mV',
+    }),
     openCheck: () => () => {},
     ...over,
   });
@@ -468,12 +475,30 @@ describe('the list of a length that the search found', () => {
   });
 
   it('has no numbers where the design has no answer at the next length', () => {
-    expect(lines({ by: undefined, compared: [{ length: 1e-6 }, { length: 7e-7 }] }))
-      .toMatchInlineSnapshot(`
+    const none = { at: by.at };
+    const compared = [1e-6, 7e-7].map((length) => ({ length, by: none }));
+    expect(lines({ by: none, compared })).toMatchInlineSnapshot(`
       [
         "L of M3 | the shortest that passes | 1 µm",
         "1 µm | passes | ",
         "700 nm | The design has no answer. | ",
+      ]
+    `);
+  });
+
+  it('says that no length passes where each one misses', () => {
+    const misses = { by: undefined, misses: [by] };
+    const range = { stored: [7e-7, 1e-6], table: [7e-7, 1e-6] } as const;
+    const compared = [
+      { length: 1e-6, by, read: read(10.02e-3, -0.02e-3), tableError: { error: 0.5e-3 } },
+      { length: 7e-7, by, read: read(11.3e-3, -1.3e-3) },
+    ];
+    expect(lines({ ...misses, compared, range })).toMatchInlineSnapshot(`
+      [
+        "L of M3 | the smallest miss | 1 µm",
+        "1 µm | [offset] 10.02 mV ± 0.5 mV ≤ 10 mV | ◐ −0.2 %",
+        "700 nm | [offset] 11.30 mV ≤ 10 mV | −13 %",
+        "No length in the table passes.",
       ]
     `);
   });

@@ -102,7 +102,7 @@ for (const title of [
   'NMOS noise & matching',
   'NMOS cascode (gain-boosted output)',
 ])
-  test(`design sheet: a sweep of ${title} gives a window of compliant designs, and its choice stays after a reload`, async ({
+  test(`design sheet: a sweep of ${title} says where the design passes, and its choice stays after a reload`, async ({
     page,
   }) => {
     const errors = errorsOf(page);
@@ -112,7 +112,9 @@ for (const title of [
     await sheetTab(lastPanel(page), 'sweep');
     await pickSweep(lastPanel(page), 'gm_id');
     await expect(lastPanel(page).locator('.pchart canvas')).toBeVisible();
-    await expect(lastPanel(page).locator('.feas')).toContainText('compliant');
+    await expect(lastPanel(page).locator('[data-sweep-range-of] [data-range]')).toHaveText(
+      /^[\d.]+ to [\d.]+$/,
+    );
 
     await reloadDemo(page);
     await sheetTab(lastPanel(page), 'sweep');
@@ -301,15 +303,17 @@ test('design sheet: a sweep reads its value in the unit that the field shows', a
   await load(page, 'gain.json', GAIN);
   const sp = lastPanel(page);
   await expect(valueField(sp, 'Av')).toHaveValue(/^29\.5/);
+  // The transistor has 34 V/V, which is 13 % more than the 30 V/V of the target.
+  await expect(sp).toContainText(/\+13\s%/);
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'gain:limit');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   // 10 V/V to 100 V/V is 20 dB to 40 dB.
   await expect(sp.locator('[data-axis-title="x"]')).toContainText('(dB)');
   await expect(sp.locator('.pchart')).toHaveAttribute('data-x-range', /^20\.?\d*–40\.?\d*$/);
-  const window = sp.locator('[data-sweep-window]');
-  await expect(window).toContainText(' dB');
-  await expect(window).not.toContainText('V/V');
+  // The limit is a target and no choice. It has only the range of the sweep, and it passes up to the
+  // 34 V/V that the transistor has.
+  await expect(sp.locator('[data-sweep-range-of] [data-range]')).toHaveText(/^20 to 30\.63\sdB$/);
   await sp.locator('[data-plot]').selectOption('Av');
   const caption = sp.locator('[data-sweep-caption][data-plot-curve="Av"]');
   await expect(caption).toContainText('in dB');
@@ -973,8 +977,11 @@ test('design sheet: a sweep past the end of the table says where the table ends,
   await sheetTab(sp, 'sweep');
   await pickSweep(sp, 'VD');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
-  const ends = sp.locator('[data-sweep-window]');
-  await expect(ends).toContainText('Above 1.2\u00a0V, transistor M1 is outside its table.');
+  await expect(sp.locator('[data-sweep-range-of] [data-range]')).toHaveText(
+    /^0\.4 to 1\.2\sV$|^400\smV to 1\.2\sV$/,
+  );
+  const ends = sp.locator('[data-uncalculated-note]');
+  await expect(ends).toContainText('because transistor M1 is outside its table.');
   await ends.locator('[data-stop-why] summary').click();
   await expect(ends).toContainText(
     'The table holds drain-source voltages from 0\u00a0V to 1.2\u00a0V.',

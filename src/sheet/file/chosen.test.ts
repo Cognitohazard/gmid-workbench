@@ -380,23 +380,15 @@ describe('a sweep over a value that gives the search more solutions', () => {
   });
 
   it('gives the design of each sample as the sheet by itself does', () => {
-    const { x, values, windows } = sweepSheet(
-      linesOfFile(withLevel(1)),
-      'level',
-      table,
-      41,
-      undefined,
-      {
-        windows: true,
-      },
-    );
+    const { x, values, verdicts } = sweepSheet(linesOfFile(withLevel(1)), 'level', table, 41);
     const found = values.find(({ name }) => name === 'x')!.y;
     expect(x).toHaveLength(41);
     const own = x.map((level) => expect.closeTo(run(withLevel(level)).values.x, 5) as number);
     expect(found).toEqual(own);
     expect(found[0]).toBeCloseTo(6 - Math.sqrt(1.5), 5);
     expect(found[40]).toBeCloseTo(1, 5);
-    expect(windows).toEqual([expect.objectContaining({ lo: 0.5, hi: expect.closeTo(2, 2) })]);
+    // Up to a level of 2, a solution near 6 meets it.
+    expect(verdicts).toEqual(x.map((level) => (level <= 2 ? 'compliant' : 'non-compliant')));
   });
 
   it('looks for them only next to a sample that has several', () => {
@@ -406,7 +398,7 @@ describe('a sweep over a value that gives the search more solutions', () => {
       if (!hasOne) asked.push(d.params.find(({ name }) => name === 'level')!.value);
       return { res: runSheet(d, table), verdict: null, complete: false };
     };
-    const { x } = sweepOf(doc, 'level', 41, sample, undefined, 'not-checked');
+    const { x } = sweepOf(doc, 'level', 41, sample, 'not-checked');
     // The samples at the ends of each part, and all of them up to the first of these above 2.
     const expected = x.filter((level, i) => i % 4 === 0 || level < x[24]);
     expect(asked.sort((a, b) => a - b)).toEqual(expected);

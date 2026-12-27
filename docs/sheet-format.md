@@ -971,6 +971,8 @@ The tool can find one length that meets every critical requirement. Mark the len
 
 The tool tries the lengths that the tables store, from the preferred end. It returns the first one at which every critical requirement holds at every checked point. The result names the requirement that sets the length. It never returns a length between two stored ones, because the table has no data there. It can name one that is worth a simulation.
 
+If no length passes, a length can still miss by less than the [table error](#table-error). The tool then takes the one with the smallest miss, and the design is borderline. `misses` of the result names what misses there, and `compared` has the numbers. The miss is a percentage of the limit. A limit of 0 has no percentage, so there each miss counts as a part of its table error. A requirement that the length does not move is left to the verdict. `open` lists the lengths at which the design has no answer, because nothing is known about them.
+
 This search runs only when you ask for it. Until then, everything that reads the length is not calculated. In a script, `findLength` runs the search, and `withFindResult` gives the lines with the length in them:
 
 ```js
@@ -1139,10 +1141,9 @@ The result of `tableErrors` at a point has these keys:
 A sweep gives one value several numbers and calculates a complete design at each. Every device is sized again each time. In a script, `sweepSheet` takes the address of the value:
 
 ```js
-const s = sweepSheet(lines, 'M1.gm_id', table, 41, resolve, { ends: { min: 8, max: 20 }, windows: true });
+const s = sweepSheet(lines, 'M1.gm_id', table, 41, resolve, { ends: { min: 8, max: 20 } });
 s.x; // the numbers of gm/ID
 s.verdicts; // the verdict at each one
-s.windows; // the parts where every critical requirement holds
 ```
 
 The ends come from `ends`. Without `ends`, they are the range that you typed for the value. If there are no samples, `none` says why:
@@ -1153,7 +1154,11 @@ The ends come from `ends`. Without `ends`, they are the range that you typed for
 | `found` | The tool finds this value, so nobody sets it. |
 | `no-ends` | Neither `ends` nor a typed range gives the two ends. |
 
-If the sheet has an operating range, the verdicts are those of the design point alone, and `leavesOutEnds` says so. Write `range: 'checked'` to check the range ends at each sample too. A part in `windows` is located to a small fraction of a step. `below` and `above` name the requirement that fails beyond each edge.
+If the sheet has an operating range, the verdicts are those of the design point alone, and `leavesOutEnds` says so. Write `range: 'checked'` to check the range ends at each sample too.
+
+Each sample has the verdict of the finished design with that number. A sample that misses by less than its [table error](#table-error) is therefore borderline. On the library sheets, this comparison takes about a quarter more time. Write `trial: true` to leave it out. Such a sample then reads non-compliant.
+
+A sweep does not say between which values the design passes. [The feasible range](#the-feasible-range-of-a-choice) gives that.
 
 A search can end at [several values](#several-values-that-meet-a-target), and to look for them takes time. So a sweep looks for them first at samples that are about a tenth of its range apart. Between two of these samples with one solution each, it calculates only that one. If the sheet has a second solution only between them, the sweep does not show it.
 
@@ -1165,7 +1170,7 @@ A sweep has a curve for each equation, each found value and each node voltage. E
 
 The feasible range of a choice is every value at which all critical requirements hold, while the other choices stay as they are. `feasibleRange` starts at the present value and goes to both sides until a requirement fails. For example, a current can go from 8.42 µA to 100 µA. Below 8.42 µA the GBW fails, and 100 µA is the end of the typed range.
 
-The values that are searched come from the typed `range`. A length and a gm/ID can also take theirs from the table. A current without a range has no feasible range.
+The values that are searched come from the typed `range`. A length and a gm/ID can also take theirs from the table. A current without a range has no feasible range. `withEnds` gives a value the ends to search between, also a target. `sheetFile.sweepEnds` reads the ones that a design stores in `metadata.sweeps`.
 
 The search checks every corner and range end that you select. It ends a length at a stored length, and any other choice to four digits. It tries some values in between and not all, so it can miss a short part where a requirement fails.
 

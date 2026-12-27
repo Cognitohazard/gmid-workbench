@@ -56,7 +56,7 @@ const CALLS: Record<string, () => unknown> = {
       const at = core.evaluateSheet(d, table);
       return { res: at, verdict: at.verdict?.verdict ?? null, complete: core.isComplete(at) };
     };
-    return core.sweepOf(doc, 'gm_id_in', 3, sample, undefined, 'not-checked');
+    return core.sweepOf(doc, 'gm_id_in', 3, sample, 'not-checked');
   },
   sweepSheet: () => core.sweepSheet(doc, 'gm_id_in', table, 3),
   tableErrorDevice: () =>

@@ -6,7 +6,6 @@ import {
   type ConditionKey,
   type ConditionSweep,
   type DeviceTable,
-  VERDICT_WORDS,
 } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
 import { linesOfFile, oneTransistor } from '../../src/sheet/file/file.fixtures';
@@ -17,7 +16,6 @@ import {
   hatchedSentences,
   sentenceText,
   whyLines,
-  windowSentences,
   type Hatch,
   type Sentence,
   type SweepNames,
@@ -58,20 +56,16 @@ const sheet = (over: Partial<FileSheet> = {}): LinedSheet =>
 const names: SweepNames = {
   param: 'VD',
   value: (v) => `${Number(v.toPrecision(3))} V`,
-  check: (id) => id,
-  hardware: 'the design sized at tt',
   sizedAt: 'tt',
 };
 /** What "why" opens, with the no-break spaces of a name and its value as ordinary ones. */
 const whyText = (s: Sentence): string[] =>
   whyLines(s).map((l) => lineText(l).replaceAll('\u00a0', ' '));
 /** 13 samples, 0.1 V apart. */
-const sweep = (doc: LinedSheet, key = tt, base = tt, range?: 'checked'): ConditionSweep =>
+const sweep = (doc: LinedSheet, key = tt, base = tt): ConditionSweep =>
   sweepAtCondition(doc, 'VD', device, key, () => undefined, {
     base,
     points: 13,
-    windows: true,
-    ...(range ? { range } : {}),
   });
 /** The stretch that the chart hatches: the samples past the end of the table, from the edge before
  *  them. */
@@ -81,110 +75,34 @@ const pastTable = (s: ConditionSweep, lo: number): Hatch => {
 };
 
 describe('the sentences under a sweep', () => {
-  it('say what stops the design past each edge, and leave the hatch beside that edge unsaid', () => {
+  it('give the reason of the hatch, and the text behind it says which value it describes', () => {
     const s = sweep(sheet());
-    const [w] = s.windows!;
-    const hatch = [pastTable(s, w.hi)];
-    const said = windowSentences(s, s.windows!, hatch, names);
-    expect(said.map(sentenceText)).toEqual([
-      `The design is ${VERDICT_WORDS.compliant} for VD from 0.4 V to 1.2 V.`,
-      'Above 1.2 V, transistor M1 is outside its table.',
-    ]);
-    // An edge is one point, which the sentence names, so the text behind it does not.
-    expect(whyText(said[1])[0]).toMatch(/^Transistor M1 asks for/);
-    expect(hatchedSentences(s, s.windows!, hatch, names)).toEqual([]);
-  });
-
-  it('name the check that fails at the most values where none passes, and the reason of the hatch', () => {
-    const s = sweep(
-      sheet({ checks: [{ id: 'gain-spec', kind: 'critical', lhs: 'gain', op: '>=', rhs: 1e6 }] }),
-    );
-    expect(s.windows).toEqual([]);
-    const hatch = [pastTable(s, 1.2)];
-    expect(windowSentences(s, [], hatch, names).map(sentenceText)).toEqual([
-      `No value of VD from 0.4 V to 1.6 V gives a ${VERDICT_WORDS.compliant} design.`,
-      'gain-spec fails at 9 of the 13 swept values.',
-    ]);
-    const [why, ...more] = hatchedSentences(s, [], hatch, names);
+    const [why, ...more] = hatchedSentences(s, [pastTable(s, 1.2)], names);
     expect(more).toEqual([]);
     expect(sentenceText(why)).toBe(
       'The chart is hatched from 1.2 V to 1.6 V, because transistor M1 is outside its table.',
     );
-    // The hatch covers several values, so the text says which of them it describes.
     expect(whyText(why).slice(0, 2)).toEqual([
       'This is the reason at VD = 1.3 V.',
       'Transistor M1 asks for a drain-source voltage of 1.3 V.',
     ]);
-    // Where the chart has no hatch, the reason joins the count.
-    const counted = windowSentences(s, [], [], names)[2];
-    expect(sentenceText(counted)).toBe(
-      'At 4 of the 13 swept values, transistor M1 is outside its table.',
-    );
-    expect(whyText(counted)[0]).toBe('This is the reason at VD = 1.3 V.');
-  });
-
-  it('say which points were asked where they are not every point that the sheet checks', () => {
-    const kept = { name: 'L of ld', value: 345e-9 };
-    const first = (s: ConditionSweep, n: Partial<SweepNames> = {}) =>
-      sentenceText(windowSentences(s, s.windows!, [], { ...names, ...n })[0]).replaceAll(
-        '\u00a0',
-        ' ',
-      );
-    const ranged = sheet({ params: [VD, { ...G, operatingRange: { min: 10 } }] });
-    const own = sweep(ranged);
-    const values = 'for VD from 0.4 V to 1.2 V.';
-    expect(first(own)).toBe(
-      `At its design values, the sheet meets every critical requirement ${values}`,
-    );
-    expect(first(own, { kept })).toBe(
-      `With L of ld at 345 nm, the sheet meets every critical requirement at its design values ${values}`,
-    );
-    // Asked at each corner of the range, a sample has the verdict of the sheet.
-    const whole = sweep(ranged, tt, tt, 'checked');
-    expect(first(whole)).toBe(`The design is ${VERDICT_WORDS.compliant} ${values}`);
-    // The sweep is at one condition, and the sheet is checked at others too.
-    expect(first(whole, { at: 'tt' })).toBe(
-      `At tt, the sheet meets every critical requirement ${values}`,
-    );
-    expect(first(own, { at: 'tt' })).toBe(
-      `At tt, at its design values, the sheet meets every critical requirement ${values}`,
-    );
-  });
-
-  it('start with the found lengths that every sample keeps', () => {
-    const kept = { name: 'L of ld', value: 345e-9 };
-    const text = (l: string) => l.replaceAll('\u00a0', ' ');
-    const s = sweep(sheet());
-    const first = (n: SweepNames, windows = s.windows!) =>
-      text(sentenceText(windowSentences(s, windows, [], n)[0]));
-    expect(first({ ...names, kept })).toBe(
-      `With L of ld at 345 nm, the design is ${VERDICT_WORDS.compliant} for VD from 0.4 V to 1.2 V.`,
-    );
-    expect(first({ ...names, kept }, [])).toBe(
-      `With L of ld at 345 nm, no value of VD from 0.4 V to 1.6 V gives a ${VERDICT_WORDS.compliant} design.`,
-    );
-    const held = sweep(sheet(), ss, tt);
-    expect(
-      text(sentenceText(windowSentences(held, held.windows!, [], { ...names, kept })[0])),
-    ).toMatch(/^With L of ld at 345 nm and the design sized at tt, the design is /);
-    expect(text(keptSentence(kept, true))).toBe(
-      'L of ld stays at 345 nm here, the length found for the design as set. After an edit, it is found again.',
-    );
-    expect(text(keptSentence(kept, false))).toBe(
-      'L of ld stays at 345 nm here. This length is out of date.',
-    );
   });
 
   it('say where the design has no size when a corner check has nothing to check', () => {
     const s = sweep(sheet(), ss, tt);
     expect(s.design).toBe('checked');
-    const [first, above] = windowSentences(s, s.windows!, [], names).map(sentenceText);
-    expect(first).toBe(
-      `With the design sized at tt, the design is ${VERDICT_WORDS.compliant} for VD from 0.4 V to 1.2 V.`,
+    expect(hatchedSentences(s, [pastTable(s, 1.2)], names).map(sentenceText)).toEqual([
+      'The chart is hatched from 1.2 V to 1.6 V, because at tt transistor M1 is outside its table.',
+    ]);
+  });
+
+  it('say that every sample keeps a found length', () => {
+    const kept = { name: 'L of ld', value: 345e-9 };
+    const text = (isCurrent: boolean) => keptSentence(kept, isCurrent).replaceAll('\u00a0', ' ');
+    expect(text(true)).toBe(
+      'L of ld stays at 345 nm here, the length found for the design as set. After an edit, it is found again.',
     );
-    expect(above).toBe(
-      'Above 1.2 V, there is no design to check, because at tt transistor M1 is outside its table.',
-    );
+    expect(text(false)).toBe('L of ld stays at 345 nm here. This length is out of date.');
   });
 
   it('say where the curve of one result has a gap, and why', () => {
@@ -198,8 +116,8 @@ describe('the sentences under a sweep', () => {
     );
     const hatch = [pastTable(s, 1.2)];
     const curve = (name: string) => s.values.find((c) => c.name === name)!;
-    expect(gapSentences(s, curve('gain'), [], hatch, names)).toEqual([]);
-    const [own, ...more] = gapSentences(s, curve('r'), [], hatch, names);
+    expect(gapSentences(s, curve('gain'), hatch, names)).toEqual([]);
+    const [own, ...more] = gapSentences(s, curve('r'), hatch, names);
     expect(more).toEqual([]);
     expect(sentenceText(own)).toBe(
       'The curve has a gap from 0.4 V to 0.6 V, where r gives no number.',
@@ -210,10 +128,8 @@ describe('the sentences under a sweep', () => {
       'r takes the square root of VD - 0.65, which is negative.',
       'Change r.',
     ]);
-    // A window edge that gives the same reason has that text.
-    expect(gapSentences(s, curve('r'), s.windows!, hatch, names)[0].stop).toBeUndefined();
     // Without the hatch, the device beyond its table is the reason of the other gap.
-    expect(gapSentences(s, curve('gain'), [], [], names).map(sentenceText)).toEqual([
+    expect(gapSentences(s, curve('gain'), [], names).map(sentenceText)).toEqual([
       'The curve has a gap from 1.3 V to 1.6 V, because transistor M1 is outside its table.',
     ]);
   });

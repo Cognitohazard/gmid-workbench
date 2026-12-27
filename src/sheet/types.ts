@@ -2244,33 +2244,6 @@ export interface SheetSweepCheck {
 }
 
 /**
- * One stretch of a swept knob's range where every hard check passes at each point that the samples
- * were asked at (SheetSweep.range), with the knob's other params where they are. An edge between two samples
- * is located by halving the gap between them (WINDOW_EDGE_STEPS times) and is the last passing
- * value found, so the window never claims a value that fails. `below` and `above` name the hard
- * checks that fail just past each edge, by tree path; empty where none does — the design did not
- * size or a solve did not land there — and absent where the window runs to the end of the range.
- * A stretch narrower than the sample spacing between two failing samples is not seen.
- */
-export interface SweepWindow {
-  lo: number;
-  hi: number;
-  below?: string[];
-  above?: string[];
-  /** Where the stretch ends because the next value reads a device beyond its table (see
-   *  OutsideTable): those reads, just past the lower or the upper edge. The window ends where the
-   *  table ends there, not where a requirement fails — `below`/`above` is then empty, and nothing
-   *  is known about the knob past that edge. Absent where no read past the edge was beyond a
-   *  table. */
-  belowOutside?: OutsideTable[];
-  aboveOutside?: OutsideTable[];
-  /** Where the stretch ends because the next value gives no design: why, just past the lower or the
-   *  upper edge (see SampleStop). */
-  belowStop?: SampleStop;
-  aboveStop?: SampleStop;
-}
-
-/**
  * A leaf sheet evaluated across a grid of one parameter's [min,max] range: the X samples, each
  * check's relative-margin curve, and the verdict at each point. The classic gm/ID
  * chart of margins — wherever every hard check's curve sits at or above zero, the design
@@ -2281,7 +2254,7 @@ export interface SheetSweep {
   unit: string;
   /** Whether each sample was asked at every point of the operating range (rangePoints) as well
    *  as at the design point (SweepOptions.range). Not checked, each sample is the design point
-   *  alone and its window is the design point's. */
+   *  alone. */
   range: 'checked' | 'not-checked';
   /** The sheet has an operating range, and no sample was asked at its ends. Each verdict is then about the
    *  design point alone. */
@@ -2290,20 +2263,16 @@ export interface SheetSweep {
   none?: NoSweep;
   x: number[];
   checks: SheetSweepCheck[];
-  /** Where the knob passes, its edges located between samples — present only when asked for (see
-   *  SweepOptions.windows), since each edge costs a few more evaluations. */
-  windows?: SweepWindow[];
   /** Whether every number of each sample is there (isComplete), parallel to `x`. The margins of a
    *  sample that is not complete were read wherever a solve stopped, so a reader that compares
    *  samples never takes them for a design that merely misses a spec. */
   complete: boolean[];
   /** Each sample's verdict over the points that it was asked at, parallel to `x`; null where the sampler
-   *  gives none. A pass window is where it is compliant and the sample is complete. */
+   *  gives none. It is the one that the finished design has with that value (RunOptions.trial). */
   verdicts: (DesignVerdict | null)[];
   /** Each sample's reads beyond a table (see OutsideTable, outsideIn), parallel to `x`: empty where
    *  every device was read on its table. A sample with any is the mark of a point the table does
-   *  not answer for — its device is not sized, the margins that read it are null, and it is never
-   *  part of a passing stretch. */
+   *  not answer for — its device is not sized, and the margins that read it are null. */
   outside: OutsideTable[][];
   /** Why each sample has no design to measure, parallel to `x`; null where it has one. */
   stops: (SampleStop | null)[];

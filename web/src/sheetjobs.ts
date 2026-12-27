@@ -266,14 +266,14 @@ export function runJob(
           base: job.base,
           points: job.points,
           settings,
-          windows: true,
+          trial: true,
           range: job.range,
           ends: job.ends,
         });
       const { table, resolve } = here;
       const sweep = sweepSheet(job.doc, job.param, table, job.points, resolve, {
         settings,
-        windows: true,
+        trial: true,
         range: job.range,
         ends: job.ends,
       });
