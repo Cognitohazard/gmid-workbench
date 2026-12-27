@@ -14,6 +14,7 @@ import {
   sourceOfMiss,
   stopOf,
   PREFERRED,
+  heldIn,
   noPointLine,
   VERDICT_WORDS,
   paramLabel,
@@ -192,16 +193,23 @@ export function verdictWords(o: {
         : `no table of ${devicesOf(absent.filter((i) => !closed.includes(i)))} there`;
     return [{ kind: 'text', text }];
   };
-  /** The first point where it is proved that the design has no operating point, or none with a voltage that the
-   *  sheet requires, which `text` then gives. The line names it where no requirement fails with a value. */
+  /** The first point where it is proved that the design has no operating point, or none with a value that the
+   *  sheet requires, which `text` then gives. The line names it where no requirement fails with a value.
+   *  `isOfSizes` says that no feedback loop has to hold such a value, so the typed sizes limit it. */
   const noPointAt = $derived.by(
-    (): { at: ErrorPoint; text?: Line; lines: readonly Line[] } | undefined => {
+    (): { at: ErrorPoint; text?: Line; isOfSizes: boolean; lines: readonly Line[] } | undefined => {
       for (const r of runs)
         for (const pt of r.points) {
           if (!fails(pt) || !stopOf(pt.verdict)) continue;
           const text = noPointLine(pt.verdict!);
+          const isOfSizes = pt.verdict!.failed.some(({ cause }) =>
+            heldIn(cause).some(({ by }) => by === undefined),
+          );
           if (text || pt.verdict?.verdict === 'no-operating-point')
-            return { at: { key: r.key, rangeEnd: pt.rangeEnd }, text, lines: pointLines(r, pt) };
+            return {
+              ...{ at: { key: r.key, rangeEnd: pt.rangeEnd }, text, isOfSizes },
+              lines: pointLines(r, pt),
+            };
         }
       return undefined;
     },
@@ -211,6 +219,8 @@ export function verdictWords(o: {
   const mayGiveOne = $derived.by((): Line | undefined => {
     if (!noPointAt || sheetVerdict !== 'non-compliant' || byValues) return undefined;
     const text = (text: string) => ({ kind: 'text', text }) as const;
+    if (noPointAt.isOfSizes)
+      return [text('Other sizes, another supply or another input voltage may give one.')];
     // The other input of a differential pair has a name that says enough. Other voltages have none.
     const [input, ...others] = files.rows.outside.filter((row) => row.use === 'input' && row.nodes);
     if (!noPointAt.text || !input || others.length)

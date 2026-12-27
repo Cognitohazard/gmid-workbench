@@ -44,6 +44,7 @@ import {
   openEntries,
   type CountedFile,
   type FileRows,
+  type MissedValue,
   type OpenEntries,
   type OutsideRow,
   type RequirementPoint,
@@ -239,7 +240,10 @@ export type ResultCell =
       /** The point where the value is the worst, such as "VDD = 1.62 V". */
       readonly at?: string;
     }
-  | { readonly missing: 'not asked' | 'not calculated'; readonly limitHtml?: string };
+  | {
+      readonly missing: 'not asked' | 'not calculated' | MissedValue['why'];
+      readonly limitHtml?: string;
+    };
 
 export interface ResultRow {
   readonly nameHtml: string;
@@ -270,6 +274,7 @@ const isEverywhere = (runs: readonly ConditionRun[], id: string): boolean =>
  *  points has none, because the design is undetermined for that reason. */
 function worstOf({ values, runs, counted }: Design, row: RequirementRow): Valued {
   const given = values?.resultFor(row);
+  if (given && 'why' in given && given.isMissed) return { cell: { missing: given.why } };
   if (!given || !('atDesign' in given))
     return given && 'html' in given ? { cell: { html: given.html } } : NOT_CALCULATED;
   const id = checkOf(counted, row.path, row.of);

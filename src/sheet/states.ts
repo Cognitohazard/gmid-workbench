@@ -352,8 +352,8 @@ export interface SearchData {
    *  engine searched for at each trial value of this one, and whether the engine also searched the
    *  pair with the roles swapped (`swapped`), which found nothing either. */
   readonly nested?: { readonly inner: string; readonly swapped?: true };
-  /** For a node voltage of a circuit with fixed sizes: the required voltages that it has to agree with. */
-  readonly held?: readonly HeldVoltage[];
+  /** The required values that it has to agree with (heldIn). */
+  readonly held?: readonly HeldValue[];
   /** For a node voltage of a circuit with fixed sizes: only output resistances hold it (isDrainsOnly). */
   readonly needsFeedback?: true;
 }
@@ -430,23 +430,38 @@ export interface OpenLoop {
   readonly output: number;
 }
 
-/** A voltage that a sheet requires of a node of its circuit. */
-export interface HeldVoltage {
+/** A value that a sheet requires of its circuit, such as `V(out)` or `M5.id`. */
+export interface HeldValue {
   readonly path: readonly string[];
   readonly name: string;
-  readonly value: number;
+  /** Absent where the sheet requires no number, such as that two voltages are equal. */
+  readonly value?: number;
+  /** The name of the other value, where the sheet requires that the two are equal. */
+  readonly equals?: string;
+  readonly unit?: string;
   /** The input that a feedback loop moves to hold it. */
   readonly by?: string;
   /** The voltage with that input at the lowest and at the highest voltage of the sources. */
   readonly atEnds?: readonly [OpenLoop, OpenLoop];
 }
 
-/** The required voltages that a part of a circuit without a solution has to agree with. The circuit can have an
- *  operating point where it does not have to hold them. */
-export const heldIn = (c: Cause): readonly HeldVoltage[] =>
-  (c.kind === 'no-point' || c.kind === 'no-solution' || c.kind === 'no-crossing') && c.data.held
-    ? c.data.held
-    : [];
+/** The required values without which the circuit can have an operating point, although it has none with them. The
+ *  sheet has known sizes then, so the circuit does not depend on what is required of it. */
+export const heldIn = (c: Cause): readonly HeldValue[] =>
+  c.kind === 'no-crossing' || canHold(c) ? (c.data.held ?? []) : [];
+
+/** The causes that can prove that a circuit has no operating point. */
+type ProofCause = Extract<Cause, { kind: 'no-point' | 'no-solution' | 'impossible' | 'fails' }>;
+
+const canHold = (c: Cause): c is ProofCause =>
+  c.kind === 'no-point' ||
+  c.kind === 'no-solution' ||
+  c.kind === 'impossible' ||
+  c.kind === 'fails';
+
+/** A proof with the required values that it rests on (heldIn). */
+export const withHeld = (c: Cause, held: readonly HeldValue[]): Cause =>
+  canHold(c) ? ({ ...c, data: { ...c.data, held } } as ProofCause) : c;
 
 /** Whether a proof leaves out voltages where a transistor would only be outside its region. The circuit can have an
  *  operating point there. The last thousandth of a range is no such part: the transistor has no V_DS there. */
@@ -468,12 +483,12 @@ export const ALMOST_NONE = 1e-3;
 /** Node voltages of a circuit with fixed sizes that depend on one another, and for which no values together satisfy
  *  Kirchhoff's current law. Every value in `range` was tried. */
 export interface NoPointData {
-  readonly members: readonly SearchData[];
+  readonly members: readonly Pick<SearchData, 'path' | 'unknown' | 'needsFeedback'>[];
   /** Whether this holds with the error of the tables too. Absent where it was not compared with it. */
   readonly direction?: NoPointDirection;
   readonly range: readonly [number, number];
-  /** The required voltages that these node voltages have to agree with. */
-  readonly held?: readonly HeldVoltage[];
+  /** The required values that these node voltages have to agree with (heldIn). */
+  readonly held?: readonly HeldValue[];
   /** The voltages of the only operating point that lie past the range, and the ideal current source that would have
    *  less than 0 V there. */
   readonly past?: {
@@ -639,6 +654,8 @@ export interface NegativeData {
   readonly value: number;
   readonly unit: 'A' | 'V';
   readonly typed: readonly TypedValue[];
+  /** Those that the sheet only requires (heldIn). */
+  readonly held?: readonly HeldValue[];
   /** The circuit that needs it, where it is not the full circuit (SearchData.circuit). */
   readonly circuit?: 'simplified';
 }
@@ -651,6 +668,8 @@ export interface BeyondData {
   readonly limit: number;
   /** The error of the tables in that voltage, where the miss is smaller. The tables then do not decide. */
   readonly tableError?: MarginError;
+  /** The required values that it follows from (heldIn). */
+  readonly held?: readonly HeldValue[];
   /** The circuit that needs it, where it is not the full circuit (SearchData.circuit). */
   readonly circuit?: 'simplified';
 }
@@ -695,6 +714,8 @@ export interface FailsData {
   /** The check is that an ideal current source has at least 0 V across it: its left side is the voltage of
    *  the node that has to be the higher one, its right side that of the other node. */
   readonly currentSource?: SourceRead;
+  /** The required values that this proves impossible, for such a source (heldIn). */
+  readonly held?: readonly HeldValue[];
   /** The error of the margin, from the reads of the tables between their stored points (borderline.ts).
    *  Absent where it was not calculated. */
   readonly tableError?: MarginError;
@@ -770,7 +791,8 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   'no-solution': ['search'],
   'no-crossing': ['search'],
   'none-in-range': ['search'],
-  'no-point': ['search'],
+  // On a value, that the circuit can't give what the sheet requires of it.
+  'no-point': ['search', 'value'],
   'several-points': ['search'],
   'did-not-settle': ['search'],
   limit: ['search'],

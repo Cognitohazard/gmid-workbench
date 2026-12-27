@@ -342,7 +342,8 @@
           <ItemLine line={mayGiveOne} {links} />
           {#if canFindReach}<button type="button" class="lact" onclick={onReach}
               >Find how far each can go</button
-            > looks for it.{/if}
+            >
+            looks for {noPointAt?.isOfSizes ? 'such a voltage' : 'it'}.{/if}
         </p>
       {/if}
       {#if shownVerdict?.circuit}
