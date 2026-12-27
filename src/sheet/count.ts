@@ -185,11 +185,11 @@ function countOf(
   const { unknowns } = graphOf([...all.laws, ...all.algebra, ...all.statements, ...finds]);
   const openWith = (known: readonly Relation[]): readonly string[] =>
     decomposeGraph({ unknowns, relations: known }).under;
-  const toSet = leftToSet(all, stated, places, settled);
   // The capacitance of a component carries no direct current, so no relation reads it.
   const unreadEmpty = all.open.flatMap(({ id, p }) =>
     p.open === 'empty' && !unknowns.includes(id) ? [id] : [],
   );
+  const toSet = leftToSet(all, stated, places, settled, unreadEmpty);
   // The calculation searches for some of the values to find. A sheet that is not complete has no list of them
   // yet, so the statements that are there tell which ones need a search.
   const isComplete = !(toSet.length || conflicts.length || unread.length || all.unsupported.length);
@@ -622,6 +622,7 @@ function leftToSet(
   stated: readonly Relation[],
   places: readonly Relation[],
   settled: Settled,
+  unread: readonly string[],
 ): LeftToSet[] {
   const [missing, spare] = [false, true].map((isSpare) =>
     places.filter((r) => settled.isOver(r) === isSpare),
@@ -656,6 +657,7 @@ function leftToSet(
           at,
           instead: missing.filter((r) => swaps[i].includes(r)).map((r) => r.at!),
         };
+      if (unread.includes(id)) return { at, instead: [] };
       const [giver] = giversOf(id, all, settled);
       return { at, instead: [], givenBy: giver ? [giver.r.at!] : [] };
     }),
