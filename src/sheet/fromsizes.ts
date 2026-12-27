@@ -2,18 +2,17 @@
 // these sizes give no operating point, or several, this says why the voltages are not found. Zero DOM.
 
 import type { OutsideTable } from '../types';
-import { nodeOfName, nodeVoltageName } from '../expr';
 import { OWN_DEVICE, PATH_SEP, type RegionMiss } from './types';
 import { searchPlan, type SearchStep } from './graph';
 import type { Pass } from './calculate';
 import { missedRegion } from './checks';
-import { wireAt, type FlatElement } from './flat';
-import type { HeldVoltage, NoPointDirection } from './states';
+import type { FlatElement } from './flat';
+import { heldBy, isOfCircuit } from './required';
+import { statedCircuit } from './statedcircuit';
+import type { HeldValue, NoPointDirection } from './states';
 import { isLine } from './lines';
 import {
-  canHaveOther,
   noneWithError,
-  outputAtEnds,
   beyondTables,
   outsideAtPoint,
   pointBeyond,
@@ -27,7 +26,6 @@ import { apartAt, voltagesOf, wantedPoint, type PointVoltages } from './severalp
 import {
   type SolveContext,
   type Unknown,
-  blockFor,
   calculationOf,
   evaluate,
   failAll,
@@ -136,7 +134,7 @@ function landAt(ctx: SolveContext, names: readonly string[], point: PointVoltage
   if (!past) return false;
   const { names: of, outside, range } = past;
   const others = new Map([...point].filter(([name]) => !of.includes(name)));
-  failTogether(ctx, of, { range, held: [], outside, othersFound: others.size > 0 });
+  failTogether(ctx, of, { range, held: () => [], outside, othersFound: others.size > 0 });
   landTogether(ctx, others);
   return false;
 }
@@ -150,6 +148,7 @@ function partsFromSizes(
 ): PointVoltages | undefined {
   const { circuit } = ctx.run;
   const { found, none, range } = sizedParts(circuit, names)!;
+  const stated = statedCircuit(circuit);
   if (found.size && !landTogether(ctx, found)) return undefined;
   const left = searchPlan(
     circuit.graph,
@@ -160,9 +159,16 @@ function partsFromSizes(
     // Only the voltage at an end of a table is then unknown. The searches still find each of the others that the
     // sheet calculates without it.
     if (outside && !left.some((step) => of.every((name) => namesIn([step]).has(name)))) continue;
-    const held = requiredVoltagesIn(ctx, names, part);
+    // A part that has no operating point without them either is not told with them.
+    const entries =
+      stated.canHaveOne([], part.nodes) === false
+        ? []
+        : stated.required
+            .filter(isOfCircuit)
+            .filter(({ nodes }) => nodes.some((w) => part.nodes.has(w)));
+    const held = (levels: readonly string[]): HeldValue[] => heldBy(stated, entries, levels);
     // A table that is shifted already takes in its error.
-    const direction = ctx.run.repeats || outside ? undefined : noneWithError(circuit, names, part);
+    const direction = ctx.run.repeats || outside ? undefined : noneWithError(circuit, part);
     const [first, ...others] = of;
     // The search of one voltage gives more reasons than this one, so it still runs.
     if (others.length) {
@@ -176,7 +182,7 @@ function partsFromSizes(
     } else if (!outside) {
       const isCompared = direction && (direction.shown || !direction.reason.gap);
       ctx.noneFromSizes.set(first, {
-        held: heldFor([ctx.unknowns.get(first)!.path], held),
+        held: held([ctx.unknowns.get(first)!.path]),
         ...(isCompared ? { direction } : {}),
       });
     }
@@ -274,7 +280,8 @@ function failTogether(
     othersFound,
   }: {
     readonly range: SizedParts['range'];
-    readonly held: ReturnType<typeof requiredVoltagesIn>;
+    /** The required values that the params have to agree with, for a reader of the sheets at some levels. */
+    readonly held: (levels: readonly string[]) => readonly HeldValue[];
     readonly direction?: NoPointDirection | undefined;
     /** The voltages that lie past the range at the only operating point, and the source that takes them there. */
     readonly past?: {
@@ -291,7 +298,7 @@ function failTogether(
       members,
       ...(direction ? { direction } : {}),
       range: [low, high],
-      ...(held.length ? { held: heldFor(levels, held) } : {}),
+      held: held(levels),
       ...(past
         ? {
             past: {
@@ -307,45 +314,6 @@ function failTogether(
       ...(othersFound ? { othersFound } : {}),
     },
   }));
-}
-
-/** Required voltages with the block that each one is in, for a reader of the sheets at `levels`. */
-const heldFor = (
-  levels: readonly string[],
-  held: ReturnType<typeof requiredVoltagesIn>,
-): HeldVoltage[] => held.map((h) => ({ ...h, path: blockFor(levels)(h.path) }));
-
-/** The required voltages that a part without a solution has to agree with, by the path of the sheet that requires
- *  each one. None where the part has no solution with other voltages there either. */
-function requiredVoltagesIn(
-  ctx: SolveContext,
-  among: readonly string[],
-  part: SizedParts['none'][number],
-) {
-  const { circuit } = ctx.run;
-  const pass = evaluate(ctx);
-  const required = [...circuit.tree.levels.values()].flatMap((level) => {
-    const { at, path } = level;
-    if (isLine(at)) return [];
-    return Object.keys(at.required ?? {}).flatMap((name) => {
-      const node = nodeOfName(name);
-      const output = node === undefined ? '' : wireAt(level, node);
-      const value = pass.values[pass.of.order.cell.get(`n:${output}`) ?? -1];
-      if (node === undefined || !part.nodes.has(output) || value === undefined) return [];
-      const by = at.feedback && Object.hasOwn(at.feedback, node) ? at.feedback[node] : undefined;
-      return [{ path, name, value, output, by, input: by ? wireAt(level, by) : undefined }];
-    });
-  });
-  const outputs = new Set(required.map(({ output }) => output));
-  if (!outputs.size || !canHaveOther(circuit, among, part, outputs)) return [];
-  return required.map(({ path, name, value, output, by, input }) => {
-    const atEnds = input && outputAtEnds(circuit, among, { output, input, value });
-    return {
-      ...{ path, name, value },
-      ...(by ? { by: nodeVoltageName(by) } : {}),
-      ...(atEnds ? { atEnds } : {}),
-    };
-  });
 }
 
 /** Says that the known sizes give several operating points, and that nothing says which one is meant. The voltages

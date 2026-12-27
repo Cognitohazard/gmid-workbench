@@ -37,6 +37,18 @@ export function sourceNodes(
   return load.highest === undefined ? undefined : [load.highest, low];
 }
 
+/** Whether a source can pull a node up without a limit, because it stands for a part outside a circuit that has no
+ *  supply (sourceNodes). A source whose current is not known can have either sign. */
+export const canPullUp = (
+  flat: FlatCircuit,
+  source: FlatElement,
+  current: number | undefined,
+  voltageOf: (wire: string) => number | undefined,
+): boolean =>
+  (current === undefined ? [1, -1] : [current]).some(
+    (amps) => amps !== 0 && !sourceNodes(flat, source, amps, voltageOf),
+  );
+
 /** The two ends of a source, with the one first that its current leaves the circuit at. */
 const inDirection = ({ from, to }: FlatElement, current: number): SourceNodes =>
   current > 0 ? [from, to] : [to, from];

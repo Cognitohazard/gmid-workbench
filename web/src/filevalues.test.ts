@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
 import { inWords } from './fileitems';
-import { type RequirementResult } from './filerows';
+import type { RequirementResult, ShownValue } from './filerows';
 import {
   linesOf,
   ota,
@@ -121,6 +121,56 @@ describe('the numbers of a calculated sheet file', () => {
     expect(value).not.toBe(0);
     expect(Math.abs(value)).toBeLessThan(1e-6);
     expect(status).toBe('pass');
+  });
+
+  describe('of what the design must reach', () => {
+    const sized = (name: string, nodes: string, W: number) => ({
+      ...wired(name, name > 'M2' && name < 'M5' ? 'p' : 'n', nodes),
+      ...{ L: 5e-7, W },
+    });
+    /** An amplifier of typed sizes that must have a current of M5. The inputs work down to `min`. */
+    const tail = (id: number, min = 1.1) =>
+      shown(
+        ota({
+          params: [
+            {
+              name: 'V_in',
+              owner: 'spec',
+              value: 1.1,
+              unit: 'V',
+              operatingRange: { min, max: 1.2 },
+            },
+          ],
+          imposed: { vdd: 1.8, inp: 'V_in', inn: 'V_in', vb: 'find' },
+          transistors: [
+            sized('M1', 'x inp tail gnd', 5e-6),
+            sized('M2', 'out inn tail gnd', 5e-6),
+            sized('M3', 'x x vdd vdd', 2e-5),
+            sized('M4', 'out x vdd vdd', 2e-5),
+            sized('M5', 'tail vb gnd gnd', 5e-6),
+          ],
+          required: { 'M5.id': id },
+          ...{ equations: [], checks: [], headroom: undefined },
+        }),
+      );
+    const missed = { why: 'the circuit cannot give it', isMissed: true };
+    const at = ({ rows, values }: ReturnType<typeof tail>) => [
+      values.resultFor(rows.requirements.find((r) => r.of === 'M5.id')!),
+      values.valueFor('M5.id'),
+    ];
+
+    it('are missing where the circuit cannot give it, also in the row of the transistor', () => {
+      const [result, inRow] = at(tail(5e-5));
+      expect(result).toMatchObject({ atDesign: { status: 'pass' } });
+      expect(words(inRow as ShownValue)).toBe('50 µA');
+      expect(at(tail(1e-2))).toEqual([missed, missed]);
+    });
+
+    it('name another point where the circuit cannot give it', () => {
+      const [result, inRow] = at(tail(5e-5, 0.3));
+      expect(result).toMatchObject({ ...missed, elsewhere: { whereHtml: 'V_in=lo' } });
+      expect(words(inRow as ShownValue)).toBe('50 µA');
+    });
   });
 
   it('name the point where a requirement is worst, also where it fails only there', () => {

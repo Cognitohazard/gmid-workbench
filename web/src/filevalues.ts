@@ -16,6 +16,8 @@ import {
   fingerText,
   formatDisplay,
   headroomOfRuns,
+  heldIn,
+  isProof,
   leastHeadroomsOf,
   millivoltText,
   namespaceUnit,
@@ -37,6 +39,8 @@ import {
   type DeviceHeadroom,
   type Headroom,
   type QAWarning,
+  type Item,
+  type ItemRef,
   type SheetBlockReport,
   type SheetElement,
   type SheetResult,
@@ -52,6 +56,7 @@ import {
   noValueWords,
   type CountedFile,
   type FileRows,
+  type MissedValue,
   type RequirementPoint,
   type RequirementResult,
   type RequirementRow,
@@ -329,7 +334,17 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       Pick<SheetBlockReport, 'blocks' | 'values' | 'sizing' | 'point' | 'wiringValues'> | undefined
     >((at, name) => at?.blocks?.find((b) => b.name === name), result);
 
-  const numberOf = (name: string): number | undefined => sheetFile.numberAt(result, name);
+  /** What the design must reach exactly, by its joined name. */
+  const mustReach = new Set(
+    rows.requirements.flatMap(({ path, of }) =>
+      path[0] === 'required' ? [sheetFile.withJoinedNames(of)] : [],
+    ),
+  );
+  /** The report of a transistor can hold a required current that the circuit does not reach. */
+  const numberOf = (name: string): number | undefined =>
+    mustReach.has(sheetFile.withJoinedNames(name)) && evaluated(name) === undefined
+      ? undefined
+      : sheetFile.numberAt(result, name);
 
   /** The units that the value of a name is written in. */
   function unitsOf(name: string): ReturnType<typeof sheetFile.unitsIn> {
@@ -450,7 +465,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 
   function valueFor(name: string): ShownValue | undefined {
     const v = numberOf(name);
-    if (v === undefined) return waitsOf(name);
+    if (v === undefined) return missedAt(items, name) ?? waitsOf(name);
     const { unit, displayUnit: display } = unitsOf(name);
     const html = escapeHtml(numberFor(name)!);
     return {
@@ -736,22 +751,47 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
+  /** What stands for a value that the file requires, where the items of a point prove that the circuit can't give
+   *  it there. */
+  function missedAt(items: readonly Item[] = [], of: string): MissedValue | undefined {
+    const isOf = ({ path, name }: Pick<ItemRef, 'path' | 'name'>): boolean =>
+      !path.length && sheetFile.withJoinedNames(name) === sheetFile.withJoinedNames(of);
+    return items.some(
+      (i) => i.status === 'failed' && isProof(i.cause) && heldIn(i.cause).some(isOf),
+    )
+      ? { why: 'the circuit cannot give it', isMissed: true }
+      : undefined;
+  }
+
+  /** The same for the first point that misses a value which the design has at its own point. */
+  function missedElsewhere(of: string, own: ShownValue): MissedValue | undefined {
+    for (const { key: at, result: run } of runs)
+      for (const end of [undefined, ...(run?.rangeEnds ?? [])]) {
+        const missed = missedAt((end ?? run)?.items, of);
+        const whereHtml = escapeHtml(pointName({ key: at, rangeEnd: end?.name }));
+        if (missed) return { ...missed, elsewhere: { whereHtml, own } };
+      }
+    return undefined;
+  }
+
   /** What the design reaches where the file states what it must be. */
   function reached(row: RequirementRow): RequirementResult | ShownValue | undefined {
     const { of, path } = row;
     const target = sheetFile.at(counted.file, path);
     const [v, asked] = [evaluated(of), evaluated(target)];
-    if (v === undefined) return waitsOf(of);
+    if (v === undefined) return missedAt(items, of) ?? waitsOf(of);
     const html = valueText(row, v);
-    const list = howFor(of, html);
-    if (asked === undefined) return { html, list };
+    const own = { html, list: howFor(of, html) };
+    const missed = missedElsewhere(of, own);
+    if (missed) return missed;
+    if (asked === undefined) return own;
     const isReached =
       isClose(v, asked) || isClose(solved.get(sheetFile.withJoinedNames(of)), asked);
     return {
       atDesign: {
         value: v,
         valueHtml: html,
-        valueList: list,
+        valueList: own.list,
         marginHtml: '',
         status: isReached ? 'pass' : 'fail',
       },

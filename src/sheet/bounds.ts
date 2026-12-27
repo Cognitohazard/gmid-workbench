@@ -18,7 +18,7 @@ import {
   type Poly,
 } from './linear';
 import { isLine } from './lines';
-import type { Relation, Relations, Said } from './relations';
+import type { Relation, Relations, Said, StatementPlace } from './relations';
 import type { Range } from './span';
 import type { TypedValue } from './states';
 import { partsOf } from './meaning';
@@ -74,20 +74,24 @@ export interface Bounds {
   of(id: string): Range;
   /** The first contradiction found. */
   readonly contradiction?: Contradiction;
+  /** What an expression says, with a number for each value that has only one. */
+  readonly said: (of: Pick<Said, 'expr' | 'binds'>) => Poly;
+  /** What a relation says in the same way, as a sum that is zero. */
+  readonly rowOf: (relation: Relation) => Poly;
 }
 
-/** The bounds of the values of a sheet. A current that others leave can be off by `rounding` [A]. With
- *  `isWiring`, they rest on the circuit with its sources, and on no statement about a transistor. */
+/** The bounds of the values of a sheet. A current that others leave can be off by `rounding` [A]. They rest on
+ *  no statement of the lists `without`. */
 export function typedBounds(
   all: Relations,
   {
     rounding,
     directions,
-    isWiring = false,
+    without = [],
   }: {
     readonly rounding: number;
     readonly directions: Directions;
-    readonly isWiring?: boolean;
+    readonly without?: readonly StatementPlace['list'][];
   },
 ): Bounds {
   const known = new Map<string, Known>();
@@ -148,18 +152,19 @@ export function typedBounds(
     return isOne(range) ? constPoly(range[0]) : undefined;
   };
   /** An expression, with a number for each value that has only one. */
-  const said = ({ expr, binds }: Said): Poly =>
+  const said: Bounds['said'] = ({ expr, binds }) =>
     normalizeSrc(expr, (name) =>
       Object.hasOwn(binds, name) ? (numberOf(binds[name]) ?? atomPoly(binds[name])) : undefined,
     );
   /** What a relation says, as a sum that is zero. */
-  const rowOf = ({ id, form, across, gives, said: [a, b] = [] }: Relation): Poly => {
+  const rowOf: Bounds['rowOf'] = ({ id, form = new Map(), across, gives, said: [a, b] = [] }) => {
+    let row: Poly = form;
     if (across) {
       const ohms = constantOf(said(a));
-      return ohms ? add(across, atomPoly(id), -ohms) : new Map();
-    }
-    if (b) return add(said(a), said(b), -1);
-    return a && gives ? add(atomPoly(gives[0]), said(a), -1) : (form ?? new Map());
+      row = ohms ? add(across, atomPoly(id), -ohms) : new Map();
+    } else if (b) row = add(said(a), said(b), -1);
+    else if (a && gives) row = add(atomPoly(gives[0]), said(a), -1);
+    return replaced(row, numberOf);
   };
   /** The typed values behind the numbers that a relation reads, with the one that its line types. */
   const numbersIn = (relation: Relation): ReadonlySet<string> => {
@@ -188,7 +193,7 @@ export function typedBounds(
   };
 
   // The relation of an empty value has no number, so it says nothing yet.
-  const statements = all.statements.filter(({ at }) => !isWiring || at?.list === 'imposed');
+  const statements = all.statements.filter(({ at }) => !at || !without.includes(at.list));
   const relations = [
     ...[...all.laws, ...all.algebra, ...statements].filter(({ id }) => !all.absent.has(id)),
     ...efficiencies(all),
@@ -196,7 +201,7 @@ export function typedBounds(
   for (let pass = 0, moved = true; moved && pass < MAX_PASSES; pass++) {
     moved = false;
     for (const relation of relations) {
-      const row = replaced(rowOf(relation), numberOf);
+      const row = rowOf(relation);
       const numbers = numbersIn(relation);
       for (const term of row.keys())
         if (factorsOf(term).length === 1 && narrow(term, restOf(row, term, numbers))) moved = true;
@@ -205,6 +210,8 @@ export function typedBounds(
   return {
     of: (id) => at(id).range,
     contradiction,
+    said,
+    rowOf,
   };
 }
 

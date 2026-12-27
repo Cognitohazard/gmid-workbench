@@ -7,6 +7,7 @@ import {
   sameCondition,
   nodeVoltageName,
   isFingerProblem,
+  isProof,
   isProofOfKnown,
   namingRangeEnds,
   formatEng,
@@ -161,12 +162,18 @@ export function resultNotes(o: {
       shownVerdict.verdict !== 'undetermined' &&
       shownVerdict.failed.some(({ cause }) => isProofOfKnown(cause)),
   );
+  /** Whether it is proved that no voltages fit the circuit as a whole. No other table of a transistor can then
+   *  give one, so a warning that asks for it would not help. */
+  const provedForCircuit = $derived(
+    shownVerdict?.failed.some(({ cause }) => cause.kind === 'no-point' && isProof(cause)) ?? false,
+  );
   /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
    *  at a field, the mark ≈ of a value or the ! at a transistor tells it, or it says how much waits on a
    *  finding. */
   const isRestated = (w: QAWarning): boolean =>
     w.rule === 'sheet-follow-on' ||
     (w.rule === 'sheet-solve' && provedByKnown) ||
+    (w.rule === 'sheet-givens' && provedForCircuit) ||
     w.rule === 'sheet-find' ||
     (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
     (w.about?.kind === 'entry' && w.about.field === 'vds') ||

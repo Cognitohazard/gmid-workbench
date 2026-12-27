@@ -67,6 +67,7 @@ import { fingerChoices, withFingers } from './fingers';
 import { lawIn, namesAt } from './laws';
 import { boundsIn } from './directions';
 import { withItems } from './report';
+import { withRequired } from './required';
 import {
   chosenSolution,
   itemPath,
@@ -715,13 +716,17 @@ function resultOfSolution(
   const { asked, circuit, settings } = run;
   const opts: EvaluateOptions = run.options;
   const { doc } = asked;
-  const simplified = simple ? withFullCircuit(run, simple, solution) : undefined;
+  const simplified = simple
+    ? withRequired(withFullCircuit(run, simple, solution), circuit, true)
+    : undefined;
   const solved = solution.report.at('').res;
   // A corner check asks a design that was sized elsewhere, so its design point is read as a range
   // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = (of: SheetResult): SheetResult => {
-    const r = withOtherPoints(of, solution);
+    // A run that holds values is no design, so it has nothing to give.
+    const isDesign = !opts.imposed && !opts.perturb;
+    const r = withOtherPoints(isDesign ? withRequired(of, circuit, stands(of)) : of, solution);
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };
     const lists = blockLists(doc, r.items, r.blocks, asked);

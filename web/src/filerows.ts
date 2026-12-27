@@ -234,7 +234,17 @@ export interface EquationRow {
 export type ShownValue =
   | { readonly html: string; readonly mark?: ErrorMark; readonly list?: () => SumList }
   | { readonly waitsFor: readonly string[] }
-  | { readonly why: string };
+  | { readonly why: string; readonly isMissed?: undefined }
+  | MissedValue;
+
+/** A value that the circuit can't have, as the calculation proves. */
+export interface MissedValue {
+  readonly why: 'the circuit cannot give it';
+  readonly isMissed: true;
+  /** The point where the circuit can't have it, with the value that the design has at its own point, where only
+   *  another point misses it. */
+  readonly elsewhere?: { readonly whereHtml: string; readonly own: ShownValue };
+}
 
 /** The table error that a number shows. */
 export const markOf = (value: ShownValue | undefined): ErrorMark | undefined =>

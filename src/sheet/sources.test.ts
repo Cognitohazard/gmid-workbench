@@ -380,8 +380,9 @@ describe('a node that only a current source keeps below a supply', () => {
     expect(warning.message).toContain('No V(s) meets V(s) = V(in) + V_GS of transistor M1.');
   });
 
-  it('is undetermined for a pair of nodes that are searched for together', () => {
-    // V(tail) and V(out) depend on each other. How far V(tail) has to go below ground is not read.
+  it('is proved for a pair of nodes that are searched for together', () => {
+    // V(tail) and V(out) depend on each other. V(tail) would have to be below ground, where the source would
+    // have less than 0 V across it.
     const pair = (input: number) =>
       calculated(
         ota({
@@ -396,7 +397,7 @@ describe('a node that only a current source keeps below a supply', () => {
         }),
       );
     expect(verdictOf(pair(0.45))).toBe('compliant');
-    expect(verdictOf(pair(0.4))).toBe('undetermined');
+    expect(verdictOf(pair(0.4))).toBe('no-operating-point');
   });
 
   it('is not said of a source that holds the other end of the range', () => {
@@ -431,9 +432,9 @@ describe('a node whose voltage follows from other values', () => {
       ...over,
     });
 
-  it('leaves the design no operating point beyond the range that the circuit leaves it', () => {
+  it('makes the design non-compliant where a required voltage is outside the range of its node', () => {
     const res = followers({ required: { 'V(a)': 2, 'V(b)': 0.3 } });
-    expect(verdictOf(res)).toBe('no-operating-point');
+    expect(verdictOf(res)).toBe('non-compliant');
     expect(said(res, 'V(a)')).toEqual(['V(a) = 2 V, but node a can take only 0 V to 0.9 V.']);
   });
 
@@ -446,7 +447,7 @@ describe('a node whose voltage follows from other values', () => {
       ],
       required: { p: 3, q: '0.2 + 0.4*V(a)' },
     });
-    expect(verdictOf(res)).toBe('no-operating-point');
+    expect(verdictOf(res)).toBe('non-compliant');
     expect(said(res, 'V(a)')).toEqual(['V(a) = 2.68 V, but node a can take only 0 V to 0.9 V.']);
   });
 
@@ -462,7 +463,7 @@ describe('a node whose voltage follows from other values', () => {
         required: { 'V(s)': s },
       });
     expect(verdictOf(at(0.8))).toBe('compliant');
-    expect(verdictOf(at(0.3))).toBe('no-operating-point');
+    expect(verdictOf(at(0.3))).toBe('non-compliant');
     expect(said(at(0.3), 'V(s)')).toEqual([
       'V(s) = 0.3 V, but node s can take only 0.5 V to 0.9 V.',
     ]);
