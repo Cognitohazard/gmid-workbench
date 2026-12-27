@@ -527,8 +527,8 @@ narrower one. So each number that a failing requirement compares shows the wider
 in the line, in the row of its equation and in a copied result. Where a part of the estimate gave no result,
 the reason says that the error is `at least` so large.
 
-The sweep, the map and the Picker don't calculate the error of each point. So a point there never reads
-borderline, and its number decides. [Two designs side by side](#two-designs-side-by-side) and
+The sweep, the feasible range, the map and the Picker don't calculate the error of each point. So a point there
+never reads borderline, and its number decides. [Two designs side by side](#two-designs-side-by-side) and
 [a newer version of the sheet](#a-newer-version-of-the-sheet) compare each requirement that a design misses with
 its error, so the verdict there can be borderline.
 
@@ -846,15 +846,25 @@ A grey line under the row of a found value, or of a node, says that another valu
 because the tool takes only one of them:
 
 - It names the target, as `P1 sets it` does, for example `27.2 µA meets P1 too. Narrow the range to take
-it.` The balance of the currents at a node reads `0.7 V meets KCL at node out too.`
+it.` The balance of the currents at a node reads `With other sizes, 0.7 V meets KCL at node out too.`
+- In the row of a node, the line starts with `With other sizes,`, because one circuit can also have several
+  operating points, and the line under the title names those. The row of W, I_D or gm/ID does not need it.
+- It names three values at most, the nearest to the found one first: `1.5, 2.5, 3.5 and 5 more meet y too. Narrow
+  the range to take one of them.` If the tool did not compare them all, it reads `1.5, 2.5, 3.5 and more meet y too.`
 - It has no button. The two fields of the range stand in the same row, and the designer says there which
   value is meant. A row without these two fields, such as that of an inner node, has another advice, because
-  a requirement decides there: `0.7 V meets KCL at node out too. Add a requirement on V(out) to take it.`
+  a requirement decides there: `With other sizes, 0.7 V meets KCL at node out too. Add a requirement on V(out) to
+  take it.`
 - Only a value that would do in full stands there with this advice. If the one other value takes a transistor
   out of its region, another found value out of its range, or a critical requirement past its limit, the line
   gives that reason and no advice: `33.6 µA meets P1 too, but M1 is not in saturation there.` A requirement
   reads `20 µA meets Rin too, but noise is 5.2 nV there, and its limit is 5 nV.` An ideal current source reads
   `8.83 µA meets P1 too, but the source i2 would need less than 0 V across it there.`
+- The line also names what has no number at the other value. It reads `2.77 µA meets Pq too, but the tool finds
+  no V(o) there.` or `5.67 µA meets P1 too, but M1 is outside its table there.` If the circuit can be
+  at more than one operating point there, the line ends with `but the circuit has several operating points there.`
+- The tool compares up to 8 other combinations of values. With more, the notes of the sheet say `More than 8 other
+  combinations of the found values meet the targets. 8 of them were compared.`
 - It never says that there is no further value, because the tool reads only some points of the range.
 - For a value in a block, the line stands in the notes of the sheet and names the value:
   `Narrow the range of I1 to take it.` A copied result names it at the start of its note.
@@ -1468,6 +1478,18 @@ one requirement that decided:
 - Where no requirement limits the length, one row reads `the shortest in the table` or `the end of your range`.
   Where the design has no answer at the next length, that row gives the reason in place of the numbers.
 
+**A found length can be [borderline](terms.md#verdict).** No length passes then, and this one misses by less than
+the [table error](terms.md#table-error). The line under the field reads `◐ gain sets it` in amber. Its list
+shows the smallest miss, and under it the length with the next smallest one:
+
+| L of in, the smallest miss | | 2 µm |
+|-|-|-|
+| 2 µm | gain 38.02 dB ± 0.15 dB ≥ 38.1 dB | ◐ −1 % |
+| 1.4 µm | gain 36.91 dB ≥ 38.1 dB | −13 % |
+
+The last line reads `No length in your range passes.`, or `in the table` where you typed no range. The circle has
+the font of the numbers, because the other font cuts it off.
+
 **The search starts by itself**, because one change must take one click (`lengthSearch.svelte.ts`).
 It starts when you finish an edit, and when the tables or the checked conditions change. A new edit cancels
 the running search. A design that you open starts no search while its stored length belongs to its inputs.
@@ -1485,9 +1507,8 @@ the screen, and the sentence under the head row says that this length is out of 
 
 **A chart says at which found length it is.** A sweep and a map keep the found length, because a
 search at each point takes seconds. An edit finds it again, so the design after the edit can differ
-from the chart. A line above the chart gives the length and says so (`[data-kept-lengths]`). The first
-sentence of the result starts with it, for example `With L of ld at 345 nm, the design is compliant for …`. A
-sweep or a map of the length itself has neither, because it keeps no length.
+from the chart. A line above the chart gives the length and says so (`[data-kept-lengths]`). A sweep or a map
+of the length itself has no such line, because it keeps no length.
 
 **When no length passes, the value reads `none` and the verdict is undetermined.** The verdict line names the
 requirements that conflict. Each value that needs the length says `Not calculated, because no L of ld was
@@ -1583,24 +1604,24 @@ lines. Leader lines run in lanes above the plot. When room is short, requirement
 lines first, and the other lines end in a tick mark. The chart hatches and labels each span that
 the engine did not calculate, so a gap never looks like a margin.
 
+The bar of [the feasible range](#the-feasible-range-of-each-choice) stands under the axis of the chart, above
+the key (`ChoiceRange.svelte`). It tells which values pass, so no sentence does.
+
+- The bar has the width and the scale of the chart, so its bracket stands under the place on the axis that it
+  means. A length has a linear scale here, as the chart has.
+- One line under it holds the words `Feasible range`, the lower limit, the numbers and the upper limit. With
+  several conditions it starts `Feasible range at 9 conditions`, because the chart shows one of them.
+- The range starts without a click. While it is calculated, the bar is hatched.
+- A sweep of a target or of another value from outside has this bar too. Without a typed range, it covers the
+  values of the sweep.
+
 The sentences under the chart come from one file (`sweepwords.ts`), and their reasons are clauses
-that the engine builds from the result. The first sentence says where the design is compliant, for
-example `The design is compliant for VD from 400 mV to 1.2 V.` The word compliant needs every point of
-the sheet. When the box for the corners is off, or the panel checks several conditions, the sentence
-names what the sweep asked instead. An example is `At its design values, the sheet meets every
-critical requirement for VD from 400 mV to 1.2 V.` A sentence for each edge inside the
-range then says what stops the design there. It names the requirements that fail, or the reason for
-no design, for example `Above 1.2 V, the device of this sheet is outside its table.` The marker
-`why` after a reason opens the text of the item that failed, with its fix. That text is set in from
-the sentences, and the next sentence starts on its own line.
-
-An edge is one point, but a hatched span, a gap or a count covers several. The text behind their
-`why` describes one of these points, so it starts with that point, for example `This is the reason
-at VD = 1.225 V.`
-
-If no value gives a compliant design, the sentences name the requirement that fails at the most values, with its
-count. A hatched span gets a sentence of its own only where no edge beside it gives the reason. The
-caption of a named result gives each gap in its curve that the hatch does not cover.
+that the engine builds from the result. A hatched span gets one, for example `The chart is hatched from 1.2 V to
+1.6 V, because transistor M1 is outside its table.` The marker `why` after a reason opens the text of the item that
+failed, with its fix. That text is set in from the sentences, and the next sentence starts on its own line. A span or
+a gap covers several samples, and the text describes one of them. So it starts with that sample, for example
+`This is the reason at VD = 1.3 V.` The caption of a named result gives each gap in its curve that the hatch does not
+cover.
 
 ### The map
 
@@ -2164,7 +2185,8 @@ and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) takes
 - The diamond is the present value. It is open for a value that you typed and filled for a found
   length.
 - A length, a current and a range of a decade or more have a logarithmic scale. gm/ID has a linear
-  one, because a designer thinks of it in equal steps.
+  one, because a designer thinks of it in equal steps. Under the chart of a sweep, the bar takes
+  [the scale of the chart](#the-margin-chart).
 
 **A limit says where it fails when you point at it,** for example
 `swing ≥ 2·swing_target · CM_dc = 950 mV`. A sheet with a circuit shows no names of targets, so there it

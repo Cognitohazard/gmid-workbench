@@ -291,7 +291,7 @@ test('the line about another voltage stands in the row of its node', async ({ pa
   await expect(line).toContainText('Compliant');
   // The row of the input shows no name `V_b`, so the line has the name that the row shows.
   await expect(row('node.out').locator('[data-found-hint]')).toHaveText(
-    /^\s*0\.2\sV meets .* too, but V\(in\) is 0\.\d+\sV there, and its range starts at 0\.9\sV\.\s*$/,
+    /^\s*With other sizes, 0\.2\sV meets .* too, but V\(in\) is 0\.\d+\sV there, and its range starts at 0\.9\sV\.\s*$/,
   );
   await expect(panel.getByText('0.2\u00a0V meets')).toHaveCount(1);
   await panel.screenshot({ path: `${SCREENS}/file-passed-over-node.png` });

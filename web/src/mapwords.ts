@@ -2,7 +2,6 @@
 // and what the map says where no design was found. No DOM.
 
 import {
-  GOAL,
   UNIT_SPACE,
   VERDICT_WORDS,
   WITHHELD_NAME,
@@ -161,6 +160,9 @@ export const areaText = (m2: number): string => {
   return `${v >= 100 ? v.toFixed(0) : v.toPrecision(3)}${UNIT_SPACE}µm²`;
 };
 
+/** The name of the gate area where it colours the map or marks a design on it. */
+export const GATE_AREA = 'gate area';
+
 /** A value of the result that colours the map: a gate area, or a result in the unit that a check of the
  *  sheet shows it in. */
 export function colourText(
@@ -168,7 +170,7 @@ export function colourText(
   { name, unit }: { readonly name: string; readonly unit?: string },
   w: MapWords,
 ): string {
-  if (name === GOAL) return areaText(v);
+  if (name === GATE_AREA) return areaText(v);
   const check = w.doc.checks.find((c) => c.lhs.trim() === name);
   return formatDisplay(v, unit, check && checkDisplayUnit(w.doc, check), false, true);
 }
@@ -259,7 +261,7 @@ export function placeText(
     tightest && verdict && trialVerdict(verdict.verdict) !== 'undetermined'
       ? `${lineText(limitName({ id: tightest.id, at: tightest }, w))} ${checkMarginText(tightest)}`
       : VERDICT_WORDS.undetermined;
-  const shown = colour && colour.name !== GOAL ? colour : undefined;
+  const shown = colour && colour.name !== GATE_AREA ? colour : undefined;
   const value = shown && sampleValue(result, shown.name);
   return [
     said,

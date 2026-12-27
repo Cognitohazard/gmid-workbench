@@ -35,8 +35,6 @@ import {
   DEFAULT_SETTINGS,
   SOLVE_SWEEPS,
   SOLVE_TOL_REL,
-  SWEEP_POINTS,
-  WINDOW_EDGE_STEPS,
   noiseSourcesIn,
 } from './index';
 import { ueffAt, demoCsvWith, importOne, withUeff } from '../import/passthrough.fixtures';
@@ -2371,7 +2369,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     const res = evaluated(mk('sqrt(x - 1)', ['y', 5]), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(searchSaid(res)).toEqual([
-      'The tool found no x that meets y = 5. It is closest at x = 10, where y is 3. The tool read 16 ' +
+      'The tool found no x that meets y = 5. It is closest at x = 10, where y is 3. The tool read 20 ' +
         'values from 0 to 10, the range of x in the sheet. Below 1, y gives no number. Widen the range of x.',
     ]);
   });
@@ -3026,11 +3024,12 @@ describe('values to find — what the search guarantees', () => {
   });
 
   it('claims no proof where a range holds an even number of roots', () => {
-    // Two roots, 0.51 and 0.55. The search reads x = 0.5 and x = 0.5625, and the relation has one sign at both.
-    const res = evaluated(one('(x - 0.51)*(x - 0.55)', 0, 0, 1), dev);
+    // Two roots, 0.525 and 0.535, in a dip between x = 0.515 and x = 0.545. The search reads x = 0.5 and x = 0.5625,
+    // and the relation only rises from one point that it reads to the next.
+    const res = evaluated(one('min(1 + x, 100*abs(x - 0.53) - 0.5)', 0, 0, 1), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     const [said] = searchSaid(res);
-    expect(said).toMatch(/ It is closest at x = 0\.5, where y is 5e-4, and goal is 0\./);
+    expect(said).toMatch(/ It is closest at x = 0, where y is 1, and goal is 0\./);
     expect(said).not.toMatch(/no solution|prove/);
   });
 
@@ -4391,71 +4390,5 @@ describe('solving a length for a width', () => {
     const r = bias(0.7);
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve).toMatchObject({ kind: 'no-solution', unknown: 'L_d' });
-  });
-});
-
-describe('where a swept choice passes', () => {
-  /** A sheet with one knob, x in [0, 10], and the checks given on y = x. */
-  const knob = (checks: FileSheet['checks'], equations = [{ name: 'y', expr: 'x' }]) =>
-    linesOfFile({
-      formatVersion: 3,
-      title: 'window',
-      params: [{ name: 'x', owner: 'choice', value: 5, range: { min: 0, max: 10 } }],
-      equations,
-      checks,
-    });
-  /** The spacing between two of the sweep's samples, divided as often as an edge is halved. */
-  const pinned = 10 / (SWEEP_POINTS - 1) / 2 ** WINDOW_EDGE_STEPS;
-
-  it('pins each edge between samples, on its passing side, and names the check that closes it', () => {
-    const doc = knob([
-      { id: 'floor', kind: 'critical', lhs: 'y', op: '>=', rhs: 2.3 },
-      { id: 'ceiling', kind: 'critical', lhs: 'y', op: '<=', rhs: 7.77 },
-    ]);
-    const s = sweepSheet(doc, 'x', undefined, SWEEP_POINTS, undefined, {
-      windows: true,
-    });
-    expect(s.windows).toHaveLength(1);
-    const [w] = s.windows!;
-    expect(w.lo).toBeGreaterThanOrEqual(2.3);
-    expect(w.lo - 2.3).toBeLessThanOrEqual(pinned);
-    expect(w.hi).toBeLessThanOrEqual(7.77);
-    expect(7.77 - w.hi).toBeLessThanOrEqual(pinned);
-    expect(w.below).toEqual(['floor']);
-    expect(w.above).toEqual(['ceiling']);
-  });
-
-  it('reports each stretch apart, and leaves an edge at the end of the range unnamed', () => {
-    const doc = knob([{ id: 'gap', kind: 'critical', lhs: 'abs(y - 5)', op: '>=', rhs: 1.5 }]);
-    const s = sweepSheet(doc, 'x', undefined, SWEEP_POINTS, undefined, {
-      windows: true,
-    });
-    expect(s.windows?.map((w) => [w.below, w.above])).toEqual([
-      [undefined, ['gap']],
-      [['gap'], undefined],
-    ]);
-    const [a, b] = s.windows!;
-    expect(a.lo).toBe(0);
-    expect(3.5 - a.hi).toBeLessThanOrEqual(pinned);
-    expect(b.lo - 6.5).toBeLessThanOrEqual(pinned);
-    expect(b.hi).toBe(10);
-  });
-
-  it('names no check where the design stops standing rather than failing one', () => {
-    const doc = knob(
-      [{ id: 'room', kind: 'critical', lhs: 'r', op: '>=', rhs: 0 }],
-      [{ name: 'r', expr: 'sqrt(5 - x)' }],
-    );
-    const s = sweepSheet(doc, 'x', undefined, SWEEP_POINTS, undefined, {
-      windows: true,
-    });
-    expect(s.windows).toHaveLength(1);
-    expect(5 - s.windows![0].hi).toBeLessThanOrEqual(pinned);
-    expect(s.windows![0].above).toEqual([]);
-  });
-
-  it('is found only when asked for, so a scan of many choices pays nothing for it', () => {
-    const doc = knob([{ id: 'floor', kind: 'critical', lhs: 'y', op: '>=', rhs: 2.3 }]);
-    expect(sweepSheet(doc, 'x').windows).toBeUndefined();
   });
 });

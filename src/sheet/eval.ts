@@ -15,13 +15,11 @@ import {
 } from './polarity';
 import { conditionOf } from '../condition';
 import { CONSTANTS } from '../constants';
-import { fingerText, fingerWidthOf, isSameFinger, partFingerText } from '../finger';
+import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import { scalarScope, namesOf } from '../expr';
 import { matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
 import { andList } from '../units';
 import {
-  OWN_DEVICE,
-  devicesIn,
   blockPath,
   withFound,
   withoutRange,
@@ -48,6 +46,7 @@ import {
 import { openCapacitances } from './capacitance';
 import { nameInFile, type Level } from './meaning';
 import { countedIn } from './count';
+import { preferredOf, supplyCurrent } from './goal';
 import { givenBy, type CircuitGraph } from './graph';
 import { lengthsNotStored, storedBeside } from './lengths';
 import { treeOf } from './structure';
@@ -72,6 +71,7 @@ import { exchangedBefore, exchangedIn, type Exchanged } from './exchanged';
 import { withItems } from './report';
 import { withRequired } from './required';
 import {
+  atValues,
   chosenSolution,
   itemPath,
   listedIn,
@@ -91,6 +91,7 @@ import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import {
   type SizedHardware,
+  isSameHardware,
   sizedDesign,
   idealGateWarnings,
   atRangeEnd,
@@ -120,15 +121,9 @@ import {
   type TransistorLine,
 } from './lines';
 import { expressionProblem, unitOfRelation } from './units';
+import { partFingerWarnings } from './widths';
 import { unwalkedReport } from './wiring';
-import type {
-  TreeSizings,
-  SheetBlockReport,
-  RangePoint,
-  CornerKey,
-  RangeEndReport,
-  SheetResult,
-} from './types';
+import type { SheetBlockReport, RangePoint, CornerKey, RangeEndReport, SheetResult } from './types';
 import {
   separatedBy,
   declaresSimplification,
@@ -317,31 +312,6 @@ function unequalFingerWarnings(
     ];
   });
   return [...new Map(said).values()];
-}
-
-/** One warning for each table that some transistors are narrower than one finger of, which names a few of
- *  them. A sheet of a format without a key for a finger width is only asked for a table. */
-function partFingerWarnings(doc: LinedSheet, res: TreeSizings): QAWarning[] {
-  const found = new Map<string, { table: string; finger: number; on: string[] }>();
-  const parts = devicesIn(res, ({ partFinger: table, Wf: finger }, on) =>
-    table !== undefined && finger !== undefined ? [{ table, finger, on }] : [],
-  );
-  for (const { table, finger, on } of parts) {
-    const id = `${table} ${finger}`;
-    const known = found.get(id) ?? { table, finger, on: [] };
-    found.set(id, known);
-    known.on.push(on);
-  }
-  return [...found.values()].map(({ table, finger, on }) => {
-    // What the sheet itself sizes comes first, before its blocks.
-    const names = on.map((name) => (name === OWN_DEVICE ? 'The transistor of the sheet' : name));
-    return {
-      rule: 'sheet-finger-width',
-      severity: 'warning',
-      message: partFingerText(names, table, finger),
-      location: on[0],
-    };
-  });
 }
 
 /** What a run says once about the tables that its transistors read: a block on a table of the other
@@ -577,7 +547,7 @@ export function evaluateSheet(
     : centre;
   notes.push(...readerWarnings(doc, res));
   // A sized design keeps its widths at each condition it is checked at.
-  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
+  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(res));
   return { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) };
 }
 
@@ -630,6 +600,8 @@ export interface EvaluateOptions extends SolveOptions {
   rangePoint?: string;
   /** This is one trial of many, such as those of a search for a length (chosenSolution). */
   trial?: boolean;
+  /** The sheet is taken to have one solution, so no other one is looked for (sweepOf). */
+  hasOne?: boolean;
   /** What this same call returned for the document's own operating point, where the caller has it:
    *  the ends of the range are then asked of that result, and the point is not evaluated again. */
   centre?: SheetResult;
@@ -683,6 +655,7 @@ function evaluateNode(
     return { ...resultOf(first), ...listedIn(first) };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
   const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
+  const supplied = (res: SheetResult): number | undefined => supplyCurrent(stated, res);
   const withSizes = (design: SheetResult): Sized | undefined => {
     if (!hasDesign(design.items ?? [])) return undefined;
     const held = sizedDesign(stated, design);
@@ -695,6 +668,7 @@ function evaluateNode(
       resultOf: (solution) => resultOfSolution(sized, undefined, solution),
       solve: (parts) => solveTree({ ...sized, options: { ...sized.options, parts } }),
       leaves: (res) => leavesPoint(sized.circuit, solvedValuesIn(res)),
+      supplied,
       missedAt: (res, own) => statementsMissed(stated, own, res),
       beside: (point) => {
         const near = Object.fromEntries(
@@ -708,12 +682,20 @@ function evaluateNode(
       isSize: (param) => !open.has(param),
     };
   };
+  const preferred = (of: readonly SheetResult[]): number[] => preferredOf(stated, of);
+  const isOneCircuit = isOneCircuitIn(stated);
   const res = chosenSolution(
-    { first, resultOf, solve, leaves, withSizes },
-    { isHeld: opts.cornerCheck, isTrial: opts.trial },
+    { first, resultOf, solve, leaves, supplied, withSizes, preferred, isOneCircuit },
+    { isHeld: opts.cornerCheck, isTrial: opts.trial, hasOne: opts.hasOne },
   );
   return leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res;
 }
+
+/** Whether two results of a sheet are one circuit with the same sizes. */
+const isOneCircuitIn =
+  (doc: LinedSheet) =>
+  (a: SheetResult, b: SheetResult): boolean =>
+    isSameHardware(sizedDesign(doc, a), sizedDesign(doc, b));
 
 /** A circuit that is ready to be calculated. */
 function openRun(asked: Asked, options: EvaluateOptions): Run {
@@ -877,7 +859,16 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
       values: {},
     };
   }
-  const solution = solveTree(run);
+  const { solution } = atValues(
+    {
+      first: solveTree(run),
+      resultOf: (of) => resultOfSolution(run, undefined, of),
+      solve: (parts) => solveTree({ ...run, options: { ...run.options, parts } }),
+      preferred: (of) => preferredOf(stated, of),
+      isOneCircuit: isOneCircuitIn(stated),
+    },
+    ({ res }) => res,
+  );
   const { pass } = solution.report;
   const reads = readsOf(pass);
   const { res } = solution.report.at('');

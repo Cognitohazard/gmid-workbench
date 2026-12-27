@@ -17,14 +17,20 @@ test('a sweep says at which found length it is', async ({ page }) => {
   await sheetTab(panel, 'sweep');
   await pickSweep(panel, 'M1.gm_id');
   await expect(kept).toHaveText(STAYS);
-  await expect(panel.locator('[data-sweep-window]')).toContainText(
-    /^With L of M3 at 500\u00a0nm, the design is compliant for gm\/ID of M1 from [\d.]+\s\/V to [\d.]+\s\/V\./,
-  );
-  // A sweep of the length itself keeps no length.
+  // The range stands under the chart and starts without a click.
+  const range = panel.locator('[data-sweep-range-of] .ends');
+  await expect(range).toHaveText(/^\s*Feasible range\s.*[\d.]+ to [\d.]+/);
+  // The bar covers the plot of the chart, so a value stands at the same place on both.
+  const chart = panel.locator('.pchart');
+  const [left, , right] = JSON.parse((await chart.getAttribute('data-plot-box'))!) as number[];
+  const edge = (await chart.boundingBox())!.x;
+  const bar = (await panel.locator('[data-sweep-range-of] [role=img]').boundingBox())!;
+  expect(Math.abs(bar.x - edge - left)).toBeLessThan(1.5);
+  expect(Math.abs(bar.x + bar.width - edge - right)).toBeLessThan(1.5);
+  // A sweep of the length itself keeps no length. Its range has the ends of the Sensitivity tab, which are
+  // lengths that the table stores.
   await pickSweep(panel, 'L_M3');
-  await expect(panel.locator('[data-sweep-window]')).toContainText(
-    /^The design is compliant for L of M3 from [\d.]+\snm to 2\sµm\./,
-  );
+  await expect(range).toContainText(/500\snm to 2\sµm/);
   await expect(kept).toHaveCount(0);
 });
 
@@ -50,4 +56,25 @@ test('a click on the map types a length that was found, and undo gives it back t
   await sheetTab(panel, 'design');
   await expect(field('L of M3')).toHaveValue('500 n');
   await expect(row('transistors.2').locator('[data-found]')).toBeVisible();
+});
+
+test('a length that misses by less than the table error is taken, and its list says that none passes', async ({
+  page,
+}) => {
+  const { panel, row, field, type } = await open(page, whole({ gain: 17 }));
+  // At 2 µm, the longest length of the table, the gain is 29.34 dB.
+  await type('Av', '29.35');
+  await type('L of M3', 'find');
+  await expect(field('L of M3')).toHaveValue('2 µ');
+  await expect(panel).toContainText('Borderline at tt');
+  const why = row('transistors.2').locator('[data-found] button').first();
+  await expect(why).toHaveText(/^◐\sAv sets it$/);
+  await why.click();
+  const list = page.getByRole('group', { name: 'why L of M3 has this length' });
+  await expect(list).toContainText('the smallest miss');
+  await expect(list.locator('.parts tr')).toHaveText([
+    /^\s*2\sµm\s*Av\s29\.34\sdB ±\s[\d.]+\sdB ≥ 29\.35\sdB\s*◐\s−0\.\d+\s%\s*$/,
+    /^\s*1\sµm\s*Av\s[\d.]+\sdB ≥ 29\.35\sdB\s*−\d+\s%\s*$/,
+  ]);
+  await expect(list).toContainText('No length in the table passes.');
 });

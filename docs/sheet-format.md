@@ -719,7 +719,7 @@ If a group of values does not settle, the result names a simplification that wou
 
 - `title` names the sheet (needed), and `description` explains it. A formula between dollar signs in a description or a note is shown as mathematics, for example `$g_m/I_D$`.
 - `metadata` holds what a program keeps with the file, such as the places of parts on a drawing. No result reads it, and the tool keeps keys that it does not know.
-- `goal` belongs to [a length that the tool finds](#a-length-found-from-the-requirements).
+- `goal` decides between several designs that meet every target. See [Several values that meet a target](#several-values-that-meet-a-target).
 
 ## The design
 
@@ -735,7 +735,7 @@ A design holds the numbers of a designer for one sheet:
 | `Wf` | the [finger width](#the-finger-width) of every transistor that states none |
 | `headroom` | the [least headroom](#the-least-headroom-headroom) |
 | `simplifications` | the [simplifications](#a-declared-simplification-simplifications) |
-| `goal` | `min` or `max` with [a length that the tool finds](#a-length-found-from-the-requirements) |
+| `goal` | `none`, or `min` or `max` with [a length that the tool finds](#a-length-found-from-the-requirements). It decides between [several values that meet a target](#several-values-that-meet-a-target) |
 | `found` | the length that the tool found, which the tool writes |
 | `metadata` | what a program keeps with the design, such as the ends of a slider |
 
@@ -903,9 +903,28 @@ If the balance has the same sign at both ends, the tool tries to prove that no v
 
 ### Points inside a typed range
 
-A target can be met twice inside your range. For example, a loaded stage can have one gain at two currents. If the two ends show no change of sign, the tool also reads 15 points between them. It takes the lowest value at which each transistor is in its region and every typed range holds. A note then names the other value, for example `27.2 µA meets P1 too. Narrow the range to take it.`
+A target can be met twice inside your range. The two ends can then show no change of sign, so the tool also reads 15 points between them. It searches each part in which the balance changes sign, from the low end up. If the 15 points show nothing, the result is undetermined, because a solution can lie between two of them.
 
-If the 15 points show nothing, the result is undetermined, because a solution can lie between two of them.
+### Several values that meet a target
+
+A search can end at more than one value. For example, a loaded stage can have one gain at two currents. A transistor that loads its own output can reach one bandwidth with a small and with a large width.
+
+When every value is found, the tool looks for others. It reads the balance of each search at 17 points of its range. It also reads close to where the balance stops having a number, and where the balance comes near zero and turns away. If each transistor is in its region at the value that was found, a node voltage is read only as far as this stays so. For two values that depend on each other, it does this for one of them. It does not do it for three or more such values. It then calculates the whole sheet for each combination of values, up to 8 beside the first one.
+
+The design is a combination that meets every critical requirement, with each transistor in its region and each value in its typed range. If several do this, the goal of the sheet decides:
+
+| `goal` | The tool takes |
+|---|---|
+| not written | the design with the smallest supply current times gate area |
+| `"none"` | the lowest value |
+
+The supply current is everything that the supplies deliver in the circuit as drawn, so it includes the reference branch of a mirror. An equation of the sheet that adds up currents does not change it. Without a supply, the current into `gnd` counts. Without any current, the gate area alone counts. If two designs cost the same, the tool takes the lowest value. A goal with `min` or `max` chooses [a length](#a-length-found-from-the-requirements). The table then holds at each length.
+
+If no combination meets everything, the tool takes the one that misses the fewest regions, current sources and typed ranges. If two are equal in this, it takes the one that comes closer to what it misses, and then the one that misses fewer requirements. A combination that leaves more of the sheet without a number is never taken.
+
+A note names each other value, for example `27.2 µA meets P1 too. Narrow the range to take it.` If the value would not do, the note gives the reason, for example `2.77 µA meets Pq too, but the tool finds no V(o) there.` If there are more than 8 other combinations, a note says that 8 of them were compared.
+
+The goal chooses only between different sizes. A circuit with one set of sizes can also have [several operating points](#several-operating-points), and the goal does not choose between them. Sizes with which the circuit can be at two operating points that both pass are taken only where no other sizes pass. At a corner, or at an end of an operating range, the sizes stay as they are.
 
 ### An end that gives no number
 
@@ -983,6 +1002,8 @@ The tool can find one length that meets every critical requirement. Mark the len
 `max` takes the longest length that passes, and `min` takes the shortest. Without a goal, the tool takes the shortest. The length can also be a value in `params` that several transistors share, such as `L_in`.
 
 The tool tries the lengths that the tables store, from the preferred end. It returns the first one at which every critical requirement holds at every checked point. The result names the requirement that sets the length. It never returns a length between two stored ones, because the table has no data there. It can name one that is worth a simulation.
+
+If no length passes, a length can still miss by less than the [table error](#table-error). The tool then takes the one with the smallest miss, and the design is borderline. `misses` of the result names what misses there, and `compared` has the numbers. The miss is a percentage of the limit. A limit of 0 has no percentage, so there each miss counts as a part of its table error. A requirement that the length does not move is left to the verdict. `open` lists the lengths at which the design has no answer, because nothing is known about them.
 
 This search runs only when you ask for it. Until then, everything that reads the length is not calculated. In a script, `findLength` runs the search, and `withFindResult` gives the lines with the length in them:
 
@@ -1152,10 +1173,9 @@ The result of `tableErrors` at a point has these keys:
 A sweep gives one value several numbers and calculates a complete design at each. Every device is sized again each time. In a script, `sweepSheet` takes the address of the value:
 
 ```js
-const s = sweepSheet(lines, 'M1.gm_id', table, 41, resolve, { ends: { min: 8, max: 20 }, windows: true });
+const s = sweepSheet(lines, 'M1.gm_id', table, 41, resolve, { ends: { min: 8, max: 20 } });
 s.x; // the numbers of gm/ID
 s.verdicts; // the verdict at each one
-s.windows; // the parts where every critical requirement holds
 ```
 
 The ends come from `ends`. Without `ends`, they are the range that you typed for the value. If there are no samples, `none` says why:
@@ -1166,7 +1186,13 @@ The ends come from `ends`. Without `ends`, they are the range that you typed for
 | `found` | The tool finds this value, so nobody sets it. |
 | `no-ends` | Neither `ends` nor a typed range gives the two ends. |
 
-If the sheet has an operating range, the verdicts are those of the design point alone, and `leavesOutEnds` says so. Write `range: 'checked'` to check the range ends at each sample too. A part in `windows` is located to a small fraction of a step. `below` and `above` name the requirement that fails beyond each edge.
+If the sheet has an operating range, the verdicts are those of the design point alone, and `leavesOutEnds` says so. Write `range: 'checked'` to check the range ends at each sample too.
+
+Each sample has the verdict of the finished design with that number. A sample that misses by less than its [table error](#table-error) is therefore borderline. On the library sheets, this comparison takes about a quarter more time. Write `trial: true` to leave it out. Such a sample then reads non-compliant.
+
+A sweep does not say between which values the design passes. [The feasible range](#the-feasible-range-of-a-choice) gives that.
+
+A search can end at [several values](#several-values-that-meet-a-target), and to look for them takes time. So a sweep looks for them first at samples that are about a tenth of its range apart. Between two of these samples with one solution each, it calculates only the first one, and it looks for others where this one misses a target. If a second solution exists only between them, the sweep does not compare it where the first one passes or reads undetermined. It then does not show a second solution that the goal prefers.
 
 A sweep has a curve for each equation, each found value and each node voltage. Each transistor of the sheet has curves of `gm_id`, `W`, `id`, `vgs` and `vds`. Each other quantity that an equation or a requirement reads has one too. For a curve of `M1.cgg`, add an equation that reads it.
 
@@ -1176,7 +1202,7 @@ A sweep has a curve for each equation, each found value and each node voltage. E
 
 The feasible range of a choice is every value at which all critical requirements hold, while the other choices stay as they are. `feasibleRange` starts at the present value and goes to both sides until a requirement fails. For example, a current can go from 8.42 µA to 100 µA. Below 8.42 µA the GBW fails, and 100 µA is the end of the typed range.
 
-The values that are searched come from the typed `range`. A length and a gm/ID can also take theirs from the table. A current without a range has no feasible range.
+The values that are searched come from the typed `range`. A length and a gm/ID can also take theirs from the table. A current without a range has no feasible range. `withEnds` gives a value the ends to search between, also a target. `sheetFile.sweepEnds` reads the ones that a design stores in `metadata.sweeps`.
 
 The search checks every corner and range end that you select. It ends a length at a stored length, and any other choice to four digits. It tries some values in between and not all, so it can miss a short part where a requirement fails.
 

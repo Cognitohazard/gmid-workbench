@@ -87,12 +87,12 @@ describe('an end of a search where the relation gives no number', () => {
     for (let k = 0; k < 10; k++) expect(r.values[`x${k}`]).toBeCloseTo(root, 4);
   });
 
-  it('gives one of two solutions, the one between the first two points of opposite sign', () => {
-    // The roots are 3 and 6. The relation is 28 at x = 10 and −2 at x = 5, the first halving.
+  it('gives the lower one of two solutions between which nothing else decides', () => {
+    // The roots are 3 and 6. The relation is 28 at x = 10 and −2 at x = 5, the first halving, so 6 is found first.
     // Between the two ends of what evaluates, it does not change sign.
     const r = runSheet(one(`x < 1 ? ${NONE} : (x - 3)*(x - 6)`), table);
     expect(r.solve).toEqual({ kind: 'settled' });
-    expect(r.values.x).toBeCloseTo(6, 4);
+    expect(r.values.x).toBeCloseTo(3, 4);
     const said = [...describeItem(searchOf(r)).lines, ...r.warnings.map((w) => w.message)];
     expect(said.join(' ')).not.toMatch(/\bonly\b|\bunique\b|\bproof\b|\bproved\b/i);
   });

@@ -6,6 +6,7 @@ import { pointProbe, type CharacterizedDevice, type DeviceLookup } from '../corn
 import {
   choiceKnobs,
   nameIn,
+  sweepable,
   type LinedSheet,
   type NextLength,
   type RunOptions,
@@ -58,13 +59,20 @@ export interface FeasibleRange {
   readonly none?: NoValue;
 }
 
-/** Where feasibleRange searches each choice of `doc`, by name: undefined where its range holds no
- *  length that can be drawn. A choice that nothing gives a range is left out. It evaluates one design
+/** The params that a feasible range or a map can move: each choice, and any other param with the ends of a sweep
+ *  (withEnds), such as a target. */
+export const movable = (doc: LinedSheet): SheetVar[] => {
+  const choices = choiceKnobs(doc);
+  return doc.params.filter((p) => sweepable(p) || choices.includes(p));
+};
+
+/** Where feasibleRange searches each param that it can move, by name: undefined where its range holds no
+ *  length that can be drawn. One that nothing gives a range is left out. It evaluates one design
  *  at most. */
 export function searchedRanges(...asked: SheetAsked): Map<string, SearchedRange | undefined> {
   const probe = pointProbe(...asked);
   return new Map(
-    choiceKnobs(probe.doc).flatMap((p) => {
+    movable(probe.doc).flatMap((p) => {
       const place = placeFor(probe, p);
       if (!place) return [];
       return [[p.name, 'why' in place ? undefined : searchedIn(place)] as const];
@@ -98,12 +106,12 @@ export function nextLengths(
  * the range nearest to it. Each end is where one requirement just holds, with the complete design
  * checked there. Between the ends some values are tried, so the range passes at every value tried.
  * `at` is the name of the choice, or its address in the design, such as `M1.gm_id`, and the result has it as
- * `name`. Pure; never throws.
+ * `name`. A target with the ends of a sweep (withEnds) has such a range too. Pure; never throws.
  */
 export function feasibleRange(at: string, ...asked: SheetAsked): FeasibleRange {
   const probe = pointProbe(...asked);
   const name = nameIn(probe.doc, at);
-  const p = choiceKnobs(probe.doc).find((q) => q.name === name);
+  const p = movable(probe.doc).find((q) => q.name === name);
   const place = p && placeFor(probe, p);
   if (!p || !place) return { name: at };
   if ('why' in place) return { name: at, none: place };

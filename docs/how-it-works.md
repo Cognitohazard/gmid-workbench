@@ -78,6 +78,8 @@ Known currents alone can also prove that the design has no operating point. For 
 
 A length or a gm/ID is searched over its table. A current, a ratio or a resistance is searched over the range that you give. [Other searches](sheet-format.md#other-searches) gives the rules.
 
+Two values can meet the same target, for example a small and a large width that give the same bandwidth. The tool then calculates the sheet with each of them. Among those that meet every requirement, it takes the one with the smallest supply current times gate area, and a note names the other one. [Several values that meet a target](sheet-format.md#several-values-that-meet-a-target) gives the rules.
+
 ## Values that depend on each other
 
 On the OTA, one search is enough at the design point, because the gm/ID of the load fixes the ratio of the mirror. In other circuits, two unknown values depend on each other. The tool then searches one of them, and at each trial value it searches the other one.

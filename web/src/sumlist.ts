@@ -13,6 +13,7 @@ import {
   limitName,
   limitPlace,
   lineText,
+  nonePasses,
   nodeOfName,
   plainNumber,
   namespaceUnit,
@@ -22,11 +23,14 @@ import {
   type FallbackNote,
   type FindWords,
   type LengthFound,
+  type LengthRead,
   type RequirementRead,
+  type TableError,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
 import { escapeHtml, htmlPlain, nameHtml, nodeName, qLabel } from './labels';
 import { equationHtml } from './mathml';
+import { NEAR_MISS } from './verdict';
 
 /** How the cells of a column stand: a name in bold, words in grey that can take several lines, a typeset
  *  sum, or a number at the right. */
@@ -272,45 +276,59 @@ function withoutParts({ name, law }: Law, of: string | undefined): string[] {
 
 // A length that the search found ------------------------------------------------------------------------
 
+/** The two sides of a requirement: "9.211 mV", "± 0.1 mV" and "≤ 10 mV". */
+export interface ComparedText {
+  readonly value: string;
+  /** The table error, where the requirement misses by less than that. */
+  readonly error?: string;
+  readonly limit: string;
+}
+
 /** What the list of a found length takes from the screen. */
 export interface FoundWords {
   readonly nameHtml: string;
   readonly find: FindWords;
-  /** The two numbers that a requirement compares: "9.211 mV ≤ 10 mV". */
-  readonly compared: (check: string, read: RequirementRead) => string;
+  /** The two numbers that a requirement compares. */
+  readonly compared: (check: string, read: RequirementRead, error?: TableError) => ComparedText;
   /** Leads to the row of a requirement, where it has one. */
   readonly openCheck: (check: string) => SumLink['open'] | undefined;
 }
 
+const nearHtml = (text: string): string => `<span class="near">${escapeHtml(text)}</span>`;
+
 /** Why the search took a length: the requirement that fails at the next stored length, with its numbers at
- *  both, or that the lengths end there. The numbers are those of the search. */
+ *  both, or that the lengths end there. Where each length misses, it is what the found one and the next best
+ *  one miss. The numbers are those of the search. */
 export function foundList(found: LengthFound, w: FoundWords): SumList | undefined {
-  const { value, prefer, by, compared } = found;
+  const { value, prefer, misses, compared } = found;
   if (value === undefined) return undefined;
-  const words = (length: number, read: RequirementRead | undefined): string | SumLink => {
-    if (by?.id === undefined || !read)
+  const words = ({ length, by, read, tableError }: LengthRead): string | SumLink => {
+    if (by.id === undefined || !read)
       return length === value
         ? 'passes'
-        : escapeHtml(by?.reason?.map(lineText).join(' ') ?? 'The design has no answer.');
+        : escapeHtml(by.reason?.map(lineText).join(' ') ?? 'The design has no answer.');
     const isOne = w.find.keys.length < 2 && by.at.rangeEnd === undefined;
     const where = isOne ? '' : ` at ${escapeHtml(lineText(limitPlace(by, w.find)))}`;
-    const restHtml = `${escapeHtml(w.compared(by.id, read))}${where}`;
+    const { value: own, error, limit } = w.compared(by.id, read, tableError);
+    const errorHtml = error === undefined ? '' : ` ${nearHtml(error)}`;
+    const restHtml = `${escapeHtml(own)}${errorHtml} ${escapeHtml(limit)}${where}`;
     const nameHtml = escapeHtml(lineText(limitName(by, w.find)));
     const open = w.openCheck(by.id);
     return open ? { html: nameHtml, open, restHtml } : `${nameHtml} ${restHtml}`;
   };
-  const rows = compared?.map(({ length, read }) => [
-    lengthText(length),
-    words(length, read),
-    read ? escapeHtml(checkMarginText(read)) : '',
-  ]);
+  const marginHtml = ({ read, tableError }: LengthRead): string => {
+    const text = read ? checkMarginText(read) : '';
+    return tableError ? nearHtml(`${NEAR_MISS}${UNIT_SPACE}${text}`) : escapeHtml(text);
+  };
+  const rows = compared?.map((r) => [lengthText(r.length), words(r), marginHtml(r)]);
+  const notes = misses ? nonePasses(found, w.find) : [];
   return {
     nameHtml: w.nameHtml,
-    wordsHtml: `the ${PREFERRED[prefer]} that passes`,
+    wordsHtml: misses ? 'the smallest miss' : `the ${PREFERRED[prefer]} that passes`,
     totalHtml: lengthText(value),
     columns: ['name', 'words', 'number'],
     rows: rows ?? [[lengthText(value), lengthEnd(found), '']],
-    notes: [],
+    notes: notes.map((l) => ({ html: escapeHtml(lineText(l)) })),
   };
 }
 

@@ -21,6 +21,7 @@ export interface ChartHostOpts {
   onEndLabels?: (shown: boolean) => void;
   onPoint?: (at: { x: number; y: number } | undefined) => void;
   onLine?: (line: number) => void;
+  onPlot?: (from: number, to: number) => void;
 }
 
 /** The live chart, for a panel that drives it beyond its data (e.g. a hover in its own key). */
