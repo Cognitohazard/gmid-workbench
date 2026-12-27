@@ -17,7 +17,7 @@ const { at, entryOf, fieldAt, ownName, pathOf, statedAt, unitsIn } = sheetFile;
 type FileSheet = sheetFile.FileSheet;
 type Pair = sheetFile.Pair;
 type Path = sheetFile.EntryPath;
-type Place = sheetFile.StatementPlace;
+type Place = sheetFile.LineEntry;
 type Change = sheetFile.Change;
 type Units = ReturnType<typeof unitsIn>;
 
@@ -56,6 +56,15 @@ export interface FieldView {
   readonly range?: { readonly min: FieldView; readonly max: FieldView };
 }
 
+/** A field that is left to set or to correct. Items of one quantity stand together in the line under
+ *  the title, such as "gm/ID of M0, M1". */
+export interface Item {
+  readonly quantityHtml?: string;
+  readonly nameHtml: string;
+  /** The id of the field or the row that it leads to. */
+  readonly to: string;
+}
+
 /** A message at a field, and the buttons that correct it. The field is wrong without words where the
  *  message stands at another place. */
 export interface Message {
@@ -63,6 +72,8 @@ export interface Message {
   readonly fixes: readonly { readonly html: string; readonly change: () => Change }[];
   /** Whether all of it is about the range of a value, and not about the value. */
   readonly isOfRange?: boolean;
+  /** The field where it is corrected, for a message that stands at another place. */
+  readonly lead?: Item;
 }
 
 /** A number as `show` writes it. Without a unit, a number that is long as a plain one has its prefix, as

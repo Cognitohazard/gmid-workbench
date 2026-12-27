@@ -10,6 +10,7 @@
     type DeviceLookup,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { placesOf } from './canvas';
   import Canvas from './Canvas.svelte';
   import Equations from './Equations.svelte';
@@ -18,44 +19,47 @@
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
+  import FingerField from './FingerField.svelte';
   import { GM_ID } from './dashboard';
   import type { DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
   import { idOf, nodeRowId, type FieldView } from './filefields';
+  import { inWords, passedHtml } from './fileitems';
   import {
     ELEMENT_WORDS,
     hasList,
-    inWords,
     MARKS,
     markOf,
-    nodeName,
-    passedHtml,
     type FieldOffer,
     type FileRows,
-    type OutsideRow,
     type TransistorRow,
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
-  import { escapeHtml, htmlPlain, mathText, qLabel } from './labels';
+  import { escapeHtml, htmlPlain, mathText, nodeName, qLabel } from './labels';
   import HintLine from './HintLine.svelte';
   import type { RowHint } from './hints';
   import { isNarrow } from './narrow';
   import PartForm from './PartForm.svelte';
   import {
+    addComponent,
+    addTransistor,
     blockFields,
     endFields,
     endsOf,
     freeName,
     nodeFields,
+    nodeOf,
+    setElement,
+    setTransistor,
     transistorFields,
-  } from './partfields';
+  } from './partforms';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
   import { notesText } from './rownotes';
   import { setByOptions } from './setbyoptions';
   import SimplifiedCircuit from './SimplifiedCircuit.svelte';
   import OtherFingers from './OtherFingers.svelte';
-  import Reach from './Reach.svelte';
+  import OutsideRows from './OutsideRows.svelte';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
   import UndoButton from './UndoButton.svelte';
@@ -108,7 +112,7 @@
     simplified?: Pick<ComponentProps<typeof SimplifiedCircuit>, 'report' | 'noReport' | 'decides'>;
     effects: Effects;
     /** How far each value from outside the circuit can go. */
-    reach?: ComponentProps<typeof Reach>['reach'];
+    reach?: ComponentProps<typeof OutsideRows>['reach'];
     /** What stands under the field of a value that the search finds, by the name of the value and the
      *  label of the field. */
     searched?: Snippet<[name: string, labelHtml: string]>;
@@ -137,6 +141,12 @@
 
   /** Whether a field shows the unit of its value. A gm/ID reads as a plain number. */
   const hasUnit = ({ unit }: FieldView): boolean => unit !== '1/V' && unit !== 'S/A';
+
+  /** The marks ! at finger widths whose reason is open, each by the transistor or the group that has it. */
+  const openMarks = new SvelteSet<string>();
+  const toggleMark = (id: string): void =>
+    void (openMarks.has(id) ? openMarks.delete(id) : openMarks.add(id));
+  const markOfGroup = (group: FileRows['groups'][number]): string => `group.${group.rows[0].name}`;
 
   /** What the row of a transistor shows of the design. */
   const SHOWN = ['W', 'id', 'vgs', 'vds'] as const;
@@ -176,15 +186,6 @@
     host.open(path);
     void focusField(idOf(field));
   }
-  /** Types an end of the operating range. Without both ends the range closes. */
-  function typeEnd(path: Path, text: string): string | undefined {
-    const refused = host.type(path, text);
-    const id = idOf(path.slice(0, -1));
-    const isOpen = rows.outside.some((r) => r.range && idOf(r.rangePath!) === id);
-    if (refused === undefined && !isOpen) void focusOpener(id);
-    return refused;
-  }
-
   // ── The canvas and the voltages
   const VIEWS = [
     ['rows', 'Rows'],
@@ -250,60 +251,6 @@
   }
 
   // ── The forms of the parts
-  /** The node that a typed name stands for. */
-  const nodeOf = (text: string): string => (text.toLowerCase() === GROUND ? GROUND : text);
-  const tables = $derived({ devices, deviceOf });
-
-  function setTransistor(row: TransistorRow, key: string, text: string): string | undefined {
-    if (key === 'name') return make(sheetFile.rename(pair, 'part', row.name, text));
-    if (key === 'device') return make(sheetFile.setTable(pair, [row.name], text));
-    if (key !== 'type') return make(sheetFile.setKey(pair, [...row.path, key], nodeOf(text)));
-    // A device of the other type can't stay.
-    const without = sheetFile.setTable(pair, [row.name], '');
-    return make(
-      'pair' in without ? sheetFile.setKey(without.pair, [...row.path, key], text) : without,
-    );
-  }
-
-  function setElement(path: Path, name: string, key: string, text: string): string | undefined {
-    if (key === 'name') return make(sheetFile.rename(pair, 'part', name, text));
-    return make(sheetFile.setKey(pair, [...path, 'between', Number(key)], nodeOf(text)));
-  }
-
-  function setOutside(row: OutsideRow, key: string, text: string): string | undefined {
-    if (key !== 'word') return setElement(row.path.slice(0, 2), row.part!, key, text);
-    return make(sheetFile.typeWord(pair, row.path, text));
-  }
-
-  function addTransistor({
-    name,
-    type,
-    d,
-    g,
-    s,
-    b,
-    device,
-  }: Readonly<Record<string, string>>): string | undefined {
-    const added = sheetFile.add(pair, 'transistors', {
-      name,
-      type: type === 'p' ? 'p' : 'n',
-      d: nodeOf(d),
-      g: nodeOf(g),
-      s: nodeOf(s),
-      b: nodeOf(b),
-    });
-    return make('pair' in added && device ? sheetFile.setTable(added.pair, [name], device) : added);
-  }
-  const addComponent = ({ name, kind, 0: from, 1: to, place }: Readonly<Record<string, string>>) =>
-    make(
-      sheetFile.add(pair, 'elements', {
-        name,
-        kind: kind as sheetFile.FileElement['kind'],
-        between: [nodeOf(from), nodeOf(to)],
-        ...(place === 'outside' ? { testbench: true } : {}),
-      }),
-    );
-
   function removePart(path: Path): void {
     close();
     host.canvas.row = undefined;
@@ -344,7 +291,11 @@
   /** Whether the netlist can still size a transistor: none has a size yet, and it states a width. */
   const canTakeWidths = $derived(sheetFile.unsizedTransistors(file).some((name) => name in widths));
   /** Does what an entry of the list under an empty field says. */
-  function take(view: FieldView, { instead, source }: FieldOffer): void {
+  function take(view: FieldView, { instead, source, typed }: FieldOffer): void {
+    if (typed !== undefined) {
+      host.type(view.path, typed);
+      return;
+    }
     if (source) {
       const path = ['elements', file.elements?.length ?? 0, 'value'];
       if (make(sheetFile.add(pair, 'elements', source)) === undefined) void focusField(idOf(path));
@@ -369,35 +320,6 @@
     void focusField(idOf(['transistors', indices[0], 'L']));
   }
 
-  /** The values from outside whose range is not calculated yet, in the order of their rows. */
-  const unreached = $derived(
-    reach
-      ? rows.outside.flatMap(({ param }) => param ?? []).filter((p) => !reach.ranges.range(p))
-      : [],
-  );
-  const reachButton = () => design?.querySelector<HTMLElement>('[data-find-reach]');
-  // The button goes on to the next row while the search runs, and keeps the cursor. The last range takes
-  // the place of the button, and so its row gets the cursor.
-  $effect.pre(() => {
-    void unreached;
-    const button = reachButton();
-    if (!button || document.activeElement !== button) return;
-    const cell = button.closest<HTMLElement>('[data-works-over]');
-    void tick().then(() => (reachButton() ?? cell)?.focus({ preventScroll: true }));
-  });
-
-  /** Gives each input of a pair a value of its own, and goes to the field of the second one. */
-  function untieInputs([first, second]: readonly string[]): void {
-    make(sheetFile.untieInputs(pair, first));
-    void focusField(idOf(['imposed', second]));
-  }
-
-  /** Gives an input the value of the other one of its pair, and goes to the field that is left. */
-  function tieInputs(node: string, other: string): void {
-    make(sheetFile.tieInputs(pair, node));
-    void focusField(idOf(['imposed', other]));
-  }
-
   const optionsFor = (row: TransistorRow, quantity: string) => () =>
     setByOptions(pair, row, quantity).map((o) => ({
       value: o.quantity,
@@ -411,6 +333,7 @@
       message={wrong}
       id={messageIdOf(id)}
       onMake={(change) => correct(id, change)}
+      {onGo}
     />{/if}{/snippet}
 
 <!-- A field with its unit, and under it in grey what gives a value that is not typed. -->
@@ -495,8 +418,32 @@
       {@html (ofHtml ? `${ofHtml}: ` : '') + mathText(text)}
     </p>{/each}{/snippet}
 
+<!-- The finger width of the sheet, at the heading of the transistors or above the canvas. -->
+{#snippet sheetFinger(view: FieldView)}<span class="sheetfinger" data-sheet-finger
+    >{@html view.labelHtml} {@render field(view)}</span
+  >{/snippet}
+{#snippet underSheetFinger({ id }: FieldView)}{@render below(id)}{@render whenOpen(id)}{/snippet}
+
+<!-- A mark at a finger width that is allowed and that the table does not describe. A click opens the reason
+     under the row. -->
+{#snippet fingerMark(id: string, about: string)}<button
+    type="button"
+    class="terr near"
+    aria-expanded={openMarks.has(id)}
+    aria-label="warning about {about}"
+    data-finger-mark={id}
+    onclick={() => toggleMark(id)}>!</button
+  >{/snippet}
+{#snippet fingerReason(
+  id: string,
+  says: readonly string[],
+)}{#if says.length && openMarks.has(id)}<div class="below terrwhy" data-finger-reason>
+      {#each says as text (text)}<p>{text}</p>{/each}
+    </div>{/if}{/snippet}
+
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
+  {@const fingers = values.fingersFor(row.name)}
   {@const first = SHOWN.find((q) => hasList(valueFor(`${row.name}.${q}`)))}
   <div class="row trow" data-row={id} data-is-picked={isPicked(id) || undefined}>
     <span class="who"
@@ -528,6 +475,19 @@
             >{/if}</span
         >{:else}{@render field(row.length, { hasUnit: false })}{/if}</span
     >
+    {#if rows.finger}
+      <span class="finger" data-finger-of={row.name}>
+        {#if row.finger && (row.finger.field || row.finger.follows !== undefined)}<span
+            class="narrow">finger</span
+          >
+          <FingerField
+            {host}
+            {row}
+            finger={row.finger}
+            messageId={messageIdOf(idOf([...row.path, sheetFile.FINGER]))}
+          />{/if}
+      </span>
+    {/if}
     <span class="setby">
       {#if row.width}
         {@const { of, factor, canScale } = row.width}
@@ -569,9 +529,17 @@
           what={`${qLabel(q)} of ${row.name}`}
           value={valueFor(`${row.name}.${q}`)}
           isNext={q !== first}
-        /></span
+        />
+        {#if q === 'W' && fingers}<span class="count" data-fingers
+            >{fingers.text}
+            {#if fingers.warning}{@render fingerMark(
+                row.name,
+                `the fingers of ${row.name}`,
+              )}{/if}</span
+          >{/if}</span
       >
     {/each}
+    {#if row.finger?.field}{@render below(row.finger.field.id)}{/if}
     {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
     {#each row.setBy as { field: view } (view.id)}{@render under(view, true)}{/each}
     {#if row.width?.factor}{@render under(row.width.factor, true)}{/if}
@@ -584,14 +552,15 @@
     {@render below(id)}
     {@render misses(row.name)}
     {@render hint(`${row.name}.W`)}
+    {#if fingers?.warning}{@render fingerReason(row.name, [fingers.warning])}{/if}
     {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
     {#if editing === id}
       <div class="below">
         <PartForm
           label={row.name}
-          fields={transistorFields(row.entry, tables)}
+          fields={transistorFields(row.entry, { devices, deviceOf })}
           {nodes}
-          onSet={(key, text) => setTransistor(row, key, text)}
+          onSet={(key, text) => make(setTransistor(pair, row, key, text))}
           onRemove={() => removePart(row.path)}
           onClose={close}
         />
@@ -669,77 +638,6 @@
   {@render below(id)}
   {#if range}{@render below(range.min.id)}{@render below(range.max.id)}{/if}
   {@render reason(values.foundFor(view)?.mark)}
-{/snippet}
-
-{#snippet outsideRow(row: OutsideRow)}
-  {@const id = `outside.${idOf(row.path)}`}
-  {@const rowId = idOf(row.path.slice(0, 2))}
-  <div class="row orow" data-row={rowId} data-is-picked={isPicked(rowId) || undefined}>
-    <span class="what">
-      {#if row.canRename || row.part}
-        {@render nameButton(
-          id,
-          `${escapeHtml(row.word)}${row.nameHtml ? ` ${row.nameHtml}` : ''}`,
-          row.part ? `${row.part} in the netlist` : 'Type another word',
-          row.part ?? nodeVoltageName(String(row.path[1])),
-        )}
-      {:else}<span class="name plain">{row.word}</span>{/if}
-      {#if row.nodes && row.nodes.length > 1}<button
-          type="button"
-          class="link of-pair"
-          title="Give each input a voltage of its own"
-          onclick={() => untieInputs(row.nodes!)}>untie</button
-        >{/if}
-      {#if row.nodes && row.tieTo}<button
-          type="button"
-          class="link of-pair"
-          title="Give both inputs the voltage of {row.tieTo}"
-          onclick={() => tieInputs(row.nodes![0], row.tieTo!)}>tie</button
-        >{/if}
-      <span class="ends">{row.between}</span>
-    </span>
-    {@render field(row.field)}
-    <span class="range">
-      {#if row.rangePath}<span class="narrow">must work over</span>{/if}
-      {#if row.range}
-        {@const { min, max } = row.range}
-        {@const hint = row.field.text}
-        {@render field(min, { hint, hasUnit: false, onType: (text) => typeEnd(min.path, text) })} to
-        {@render field(max, { hint, onType: (text) => typeEnd(max.path, text) })}
-      {:else if row.rangePath}<button
-          type="button"
-          class="link"
-          data-opens={idOf(row.rangePath)}
-          onclick={() => open(row.rangePath!, [...row.rangePath!, 'min'])}>+ range</button
-        >{/if}
-    </span>
-    {#if reach && row.param !== undefined}<Reach
-        param={row.param}
-        word={row.word}
-        {reach}
-        {unreached}
-        lines={host.counted!.lines}
-      />{/if}
-    {@render under(row.field, true)}
-    {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
-    {#if editing === id}
-      <div class="below">
-        <PartForm
-          label={row.word}
-          fields={[
-            ...(row.canRename ? [{ key: 'word', label: 'what it is', value: row.word }] : []),
-            ...(row.part ? [{ key: 'name', label: 'name', value: row.part }] : []),
-            ...(row.part ? endFields(endsOf(file, row.path)) : []),
-          ]}
-          {nodes}
-          onSet={(key, text) => setOutside(row, key, text)}
-          onRemove={row.part ? () => removePart(row.path.slice(0, 2)) : undefined}
-          onClose={close}
-        />
-      </div>
-      {@render whenOpen(rowId)}
-    {/if}
-  </div>
 {/snippet}
 
 <div
@@ -830,6 +728,9 @@
       {@render tools?.()}
     </div>
     {#if isOnCanvas}
+      {#if rows.finger}<div class="overdrawing">
+          {@render sheetFinger(rows.finger)}{@render underSheetFinger(rows.finger)}
+        </div>{/if}
       <OtherFingers {file} {stated} {deviceOf} />
       <div class="drawing">
         <Canvas
@@ -858,9 +759,10 @@
         />
       </section>
     {/if}
-    <section aria-label="Transistors">
+    <section aria-label="Transistors" class:fingered={rows.finger}>
       <h3>
         <span>Transistors {@render tableError?.('transistors')}</span>
+        {#if rows.finger && !isOnCanvas}{@render sheetFinger(rows.finger)}{/if}
         <span class="links">
           {#if canTakeWidths}<button
               type="button"
@@ -880,18 +782,25 @@
           >
         </span>
       </h3>
+      {#if rows.finger && !isOnCanvas}{@render underSheetFinger(rows.finger)}{/if}
       {#if !isOnCanvas}<OtherFingers {file} {stated} {deviceOf} />{/if}
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
-          <span></span><span>L m</span><span>set by</span>
+          <span></span><span>L m</span>{#if rows.finger}<span>finger m</span>{/if}<span>set by</span
+          >
           {#each SHOWN as q (q)}<span class="value">{@html qLabel(q)}</span>{/each}
         </div>
       {/if}
       {#each rows.groups as group (group.rows[0].index)}
+        {@const apart = values.fingersApart(group)}
         <div class="group">
           {#if group.kind}
             <p class="kind">
               {group.kind}
+              {#if apart.length}{@render fingerMark(
+                  markOfGroup(group),
+                  `the finger widths of this ${group.kind}`,
+                )}{/if}
               <button
                 type="button"
                 class="link"
@@ -899,6 +808,7 @@
                 onclick={() => untie(followers(group))}>untie</button
               >
             </p>
+            {@render fingerReason(markOfGroup(group), apart)}
           {/if}
           {#each group.rows as row (row.index)}{@render transistor(row)}{/each}
         </div>
@@ -908,10 +818,10 @@
           label="New transistor"
           fields={transistorFields(
             { name: freeName(file, 'M'), type: 'n', s: GROUND, b: GROUND },
-            tables,
+            { devices, deviceOf },
           )}
           {nodes}
-          onAdd={addTransistor}
+          onAdd={(texts) => make(addTransistor(pair, texts))}
           onClose={close}
         />
       {/if}
@@ -920,12 +830,24 @@
     {#if rows.outside.length}
       <section aria-label="Outside the circuit">
         <h3>Outside the circuit</h3>
-        <div class="row orow head" aria-hidden="true">
-          <span></span><span>design point</span><span>must work over</span>{#if reach}<span
-              class="reach">works over, with these sizes</span
-            >{/if}
-        </div>
-        {#each rows.outside as row (idOf(row.path))}{@render outsideRow(row)}{/each}
+        <OutsideRows
+          {host}
+          {rows}
+          {reach}
+          {nodes}
+          {editing}
+          {isPicked}
+          {field}
+          {under}
+          {below}
+          {whenOpen}
+          {nameButton}
+          onOpen={open}
+          onFocusField={(id) => void focusField(id)}
+          onFocusOpener={(id) => void focusOpener(id)}
+          onClose={close}
+          onRemove={removePart}
+        />
       </section>
     {/if}
 
@@ -1010,7 +932,7 @@
                     ...(row.field ? endFields(endsOf(file, row.path)) : []),
                   ]}
                   {nodes}
-                  onSet={(key, text) => setElement(row.path, row.name, key, text)}
+                  onSet={(key, text) => make(setElement(pair, row.path, row.name, key, text))}
                   onRemove={() => removePart(row.path)}
                   onClose={close}
                 />
@@ -1037,7 +959,7 @@
               },
             ]}
             {nodes}
-            onAdd={addComponent}
+            onAdd={(texts) => make(addComponent(pair, texts))}
             onClose={close}
           />
         {/if}
@@ -1068,12 +990,13 @@
                 {@render under(view)}
               {/each}
             </span>
+            {@render below(id)}
             {@render misses(row.name)}
             {#if editing === id}
               <div class="below">
                 <PartForm
                   label={row.name}
-                  fields={blockFields(row, tables)}
+                  fields={blockFields(row, { devices, deviceOf })}
                   nodes={[]}
                   onSet={(way, text) =>
                     make(sheetFile.setTable(pair, [`${row.name}.${way}`], text))}
@@ -1151,6 +1074,8 @@
 
   h3 {
     display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s-3);
     justify-content: space-between;
     align-items: baseline;
     min-height: 1.25rem;
@@ -1184,15 +1109,15 @@
   /* Under the canvas stands only the row of the part that was clicked. A transistor comes with those that
      it shares its sizes with. */
   .canvas h3,
-  .canvas section:not(:has([data-is-picked])),
+  .canvas section:not(:has(:global([data-is-picked]))),
   .canvas .group:not(:has([data-is-picked])),
-  .canvas .row[data-row]:not(.trow, [data-is-picked]) {
+  .canvas :global(.row[data-row]:not(.trow, [data-is-picked])) {
     display: none;
   }
   .voltages > :is(section:not([data-voltages]), .pair) {
     display: none;
   }
-  .canvas [data-is-picked] {
+  .canvas :global([data-is-picked]) {
     background: var(--accent-tint);
   }
   .link {
@@ -1228,7 +1153,7 @@
   button.name:hover {
     color: var(--accent);
   }
-  :is(.orow, .vrow) .name {
+  .vrow .name {
     font-weight: 400;
   }
   h4 {
@@ -1296,18 +1221,41 @@
   .formof[aria-expanded='true'] {
     color: var(--accent);
   }
-  .of-pair {
-    margin-left: var(--s-1);
-    font: var(--t-note);
-  }
   .trow {
     /* As wide as the longest name and the button beside it, so that a name stays on one line. */
     --name-width: clamp(4.25rem, var(--longest-name) * 1ch + 2rem, 6.5rem);
     grid-template-columns: var(--name-width) 5.5rem minmax(11rem, 1fr) repeat(4, 4.5rem);
   }
-  .orow {
-    --field-width: 3.75rem;
-    grid-template-columns: minmax(6.5rem, 1fr) 5.5rem 11.5rem minmax(13rem, 1.75fr);
+  .fingered .trow {
+    --field-width: 4.25rem;
+    /* W has the number of fingers under it, so its column is wider than the other ones. */
+    grid-template-columns:
+      var(--name-width) 4.5rem 3.25rem minmax(8.5rem, 1fr)
+      5.5rem repeat(3, 4.25rem);
+  }
+  .finger {
+    --field-width: 3.25rem;
+  }
+  /* The number of fingers explains the width over it. A long one reaches to the left of it. */
+  .count {
+    display: flex;
+    justify-content: flex-end;
+    column-gap: 0.25em;
+    font: var(--t-note);
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  .sheetfinger {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+    font: var(--t-row);
+    font-size: calc(0.8125rem * var(--text-scale));
+    --field-width: 4.25rem;
+  }
+  .overdrawing {
+    margin-bottom: var(--s-2);
   }
   .vrow {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1348,14 +1296,11 @@
     white-space: pre-line;
     color: var(--muted);
   }
-  .orow .underfield {
-    grid-column: 2 / -1;
-  }
-  .head .reach {
-    text-align: center;
-  }
   .trow .underfield {
     grid-column: 3 / -1;
+  }
+  .fingered .trow .underfield {
+    grid-column: 4 / -1;
   }
   /* A wrap never parts a name from its field. */
   .param {
@@ -1451,11 +1396,29 @@
       --field-width: 4.25rem;
       grid-template-columns: var(--name-width) minmax(0, 1fr) minmax(0, 1.4fr);
     }
-    .trow .underfield {
+    .fingered .trow {
+      --field-width: 4.25rem;
+      grid-template-columns: var(--name-width) minmax(0, 1.4fr) minmax(0, 1fr);
+    }
+    /* The finger width stands beside L, and what sets the transistor has a line of its own. */
+    .fingered .setby {
+      grid-column: 2 / -1;
+    }
+    .count {
+      display: inline;
+    }
+    h3 .sheetfinger {
+      flex-basis: 100%;
+      order: 1;
+    }
+    .trow .underfield,
+    .fingered .trow .underfield {
       grid-column: 2 / -1;
     }
     /* The numbers come after everything that belongs to a field. */
-    .trow .value {
+    .trow .value,
+    .trow .terrwhy,
+    .trow .below:has(> :global(.terrwhy)) {
       order: 1;
     }
     .trow .value {
@@ -1468,14 +1431,6 @@
     .trow .vgs,
     .trow .vds {
       display: none;
-    }
-    .orow {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
-    .orow .range,
-    .orow > :global([data-works-over]),
-    .orow .underfield {
-      grid-column: 1 / -1;
     }
   }
 </style>

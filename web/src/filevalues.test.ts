@@ -5,8 +5,18 @@ import type { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
-import { inWords, type RequirementResult } from './filerows';
-import { linesOf, ota, shown, table, withSpaces, words, wired } from './filevalues.fixtures';
+import { inWords } from './fileitems';
+import type { RequirementResult, ShownValue } from './filerows';
+import {
+  linesOf,
+  ota,
+  shown,
+  table,
+  tableOf,
+  withSpaces,
+  words,
+  wired,
+} from './filevalues.fixtures';
 import { htmlPlain, nameHtml } from './labels';
 
 type FileSheet = sheetFile.FileSheet;
@@ -111,6 +121,56 @@ describe('the numbers of a calculated sheet file', () => {
     expect(value).not.toBe(0);
     expect(Math.abs(value)).toBeLessThan(1e-6);
     expect(status).toBe('pass');
+  });
+
+  describe('of what the design must reach', () => {
+    const sized = (name: string, nodes: string, W: number) => ({
+      ...wired(name, name > 'M2' && name < 'M5' ? 'p' : 'n', nodes),
+      ...{ L: 5e-7, W },
+    });
+    /** An amplifier of typed sizes that must have a current of M5. The inputs work down to `min`. */
+    const tail = (id: number, min = 1.1) =>
+      shown(
+        ota({
+          params: [
+            {
+              name: 'V_in',
+              owner: 'spec',
+              value: 1.1,
+              unit: 'V',
+              operatingRange: { min, max: 1.2 },
+            },
+          ],
+          imposed: { vdd: 1.8, inp: 'V_in', inn: 'V_in', vb: 'find' },
+          transistors: [
+            sized('M1', 'x inp tail gnd', 5e-6),
+            sized('M2', 'out inn tail gnd', 5e-6),
+            sized('M3', 'x x vdd vdd', 2e-5),
+            sized('M4', 'out x vdd vdd', 2e-5),
+            sized('M5', 'tail vb gnd gnd', 5e-6),
+          ],
+          required: { 'M5.id': id },
+          ...{ equations: [], checks: [], headroom: undefined },
+        }),
+      );
+    const missed = { why: 'the circuit cannot give it', isMissed: true };
+    const at = ({ rows, values }: ReturnType<typeof tail>) => [
+      values.resultFor(rows.requirements.find((r) => r.of === 'M5.id')!),
+      values.valueFor('M5.id'),
+    ];
+
+    it('are missing where the circuit cannot give it, also in the row of the transistor', () => {
+      const [result, inRow] = at(tail(5e-5));
+      expect(result).toMatchObject({ atDesign: { status: 'pass' } });
+      expect(words(inRow as ShownValue)).toBe('50 µA');
+      expect(at(tail(1e-2))).toEqual([missed, missed]);
+    });
+
+    it('name another point where the circuit cannot give it', () => {
+      const [result, inRow] = at(tail(5e-5, 0.3));
+      expect(result).toMatchObject({ ...missed, elsewhere: { whereHtml: 'V_in=lo' } });
+      expect(words(inRow as ShownValue)).toBe('50 µA');
+    });
   });
 
   it('name the point where a requirement is worst, also where it fails only there', () => {
@@ -268,6 +328,65 @@ describe('the numbers of a calculated sheet file', () => {
     expect(rows.toCorrect).toEqual([]);
     expect([...rows.unitNotes]).toEqual([['equations.2', 'V plus A.']]);
     expect(words(valueFor('mixed'))).toMatchInlineSnapshot(`"1.179"`);
+  });
+});
+
+describe('the fingers of the transistors', () => {
+  const [narrow, wide] = [tableOf(1e-6), tableOf(4e-6)];
+  /** The OTA on fingers of 1 µm, with more keys for some of its transistors. */
+  const withFingers = (over: Readonly<Record<string, object>> = {}): FileSheet =>
+    ota({
+      Wf: 1e-6,
+      transistors: (ota().transistors as { name: string }[]).map((t) => ({
+        ...t,
+        ...over[t.name],
+      })),
+    });
+  const toldBy = ({ values, result }: ReturnType<typeof shown>): boolean[] =>
+    result.warnings.filter((w) => w.rule === 'sheet-finger-width').map(values.tellsFingers);
+
+  it('stand under the width, and one that is narrower than a finger has a warning', () => {
+    const { values } = shown(ota(), narrow);
+    const { text, warning } = values.fingersFor('M1')!;
+    expect(withSpaces(text)).toBe('1.59 × 1 µm');
+    expect(warning).toBeUndefined();
+    const on4 = shown(withFingers({ M1: { Wf: 4e-6 } }), narrow, wide);
+    // M2 takes the finger width of M1, because it takes its W.
+    for (const name of ['M1', 'M2']) {
+      const count = on4.values.fingersFor(name)!;
+      expect(withSpaces(count.text)).toBe('0.397 × 4 µm');
+      expect(count.warning).toContain(`${name} is narrower than one finger`);
+    }
+    expect(toldBy(on4)).toEqual([true]);
+  });
+
+  it('have a warning at the pair where two transistors differ', () => {
+    const differs = shown(withFingers({ M2: { Wf: 4e-6 } }), narrow, wide);
+    const { rows, values } = differs;
+    expect(rows.groups.map((g) => [g.kind, values.fingersApart(g).length])).toEqual([
+      ['matched pair', 1],
+      ['current mirror', 0],
+      [undefined, 0],
+    ]);
+    expect(toldBy(differs)).not.toContain(false);
+  });
+
+  it('have no count where the transistor is not calculated', () => {
+    const { values } = shown(ota(), narrow, wide);
+    expect(values.fingersFor('M1')).toBeUndefined();
+  });
+
+  it('leave the warning to the notes where the transistor is inside a block', () => {
+    const { formatVersion, ports, imposed, Wf, ...inner } = withFingers({ M1: { Wf: 4e-6 } });
+    const file = {
+      ...{ formatVersion, imposed, Wf, title: 'an OTA in a block', transistors: [] },
+      params: inner.params!.slice(0, 1),
+      equations: [],
+      checks: [],
+      blocks: [{ name: 'amp', ref: 'ota', ports: Object.fromEntries(ports!.map((p) => [p, p])) }],
+      sheets: [{ name: 'ota', sheet: { formatVersion, ports, ...inner, checks: [] } }],
+    } as FileSheet;
+    expect(toldBy(shown(file, narrow, wide))).toEqual([false]);
   });
 });
 

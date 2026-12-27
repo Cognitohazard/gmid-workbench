@@ -6,7 +6,7 @@ import { Fields, idOf, nodeRowId, valueOf, type FieldView } from './filefields';
 import type { CountedFile, FileRows } from './filerows';
 import { mathPlain, qLabel } from './labels';
 
-const { at, statedAt } = sheetFile;
+const { at, isFinger, statedAt } = sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
 type Path = sheetFile.EntryPath;
@@ -53,6 +53,7 @@ export function valuesInRows(
   fields: Fields,
   rows: Pick<
     FileRows,
+    | 'finger'
     | 'groups'
     | 'outside'
     | 'nodes'
@@ -79,10 +80,12 @@ export function valuesInRows(
     written.add(idOf(entry));
     found.push({ row: id, entry, view, stated: statedAt(pair, view.path), ofHtml });
   };
-  for (const { path, length, width, setBy } of rows.groups.flatMap((group) => group.rows)) {
+  if (rows.finger) writeValue(rows.finger.id, rows.finger);
+  for (const { path, length, finger, width, setBy } of rows.groups.flatMap((group) => group.rows)) {
     const id = idOf(path);
     write(id, path);
     if (typeof length !== 'string') writeValue(id, length, qLabel('L'));
+    writeValue(id, finger?.field, 'finger width');
     writeValue(id, width?.factor, qLabel('W'));
     for (const { quantity, field } of setBy) writeValue(id, field, qLabel(quantity));
   }
@@ -134,6 +137,8 @@ export function typedRangesOf(
     if (!view || !stated || view.state !== 'typed') return [];
     const { value, name } = stated;
     if (!choices.has(name) || typeof value !== 'number') return [];
+    // A finger width is one of the loaded ones, so it has no range.
+    if (isFinger(entry)) return [];
     const end = (key: 'min' | 'max', word: string): FieldView =>
       fields.add([...entry, 'range', key], `${word} ${view.labelHtml}`);
     return [{ row, param: name, ofHtml, min: end('min', 'Lowest'), max: end('max', 'Highest') }];

@@ -1,6 +1,7 @@
 import {
   BASE_QUANTITIES,
   DERIVED_QUANTITIES,
+  GROUND,
   PROVIDE_SEP,
   formatQuantity,
   isPureNumberUnit,
@@ -68,6 +69,10 @@ const SUBSCRIPTED: Readonly<Record<string, string>> = {
 /** Text made safe for {@html}. */
 export const escapeHtml = (s: string): string =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
+
+/** The name of a node as the screen writes it. The file has the reference node in lower case. */
+export const nodeName = (node: string): string => (node === GROUND ? 'GND' : node);
+export const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(node))})`;
 
 // Fold a qualifier into an already-rendered label's subscript — `g<sub>m</sub>` + "in" →
 // `g<sub>m,in</sub>` — or add a subscript when the label has none (`V*` → `V*<sub>in</sub>`).

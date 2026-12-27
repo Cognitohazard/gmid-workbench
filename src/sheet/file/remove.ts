@@ -26,6 +26,7 @@ import {
   type FileTransistor,
 } from './form';
 import { heldAt, isOfPart, readdressed, withHeld } from './held';
+import { withFingersKept } from './keptfingers';
 import { nodeOfVoltage, nodeVoltage, withReads } from './names';
 import {
   filled,
@@ -98,14 +99,17 @@ function withoutTransistor(pair: Pair, index: number): Pair {
   const before = pair.sheet;
   const { design } = pair;
   const gone = at(before, ['transistors', index]) as Partial<FileSized>;
-  const { name, type, Wf, region, headroom, simplifications } = gone;
+  const { name, Wf, region, headroom, simplifications } = gone;
   let next = withEntry(before, ['transistors', index], undefined);
   if (typeof name !== 'string' || namesIn(next, 'part').includes(name))
     return { sheet: next, design };
 
   const isSize = (key: string): boolean => QUANTITIES.includes(key) && !OF_ITS_PLACE.has(key);
-  /** What the removed one states, in the sheet or in the design. */
-  const whole = at(filled(pair), ['transistors', index]) as Partial<FileSized>;
+  const isOnTable = (other: Partial<FileSized>): boolean =>
+    other.type === gone.type && design.tables?.[String(other.name)] === design.tables?.[name];
+  /** The transistors with what the sheet or the design states for each. */
+  const inFields = listOf(filled(pair), 'transistors') as Partial<FileSized>[];
+  const whole = inFields[index];
   const sizes = Object.fromEntries(Object.entries(gone).filter(([key]) => isSize(key)));
   const isSame = (said: unknown, quantity: string): boolean =>
     typeof said === 'string' && said.trim() === `${name}.${quantity}`;
@@ -126,8 +130,7 @@ function withoutTransistor(pair: Pair, index: number): Pair {
     (t) =>
       isSame(t.W, 'W') &&
       (isSame(t.L, 'L') || (t.L !== undefined && t.L === gone.L)) &&
-      t.type === type &&
-      design.tables?.[String(t.name)] === design.tables?.[name],
+      isOnTable(t),
   );
   const partner = second >= 0 ? second : tied;
   if (partner >= 0) {
@@ -136,7 +139,8 @@ function withoutTransistor(pair: Pair, index: number): Pair {
     // A second placement can't state a table, a region or a headroom, so it has those of the first one.
     const rest = placed === undefined ? {} : { region, headroom, simplifications };
     // A transistor that is tied to the width of the removed one can have a finger width of its own.
-    const hasFinger = placed !== undefined || isSame(own.Wf, FINGER);
+    const finger = inFields.find((t) => t.name === heirName)?.Wf;
+    const hasFinger = finger === undefined || isSame(finger, FINGER);
     const taken = withRenamed(
       { transistors: [{ ...rest, ...sizes, ...(hasFinger ? { Wf } : {}) } as FileTransistor] },
       { part: new Map([[name, heirName]]) },
@@ -262,7 +266,7 @@ export function without(pair: Pair, path: EntryPath): Pair {
   });
   let next =
     list === 'transistors'
-      ? withoutTransistor(pair, index as number)
+      ? withFingersKept(pair, withoutTransistor(pair, index as number))
       : list === 'blocks'
         ? withoutBlock(pair, index as number)
         : inSheet(pair, path, undefined);

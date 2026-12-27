@@ -14,6 +14,7 @@
     type RequirementPoint,
     type RequirementResult,
     type RequirementRow,
+    type ShownValue,
   } from './filerows';
   import { notesText } from './rownotes';
   import type { ResultFor } from './filevalues';
@@ -84,6 +85,14 @@
   }
 </script>
 
+{#snippet elsewhere(whereHtml: string, what: string, own: ShownValue)}
+  <span class="note" data-worst
+    >at {@html whereHtml}<span class="own"
+      ><FileValue {what} value={own} isNext isInText /> at the design point</span
+    ></span
+  >
+{/snippet}
+
 <div bind:this={root}>
   {#if rows.requirements.some((row) => row.kind)}<p class="heads" aria-hidden="true">
       critical
@@ -114,11 +123,15 @@
       {@const result = given && 'atDesign' in given ? given : undefined}
       {@const value = given && !('atDesign' in given) ? given : undefined}
       {@const shown = result && shownPoint(result)}
+      {@const missed = value && 'why' in value && value.isMissed ? value : undefined}
       {@const note = notesText(rows.authorNotes.get(id))}
       {@const word = htmlPlain(row.nameHtml)}
       <div class="row requirement" data-row={id}>
         {#if shown}
           {@const [look, glyph, words] = MARKS[shown.point.status]}
+          <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
+        {:else if missed}
+          {@const [look, glyph, words] = MARKS.fail}
           <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
         {:else}<span class="g und" role="img" aria-label={VERDICT_WORDS['not-calculated']}>?</span
           >{/if}
@@ -185,16 +198,12 @@
           <span class="note" data-part>{@html shown.point.partHtml} has the least</span>
         {/if}
         {#if shown?.isElsewhere}
-          <span class="note" data-worst
-            >at {@html result!.worst!.whereHtml}<span class="own"
-              ><FileValue
-                what={row.nameHtml}
-                value={{ html: result!.atDesign.valueHtml, list: result!.atDesign.valueList }}
-                isNext
-                isInText
-              /> at the design point</span
-            ></span
-          >
+          {@render elsewhere(result!.worst!.whereHtml, row.nameHtml, {
+            html: result!.atDesign.valueHtml,
+            list: result!.atDesign.valueList,
+          })}
+        {:else if missed?.elsewhere}
+          {@render elsewhere(missed.elsewhere.whereHtml, row.nameHtml, missed.elsewhere.own)}
         {:else if result?.worst}
           <span
             class="note"

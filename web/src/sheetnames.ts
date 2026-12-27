@@ -10,8 +10,8 @@ import {
 } from '@gmid/mostab-core';
 import { valueText } from './eng';
 import type { TypedName } from './ExpressionField.svelte';
-import { ELEMENT_WORDS, nodeName, type ShownValue } from './filerows';
-import { escapeHtml, qLabel } from './labels';
+import { ELEMENT_WORDS, type ShownValue } from './filerows';
+import { escapeHtml, qLabel, nodeName } from './labels';
 import { FUNCTIONS } from './typingwords';
 import { inList } from './viewernames';
 

@@ -12,14 +12,19 @@ import {
   VERDICT_WORDS,
   askedHeadrooms,
   checkMarginText,
+  devicesIn,
+  fingerText,
   formatDisplay,
   headroomOfRuns,
+  heldIn,
+  isProof,
   leastHeadroomsOf,
   millivoltText,
   namespaceUnit,
   nodeOfName,
   nodeVoltageName,
   noValueText,
+  partFingerText,
   sameCondition,
   sheetFile,
   textOf,
@@ -33,6 +38,9 @@ import {
   type ConditionRun,
   type DeviceHeadroom,
   type Headroom,
+  type Item,
+  type ItemRef,
+  type QAWarning,
   type SheetBlockReport,
   type SheetElement,
   type SheetResult,
@@ -48,10 +56,12 @@ import {
   noValueWords,
   type CountedFile,
   type FileRows,
+  type MissedValue,
   type RequirementPoint,
   type RequirementResult,
   type RequirementRow,
   type ShownValue,
+  type TransistorGroup,
 } from './filerows';
 import { asTool, escapeHtml, nameHtml, nameParts, qLabel } from './labels';
 import type { NumberFor, ValueFor } from './sheetnames';
@@ -67,7 +77,7 @@ import { checkMark } from './verdict';
 
 export interface CalculatedFile {
   readonly counted: CountedFile;
-  readonly rows: Pick<FileRows, 'reader' | 'nameOf' | 'equations' | 'requirements'>;
+  readonly rows: Pick<FileRows, 'reader' | 'nameOf' | 'groups' | 'equations' | 'requirements'>;
   /** The numbers on the screen, which are those of the design at one condition. */
   readonly result: SheetResult;
   readonly key: ConditionKey;
@@ -103,6 +113,12 @@ export interface FileValues {
   readonly missesOf: (part: string) => readonly TransistorMiss[];
   /** What the row of a transistor says where it is a switch that is off, "off", and the row of a block, "M1 is off". */
   readonly offIn: (part: string) => readonly string[];
+  /** The fingers that make the width of a transistor. Absent where its table states no finger width. */
+  readonly fingersFor: (transistor: string) => FingerCount | undefined;
+  /** What is wrong with the finger widths of a group whose transistors are drawn to match. */
+  readonly fingersApart: (group: TransistorGroup) => readonly string[];
+  /** Whether a warning about finger widths stands in the rows in full. */
+  readonly tellsFingers: (warning: QAWarning) => boolean;
   readonly voltages: CircuitVoltages;
   /** The node that has the same voltage as this one, because no current flows between the two and a part that
    *  conducts, or a voltage of the design, holds it. */
@@ -197,6 +213,13 @@ export interface TransistorMiss {
   readonly whereHtml?: string;
 }
 
+export interface FingerCount {
+  /** The number of fingers and the width of one, such as "9.6 × 1 µm". */
+  readonly text: string;
+  /** Why the table does not describe the transistor, where it is narrower than one finger. */
+  readonly warning?: string;
+}
+
 /** The value of a field that is left to the tool. */
 export interface FoundValue {
   /** The number as the field shows it. Absent while there is none. */
@@ -217,6 +240,9 @@ export const NO_VALUES: FileValues = {
   headroomFor: () => ({}),
   missesOf: () => [],
   offIn: () => [],
+  fingersFor: () => undefined,
+  fingersApart: () => [],
+  tellsFingers: () => false,
   voltages: {
     voltageOf: () => undefined,
     currentOf: () => undefined,
@@ -237,6 +263,14 @@ export const NO_VALUES: FileValues = {
 export type ResultFor = (row: RequirementRow) => RequirementResult | ShownValue | undefined;
 
 const SMALLEST_WIDTH = 'smallest width';
+
+/** The rule of the warnings about finger widths. One about two transistors names them both, and one about
+ *  transistors that are narrower than a finger names a table. */
+const FINGER_RULE = 'sheet-finger-width';
+
+/** A number of fingers with three digits, or as a whole number. */
+const countText = (fingers: number): string =>
+  String(fingers < 100 ? Number(fingers.toPrecision(3)) : Math.round(fingers));
 
 /** How far a value can be from the one that the design must reach, relative to the larger of the two. */
 const REACHED = 1e-3;
@@ -302,7 +336,17 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       Pick<SheetBlockReport, 'blocks' | 'values' | 'sizing' | 'point' | 'wiringValues'> | undefined
     >((at, name) => at?.blocks?.find((b) => b.name === name), result);
 
-  const numberOf = (name: string): number | undefined => sheetFile.numberAt(result, name);
+  /** What the design must reach exactly, by its joined name. */
+  const mustReach = new Set(
+    rows.requirements.flatMap(({ path, of }) =>
+      path[0] === 'required' ? [sheetFile.withJoinedNames(of)] : [],
+    ),
+  );
+  /** The report of a transistor can hold a required current that the circuit does not reach. */
+  const numberOf = (name: string): number | undefined =>
+    mustReach.has(sheetFile.withJoinedNames(name)) && evaluated(name) === undefined
+      ? undefined
+      : sheetFile.numberAt(result, name);
 
   /** The units that the value of a name is written in. */
   function unitsOf(name: string): ReturnType<typeof sheetFile.unitsIn> {
@@ -428,7 +472,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 
   function valueFor(name: string): ShownValue | undefined {
     const v = numberOf(name);
-    if (v === undefined) return waitsOf(name);
+    if (v === undefined) return missedAt(items, name) ?? waitsOf(name);
     const { unit, displayUnit: display } = unitsOf(name);
     const html = escapeHtml(numberFor(name)!);
     return {
@@ -539,6 +583,34 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   }
 
   const off = switchesOff(result);
+  function fingersFor(transistor: string): FingerCount | undefined {
+    const [count, width] = ['nf', 'Wf'].map((q) => numberOf(`${transistor}.${q}`));
+    if (count === undefined || width === undefined) return undefined;
+    const table = reportAt(transistor.split('.'))?.sizing?.partFinger;
+    return {
+      text: `${countText(count)} × ${fingerText(width)}`,
+      ...(table === undefined ? {} : { warning: partFingerText([transistor], table, width) }),
+    };
+  }
+
+  /** Whether a warning is about two transistors of a group that has a name. */
+  const isAbout =
+    ({ rule, location, symbol }: QAWarning) =>
+    ({ kind, rows }: TransistorGroup): boolean =>
+      rule === FINGER_RULE &&
+      kind !== undefined &&
+      [location, symbol].every((name) => rows.some((row) => row.name === name));
+
+  const fingersApart = (group: TransistorGroup): readonly string[] =>
+    result.warnings.filter((w) => isAbout(w)(group)).map(({ message }) => message);
+
+  function tellsFingers(warning: QAWarning): boolean {
+    if (warning.rule !== FINGER_RULE) return false;
+    if (warning.symbol !== undefined) return rows.groups.some(isAbout(warning));
+    // The transistors inside a block have no row.
+    const narrow = devicesIn(result, ({ partFinger }, name) => (partFinger ? [name] : []));
+    return narrow.every((name) => !name.includes(PATH_SEP));
+  }
 
   function leastOf(all: readonly DeviceHeadroom<ErrorPoint>[]): LeastHeadroom | undefined {
     const found = all.find((h) => h.worst);
@@ -686,22 +758,47 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
+  /** What stands for a value that the file requires, where the items of a point prove that the circuit can't give
+   *  it there. */
+  function missedAt(items: readonly Item[] = [], of: string): MissedValue | undefined {
+    const isOf = ({ path, name }: Pick<ItemRef, 'path' | 'name'>): boolean =>
+      !path.length && sheetFile.withJoinedNames(name) === sheetFile.withJoinedNames(of);
+    return items.some(
+      (i) => i.status === 'failed' && isProof(i.cause) && heldIn(i.cause).some(isOf),
+    )
+      ? { why: 'the circuit cannot give it', isMissed: true }
+      : undefined;
+  }
+
+  /** The same for the first point that misses a value which the design has at its own point. */
+  function missedElsewhere(of: string, own: ShownValue): MissedValue | undefined {
+    for (const { key: at, result: run } of runs)
+      for (const end of [undefined, ...(run?.rangeEnds ?? [])]) {
+        const missed = missedAt((end ?? run)?.items, of);
+        const whereHtml = escapeHtml(pointName({ key: at, rangeEnd: end?.name }));
+        if (missed) return { ...missed, elsewhere: { whereHtml, own } };
+      }
+    return undefined;
+  }
+
   /** What the design reaches where the file states what it must be. */
   function reached(row: RequirementRow): RequirementResult | ShownValue | undefined {
     const { of, path } = row;
     const target = sheetFile.at(counted.file, path);
     const [v, asked] = [evaluated(of), evaluated(target)];
-    if (v === undefined) return waitsOf(of);
+    if (v === undefined) return missedAt(items, of) ?? waitsOf(of);
     const html = valueText(row, v);
-    const list = howFor(of, html);
-    if (asked === undefined) return { html, list };
+    const own = { html, list: howFor(of, html) };
+    const missed = missedElsewhere(of, own);
+    if (missed) return missed;
+    if (asked === undefined) return own;
     const isReached =
       isClose(v, asked) || isClose(solved.get(sheetFile.withJoinedNames(of)), asked);
     return {
       atDesign: {
         value: v,
         valueHtml: html,
-        valueList: list,
+        valueList: own.list,
         marginHtml: '',
         status: isReached ? 'pass' : 'fail',
       },
@@ -769,6 +866,9 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       off.flatMap(([name, ...inside]) =>
         name === part ? [inside.length ? `${inside.join(PATH_SEP)} is off` : 'off'] : [],
       ),
+    fingersFor,
+    fingersApart,
+    tellsFingers,
     voltages: {
       voltageOf,
       currentOf,

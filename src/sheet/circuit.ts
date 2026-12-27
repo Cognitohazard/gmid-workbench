@@ -220,6 +220,11 @@ export interface Circuit {
   readonly declared: readonly Declaration[];
 }
 
+/** Whether a transistor of the circuit is read as a diode only because a declaration says so. The nodes then do not
+ *  say what its current is. */
+export const isSimplified = ({ levels }: Circuit): boolean =>
+  [...levels.values()].some((level) => level.bySimplification);
+
 /** The first simplification a list declares that the engine evaluates, read where it is declared. A
  *  name the engine does not evaluate covers nothing (validation refuses it). */
 function declarationIn(
