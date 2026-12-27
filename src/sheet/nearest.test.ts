@@ -130,6 +130,21 @@ describe('a requirement beside a required voltage that is just missed', () => {
     expect(failsOf(failed.find((i) => i.name === 'a1')!)!.tableError!.error).toBeGreaterThan(1.5);
   });
 
+  it('leaves it borderline where its number turns close to the end', () => {
+    // M1 is off at the end, and V(out) is 0.01 mV below it. The current of M1 is 4 nA at 0.006 mV inside, and 15 nA at
+    // 0.024 mV inside. `part` has its largest value of 0.25 there. The error moves the end by up to 0.4 mV.
+    const atLeastPart = (peak: number, rhs: number) =>
+      stages({
+        required: { 'V(out)': 0.2154 },
+        equations: [{ name: 'part', expr: `M1.id * ${peak} / (M1.id + ${peak})^2`, unit: '1' }],
+        checks: [atLeast('part', rhs)],
+      });
+    for (const peak of [4e-9, 15e-9]) {
+      expect(run(atLeastPart(peak, 0.2)).verdict).toBe('borderline');
+      expect(run(atLeastPart(peak, 0.4)).verdict).toBe('non-compliant');
+    }
+  });
+
   it('keeps the voltage on a table that is off by its error, and finds the input again', () => {
     // M2 has a length between two stored ones, so its current has an error. At V(out) = 0.232 V, V(x) and the input
     // follow from that current, and the error of M1.gm is more than twice the one with the same input.
