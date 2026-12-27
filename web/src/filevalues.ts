@@ -28,6 +28,7 @@ import {
   sameCondition,
   sheetFile,
   textOf,
+  RANGE_END_SEP,
   treeCheckResults,
   waitsText,
   worstPointByCheck,
@@ -73,7 +74,7 @@ import {
   type ListWords,
   type SumList,
 } from './sumlist';
-import { checkMark } from './verdict';
+import { checkMark, type CheckMark } from './verdict';
 
 export interface CalculatedFile {
   readonly counted: CountedFile;
@@ -111,6 +112,8 @@ export interface FileValues {
   /** What a transistor misses, by its name, or what the transistors inside a block miss, by that of the
    *  block. */
   readonly missesOf: (part: string) => readonly TransistorMiss[];
+  /** The region that each transistor must be in and its smallest width, by the ids of the checks. */
+  readonly limits: () => ReadonlyMap<string, TransistorLimit>;
   /** What the row of a transistor says where it is a switch that is off, "off", and the row of a block, "M1 is off". */
   readonly offIn: (part: string) => readonly string[];
   /** The fingers that make the width of a transistor. Absent where its table states no finger width. */
@@ -213,6 +216,21 @@ export interface TransistorMiss {
   readonly whereHtml?: string;
 }
 
+/** What a transistor must keep, with its margin at the worst point. */
+export interface TransistorLimit {
+  /** The region, such as "saturation", or "smallest width". */
+  readonly name: string;
+  /** The transistor, with the blocks down to it, such as `bias.ref`. */
+  readonly transistor: string;
+  readonly status: CheckMark;
+  /** Empty where no margin tells the miss, because the transistor lacks a load. */
+  readonly marginHtml: string;
+  /** The margin to the edge of a region [V]. */
+  readonly volts?: number;
+  /** The point, where it is another one than the design on the screen. */
+  readonly whereHtml?: string;
+}
+
 export interface FingerCount {
   /** The number of fingers and the width of one, such as "9.6 × 1 µm". */
   readonly text: string;
@@ -239,6 +257,7 @@ export const NO_VALUES: FileValues = {
   componentFor: () => undefined,
   headroomFor: () => ({}),
   missesOf: () => [],
+  limits: () => new Map(),
   offIn: () => [],
   fingersFor: () => undefined,
   fingersApart: () => [],
@@ -547,40 +566,64 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return [...lines, fixText].join(' ');
   }
 
-  function missesOf(part: string): readonly TransistorMiss[] {
-    return [...checks].flatMap(([id, { region, minWidth }]): TransistorMiss[] => {
-      const path = id.split(PATH_SEP).slice(0, -1);
-      const name = region ?? (minWidth ? SMALLEST_WIDTH : undefined);
-      if (path[0] !== part || name === undefined) return [];
-      const elsewhere = worstElsewhere(id);
-      const at = elsewhere ?? { key };
-      const check = checkAt(runs, at, id);
-      if (check?.status !== 'fail') return [];
-      const inside = path.slice(1).join(PATH_SEP);
-      const what = inside ? `${name} of ${inside}` : name;
+  /** What a transistor must keep by the check `id`, with the check at its worst point. */
+  function limitOf(id: string, { region, minWidth }: CheckResult) {
+    const path = id.split(PATH_SEP).slice(0, -1);
+    const name = region ?? (minWidth ? SMALLEST_WIDTH : undefined);
+    const elsewhere = worstElsewhere(id);
+    const at = elsewhere ?? { key };
+    const check = name === undefined ? undefined : checkAt(runs, at, id);
+    if (name === undefined || !check) return undefined;
+    const [part, ...inside] = path;
+    const what = inside.length ? `${name} of ${inside.join(PATH_SEP)}` : name;
+    const needsLoad = check.needsLoadAt !== undefined;
+    const { within } =
+      check.status === 'fail' && !needsLoad
+        ? errors.check(`file:${id}`, at, check, { what, unit: minWidth ? 'm' : 'V' })
+        : {};
+    const limit: TransistorLimit = {
+      name,
+      transistor: path.join(PATH_SEP),
+      status: checkMark(check.status, within !== undefined),
+      marginHtml: needsLoad ? '' : escapeHtml(within?.margin ?? checkMarginText(check)),
+      ...(needsLoad || !check.region ? {} : { volts: check.margin }),
       // A width is the same at every point.
-      const where = elsewhere && !minWidth ? { whereHtml: escapeHtml(pointName(elsewhere)) } : {};
-      if (check.needsLoadAt !== undefined)
-        return [{ what, status: 'fail', says: saidOf(id, at), marginHtml: '', ...where }];
-      const { within } = errors.check(`file:${id}`, at, check, {
-        what,
-        unit: minWidth ? 'm' : 'V',
-      });
+      ...(elsewhere && !minWidth ? { whereHtml: escapeHtml(pointName(elsewhere)) } : {}),
+    };
+    return { part, what, limit, at, check, within };
+  }
+
+  function missesOf(part: string): readonly TransistorMiss[] {
+    return [...checks].flatMap(([id, of]): TransistorMiss[] => {
+      const found = id.startsWith(`${part}${PATH_SEP}`) ? limitOf(id, of) : undefined;
+      if (found?.check.status !== 'fail') return [];
+      const { what, limit, at, check, within } = found;
+      const { marginHtml, whereHtml } = limit;
       const width = (v: number): string => formatDisplay(v, 'm', undefined, false, true);
       return [
         {
           what,
           status: within ? 'borderline' : 'fail',
-          ...(minWidth
+          ...(check.needsLoadAt === undefined ? {} : { says: saidOf(id, at) }),
+          ...(check.minWidth
             ? { valueHtml: escapeHtml(`${width(check.lhsValue)} / ${width(check.rhsValue)}`) }
             : {}),
-          marginHtml: escapeHtml(within?.margin ?? checkMarginText(check)),
+          marginHtml,
           ...(within ? { error: within.error } : {}),
-          ...where,
+          ...(whereHtml === undefined ? {} : { whereHtml }),
         },
       ];
     });
   }
+
+  const limits = (): ReadonlyMap<string, TransistorLimit> =>
+    new Map(
+      [...checks].flatMap(([id, check]) => {
+        // The checks of a range end have the id of the end before their own. The worst point covers them.
+        const limit = id.includes(RANGE_END_SEP) ? undefined : limitOf(id, check)?.limit;
+        return limit ? [[id, limit] as const] : [];
+      }),
+    );
 
   const off = switchesOff(result);
   function fingersFor(transistor: string): FingerCount | undefined {
@@ -862,6 +905,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     componentFor,
     headroomFor,
     missesOf,
+    limits,
     offIn: (part) =>
       off.flatMap(([name, ...inside]) =>
         name === part ? [inside.length ? `${inside.join(PATH_SEP)} is off` : 'off'] : [],

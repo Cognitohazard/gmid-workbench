@@ -5,7 +5,7 @@
 
 import { placeWords, sheetFile, shortList } from '@gmid/mostab-core';
 import { idOf, type FieldView, type Fields, type Item } from './filefields';
-import { escapeHtml, qLabel, voltageHtml } from './labels';
+import { escapeHtml, qLabel, quantityWords, voltageHtml } from './labels';
 
 const { FINGER, at, pathOf, statedAt } = sheetFile;
 
@@ -14,7 +14,7 @@ type Pair = sheetFile.Pair;
 type Path = sheetFile.EntryPath;
 type Place = sheetFile.StatementPlace;
 
-export const FINGER_WORDS = 'finger width';
+export const FINGER_WORDS = quantityWords(FINGER);
 
 /** The item that leads to `to`, with the name that the core has for the place. */
 export function itemNamed(place: Place, to: string): Item {
@@ -24,7 +24,7 @@ export function itemNamed(place: Place, to: string): Item {
   const { what, of } = placeWords(place);
   if (of !== undefined)
     return {
-      quantityHtml: what === FINGER ? FINGER_WORDS : qLabel(what),
+      quantityHtml: quantityWords(what),
       nameHtml: escapeHtml(of),
       to,
     };
