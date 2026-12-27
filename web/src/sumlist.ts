@@ -199,10 +199,12 @@ const shortHtml = (expr: string): string =>
 
 /** What the equation of a list doesn't say: which law gives it, and what a search looked for. */
 function sentences(c: CalculatedValue, words: ListWords, of: string | undefined): string[] {
-  const { flows } = c;
+  const ofParts = c.kind === 'size' ? c.parts.map((p) => words.howOf(p.name)) : [];
+  const read = [c, ...ofParts].find((how) => how?.kind === 'table' && how.flows);
+  const flows = (read ?? c).flows;
   if (!flows) return ofKind(c, words, of);
   const [from, to] = [flows.from, flows.to].map((node) => escapeHtml(nodeName(node)));
-  const so = c.kind === 'table' ? ', so the drain and the source are exchanged in the table' : '';
+  const so = read ? ', so the drain and the source are exchanged in the table' : '';
   return [...ofKind(c, words, of), `The current flows from ${from} to ${to}${so}.`];
 }
 

@@ -340,6 +340,8 @@ export interface PartNote {
   readonly part: string;
   readonly row: string;
   readonly message: Message;
+  /** It says why the part has no size, so the banner leaves out the finding about that. */
+  readonly isReason?: true;
 }
 
 /** A place in which drain effects are ignored. */
@@ -693,6 +695,7 @@ export function fileRows(
     itemFor: itemOfName,
     rowOf,
     wordsFor(name) {
+      if (isInBlock(lines, name)) return undefined;
       const item = itemOfName(name);
       if (item.quantityHtml) return inWords(item);
       const own = qLabel(name);
@@ -708,6 +711,17 @@ export function fileRows(
       return (toSet.find(({ to }) => fields.placeOf(to) > place) ?? toSet[0])?.to;
     },
   };
+}
+
+/** Whether a name is that of a transistor inside a block, such as `sw.M1`. Its note and the canvas name it so. */
+function isInBlock(lines: sheetFile.LinedSheet, name: string): boolean {
+  const path = name.split('.');
+  const transistor = path.pop();
+  const block = path.reduce<sheetFile.LinedSheet | undefined>(
+    (sheet, at) => sheet?.blocks.find((b) => b.name === at)?.doc,
+    lines,
+  );
+  return path.length > 0 && !!block?.transistors.some((t) => t.name === transistor);
 }
 
 /** The transistors in a block that have sizes of their own. A second copy takes the tables of the first. */
@@ -1282,12 +1296,15 @@ function directionMessages(
   file: FileSheet,
   directions: readonly DirectionNote[],
 ): PartNote[] {
-  return directions.flatMap(({ device, says, flows, helps }): PartNote[] => {
+  return directions.flatMap(({ device, says, flows, helps, isReason }): PartNote[] => {
     const [name, ...inside] = device.split('.');
     const path = entryOf(file, 'part', name);
     if (!path) return [];
     const note = (fixes: Message['fixes']): PartNote[] => [
-      { part: device, row: idOf(path), message: { html: escapeHtml(lineText(says)), fixes } },
+      {
+        ...{ part: device, row: idOf(path), isReason },
+        message: { html: escapeHtml(lineText(says)), fixes },
+      },
     ];
     if (inside.length) return note([]);
     const t = at(file, path) as AnyTransistor;

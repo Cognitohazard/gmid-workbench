@@ -74,7 +74,7 @@ describe('the list of a transistor', () => {
         "W*id_w",
         "W |  | 1 µm",
         "ID/W | table at VGS 1.35 V, L 500 nm, VDS 24.47 mV, VSB 450 mV | −21.83 µA/µm",
-        "The current flows from out to in.",
+        "The current flows from out to in, so the drain and the source are exchanged in the table.",
       ]
     `);
     expect(listOf('M1.gds', marked(0.45))).toMatchInlineSnapshot(`

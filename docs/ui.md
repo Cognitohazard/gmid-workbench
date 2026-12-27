@@ -975,7 +975,9 @@ These rules hold:
   button reads `mark as conducting both ways, in triode` and sets both. A second placement has no button then,
   because its region belongs to the first one.
 - A transistor in a block has its note under the row of the block, for example `The current of sw.M1 turns round
-at V(in) = 500 mV.` It has no button, because the mark belongs to the sheet of the block.
+at V(in) = 500 mV.` It has no button, because the mark belongs to the sheet of the block. The line under the
+  title, the entry of the corner and `why` have the same name: `the currents of M2 and sw.M1 turn round`.
+- If a note says why a transistor has no size, the warnings under the tabs don't say it again.
 - A typed current with a minus sign needs the mark. Its note is that of the last case, without `swap`.
 - A transistor with the mark and its body on one end can need a V_SB below its table. The note has no button:
   `With its current from out to in, M1 needs a V_SB of −24 mV. Its table starts at 0 V. Connect the body to
@@ -1017,8 +1019,9 @@ These rules hold:
   fourth digit, because the row has gm/ID × I<sub>D</sub>. I<sub>D</sub>/W shows I<sub>D</sub> and W of the
   transistor in the table, because the width of the design follows from it.
 - A current density reads in µA/µm, in a list and under `Details`.
-- If a current flows against the drawing, a sentence in its list says `The current flows from out to in.` In the
-  list of a read of the table, the sentence goes on with `so the drain and the source are exchanged in the table.`
+- If a current flows against the drawing, a sentence in its list says `The current flows from out to in.` If the
+  list shows a read of the table, the sentence goes on with `so the drain and the source are exchanged in the
+  table.`
 - The list of a requirement is about the point that the row shows, and the head names that point where it is not
   the design on the screen, for example `at ss · −40 °C`. Numbers of two points never stand in one list.
 - Only a press opens the list of a number, because the numbers of a row stand close together and the pointer
@@ -2791,7 +2794,8 @@ and not by its rule, because one rule can carry several findings (`tellsFinding`
 `src/sheet/items.ts`). When the panel checks several conditions, the
 verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full
 on the card of that block, so its finding stays in the banner. A block with an input that the sheet
-gives no number is told in the verdict, because the reason is an expression of the sheet.
+gives no number is told in the verdict, because the reason is an expression of the sheet. The finding that a
+transistor has no size stays out of the banner too, if the note under its row gives the reason.
 
 Typed values that contradict each other are told in full under the line of the top sheet, because they
 can be in different blocks. A search that found no value then stands with the notes under `Details`, and

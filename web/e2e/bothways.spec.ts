@@ -140,3 +140,46 @@ test('a current against the drawing has a minus sign, and each view names its no
     /^\s*The current flows from out to in, so the drain and the source are exchanged here\.\s*$/,
   );
 });
+
+test('the note says why a transistor has no size, and the warnings leave it out', async ({
+  page,
+}) => {
+  const against = sampler(0.45);
+  const { design, row } = await open(
+    page,
+    {
+      ...against,
+      imposed: { ...against.imposed, out: 0.5 },
+      transistors: against.transistors.slice(0, 1),
+    },
+    [TABLE],
+  );
+  await expect(row('transistors.0')).toContainText(
+    'Its current flows from out to in, and the sheet draws it the other way.',
+  );
+  await expect(design.locator('[data-warnings]')).toHaveCount(0);
+});
+
+test('a transistor in a block has the same name in its note and in the line under the title', async ({
+  page,
+}) => {
+  const switches = sampler(0.6);
+  const [M1, M2] = switches.transistors;
+  const inBlock = {
+    ...switches,
+    transistors: [M2],
+    blocks: [{ name: 'sw', ref: 'switch', ports: { a: 'in', ck: 'ck1', y: 'out' } }],
+    sheets: [
+      {
+        name: 'switch',
+        sheet: {
+          ...{ formatVersion: 3, title: 'switch', ports: ['a', 'ck', 'y'] },
+          transistors: [{ ...M1, d: 'a', g: 'ck', s: 'y' }],
+        },
+      },
+    ],
+  };
+  const { line, row } = await open(page, inBlock, [TABLE]);
+  await expect(line).toContainText('the currents of M2 and sw.M1 turn round');
+  await expect(row('blocks.0')).toContainText('The current of sw.M1 turns round');
+});

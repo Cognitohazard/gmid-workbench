@@ -925,6 +925,9 @@ describe('a current against the drawing', () => {
     expect(notes(rows)).toContain(
       `blocks.0 ${untried('out', 'in').replace('Its current', 'The current of sw.M1')}`,
     );
+    // The line under the title has the same name for it, and not `M1 of sw` as for a value.
+    expect(rows.wordsFor('sw.M1')).toBeUndefined();
+    expect(htmlPlain(rows.wordsFor('sw.gm')!)).toBe('gm of sw');
   });
 
   it('has no note of an earlier calculation after the change', () => {
