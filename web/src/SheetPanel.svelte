@@ -6,6 +6,7 @@
   import {
     addressOf,
     conditionKeyId,
+    sameCondition,
     sweepable as isSweepable,
     limitName,
     limitPlace,
@@ -64,6 +65,8 @@
   import { fileHost } from './fileHost.svelte';
   import { fileValues, NO_VALUES } from './filevalues';
   import { CONTROL_HELP, NOT_YET } from './help';
+  import { nodeRowId } from './filefields';
+  import { movesHtml, rowHints } from './hints';
   import InViewer from './InViewer.svelte';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import KeepAndCompare from './KeepAndCompare.svelte';
@@ -266,6 +269,14 @@
   function bindBlocks(paths: readonly string[], binding: string): void {
     host.make(sheetFile.setTable(pair, paths, binding));
   }
+  /** How far a small error moves a node, where the numbers on the screen are those of the design point. */
+  function movesOf(node: string): string | undefined {
+    const moves =
+      refKey && baseKey && sameCondition(refKey, baseKey)
+        ? errorsOfDesign?.held?.nodes[node]
+        : undefined;
+    return moves && movesHtml(node, moves);
+  }
   /** The numbers of a sheet file at their places in the Design tab. */
   const values = $derived(
     result && refKey
@@ -277,6 +288,7 @@
           runs,
           errors,
           pointName: (at) => headroomAt(at),
+          movesOf,
         })
       : NO_VALUES,
   );
@@ -305,6 +317,15 @@
     const html = (l: Line): string => l.map((s) => labelOf(s) ?? escapeHtml(s.text)).join('');
     return lines.length ? lines.map(html).join(' ') : undefined;
   };
+  /** What small errors do to the design. It is known at the condition where the design is sized. */
+  const errorsOfDesign = $derived(baseKey && errors.at({ key: baseKey }));
+  const hints = $derived(
+    errorsOfDesign &&
+      rowHints(
+        errorsOfDesign,
+        (loose, typed) => 'pair' in sheetFile.typeInPlace(pair, loose, typed),
+      ),
+  );
   let root = $state<HTMLElement>();
   const inSheet = (attribute: string, value: string): HTMLElement | null | undefined =>
     root?.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(value)}"]`);
@@ -365,6 +386,15 @@
     // hidden now.
     const at = field ?? row?.querySelector<HTMLElement>('[data-curves], [data-opens]');
     at?.focus({ preventScroll: true });
+  }
+  /** Opens the form of a node, with the cursor in the field that states the loop around it. */
+  async function openFeedback(node: string): Promise<void> {
+    const id = nodeRowId(node);
+    await goToField(id);
+    const name = inSheet('data-opens', id);
+    if (name?.ariaExpanded === 'false') name.click();
+    await tick();
+    inSheet('data-row', id)?.querySelector<HTMLElement>('select[name="feedback"]')?.focus();
   }
   /** The same as a click in the field, which also opens the list of an empty one. A transistor without a
    *  table or a node has no field for it, so its form opens. */
@@ -769,6 +799,7 @@
     onField={clickField}
     onRow={goToField}
     onExample={example && useExample}
+    onFeedback={openFeedback}
     onReach={() =>
       showRow(() => root?.querySelector<HTMLElement>('[data-find-reach], [data-works-over]'))}
     onSimplified={() => showRow(simplifiedSection)}
@@ -1015,6 +1046,8 @@
           tools={keepAndCompare}
           searched={searchedNote}
           {hintHtmlOf}
+          {hints}
+          onFeedback={openFeedback}
           isWaiting={waiting}
         />
       </div>

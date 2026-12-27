@@ -229,12 +229,12 @@ export function resultNotes(o: {
     if (why)
       return {
         all: 'failed',
-        here: errors.failed && errors.has(shownPoint) ? '' : 'failed',
+        here: errors.failed && errors.at(shownPoint) ? '' : 'failed',
         why,
       } as const;
     return {
       all: errors.state === 'calculating' ? 'calculating' : '',
-      here: errors.has(shownPoint) ? '' : 'calculating',
+      here: errors.at(shownPoint) ? '' : 'calculating',
     } as const;
   });
   /** What the errors leave out, each said once. A note that is only about other points than the one

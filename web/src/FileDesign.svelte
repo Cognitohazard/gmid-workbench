@@ -19,7 +19,7 @@
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
   import { GM_ID } from './dashboard';
-  import { bindingWords, listedBinding, type DeviceOption } from './families';
+  import type { DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
   import { idOf, nodeRowId, type FieldView } from './filefields';
   import {
@@ -30,7 +30,6 @@
     markOf,
     nodeName,
     passedHtml,
-    type BlockRow,
     type FieldOffer,
     type FileRows,
     type OutsideRow,
@@ -38,8 +37,18 @@
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
   import { escapeHtml, htmlPlain, mathText, qLabel } from './labels';
+  import HintLine from './HintLine.svelte';
+  import type { RowHint } from './hints';
   import { isNarrow } from './narrow';
-  import PartForm, { type PartField } from './PartForm.svelte';
+  import PartForm from './PartForm.svelte';
+  import {
+    blockFields,
+    endFields,
+    endsOf,
+    freeName,
+    nodeFields,
+    transistorFields,
+  } from './partfields';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
   import { notesText } from './rownotes';
@@ -70,6 +79,8 @@
     reach,
     searched,
     hintHtmlOf,
+    hints,
+    onFeedback,
     isWaiting = false,
   }: {
     host: FileHost;
@@ -104,6 +115,10 @@
     /** What the designer has to know of a value that was found, by its name: a length that is worth a
      *  simulation beside it, or another value that would do too. */
     hintHtmlOf?: (param: string) => string | undefined;
+    /** What small errors move far, by the name of the value. */
+    hints?: ReadonlyMap<string, RowHint>;
+    /** Opens the field that states the loop around a node. */
+    onFeedback: (node: string) => void;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey
      *  then, with no mark of pass or fail. */
     isWaiting?: boolean;
@@ -237,66 +252,7 @@
   // ── The forms of the parts
   /** The node that a typed name stands for. */
   const nodeOf = (text: string): string => (text.toLowerCase() === GROUND ? GROUND : text);
-  const TERMINALS = [
-    ['d', 'drain'],
-    ['g', 'gate'],
-    ['s', 'source'],
-    ['b', 'body'],
-  ] as const;
-  const TYPES = [
-    ['n', 'n-channel'],
-    ['p', 'p-channel'],
-  ] as const;
-
-  /** The devices that a transistor can have. Without one, the calculation takes the active device or the
-   *  one device of its type. */
-  function deviceField(type: unknown, stored: string, of?: string): PartField {
-    const binding = listedBinding(stored, deviceOf);
-    const loaded = devices.filter((d) => d.type === undefined || d.type === type);
-    const isListed = !binding || loaded.some((d) => d.binding === binding);
-    return {
-      key: of ?? 'device',
-      label: of === undefined ? 'table' : `table of ${of}`,
-      value: binding,
-      options: [
-        ['', 'automatic'],
-        ...loaded.map((d) => [d.binding, d.label] as const),
-        ...(isListed ? [] : [[binding, bindingWords(binding, deviceOf)] as const]),
-      ],
-    };
-  }
-  const transistorFields = (t: Partial<Record<string, unknown>>): PartField[] => [
-    { key: 'name', label: 'name', value: String(t.name) },
-    { key: 'type', label: 'type', value: String(t.type), options: TYPES },
-    ...TERMINALS.map(([key, label]) => ({
-      key,
-      label,
-      value: typeof t[key] === 'string' ? nodeName(t[key]) : '',
-      isNode: true,
-    })),
-    // A second placement has the device of the first one.
-    ...('placed' in t ? [] : [deviceField(t.type, typeof t.device === 'string' ? t.device : '')]),
-  ];
-  const blockFields = ({ tables }: BlockRow): PartField[] =>
-    tables.map(({ way, type, device }) => deviceField(type, device, way));
-  const endsOf = (path: Path): readonly string[] =>
-    (sheetFile.at(file, [...path.slice(0, 2), 'between']) ?? []) as string[];
-  const endFields = ([a, b]: readonly string[]): PartField[] => [
-    { key: '0', label: 'from', value: a && nodeName(a), isNode: true },
-    { key: '1', label: 'to', value: b && nodeName(b), isNode: true },
-  ];
-
-  /** The first name with this letter that no part has. */
-  function freeName(letter: string): string {
-    const taken = new Set(
-      (['transistors', 'elements', 'blocks'] as const).flatMap((list) =>
-        sheetFile.listOf(file, list).map(({ name }) => name),
-      ),
-    );
-    let i = 1;
-    while (taken.has(`${letter}${i}`)) i++;
-    return `${letter}${i}`;
-  }
+  const tables = $derived({ devices, deviceOf });
 
   function setTransistor(row: TransistorRow, key: string, text: string): string | undefined {
     if (key === 'name') return make(sheetFile.rename(pair, 'part', row.name, text));
@@ -363,6 +319,21 @@
       editing = nodeRowId(to);
       return undefined;
     };
+
+  const setNode =
+    (name: string) =>
+    (key: string, text: string): string | undefined =>
+      key === 'feedback'
+        ? make(sheetFile.setFeedback(pair, name, text || undefined))
+        : renameNode(name)(key, text);
+
+  /** Types the value that a hint is about, in place of one of the typed ones, and goes to its field. */
+  function typeInPlace({ inPlace }: RowHint, other: string): void {
+    if (!inPlace) return;
+    const change = sheetFile.typeInPlace(pair, inPlace.loose, other);
+    make(change);
+    if ('path' in change) void focusField(idOf(change.path));
+  }
 
   /** The width of each transistor in the netlist [m]. */
   const widths = $derived(
@@ -612,12 +583,13 @@
     )}
     {@render below(id)}
     {@render misses(row.name)}
+    {@render hint(`${row.name}.W`)}
     {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
     {#if editing === id}
       <div class="below">
         <PartForm
           label={row.name}
-          fields={transistorFields(row.entry)}
+          fields={transistorFields(row.entry, tables)}
           {nodes}
           onSet={(key, text) => setTransistor(row, key, text)}
           onRemove={() => removePart(row.path)}
@@ -679,6 +651,11 @@
     >
       {@html hintHtml}
     </p>{/if}{/snippet}
+
+<!-- That a small error moves the value of the row far. -->
+{#snippet hint(name: string)}{@const own = hints?.get(name)}{#if own}<div class="below hint">
+      <HintLine hint={own} {onFeedback} onInPlace={(typed) => typeInPlace(own, typed)} />
+    </div>{/if}{/snippet}
 
 <!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
 {#snippet under(view: FieldView, isUnderField = false)}
@@ -752,7 +729,7 @@
           fields={[
             ...(row.canRename ? [{ key: 'word', label: 'what it is', value: row.word }] : []),
             ...(row.part ? [{ key: 'name', label: 'name', value: row.part }] : []),
-            ...(row.part ? endFields(endsOf(row.path)) : []),
+            ...(row.part ? endFields(endsOf(file, row.path)) : []),
           ]}
           {nodes}
           onSet={(key, text) => setOutside(row, key, text)}
@@ -929,7 +906,10 @@
       {#if editing === 'transistors'}
         <PartForm
           label="New transistor"
-          fields={transistorFields({ name: freeName('M'), type: 'n', s: GROUND, b: GROUND })}
+          fields={transistorFields(
+            { name: freeName(file, 'M'), type: 'n', s: GROUND, b: GROUND },
+            tables,
+          )}
           {nodes}
           onAdd={addTransistor}
           onClose={close}
@@ -981,17 +961,19 @@
             <span
               class="gives"
               title={from && `No current flows into ${voltage}, so ${voltage} = ${from}.`}
-              >{row.outside?.word ?? (from ? `${from}, no current` : '')}</span
+              >{row.outside?.word ??
+                (row.loop ? `feedback to ${row.loop}` : from ? `${from}, no current` : '')}</span
             >
             {#if row.field}{@render under(row.field)}{/if}
             {@render foundHint(nodeVoltageName(row.name))}
+            {@render hint(nodeVoltageName(row.name))}
             {#if editing === id}
               <div class="below">
                 <PartForm
                   label={row.name}
-                  fields={[{ key: 'name', label: 'name', value: row.name }]}
+                  fields={nodeFields(pair, row.name)}
                   nodes={[]}
-                  onSet={renameNode(row.name)}
+                  onSet={setNode(row.name)}
                   onClose={close}
                 />
               </div>
@@ -1025,7 +1007,7 @@
                   label={row.name}
                   fields={[
                     { key: 'name', label: 'name', value: row.name },
-                    ...(row.field ? endFields(endsOf(row.path)) : []),
+                    ...(row.field ? endFields(endsOf(file, row.path)) : []),
                   ]}
                   {nodes}
                   onSet={(key, text) => setElement(row.path, row.name, key, text)}
@@ -1041,7 +1023,7 @@
           <PartForm
             label="New component"
             fields={[
-              { key: 'name', label: 'name', value: freeName('R') },
+              { key: 'name', label: 'name', value: freeName(file, 'R') },
               { key: 'kind', label: 'kind', value: 'R', options: ELEMENT_WORDS },
               ...endFields(['', GROUND]),
               {
@@ -1091,7 +1073,7 @@
               <div class="below">
                 <PartForm
                   label={row.name}
-                  fields={blockFields(row)}
+                  fields={blockFields(row, tables)}
                   nodes={[]}
                   onSet={(way, text) =>
                     make(sheetFile.setTable(pair, [`${row.name}.${way}`], text))}

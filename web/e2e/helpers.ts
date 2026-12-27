@@ -580,7 +580,7 @@ export const openList = (page: Page): Locator =>
 /** Opens a sheet file beside its tables. */
 export async function open(
   page: Page,
-  sheet: { title: string },
+  sheet: object,
   tables: ReturnType<typeof table>[] = [table(N), table(P)],
 ): Promise<Opened> {
   await page.goto('/');

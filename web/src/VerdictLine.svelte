@@ -5,6 +5,7 @@
   // verdictWords.svelte.ts.
 
   import {
+    movedText,
     stopOf,
     IGNORED_HERE,
     SEPARATED_TEXT,
@@ -25,6 +26,7 @@
   import type { FileHost } from './fileHost.svelte';
   import { MARKS } from './filerows';
   import { CONTROL_HELP, NOT_YET, PARTIAL_VALUES } from './help';
+  import { FEEDBACK_LINK } from './hints';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import { escapeHtml } from './labels';
   import MissValues from './MissValues.svelte';
@@ -47,6 +49,7 @@
     onRow,
     onExample,
     onReach,
+    onFeedback,
     onSimplified,
     onIgnore,
     onSimulate,
@@ -68,6 +71,8 @@
     onExample?: () => void;
     /** Shows where the tool finds how far a value from outside the circuit can go. */
     onReach: () => void;
+    /** Opens the field that states a feedback loop around a node. */
+    onFeedback: (node: string) => void;
     /** Shows the section of the simplified circuit. */
     onSimplified: () => void;
     /** Ignores the drain effects in the whole sheet. */
@@ -95,6 +100,15 @@
   const { isStopped, noPoint, noValueFor, verdictParts, tightest, leastHeadroom } =
     $derived(verdict);
   const { waitingText, outdatedText, isUpdating } = $derived(verdict);
+
+  /** A required voltage that has moved where the first miss of the line stands, because only output resistances
+   *  hold it there. */
+  const moved = $derived.by(() => {
+    const [first] = missed;
+    const where = first && lineAt(first.at);
+    const [node] = (where && calculation.errors.at(first.at)?.moved) || [];
+    return node && { node: node.node, line: movedText(node, `at ${where}`) };
+  });
 
   /** What stands between two parts of the line. */
   const SEP = ' · ';
@@ -337,6 +351,14 @@
       {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
           {mark}
         />{/each}
+      {#if byValues && moved}
+        <p class="shint" data-moved>
+          <ItemLine line={moved.line} {links} />
+          <button type="button" class="lact" onclick={() => onFeedback(moved.node)}
+            >{FEEDBACK_LINK}</button
+          >.
+        </p>
+      {/if}
       {#if mayGiveOne}
         <p class="shint" data-may-give-one>
           <ItemLine line={mayGiveOne} {links} />

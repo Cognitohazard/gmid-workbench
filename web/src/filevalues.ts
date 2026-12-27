@@ -76,6 +76,8 @@ export interface CalculatedFile {
   readonly errors: Pick<ErrorHost, 'value' | 'check'>;
   /** A point of a run as text, such as "VDD = 1.62 V". */
   readonly pointName: (at: ErrorPoint) => string;
+  /** How far a small error in a current moves a node, as a sentence of safe HTML. Absent where that is not known. */
+  readonly movesOf?: (node: string) => string | undefined;
 }
 
 /** What the Design tab takes from a calculation. */
@@ -283,7 +285,7 @@ export function checkOf({ lines }: CountedFile, [list, index]: RequirementRow['p
 }
 
 export function fileValues(calculated: CalculatedFile): FileValues {
-  const { counted, rows, result, key, runs, errors, pointName } = calculated;
+  const { counted, rows, result, key, runs, errors, pointName, movesOf } = calculated;
   const { values } = result;
   const items = result.items ?? [];
   const worst = worstPointByCheck(runs);
@@ -379,7 +381,12 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       totalHtml: html,
       of: of && name.slice(0, -quantity.length - 1),
     };
-    return () => calculatedList(how, head, words);
+    return () => {
+      const list = calculatedList(how, head, words);
+      const node = nodeOfName(name);
+      const moves = node === undefined ? undefined : movesOf?.(node);
+      return moves === undefined ? list : { ...list, notes: [...list.notes, { html: moves }] };
+    };
   }
 
   /** The lists of the two numbers of a requirement at a point. */

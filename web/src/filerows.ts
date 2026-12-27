@@ -141,6 +141,8 @@ export interface NodeRow {
   readonly field?: FieldView;
   /** The row of `Outside the circuit` that gives the voltage. */
   readonly outside?: OutsideRow;
+  /** The port that a feedback loop outside the sheet drives to hold the node. */
+  readonly loop?: string;
 }
 
 export interface ComponentRow {
@@ -883,13 +885,15 @@ function nodeRows(
   isShown: (path: Path) => boolean,
 ): NodeRow[] {
   const places = sheetFile.voltagePlaces(lines);
+  const { feedback = {} } = file;
   const rows = nodesInside(file).map((name): NodeRow => {
     const from = outside.find(({ nodes }) => nodes?.includes(name));
     if (from) return { name, outside: from };
+    const own = Object.hasOwn(feedback, name) ? { name, loop: feedback[name] } : { name };
     const place = { sheet: '', list: 'required', name: nodeVoltageName(name) } as const;
     const path = pathOf(file, place)!;
-    if (isShown(path)) return { name, path, field: fields.add(path, voltageHtml(name)) };
-    return places.get(name)?.list === 'required' ? { name, path } : { name };
+    if (isShown(path)) return { ...own, path, field: fields.add(path, voltageHtml(name)) };
+    return places.get(name)?.list === 'required' ? { ...own, path } : own;
   });
   return [...rows.filter((r) => r.outside), ...rows.filter((r) => !r.outside)];
 }

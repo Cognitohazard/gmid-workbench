@@ -1,20 +1,8 @@
-<script lang="ts" module>
-  /** One thing that the form asks for. */
-  export interface PartField {
-    readonly key: string;
-    readonly label: string;
-    readonly value: string;
-    /** The values to choose from, with their words. Without them, it is a text. */
-    readonly options?: readonly (readonly [string, string])[];
-    /** Whether the text is the name of a node. The nodes of the sheet are offered. */
-    readonly isNode?: boolean;
-  }
-</script>
-
 <script lang="ts">
   // The name and the connections of a part of a sheet file: of a new one, or of one that is there. A
   // change of a part that is there is made at once. A new part waits for its button.
   import { markInvalid } from './eng';
+  import type { PartField } from './partfields';
 
   let {
     label,
@@ -53,7 +41,10 @@
     const field = e.currentTarget as HTMLInputElement | HTMLSelectElement;
     const why = field.value.trim() === value ? undefined : onSet(key, field.value.trim());
     if (field instanceof HTMLInputElement) markInvalid(field, why ?? null);
-    else if (why) field.value = value;
+    else {
+      if (why) field.value = value;
+      refused = why;
+    }
   }
 
   function submit(e: SubmitEvent): void {
