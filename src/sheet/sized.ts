@@ -57,6 +57,7 @@ import {
   blockPath,
   joinProvide,
   prefixBlockPath,
+  reportAt,
   sameStructure,
   structureOrigin,
   withDots,
@@ -530,17 +531,6 @@ const withFound = (sheet: LinedSheet, { moving }: Pick<Plan, 'moving'>): LinedSh
     ...s,
     toFind: [...new Set([...(s.toFind ?? []), ...nodesAt(moving, path)])],
   }));
-
-/** What a design point reports for the block or the transistor at a path. */
-export const reportAt = (base: DesignPoint, path: string): DesignPoint | undefined =>
-  path
-    .split(PATH_SEP)
-    .slice(0, -1)
-    .reduce<DesignPoint | undefined>(
-      (at, name) =>
-        at?.transistors?.find((t) => t.name === name) ?? at?.blocks?.find((b) => b.name === name),
-      base,
-    );
 
 /** The number of an expression of the sheet at `path`, with the values that a design point reports. */
 export function numberAt(base: DesignPoint, path: string, expr: string): number {

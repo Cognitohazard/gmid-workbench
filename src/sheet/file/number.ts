@@ -1,8 +1,8 @@
 // The numbers of a finished design by the names that a sheet file and its design have for them. Pure; zero DOM.
 
 import { createEngine, scalarScope } from '../../expr';
-import { nameAt } from '../types';
-import type { CalculatedValue, TreeReports } from '../types';
+import { nameAt, PATH_SEP, reportAt } from '../types';
+import type { CalculatedValue, PartReport } from '../types';
 import { withJoinedNames } from './names';
 
 const engine = createEngine();
@@ -22,17 +22,9 @@ export function numberIn(
   }
 }
 
-interface Report extends TreeReports {
-  readonly values?: Readonly<Record<string, number>>;
-  readonly calculated?: readonly CalculatedValue[];
-}
-
 /** The report of a block or of a transistor by the names on the way to it. */
-const reportAt = (result: Report, names: readonly string[]): Report | undefined =>
-  names.reduce<Report | undefined>(
-    (at, n) => at?.transistors?.find((t) => t.name === n) ?? at?.blocks?.find((b) => b.name === n),
-    result,
-  );
+const reportOf = (result: PartReport, names: readonly string[]): PartReport | undefined =>
+  reportAt(result, names.map((name) => name + PATH_SEP).join(''));
 
 /**
  * The number that a result has under a name or an address of the file: `GBW`, `M1.W`, `V(out)`, `bias.L_ref`
@@ -40,7 +32,7 @@ const reportAt = (result: Report, names: readonly string[]): Report | undefined 
  * inside a block stands in the report of the block, and a voltage that no equation can read stands in the
  * report of its transistor.
  */
-export function numberAt(result: Report, name: string): number | undefined {
+export function numberAt(result: PartReport, name: string): number | undefined {
   const path = name.split('.');
   const quantity = path.pop()!;
   const joined = withJoinedNames([...path.slice(-1), quantity].join('.'));
@@ -48,16 +40,16 @@ export function numberAt(result: Report, name: string): number | undefined {
     result.values?.[withJoinedNames(name)] ??
     result.values?.[nameAt(name)] ??
     (path.length
-      ? (reportAt(result, path.slice(0, -1))?.values?.[joined] ??
-        reportAt(result, path)?.values?.[quantity])
+      ? (reportOf(result, path.slice(0, -1))?.values?.[joined] ??
+        reportOf(result, path)?.values?.[quantity])
       : undefined);
   return Number.isFinite(v) ? v : undefined;
 }
 
 /** How the number that a result has under a name was calculated (numberAt). It is undefined for a number that
  *  the designer typed, and in a run that did not keep it (EvaluateOptions.calculated). */
-export function calculatedAs(result: Report, name: string): CalculatedValue | undefined {
+export function calculatedAs(result: PartReport, name: string): CalculatedValue | undefined {
   const path = name.split('.');
   const own = path.pop();
-  return reportAt(result, path)?.calculated?.find((c) => c.name === own);
+  return reportOf(result, path)?.calculated?.find((c) => c.name === own);
 }

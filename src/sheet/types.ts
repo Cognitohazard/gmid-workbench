@@ -2032,6 +2032,26 @@ export interface TreeReports {
   readonly blocks?: readonly SheetBlockReport[];
 }
 
+/** What a result, a block or a transistor reports, as a read by a path has it. */
+export interface PartReport {
+  readonly values?: Readonly<Record<string, number>>;
+  readonly calculated?: readonly CalculatedValue[];
+  readonly transistors?: readonly (PartReport & { readonly name: string })[];
+  readonly blocks?: readonly (PartReport & { readonly name: string })[];
+}
+
+/** The report of the block or the transistor at a path (`bias.M3.`), or that of the sheet itself at the empty
+ *  one. */
+export const reportAt = (of: PartReport, path: string): PartReport | undefined =>
+  path
+    .split(PATH_SEP)
+    .slice(0, -1)
+    .reduce<PartReport | undefined>(
+      (at, name) =>
+        at?.transistors?.find((t) => t.name === name) ?? at?.blocks?.find((b) => b.name === name),
+      of,
+    );
+
 /** What `f` reads of every transistor anywhere in one evaluation's tree, each by its path: those of
  *  the sheet, then those of each block. */
 export function devicesIn<T>(

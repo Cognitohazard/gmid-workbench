@@ -10,9 +10,8 @@ import { chainOf } from './depends';
 import type { LinedSheet } from './lines';
 import type { Level } from './meaning';
 import { lengthSource, type LengthSource } from './setters';
-import { reportAt } from './sized';
 import { treeOf } from './structure';
-import type { TreeReports } from './types';
+import { reportAt, type TreeReports } from './types';
 
 /** The nearest lengths on both sides of a length that all its tables store. One is absent where the tables
  *  share no length on that side. */
