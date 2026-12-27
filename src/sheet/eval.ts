@@ -13,6 +13,7 @@ import {
   processOf,
   type ChannelLookup,
 } from './polarity';
+import { conditionOf } from '../condition';
 import { CONSTANTS } from '../constants';
 import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import { scalarScope, namesOf } from '../expr';
@@ -46,8 +47,9 @@ import {
   type CurrentPath,
 } from './types';
 import { openCapacitances } from './capacitance';
-import { nameInFile } from './meaning';
+import { nameInFile, type Level } from './meaning';
 import { countedIn } from './count';
+import { lengthsNotStored, storedBeside } from './lengths';
 import { givenBy, type CircuitGraph } from './graph';
 import { treeOf } from './structure';
 import { valuesAt, type Pass } from './calculate';
@@ -97,7 +99,7 @@ import {
 import { typedReadWarnings } from './typedreads';
 import { type Law, hasDesign, isImposed, type Cause, type Item, type Verdict } from './states';
 import { isProof, ofSimplified } from './verdict';
-import { outsideMessage, refusedIn } from './describe';
+import { betweenLengthsLines, lineText, outsideMessage, refusedIn } from './describe';
 import { quantityText } from './quantity';
 import { NO_WARN, evalFinite } from './scalar';
 import {
@@ -355,6 +357,38 @@ export const tableWarnings = (
   [inheritedPolarityWarnings, mixedProcessWarnings, unequalFingerWarnings].flatMap((warnings) =>
     warnings(doc, table, resolveDevice),
   );
+
+/** The result of a finished run with a note for each length that a table does not store. The values of its
+ *  transistors are then estimates. It is no mistake, so it changes no verdict. */
+export function withLengthNotes(
+  doc: LinedSheet,
+  result: SheetResult,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+): SheetResult {
+  const sheet = boundTo(doc, table, resolveDevice).doc;
+  const on = devicesOf(sheet, { table }, resolveDevice);
+  const tableOf = (path: string): DeviceTable | undefined => on.get(path)?.table;
+  const tablesOf = ({ path }: Level) => {
+    const read = tableOf(blockPath(path));
+    return read ? [{ key: conditionOf(read.id), table: read }] : [];
+  };
+  const notes = lengthsNotStored(sheet, tablesOf, result).map((l): QAWarning => {
+    const reads = l.reads.flatMap(({ device }) => {
+      const read = tableOf(device);
+      const points = read && storedBeside(read, l.length);
+      return points ? [{ device, at: l.length, points }] : [];
+    });
+    const said = betweenLengthsLines(reads).map(lineText).join(' ');
+    return {
+      rule: 'sheet-length-between',
+      severity: 'info',
+      message: `${said} ${reads.length > 1 ? 'Their' : 'Its'} values are estimated.`,
+      location: [...l.path, l.param].join(PATH_SEP),
+    };
+  });
+  return notes.length ? { ...result, warnings: [...result.warnings, ...notes] } : result;
+}
 
 /** What a run says about the values that a script imposes (EvaluateOptions.imposed). The first
  *  warning gives each value to find that the run took from it, with its number, because no search

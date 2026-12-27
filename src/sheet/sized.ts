@@ -656,6 +656,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
       levels,
       toFind: [...new Set([...(s.toFind ?? []), ...moving])].filter((w) => !still.includes(w)),
       required: { ...Object.fromEntries(required), ...plan.added.get(path) },
+      ...(s.required ? { statedRequired: s.statedRequired ?? s.required } : {}),
     };
   };
   const doc = sheetOf(sheet, base, '');

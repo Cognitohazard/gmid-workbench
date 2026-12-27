@@ -241,12 +241,6 @@ export type ResultFor = (row: RequirementRow) => RequirementResult | ShownValue 
 
 const SMALLEST_WIDTH = 'smallest width';
 
-/** How far a value can be from the one that the design must reach, relative to the larger of the two. */
-const REACHED = 1e-3;
-const isClose = (value: number | undefined, asked: number): boolean =>
-  value !== undefined &&
-  Math.abs(value - asked) <= REACHED * Math.max(Math.abs(value), Math.abs(asked));
-
 const resultOf = (runs: readonly ConditionRun[], key: ConditionKey): SheetResult | undefined =>
   runs.find((r) => sameCondition(r.key, key))?.result;
 
@@ -292,12 +286,6 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   const { values } = result;
   const items = result.items ?? [];
   const worst = worstPointByCheck(runs);
-  /** The value that each left side was solved for. A search reaches it also where it is zero, and what the
-   *  tolerance of the search leaves is no share of zero. */
-  const isSolved = !result.structure && (result.solve?.kind ?? 'settled') === 'settled';
-  const solved = new Map(
-    (isSolved ? (result.required ?? []) : []).map((r) => [r.name, r.required] as const),
-  );
 
   /** The report of a block or of a transistor, by its path. */
   const reportAt = (path: readonly string[]) =>
@@ -719,24 +707,22 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 
   /** What the design reaches where the file states what it must be. */
   function reached(row: RequirementRow): RequirementResult | ShownValue | undefined {
-    const { of, path } = row;
-    const target = sheetFile.at(counted.file, path);
-    const [v, asked] = [evaluated(of), evaluated(target)];
+    const { of } = row;
+    const v = evaluated(of);
     if (v === undefined) return missedAt(items, of) ?? waitsOf(of);
     const html = valueText(row, v);
     const own = { html, list: howFor(of, html) };
     const missed = missedElsewhere(of, own);
     if (missed) return missed;
-    if (asked === undefined) return own;
-    const isReached =
-      isClose(v, asked) || isClose(solved.get(sheetFile.withJoinedNames(of)), asked);
+    const required = result.required?.find((r) => r.name === sheetFile.withJoinedNames(of));
+    if (!required) return own;
     return {
       atDesign: {
         value: v,
         valueHtml: html,
         valueList: own.list,
         marginHtml: '',
-        status: isReached ? 'pass' : 'fail',
+        status: required.isReached ? 'pass' : 'fail',
       },
     };
   }
