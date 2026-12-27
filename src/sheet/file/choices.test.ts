@@ -150,7 +150,7 @@ describe('a number that is cleared', () => {
       [byWidth, 'M2.gm_id'],
       [byFingers, 'in.gm_id'],
     ] as const) {
-      const { value, ...others } = pair.design.values![address] as DesignValue;
+      const { value: _, ...others } = pair.design.values![address] as DesignValue;
       expect(others.range).toBeDefined();
       const cleared = made(typeAt(pair, address, ''));
       expect(cleared.design.values![address]).toEqual(others);
