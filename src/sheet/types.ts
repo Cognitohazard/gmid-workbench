@@ -1948,8 +1948,8 @@ export function stands(res: SheetResult): boolean {
 /** Whether the run of a range end finished: the engine calculated the end, and nothing stopped its
  *  run or read a device beyond its table. Its check outcomes are then findings about the sized
  *  design there, also where the verdict is undetermined, for example because an equation that no
- *  requirement reads gives no number. A reader of margins also needs a decided verdict with every
- *  number there (endMeasured). */
+ *  requirement reads gives no number. A reader of margins also needs a decided verdict
+ *  (endMeasured). */
 export const rangeEndFinished = (e: Pick<RangeEndReport, 'verdict' | 'error'>): boolean =>
   e.verdict !== undefined && e.error === undefined;
 

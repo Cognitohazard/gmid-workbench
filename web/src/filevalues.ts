@@ -25,6 +25,7 @@ import {
   nodeVoltageName,
   noValueText,
   partFingerText,
+  pointsWithout,
   sameCondition,
   sheetFile,
   textOf,
@@ -336,6 +337,10 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   const { values } = result;
   const items = result.items ?? [];
   const worst = worstPointByCheck(runs);
+  /** Whether a point is the design on the screen. */
+  const isHere = (at: ErrorPoint): boolean =>
+    at.rangeEnd === undefined && sameCondition(at.key, key);
+  const whereOf = (at: ErrorPoint): string => escapeHtml(pointName(at));
 
   /** The report of a block or of a transistor, by its path. */
   const reportAt = (path: readonly string[]) =>
@@ -447,10 +452,9 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     at: ErrorPoint,
     { valueHtml, marginHtml }: Pick<RequirementPoint, 'valueHtml' | 'marginHtml'>,
   ): Pick<RequirementPoint, 'valueList' | 'marginList'> {
-    const isHere = at.rangeEnd === undefined && sameCondition(at.key, key);
-    const where = isHere ? '' : `at ${escapeHtml(pointName(at))}`;
+    const where = isHere(at) ? '' : `at ${whereOf(at)}`;
     // The parts were calculated at this point, and only the point on the screen says how.
-    const here = { numberOf: partNumber(units), howOf: isHere ? howOf : () => undefined };
+    const here = { numberOf: partNumber(units), howOf: isHere(at) ? howOf : () => undefined };
     const { value, margin } = calculated ?? {};
     const listOf = (how: CalculatedValue | undefined, head: () => ListHead) =>
       how && (() => calculatedList(how, head(), here));
@@ -543,7 +547,16 @@ export function fileValues(calculated: CalculatedFile): FileValues {
    *  screen. */
   function worstElsewhere(id: string): ErrorPoint | undefined {
     const at = worst.get(id);
-    return at && (at.rangeEnd !== undefined || !sameCondition(at.key, key)) ? at : undefined;
+    return at && !isHere(at) ? at : undefined;
+  }
+
+  /** The other points where a check has no number, or their condition alone where that holds for all of its points. */
+  function withoutNumber(id: string): ErrorPoint[] {
+    const without = pointsWithout(runs, id).filter((at) => !isHere(at));
+    return runs.flatMap(({ key: of, points }) => {
+      const at = without.filter((p) => sameCondition(p.key, of));
+      return at.length === points.length ? [{ key: of }] : at;
+    });
   }
 
   /** What a check that fails says at a point, with its fix. */
@@ -576,7 +589,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       marginHtml: needsLoad ? '' : escapeHtml(within?.margin ?? checkMarginText(check)),
       ...(needsLoad || !check.region ? {} : { volts: check.margin }),
       // A width is the same at every point.
-      ...(elsewhere && !minWidth ? { whereHtml: escapeHtml(pointName(elsewhere)) } : {}),
+      ...(elsewhere && !minWidth ? { whereHtml: whereOf(elsewhere) } : {}),
     };
     return { part, what, limit, at, check, within };
   }
@@ -654,9 +667,6 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       return { html: escapeHtml(millivoltText(headroom)), isShort: !!asked?.isShort };
     };
     const [own, least] = [here && numberAt(here, { key }), numberAt(worst, worst.at)];
-    const whereOf = (at: ErrorPoint): string => escapeHtml(pointName(at));
-    const isHere = (at: ErrorPoint): boolean =>
-      at.rangeEnd === undefined && sameCondition(at.key, key);
     const without = all.flatMap((h) => h.without).filter((at) => !isHere(at));
     return {
       transistor: device,
@@ -806,7 +816,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     for (const { key: at, result: run } of runs)
       for (const end of [undefined, ...(run?.rangeEnds ?? [])]) {
         const missed = missedAt((end ?? run)?.items, of);
-        const whereHtml = escapeHtml(pointName({ key: at, rangeEnd: end?.name }));
+        const whereHtml = whereOf({ key: at, rangeEnd: end?.name });
         if (missed) return { ...missed, elsewhere: { whereHtml, own } };
       }
     return undefined;
@@ -831,6 +841,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
         marginHtml: '',
         status: required.isReached ? 'pass' : 'fail',
       },
+      withoutHtml: [],
     };
   }
 
@@ -850,12 +861,14 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       return missing(on, () => check.detail);
     }
     const atDesign = pointOf(row, check, { key });
+    const withoutHtml = withoutNumber(check.id).map(whereOf);
     const tight = worstElsewhere(check.id);
     const there = tight && checkAt(runs, tight, check.id);
-    if (!there) return { atDesign };
+    if (!there) return { atDesign, withoutHtml };
     return {
       atDesign,
-      worst: { ...pointOf(row, there, tight), whereHtml: escapeHtml(pointName(tight)) },
+      worst: { ...pointOf(row, there, tight), whereHtml: whereOf(tight) },
+      withoutHtml,
     };
   }
 

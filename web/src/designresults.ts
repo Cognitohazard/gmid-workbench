@@ -51,7 +51,7 @@ import {
   type RequirementPoint,
   type RequirementRow,
 } from './filerows';
-import { checkAt, checkOf, fileValues, type FileValues, type TransistorLimit } from './filevalues';
+import { fileValues, type FileValues, type TransistorLimit } from './filevalues';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { areaText } from './mapwords';
 import { shownAs, type ShownVerdict } from './verdict';
@@ -276,26 +276,16 @@ interface Valued {
 }
 const NOT_CALCULATED: Valued = { cell: { missing: 'not calculated' } };
 
-/** Whether a requirement has a number at each checked point. */
-const isEverywhere = (runs: readonly ConditionRun[], id: string): boolean =>
-  runs.every(({ key, result }) =>
-    [undefined, ...(result?.rangeEnds ?? [])].every((end) => {
-      const check = checkAt(runs, { key, rangeEnd: end?.name }, id);
-      return !end?.error && check !== undefined && check.status !== 'na';
-    }),
-  );
-
 /** The value of a requirement at its worst checked point. A critical one without a number at one of the
- *  points has none, because the design is undetermined for that reason. */
-function worstOf({ values, runs, counted }: Design, row: RequirementRow): Valued {
+ *  points has none, because the design is undetermined for that reason, unless it fails at another point. */
+function worstOf({ values }: Design, row: RequirementRow): Valued {
   const given = values?.resultFor(row);
   if (given && 'why' in given && given.isMissed) return { cell: { missing: given.why } };
   if (!given || !('atDesign' in given))
     return given && 'html' in given ? { cell: { html: given.html } } : NOT_CALCULATED;
-  const id = checkOf(counted, row.path, row.of);
-  if (id !== undefined && row.kind?.isCritical && !isEverywhere(runs, id)) return NOT_CALCULATED;
-  const { atDesign, worst } = given;
+  const { atDesign, worst, withoutHtml } = given;
   const { value, valueHtml: html, status } = worst ?? atDesign;
+  if (row.kind?.isCritical && withoutHtml.length && status !== 'fail') return NOT_CALCULATED;
   const at = worst ? htmlPlain(worst.whereHtml) : 'the design point';
   return { value, cell: { html, status, at } };
 }

@@ -2071,6 +2071,16 @@ below in grey. So a cross never stands beside a number that is good. If the requ
 everywhere, the row shows the design point, and the smallest margin stands below with its point. The row
 of the headroom also names the transistor that has the least, as in `M9 has the least`.
 
+**A requirement can have no number at some of the points,** for example because the table at one condition has
+no C_DD. This changes nothing for the other requirements. Each row reads every point where the numbers of
+its own requirement are there (`worstPointByCheck` in `src/corners/index.ts`).
+
+- The row says below its value where the number is missing, as in `not calculated at ss · −40 °C`. It names the
+  first point and counts the others. Pointing at the text gives them all. Where a condition has the number at none
+  of its points, only the name of the condition stands there.
+- The mark is then `?` and not ✓, because nothing says that the requirement holds at each point. If it fails at
+  one of them, the mark is ✗, because one miss decides.
+
 On a phone, the result and the margin of a requirement stand under its name and its limit. A long
 equation has the line below its name, and its value stands under it. A message has a line of its own.
 
@@ -2407,8 +2417,8 @@ These rules hold for the results (`designresults.ts`):
   better.
 - A limit that both designs have stands beside the name. Two different limits stand under their values.
 - `not calculated` stands in place of a number that a design does not have. It also stands where a
-  critical requirement has no number at one of the points, because the design is undetermined for that
-  reason. The gate area has a number only when each transistor has a size.
+  critical requirement has no number at one of the points and fails at no other one, because the design is
+  undetermined for that reason. The gate area has a number only when each transistor has a size.
 
 Two different sheets have no list of differences. One line says that `each sheet has its own equations`,
 and the head of each column is the title of its sheet. The requirements pair by their names, and only
