@@ -416,7 +416,10 @@ test('a requirement that fails at another condition shows its value there', asyn
   await sheetTab(panel, 'sweep');
   const sweep = panel.locator('[data-pane="sweep"]');
   await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
-  await expect(sweep).toContainText('for gm/ID of M1 from');
+  await expect(sweep.locator('[data-axis-title="x"]')).toContainText('gm/ID of M1');
+  const range = sweep.locator('[data-sweep-range-of]');
+  await expect(range.locator('b')).toHaveText('Feasible range at 2 conditions');
+  await expect(range.locator('[data-range]')).toHaveText(/^[\d.]+ to [\d.]+$/);
 });
 
 /** The OTA with an equation that reads the capacitance of its mirror node, and a requirement on it. */
