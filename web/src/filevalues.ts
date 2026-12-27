@@ -9,6 +9,7 @@ import {
   PATH_SEP,
   PROVIDE_SEP,
   REGION_CHECK_ID,
+  VERDICT_WORDS,
   askedHeadrooms,
   checkMarginText,
   formatDisplay,
@@ -618,7 +619,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const part = name.split(PATH_SEP).slice(0, -1);
     if (reportAt(part)?.sizing?.off?.isOpen)
       return {
-        why: `not calculated, because ${part.join(PATH_SEP)} is off and this point is outside its table`,
+        why: `${VERDICT_WORDS['not-calculated']}, because ${part.join(PATH_SEP)} is off and this point is outside its table`,
       };
     return missing(on, () => noValueText(items, joined) ?? (on.length ? waitsText(on) : undefined));
   }
