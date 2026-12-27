@@ -369,15 +369,15 @@ describe('a latch of two transistors with the same size', () => {
 });
 
 describe('a sweep over a value that gives the search more solutions', () => {
+  const leveled =
+    (relation: string) =>
+    (level: number): FileSheet => {
+      const file = valued(relation, [limit('x', '>=', 4)], 16);
+      const value = { name: 'level', owner: 'choice', value: level } as const;
+      return { ...file, params: [...file.params!, { ...value, range: { min: 0.5, max: 3.5 } }] };
+    };
   /** x can be 1 at each level. Below a level of 2, it can also be the square root of `2 - level` away from 6. */
-  const file = valued('(x - 1)*((x - 6)^2 + level - 2)', [limit('x', '>=', 4)], 16);
-  const withLevel = (level: number): FileSheet => ({
-    ...file,
-    params: [
-      ...file.params!,
-      { name: 'level', owner: 'choice', value: level, range: { min: 0.5, max: 3.5 } },
-    ],
-  });
+  const withLevel = leveled('(x - 1)*((x - 6)^2 + level - 2)');
 
   it('gives the design of each sample as the sheet by itself does', () => {
     const { x, values, windows } = sweepSheet(
@@ -397,6 +397,14 @@ describe('a sweep over a value that gives the search more solutions', () => {
     expect(found[0]).toBeCloseTo(6 - Math.sqrt(1.5), 5);
     expect(found[40]).toBeCloseTo(1, 5);
     expect(windows).toEqual([expect.objectContaining({ lo: 0.5, hi: expect.closeTo(2, 2) })]);
+  });
+
+  it('gives it also where the other solution exists only between two ends of the parts', () => {
+    // The second solution, near 6, exists within 0.1 of a level of 2.15.
+    const near = leveled('(x - 1)*((x - 6)^2 + ((level - 2.15)/0.1)^2 - 1)');
+    const { x, verdicts } = sweepSheet(linesOfFile(near(1)), 'level', table, 41);
+    const passing = x.filter((_, i) => verdicts[i] === 'compliant');
+    expect(passing).toEqual([2.075, 2.15, 2.225].map((v) => expect.closeTo(v, 9) as number));
   });
 
   it('looks for them only next to a sample that has several', () => {

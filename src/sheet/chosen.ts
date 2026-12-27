@@ -169,9 +169,9 @@ interface Taken {
 type Design = Required<Taken>;
 
 /** The result of a sheet at the solution that is its design. A run that holds hardware keeps the value that each of
- *  its searches found (`isHeld`), and so does a run that is taken to have one solution (`hasOne`). One trial of many
- *  is not compared with the other operating points of its sizes, unless its own searches left out some values
- *  (`isTrial`). */
+ *  its searches found (`isHeld`), and so does a run that is taken to have one solution (`hasOne`), if it misses
+ *  nothing there. One trial of many is not compared with the other operating points of its sizes, unless its own
+ *  searches left out some values (`isTrial`). */
 export function chosenSolution(
   choice: Choice,
   {
@@ -191,10 +191,11 @@ export function chosenSolution(
       ? res
       : besideUntried({ res, solution }, choice, { ...choice, untried });
   };
+  const own = isHeld || hasOne ? resultOf(first) : undefined;
   const { res, solution }: Taken = first.points
     ? atPoint(choice, first.points)
-    : isHeld || hasOne
-      ? { res: resultOf(first), solution: first }
+    : own && (isHeld || !standingOf(own.items ?? []).misses.length)
+      ? { res: own, solution: first }
       : atValues(choice, (design) => amongPoints(design, true));
   return solution ? amongPoints({ res, solution }, !isHeld && !isTrial) : res;
 }
