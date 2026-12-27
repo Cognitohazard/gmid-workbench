@@ -3,7 +3,8 @@
 // (search.ts) and the voltages that follow from known sizes (fromsizes.ts) both read and change it. Zero DOM.
 
 import { isTyped } from './depends';
-import { namesOf } from '../expr';
+import { namesOf, nodeOfName } from '../expr';
+import { flatCircuit, isDrainsOnly, wireAt } from './flat';
 import {
   OWN_DEVICE,
   PATH_SEP,
@@ -398,6 +399,9 @@ export function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unkno
   const { tree } = ctx.run.circuit;
   const { wires } = u.range;
   const level = tree.levels.get(u.path);
+  const node = ctx.run.options.cornerCheck ? nodeOfName(u.p.name) : undefined;
+  const needsFeedback =
+    level && node && isDrainsOnly(flatCircuit(tree.levels.values()), wireAt(level, node));
   return {
     path: [],
     unknown: u.p.name,
@@ -415,6 +419,7 @@ export function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unkno
     searched: [u.lo, u.hi],
     stage: stageOf(u),
     ...(ctx.run.asked.circuit ? { circuit: ctx.run.asked.circuit } : {}),
+    ...(needsFeedback ? { needsFeedback } : {}),
     ...(also.length
       ? {
           given: also.map((o) => ({

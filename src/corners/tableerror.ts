@@ -6,6 +6,7 @@
 //
 // Pure; zero DOM.
 
+import { sameCondition } from '../condition';
 import type { ConditionKey, DeviceTable } from '../types';
 import {
   hasDesign,
@@ -17,6 +18,8 @@ import {
 } from '../sheet';
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
+import { heldNodes, movedNodes } from '../sheet/loose';
+import { weakValues } from '../sheet/weak';
 import {
   changeWith,
   errorOf,
@@ -36,8 +39,15 @@ import {
   type ReadBetween,
   type TableError,
 } from '../sheet/tableshift';
+import type { HeldDesign } from '../sheet/held';
 import { heldAt, type HeldOptions } from './held';
-import type { CharacterizedDevice, ConditionRun, DeviceLookup } from './index';
+import {
+  designAt,
+  openDesignAt,
+  type CharacterizedDevice,
+  type ConditionRun,
+  type DeviceLookup,
+} from './index';
 
 export { noErrors } from '../sheet/tableerror';
 export type { CheckTableError, PointTableErrors, TableErrorOf } from '../sheet/tableerror';
@@ -78,6 +88,12 @@ export function tableErrors(
     partly: true,
   });
   const isWhole = hasDesign(sized.result?.items ?? []);
+  const { settings } = options;
+  // A bias that follows would hide an error of its own transistor.
+  const heldStill = ({ written, sized }: HeldDesign): HeldDesign =>
+    designAt(written, sized, primaryDevice, key, deviceOf, settings, { gatesStay: true });
+  const open = ({ written, sized }: HeldDesign): HeldDesign =>
+    openDesignAt(written, sized, primaryDevice, key, deviceOf, settings);
   const asked = run.points.filter(
     ({ rangeEnd }) =>
       options.points === undefined || (options.points === 'centre') === (rangeEnd === undefined),
@@ -86,7 +102,19 @@ export function tableErrors(
     const at = rangeEnd === undefined ? {} : { rangeEnd };
     if (!design || !(isWhole || verdict?.notCompared)) return { ...at, ...noErrors('no-design') };
     const point = pointOf(run, rangeEnd);
-    return { ...at, ...(point ? errorsAt(design, point) : noErrors('no-answer')) };
+    if (!point) return { ...at, ...noErrors('no-answer') };
+    const isDesignPoint = rangeEnd === undefined && sameCondition(key, base);
+    const held = isDesignPoint ? heldNodes(heldStill(design)) : undefined;
+    const noted = new Set(held?.loose.map(({ node }) => node));
+    const weak = isDesignPoint ? weakValues(open(design), noted) : [];
+    const moved = movedNodes(design, point);
+    return {
+      ...at,
+      ...errorsAt(design, point),
+      ...(held && { held }),
+      ...(weak.length ? { weak } : {}),
+      ...(moved.length ? { moved } : {}),
+    };
   });
 }
 

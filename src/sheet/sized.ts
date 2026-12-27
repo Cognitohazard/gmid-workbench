@@ -131,15 +131,28 @@ const givenIn = ({ values = {}, sizing, blocks = [] }: DesignPoint): unknown => 
   blocks.map(givenIn),
 ];
 
+/** What a sized design is held for. */
+export interface HoldOptions {
+  /** The value of the sheet that gets other numbers. */
+  readonly moves?: string;
+  /** Each gate that nothing in the sheet drives stays at its voltage of the design point. Without it, the gate
+   *  moves so that its transistor keeps its current. */
+  readonly gatesStay?: boolean;
+}
+
 /** The sized design that `base` reports for `sheet`: for another condition, for an end of its range, or for
- *  other numbers of its value `moves`. */
-export function sizedDesign(sheet: LinedSheet, base: DesignPoint, moves?: string): SizedHardware {
+ *  other numbers of one of its values. */
+export function sizedDesign(
+  sheet: LinedSheet,
+  base: DesignPoint,
+  options: HoldOptions = {},
+): SizedHardware {
   const origin = structureOrigin(sheet);
   let plans = PLANS.get(origin);
   if (!plans) PLANS.set(origin, (plans = new Map()));
-  const key = JSON.stringify([moves, givenIn(base)]);
+  const key = JSON.stringify([options, givenIn(base)]);
   let plan = plans.get(key);
-  if (!plan) plans.set(key, (plan = planOf(sheet, base, moves)));
+  if (!plan) plans.set(key, (plan = planOf(sheet, base, options)));
   const out = withSizes(sheet, base, plan);
   const form = JSON.stringify(out.doc, (_, x: unknown) => (Number.isFinite(x) ? 0 : x));
   const first = plan.designs.get(form);
@@ -167,7 +180,7 @@ const NOT_A_SIZE: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
 
 const isSizeKey = (key: string | undefined): boolean => key === 'W' || key === 'L';
 
-function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
+function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: HoldOptions): Plan {
   const all = new Relations(sheet);
   const { tree, nodes, driven, placed } = all;
   const levels = [...tree.levels.values()];
@@ -416,7 +429,8 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
   for (const { key, on } of gates.sort((a, b) => last(a) - last(b))) {
     if (!counted.choices) break;
     if (plan.still.has(key)) continue;
-    if (!on.some(({ path }) => adds(plan.currents, path))) adds(plan.still, key);
+    const keepsOne = !gatesStay && on.some(({ path }) => adds(plan.currents, path));
+    if (!keepsOne) adds(plan.still, key);
   }
 
   // --- the typed currents that keep their number ---

@@ -32,6 +32,7 @@ import {
   blockPath,
   childPath,
   nodesOn,
+  regionRequirement,
   type DeviceNodes,
   type SheetElement,
 } from './types';
@@ -241,6 +242,25 @@ export interface FlatCircuit {
 export const namesNodes = ({ devices, halfWired, elements, unsupported }: FlatCircuit): boolean =>
   devices.length + halfWired.length + elements.length > 0 ||
   unsupported.some(({ nodes }) => nodes.length > 0);
+
+/** Whether only the drains of transistors in saturation meet at a node, beside parts that carry no current and ideal
+ *  current sources. Only output resistances then hold its voltage. */
+export const isDrainsOnly = ({ devices, elements }: FlatCircuit, wire: string): boolean => {
+  const at = devices.filter(
+    ({ line, on: { d, g, s } }) => !line.capacitor && !line.off && [d, g, s].includes(wire),
+  );
+  return (
+    at.length > 0 &&
+    at.every(({ on, line }) => {
+      const isDrainAlone = on.d === wire && on.g !== wire && on.s !== wire;
+      return isDrainAlone && regionRequirement(line)?.region === 'saturation';
+    }) &&
+    elements.every(
+      ({ element, from, to }) =>
+        (from !== wire && to !== wire) || element.kind === 'I' || element.kind === 'C',
+    )
+  );
+};
 
 /** The blocks whose sheet is missing, by path, each with the nodes that its ports are on. */
 export const blocksWithoutSheet = (levels: Iterable<Level>): { path: string; nodes: string[] }[] =>

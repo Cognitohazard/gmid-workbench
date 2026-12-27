@@ -355,6 +355,8 @@ export interface SearchData {
   readonly nested?: { readonly inner: string; readonly swapped?: true };
   /** For a node voltage of a circuit with fixed sizes: the required voltages that it has to agree with. */
   readonly held?: readonly HeldVoltage[];
+  /** For a node voltage of a circuit with fixed sizes: only output resistances hold it (isDrainsOnly). */
+  readonly needsFeedback?: true;
 }
 
 /** What a search that found no solution read: the two ends of the stretch it searched, and how it

@@ -633,8 +633,8 @@ export class Calculation {
   }
 
   /** Every quantity with the searched values at `trial`. Only what depends on a value that differs
-   *  from the ones of `from` is calculated again. */
-  run(trial: Trial, from?: Pass): Pass {
+   *  from the ones of `from` is calculated again. `typed` has other numbers in place of typed ones. */
+  run(trial: Trial, from?: Pass, typed: Trial = {}): Pass {
     const { steps, levels } = this.order;
     const values: (number | undefined)[] = from ? [...from.values] : new Array(levels.length);
     const moved = new Uint8Array(levels.length);
@@ -654,7 +654,11 @@ export class Calculation {
         case 'param':
           return put(
             step.cell,
-            this.param(step, trial, this.typed.get(step.level)?.get(step.name)),
+            this.param(
+              step,
+              trial,
+              own(typed, `${step.level}${step.name}`) ?? this.typed.get(step.level)?.get(step.name),
+            ),
           );
         case 'expression': {
           const v = this.held.withheld?.has(step.id)

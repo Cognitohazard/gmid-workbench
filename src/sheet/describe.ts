@@ -1024,10 +1024,14 @@ function tableCanHelp(d: SearchData & NoSolutionRead, law: Law): boolean {
   return distance(law, end) <= isNear;
 }
 
+/** The advice about a node that only output resistances hold. */
+export const ADD_FEEDBACK = t`Add feedback.`;
+
 /** What the designer can change where no value of a sheet file is found, and undefined where the reason
  *  names no one change. Where the search held other voltages at trial values, these can be what took a
  *  transistor past the end of its table, so a wider table is no advice. */
 function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line | undefined {
+  if (d.needsFeedback) return ADD_FEEDBACK;
   if (d.ended.kind === 'flat') return undefined;
   if (d.direction?.shown)
     return smallerGates(d.direction.currentSource?.takes, [], d.direction.source, ref);
@@ -3140,7 +3144,8 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
     case 'no-point': {
-      const { direction, outside } = c.data;
+      const { members, direction, outside } = c.data;
+      if (members.some(({ needsFeedback }) => needsFeedback)) return ADD_FEEDBACK;
       if (outside) {
         const { device, quantity, held, asked } = outside;
         const isBelow = asked < held[0];

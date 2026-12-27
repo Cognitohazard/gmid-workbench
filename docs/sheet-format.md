@@ -1043,7 +1043,7 @@ A gate that no transistor drives follows the way in which you give its voltage:
 | `find` | It moves so that its transistor keeps its current. A bias circuit with a constant reference current does this. |
 | driven by [`feedback`](#a-loop-outside-the-sheet-feedback) | It moves so that the loop keeps its node at the required voltage. |
 
-If no `feedback` holds a required voltage, the gate that set it stays, and the voltage moves. The result then says so.
+If no `feedback` holds a required voltage, the gate that set it stays, and the voltage moves. The result then says so, and [`tableErrors`](#values-that-small-errors-move-far) says if only output resistances hold the node.
 
 ### Process corners and temperatures
 
@@ -1062,6 +1062,41 @@ A critical requirement that misses by less than its table error makes the verdic
 A requirement that fails takes a wider estimate between two stored lengths, and so does a proof. A real device can change its behaviour between two lengths, and the stored curves do not show it. So the error of the same number can be larger where its requirement fails.
 
 A proof that the design has no operating point must also hold with the table error. The smallest miss in the range of the searched value has to be larger than this error. The error of a proof adds the errors of transistors at two voltages too, because nothing shows that they cancel. If the error is not known, the proof does not count, and the verdict is undetermined. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
+
+## Values that small errors move far
+
+A design can meet every requirement while a small error in one current or in one typed number moves it far. `tableErrors` reports such values beside the table errors. They change no verdict.
+
+### A node that only output resistances hold
+
+Take a common-source stage with a current source as its load. You require `V(out)` to be 0.9 V, and the tool finds the gate voltage that gives it. Only the output resistances of the two transistors hold this node. On sky130, 1 % more current in one of them moves `V(out)` by 52 mV. Such a node needs a feedback loop, which you state in [`feedback`](#a-loop-outside-the-sheet-feedback).
+
+The tool takes the drain current of each transistor 1 % larger, one after the other. The sizes stay, and so does each gate voltage that no transistor and no loop drives. The small-signal circuit at zero frequency then gives how far each node moves. A node is reported if it moves by more than 10 mV and more than half of this follows from output conductances. If one cause moves several nodes, only one of them is reported.
+
+In a telescopic OTA, a cascode transistor leaves saturation long before the error reaches 1 %. The tool then reports this transistor and the error that takes it there, for example 0.2 %. It also reports this error for every other transistor that moves the node.
+
+At another condition, the tool reports each required voltage that has moved by more than 10 mV for the same reason.
+
+### Typed values that fix a design only weakly
+
+Two typed values can say almost the same thing. In a current mirror, the ratio of the widths and the ratio of the currents are almost equal. Only the output conductances make up for the difference. If you type the ratio and both currents, 1 % of one of them can move the gate voltage by 100 mV. It is better to type the gate voltage in place of one of the three.
+
+The tool takes each typed number 1 % larger, one after the other, and follows the design along the slopes of its relations. It reports a node of the sheet that moves by more than 50 mV, or an open width that changes by more than 1.5 times. The nodes and the widths inside a block are not reported. A typed voltage counts only if a node moves more than twice as far as this voltage does.
+
+The typed numbers are those of the design. In a sheet that has its numbers in place, only the entries of `params` count as typed.
+
+### These values in a script
+
+The result of `tableErrors` at a point has these keys:
+
+| Key | Where it stands | Meaning |
+|---|---|---|
+| `held.nodes` | the design point | how far each transistor moves each node, and the share of the output conductances |
+| `held.loose` | the design point | the nodes that only output resistances hold |
+| `weak` | the design point | the values that the typed numbers fix only weakly, each with the numbers that move it |
+| `moved` | another condition or a range end | the required voltages that have moved, with both voltages |
+
+`looseText`, `movedText` and `weakText` give the sentence for each of them. In a script, `sheetFile.setFeedback` states a loop, and `sheetFile.typeInPlace` types a value in place of another one.
 
 ## Sweeps
 

@@ -161,8 +161,13 @@ import {
 import { verdictOver, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
 import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
-import { sizedDesign, withNominalRange, type SizedHardware } from '../sheet/sized';
-import { holdDesign, type HeldDesign } from '../sheet/held';
+import {
+  sizedDesign,
+  withNominalRange,
+  type HoldOptions,
+  type SizedHardware,
+} from '../sheet/sized';
+import { holdDesign, openDesign, type HeldDesign } from '../sheet/held';
 import { unwalkedReport } from '../sheet/wiring';
 import {
   evaluateSheet,
@@ -1135,6 +1140,18 @@ export function withTableErrors(
   });
 }
 
+/** The table of a sheet at a condition, and what gives each of its devices one there. */
+const projectedAt = (
+  sheet: LinedSheet,
+  primaryDevice: CharacterizedDevice,
+  key: ConditionKey,
+  deviceOf: DeviceLookup,
+) =>
+  [
+    valuesOf(tableAt(primaryDevice, key, fingerOf(withFingers(sheet)))),
+    projectingResolver(deviceOf, key, primaryDevice),
+  ] as const;
+
 /** The design that the run `sized` gave a resolved sheet, held at a condition. */
 export const designAt = (
   sheet: LinedSheet,
@@ -1143,14 +1160,20 @@ export const designAt = (
   key: ConditionKey,
   deviceOf: DeviceLookup,
   settings: Settings | undefined,
+  options?: HoldOptions,
 ): HeldDesign =>
-  holdDesign(
-    sheet,
-    sized,
-    valuesOf(tableAt(primaryDevice, key, fingerOf(withFingers(sheet)))),
-    projectingResolver(deviceOf, key, primaryDevice),
-    settings,
-  );
+  holdDesign(sheet, sized, ...projectedAt(sheet, primaryDevice, key, deviceOf), settings, options);
+
+/** The same design at the condition that it was sized at, with its sizes open (openDesign). */
+export const openDesignAt = (
+  sheet: LinedSheet,
+  sized: SheetResult,
+  primaryDevice: CharacterizedDevice,
+  key: ConditionKey,
+  deviceOf: DeviceLookup,
+  settings: Settings | undefined,
+): HeldDesign =>
+  openDesign(sheet, sized, ...projectedAt(sheet, primaryDevice, key, deviceOf), settings);
 
 /** runConditions on a sheet already prepared — the one place a design is sized at one condition
  *  and held at the others, shared by the condition runs and the held sweep (sweepAtCondition). */
@@ -1227,7 +1250,7 @@ function heldFrom(
       },
       items,
     };
-  return withNominalRange(sizedDesign(prepared.doc, sized.result, moves), sized.result);
+  return withNominalRange(sizedDesign(prepared.doc, sized.result, { moves }), sized.result);
 }
 
 /** What one checked point of a design gives a search (PointProbe). */
