@@ -9,7 +9,7 @@ import {
   type RangeEndReport,
   type SheetBlockReport,
 } from './types';
-import { isComplete, marginReadable, type Item } from './states';
+import { marginReadable, type Item } from './states';
 
 /** Which of a run's requirements, by the key its tree of check outcomes gives them (`cs.headroom`),
  *  have a margin a reader may take (marginReadable). A run with no items reads every one. */
@@ -43,10 +43,9 @@ export const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
 };
 
 /** Whether the margins at a range end say something of the sized design there: the run of the end
- *  finished (rangeEndFinished), its verdict says what the design is, and every number is there. An
- *  end can finish and still lack a number, where another requirement fails. */
+ *  finished (rangeEndFinished), and its verdict says what the design is. An end that fails a requirement can
+ *  still lack the number of another one, which then has no margin (readableIn). */
 export const endMeasured = (e: RangeEndReport): boolean => {
   const v = e.verdict?.verdict;
-  const isRead = v === 'compliant' || v === 'non-compliant' || v === 'borderline';
-  return rangeEndFinished(e) && isRead && isComplete(e);
+  return rangeEndFinished(e) && (v === 'compliant' || v === 'non-compliant' || v === 'borderline');
 };

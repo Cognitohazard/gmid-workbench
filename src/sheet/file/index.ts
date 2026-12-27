@@ -121,4 +121,5 @@ export {
   type ReadableName,
 } from './reads';
 export { readEquation, readRequirement, readTyped, type Refused } from './typed';
+export { isWholeCount, wholeFingers, type FingersOf, type Stays, type WholeFingers } from './whole';
 export { writeDesign, writeProject, writeSheet } from './write';

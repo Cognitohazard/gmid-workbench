@@ -73,9 +73,7 @@
       ? missedIn(other.design)
       : [],
   );
-  const why = $derived(
-    other.design && !open && !missed.length ? whyNot(other.design, bench.primary) : undefined,
-  );
+  const why = $derived(other.design && !open && !missed.length ? whyNot(other.design) : undefined);
   /** How the verdict reads with the other version, up to its reason. */
   const changeWith = (v: DesignVerdict): string => {
     const { verb, word } = verdictClause(v);

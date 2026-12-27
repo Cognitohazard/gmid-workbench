@@ -84,12 +84,20 @@ export const RESULTS: Readonly<Record<string, RequirementResult>> = {
   T0: {
     atDesign: point('50.61 dB', '+91 %'),
     worst: { ...point('36.72 dB', '−61 %', false), whereHtml: 'supply 1.62 V, load current 10 mA' },
+    withoutHtml: [],
   },
-  PM: { atDesign: point('57.47 °', '+28 %') },
+  PM: { atDesign: point('57.47 °', '+28 %'), withoutHtml: [] },
   err: {
     atDesign: point('3.125 mV', '+79 %'),
     worst: { ...point('10.35 mV', '+31 %'), whereHtml: 'load current 100 µA' },
+    withoutHtml: [],
   },
-  I_q: { atDesign: point('60.84 µA', '+24 %') },
-  headroom: { atDesign: { ...point('3.859 mV', '−46 mV', false), partHtml: 'M9' } },
+  I_q: {
+    atDesign: point('60.84 µA', '+24 %'),
+    withoutHtml: ['supply 1.62 V', 'supply 1.98 V', 'load current 100 µA'],
+  },
+  headroom: {
+    atDesign: { ...point('3.859 mV', '−46 mV', false), partHtml: 'M9' },
+    withoutHtml: [],
+  },
 };

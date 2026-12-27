@@ -160,7 +160,7 @@
   };
   /** What a row reports: the check that binds at the design point, where its margin was read
    *  there (pointCheck), and the range end that fails worst, else the one that misses worst within its table
-   *  error, else the first with no verdict that passes. An end that fails on a width alone repeats the design point, so the row leaves it out. */
+   *  error, else the first that misses without a margin, else the first with no verdict that passes. An end that fails on a width alone repeats the design point, so the row leaves it out. */
   const rowPoints = (r: ConditionRun) => {
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
@@ -170,7 +170,10 @@
       .sort(
         (x, y) => Number(isNear(x.pt)) - Number(isNear(y.pt)) || x.at!.marginPct - y.at!.marginPct,
       );
-    return { centre: pointCheck(r, 0), end: failing[0] ?? ends[0] };
+    return {
+      centre: pointCheck(r, 0),
+      end: failing[0] ?? ends.find((e) => misses(e.pt)) ?? ends[0],
+    };
   };
   /** Whether a row's own point has no margin to report, so that the row gives the reason. */
   const unread = (r: ConditionRun): boolean => !passes(r.points[0]) && !pointCheck(r, 0);

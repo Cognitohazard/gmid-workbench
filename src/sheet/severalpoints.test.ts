@@ -24,6 +24,7 @@ import { runSheet } from './index';
 import { table } from './library.fixtures';
 import { pointsText, type PointsText } from './pointstext';
 import { typedTexts } from './quantity';
+import { withoutLengthNotes } from './trial.fixtures';
 import type { ListedPoint, SheetResult } from './types';
 
 const n = ekvTable();
@@ -908,7 +909,7 @@ describe('a circuit with several operating points', () => {
       const errorsOf = (end?: string) => errors.find(({ rangeEnd }) => rangeEnd === end);
       expect(first[0].result!.verdict).toMatchObject({ verdict: 'compliant', notCompared: true });
       expect(withTableErrors(lines, first, () => (_, end) => errorsOf(end))).toEqual(
-        runConditions(lines, device, [TYPICAL], pick, TYPICAL),
+        withoutLengthNotes(runConditions(lines, device, [TYPICAL], pick, TYPICAL)),
       );
     });
   });

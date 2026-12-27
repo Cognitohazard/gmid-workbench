@@ -117,6 +117,7 @@ import {
   addressOf,
   type CheckResult,
   type OtherValue,
+  type RequiredValue,
   type SheetBlockReport,
   type SheetResult,
   type SheetVar,
@@ -328,6 +329,9 @@ interface NoValue {
   readonly reading?: Reading;
   readonly values: Readonly<Record<string, number>>;
 }
+
+/** How far apart the two sides of a statement in `required` can be, as a part of the larger one. */
+const REACHED = 1e-3;
 
 /** A choice that misses its range, or a value that the circuit cannot take, as the item that it is and with the
  *  reason. */
@@ -1135,27 +1139,39 @@ export class Report {
       ...(solving?.unsearched.size ? { unsearched: Object.fromEntries(solving.unsearched) } : {}),
       ...(gate ? { structure: gate.problems } : {}),
       ...(calculated.length ? { calculated } : {}),
-      ...this.requiredAt(level),
     };
     const res = this.withReport(level, at, this.withOutcome(level, pass));
     // The numbers of a sized design are read until here, and they are no values of its result.
     const numbers = new Set(place.params.flatMap((p) => (p.isNumber ? [p.name] : [])));
     const values = Object.entries(res.values).filter(([name]) => !numbers.has(name));
-    const out = { pass, at, res: { ...res, values: Object.fromEntries(values) } };
+    const out = {
+      pass,
+      at,
+      res: { ...res, values: Object.fromEntries(values), ...this.requiredAt(level, res) },
+    };
     this.levels.set(path, out);
     return out;
   }
 
-  /** What the entries in `required` of a level come to (SheetResult.required). */
-  private requiredAt(level: CircuitLevel): Pick<SheetResult, 'required'> {
+  /** What the entries in `required` of a level come to (SheetResult.required) in its report. */
+  private requiredAt(
+    level: CircuitLevel,
+    { structure, solve, imposed }: SheetResult,
+  ): Pick<SheetResult, 'required'> {
     const { at, path } = level;
-    if (isLine(at) || !at.required) return {};
+    const stated = isLine(at) ? undefined : (at.statedRequired ?? at.required);
+    if (isLine(at) || !stated) return {};
     const values = valuesAt(this.pass, path);
     const scope = sheetScope(this.pass.of.circuit.tree, level, values);
-    const required = Object.entries(at.required).flatMap(([name, right]) => {
+    // The tolerance that a search leaves is no part of a required zero.
+    const hasSettled = !structure && !imposed && (solve?.kind ?? 'settled') === 'settled';
+    const required = Object.entries(stated).flatMap(([name, right]): RequiredValue[] => {
       const [a, b] = [name, right].map((x) => evalScalar(x, values, scope, () => {}, name) ?? NaN);
       const difference = a - b;
-      return Number.isFinite(difference) ? [{ name, value: a, required: b, difference }] : [];
+      if (!Number.isFinite(difference)) return [];
+      const isClose = Math.abs(difference) <= REACHED * Math.max(Math.abs(a), Math.abs(b));
+      const isSearched = hasSettled && at.required?.[name] === right;
+      return [{ name, value: a, required: b, difference, isReached: isSearched || isClose }];
     });
     return { required };
   }

@@ -1227,7 +1227,9 @@ function tableErrorLines({ relation }: SearchData, r: TableErrorReason): Line[] 
 }
 
 /** Which transistors are read between two stored lengths. */
-const betweenLengthsLines = (lengths: TableErrorReason['lengths']): Line[] =>
+export const betweenLengthsLines = (
+  lengths: readonly Pick<ReadBetween, 'device' | 'at' | 'points'>[],
+): Line[] =>
   groupsOf(lengths).map(([[{ at, points }], devices]) => {
     const [l, a, b] = [at, ...points].map((x) => quantityText(x, 'm'));
     const parts =
@@ -1281,10 +1283,13 @@ function noErrorLines(gap: ProofGap | undefined): Line[] {
   }
 }
 
-/** The reads at each length, with their transistors. */
-function groupsOf(lengths: TableErrorReason['lengths']) {
-  const by = new Map<number, TableErrorReason['lengths'][number][]>();
-  for (const read of lengths) by.set(read.at, [...(by.get(read.at) ?? []), read]);
+/** The reads at each length and between the same stored ones, with their transistors. */
+function groupsOf<R extends Pick<ReadBetween, 'device' | 'at' | 'points'>>(lengths: readonly R[]) {
+  const by = new Map<string, R[]>();
+  for (const read of lengths) {
+    const id = [read.at, ...read.points].join();
+    by.set(id, [...(by.get(id) ?? []), read]);
+  }
   return [...by.values()].map((reads) => [reads, reads.map((r) => r.device)] as const);
 }
 
