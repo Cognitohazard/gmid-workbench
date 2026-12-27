@@ -44,6 +44,7 @@ import {
   factorText,
   fieldAt,
   fieldsOf,
+  isFinger,
   ownName,
   isDrainHeld,
   resultsOf,
@@ -93,7 +94,8 @@ import {
   withoutUnread,
   type Pair,
 } from './pair';
-import { readSheet } from './read';
+import { withFingersKept } from './keptfingers';
+import { fingerToFind, readSheet } from './read';
 import { lineReader } from './reads';
 import { factorIn, without, withoutFollowers, withoutStatement } from './remove';
 import type { EntryPath } from './text';
@@ -372,7 +374,11 @@ function withTyped(pair: Pair, path: EntryPath, text: string): Pair | Refused {
   const field = fieldAt(sheet, path) ?? valueField(sheet, path);
   if (!field) return withKey(pair, path, typed);
   if (typed === '') return withoutNumber(pair, path);
-  if (typed === FIND) return withFind(pair, path, field);
+  if (typed === FIND) {
+    const of = at(sheet, [...path.slice(0, 2), 'name']);
+    if (isFinger(path)) return { refused: fingerToFind(of === undefined ? '' : String(of)) };
+    return withFind(pair, path, field);
+  }
   const read = readNumber(typed, unitsAt(pair, path, field));
   if ('refused' in read) return read;
   if ('expression' in read) return withExpressionAt(pair, path, read.expression);
@@ -424,6 +430,8 @@ function withoutNumber(pair: Pair, path: EntryPath): Pair {
   const { param, paramAt, address, by, held } = statedAt(pair, path);
   const [list, name, key] = path;
   const { value: _, ...others } = held;
+  // A transistor without a finger width of its own has that of the sheet, also where it read a choice.
+  if (isFinger(path)) return withoutStatement(pair, path);
   if (param) {
     // A choice that nothing reads and that has no number says nothing.
     if (list === 'params' && param.owner === 'choice' && readsOf(sheet, address) === 0)
@@ -790,7 +798,7 @@ export function untie(pair: Pair, indices: readonly number[]): Change {
     };
     for (let key = twice(); key; key = twice()) next = without(next, ['transistors', i, key]);
   }
-  return changed(pair, next, ['transistors']);
+  return changed(pair, withFingersKept(pair, next, true), ['transistors']);
 }
 
 /** The transistor and the quantity that a statement is about, where it is one of a transistor of the

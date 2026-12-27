@@ -12,14 +12,8 @@ import {
   type Part,
   type SheetElement,
 } from '@gmid/mostab-core';
-import { idOf, nodeRowId, type FieldView } from './filefields';
-import {
-  noValueWords,
-  type FileRows,
-  type Item,
-  type OutsideRow,
-  type ShownValue,
-} from './filerows';
+import { idOf, nodeRowId, type FieldView, type Item } from './filefields';
+import { noValueWords, type FileRows, type OutsideRow, type ShownValue } from './filerows';
 import type { FileValues } from './filevalues';
 import { escapeHtml, htmlPlain } from './labels';
 

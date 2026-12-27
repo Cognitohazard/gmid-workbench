@@ -758,6 +758,8 @@ equations, which are [typed as lines](#the-lines-of-a-sheet-with-a-circuit). The
 these groups:
 
 - `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
+  Under W stands [the number of fingers](#the-finger-width-of-a-sheet-with-a-circuit), for example
+  `9.6 × 1 µm`.
   Transistors that take their sizes from one another stand together, under `matched pair`,
   `current mirror` or the like. The cascodes on a mirror do not set the ratio of its currents, so they
   stand under `cascodes`. Where the connections show no reason, the words are `same size`, or
@@ -1059,6 +1061,44 @@ the core). These rules hold:
 
 Below a panel width of 64 rem, the groups stand in one column: the requirements, the right column, and
 then the equations. In a narrow group, the numbers of a transistor stand under its fields.
+
+### The finger width of a sheet with a circuit
+
+The finger width of a transistor selects its table, as [the sheet format](sheet-format.md#the-finger-width)
+tells. The Design tab shows it only where there is something to choose. With tables of one finger width,
+only the number of fingers stands under each W.
+
+**With tables of several finger widths, the sheet has one field and a column** (`fingerrows.ts`):
+
+- `finger width` stands in the heading of `Transistors`. It is left to set while it is empty and a transistor
+  needs it. Its list has the loaded widths, with the types that have a table, such as `1 µm NMOS, PMOS`.
+- The column `finger` shows the finger width that each transistor follows, in grey with a dotted line. A click
+  makes it a field for a transistor that differs (`FingerField.svelte`). The field goes when you empty it, and
+  the transistor then follows the sheet again.
+- A transistor that matches another one, such as M2 of a pair, has nothing in this column, because it takes the
+  finger width of its partner.
+- A field takes a number, the finger width of another transistor, such as `M1.Wf`, or the name of a choice.
+- The field and the column also show with tables of one width, where the sheet states another one. No
+  transistor on such a width is calculated, so you need the field to correct it.
+
+**Each problem of a finger width stands at its place:**
+
+- A width without a table makes the field red. The message names the transistors, the widths that are loaded for
+  them, and what to do. It stands at the field that gives the width.
+- A transistor in a block has no field, because it follows the finger width of the sheet. Its message stands
+  under the row of the block and leads to the field of the sheet. Where that field has a message too, the line
+  under the title names only the field, because one number corrects both.
+- A `!` after the number of fingers tells that W is less than one finger. A click opens the reason.
+- A `!` after the name of a group, such as `matched pair`, tells that its transistors have different finger
+  widths. A click opens the reason.
+
+These places outside the rows have the finger width too:
+
+- On the canvas, the field stands above the drawing.
+- Beside the voltages there is no field. The name in the line under the title opens `Rows` with the cursor in it.
+- A transistor in the Viewer has the row `finger` under L, with the same field.
+- The Picker has the field `finger width` as the last one of the specification, because a library sheet states
+  none. The search uses it for each sheet, and `Open` gives it to the design.
 
 ### The canvas of a sheet with a circuit
 
@@ -2292,7 +2332,8 @@ The columns of the table are the other design, `now` and `difference`. The rows 
   columns stand one below the other.
 - `choices` has everything else that differs, such as a length, a limit or a component. Transistors with
   the same difference share one row, as in `L of M3, M4`. A tie says `as M1`, as in the rows of the
-  Design tab. Every entry of the two sheets that differs has a row (`differences.ts`).
+  Design tab. A transistor without a finger width of its own shows the one that it follows. Every entry of the
+  two sheets that differs has a row (`differences.ts`).
 - `Verdict` has the word of each design in its colour, and it is the verdict that the design has when it is open.
   It says `calculating` while that design is calculated, and while the verdict
   [waits for the table error](#the-checks-and-the-verdict).
@@ -2494,8 +2535,8 @@ These things go with the new sheet until the page loads again:
   the netlist draws, such as `! Fingers differ from the netlist: nch`. [The sheet format](sheet-format.md#the-finger-width)
   says how near the two finger widths have to be. The numbers of the sheet are then not those of the
   netlist. A click opens both widths and what to do. The line goes when a table for such fingers is
-  loaded. On the canvas it stands above the drawing. Without this line, the finger width of the tables
-  is taken into the sheet as a value, and it stands under `Other values`.
+  loaded. On the canvas it stands above the drawing. Without this line, the sheet takes the finger width of
+  the netlist.
 - Details lists the lines that were not read under `Not read`. What the reader says about the other lines
   follows under the name of the file, and the label of the tab counts both. These notes never open the
   screen of the import, because no answer to them is needed.

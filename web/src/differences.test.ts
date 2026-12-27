@@ -135,6 +135,26 @@ describe('what differs between two sheets', () => {
         "transistor: finger width | – | 1 µm",
       ]
     `);
+    // One that states none has that of the sheet, or that of the transistor that it matches.
+    const apart = between(
+      changed(ota, ['Wf', 1e-6]),
+      changed(ota, ['Wf', 1e-6], ['transistors/in/Wf', 4e-6], ['transistors/ldr/Wf', 1e-6]),
+    );
+    expect(apart.map(inLine)).toMatchInlineSnapshot(`
+      [
+        "transistor: finger width of in | 1 µm | 4 µm | +300 %",
+        "transistor: finger width of ldr | – | 1 µm",
+      ]
+    `);
+    const matched = between(
+      changed(ota, ['Wf', 1e-6], ['transistors/in/Wf', 4e-6]),
+      changed(ota, ['Wf', 1e-6], ['transistors/in/Wf', 4e-6], ['transistors/inr/Wf', 1e-6]),
+    );
+    expect(matched.map(inLine)).toMatchInlineSnapshot(`
+      [
+        "transistor: finger width of inr | as in | 1 µm",
+      ]
+    `);
     const wider = between(changed(ota, ['Wf', 1e-6]), changed(ota, ['Wf', 4e-6]));
     expect(wider.map(inLine)).toMatchInlineSnapshot(`
       [

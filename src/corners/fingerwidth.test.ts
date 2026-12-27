@@ -10,6 +10,7 @@ import { validateDeviceConditions } from '../qa';
 import { sliceGrid } from '../read';
 import { tablesAsked } from '../sheet/devices';
 import { conditionIssueText } from './describe';
+import { fingersAsked, lacksFinger } from './fingers';
 import { lineText, verdictText } from '../sheet/describe';
 import { ota, sizesOf } from '../sheet/file/circuits.fixtures';
 import { sheet as librarySheet } from '../sheet/library.fixtures';
@@ -185,6 +186,17 @@ describe('a design with transistors of two finger widths', () => {
     for (const [i, r] of runs.entries()) near(pointOf(r, 'M1').vgs!, pointOf(alone[i], 'M1').vgs!);
   });
 
+  it('keeps the finger width of a matched transistor where the sizes are held', () => {
+    // M2 states no finger width. It has that of M1, because its width reads that of M1.
+    const tables = [...NARROW, ...WIDE, ...PMOS];
+    const matched = run(with_({ M1: { Wf: 4e-6 } }, { Wf: 1e-6 }), tables, KEYS);
+    const stated = run(twoWidths, tables, KEYS);
+    for (const [i, { result }] of matched.entries()) {
+      expect(result?.values).toEqual(stated[i].result?.values);
+      expect(result?.verdict).toEqual(stated[i].result?.verdict);
+    }
+  });
+
   it('is not calculated at a condition that lacks the tables of one finger width', () => {
     const atSlow = (t: DeviceTable): boolean => conditionKeyOf(t.id).corner === 'ss';
     const runs = run(twoWidths, [...NARROW, ...WIDE.filter((t) => !atSlow(t)), ...PMOS], KEYS);
@@ -243,17 +255,13 @@ describe('which table a transistor reads', () => {
     }
   });
 
-  it('asks once for one fix, which the sheet can state where it names a finger width', () => {
+  it('asks once for a finger width that nothing states, or that names a choice without a value', () => {
     const params = [...ota().params!, { name: 'Wf_n', owner: 'choice', unit: 'm' }];
-    for (const [file, fix] of [
-      [ota(), 'Remove the tables of the other widths.'],
-      [
-        with_({}, { Wf: 'Wf_n', params }),
-        'Type the finger width of the sheet or of each transistor, or remove the tables of the other widths.',
-      ],
-    ] as const) {
+    for (const file of [ota(), with_({}, { Wf: 'Wf_n', params })]) {
       const [r] = run(file, SEVERAL);
-      expect(said(r).filter((line) => line.includes('the other widths'))).toEqual([fix]);
+      expect(said(r).filter((line) => line.includes('the other widths'))).toEqual([
+        'Type the finger width of the sheet or of each transistor, or remove the tables of the other widths.',
+      ]);
       const [verdict] = verdictText(r.result!.verdict!).map((l) => plain(lineText(l)));
       expect(verdict).toMatch(/because transistors? .* no finger width/);
     }
@@ -267,7 +275,9 @@ describe('which table a transistor reads', () => {
     ]) {
       const params = [...ota().params!, wx(first), wx(second)];
       const [r] = run(with_({ M1: { Wf: 'Wx' } }, { Wf: 1e-6, params }), SEVERAL);
-      expect(said(r)[0]).toBe('M1 has no finger width, and nch has tables for 1 µm and 4 µm.');
+      expect(said(r)[0]).toBe(
+        'M1 and M2 have no finger width, and nch has tables for 1 µm and 4 µm.',
+      );
       expect([...sizes(r)].filter(([, { W }]) => Number.isFinite(W))).toEqual([]);
       const { verdict } = r.result!;
       expect(verdict!.verdict).toBe('undetermined');
@@ -375,8 +385,11 @@ describe('what a run says of the fingers', () => {
 
   it('warns of a mirror and of a pair with two finger widths', () => {
     expect(warned({ M4: { Wf: 2e-6 } })).toEqual([text('M3', 'M4', '1 µm and 2 µm')]);
-    expect(warned({ M1: { Wf: 4e-6 } })).toEqual([text('M1', 'M2', '4 µm and 1 µm')]);
-    expect(warned({ M1: { Wf: 4e-6 }, M2: { Wf: 4e-6 } })).toEqual([]);
+    expect(warned({ M1: { Wf: 4e-6 }, M2: { Wf: 1e-6 } })).toEqual([
+      text('M1', 'M2', '4 µm and 1 µm'),
+    ]);
+    // A transistor that takes its width from another one has the finger width of that one.
+    expect(warned({ M1: { Wf: 4e-6 } })).toEqual([]);
   });
 
   it('warns of each pair of a double-balanced mixer with two finger widths', () => {
@@ -465,6 +478,47 @@ describe('what a run says of the fingers', () => {
         'describes wider transistors. Give them a narrower finger, or load a table for one.',
       'ldr and ld are narrower than one finger of the table pch, 40 µm. The table describes wider ' +
         'transistors. Give them a narrower finger, or load a table for one.',
+    ]);
+  });
+});
+
+describe('the finger width that each transistor asks for', () => {
+  const asked = (file: FileSheet, tables: readonly AnyTable[]) => {
+    const { own, deviceOf } = bench(tables);
+    return new Map(fingersAsked(linesOf(file), own, deviceOf).map((a) => [a.transistor, a]));
+  };
+  const tables = [...NARROW, ...WIDE, ...PMOS];
+
+  it('has what states it, and the widths that are loaded for its device', () => {
+    const all = asked(with_({ M1: { Wf: 4e-6 } }, { Wf: 1e-6 }), tables);
+    const [n, p] = [
+      { device: 'nch', type: 'n', loaded: [1e-6, 4e-6] },
+      { device: 'pch', type: 'p', loaded: [1e-6] },
+    ];
+    expect([...all.values()]).toEqual([
+      { transistor: 'M1', ...n, finger: 4e-6, by: 'M1' },
+      { transistor: 'M2', ...n, finger: 4e-6, by: 'M1' },
+      { transistor: 'M3', ...p, finger: 1e-6, by: '' },
+      { transistor: 'M4', ...p, finger: 1e-6, by: '' },
+      { transistor: 'M5', ...n, finger: 1e-6, by: '' },
+    ]);
+    expect(asked(ota(), tables).get('M5')).toEqual({ transistor: 'M5', ...n });
+  });
+
+  it('leaves out a transistor whose device is not loaded', () => {
+    expect([...asked(ota(), NARROW).keys()]).toEqual(['M1', 'M2', 'M5']);
+  });
+
+  it('gives a transistor no table where none is of its finger width, or where several are left', () => {
+    const without = (file: FileSheet, loaded: readonly AnyTable[]): string[] =>
+      [...asked(file, loaded).values()].filter(lacksFinger).map((a) => a.transistor);
+    expect(without(ota(), tables)).toEqual(['M1', 'M2', 'M5']);
+    expect(without(ota(), [...NARROW, ...PMOS])).toEqual([]);
+    expect(without(with_({}, { Wf: 1.0005e-6 }), tables)).toEqual([]);
+    expect(without(with_({}, { Wf: 4e-6 }), tables)).toEqual(['M3', 'M4']);
+    const params = [...ota().params!, { name: 'Wf_n', owner: 'choice', unit: 'm' }];
+    expect(without(with_({ M5: { Wf: 'Wf_n' } }, { params }), [...NARROW, ...PMOS])).toEqual([
+      'M5',
     ]);
   });
 });

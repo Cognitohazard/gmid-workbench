@@ -324,7 +324,13 @@ If the sheet and the design state more than the circuit can take, the result nam
 
 A process gives slightly different currents per micron to a narrow finger and to a wide one. A table is made with one finger width, and `Wf` says which one a transistor uses.
 
-Write `Wf` on a transistor, or once for the whole sheet or design. The tool uses the one of the transistor first, then the one of the nearest sheet around it. It can be a number, the name of a choice, or the finger width of another transistor, such as `"M1.Wf"`.
+Write `Wf` on a transistor, or once for the whole sheet or design. It can be a number above 0, the name of a choice, or the finger width of another transistor, such as `"M1.Wf"`. The tool takes the first one of these that is there:
+
+1. the finger width of the transistor itself
+2. the finger width of the transistor that it matches
+3. the finger width of the nearest sheet around it
+
+`M2` matches `M1` if both are on one device and the width of `M2` reads the width of `M1` and of no other transistor, such as `2*M1.W`. If `M2` states no width, its operating point counts in the same way, such as `M1.gm_id`. So you write the finger width of a matched pair or of a mirror once.
 
 If only one finger width is loaded for a device, you can leave out `Wf`. If tables of several finger widths are loaded, the tool needs `Wf`. It reads only the table of that width, and never one of a near width.
 

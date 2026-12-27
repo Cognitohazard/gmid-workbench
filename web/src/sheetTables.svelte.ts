@@ -5,6 +5,8 @@
 
 import {
   boundForRun,
+  fingersAsked,
+  isFingerProblem,
   lengthsBetween,
   namesOnTable,
   typedOutside,
@@ -115,17 +117,17 @@ export function sheetTables(o: {
       });
     },
   );
-  /** The verdict as the panel reads it under the load prompt: the blocks the prompt names are
-   *  said there once, so their own sentences are not repeated here. */
+  /** Whether the load prompt names the transistor that failed, or the message at a finger width does. */
+  const isPrompted = (f: Verdict['failed'][number]): boolean => {
+    const problem = unresolvedDevice(f)?.problem;
+    if (problem && isFingerProblem(problem)) return true;
+    const hasPrompt = missingDevices.length || missingTypes.length || unchosenTypes.length;
+    return !!hasPrompt && (!!unloadedDevice(f) || problem === 'unchosen');
+  };
+  /** The verdict without the transistors that the panel names already, so that no sentence about them stands
+   *  there two times. */
   const promptedVerdict = <V extends Verdict | undefined>(v: V): V =>
-    v && (missingDevices.length || missingTypes.length || unchosenTypes.length)
-      ? ({
-          ...v,
-          failed: v.failed.filter(
-            (f) => !unloadedDevice(f) && unresolvedDevice(f)?.problem !== 'unchosen',
-          ),
-        } as V)
-      : v;
+    v && ({ ...v, failed: v.failed.filter((f) => !isPrompted(f)) } as V);
   /** The typed values that the run found outside a table where the design is sized, for the designer
    *  to correct. One that was typed again since that run waits for the next one. */
   const toCorrect = $derived(
@@ -136,16 +138,16 @@ export function sheetTables(o: {
   /** The table of a transistor of a sheet file at the condition on the screen. One that names no device
    *  reads the active one, if that has its type. */
   const tableOfTransistor = (transistor: string): AnyTable | undefined => {
-    const { transistors, Wf } =
-      'transistors' in polar.doc ? polar.doc : { transistors: [], Wf: undefined };
+    const transistors = 'transistors' in polar.doc ? polar.doc.transistors : [];
     const line = transistors.find(({ name }) => name === transistor);
     const own = openAt(transistor) ? undefined : primary;
     const device = line?.device === undefined ? own : bench.deviceOf(line.device);
-    // A finger width that has a name has its number in the result. Before that, the smallest one stands
-    // for it.
-    const sized = result?.blocks?.find(({ name }) => name === transistor)?.sizing;
-    return device && shownAt(device, refKey, Number(line?.Wf ?? Wf) || sized?.Wf);
+    // Until a finger width is set, the smallest one stands for it.
+    const asked = fingers?.find((a) => a.transistor === transistor);
+    return device && shownAt(device, refKey, asked?.finger || undefined);
   };
+  /** The finger width of each transistor of the sheet as it stands now, beside those that are loaded. */
+  const fingers = $derived(primary && fingersAsked(files.counted.lines, primary, bench.deviceOf));
   const primaryPolarity = $derived(primary?.conditions[0]?.meta.polarity?.device);
   /** Whether a device is written with the sheet's own device, or bound to one of its own. A
    *  device of neither kind was sized on the sheet's table, of the other channel type. */
@@ -184,6 +186,7 @@ export function sheetTables(o: {
     outside: toCorrect,
     held: homeRun?.result && heldNodes(homeRun.result),
     lengths: primary && { lengths: betweenLengths, keys, conditionName: condText },
+    fingers,
   });
   /** Those of this sheet's own params, whose fields carry the message. */
   const outsideFields = $derived(

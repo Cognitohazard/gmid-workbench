@@ -10,10 +10,10 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Show } from './canvas';
 import type { Drawings } from './drawaside';
 import { idOf } from './filefields';
+import { placeAt } from './fileitems';
 import {
   countedOf,
   fileRows,
-  placeAt,
   type CountedFile,
   type FileRows,
   type Known,
@@ -78,6 +78,8 @@ export interface FileHost {
   pick(transistor: number, from: string, to: string): void;
   /** Shows the field or the fields of a place that states nothing yet. */
   open(path: Path): void;
+  /** Closes the empty field that `open` showed at `path`. */
+  close(path: Path): void;
   /** Leaves the value at `path` to the tool. With `instead`, the field at that place opens, where the
    *  designer types the value that gives it. */
   find(path: Path, instead?: Path): void;
@@ -213,6 +215,8 @@ export function fileHost({
       const range = path.slice(0, -1);
       if ('pair' in change && RANGES.has(String(range.at(-1))) && !hasRange(change.pair, range))
         places.delete(idOf(range));
+      // A transistor without a finger width of its own follows another one, and its row shows which.
+      if ('pair' in change && text === '' && sheetFile.isFinger(path)) places.delete(idOf(path));
       return refused;
     },
     keepFound({ values, ...others }) {
@@ -238,6 +242,7 @@ export function fileHost({
       make(sheetFile.remove(pair, [...path, from]));
     },
     open: (path) => void places.add(idOf(path)),
+    close: (path) => void places.delete(idOf(path)),
     find(path, instead) {
       make(sheetFile.typeValue(pair, path, 'find'));
       if (!instead) return;

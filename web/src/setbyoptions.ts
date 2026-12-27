@@ -2,7 +2,8 @@
 
 import { sheetFile } from '@gmid/mostab-core';
 import { Fields } from './filefields';
-import { distinct, givenBy, inWords, itemOf, type TransistorRow } from './filerows';
+import { distinct, inWords, itemOf } from './fileitems';
+import { givenBy, type TransistorRow } from './filerows';
 import { qLabel } from './labels';
 
 const { at, statedAt } = sheetFile;

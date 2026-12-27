@@ -272,7 +272,8 @@ function lengthRootOf(file: FileSheet, index: number): number {
 /**
  * The pair in which each transistor of `indices` states its own sizes, or its own length where it takes
  * only that from another one. They start as those of the transistor that it was tied to, so the design
- * stays near the one before. A quantity that grows with the width gets the factor of the tie.
+ * stays near the one before. A quantity that grows with the width gets the factor of the tie. The finger width
+ * is kept once the whole edit is done (keptfingers.ts).
  */
 export function untied(pair: Pair, indices: readonly number[]): Pair {
   const { sheet } = pair;
@@ -280,13 +281,14 @@ export function untied(pair: Pair, indices: readonly number[]): Pair {
   let next = pair;
   const isTied = (i: number): boolean => !!widthTie(sheet, i) || lengthTie(sheet, i) !== undefined;
   for (const i of indices.filter(isTied)) {
-    const { placed, W, L, ...own } = transistorsOf(sheet)[i];
+    const { placed, W, L, Wf, ...own } = transistorsOf(sheet)[i];
     const { first, factors } = rootOf(pair, i);
     const path = ['transistors', i];
     const from = ['transistors', first];
     const kept = {
       ...(lengthTie(sheet, i) === undefined ? { L } : {}),
       ...(widthTie(sheet, i) ? {} : { W }),
+      ...(Wf === `${widthTie(sheet, i)?.of}.${FINGER}` ? {} : { Wf }),
     };
     const { region } = transistorsOf(sheet)[first];
     const shared = placed === undefined ? {} : { region };
@@ -297,13 +299,13 @@ export function untied(pair: Pair, indices: readonly number[]): Pair {
       for (const key of ['headroom', 'simplifications'] as const)
         next = withPart(next, key, path, ofPart(pair, key, from));
     }
-    for (const q of [...QUANTITIES, ...(placed === undefined ? [] : [FINGER])]) {
+    for (const q of QUANTITIES) {
       const isStated = at(filled(next), [...path, q]) !== undefined;
       const source = q === 'L' ? ['transistors', lengthRootOf(sheet, i)] : from;
       const said =
         OF_ITS_PLACE.has(q) || isStated ? undefined : statedAt(pair, [...source, q]).value;
       if (said === undefined) continue;
-      const by = isOfPoint(q) || q === FINGER ? [] : factors;
+      const by = isOfPoint(q) ? [] : factors;
       const times = by.reduce((x, factor) => x * Number(factor), 1);
       const address = `${String(own.name)}.${q}`;
       if (said === FIND || by.includes(FIND)) next = inDesign(next, address, { value: FIND });
