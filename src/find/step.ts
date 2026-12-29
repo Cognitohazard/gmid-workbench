@@ -22,7 +22,16 @@ import { marginOf, type CheckMargin } from '../sheet';
 import { compareMisses, MARGIN_PCT_CAP, sameMargin } from '../sheet/quantity';
 import { isBelowError } from '../sheet/states';
 import type { TableError } from '../sheet/tableshift';
-import { DRAWN, fadeFrom, GONE, partWay, WITH_NUMBER, type KnownShare, type Share } from './fade';
+import {
+  DRAWN,
+  fadeFrom,
+  GONE,
+  isKnown,
+  partWay,
+  WITH_NUMBER,
+  type KnownShare,
+  type Share,
+} from './fade';
 import type { LengthFound, LengthRead, LengthReasons } from './lengths';
 import type { Steps } from './places';
 import type { Reading, Readings, Values } from './readings';
@@ -542,7 +551,6 @@ export class ChoiceSearch {
       if (x !== undefined && y !== undefined && x + y > 0)
         this.#shareAt(Math.round(partWay(this.steps, a!, b!, x / (x + y))));
     }
-    const isKnown = (s: Share): s is KnownShare => s.share !== undefined;
     const [best] = this.#known()
       .filter(isKnown)
       .sort((a, b) => a.share - b.share);

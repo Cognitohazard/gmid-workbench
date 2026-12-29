@@ -37,7 +37,8 @@ export interface Share {
 }
 export type KnownShare = Required<Share>;
 
-const isKnown = (s: Share): s is KnownShare => s.share !== undefined;
+/** Whether a share has a number. */
+export const isKnown = (s: Share): s is KnownShare => s.share !== undefined;
 
 /** A place a part of the way from one to another, or beyond it. */
 export function partWay({ value, at, ratios }: Scale, a: number, b: number, part: number): number {
