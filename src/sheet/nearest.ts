@@ -12,6 +12,10 @@ import { statedCircuit, type RequiredEntry } from './statedcircuit';
 import { hasDesign, heldIn, isToJudgeBeside, type InputEnd, type Item } from './states';
 import { withDots, type SheetResult } from './types';
 
+/** How many times closer to the end the next point lies, and how many points there are. */
+const STEP = 4;
+const POINTS = 6;
+
 /** A design with another value in place of one that its sheet requires, and its result. */
 export interface DesignBeside {
   readonly value: number;
@@ -23,8 +27,8 @@ export interface DesignBeside {
 export interface NearestDesigns {
   readonly entry: RequiredEntry;
   readonly nearest: DesignBeside;
-  /** The design further inside, and half as far: by the miss, or by as much as the required value can lie inside on
-   *  tables that are off by their error, whichever is more. */
+  /** The design further inside. The first one is off by the miss, or by as much as the required value can lie inside on
+   *  tables that are off by their error, whichever is more. The others lie closer (distances). */
   readonly further: readonly DesignBeside[];
   /** The inputs that a voltage nearer to the required one would need beyond the sources. */
   readonly inputs: readonly InputEnd[];
@@ -36,15 +40,15 @@ export function nearestDesigns(
   set: Readonly<Record<string, number>>,
   items: readonly Item[],
 ): NearestDesigns | undefined {
-  const miss = items.find(isToJudgeBeside);
-  const [missed, ...more] = miss ? heldIn(miss.cause) : [];
+  const item = items.find(isToJudgeBeside);
+  const [missed, ...more] = item ? heldIn(item.cause) : [];
   // Several values that are missed together have no nearest one.
   if (!missed || more.length) return undefined;
   // The run that sizes a design holds nothing yet where it finds no operating point.
   const design = held.complete ? held : asWritten(held);
   const stated = statedCircuit(searchedCircuit(design, set));
   const entries = stated.required.filter(isOfCircuit);
-  const entry = entryOf(entries, miss!, missed);
+  const entry = entryOf(entries, item!, missed);
   if (!entry || !stated.isKnown) return undefined;
   const { value = NaN } = entry;
   const others = entries.filter((e) => e !== entry);
@@ -64,12 +68,22 @@ export function nearestDesigns(
   let nearest: DesignBeside | undefined;
   for (const part of [0, 0.1, 0.3, 1]) nearest ??= besideAt(at + by * part);
   if (!nearest) return undefined;
-  // A number can follow from the voltage itself too, which is as far off as the miss. It can turn on the way, so one
-  // point between shows it.
-  const most = Math.sign(by) * Math.max(inside, Math.abs(by));
-  const further = [most / 2, most].flatMap((d) => besideAt(nearest.value + d) ?? []);
-  return further.length === 2 ? { entry, nearest, further, inputs } : undefined;
+  // A number can follow from the voltage itself too, which is as far off as the miss.
+  const further: DesignBeside[] = [];
+  for (const d of distances(Math.max(inside, Math.abs(by)))) {
+    const next = besideAt(nearest.value + Math.sign(by) * d);
+    if (!next) return undefined;
+    further.push(next);
+  }
+  return { entry, nearest, further, inputs };
 }
+
+/** How far inside the design is calculated: `most` first, and then each time STEP times closer. A transistor turns off
+ *  near the end of a voltage. Its current falls exponentially there, so the other voltages follow the logarithm of the
+ *  distance, and a number can turn between two points that lie far apart on that scale. On tables that are off by their
+ *  error, the required voltage can lie at any distance from the end, however large the miss is. */
+const distances = (most: number): readonly number[] =>
+  Array.from({ length: POINTS }, (_, k) => most / STEP ** k);
 
 /** A sheet with another value for one that it requires. */
 const requiring = (sheet: LinedSheet, { path, name }: RequiredEntry, value: number): LinedSheet =>
