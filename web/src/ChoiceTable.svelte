@@ -16,6 +16,7 @@
     type SheetVar,
     type sheetFile,
   } from '@gmid/mostab-core';
+  import ChangeNumber from './ChangeNumber.svelte';
   import { changeIn, IF_RISES, inGroups, nextText, type Group } from './changes';
   import type { ChoiceHost } from './choiceHost.svelte';
   import { spokenRange } from './choicerange';
@@ -251,7 +252,13 @@
                   class:on={c.id === ranked}
                   class:zero={change?.size === 0}
                   data-change={c.id}
-                  >{#if change}{change.text}{:else if rows.has(name) && typeof next !== 'string'}<Why
+                  >{#if change}<ChangeNumber
+                      text={change.text}
+                      asked={{ param: name, of: { check: c.id } }}
+                      label={`${c.name} ${change.text}\u00a0% for ${label}`}
+                      isMarked={c.id === ranked}
+                      isNext={c.id !== ranked}
+                    />{:else if rows.has(name) && typeof next !== 'string'}<Why
                       text={whyText(
                         record?.why ?? rows.get(name)?.error ?? 'No change was calculated.',
                       )}

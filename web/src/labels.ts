@@ -124,6 +124,14 @@ export function nameHtml(name: string): string {
   return of === undefined ? qLabel(quantity) : `${qLabel(quantity)} ${of}`;
 }
 
+/** The same quantity of several transistors: "gm of M1, M2". */
+export function namesHtml(names: readonly string[]): string {
+  const [first, ...others] = names;
+  const { quantity } = nameParts(first);
+  const devices = others.map((name) => escapeHtml(name.slice(0, -quantity.length - 1)));
+  return [nameHtml(first), ...devices].join(', ');
+}
+
 /** The two parts of such a name: the quantity, and "of M1" or "in amp" as safe HTML. */
 export function nameParts(name: string): { readonly quantity: string; readonly of?: string } {
   const at = name.lastIndexOf('.');

@@ -1093,7 +1093,9 @@ These rules hold:
 - The Tab key goes to the first number of a row, and the left and right arrow keys go to the others. A sheet
   has many numbers, and the Tab key would otherwise stop at each one.
 - The last line of the list of a node is `type a value` where the node takes one. It opens the field.
-- The list stays inside the window. Its words wrap, and its numbers do not.
+- The list stays inside the window. Its words wrap, and its numbers do not. Where neither the room below the
+  number nor the room above it holds the list, the list takes the larger one and scrolls. So the number stays in
+  view.
 - ± and its reason stay a press of their own beside the number (`ErrorReason.svelte`), because they say how
   exact the number is and not where it comes from.
 
@@ -2279,6 +2281,41 @@ worst, and every other column at the design point. When you point at the head of
 where, for example `gain · the design point`. A click on a head orders the rows by that column. When
 the design fails and all the ranges are known, the choices that have a range come first in their group,
 because each of them can repair the design alone. The choices whose limits cross follow.
+
+**A press on a change opens the list of what moves the result** (`reasonlist.ts`), because the change alone does not
+say it. The list opens and closes like that of a calculated number, and its parts come
+[from the core](sheet-format.md#sensitivities). These rules hold:
+
+- Every change has a list, also those under `All 12 results`. In the column that orders the rows, the changes have a
+  dotted underline at rest, so that you see that they open. In the other columns it shows under the pointer and with
+  the focus.
+- The head has the result, the choice with its step and the change, for example `gain`, `L of ld, 700 nm to 1 µm` and
+  `+7.62 %`. It also names the point where that is not the design point.
+- A sentence gives the reason where one of these three forms fits (`changes.ts`). Without one, the rows stand alone.
+  - One small part of a sum: `L of ld moves only gds of ld, which is 18 % of the sum in Rout.`
+  - Two parts against each other: `A higher gm of in, inr raises the gain, but a higher gds of in lowers it almost as
+    much.` It names two rows of the list, the larger effect first. The reader can check each word in the row.
+  - One large part of a sum: `gds of in falls 18.2 %, and it is 82 % of the sum in Rout.`
+- The equations below it are those of the sheet in which the listed parts stand. Equations taller than 14rem scroll in
+  their own box, so the rows below them stay on the screen.
+- Each part has one row, the largest effect first. The row says how much the part changes. The last column is the part
+  of the change of the result that comes from this quantity. A term of a sum also has its share of the sum.
+- What changed a part is its own gm/ID, its L, its I<sub>D</sub> or a voltage. A single cause stands in grey in the row
+  of the part, as in `gm of in, inr from their ID`. It reads `mostly from` where it leaves a rest. Several causes have
+  indented rows, and so has a cause that gives less than it leaves. A voltage and a length have their two values, for
+  example `from its VDS, 540 to 538 mV`.
+- A part has a row from a tenth of the largest effect. `the rest` holds the others and what only three or more parts do
+  together, so the rows add up to the change in the head. No row reads 0.00 % for the result, because it would say
+  nothing. The exception is a larger term of a sum, whose share says why the result moves so little.
+- A voltage changes in mV or µV, as in `−35.2 µV`. Its percent would follow from the node that it is measured to, and it
+  would read 0.00 % for a change that moves an offset.
+- Transistors that match share a row. Where their changes differ only in the last digit, the row leaves that digit out.
+- While the parts are calculated, the head stands above hatched lines.
+- A result without an equation shows its two values. Where every row would read zero, the list says `Nothing in the gain
+  moves with it.` It says `No part alone moves the gain by 0.01 %.` where the gain moves with all of them together.
+- Two quantities that move the result only together share a row, for example the two currents of which the smaller one
+  gives the slew rate.
+- An edit closes the list, because its number is then of an earlier design.
 
 In a panel narrower than 44rem, each choice has three lines. The first has the name, the value and one change,
 the second has the bar, and the third has the range between its two limits. The next length stands before its
