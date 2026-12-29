@@ -1456,7 +1456,7 @@ search runs, and the ranges that are found stay after a stop. The keyboard focus
 it stays in the last row when the search ends. An edit clears the column and brings the button back. The
 verdict checks the range in `must work over` without this button.
 
-In a panel narrower than 36rem, the three parts of a row stand below one another, and each part has the name
+In a panel narrower than 40rem, the three parts of a row stand below one another, and each part has the name
 of its column.
 
 ### A length found from the requirements
