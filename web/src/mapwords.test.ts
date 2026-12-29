@@ -148,15 +148,23 @@ describe('the numbers of a design', () => {
 
 describe('a calculated place', () => {
   it('gives the tightest requirement and the gate area', () => {
-    expect(placeText(runsOf({ L_x: 1.2e-6 }), words)).toMatch(
-      /^\S.* [+−]\d+\u00a0% · [\d.]+\u00a0µm²$/,
-    );
+    expect(placeText(runsOf({ L_x: 1.2e-6 }), words)).toEqual({
+      text: expect.stringMatching(/^[a-zA-Z].* [+−]\d+\u00a0% · [\d.]+\u00a0µm²$/),
+      isNear: false,
+    });
+  });
+  it('has a mark before a requirement that fails', () => {
+    expect(placeText(runsOf({ L_x: 2e-6 }), words)).toEqual({
+      text: expect.stringMatching(/^✗\u00a0\S.* −\d+\u00a0% · /),
+      isNear: false,
+    });
   });
   it('gives the value of the result that colours the map', () => {
-    const [runs, plain] = [runsOf({ L_x: 1.2e-6 }), placeText(runsOf({ L_x: 1.2e-6 }), words)];
-    expect(placeText(runs, words, { name: 'span', unit: 'm' })).toBe(`${plain} · span 2.4\u00a0µm`);
-    expect(placeText(runs, words, { name: GATE_AREA })).toBe(plain);
-    expect(placeText(runs, words, { name: 'gone' })).toBe(`${plain} · gone ${WITHHELD_NAME}`);
+    const runs = runsOf({ L_x: 1.2e-6 });
+    const text = (colour?: Parameters<typeof placeText>[2]) => placeText(runs, words, colour).text;
+    expect(text({ name: 'span', unit: 'm' })).toBe(`${text()} · span 2.4\u00a0µm`);
+    expect(text({ name: GATE_AREA })).toBe(text());
+    expect(text({ name: 'gone' })).toBe(`${text()} · gone ${WITHHELD_NAME}`);
   });
   it('names the other requirements that fail beyond an edge', () => {
     const fails = runsOf({ L_x: 2e-6 });

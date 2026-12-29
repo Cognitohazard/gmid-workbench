@@ -7,25 +7,25 @@
   // The bar around it can set --bar, the height of a span, --removed, its colour where nothing is
   // allowed, and --bracket, the colour of a limit.
   import type { Snippet } from 'svelte';
+  import type { BarSpan } from './choicerange';
   let {
     spoken,
     spans,
     brackets,
     here,
     typed = false,
+    isNear = false,
     width = $bindable(0),
     children,
   }: {
     /** The bar in words, for a reader who does not see it. */
     spoken: string;
-    spans: readonly {
-      kind: 'removed' | 'allowed' | 'open' | 'gap';
-      from: number;
-      to: number;
-    }[];
+    spans: readonly BarSpan[];
     brackets: readonly { x: number; opens: 'left' | 'right' }[];
     here?: number;
     typed?: boolean;
+    /** Whether the design with that value is borderline. */
+    isNear?: boolean;
     width?: number;
     /** Marks of one bar only, under the brackets. */
     children?: Snippet;
@@ -46,7 +46,12 @@
     <span class="br {b.opens}" style:left="{b.x}%"></span>
   {/each}
   {#if here !== undefined}
-    <span class="here" class:typed data-found-mark={typed ? undefined : ''} style:left="{here}%"
+    <span
+      class="here"
+      class:typed
+      class:near={isNear}
+      data-found-mark={typed ? undefined : ''}
+      style:left="{here}%"
     ></span>
   {/if}
 </div>
@@ -105,5 +110,12 @@
     background: var(--bg);
     border: 1.5px solid var(--ink);
     outline: 0;
+  }
+  .here.near {
+    background: var(--near);
+  }
+  .here.typed.near {
+    background: var(--bg);
+    border-color: var(--near);
   }
 </style>

@@ -1,11 +1,13 @@
 // The map of two choices as shapes on its plot: the clear part, the edges with the requirement that
 // each one belongs to, and the places of the words. The rows of the map give calculated values, and the
 // shapes between two rows are read from them. A map with a length also has marks at the designs with
-// lengths that the tables store. The plot is in pixels, with its origin at the top left. No DOM.
+// lengths that the tables store. Beyond an edge, a fade shows how close a place is to passing. The plot is
+// in pixels, with its origin at the top left. No DOM.
 
 import {
   axisRead,
   curveAt,
+  GONE,
   inRowOrder,
   joined,
   readsOn,
@@ -14,9 +16,13 @@ import {
   type MapEnd,
   type MapPiece,
   type MapRow,
+  type NearValue,
+  type NearValues,
+  type Reads,
   type SearchedRange,
   type Span,
 } from '@gmid/mostab-core';
+import { strengthOf } from './choicerange';
 import { drawnPath, pathHitsBox, type LabelBox } from './labelgeom';
 
 /** A place on the plot. */
@@ -61,11 +67,14 @@ export interface Edge {
   readonly fails?: Dot;
 }
 
+/** An end of a stretch. Where the stretch goes on beyond the edge of the map, `edge` is where the edge is. */
+type PostEnd = MapEnd & { readonly edge?: number };
+
 /** A stretch of a row, or a part of one, with what ends it on each side. */
 interface Post {
   readonly x: number;
   readonly span: Span;
-  readonly by: readonly [MapEnd | undefined, MapEnd | undefined];
+  readonly by: readonly [PostEnd | undefined, PostEnd | undefined];
 }
 
 const spanOf = ({ ends: [lo, hi] }: MapPiece): Span => [lo.at, hi.at];
@@ -172,6 +181,13 @@ export function smooth(dots: Line): Line {
   );
 }
 
+/** A smooth curve through `dots`, which stand beside the curve through `edge`. How far they are from it is smooth
+ *  too. So between two rows the curve stays on the side of the edge that it has there. */
+function smoothBeside(dots: Line, edge: Line): Line {
+  const apart = smooth(dots.map((d, i) => ({ x: d.x, y: d.y - edge[i].y })));
+  return smooth(edge).map((d, i) => ({ x: d.x, y: d.y + apart[i].y }));
+}
+
 const half = (a: Dot, b: Dot): Dot => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
 /** One side of a strip: its line, and the edges on it. The line is smooth while one requirement sets
@@ -184,9 +200,10 @@ function sideOf(
   straight: boolean,
 ): { line: Line; edges: Edge[] } {
   const ends = posts.map(({ x, span, by }) => {
-    const { by: limit, beyond } = by[k] ?? {};
+    const { by: limit, beyond, edge = span[k] } = by[k] ?? {};
     return {
       dot: at(x, span[k]),
+      edge: at(x, edge),
       id: limit && (limit.id ?? ''),
       end:
         limit && beyond !== undefined
@@ -202,7 +219,13 @@ function sideOf(
     const run = ends.slice(i, j + 1);
     const { id } = ends[i];
     const dots = run.map((e) => e.dot);
-    const curve = id === undefined || straight ? dots : smooth(dots);
+    const isStraight = id === undefined || straight;
+    const curve = isStraight
+      ? dots
+      : smoothBeside(
+          dots,
+          run.map((e) => e.edge),
+        );
     line.push(...curve);
     if (id !== undefined) {
       // Up to the middle of the way to the next requirement, or to the end of the range.
@@ -238,8 +261,24 @@ const box = (x0: number, y0: number, x1: number, y1: number): Line => [
   { x: x0, y: y1 },
 ];
 
+/** The stretches of the rows as closed areas, with the edges on them. */
+function areasOf(
+  rows: readonly MapRow[],
+  turned: Turned,
+  straight: boolean,
+): { areas: Line[]; edges: Edge[] } {
+  const areas: Line[] = [];
+  const edges: Edge[] = [];
+  for (const strip of stripsOf(rows)) {
+    const [low, high] = [sideOf(strip, 0, turned, straight), sideOf(strip, 1, turned, straight)];
+    areas.push([...low.line, ...high.line.toReversed()]);
+    edges.push(...low.edges, ...high.edges);
+  }
+  return { areas, edges };
+}
+
 export function mapShape(
-  { rows, rowsLeft, rowsOf, x, y }: Omit<ChoiceMap, 'pairs' | 'results'>,
+  { rows, rowsLeft, rowsOf, x, y }: Pick<ChoiceMap, 'rows' | 'rowsLeft' | 'rowsOf' | 'x' | 'y'>,
   across: PlotAxis,
   up: PlotAxis,
   width: number,
@@ -248,14 +287,7 @@ export function mapShape(
   const turned = turnedBy(rowsOf, across, up, width, height);
   const { at, place, pair } = turned;
   const [, along] = inRowOrder(rowsOf, [x.searched, y.searched]);
-  const straight = along?.lengths !== undefined;
-  const clear: Line[] = [];
-  const edges: Edge[] = [];
-  for (const strip of stripsOf(rows)) {
-    const [low, high] = [sideOf(strip, 0, turned, straight), sideOf(strip, 1, turned, straight)];
-    clear.push([...low.line, ...high.line.toReversed()]);
-    edges.push(...low.edges, ...high.edges);
-  }
+  const { areas: clear, edges } = areasOf(rows, turned, along?.lengths !== undefined);
   // Where a stretch does not go on in the next row, it ends at its last calculated value.
   for (const { at: row, pieces } of rows)
     for (const { ends, sides } of pieces)
@@ -279,10 +311,133 @@ export function mapShape(
   };
 }
 
+// -- how close a place beyond an edge is to passing --
+
+/** The mark beyond the edges of a map. */
+export interface MapFade {
+  /** The areas where the largest miss is up to a part of its table error, the widest one first. Each is drawn over
+   *  the ones before it and adds its opacity to theirs. */
+  readonly steps: readonly { readonly areas: readonly Line[]; readonly opacity: number }[];
+  /** How far the mark reaches from an edge at most [px]. */
+  readonly reach: number;
+}
+
+/** How many steps the colour has, and its opacity at the edge. */
+const FADE_STEPS = 32;
+const FULL = 0.85;
+
+/** Where the shares of a stretch are at most `most`, along the scale `to`. */
+function withinShare(near: NearValues[number], most: number, { to, from }: Reads): Span[] {
+  const cut = (a: NearValue, b: NearValue): number =>
+    from(to(a.at) + ((to(b.at) - to(a.at)) * (most - a.share)) / (b.share - a.share));
+  const own = near.flatMap((v, i): Span[] => {
+    const next = near[i + 1];
+    if (!next) return near.length === 1 && v.share <= most ? [[v.at, v.at]] : [];
+    if (v.share > most && next.share > most) return [];
+    return [[v.share > most ? cut(v, next) : v.at, next.share > most ? cut(v, next) : next.at]];
+  });
+  return merged(own);
+}
+
+/** Spans with those that touch as one, the lowest first. */
+function merged(spans: readonly Span[]): Span[] {
+  const out: [number, number][] = [];
+  for (const [lo, hi] of [...spans].sort((a, b) => a[0] - b[0])) {
+    const last = out[out.length - 1];
+    if (last && lo <= last[1]) last[1] = Math.max(last[1], hi);
+    else out.push([lo, hi]);
+  }
+  return out;
+}
+
+/** A row with its stretches as wide as the shares allow. An end keeps its requirement and the place of the edge, so
+ *  its line follows the edge. */
+function widened(row: MapRow, most: number, along: Reads): MapRow {
+  const near = (row.near ?? []).flatMap((s) => withinShare(s, most, along));
+  const pieces = merged([...spansOf(row), ...near]).map(([lo, hi]): MapPiece => {
+    const own = row.pieces.filter(({ ends }) => ends[0].at >= lo && ends[1].at <= hi);
+    const [low, high] = [own[0]?.ends[0], own[own.length - 1]?.ends[1]];
+    const end = (of: MapEnd | undefined, at: number): PostEnd => ({ ...of, edge: of?.at, at });
+    return {
+      ends: [end(low, lo), end(high, hi)],
+      sides: [undefined, undefined],
+    };
+  });
+  return { at: row.at, pieces };
+}
+
+/** An area with its places in one order round, so that areas that overlap are drawn as one. */
+function turnedOneWay(line: Line): Line {
+  const twice = line.reduce((sum, a, i) => {
+    const b = line[(i + 1) % line.length];
+    return sum + a.x * b.y - b.x * a.y;
+  }, 0);
+  return twice < 0 ? line.toReversed() : line;
+}
+
+/** The fade beyond the edges of a map, or undefined where it has none. A map of two lengths has none, because only
+ *  its crossings were simulated (storedMarks). */
+export function mapFade(
+  { rows, rowsOf, x, y }: Pick<ChoiceMap, 'rows' | 'rowsOf' | 'x' | 'y'>,
+  across: PlotAxis,
+  up: PlotAxis,
+  width: number,
+  height: number,
+): MapFade | undefined {
+  const turned = turnedBy(rowsOf, across, up, width, height);
+  const [over, along] = inRowOrder(rowsOf, [x.searched, y.searched]);
+  const isMarked = rows.some((r) => r.near || r.pieces.some((p) => p.sides.some((s) => s?.near)));
+  if (!isMarked || !over || !along || along.lengths) return undefined;
+  const [overScale, alongScale] = [over, along].map((a) => readsOn(a.scale));
+  const { at, place } = turned;
+  let reach = 0;
+  const far = (a: Dot, b: Dot): void => {
+    reach = Math.max(reach, Math.hypot(a.x - b.x, a.y - b.y));
+  };
+  /** The areas beside the first and the last row of a stretch, where it ends between two rows. */
+  const beside = (most: number, wide: readonly MapRow[]): Line[] =>
+    rows.flatMap(({ at: row, pieces }, i) =>
+      pieces.flatMap((piece) =>
+        piece.sides.flatMap((side, k) => {
+          const spans = side?.near ? withinShare(side.near, most, overScale) : [];
+          if (!spans.length) return [];
+          const end = k ? spans[spans.length - 1][1] : spans[0][0];
+          const [lo, hi] = spanOf(piece);
+          const [low, high] = spansOf(wide[i]).find(([a, b]) => a <= lo && b >= hi) ?? [lo, hi];
+          far(at(row, lo), at(end, lo));
+          return [[at(row, low), at(end, lo), at(end, hi), at(row, high)]];
+        }),
+      ),
+    );
+  const areasUpTo = (most: number): Line[] => {
+    const wide = rows.map((r) => widened(r, most, alongScale));
+    rows.forEach((r, i) => {
+      for (const span of spansOf(r))
+        for (const [a, b] of spansOf(wide[i]))
+          if (a <= span[0] && b >= span[1])
+            [a, b].forEach((v, k) => far(at(r.at, span[k]), at(r.at, v)));
+    });
+    return [...areasOf(wide, turned, false).areas, ...beside(most, wide)].map((area) =>
+      turnedOneWay(area.map(place)),
+    );
+  };
+  let before = 0;
+  const steps = Array.from({ length: FADE_STEPS }, (_, k) => {
+    const most = GONE * (1 - (k + 0.5) / FADE_STEPS);
+    const whole = FULL * strengthOf(most);
+    const opacity = 1 - (1 - whole) / (1 - before);
+    before = whole;
+    return { areas: areasUpTo(most), opacity };
+  });
+  return { steps, reach };
+}
+
 /** The designs of a map that have only lengths of the tables. */
 export interface StoredMarks {
   /** With two lengths: the crossings that pass. */
   readonly dots: readonly Dot[];
+  /** With two lengths: the crossings that miss by less than the table error, with the strength of their marks. */
+  readonly near: readonly { readonly at: Dot; readonly strength: number }[];
   /** With one length: what passes along each of its values. */
   readonly lines: readonly Line[];
 }
@@ -299,17 +454,19 @@ export function storedMarks(
     const [a, b] = inRowOrder(rowsOf, [row, v]);
     return { x: across.at(a), y: up.at(b) };
   };
-  const stored = rows
-    .filter((r) => over.includes(r.at))
-    .flatMap((r) => spansOf(r).map((span) => ({ row: r.at, span })));
+  const ofTable = rows.filter((r) => over.includes(r.at));
+  const stored = ofTable.flatMap((r) => spansOf(r).map((span) => ({ row: r.at, span })));
   return along
     ? {
         dots: stored.flatMap(({ row, span: [lo, hi] }) =>
           along.filter((l) => l >= lo && l <= hi).map((l) => at(row, l)),
         ),
+        near: ofTable.flatMap((r) =>
+          (r.near ?? []).flat().map((v) => ({ at: at(r.at, v.at), strength: strengthOf(v.share) })),
+        ),
         lines: [],
       }
-    : { dots: [], lines: stored.map(({ row, span }) => span.map((v) => at(row, v))) };
+    : { dots: [], near: [], lines: stored.map(({ row, span }) => span.map((v) => at(row, v))) };
 }
 
 /** Two requirements that leave no value between them, over the rows where they do: the last value that
@@ -446,6 +603,8 @@ export interface Crowd {
   readonly width: number;
   readonly height: number;
   readonly clear: readonly Line[];
+  /** The areas of the fade, which a label outside the clear part leaves free too. */
+  readonly fade?: readonly Line[];
   readonly lines: readonly Line[];
   readonly boxes: readonly LabelBox[];
 }
@@ -467,7 +626,7 @@ const meets = (a: LabelBox, b: LabelBox): boolean =>
 function free(
   at: Dot,
   size: Sizes[number],
-  { width, height, clear, boxes }: Crowd,
+  { width, height, clear, fade = [], boxes }: Crowd,
   paths: readonly ReturnType<typeof drawnPath>[],
   within: boolean,
 ): LabelBox | undefined {
@@ -484,7 +643,8 @@ function free(
     { x: own.x0, y: own.y1 },
     { x: own.x1, y: own.y1 },
   ];
-  return spots.every((s) => inside(clear, s) === within) ? own : undefined;
+  const taken = within ? clear : [...clear, ...fade];
+  return spots.every((s) => inside(taken, s) === within) ? own : undefined;
 }
 
 const pathsOf = (lines: readonly Line[]) =>

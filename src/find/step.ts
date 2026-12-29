@@ -19,8 +19,10 @@
 // Pure; zero DOM.
 
 import { marginOf, type CheckMargin } from '../sheet';
-import { MARGIN_PCT_CAP, sameMargin } from '../sheet/quantity';
+import { compareMisses, MARGIN_PCT_CAP, sameMargin } from '../sheet/quantity';
+import { isBelowError } from '../sheet/states';
 import type { TableError } from '../sheet/tableshift';
+import { DRAWN, fadeFrom, GONE, partWay, WITH_NUMBER, type KnownShare, type Share } from './fade';
 import type { LengthFound, LengthRead, LengthReasons } from './lengths';
 import type { Steps } from './places';
 import type { Reading, Readings, Values } from './readings';
@@ -61,22 +63,13 @@ interface SizedMiss {
   readonly size: number;
 }
 
-/** The order of two values by their misses: the largest ones first, then the next ones, so a miss that is the same
- *  at both decides nothing. */
-function compareSizes(a: readonly SizedMiss[], b: readonly SizedMiss[]): number {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const [x, y] = [a[i]?.size ?? 0, b[i]?.size ?? 0];
-    if (!sameMargin(x, y)) return x - y;
-  }
-  return 0;
-}
-
 /** The value with the smallest misses, the first one of those that are equal. `by` has each requirement at the point
  *  where it misses most, the largest miss first. */
 function leastOf(
   of: readonly NearMiss[],
   sizeOf: (n: number, b: Blocker) => number,
 ): NearMiss | undefined {
+  const sizes = (misses: readonly SizedMiss[]): number[] => misses.map(({ size }) => size);
   const [least] = of
     .map(({ at, by }) => {
       const sorted = by
@@ -86,7 +79,7 @@ function leastOf(
         sorted.findIndex((o) => o.by.id === m.by.id) === i;
       return { at, misses: sorted.filter(isFirst) };
     })
-    .sort((a, b) => compareSizes(a.misses, b.misses));
+    .sort((a, b) => compareMisses(sizes(a.misses), sizes(b.misses)));
   return least && { at: least.at, by: least.misses.map(({ by }) => by) };
 }
 
@@ -107,6 +100,10 @@ export interface Between {
   readonly values: readonly [number, number];
   readonly at: number;
 }
+
+/** The table error of a requirement grows less than this from one value that is always tried to the next. A miss that is
+ *  still larger is not compared with the error at its own value. */
+const FAR = 10;
 
 /** How far from the found value another one has to be, as a part of it, to be worth a simulation. */
 const WORTH_IT = 0.05;
@@ -130,6 +127,9 @@ export class ChoiceSearch {
   readonly #seen = new Map<number, (Reading | undefined)[]>();
   readonly #unmoved: Blocker[] = [];
   readonly #tried = new Map<number, boolean>();
+  /** The share at a value, with how many points decided then. */
+  readonly #shares = new Map<number, { readonly of: number; readonly share: number | undefined }>();
+  readonly #errors: { readonly n: number; readonly b: Blocker; readonly error: number }[] = [];
 
   constructor(
     private readonly name: string,
@@ -256,10 +256,7 @@ export class ChoiceSearch {
     const [f, g] = [this.#margin(bad, b), this.#margin(good, b)];
     const line = !halve && b.id !== undefined && f !== undefined && g !== undefined && g > f;
     const part = line ? -f / (g - f) : 0.5;
-    const { value, at, ratios } = this.steps;
-    const place = ratios
-      ? at(Math.exp(Math.log(value(bad)) * (1 - part) + Math.log(value(good)) * part))
-      : bad + (good - bad) * part;
+    const place = partWay(this.steps, bad, good, part);
     return Math.min(Math.max(Math.round(place), first), last);
   }
 
@@ -375,10 +372,8 @@ export class ChoiceSearch {
     const open = all.filter((v) => !near.includes(v)).map(({ at }) => at);
     // A miss of a limit at 0 has no percentage. All of them are then taken as a part of their errors.
     const percent = (n: number, b: Blocker): number => Math.abs(this.#margin(n, b)!);
-    const share = (n: number, b: Blocker): number => {
-      const { lhsValue, rhsValue } = this.#requirementAt(n, b)!;
-      return Math.abs(lhsValue - rhsValue) / this.#errorAt(n, b)!.error;
-    };
+    const share = (n: number, b: Blocker): number =>
+      this.#shortBy(n, b) / this.#errorAt(n, b)!.error;
     const isPercent = near.every(({ at, by }) => by.every((b) => percent(at, b) <= MARGIN_PCT_CAP));
     const least = leastOf(near, isPercent ? percent : share);
     const others = this.#stops.flatMap((at) => {
@@ -394,17 +389,202 @@ export class ChoiceSearch {
     const by: Blocker[] = [];
     for (const p of [...this.readings.deciding, ...this.readings.others])
       for (const b of this.#blockersAt(n, p)) {
-        if (b.id !== undefined && !this.#errorAt(n, b)) return undefined;
+        if (b.id !== undefined && !this.#isNear(n, b)) return undefined;
         by.push(b);
       }
     return { at: n, by };
   }
 
-  /** The table error of the requirement of `b`, where it misses by less than that. */
+  /** The table error of the requirement of `b`, where it misses. */
   #errorAt(n: number, { id, point }: Blocker): TableError | undefined {
     const set = { ...this.beside, [this.name]: this.steps.value(n) };
-    return id === undefined ? undefined : this.readings.compared(set, point).near.get(id);
+    return id === undefined ? undefined : this.readings.compared(set, point).errors.get(id);
   }
+
+  /** How far the two numbers of the requirement of `b` are apart at a value. */
+  #shortBy(n: number, b: Blocker): number {
+    const { lhsValue, rhsValue } = this.#requirementAt(n, b)!;
+    return Math.abs(lhsValue - rhsValue);
+  }
+
+  /** Whether the requirement of `b` misses by less than the error of the table. */
+  #isNear = (n: number, b: Blocker): boolean =>
+    isBelowError(this.#shortBy(n, b), this.#errorAt(n, b));
+
+  // -- how close a value that fails is to passing --
+
+  /** The largest miss at a value as a part of its table error, over the points of `points`: 0 where everything
+   *  passes. A miss without an error takes the error of the nearest value that has one. Once an ideal source has less
+   *  than 0 V by more than the error, the design has no operating point, and nothing is estimated for it. A miss that
+   *  is FAR above that error is not compared. Undefined where a point has no answer, or where no error is known. From
+   *  GONE on, it is not always the largest one. */
+  #shareOver(n: number, points: readonly number[]): number | undefined {
+    let most = 0;
+    for (const b of points.flatMap((p) => this.#blockersAt(n, p))) {
+      if (b.id === undefined) return undefined;
+      const nearest = this.#nearestError(n, b);
+      if (nearest && this.#shortBy(n, b) > this.#mostError(n, nearest)) return FAR;
+      const error = this.#errorAt(n, b)?.error ?? nearest?.error;
+      if (error === undefined) return undefined;
+      // At a stored point of the table there is no error, and it says nothing about the values beside it.
+      if (!error) return FAR;
+      this.#errors.push({ n, b, error });
+      most = Math.max(most, this.#shortBy(n, b) / error);
+      if (most >= GONE) return most;
+    }
+    return most;
+  }
+
+  /** The known error of the requirement of `b` that is nearest to a value, with its place. */
+  #nearestError(n: number, b: Blocker): { readonly n: number; readonly error: number } | undefined {
+    const [near] = this.#errors
+      .filter((e) => same(e.b, b))
+      .sort((x, y) => Math.abs(x.n - n) - Math.abs(y.n - n));
+    return near;
+  }
+
+  /** The most that this error can be at a value (FAR). */
+  #mostError(n: number, { n: at, error }: { readonly n: number; readonly error: number }): number {
+    const between = this.#stops.filter((s) => (s - n) * (s - at) < 0).length;
+    return error * FAR ** (between + 1);
+  }
+
+  /** The share at the points that decide. */
+  #shareAt = (n: number): number | undefined => {
+    const deciding = this.readings.deciding;
+    const known = this.#shares.get(n);
+    if (known?.of === deciding.length) return known.share;
+    const share = this.#shareOver(n, deciding);
+    this.#shares.set(n, { of: deciding.length, share });
+    return share;
+  };
+
+  /** The share at a value where everything passes, as its margin below 0. It is that of the requirement that
+   *  misses most at the value `next` to it. */
+  #marginShare(n: number, next: number): number {
+    const size = (b: Blocker): number =>
+      this.#shortBy(next, b) / (this.#nearestError(next, b)?.error ?? 0);
+    const [b] = this.readings.deciding
+      .flatMap((p) => this.#blockersAt(next, p))
+      .filter((b) => b.id !== undefined && this.#nearestError(next, b) !== undefined)
+      .sort((x, y) => size(y) - size(x));
+    return b && this.#requirementAt(n, b)
+      ? -this.#shortBy(n, b) / this.#nearestError(next, b)!.error
+      : 0;
+  }
+
+  /** The shares outside the stretches `got`, or around the value nearest to passing where there is none. Each
+   *  part has the lowest value first. In a list of values, such as the lengths of a table, each part is one value
+   *  with a share below 1. A mark that is only `drawn` is read at the points that decide. */
+  near(
+    got: readonly Stretch[] | NoValue,
+    isList: boolean,
+    drawn = false,
+  ): readonly (readonly KnownShare[])[] {
+    if (isList) return this.#nearOnList(got).map((s) => [s]);
+    if ('why' in got) return [this.#fadeOfNone(got, drawn)].filter((s) => s.length);
+    const out: (readonly KnownShare[])[] = [];
+    got.forEach(([lo, hi], i) => {
+      // Between two stretches, the first part can reach from one to the other.
+      const isDone = out[out.length - 1]?.at(-1)?.n === lo.at;
+      if (lo.by && !isDone)
+        out.push([...this.#fade(lo.at, -1, drawn, got[i - 1]?.[1].at ?? lo.again)].reverse());
+      if (hi.by) out.push(this.#fade(hi.at, 1, drawn, got[i + 1]?.[0].at ?? hi.again));
+    });
+    return out.filter((s) => s.length);
+  }
+
+  /** The shares beyond the edge between a value that passes and one that fails, for a mark that is only drawn. The
+   *  lowest value comes first. */
+  nearBetween(good: number, bad: number): readonly KnownShare[] {
+    const b = this.#blocker(bad);
+    if (!b) return [];
+    const { at } = this.#close(bad, good, b);
+    return bad > good ? this.#fade(at, 1, true) : [...this.#fade(at, -1, true)].reverse();
+  }
+
+  /** The shares beyond the value `from` on one side (fadeFrom), up to `to` at most, where everything passes
+   *  again. The last one below 1 is asked at every point, unless the mark is only `drawn`, because the verdict there
+   *  is borderline. */
+  #fade(from: number, way: Way, drawn: boolean, to?: number): readonly KnownShare[] {
+    const { stops } = this.steps;
+    const last = to ?? (way === 1 ? stops[stops.length - 1] : stops[0]);
+    const next = this.outside(from, way);
+    if (next === undefined) return [];
+    const apart = (a: number, b: number): number => this.#apart(a, b);
+    const whole = apart(stops[0], stops[stops.length - 1]);
+    for (;;) {
+      if (this.#shareAt(next) === undefined) return [];
+      const share = this.#shareAt(from) || this.#marginShare(from, next);
+      const known = this.#known().filter((s) => way * (s.n - from) > 0);
+      const goals = drawn ? DRAWN : WITH_NUMBER;
+      const got = fadeFrom({ n: from, share }, last, this.steps, this.#shareAt, known, goals, {
+        apart,
+        whole,
+      });
+      if (drawn) return got;
+      const near = got.filter((s) => s.share < 1).at(-1);
+      const worse = near && this.#worseAt(near);
+      if (worse === undefined) return got;
+      this.readings.decides(worse);
+    }
+  }
+
+  /** The shares around the value nearest to passing, where no value passes: `none` says why. The values that are
+   *  always tried are compared, and the place between two limits that cross. Empty where every miss is too large. */
+  #fadeOfNone(none: NoValue, drawn: boolean): readonly KnownShare[] {
+    this.#stops.forEach(this.#shareAt);
+    if (none.why === 'conflict') {
+      const [a, b] = [none.far.to, none.near.from].map((v) =>
+        v === undefined ? undefined : this.steps.at(v),
+      );
+      const [x, y] = [a, b].map((n) => (n === undefined ? undefined : this.#shareAt(n)));
+      if (x !== undefined && y !== undefined && x + y > 0)
+        this.#shareAt(Math.round(partWay(this.steps, a!, b!, x / (x + y))));
+    }
+    const isKnown = (s: Share): s is KnownShare => s.share !== undefined;
+    const [best] = this.#known()
+      .filter(isKnown)
+      .sort((a, b) => a.share - b.share);
+    if (!best || best.share >= GONE) return [];
+    const [down, up] = [this.#fade(best.n, -1, drawn), this.#fade(best.n, 1, drawn)];
+    // The value itself stays where the mark beside it is too thin to see.
+    return [...down.slice(1).reverse(), best, ...up.slice(1)];
+  }
+
+  /** The values of a list beyond the stretches of `got`, or all of them where nothing passes, that miss by less than
+   *  the error of the table at every point. */
+  #nearOnList(got: readonly Stretch[] | NoValue): readonly KnownShare[] {
+    const all = [...this.readings.deciding, ...this.readings.others];
+    const share = (n: number): KnownShare | undefined => {
+      const known = this.#shareOver(n, all);
+      return known === undefined ? undefined : { n, share: known };
+    };
+    const beyond = ({ at, by }: End, way: Way): KnownShare[] => {
+      const out: KnownShare[] = [];
+      for (const n of by ? this.#beyond(at, way) : []) {
+        const s = share(n);
+        if (!s || s.share >= GONE) break;
+        out.push(s);
+      }
+      return out;
+    };
+    const near =
+      'why' in got
+        ? this.#stops.flatMap((n) => share(n) ?? [])
+        : got.flatMap(([lo, hi]) => [...beyond(lo, -1), ...beyond(hi, 1)]);
+    return near.filter((s) => s.share > 0 && s.share < 1).sort((a, b) => a.n - b.n);
+  }
+
+  /** A point that does not count among those that decide, where a value misses by a larger part of its error. */
+  #worseAt = ({ n, share }: KnownShare): number | undefined =>
+    this.readings.others.find((p) => (this.#shareOver(n, [p]) ?? Infinity) > share);
+
+  /** The shares at the values that were asked, at the points that decide. */
+  #known = (): Share[] =>
+    [...this.#shares].flatMap(([n, { of, share }]) =>
+      of === this.readings.deciding.length ? [share === undefined ? { n } : { n, share }] : [],
+    );
 
   /** The stretch around the value `at` in which everything passes, or where `at` itself fails the one
    *  nearest to it, or why there is none. With `every`, all of them, the lowest first: `at` is then one
@@ -624,7 +804,7 @@ export class ChoiceSearch {
 
   /** A value with its largest miss, and with the table error where that is larger. */
   missAt({ at, by: [most] }: NearMiss): LengthRead {
-    const tableError = this.#errorAt(at, most);
+    const tableError = this.#isNear(at, most) ? this.#errorAt(at, most) : undefined;
     return { ...this.#readAt(at, most), ...(tableError ? { tableError } : {}) };
   }
 
