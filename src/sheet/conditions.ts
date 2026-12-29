@@ -11,14 +11,25 @@
 // What is left to find is mostly a few node voltages, and the W and the current of a few transistors. The other
 // relations are the conditions on them. Each one is a sum that is zero at a solution. Pure; zero DOM.
 
-import { thermalScalars } from '../constants';
-import { derivedForm, metaScalars, tableHolds } from '../derive';
 import { parse, type ExprNode } from '../expr';
 import { BASE_KEYS, PER_WIDTH_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import { asStated, type Circuit } from './circuit';
-import { currentLimits, currentOver, readAs } from './currentspan';
-import type { Limits, OpenValue, Problem, Sum, Term, Terms } from './cut';
+import type { OpenValue, Problem, Sum, Term, Terms } from './cut';
+import {
+  DeviceSpans,
+  deviceOf,
+  exp,
+  ln,
+  NotWritten,
+  NoValue,
+  SELECTORS,
+  stop,
+  VOLTAGES,
+  type Device,
+  type ProofReading,
+  type Reading,
+} from './devicespan';
 import { decomposeGraph, type Decomposition } from './graph';
 import {
   add,
@@ -33,7 +44,7 @@ import {
   scale,
   type Poly,
 } from './linear';
-import { flowsEitherWay, isSwitch, type LinedSheet } from './lines';
+import { flowsEitherWay, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import { axisDirection } from './forms';
 import { placedBy } from './transistor';
@@ -41,18 +52,15 @@ import { capacitanceOver } from './capacitance';
 import { Relations, type Relation, type Said } from './relations';
 import {
   NoSpan,
-  hull,
   minus,
   pointSpan,
   product,
   spanOf,
   sum,
-  times,
   type Range,
   type SpanReason,
   type Tilted,
 } from './span';
-import { lengthTable, sloping, type LengthTable, type Volts3 } from './tablelines';
 
 /** What is known of a sheet before the search. */
 export interface Known {
@@ -68,13 +76,8 @@ export interface Known {
   readonly currentIn?: (id: string) => Range;
   /** The relations that don't have to hold (relations.ts). */
   readonly without?: ReadonlySet<string>;
-  /** For a proof that there is no solution. The limits of every column then hold over whole ranges. */
-  readonly proof?: {
-    /** Outside its table, a transistor can have any current that follows from the table. If not, it has none there. */
-    readonly hasOutside: boolean;
-    /** Everything that a table gives takes in its estimated error. */
-    readonly hasError: boolean;
-  };
+  /** For a proof that there is no solution. */
+  readonly proof?: ProofReading;
 }
 
 export interface Conditions {
@@ -104,13 +107,6 @@ const PER_LOG = 0.05;
 export const WIDTHS: Range = [1e-9, 1];
 const CURRENTS: Range = [1e-16, 10];
 
-/** The largest gm/ID that a transistor can have at any voltages [1/V]: q/kT, because its current rises with V_GS at most
- *  as fast as the density of carriers over a barrier. Nothing is known of it where the table states no temperature. */
-const mostGmId = ({ meta }: DeviceTable): number =>
-  meta.temp === undefined || meta.filled?.includes('temp')
-    ? Infinity
-    : 1 / thermalScalars(meta.temp).UT;
-
 /** A coefficient below this part of the largest one of its row is what rounding leaves of zero. */
 const ROUNDING = 1e-9;
 
@@ -118,15 +114,6 @@ const ROUNDING = 1e-9;
  *  already found is this exact. */
 const FOUND_TO = 1e-5;
 
-const VOLTAGES: ReadonlySet<string> = new Set(['vgs', 'vds', 'vsb']);
-/** The curve on which each quantity places the operating point of a transistor, and how often it counts. */
-const SELECTORS: Readonly<Record<string, readonly [curve: string, times: number]>> = {
-  gm_id: ['gm/id', 1],
-  vstar: ['id/gm', 2],
-  ft: ['gm/cgg', 1 / (2 * Math.PI)],
-  gm_gds: ['gm/gds', 1],
-  av0: ['gm/gds', 1],
-};
 /** The quantities of a transistor that are positive while it conducts. */
 const POSITIVE: ReadonlySet<string> = new Set(['id', 'W', 'gm', 'gds', 'gm_id', 'id_w']);
 
@@ -148,44 +135,6 @@ function addLogs(a: Logs, b: Logs, by = 1): Logs {
   return { k: a.k + by * b.k, of };
 }
 
-/** A transistor of the group, with its voltages as straight lines of node voltages. */
-interface Device {
-  readonly path: string;
-  /** The quantity whose curve places the operating point, where it is none of the voltages (SELECTORS). */
-  readonly by: string | undefined;
-  readonly at: LengthTable;
-  readonly current: (v: Volts3, out: Limits) => void;
-  readonly table: DeviceTable;
-  readonly L: number;
-  /** V_DS, V_SB and V_GS. */
-  readonly volts: readonly Poly[];
-  readonly W0: number;
-  /** For a transistor whose current can flow both ways. */
-  readonly either?: {
-    /** The current for each metre of width, which is negative where it flows against the drawing. */
-    readonly current: (v: Volts3, out: Limits) => void;
-    /** The three voltages with the drain and the source exchanged. */
-    readonly volts: readonly Poly[];
-    /** The V_GS below which its current is not that of the table. */
-    readonly lowest: number;
-  };
-}
-
-/** One reading of the values: the ranges that they have, and what was calculated in them. */
-interface Reading {
-  readonly low: Float64Array;
-  readonly high: Float64Array;
-  readonly known: Map<string, Tilted>;
-  /** Whether a slope is asked for. */
-  readonly isSloped: boolean;
-  /** Each voltage past an end of a table counts as that end (LengthTable.clamped). */
-  readonly isClamped: boolean;
-  /** A table was read over a range that is too wide for its slopes, or where nothing shows its error. */
-  lacksSlope: boolean;
-  /** The ranges that the error of the tables is taken over, where they are not its own. */
-  readonly around?: Reading;
-}
-
 /** A sum of a number and of values to find, each times a number. */
 interface Straight {
   readonly k: number;
@@ -200,15 +149,8 @@ function overStraight({ k, of }: Straight, { low, high }: Reading): Range {
   return [lo, hi];
 }
 
-/** Thrown where a term has no value for any of the present values, as outside a table. */
-class NoValue extends Error {}
-class NotWritten extends Error {}
 /** Thrown with the id of a relation that the others already hold in it. */
 class SaysNothing extends Error {}
-const stop = (why: string): never => {
-  throw new NotWritten(why);
-};
-
 const RELATIONS = new WeakMap<LinedSheet, Relations>();
 function relationsIn({ top }: Circuit): Relations {
   const sheet = asStated(top.at as LinedSheet);
@@ -258,6 +200,7 @@ class Writer {
     }
   >();
   readonly #devices = new Map<string, Device>();
+  readonly #spans: DeviceSpans;
   /** What nothing gives. The asked values have to be the same whatever it is. */
   #free: ReadonlySet<string> = new Set();
   /** The quantities that the sheet gives each transistor when it calculates it. */
@@ -288,6 +231,15 @@ class Writer {
         return this.#numbers.get(id);
       },
     };
+    this.#spans = new DeviceSpans(
+      {
+        rangeOf: (form, r) => this.#rangeOf(form, r),
+        poly: (form, r) => this.#poly(form, r),
+        value: (id, r) => this.#value(id, r),
+        ln: (id, r) => this.#ln(id, r),
+      },
+      known.proof,
+    );
     this.#fillNumbers();
   }
 
@@ -345,7 +297,7 @@ class Writer {
       devices: [...this.#devices.values()].map((dev) => ({
         ...{ path: dev.path, table: dev.table, L: dev.L },
         voltsAt: (at) => {
-          const v = this.#volts(dev, this.#reading(at, at));
+          const v = this.#spans.volts(dev, this.#reading(at, at));
           return [(v[0] + v[1]) / 2, (v[2] + v[3]) / 2, (v[4] + v[5]) / 2];
         },
       })),
@@ -639,7 +591,8 @@ class Writer {
         if (dev.volts.some((v) => constantOf(v) === undefined)) return undefined;
         const none = new Float64Array();
         const at = this.#reading(none, none);
-        const v = read === 'id' ? this.#lnCurrent(dev, at) : ln(this.#quantity(dev, read, at));
+        const v =
+          read === 'id' ? this.#spans.lnCurrent(dev, at) : ln(this.#spans.quantity(dev, read, at));
         const all =
           read === 'id'
             ? this.#ratioOf([
@@ -765,8 +718,8 @@ class Writer {
           this.#given.set(id, {
             reads: [...this.#readsOf(dev.volts), W],
             isLog: true,
-            of: (r) => sum(this.#lnCurrent(dev, r), this.#ln(W, r)),
-            line: (r) => product(this.#column(dev, 'id', r), pointSpan(size) as Tilted),
+            of: (r) => sum(this.#spans.lnCurrent(dev, r), this.#ln(W, r)),
+            line: (r) => product(this.#spans.column(dev, 'id', r), pointSpan(size) as Tilted),
           });
           continue;
         }
@@ -775,7 +728,7 @@ class Writer {
         conditions.push({ id: r.id, dev, write });
         continue;
       }
-      const read = (r: Reading): Tilted => this.#quantity(dev, name, r);
+      const read = (r: Reading): Tilted => this.#spans.quantity(dev, name, r);
       const reads = [
         ...this.#readsOf(dev.volts),
         ...(PER_WIDTH_KEYS.has(name) || !isIntrinsic(name) ? [W] : []),
@@ -838,7 +791,7 @@ class Writer {
     const width = this.#powers(this.#logOf(`d:${dev.path}W`));
     const logs = addLogs({ ...size, k: size.k + Math.log(dev.W0) }, width, -1);
     const term = this.#general(`ln ${name} ${dev.path}`, this.#readsOf(dev.volts), (r) =>
-      ln(product(this.#column(dev, name, r), pointSpan(sign) as Tilted)),
+      ln(product(this.#spans.column(dev, name, r), pointSpan(sign) as Tilted)),
     );
     return { terms: [...this.#lnTerms(logs), { term, times: -1 }], other };
   }
@@ -921,76 +874,23 @@ class Writer {
     const placed = [...this.#all.placed].find(([lv]) => lv.path === path)?.[1];
     const isDiode = placed ? placed.d === placed.g : line.diode === true;
     if (line.diode && placed && !isDiode) return stop(`${path} is read as a diode`);
-    const polarity = line.polarity ?? 'n';
-    const asked = readAs(polarity, { table, L, isChecked: false });
-    const { proof } = this.known;
-    const limitsBy = proof ? (proof.hasError ? 'with-error' : 'table') : 'in-table';
-    const current = currentOver({ polarity, table, L, isDiode }, limitsBy);
-    if (!asked || !current || !table.meta.W) return stop(`no signs for ${path}`);
     const volts = (['vds', 'vsb', 'vgs'] as const).map((q) => {
       const id = `d:${path}${q}`;
       return this.#replaced(scale(this.#atom(id), this.#signOf(id)));
     });
-    const bySize = this.#isEither(path) ? this.#eitherWay(path, volts) : undefined;
-    dev = {
-      ...(bySize ? { either: bySize } : {}),
-      path,
-      by: this.#placing(path),
-      at: lengthTable(table, L, asked.signs, isDiode),
-      current,
-      ...{ table, L, volts, W0: table.meta.W },
-    };
+    dev = deviceOf({
+      ...{ path, by: this.#placing(path), table, line, L, volts, isDiode },
+      isEither: this.#isEither(path),
+      proof: this.known.proof,
+    });
     this.#devices.set(path, dev);
     return dev;
   }
 
-  /** What a transistor of the voltages `volts` has besides, where its current can flow both ways. */
-  #eitherWay(path: string, volts: readonly Poly[]): Device['either'] {
-    const { table, line } = this.circuit.levels.get(path)!;
-    const L = this.known.numberOf(`d:${path}L`)!;
-    const polarity = line!.polarity ?? 'n';
-    const isTurned = polarity === 'p';
-    const { proof } = this.known;
-    const limits = currentLimits({
-      ...{
-        polarity,
-        table: table!,
-        W: 1,
-        L,
-        limitsBy: proof ? (proof.hasError ? 'with-error' : 'table') : 'in-table',
-      },
-      ...{ isDiode: false, gateOnSource: false, bodyOnSource: false, bodyOnDrain: false },
-      ...(isSwitch(line!) && line!.switchIs !== 'on' ? { switch: line! } : {}),
-    });
-    if (!limits) return stop(`no current for ${path}`);
-    const [vds, vsb, vgs] = volts;
-    const sized = (lo: number, hi: number, by: 1 | -1): Limits =>
-      by > 0 ? { low: lo, high: hi } : { low: -hi, high: -lo };
-    const way = isTurned ? -1 : 1;
-    const gates = table!.grid.axes.find((a) => a.name === 'vgs')?.values ?? [0];
-    return {
-      // The source is at 0 V here.
-      current: (v, out) => {
-        const [d, g] = [sized(v[0], v[1], way), sized(v[4], v[5], way)];
-        const b = sized(v[2], v[3], way > 0 ? -1 : 1);
-        limits(d, g, { low: 0, high: 0 }, b, out);
-      },
-      volts: [scale(vds, -1), add(vsb, vds), add(vgs, vds, -1)],
-      lowest: Math.min(...[gates[0], gates[gates.length - 1]].map(Math.abs)),
-    };
-  }
-
-  /** The ranges of the three voltages of a transistor. One that can't conduct both ways has a V_DS that is not below
-   *  zero. */
-  #volts({ volts }: Pick<Device, 'volts'>, r: Reading): Volts3 {
-    const out = new Float64Array(6);
-    for (let a = 0; a < 3; a++) {
-      const straight = this.#straight(volts[a]);
-      const [lo, hi] = straight ? overStraight(straight, r) : this.#poly(volts[a], r).value;
-      out[2 * a] = lo;
-      out[2 * a + 1] = hi;
-    }
-    return out;
+  /** The range of a form. */
+  #rangeOf(form: Poly, r: Reading): Range {
+    const straight = this.#straight(form);
+    return straight ? overStraight(straight, r) : this.#poly(form, r).value;
   }
 
   /** A form in the values to find alone, if it is one. The tables are read many times, so it is made once. */
@@ -1013,174 +913,6 @@ class Writer {
       : null;
     this.#straights.set(form, at);
     return at ?? undefined;
-  }
-
-  /** What a table gives along the three voltages, as a quantity along the values to find. */
-  #along(
-    { volts }: Pick<Device, 'volts'>,
-    value: Range,
-    slopes: Float64Array | undefined,
-    r: Reading,
-  ): Tilted {
-    if (!r.isSloped) return { value, slope: [] };
-    if (!slopes) {
-      r.lacksSlope = true;
-      return { value, slope: [] };
-    }
-    return volts.reduce<Tilted>(
-      (all, form, a) => {
-        const { slope } = this.#poly(form, r);
-        return sum(all, {
-          value: [0, 0],
-          slope: product({ value: [slopes[2 + 2 * a], slopes[3 + 2 * a]], slope: [] } as Tilted, {
-            value: [1, 1],
-            slope,
-          }).slope,
-        });
-      },
-      { value, slope: [] },
-    );
-  }
-
-  /** The logarithm of the current of a transistor for each metre of width. */
-  #lnCurrent(dev: Device, r: Reading): Tilted {
-    const v = this.#volts(dev, r);
-    const ln = (x: number): number => Math.log(x / dev.W0);
-    if (this.known.proof) this.#heldIn(dev, v);
-    if (!r.isClamped) {
-      const wide: Limits = { low: 0, high: 0 };
-      dev.current(v, wide);
-      if (!(wide.low <= wide.high)) throw new NoValue();
-      return { value: [ln(wide.low), ln(wide.high)], slope: [] };
-    }
-    const out = sloping();
-    const isKnown = dev.at.clamped('id', v, out, true) && out[0] > 0;
-    const error = this.#errorOf(dev, 'id', r);
-    const value: Range = [ln(out[0]) - error, ln(out[1]) + error];
-    return this.#along(dev, value, isKnown ? out : undefined, r);
-  }
-
-  /** Takes the part of the voltages of a transistor that counts in a proof. Its current is above zero, and so is its
-   *  V_DS. */
-  #heldIn(dev: Device, v: Volts3): void {
-    if (v[1] < 0) throw new NoValue();
-    if (v[0] < 0) v[0] = 0;
-    if (this.known.proof!.hasOutside || dev.at.reach(v) === 'inside') return;
-    if (dev.at.reach(v) === 'outside') throw new NoValue();
-    v.set(dev.at.toInside(v));
-  }
-
-  /** By how much the logarithm of a column can be off in a proof. The slopes say nothing where that is not known. */
-  #errorOf(dev: Device, name: string, r: Reading): number {
-    if (!this.known.proof?.hasError) return 0;
-    const v = this.#volts(dev, r.around ?? r);
-    if (v[0] < 0) v[0] = 0;
-    const error = dev.at.errorOver(name, v);
-    if (error === undefined) r.lacksSlope = true;
-    return error ?? 0;
-  }
-
-  /** The current for each metre of width of a transistor that can conduct both ways. */
-  #signedCurrent(dev: Device, r: Reading): Tilted {
-    const at: Limits = { low: 0, high: 0 };
-    dev.either!.current(this.#volts(dev, r), at);
-    if (!(at.low <= at.high)) throw new NoValue();
-    if (!r.isClamped) return { value: [at.low, at.high], slope: [] };
-    const all = this.#bothWays(dev, r, (of, isTurned) => {
-      const one = this.#column(of, 'id', r);
-      return isTurned ? minus(one) : one;
-    });
-    return product(all, pointSpan(1 / dev.W0) as Tilted);
-  }
-
-  /** What a transistor has over all of its voltages, where its current can flow both ways. The operating point is the
-   *  one with the drain and the source exchanged where V_DS is below zero. */
-  #bothWays(dev: Device, r: Reading, read: (of: Device, isTurned: boolean) => Tilted): Tilted {
-    const { either, ...own } = dev;
-    const v = this.#volts(dev, r);
-    const all: Tilted[] = [];
-    if (v[1] >= 0) all.push(read(own, false));
-    if (v[0] < 0) all.push(read({ ...own, volts: either!.volts }, true));
-    // Below the lowest V_GS of its table, the current of a switch that is off is not that of the table.
-    if (r.isSloped && v[4] < either!.lowest) r.lacksSlope = true;
-    const [a, b] = all;
-    if (!b) return a;
-    return {
-      value: hull(a.value, b.value),
-      slope: Array.from({ length: Math.max(a.slope.length, b.slope.length) }, (_, i) =>
-        (i % 2 ? Math.max : Math.min)(a.slope[i] ?? 0, b.slope[i] ?? 0),
-      ),
-    };
-  }
-
-  /** A column of the table of a transistor, or gm/ID. */
-  #column(dev: Device, name: string, r: Reading): Tilted {
-    if (dev.either) return this.#bothWays(dev, r, (of) => this.#column(of, name, r));
-    const v = this.#volts(dev, r);
-    const out = sloping();
-    if (this.known.proof && !r.isClamped) return this.#columnWithError(dev, name, v, out);
-    if (!r.isClamped) dev.at.limits(name, v, out);
-    const isSloped = r.isClamped && dev.at.clamped(name, v, out);
-    if (!(out[0] <= out[1])) throw new NoValue();
-    const error = this.#errorOf(dev, name, r);
-    const by: Range = [Math.exp(-error), Math.exp(error)];
-    const slopes = out.slice();
-    if (error)
-      for (let i = 0; i < 8; i += 2) [slopes[i], slopes[i + 1]] = times([out[i], out[i + 1]], by);
-    return this.#along(dev, [slopes[0], slopes[1]], isSloped ? slopes : undefined, r);
-  }
-
-  /** The limits of a column for a proof. */
-  #columnWithError(dev: Device, name: string, v: Volts3, out: Float64Array): Tilted {
-    const { at } = dev;
-    this.#heldIn(dev, v);
-    const error = at.errorOver(name, v);
-    if (error === undefined) {
-      const most = name === 'gm:id' ? mostGmId(dev.table) : Infinity;
-      return { value: [at.isPositive(name, v) ? 0 : -Infinity, most], slope: [] };
-    }
-    at.limits(name, v, out);
-    const by = this.known.proof!.hasError ? error : 0;
-    return { value: times([out[0], out[1]], [Math.exp(-by), Math.exp(by)]), slope: [] };
-  }
-
-  /** A quantity of a transistor at its size. */
-  #quantity(dev: Device, name: string, r: Reading): Tilted {
-    if (name === dev.by) {
-      const [curve, by] = SELECTORS[name];
-      return product(this.#column(dev, curve, r), pointSpan(by) as Tilted);
-    }
-    if (name === 'gm_id') return this.#column(dev, 'gm:id', r);
-    const holds = tableHolds(dev.table.grid, metaScalars(dev.table.meta));
-    const scalars = metaScalars(dev.table.meta);
-    const known = new Map<string, Tilted>();
-    const read = (q: string): Tilted => {
-      let at = known.get(q);
-      if (at) return at;
-      if (VOLTAGES.has(q)) at = this.#value(`d:${dev.path}${q}`, r);
-      else if (q === 'gm_id') at = this.#column(dev, dev.by === q ? 'gm/id' : 'gm:id', r);
-      else if (q === 'id' && dev.either)
-        at = product(this.#value(`d:${dev.path}W`, r), this.#signedCurrent(dev, r));
-      else if (q === 'id_w' && dev.either) at = this.#signedCurrent(dev, r);
-      else if (q === 'id') at = exp(sum(this.#lnCurrent(dev, r), this.#ln(`d:${dev.path}W`, r)));
-      else {
-        const hasColumn = dev.table.grid.quantities.has(q);
-        const form = hasColumn && BASE_KEYS.has(q) ? undefined : derivedForm(q, holds);
-        if (form) at = spanOf<Tilted>(parse(form.compiled.src), read, true);
-        else if (hasColumn) {
-          at = this.#column(dev, q, r);
-          if (PER_WIDTH_KEYS.has(q))
-            at = product(
-              at,
-              product(this.#value(`d:${dev.path}W`, r), pointSpan(1 / dev.W0) as Tilted),
-            );
-        } else if (Object.hasOwn(scalars, q)) at = pointSpan(scalars[q]);
-        else return stop(`${dev.path}${q} has no column`);
-      }
-      known.set(q, at);
-      return at;
-    };
-    return read(name);
   }
 
   /** The capacitance of a node, as the calculation adds it up (Summand). */
@@ -1503,7 +1235,7 @@ class Writer {
 
   #table(dev: Device): number {
     return this.#general(`ln id ${dev.path}`, this.#readsOf(dev.volts), (r) =>
-      this.#lnCurrent(dev, r),
+      this.#spans.lnCurrent(dev, r),
     );
   }
 
@@ -1512,7 +1244,7 @@ class Writer {
     const ids = [...logs.of.keys()];
     const ratio = this.#general(`id_w ${dev.path}`, ids, (r) => this.#ofLogs(logs, r));
     const table = this.#general(`J ${dev.path}`, this.#readsOf(dev.volts), (r) =>
-      this.#column(dev, 'id', r),
+      this.#spans.column(dev, 'id', r),
     );
     return {
       other: [
@@ -1624,24 +1356,4 @@ function powersOf(m: string, c: number): Logs | undefined {
     k: Math.log(c),
     of: new Map(),
   } as Logs);
-}
-
-const exp = (a: Tilted): Tilted => {
-  const value: Range = [Math.exp(a.value[0]), Math.exp(a.value[1])];
-  return { value, slope: slopesBy(a.slope, value) };
-};
-const ln = (a: Tilted): Tilted => {
-  const [lo, hi] = a.value;
-  if (!(hi > 0)) throw new NoValue();
-  if (!(lo > 0))
-    return {
-      value: [-Infinity, Math.log(hi)],
-      slope: a.slope.map((_, i) => (i % 2 ? Infinity : -Infinity)),
-    };
-  return { value: [Math.log(lo), Math.log(hi)], slope: slopesBy(a.slope, [1 / hi, 1 / lo]) };
-};
-function slopesBy(slopes: readonly number[], by: Range): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < slopes.length; i += 2) out.push(...times([slopes[i], slopes[i + 1]], by));
-  return out;
 }
