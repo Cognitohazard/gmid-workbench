@@ -425,15 +425,16 @@ export function resultWords(o: {
         : checkAs(id);
       return errors.check(place, { ...m.at, listed: m.otherPoint.near.point }, check, as);
     }
-    const check = checkAt(m.at, id);
+    const check = m.fails?.at ? undefined : checkAt(m.at, id);
     return check ? errors.check(place, m.at, { ...check, id }, checkAs(id)) : {};
   };
-  /** The critical check that a corner misses. Where it misses several, the core tells which one binds. */
+  /** The critical check that a corner misses. Where it misses several, the core tells which one binds. Without an
+   *  operating point there, it is the worst one beside the required value. */
   const missAt = (r: ConditionRun | undefined, pt: CompliancePoint | undefined) => {
-    const binding = r && pt && pointCheck(r, r.points.indexOf(pt));
-    return (
-      binding &&
-      missedChecks([{ ...r, points: [pt] }]).find((m) => m.critical && keyOf(m.ref) === binding.id)
+    if (!r || !pt) return undefined;
+    const binding = pointCheck(r, r.points.indexOf(pt));
+    return missedChecks([{ ...r, points: [pt] }]).find(
+      (m) => m.critical && (binding ? keyOf(m.ref) === binding.id : m.fails?.at),
     );
   };
   /** The end of a statement about a point of the line: ` at ss, −40 °C` where the sheet is checked at several. */

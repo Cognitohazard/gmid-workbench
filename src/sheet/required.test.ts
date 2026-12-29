@@ -197,6 +197,77 @@ describe('a required value that a circuit of known sizes can not give', () => {
   });
 });
 
+describe('a required value that a circuit misses by less than the error of its tables', () => {
+  const statuses = (items: readonly Item[] = []) =>
+    items.flatMap((i) =>
+      i.status === 'ok' ? [] : [`${i.status} ${[...i.path, i.name].join('.')}`],
+    );
+  // V(x) reaches the supply at a V(out) of 215.4 mV. With the error of the table, M2 can take V(out) down to 215 mV.
+  const near = stages(1.8, { 'V(out)': 0.2152 });
+
+  it('is borderline, and the transistor that has no current for it waits on it', () => {
+    const { verdict, res, line } = run(near);
+    expect(verdict).toBe('borderline');
+    expect(line).toBe(
+      'no operating point found with V(out) = 0.215 V, but the table error allows one',
+    );
+    expect(statuses(res.items).filter((x) => x.startsWith('failed'))).toEqual(['failed V(out)']);
+    const waiting = res.items!.flatMap((i) => (i.status === 'withheld' ? i.on : []));
+    expect(waiting.length).toBeGreaterThan(1);
+    expect(new Set(waiting.map((o) => o.name))).toEqual(new Set(['V(out)']));
+    expect(run(stages(1.8, { 'V(out)': 0.2156 })).failed.map((i) => i.name)).not.toContain(
+      'V(out)',
+    );
+    expect(run(stages(1.8, { 'V(out)': 0.2145 })).verdict).toBe('non-compliant');
+  });
+
+  it('is a current in the same way', () => {
+    expect(run(stages(1.8, { 'M2.id': 1.5848e-3 })).verdict).toBe('borderline');
+    expect(run(stages(1.8, { 'M2.id': 1.5856e-3 })).verdict).toBe('non-compliant');
+  });
+
+  it('is told by the node that lies above the supply, where the sheet has its voltage', () => {
+    // M2 is out of saturation there, and this test is not about that.
+    const { transistors, ...rest } = stages(0.9, { 'V(out)': 0.37165 });
+    const free = transistors!.map((t) => ({ ...t, region: 'none' as const }));
+    const { verdict, failed, said } = run({ ...rest, transistors: free });
+    expect(verdict).toBe('borderline');
+    expect(failed.map((i) => i.name)).toEqual(['V(x)']);
+    expect(said.join()).toContain('but node x can take only 0 V to 0.9 V');
+  });
+
+  it('is borderline in a block too', () => {
+    const { imposed: _, ...stage } = near;
+    const ports = { vdd: 'vdd', in: 'in' };
+    const sheet = { formatVersion: 3, title: 'A stage', ports: Object.keys(ports), ...stage };
+    const { verdict, res } = run({
+      sheets: [{ name: 'stage', sheet }],
+      imposed: { vdd: 1.8, in: 'find' },
+      blocks: [{ name: 'a', ref: 'stage', ports }],
+    } as Partial<FileSheet>);
+    expect(verdict).toBe('borderline');
+    expect(statuses(res.items)).toContain('failed a.V(out)');
+    expect(res.blocks!.find((b) => b.name === 'a')!.verdict?.verdict).toBe('borderline');
+  });
+
+  it('does not hide a miss that no table error explains', () => {
+    // M3 is beside the two stages, and it would need more than its largest current.
+    const beside = (id: number) => ({
+      ...near,
+      imposed: { ...near.imposed, vg: 'find' },
+      transistors: [...near.transistors!, sized('M3', 'n', 'vdd vg gnd gnd', 5e-6)],
+      required: { ...near.required, 'M3.id': id },
+    });
+    expect(run(beside(1e-5) as Partial<FileSheet>).verdict).toBe('borderline');
+    expect(run(beside(1) as Partial<FileSheet>).verdict).not.toBe('borderline');
+  });
+
+  it('stays undetermined where the sheet requires something that the circuit does not show', () => {
+    const { verdict } = run({ ...near, required: { ...near.required, 'M1.gm': 0.1 } });
+    expect(verdict).not.toBe('borderline');
+  });
+});
+
 describe('a width that is not typed', () => {
   const L = 5e-7;
 

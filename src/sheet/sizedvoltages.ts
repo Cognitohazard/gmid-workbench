@@ -17,12 +17,12 @@ import {
   type PointVoltage,
 } from './operatingpoints';
 import type { SizedCircuit } from './onepoint';
-import type { ProofGap } from './proof';
+import type { ProofGap, TableErrorReason } from './proof';
 import type { NoPointDirection } from './states';
 import { sourceNodes } from './sources';
 import { solvedReadBy } from './graph';
 import { statedCircuit } from './statedcircuit';
-import { shiftsOfSized } from './tableshift';
+import { shiftsOfSized, type SizedLength } from './tableshift';
 import { nodesOn } from './types';
 
 /** The limits of the currents on the tables as they are. */
@@ -263,21 +263,22 @@ export function directionBy(
     readonly gap?: ProofGap;
   },
 ): NoPointDirection {
-  const { reads, gaps } = shiftsOfSized(devices);
-  const [noLimits = gapIn(devices, of.isOpen)] = gaps.verdict;
+  const [noLimits = gapIn(devices, of.isOpen)] = shiftsOfSized(devices).gaps.verdict;
   const allows = noLimits ? undefined : of.allows();
   if (allows === false) return { shown: true };
   const gap = noLimits ?? of.gap ?? (allows ? undefined : ({ why: 'limit' } as const));
-  return {
-    shown: false,
-    reason: {
-      kind: 'table-error',
-      lengths: reads.filter(({ axis }) => axis === 'l'),
-      // A design can be simulated where no search is left for a size.
-      ...(gap ? { gap } : of.isSized ? { source: { simulate: 'design' } } : {}),
-    },
-  };
+  // A design can be simulated where no search is left for a size.
+  return openByError(devices, gap ? { gap } : of.isSized ? { source: { simulate: 'design' } } : {});
 }
+
+/** That the error of the tables leaves open whether these transistors have an operating point. */
+export const openByError = (
+  devices: readonly SizedLength[],
+  by: Pick<TableErrorReason, 'gap' | 'source'>,
+): NoPointDirection => {
+  const lengths = shiftsOfSized(devices).reads.filter(({ axis }) => axis === 'l');
+  return { shown: false, reason: { kind: 'table-error', lengths, ...by } };
+};
 
 /** Why a circuit of known sizes can't be compared with the error of its tables. */
 function gapIn(

@@ -94,6 +94,7 @@ import {
   type Verdict,
   type NotReadData,
   type OutsideTableData,
+  beforeJudged,
   memberOf,
   setOf,
   type CannotEvaluateData,
@@ -1849,7 +1850,8 @@ function undefinedNamesIn(item: Item): readonly (string | undefined)[] {
 /** Whether the text of a failed item tells a finding of the same list in full: it holds the words
  *  of the finding, or it names the value that the finding says a block does not provide. */
 export function tellsFinding(item: Item, items: readonly Item[], w: QAWarning): boolean {
-  if (findingMessage(describe(item, [], { list: items })).includes(w.message)) return true;
+  const message = findingMessage(describe(beforeJudged(item), [], { list: items }));
+  if (message.includes(w.message)) return true;
   return (
     w.rule === 'sheet-provide-coverage' &&
     w.symbol !== undefined &&

@@ -244,10 +244,12 @@ export type ShownValue =
   | { readonly why: string; readonly isMissed?: undefined }
   | MissedValue;
 
-/** A value that the circuit can't have, as the calculation proves. */
+/** A value that the circuit can't have, as the calculation proves, or that it just misses. */
 export interface MissedValue {
-  readonly why: 'the circuit cannot give it';
+  readonly why: string;
   readonly isMissed: true;
+  /** It misses it by less than the error of the tables. */
+  readonly isNear?: true;
   /** The point where the circuit can't have it, with the value that the design has at its own point, where only
    *  another point misses it. */
   readonly elsewhere?: { readonly whereHtml: string; readonly own: ShownValue };
@@ -291,6 +293,9 @@ export interface RequirementPoint {
   readonly within?: CheckMarks['within'];
   /** The transistor that has the value, where the least one of several counts, as for the headroom. */
   readonly partHtml?: string;
+  /** Where the design has no operating point: the value in place of a required one with which this was calculated,
+   *  as "V(out) = 0.773 V". */
+  readonly besideHtml?: string;
 }
 
 /** The mark of a requirement at a point: its look, its glyph, and the glyph in words. */

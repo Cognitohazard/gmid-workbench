@@ -136,7 +136,7 @@
           {@const [look, glyph, words] = MARKS[shown.point.status]}
           <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
         {:else if missed}
-          {@const [look, glyph, words] = MARKS.fail}
+          {@const [look, glyph, words] = MARKS[missed.isNear ? 'borderline' : 'fail']}
           <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
         {:else}<span class="g und" role="img" aria-label={VERDICT_WORDS['not-calculated']}>?</span
           >{/if}
@@ -201,6 +201,9 @@
         {/if}
         {#if shown?.point.partHtml}
           <span class="note" data-part>{@html shown.point.partHtml} has the least</span>
+        {/if}
+        {#if shown?.point.besideHtml && !shown.isElsewhere}
+          <span class="note" data-beside>at {@html shown.point.besideHtml}</span>
         {/if}
         {#if shown?.isElsewhere}
           {@render elsewhere(result!.worst!.whereHtml, row.nameHtml, {
