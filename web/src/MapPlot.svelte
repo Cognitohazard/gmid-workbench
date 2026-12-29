@@ -25,14 +25,15 @@
 <script lang="ts">
   // The plot of the map of two choices. The clear part has a fill, and each of its edges has the colour
   // of the requirement that sets it, with a label that says what fails beyond it. What is not
-  // calculated yet is hatched. The shapes and the places of the labels come from mapshape.ts. Where a
+  // calculated yet is hatched. An amber fade beyond an edge, or an amber spot at two lengths, is where a
+  // design misses by about the error of the table. The shapes and the places of the labels come from mapshape.ts. Where a
   // choice is a length, dots or thin lines mark the designs at lengths that the tables store, because
   // only those rest on simulated data.
   //
   // The plot is SVG, and not a chart behind the ChartAdapter, because uPlot draws curves against one
   // axis and this plot is made of areas and labelled edges. A pointer move draws only the cross and its
   // label again, and not the areas, the edges or their labels.
-  import { readsOn, type Limit, type SheetVar } from '@gmid/mostab-core';
+  import { readsOn, VERDICT_WORDS, type Limit, type SheetVar } from '@gmid/mostab-core';
   import type { Snippet } from 'svelte';
   import { SERIES } from './chart';
   import MapMark from './MapMark.svelte';
@@ -42,6 +43,7 @@
     besideEdge,
     edgeGroups,
     inClearPart,
+    mapFade,
     mapShape,
     nearest,
     nearestEnd,
@@ -143,6 +145,14 @@
     across && up ? mapShape(map, across, up, width, height) : { clear: [], edges: [], open: [] },
   );
   const stored = $derived(across && up ? storedMarks(map, across, up) : undefined);
+  /** Below this reach [px] the line of the edge covers the fade. */
+  const SEEN = 3;
+  const fade = $derived.by(() => {
+    const got = across && up ? mapFade(map, across, up, width, height) : undefined;
+    return got && got.reach >= SEEN ? got : undefined;
+  });
+  /** The radius of the mark of a design with two lengths that is borderline [px]. */
+  const SPOT = 9;
   /** The radius of a dot [px]. */
   const dotSize = $derived(Math.min(Math.max(width / 200, 2), 3));
   const clearPath = $derived(shape.clear.map((a) => pathOf(a, true)).join(''));
@@ -220,12 +230,14 @@
     const boxes: LabelBox[] = [
       ...spots.map(({ px }) => boxOf([px], 8)),
       ...(stored?.dots ?? []).map((d) => boxOf([d], dotSize + 1)),
+      ...(stored?.near ?? []).map((d) => boxOf([d.at], SPOT)),
       ...(stored?.lines ?? []).map((l) => boxOf(l, 1)),
     ];
     const crowd = {
       width,
       height,
       clear: shape.clear,
+      fade: fade?.steps[0].areas,
       lines: shape.edges.map((e) => e.line),
       boxes,
     };
@@ -381,6 +393,10 @@
           <rect {width} {height} fill="white" />
           <path d={clearPath} fill="black" />
         </mask>
+        <radialGradient id="{uid}-spot">
+          <stop offset="22%" class="near" />
+          <stop offset="100%" class="near none" />
+        </radialGradient>
       </defs>
       <g mask="url(#{uid}-left)">
         {#each shape.open as area, k (k)}
@@ -390,6 +406,27 @@
       {#if !colour && shape.clear.length}
         <path data-map-clear class="clear" d={clearPath} />
       {/if}
+      {#if fade}
+        <g mask="url(#{uid}-left)" data-map-fade={fade.reach.toFixed(0)}>
+          {#each fade.steps as { areas, opacity }, k (k)}
+            <path
+              class="fade"
+              fill-opacity={opacity}
+              d={areas.map((a) => pathOf(a, true)).join('')}
+            />
+          {/each}
+        </g>
+      {/if}
+      {#each stored?.near ?? [] as { at: d, strength }, k (k)}
+        <circle
+          data-map-near
+          cx={d.x}
+          cy={d.y}
+          r={SPOT}
+          fill="url(#{uid}-spot)"
+          fill-opacity={strength}
+        />
+      {/each}
       {#each xAxis?.ticks ?? [] as t (t.at)}<path class="grid" d="M{t.at},0V{height}" />{/each}
       {#each yAxis?.ticks ?? [] as t (t.at)}<path class="grid" d="M0,{t.at}H{width}" />{/each}
       {#each stored?.lines ?? [] as l, k (k)}
@@ -444,16 +481,23 @@
         if (!(e.relatedTarget as Element | null)?.closest('[data-map-tip]')) onPoint(undefined);
       }}
     ></button>
-    {#if stored && shape.clear.length}
-      <span class="key" data-map-key
-        ><svg width="8" height="12" aria-hidden="true"
-          >{#if stored.dots.length}<circle class="dot" cx="4" cy="6" r="3" />{:else}<path
-              class="stored"
-              d={map.rowsOf === 'x' ? 'M4,0V12' : 'M0,6H8'}
-            />{/if}</svg
-        >{storedName(stored.dots.length > 0, placed.name !== undefined)}</span
-      >
-    {/if}
+    <div class="keys">
+      {#if fade || stored?.near.length}
+        <span class="key" data-map-key="near"
+          ><i class:spot={!fade}></i>{VERDICT_WORDS.borderline}</span
+        >
+      {/if}
+      {#if stored && shape.clear.length}
+        <span class="key" data-map-key="stored"
+          ><svg width="8" height="12" aria-hidden="true"
+            >{#if stored.dots.length}<circle class="dot" cx="4" cy="6" r="3" />{:else}<path
+                class="stored"
+                d={map.rowsOf === 'x' ? 'M4,0V12' : 'M0,6H8'}
+              />{/if}</svg
+          >{storedName(stored.dots.length > 0, placed.name !== undefined)}</span
+        >
+      {/if}
+    </div>
     {#if placed.name}
       <span
         class="name"
@@ -646,14 +690,37 @@
     font-size: calc(0.71875rem * var(--text-scale));
     color: var(--muted);
   }
-  .key {
+  .keys {
     position: absolute;
     right: 0;
     bottom: calc(100% + 0.375rem);
     display: flex;
+    gap: var(--s-4);
+  }
+  .key {
+    display: flex;
     gap: var(--s-1);
     align-items: center;
     white-space: nowrap;
+  }
+  .key i {
+    width: 1.125rem;
+    height: 0.5rem;
+    background: linear-gradient(to right, var(--near), transparent);
+  }
+  .key i.spot {
+    width: 0.875rem;
+    height: 0.875rem;
+    background: radial-gradient(closest-side, var(--near) 22%, transparent);
+  }
+  .fade {
+    fill: var(--near);
+  }
+  stop.near {
+    stop-color: var(--near);
+  }
+  stop.none {
+    stop-opacity: 0;
   }
   .key svg {
     position: static;

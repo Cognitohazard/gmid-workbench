@@ -141,7 +141,7 @@
     font-size: calc(0.8125rem * var(--text-scale));
   }
   /* Under the name of the column, the bar takes the whole width. */
-  @container (width < 36rem) {
+  @container (width < 40rem) {
     .wide {
       flex-basis: 100%;
     }

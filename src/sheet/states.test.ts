@@ -866,34 +866,6 @@ group('the texts a reader sees, by the message standard', () => {
       expect(lineText(l)).not.toMatch(/\de[+-]?\d|"|\blhs\b|\brhs\b|\bparam\b/);
   });
 
-  it('says what a value the run held reads, and why the verdict is undetermined', () => {
-    const held: Item = {
-      kind: 'search',
-      path: [],
-      name: 'V_out',
-      status: 'ok',
-      attributes: {
-        kind: 'imposed',
-        value: 0.6,
-        unit: 'V',
-      },
-    };
-    expect(describe(held)).toMatchObject({
-      name: 'imposed',
-      lines: [
-        'V_out has the imposed value 0.6\u00a0V.',
-        'The tool did not check what the sheet requires of V_out at this value.',
-      ],
-    });
-    const v = verdictOf([held]);
-    expect(v.verdict).toBe('undetermined');
-    expect(verdictText(v).map(lineText)).toEqual([
-      'The verdict is undetermined, because V_out is imposed and not solved.',
-    ]);
-    for (const l of [...describe(held).segments, ...verdictText(v)])
-      expect(standardProblems(l)).toEqual([]);
-  });
-
   it('gives no margin line against a limit of zero, and a negative value with the minus sign', () => {
     const zero = failsCause({
       kind: 'spec',
@@ -1549,38 +1521,6 @@ group('the parser’s reason for a syntax error, where a plain sentence says it'
 });
 
 group('the texts the audit of the item data asked for', () => {
-  it('gives one verdict reason for every value the run held', () => {
-    const v = verdictOf([
-      {
-        kind: 'search',
-        path: [],
-        name: 'a',
-        status: 'ok',
-        attributes: {
-          kind: 'imposed',
-          value: 1,
-        },
-      },
-      {
-        kind: 'search',
-        path: [],
-        name: 'c',
-        status: 'ok',
-        attributes: {
-          kind: 'imposed',
-          value: 1,
-        },
-      },
-    ]);
-    expect(verdictText(v).map(lineText)).toEqual([
-      'The verdict is undetermined, because a and c are imposed and not solved.',
-    ]);
-    // For a reader that names the verdict itself, the same clause without the lead.
-    expect(verdictText(v, [], { lead: false }).map(lineText)).toEqual([
-      'a and c are imposed and not solved.',
-    ]);
-  });
-
   it('says what kind of entry is not well formed, and what a tolerance must be', () => {
     const entry = (e: NonNullable<NotReadData['entry']>, where: string): readonly string[] =>
       describe(

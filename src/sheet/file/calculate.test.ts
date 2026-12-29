@@ -18,11 +18,10 @@ import {
   waitsText,
 } from '../describe';
 import { evaluateSheet } from '../eval';
-import { runTrial as runSheet } from '../trial.fixtures';
+import { checkedAt, runTrial as runSheet } from '../trial.fixtures';
 import { designOf, LIBRARY, linesWithLibrary, table, wholeFile, block } from '../library.fixtures';
 import { noValueText } from '../items';
-import { isImposed, type Item } from '../states';
-import { verdictOf } from '../verdict';
+import type { Item } from '../states';
 import { treeOf } from '../structure';
 import { validateSheet } from '../validate';
 import type { LinedSheet } from '../lines';
@@ -509,32 +508,25 @@ describe('a circuit whose currents follow from one another', () => {
   });
 
   it('names a node whose currents do not balance, before any requirement that fails there', () => {
-    const stage = {
+    const stage: Partial<FileSheet> = {
       ports: ['vdd', 'in', 'vbp'],
       imposed: { vdd: 1.5, in: 0.6, vbp: 0.8 },
       transistors: [
         { ...wired('M1', 'n', 'out in gnd gnd'), L, W: 2e-6 },
         { ...wired('M2', 'p', 'out vbp vdd vdd'), L, W: 1e-6 },
-      ] as FileTransistor[],
+      ],
+      checks: [{ id: 'high', kind: 'critical', lhs: 'V(out)', op: '>=', rhs: 1.5 }],
     };
     const { lines } = readSheet(ota({ params: [], ...stage }));
-    // A value that a script gives to a node voltage takes the node off its balance.
-    const { items } = evaluateSheet(lines!, table, undefined, {
-      settings,
-      rangePoint: 'none',
-      imposed: { 'V(out)': 0.1 },
-    });
-    const solution = items!.filter((i) => !isImposed(i));
-    expect(solution.filter((i) => i.status === 'failed' && i.cause.kind === 'fails')).not.toEqual(
-      [],
-    );
-    const verdict = verdictOf(solution);
-    expect(verdict.verdict).toBe('undetermined');
-    expect(verdictReason(verdict, items).map(lineText)).toEqual([
+    // At any other voltage of the node than the solution, its currents do not balance.
+    const { items, verdict } = checkedAt(lines!, table, undefined, { 'V(out)': 0.1 });
+    expect(items!.find(({ name }) => name === 'high')!.status).toBe('failed');
+    expect(verdict!.verdict).toBe('undetermined');
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([
       'The currents of transistor M1 and transistor M2 do not balance at node out, so these values are ' +
         'not a solution of the circuit.',
     ]);
-    expect(verdictText(verdict).map(lineText)).toEqual([
+    expect(verdictText(verdict!).map(lineText)).toEqual([
       'The verdict is undetermined, because the currents at node out do not balance.',
     ]);
   });
@@ -912,15 +904,6 @@ describe('a gm/ID that the tool finds', () => {
       'No statement gives g, and the tool does not pick a value from the requirements yet. ' +
         'Give it a value, or a statement that sets it.',
     ]);
-  });
-
-  it('is the value that a script imposes on it', () => {
-    const { lines } = readSheet(loaded(gm_id('g')));
-    const imposed = { g: 9 };
-    const res = evaluateSheet(lines!, table, undefined, { imposed, rangePoint: 'none' });
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.values.g).toBe(9);
-    expect(res.values.M3__gm_id).toBeCloseTo(9, 9);
   });
 });
 

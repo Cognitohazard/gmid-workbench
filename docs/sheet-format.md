@@ -1228,9 +1228,11 @@ The values that are searched come from the typed `range`. A length and a gm/ID c
 
 The search checks every corner and range end that you select. It ends a length at a stored length, and any other choice to four digits. It tries some values in between and not all, so it can miss a short part where a requirement fails.
 
+`near` has values beyond the range that miss by about the [table error](#table-error). Each has its `share`, which is the largest miss as a part of that error. It is 0 at the limit. Below 1, the design with this value is borderline. The list goes on to a share of 2, and a straight line between two values gives the rest. For example, a gm/ID passes from 11.13 on. It is borderline from 9.09, where the share is 1. For a length, `near` has only the lengths of the tables that are borderline.
+
 ### The map of two choices
 
-`choiceMap` shows where every critical requirement holds when two choices move together. Each row is one value of the first choice, with each part of the second one that passes. The map also names the design with the smallest gate area, and the one that stays farthest from every limit. Both choices take their values as in the feasible range.
+`choiceMap` shows where every critical requirement holds when two choices move together. Each row is one value of the first choice, with each part of the second one that passes. The map also names the design with the smallest gate area, and the one that stays farthest from every limit. Both choices take their values as in the feasible range. The rows and the ends of their parts have `near` too.
 
 ### The range of a value from outside
 

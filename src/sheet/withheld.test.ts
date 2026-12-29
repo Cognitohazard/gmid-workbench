@@ -207,7 +207,7 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
-  it('never takes a param named after an inherited member of a plain object as imposed', () => {
+  it('searches for a param that is named after an inherited member of a plain object', () => {
     const doc = linesOfFile({
       formatVersion: 3,
       title: 'a param named constructor',
@@ -215,29 +215,10 @@ describe('a failed top-level search withholds what it did not find', () => {
       required: { 'constructor^3 + constructor': '10' },
       equations: [{ name: 'y', expr: 'constructor*k' }],
     });
-    const res = evaluateSheet(doc, undefined, undefined, { imposed: { k: 1 } });
+    const res = evaluateSheet(doc);
     expect(res.values.constructor).toBeCloseTo(2, 5);
     expect(res.values.y).toBeCloseTo(2, 5);
     expect(res.solve).toEqual({ kind: 'settled' });
-  });
-
-  it('reads an imposed param with no range at its imposed value: nothing is searched, so nothing waits', () => {
-    const doc = linesOfFile({
-      formatVersion: 3,
-      title: 'imposed, no range',
-      params: [{ name: 'X', owner: 'choice', value: 'find' }],
-      required: { X: '2' },
-      equations: [{ name: 'y', expr: 'X*2' }],
-    });
-    const res = evaluateSheet(doc, undefined, undefined, { imposed: { X: 3 } });
-    expect(res.values.X).toBe(3);
-    expect(res.values.y).toBe(6);
-    expect(res.withheld).toBeUndefined();
-    const x = res.items?.find((i) => i.path.length === 0 && i.name === 'X');
-    expect(x?.status === 'failed' ? textOf(x.cause).lines : []).not.toContain(
-      'X has no range to search.',
-    );
-    expect(x?.status).not.toBe('failed');
   });
 
   it('says that nothing determines an unsearched param, where a check reads it directly', () => {
@@ -315,12 +296,7 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(waiting(runSheet(doc))).toEqual([
       '3 values and 1 requirement are not calculated, because the statements of the sheet do not determine one design.',
     ]);
-    // One the solve does not refuse says nothing of a refusal: imposed, it takes its value, and with
-    // no range its declaration problem is what the solve reports, in its own words.
-    const imposed = evaluateSheet(doc, undefined, undefined, { imposed: { x: 0.5 } });
-    expect(imposed.warnings.some((w) => /whose relation does not read/.test(w.message))).toBe(
-      false,
-    );
+    // One with no range has a problem of its declaration, which the solve reports in its own words.
     const rangeless = linesOfFile({
       formatVersion: 3,
       title: 'no range',

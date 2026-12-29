@@ -383,8 +383,8 @@ export interface TransistorInput {
   /** What gives it its point and its size: what its line states, and what its circuit gives instead. */
   readonly states: { has(quantity: string): boolean };
   readonly stated: Stated;
-  /** One small-signal property taken larger, everything else about the device held. */
-  readonly perturb?: SizeQuery['perturb'];
+  /** Another number for one small-signal property, everything else about the device held. */
+  readonly property?: SizeQuery['property'];
   /** The device is read on its diode diagonal because a declared simplification says so, not
    *  because it is diode-connected. */
   readonly bySimplification?: boolean;
@@ -460,7 +460,7 @@ const isWithoutDrop = (table: DeviceTable, vds: number | undefined): boolean =>
  *  edge in its place. `isSizeOpen` is for a point of a transistor whose line does not give a size. */
 function readOn(
   line: TransistorLine,
-  { table, perturb, unresolved, isIdle, isExchanged, ...bias }: TransistorInput,
+  { table, property, unresolved, isIdle, isExchanged, ...bias }: TransistorInput,
   bound: () => Partial<SizeQuery> | Refusal,
   isSizeOpen = false,
 ): OnTable | Sized {
@@ -491,7 +491,7 @@ function readOn(
     res = sizeDevice({
       ...{ ...q, table: at.table, L: at.L },
       isAtRest: (!!isIdle || isSwitch(line)) && isWithoutDrop(table, bias.stated('vds')),
-      ...(perturb ? { perturb } : {}),
+      ...(property ? { property } : {}),
       ...(isExchanged ? { isExchanged } : {}),
     });
   } catch (e) {
@@ -708,7 +708,6 @@ function sizeAsStated(line: TransistorLine, input: TransistorInput): Sized {
     ...(Number.isFinite(res.ceiling) ? { gmIds: [res.floor, res.ceiling] as const } : {}),
     noise: noiseSource(table.grid),
     ...(res.fallbacks.length ? { fallbacks: res.fallbacks } : {}),
-    ...(res.perturbed ? { perturbed: res.perturbed } : {}),
     ...(res.slopeEnd ? { slopeEnd: { table: table.id.device, ...res.slopeEnd } } : {}),
     ...(res.partFinger ? { partFinger: table.id.device } : {}),
     ...(res.steep ? { isSteep: true as const } : {}),

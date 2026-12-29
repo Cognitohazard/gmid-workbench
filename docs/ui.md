@@ -536,8 +536,11 @@ narrower one. So each number that a failing requirement compares shows the wider
 in the line, in the row of its equation and in a copied result. Where a part of the estimate gave no result,
 the reason says that the error is `at least` so large.
 
-The sweep, the feasible range, the map and the Picker don't calculate the error of each point. So a point there
-never reads borderline, and its number decides. [Two designs side by side](#two-designs-side-by-side) and
+A comparison with the table error takes as long as several designs, so a few places beyond each limit of
+[a feasible range](#the-feasible-range-of-each-choice) and of [the map](#the-map) are compared. A straight line
+between them gives the other places. The chart of a sweep has no mark for a borderline sample, because the bar under
+it shows where they are. The Picker compares nothing, so a design there never reads borderline, and its number
+decides. [Two designs side by side](#two-designs-side-by-side) and
 [a newer version of the sheet](#a-newer-version-of-the-sheet) compare each requirement that a design misses with
 its error, so the verdict there can be borderline.
 
@@ -1454,7 +1457,7 @@ search runs, and the ranges that are found stay after a stop. The keyboard focus
 it stays in the last row when the search ends. An edit clears the column and brings the button back. The
 verdict checks the range in `must work over` without this button.
 
-In a panel narrower than 36rem, the three parts of a row stand below one another, and each part has the name
+In a panel narrower than 40rem, the three parts of a row stand below one another, and each part has the name
 of its column.
 
 ### A length found from the requirements
@@ -1619,7 +1622,8 @@ the key (`ChoiceRange.svelte`). It tells which values pass, so no sentence does.
 - The bar has the width and the scale of the chart, so its bracket stands under the place on the axis that it
   means. A length has a linear scale here, as the chart has.
 - One line under it holds the words `Feasible range`, the lower limit, the numbers and the upper limit. With
-  several conditions it starts `Feasible range at 9 conditions`, because the chart shows one of them.
+  several conditions it starts `Feasible range at 9 conditions`, because the chart shows one of them. The borderline
+  values stand at its end, for example `◐ 500 nm`.
 - The range starts without a click. While it is calculated, the bar is hatched.
 - A sweep of a target or of another value from outside has this bar too. Without a typed range, it covers the
   values of the sweep.
@@ -1677,25 +1681,38 @@ The fill between them shows how far the feasible part goes.
   thin ring of the ground.
 - On a map with one length, a thin line goes along each length, inside the feasible part. The other
   choice is searched, so each design on the line has a length of the table.
-- A key at the top right names the mark, for example `at lengths in the table`. A map without a length
-  has no marks and no key.
+- A key at the top right names the mark, for example `at lengths in the table`. A map without a length has none
+  of these marks.
 - The length that you typed can lie between two of the table. The feasible part then takes it in, and it
   gets no dot. A grey line under the designs says `460 nm is not in the table, so your design is
 estimated.` The other two designs have only lengths of the table.
 - With one length, the rows of the map go along the length, on whichever side of the plot it stands.
 
-**Three marks name designs, and the table beside the map gives their values.** An open diamond is your
-design, a filled diamond is the smallest gate area that was found, and a ring is the most room. Room is
-how far both choices can move at the same time before a requirement fails, for example `±14 %`. It
-rounds down, and it counts a length only up to the last one of the table that passes. Where your design
-fails, its requirement stands there, for example `✗ gain`. `use` writes the two values of a design into
+**The colour beyond an edge shows how sure the edge is,** by [the rule of a feasible
+range](#the-feasible-range-of-each-choice). The marks come after everything else, and the progress then says
+`edges, 3 of 9 rows`.
+
+- `--near` fades out from the edge, in true size. The edge line stays, because it is the limit by the best number.
+  Between two rows, the width of the fade changes smoothly along the edge.
+- On a map of two lengths, each pair that is borderline has a soft spot. The straight edge between the pairs has no
+  fade, because only the pairs were simulated.
+- The label of a limit stands outside the fade.
+- The key says `borderline` where a fade is at least 3 px wide or a spot is drawn.
+- A length that the table does not store has a larger table error, so the fade is wider there.
+
+**Three marks name designs, and the table beside the map gives their values.** An open diamond is your design, a
+filled diamond is the smallest gate area that was found, and a ring is the most room. Room is how far both
+choices can move at the same time before a requirement fails, for example `±14 %`. It rounds down, and it counts
+a length only up to the last one of the table that passes. Where your design fails, its requirement stands
+there, for example `✗ gain`, or `◐ gain` where it is borderline. `use` writes the two values of a design into
 the sheet, and a line under the map offers to undo that.
 
-**Point at a place to read its design.** The label gives the two values at once. After 0.3 s, it adds
-the tightest requirement and the gate area of the calculated design, and its value of the result that
-colours the map. A click writes the two values. On a touch screen, the first tap shows the label with
-`use`. The arrow keys move the place, Enter writes it and Escape leaves it. The pointer and the arrow
-keys go from one length of the table to the next, so a click writes only these.
+**Point at a place to read its design.** The label gives the two values at once. After 0.3 s, it adds the
+tightest requirement and the gate area of the calculated design, and its value of the result that colours the
+map. A requirement that fails has its mark, for example `◐ gain −0.4 %` or `✗ gain −36 %`. A click writes the
+two values. On a touch screen, the first tap shows the label with `use`. The arrow keys move the place, Enter
+writes it and Escape leaves it. The pointer and the arrow keys go from one length of the table to the next, so a
+click writes only these.
 
 **A colour is one result over the feasible part.** You pick the result or the gate area. The fill then
 takes the colormap, the edges are ink on a halo of the ground, and a scale gives the smallest and the
@@ -2196,6 +2213,20 @@ and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) takes
 - A length, a current and a range of a decade or more have a logarithmic scale. gm/ID has a linear
   one, because a designer thinks of it in equal steps. Under the chart of a sweep, the bar takes
   [the scale of the chart](#the-margin-chart).
+
+**The colour beyond a limit shows how sure the limit is.** The limit comes from the best number of the table, and
+that number has an error. So `--near` fades out from the bracket to the grey, in true size on the scale of the bar.
+
+- The strength of the colour is 1 − miss / (2 × [table error](terms.md#table-error)). It is full at the limit, half
+  where the miss equals the error, and gone at twice the error. It goes to twice the error, because the error is an
+  estimate and the real one is larger at some places.
+- The colour is only outside the limit, because a design inside passes by its number.
+- A length is one of the table, so each borderline length has a soft spot of a fixed size. The hatched pieces stay.
+- A second line under the numbers says how far borderline reaches, for example `◐ from 9.09`, `◐ up to 8.522` or
+  `◐ 500 nm`. It ends where the miss equals the error, as the verdict does. Where the stretch is shorter than 1 % of
+  the bar, the line is left out.
+- Where nothing passes, `none found` stays, and the line names what is borderline.
+- The diamond is in `--near` where the present design is borderline.
 
 **A limit says where it fails when you point at it,** for example
 `swing ≥ 2·swing_target · CM_dc = 950 mV`. A sheet with a circuit shows no names of targets, so there it

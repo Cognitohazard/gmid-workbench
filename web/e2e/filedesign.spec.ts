@@ -58,6 +58,38 @@ test('a value from outside gets the range that the design must work over', async
   await expect(field('Highest V(vdd)')).toHaveValue('');
 });
 
+test('the field of a found input voltage shows its whole number', async ({ page }) => {
+  // Without its last letter, 708.6 m would read as 708.6 V.
+  const { design, field } = await openOta(page, {
+    formatVersion: 3,
+    title: 'Common source with a found input',
+    ports: ['in'],
+    imposed: { vdd: 1.8, in: 'find' },
+    transistors: [
+      { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 5e-7, W: 4e-6 },
+    ],
+    elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 2e4 }],
+    required: { 'V(out)': 0.9 },
+  });
+  const input = field('V(in)');
+  await expect(input).toHaveValue(/^\d{3}\.\d m$/);
+  const outside = design.getByRole('region', { name: 'Outside the circuit' });
+  const isWithin = (e: Element): boolean => e.scrollWidth <= e.clientWidth;
+  // The rows stand in columns at 1280 px, and below one another in a narrower panel.
+  for (const width of [1280, 1120, 400])
+    for (const scale of [1, 1.6]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(
+        (s) => document.documentElement.style.setProperty('--text-scale', `${s}`),
+        scale,
+      );
+      expect(await input.evaluate(isWithin), `the field at ${width} px, text ${scale}`).toBe(true);
+      if (scale !== 1) continue;
+      expect(await outside.evaluate(isWithin), `the rows at ${width} px`).toBe(true);
+      await outside.screenshot({ path: `${SCREENS}/outside-found-${width}.png` });
+    }
+});
+
 test('a range that can not be right is to correct, and an empty one goes', async ({ page }) => {
   const { line, row, field, type } = await openOta(page);
   const supply = row('imposed.vdd');

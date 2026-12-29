@@ -12,7 +12,7 @@ import {
   standardProblems,
   verdictReason,
 } from '../describe';
-import { evaluateSheet, solvedValuesIn } from '../index';
+import { solvedValuesIn } from '../index';
 import { runVerdict } from '../items';
 import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import type { Item } from '../states';
@@ -568,14 +568,11 @@ describe('a simplified circuit beside the full one', () => {
     );
   });
 
-  it('is not calculated at a range end, or where a script gives the values', () => {
+  it('is not calculated at a range end', () => {
     const { r, plain } = both(five);
     expect(r.rangeEnds!.length).toBeGreaterThan(0);
     for (const e of r.rangeEnds!) expect(e).not.toHaveProperty('simplified');
     expect(r.rangeEnds!.map((e) => e.checks)).toEqual(plain.rangeEnds!.map((e) => e.checks));
-    const lines = linesOfFile({ ...five, ...IGNORED } as FileSheet);
-    const held = evaluateSheet(lines, table, undefined, { imposed: solvedValuesIn(r) });
-    expect(held.simplified).toBeUndefined();
   });
 
   it('needs a typed drain voltage where the table holds only one', () => {

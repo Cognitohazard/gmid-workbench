@@ -17,7 +17,6 @@ import { conditionOf } from '../condition';
 import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import { scalarScope } from '../expr';
 import { matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
-import { andList } from '../units';
 import {
   blockPath,
   withFound,
@@ -25,7 +24,6 @@ import {
   MAX_BLOCK_DEPTH,
   outsideIn,
   PATH_SEP,
-  imposedIn,
   childPath,
   solvedValuesIn,
   engineSolved,
@@ -100,10 +98,9 @@ import {
   valueAt,
 } from './sized';
 import { typedReadWarnings } from './typedreads';
-import { type Law, hasDesign, isImposed, type Cause, type Item, type Verdict } from './states';
+import { type Law, hasDesign, type Cause, type Item, type Verdict } from './states';
 import { isProof, ofSimplified } from './verdict';
 import { betweenLengthsLines, lineText, outsideMessage, refusedIn } from './describe';
-import { quantityText } from './quantity';
 import { NO_WARN, evalFinite } from './scalar';
 import {
   listedReports,
@@ -360,70 +357,25 @@ export function withLengthNotes(
   return notes.length ? { ...result, warnings: [...result.warnings, ...notes] } : result;
 }
 
-/** What a run says about the values that a script imposes (EvaluateOptions.imposed). The first
- *  warning gives each value to find that the run took from it, with its number, because no search
- *  ran for it. The second gives each number that the run could not use. */
-function imposedWarnings(
-  res: SheetResult,
-  imposed: Readonly<Record<string, number>> = {},
-): QAWarning[] {
-  const units = new Map(
-    (res.items ?? [])
-      .filter(isImposed)
-      .map((i) => [[...i.path, i.name].join('.'), i.attributes.unit]),
-  );
-  const said = (names: readonly string[]): string =>
-    andList(names.map((n) => `${n} to ${quantityText(imposed[n], units.get(n))}`));
-  const warning = (message: string): QAWarning => ({
-    rule: 'sheet-imposed',
-    severity: 'warning',
-    message,
-    location: 'params',
-  });
-  const used = imposedIn(res);
-  const unused = Object.keys(imposed).filter((n) => !used.includes(n));
-  const them = (names: readonly string[]): string => (names.length > 1 ? 'them' : 'it');
-  return [
-    ...(used.length
-      ? [
-          warning(
-            `The script sets ${said(used)}, so no search ran for ${them(used)}. The tool did not ` +
-              `check what the sheet requires of ${them(used)}, and the verdict is undetermined.`,
-          ),
-        ]
-      : []),
-    ...(unused.length
-      ? [
-          warning(
-            `The script sets ${said(unused)}, and the tool did not use ` +
-              `${unused.length > 1 ? 'these values' : 'this value'}. A script can set a parameter ` +
-              `that the tool finds, or a node voltage that it searches for.`,
-          ),
-        ]
-      : []),
-  ];
-}
-
 /**
  * The structure gate of a circuit (gate.ts), with the names that a level declares twice and, at the
- * top, the loops of the wiring that state a wire twice. Read once for each graph and each set of
- * imposed params, except the wiring, which the tables can change.
+ * top, the loops of the wiring that state a wire twice. Read once for each graph, except the wiring,
+ * which the tables can change.
  */
 function gatesOf({ circuit, options }: Omit<Run, 'gates'>, exchanged?: Exchanged): StructureGates {
   const { graph, levels, tree } = circuit;
   // The tree holds the sheet as the file states it, without the searches that its wiring needs.
   const { at: sheet } = tree.top;
   const file = !isLine(sheet) ? asStated(sheet) : undefined;
-  const imposed = Object.keys(options.imposed ?? {});
-  let byImposed = GATES.get(graph);
-  if (!byImposed) GATES.set(graph, (byImposed = new Map()));
+  let ofGraph = GATES.get(graph);
+  if (!ofGraph) GATES.set(graph, (ofGraph = new Map()));
   // A transistor with no table gives nothing, so what no relation gives then waits on it.
   const [noTable] = [...levels].flatMap(([path, { unread }]) =>
     [...unread].flatMap(([{ name }, { device }]) => (device ? [`${path}${name}${PATH_SEP}`] : [])),
   );
   const others = [...(exchanged?.keys() ?? [])].join();
-  const key = `${options.cornerCheck === true}:${imposed.join()}:${noTable ?? ''}:${others}`;
-  let gates = byImposed.get(key);
+  const key = `${options.cornerCheck === true}:${noTable ?? ''}:${others}`;
+  let gates = ofGraph.get(key);
   if (!gates) {
     const count = file && countedIn(file, tree.columns);
     // What the lines leave out goes first, because it can be the reason for what the count finds.
@@ -431,7 +383,6 @@ function gatesOf({ circuit, options }: Omit<Run, 'gates'>, exchanged?: Exchanged
     const readers = graph.relations.filter((x) => x.unplaced?.some((q) => tree.leftOutAt(q)));
     const open = [...(count?.counted.open ?? []), ...readers.map(givenBy)];
     gates = structureGates(graph, {
-      imposed,
       ...(count && {
         counted: { ...count.counted, findings, open, refused: tree.refused },
         without: new Map([...(count.without ?? []), ...openCapacitances(tree.graph, tree)]),
@@ -452,7 +403,7 @@ function gatesOf({ circuit, options }: Omit<Run, 'gates'>, exchanged?: Exchanged
         return !!level && !!member && (!belowOf(member) || level.depth >= MAX_BLOCK_DEPTH);
       },
     });
-    byImposed.set(key, gates);
+    ofGraph.set(key, gates);
   }
   return withResistances(gates, levels);
 }
@@ -552,8 +503,8 @@ export function solveSheet(
   // wiring walk of the evaluation reads that one value.
   const settings = settingsFrom(opts.settings ?? DEFAULT_SETTINGS);
   const asked = { ...opts, settings };
-  // A given result has its warnings already, and a run that holds values is only read for its numbers.
-  const isWhole = !(opts.centre ?? opts.imposed ?? opts.perturb ?? opts.near ?? opts.parts);
+  // A given result has its warnings already, and a run beside a known design is only read for its numbers.
+  const isWhole = !(opts.centre ?? opts.near ?? opts.parts);
   const circuitOf = (doc: LinedSheet): Circuit => openCircuit({ doc, table, resolveDevice });
   const { doc, centre, solution } = inTypedRanges(polar.doc, opts, (read) =>
     withSwitches(
@@ -590,17 +541,14 @@ export function solveSheet(
  */
 function inTypedRanges<T extends Calculated>(
   sheet: LinedSheet,
-  { imposed, perturb, near }: EvaluateOptions,
+  { near }: EvaluateOptions,
   calculate: (stated: LinedSheet) => T,
 ): T {
-  const given = Object.keys(imposed ?? {});
-  const read = withPointsRead(sheet, given);
+  const read = withPointsRead(sheet);
   const typed = typedPoints(read);
   if (!typed.length) return calculate(read);
-  const searched = (names: readonly string[]): T =>
-    calculate(withPointsRead(sheet, [...given, ...names]));
-  const beside = near ?? (perturb && imposed);
-  if (beside) return searched(typed.filter((name) => Object.hasOwn(beside, name)));
+  const searched = (names: readonly string[]): T => calculate(withPointsRead(sheet, names));
+  if (near) return searched(typed.filter((name) => Object.hasOwn(near, name)));
   const first = calculate(read);
   const isMissed = (i: Item): boolean => i.status !== 'ok' && typed.includes(itemPath(i));
   if (!first.centre.items?.some(isMissed)) return first;
@@ -654,20 +602,16 @@ function evaluateNode(
   const asked: Asked = { doc, table, resolveDevice };
   const run = openRun(asked, opts);
   // A sheet that declares a simplification is solved on its simplified circuit first, and reported
-  // beside the result (simplifiedReport); never where the run holds hardware or solved values.
+  // beside the result (simplifiedReport); never where the run holds hardware.
   // Where the simplified circuit found every solved param, the full circuit starts from there.
   const simple =
-    opts.cornerCheck !== true &&
-    opts.imposed === undefined &&
-    opts.perturb === undefined &&
-    declaresSimplification(doc) &&
-    solvesSomething(doc)
+    opts.cornerCheck !== true && declaresSimplification(doc) && solvesSomething(doc)
       ? simplifiedReport(run, stated)
       : undefined;
   const start = simple ? simplifiedStart(doc, simple) : undefined;
   const from: Run = start ? { ...run, start } : run;
   const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
-  const canLeaveOut = !opts.cornerCheck && !opts.imposed;
+  const canLeaveOut = !opts.cornerCheck;
   const without = (exchanged: Exchanged): Taken => {
     const solution = solveTree({ ...from, gates: gatesOf(run, exchanged) });
     return { res: resultOf(solution), solution };
@@ -677,9 +621,9 @@ function evaluateNode(
   const first = solveTree(from);
   const exchanged = canLeaveOut ? exchangedIn(run.circuit, first.report.pass) : undefined;
   if (exchanged?.size) return without(exchanged);
-  // A run that holds values, or that is told where to search, keeps the solution it finds. So does one that holds
-  // hardware, except where this has several operating points.
-  if (opts.imposed || opts.perturb || opts.near || opts.parts)
+  // A run that is told where to search keeps the solution it finds. So does one that holds hardware, except where
+  // this has several operating points.
+  if (opts.near || opts.parts)
     return { res: { ...resultOf(first), ...listedIn(first) }, solution: first };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
   const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
@@ -757,9 +701,7 @@ function resultOfSolution(
   // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = ({ below: _below, ...of }: LevelResult): SheetResult => {
-    // A run that holds values is no design, so it has nothing to give.
-    const isDesign = !opts.imposed && !opts.perturb;
-    const r = withOtherPoints(isDesign ? withRequired(of, circuit, stands(of)) : of, solution);
+    const r = withOtherPoints(withRequired(of, circuit, stands(of)), solution);
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };
     const lists = listedReports(r.items, r, asked);
@@ -784,11 +726,9 @@ function resultOfSolution(
         ...keptWarnings(doc, solved.values),
       ]
     : [];
-  const imposedNote = imposedWarnings(solved, opts.imposed);
-  const res =
-    idealBiases.length || imposedNote.length
-      ? { ...solved, warnings: [...solved.warnings, ...idealBiases, ...imposedNote] }
-      : solved;
+  const res = idealBiases.length
+    ? { ...solved, warnings: [...solved.warnings, ...idealBiases] }
+    : solved;
   // The wiring is read only where there is a sized design to read it on.
   const sized = stands(res) && !outsideIn(res).length;
   const out = solution.report.withWiring(res, sized, settings, opts);
@@ -862,7 +802,8 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
     circuit,
     settings,
     gates,
-    options: Object.keys(held).length ? { imposed: held } : {},
+    options: {},
+    imposed: held,
   };
   const own = doc.params
     .map((p) => p.name)
@@ -1089,7 +1030,7 @@ function withFullCircuit(
   };
   // With a voltage that has no value there, the full circuit is not calculated at these values.
   if (report.outcome !== 'found' || !simplified || report.undetermined) return withStart;
-  const at = calculationOf({ ...run, options: { imposed: values } }, []).run({});
+  const at = calculationOf({ ...run, options: {}, imposed: values }, []).run({});
   // A device the held evaluation cannot size leaves every relation that reads it without a cost.
   const unread = unsizedIn(at);
   // The relation of a param that it gives moves one for one with the param.
@@ -1160,9 +1101,8 @@ function unitsOfSolved(
  *
  * A corner check (`opts.cornerCheck`) is given hardware that is already held, so each end evaluates that
  * document as it is: no second hold, and no gate, as a held centre that is not complete says
- * nothing about the hardware the ends run on. A search imposed at a given value (`opts.imposed`) is
- * held at every end too, and marked so on each end's list. `stated` is the sheet without the searches
- * that its wiring needs (withSearches), because the sized design needs others.
+ * nothing about the hardware the ends run on. `stated` is the sheet without the searches that its wiring
+ * needs (withSearches), because the sized design needs others.
  */
 function evaluateWithRange(
   base: SheetResult,
@@ -1194,7 +1134,7 @@ function evaluateWithRange(
       ? { doc: stated, hasFound: true, assumedSource: [], unrecorded: [] }
       : sizedDesign(stated, base);
   const settings = opts.settings ?? DEFAULT_SETTINGS;
-  const isRead = opts.turns === true && !opts.imposed;
+  const isRead = opts.turns === true;
   const ran = rangeEnds.map((e) =>
     runRangeEnd(e, held, stated, base, table, resolveDevice, settings, opts, isRead),
   );
@@ -1283,7 +1223,7 @@ function runRangeEnd(
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   settings: Settings,
-  { imposed, calculated }: Pick<EvaluateOptions, 'imposed' | 'calculated'>,
+  { calculated }: Pick<EvaluateOptions, 'calculated'>,
   isRead: boolean,
 ): { readonly report: RangeEndReport; readonly solved?: SolvedEnd } {
   // Copied per report rather than shared: the transformation allocates one list for the whole
@@ -1333,13 +1273,12 @@ function runRangeEnd(
         const asked = {
           cornerCheck: true,
           settings,
-          ...(imposed ? { imposed } : {}),
           ...(calculated ? ({ calculated: 'checks' } as const) : {}),
         };
         const { res, solution } = evaluateNode(doc, table, resolveDevice, asked);
         return { doc, centre: res, solution };
       },
-      imposed ? undefined : (doc) => openCircuit({ doc, table, resolveDevice }),
+      (doc) => openCircuit({ doc, table, resolveDevice }),
     );
   const { doc: atEnd, centre: res, solution } = calculate(held.doc, over);
   const err = whyUnmeasured(res);
