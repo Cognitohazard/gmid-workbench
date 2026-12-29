@@ -136,6 +136,15 @@ describe('the mark beyond the end of a feasible range', () => {
     expect([...down.asked, ...up.asked]).toEqual([]);
   });
 
+  it('starts at a value that misses by more than the error, where no value passes', () => {
+    // The share is 1.5 at the place 1000, and 2 at the place 1250.
+    const line = fade((n) => 1.5 + (n - 1000) / 500);
+    expect(line.got[0]).toEqual({ n: 1000, share: 1.5 });
+    expect(line.end.share).toBeGreaterThan(1.8);
+    expect(line.end.share).toBeLessThanOrEqual(2);
+    expect(line.asked).toHaveLength(2);
+  });
+
   it('takes fewer comparisons where it is only drawn', () => {
     const line = fade((n) => (n - 1000) / 500, { goals: DRAWN });
     expect(line.asked).toHaveLength(2);

@@ -101,9 +101,12 @@ export interface Between {
   readonly at: number;
 }
 
-/** The table error of a requirement grows less than this from one value that is always tried to the next. A miss that is
- *  still larger is not compared with the error at its own value. */
+/** A large miss is not compared with the table error at its own value. It is more than CLEAR of the limit. It is also
+ *  more than the nearest known error times FAR, and times FAR again for each value on the way that is always tried. The
+ *  error is 0 at a stored point of the table and grows from there, so it can grow by any factor between two values.
+ *  Both numbers are measured. A miss that is left out wrongly shortens a mark, and never changes a verdict. */
 const FAR = 10;
+const CLEAR = 0.2;
 
 /** How far from the found value another one has to be, as a part of it, to be worth a simulation. */
 const WORTH_IT = 0.05;
@@ -416,14 +419,14 @@ export class ChoiceSearch {
   /** The largest miss at a value as a part of its table error, over the points of `points`: 0 where everything
    *  passes. A miss without an error takes the error of the nearest value that has one. Once an ideal source has less
    *  than 0 V by more than the error, the design has no operating point, and nothing is estimated for it. A miss that
-   *  is FAR above that error is not compared. Undefined where a point has no answer, or where no error is known. From
-   *  GONE on, it is not always the largest one. */
+   *  is far above that error is not compared (FAR). Undefined where a point has no answer, or where no error is
+   *  known. From GONE on, it is not always the largest one. */
   #shareOver(n: number, points: readonly number[]): number | undefined {
     let most = 0;
     for (const b of points.flatMap((p) => this.#blockersAt(n, p))) {
       if (b.id === undefined) return undefined;
       const nearest = this.#nearestError(n, b);
-      if (nearest && this.#shortBy(n, b) > this.#mostError(n, nearest)) return FAR;
+      if (nearest && this.#isFar(n, b, nearest)) return FAR;
       const error = this.#errorAt(n, b)?.error ?? nearest?.error;
       if (error === undefined) return undefined;
       // At a stored point of the table there is no error, and it says nothing about the values beside it.
@@ -443,10 +446,12 @@ export class ChoiceSearch {
     return near;
   }
 
-  /** The most that this error can be at a value (FAR). */
-  #mostError(n: number, { n: at, error }: { readonly n: number; readonly error: number }): number {
-    const between = this.#stops.filter((s) => (s - n) * (s - at) < 0).length;
-    return error * FAR ** (between + 1);
+  /** Whether a miss is so large that it is not compared (FAR). `nearest` is the nearest known error. */
+  #isFar(n: number, b: Blocker, nearest: { readonly n: number; readonly error: number }): boolean {
+    const between = this.#stops.filter((s) => (s - n) * (s - nearest.n) < 0).length;
+    const { rhsValue } = this.#requirementAt(n, b)!;
+    const least = Math.max(nearest.error * FAR ** (between + 1), CLEAR * Math.abs(rhsValue));
+    return this.#shortBy(n, b) > least;
   }
 
   /** The share at the points that decide. */

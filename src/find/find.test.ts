@@ -926,6 +926,17 @@ describe('the values outside a feasible range that miss by about the table error
     expect(voltage.text).toMatch(/ to 1\.5 V$|^1\.5 V$/);
   });
 
+  it('are not named where nothing passes and the nearest one misses by more than the error', () => {
+    const highest = at(least(0), 500 * nm, 1.5).lhs;
+    const by = at(least(2 * highest), 500 * nm, 1.5).error!;
+    const { none, near, text } = rangeOf('V_D', least(highest + 1.5 * by));
+    expect(none?.why).toBe('never');
+    expect(near![0].at(-1)).toMatchObject({ at: 1.5 });
+    expect(near![0].at(-1)!.share).toBeCloseTo(1.5, 6);
+    expect(near![0][0].share).toBeGreaterThan(1.8);
+    expect(text).toBe('');
+  });
+
   it('are named where the error of the table at the first length is a small part of the one there', () => {
     // At the longest length, this value and its error are about 1,000 times those at the shortest one.
     const steep = (rhs: number) => [check('steep', '(10u/M1.id)^3', '>=', String(rhs))];
