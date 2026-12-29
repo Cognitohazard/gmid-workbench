@@ -515,19 +515,23 @@ describe('two node voltages that depend on each other', () => {
     ]);
   });
 
-  it('are borderline where only the error of the table allows a solution', () => {
+  it('are not determined where a solution needs a V_DS at which the table does not show its error', () => {
     // The highest sum is 1.605 V, where M1 has no V_DS left. The table has no current between V_DS = 0 V and 50 mV.
     const sum = (volts: number) =>
       runSheet(twoNodes({ 'V(ia) + 0.1*V(ib)': volts, ...coupled }), table);
     expect(sum(1.6).solve).toEqual({ kind: 'settled' });
     const r = sum(1.62);
-    expect(r.verdict?.verdict).toBe('borderline');
+    expect(r.verdict?.verdict).toBe('undetermined');
     const c = searchCause(r.items, 'V(b)');
     expect(c).toMatchObject({
       kind: 'no-point',
       data: { direction: { shown: false, reason: { kind: 'table-error' } } },
     });
-    expect(expectStandard(c).at(-1)).toBe('The error of the tables allows a solution.');
+    expect(expectStandard(c).slice(-3)).toEqual([
+      'The error of the tables may still allow a solution.',
+      'Transistor M1 is read below the first stored drain-source voltage of 50 mV.',
+      'The table does not show its error there.',
+    ]);
   });
 
   it('are not determined where a transistor can have them outside its table', () => {
