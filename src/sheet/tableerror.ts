@@ -312,7 +312,7 @@ function besideRequired(design: HeldDesign, { set, items = [] }: PointRun): Besi
   const own = marginsOf(nearest);
   // A shift of the tables can take the operating point away here. The error further inside has that shift too.
   const isPart = failing.some((i) => own[checkKey(i)]?.margin.gaps?.length);
-  const all = isPart ? [own, marginsOf(further.at(-1)!)] : [own];
+  const all = isPart ? [own, marginsOf(further[0])] : [own];
   /** How far a margin can be from the one at the end, and undefined where that is not known. */
   const errorOf = (key: string): TableError | undefined => {
     const margin = atEnd.get(key)?.rawMargin ?? NaN;

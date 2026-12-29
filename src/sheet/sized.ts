@@ -544,7 +544,10 @@ export const valueAt = (base: DesignPoint, id: string): number => {
   return reportAt(base, path)?.values?.[id.slice(path.length)] ?? NaN;
 };
 
-/** The name of the number that an expression has at the design point. No name in a file has a `$`. */
+/** Whether a value is a number of the design point, and none of the file. No name in a file has a `$`. */
+export const isNumberName = (name: string): boolean => name.startsWith('$');
+
+/** The name of the number that an expression has at the design point. */
 const nameOfNumber = (expr: string): string =>
   `$${expr.replace(/\W/g, (c) => `$${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}`;
 
