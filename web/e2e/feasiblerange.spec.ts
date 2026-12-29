@@ -426,17 +426,23 @@ test('at 400 px each choice has three lines, a list ranks them, and the page doe
   const wide = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(wide).toBeLessThanOrEqual(400);
 
-  // The list of a change stays inside the window and above or below its number.
-  await page.setViewportSize({ width: 400, height: 440 });
-  const number = gmId.locator('[data-change]:visible').getByRole('button');
+  // The list of this change is longer than the room above its number and the room below it. It scrolls, so it stays
+  // inside the window and beside its number.
+  await sp.locator('[data-choices] select').selectOption('noise-spec');
+  await page.setViewportSize({ width: 400, height: 640 });
+  const number = row(sp, 'L_in').locator('[data-change="noise-spec"]:visible').getByRole('button');
   await number.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await number.click();
   const list = openList(page);
   await expect(list.locator('.parts')).toBeVisible();
-  const [box, at] = [(await list.boundingBox())!, (await number.boundingBox())!];
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(400);
-  expect(box.y).toBeGreaterThanOrEqual(0);
-  expect(box.y + box.height).toBeLessThanOrEqual(440);
-  expect(box.y + box.height <= at.y || box.y >= at.y + at.height).toBe(true);
+  // The list takes its place in the frame after its text came.
+  await expect(async () => {
+    const [box, at] = [(await list.boundingBox())!, (await number.boundingBox())!];
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(400);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(640);
+    expect(box.y + box.height <= at.y || box.y >= at.y + at.height).toBe(true);
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  }).toPass();
 });
