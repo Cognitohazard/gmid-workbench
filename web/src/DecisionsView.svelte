@@ -3,7 +3,8 @@
   // one column per choice, and in each cell the relative change of
   // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). The lengths stand after the other
   // choices, with the change at the next length of the table (changePct). Every cell is a difference of
-  // full evaluations of the design, sized and solved again. A cell with no number opens its reason
+  // full evaluations of the design, sized and solved again. A press on a number opens what moves the
+  // result (Sensitivity.svelte). A cell with no number opens its reason
   // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer. Rows
   // and columns are named as the sheet panel names them; a click shows the scripting names.
   import {
@@ -13,6 +14,7 @@
     type LinedSheet,
     type SheetSensitivity,
   } from '@gmid/mostab-core';
+  import ChangeNumber from './ChangeNumber.svelte';
   import { changeIn, IF_RISES, inGroups, nextText, type Group } from './changes';
   import { qLabel, rowLabels } from './labels';
   import Why from './Why.svelte';
@@ -54,6 +56,12 @@
   /** The columns, by what each choice rises by. */
   const groups = $derived(inGroups(rows, (k) => isLength(k.param)));
   const hasLengths = $derived(groups.some((g) => g.kind === 'length'));
+
+  /** The first choice in the order of the columns that has a change of this result. */
+  const firstWith = (name: string): SheetSensitivity | undefined =>
+    groups
+      .flatMap(({ kind, of }) => of.map((k) => ({ kind, k })))
+      .find(({ kind, k }) => resultCell(k, kind, name).text)?.k;
 
   function resultCell(
     k: SheetSensitivity,
@@ -139,7 +147,14 @@
                 {#each of as k}
                   {@const c = resultCell(k, kind, name)}
                   {#if c.text}
-                    <td class:zero={c.zero} title={c.why}>{c.text}</td>
+                    <td class:zero={c.zero} title={c.why}
+                      ><ChangeNumber
+                        text={c.text}
+                        asked={{ param: k.param, of: { result: name } }}
+                        label={c.why}
+                        isNext={k !== firstWith(name)}
+                      /></td
+                    >
                   {:else if typeof k.next === 'string'}
                     <td class="none"></td>
                   {:else}

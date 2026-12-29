@@ -136,17 +136,22 @@ export const withSpaces = (text: string): string => text.replaceAll('\u00a0', ' 
 export const words = (value: ShownValue | undefined): string =>
   withSpaces(value && 'html' in value ? htmlPlain(value.html) : noValueWords(value));
 
-/** A list as plain text: its head, its equation, its rows, its sentences and its link. */
+/** A list as plain text: its head, its sentence, its equations, its rows, its notes and its link. */
 export function linesOf(list: SumList): string[] {
   const plain = (html = ''): string => withSpaces(htmlPlain(html));
   const row = (cells: SumList['rows'][number]): string =>
     cells
-      .map((c) => (typeof c === 'string' ? plain(c) : plain(`[${c.html}] ${c.restHtml ?? ''}`)))
+      .map((c) => {
+        if (typeof c === 'string') return plain(c);
+        return plain('open' in c ? `[${c.html}] ${c.restHtml ?? ''}` : `${c.html} ${c.wordsHtml}`);
+      })
       .join(' | ');
   return [
     [list.nameHtml, list.wordsHtml, list.totalHtml].map(plain).join(' | '),
-    ...(list.equation === undefined ? [] : [list.equation]),
-    ...list.rows.map(row),
+    ...(list.sentenceHtml === undefined ? [] : [plain(list.sentenceHtml)]),
+    ...(list.equations ?? []),
+    ...(list.headsHtml ? [list.headsHtml.map(plain).join(' | ')] : []),
+    ...list.rows.map((cells, i) => (list.under?.has(i) ? '  ' : '') + row(cells)),
     ...list.notes.map(({ html }) => plain(html)),
     ...(list.link ? [row([list.link])] : []),
   ];

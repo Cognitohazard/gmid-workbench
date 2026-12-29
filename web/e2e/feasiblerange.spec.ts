@@ -5,7 +5,15 @@
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { requirement, typeValue, valueField } from './circuit';
-import { addSheet, libraryFile, loadDemoPair, LONG_WAIT, open, sheetTab } from './helpers';
+import {
+  addSheet,
+  libraryFile,
+  loadDemoPair,
+  LONG_WAIT,
+  open,
+  openList,
+  sheetTab,
+} from './helpers';
 
 const row = (sp: Locator, name: string) => sp.locator(`[data-choices] tr[data-choice="${name}"]`);
 const range = (sp: Locator, name: string) => sp.locator(`[data-choices] [data-range="${name}"]`);
@@ -320,6 +328,72 @@ test('a changed value clears every range, and Stop keeps those that were found',
   await expect(valueField(sp, 'Iref of bias')).toHaveValue('30 µ');
 });
 
+const change = (sp: Locator, name: string, check: string) =>
+  row(sp, name).locator(`[data-change="${check}"]`).getByRole('button');
+const percent = (text: string) => Number(text.replace('\u2212', '-').match(/[+-]?[\d.]+/)![0]);
+
+test('a press on a change opens the parts that move the result, and they add up to it', async ({
+  page,
+}) => {
+  const sp = await ota(page);
+  const list = openList(page);
+  const ofGmId = change(sp, 'in.gm_id', 'gain-spec');
+  await ofGmId.click();
+  await expect(ofGmId).toHaveAttribute('aria-expanded', 'true');
+  const head = list.locator('.head');
+  await expect(head).toHaveText(/^gain gm\/ID of in, 1\s% higher\s*[+\u2212]\d\.\d\d\s%$/);
+  await expect(list.locator('thead')).toHaveText(/changes by\s*moves the gain by$/);
+  await expect(list.locator('.eqn').first()).toHaveAttribute('data-typed', /^gm_pair == /);
+  // One cause stands behind the name of its part.
+  await expect(list.locator('tbody th', { hasText: 'gm of in, inr' })).toHaveText(
+    /^gm of in, inr mostly from their own gm\/ID$/,
+  );
+
+  // The number of the table is in the head, and the parts add up to it. The indented rows divide a part.
+  const pressed = percent(await head.locator('.number').innerText());
+  expect(Math.abs(pressed - percent(await ofGmId.innerText()))).toBeLessThan(0.005);
+  const parts = list.locator('.parts tbody tr:not(.under) td:last-child');
+  const moves = (await parts.allInnerTexts()).map(percent);
+  expect(moves.length).toBeGreaterThan(1);
+  expect(Math.abs(moves.reduce((sum, x) => sum + x, 0) - pressed)).toBeLessThan(
+    0.005 * (moves.length + 1),
+  );
+
+  // The keyboard goes along the row, and opens and closes a list.
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(ofGmId).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  const beside = change(sp, 'in.gm_id', 'gbw-spec');
+  await expect(beside).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(head).toContainText('GBW');
+
+  // A length has the two lengths.
+  await change(sp, 'L_ld', 'gain-spec').click();
+  await expect(list).toHaveCount(1);
+  await expect(head).toHaveText(
+    /^gain L of ld, [\d.]+\s[nµ]m to [\d.]+\s[nµ]m\s*[+\u2212][\d.]+\s%$/,
+  );
+
+  // The first column is read at an end of the operating range, and the list names it.
+  await row(sp, 'in.gm_id').locator('[data-change]').first().getByRole('button').click();
+  await expect(head).toContainText(/^input headroom .+, at CM_dc\s=\s1\.35\sV/);
+
+  // Each result of the sheet has the list too.
+  await sp.locator('[data-all-results] > summary').click();
+  await sp.locator('[data-decisions-view] tbody td button').first().click();
+  await expect(list.locator('.parts')).toBeVisible();
+
+  // An edit makes the changes outdated, and the list closes.
+  await change(sp, 'in.gm_id', 'gain-spec').click();
+  await expect(list.locator('.parts')).toBeVisible();
+  await row(sp, 'I_tail').locator('.num').focus();
+  await expect(list).toHaveCount(1);
+  await type(row(sp, 'I_tail').locator('.num'), '30u');
+  await expect(list).toHaveCount(0);
+});
+
 test('at 400 px each choice has three lines, a list ranks them, and the page does not scroll sideways', async ({
   page,
 }) => {
@@ -351,4 +425,18 @@ test('at 400 px each choice has three lines, a list ranks them, and the page doe
   await expect(sp.locator('[data-group="length"] .head')).toContainText('the gain changes by, in');
   const wide = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(wide).toBeLessThanOrEqual(400);
+
+  // The list of a change stays inside the window and above or below its number.
+  await page.setViewportSize({ width: 400, height: 440 });
+  const number = gmId.locator('[data-change]:visible').getByRole('button');
+  await number.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await number.click();
+  const list = openList(page);
+  await expect(list.locator('.parts')).toBeVisible();
+  const [box, at] = [(await list.boundingBox())!, (await number.boundingBox())!];
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(400);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(440);
+  expect(box.y + box.height <= at.y || box.y >= at.y + at.height).toBe(true);
 });

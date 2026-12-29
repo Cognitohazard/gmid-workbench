@@ -1,7 +1,7 @@
 // The two groups of choices in the Sensitivity tab, and the text of a change in each.
 
 import { describe, expect, it } from 'vitest';
-import { changeIn, inGroups, nextText } from './changes';
+import { changeIn, inGroups, nextText, percentsText, percentText, shareText } from './changes';
 import { withSpaces } from './filevalues.fixtures';
 
 describe('the groups of choices', () => {
@@ -31,6 +31,24 @@ describe('the change of a result', () => {
   it('is absent where the row has none of its kind', () => {
     expect(changeIn(undefined, 'step')).toBeUndefined();
     expect(changeIn({ relPerPct: 1 }, 'length')).toBeUndefined();
+  });
+});
+
+describe('the list of a change', () => {
+  it('has two decimals below 10 %, and one above', () => {
+    expect([0.0762, -0.386].map((x) => withSpaces(percentText(x)))).toEqual(['+7.62 %', '−38.6 %']);
+  });
+
+  it('leaves out the last digit where parts that match differ in it', () => {
+    const texts = (...parts: number[]) => withSpaces(percentsText(parts));
+    expect(texts(0.01061, 0.01064)).toBe('+1.06 %');
+    expect(texts(0.01069, 0.01057)).toBe('+1.1 %');
+    expect(texts(0.0132, 0.0104)).toBe('+1.04 to +1.32 %');
+    expect(texts(-0.0002, -0.0001)).toBe('−0.02 to −0.01 %');
+  });
+
+  it('has the share of a sum in whole percents', () => {
+    expect([0.184, 0.004].map((x) => withSpaces(shareText(x)))).toEqual(['18 %', '< 1 %']);
   });
 });
 
