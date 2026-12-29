@@ -182,6 +182,17 @@ export function separatedBy(doc: LinedSheet, names: readonly string[]): Simplifi
   });
 }
 
+/** The simplifications under which some params no longer depend on one another, and those that their sheet declares. */
+const separationOf = (
+  set: readonly Unknown[],
+): Record<'by' | 'declared', readonly SimplificationName[]> => ({
+  by: separatedBy(
+    set[0].doc,
+    set.map(({ p }) => p.name),
+  ),
+  declared: declaredOn(set[0].doc),
+});
+
 /** Whether a document's tree declares a simplification the engine evaluates, on a sheet or on a
  *  block entry. */
 export function declaresSimplification(doc: LinedSheet): boolean {
@@ -2089,7 +2100,6 @@ function land(ctx: SolveContext, u: Unknown, { x, slope }: Landed): void {
  */
 function settle(ctx: SolveContext, set: readonly Unknown[]): Outcome {
   const { solveSweeps, solveTolRel } = ctx.settings;
-  const { doc } = set[0];
   let pass: Pass | undefined;
   let moves: number[] = [];
   /** Each move relative to the member's own range. */
@@ -2107,7 +2117,7 @@ function settle(ctx: SolveContext, set: readonly Unknown[]): Outcome {
     // The largest move is quoted in its own unit.
     const shares = sharesOf(by);
     const worst = shares.indexOf(Math.max(...shares));
-    const declared = declaredOn(doc);
+    const { by: simplifications, declared } = separationOf(set);
     return {
       ok: false,
       u: lost ?? set[worst],
@@ -2116,10 +2126,7 @@ function settle(ctx: SolveContext, set: readonly Unknown[]): Outcome {
         kind: 'did-not-settle',
         data: {
           members: set.map((o) => searchDataOf(ctx, o, [])),
-          simplifications: separatedBy(
-            doc,
-            set.map((o) => o.p.name),
-          ),
+          simplifications,
           ...(declared.length ? { declared } : {}),
           why: {
             kind: 'sweeps',
@@ -2176,11 +2183,7 @@ function settle(ctx: SolveContext, set: readonly Unknown[]): Outcome {
         if (grows && !outOfBudget(found.failure)) return unsettled(sweep, before, found, u);
         const inner = found.cause;
         const members = set.map((o) => searchDataOf(ctx, o, []));
-        const by = separatedBy(
-          doc,
-          set.map((o) => o.p.name),
-        );
-        const declared = declaredOn(doc);
+        const { by, declared } = separationOf(set);
         return {
           ...found,
           // The member that failed keeps its own cause, with the set it was one of; a budget
@@ -2485,9 +2488,13 @@ function runSteps(ctx: SolveContext, steps: Steps): Pass {
         const stop = missed.isOpen ? stopInRanges(ctx, members) : undefined;
         return failAll(ctx, names, (...of): Cause => {
           const cause = missed.causeOf(...of);
-          return stop && cause.kind === 'limit'
-            ? { ...cause, data: { ...cause.data, stop } }
-            : cause;
+          if (cause.kind !== 'limit') return cause;
+          const { by, declared } = separationOf(members);
+          const separated = {
+            ...(by.length ? { separatedBy: by } : {}),
+            ...(declared.length ? { declared } : {}),
+          };
+          return { ...cause, data: { ...cause.data, ...(stop ? { stop } : separated) } };
         });
       }
       for (const name of names) ctx.inTurn.add(name);

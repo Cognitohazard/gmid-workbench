@@ -1771,10 +1771,13 @@ function limitText(d: LimitData, ref?: ItemRef): Line[] {
       ...(first ? [t`At ${values}, ${lowerFirst(first)}`, ...rest.map(upperFirst)] : []),
     ];
   }
-  if (d.limit === 'ranges')
-    return [t`The search for ${all} together reached its limit before it had tried every value.`];
-  if (d.limit === 'statement')
-    return [t`The tool can't follow one of the lines about ${all} over a range of values.`];
+  if (d.limit === 'ranges' || d.limit === 'statement')
+    return [
+      d.limit === 'ranges'
+        ? t`The search for ${all} together reached its limit before it had tried every value.`
+        : t`The tool can't follow one of the lines about ${all} over a range of values.`,
+      ...separatingLines(undeclared(d.separatedBy ?? [], d.declared, ref)),
+    ];
   if (!m)
     return [
       d.limit === 'evaluations'

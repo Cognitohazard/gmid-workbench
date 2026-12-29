@@ -713,7 +713,7 @@ The key stands in the design, for all transistors or by the address of a transis
 
 The simplification helps where several unknown values depend on one another. The full circuit is always solved too, and the result reports the two apart. If the tool can't find the values of the full circuit [together](#values-that-are-found-together), it searches for them in turn, from the solution of the simplified circuit. The verdict is about the full circuit wherever the tool finds its operating point or proves that it has none. Otherwise, a proof on the simplified circuit makes the verdict `no-operating-point`, and the result says so.
 
-If a group of values does not settle, the result names a simplification that would separate them. The tool never applies one that you did not declare.
+If the tool can't find values that depend on one another, the result names a simplification that would separate them. The tool never applies one that you did not declare.
 
 ## Other keys of a sheet
 
@@ -919,6 +919,8 @@ The design is a combination that meets every critical requirement, with each tra
 | `"none"` | the lowest value |
 
 The supply current is everything that the supplies deliver in the circuit as drawn, so it includes the reference branch of a mirror. An equation of the sheet that adds up currents does not change it. Without a supply, the current into `gnd` counts. Without any current, the gate area alone counts. If two designs cost the same, the tool takes the lowest value. A goal with `min` or `max` chooses [a length](#a-length-found-from-the-requirements). The table then holds at each length.
+
+A circuit can leave its operating point [by itself](#several-operating-points), for example a latch at its balanced point. The tool takes a design with such a point only where no other design meets everything. To take it all the same, add requirements that only this design meets, for example `V(a)` between 0.4 V and 0.6 V.
 
 If no combination meets everything, the tool takes the one that misses the fewest regions, current sources and typed ranges. If two are equal in this, it takes the one that comes closer to what it misses, and then the one that misses fewer requirements. A combination that leaves more of the sheet without a number is never taken.
 

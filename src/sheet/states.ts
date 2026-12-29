@@ -704,6 +704,10 @@ export interface LimitData {
   /** For values that are found together: what stops the calculation of the circuit at some values in
    *  their ranges, with the value of each member there. */
   readonly stop?: { readonly at: readonly number[]; readonly ref: ItemRef; readonly cause: Cause };
+  /** For values that are found together: the simplifications under which they no longer depend on one another, and
+   *  those that the sheet already declares. */
+  readonly separatedBy?: readonly string[];
+  readonly declared?: readonly string[];
   /** For a member of a set: the set it was searched in, which its message names. `members[0]` is
    *  the member whose search the limit stopped. */
   readonly set?: readonly SearchData[];

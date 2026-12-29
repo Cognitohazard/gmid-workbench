@@ -475,6 +475,16 @@ describe('voltages that depend on one another, with drain effects ignored', () =
     );
   });
 
+  it('are not found without that start, and the reason names what separates them', () => {
+    const { plain } = both(telescopic);
+    expect(plain.verdict?.verdict).toBe('undetermined');
+    const missed = plain.items!.find((i) => i.status === 'failed' && i.kind === 'search')!;
+    expect(describeItem(missed).lines.map((l) => l.replaceAll('\u00a0', ' '))).toEqual([
+      "The tool can't follow one of the lines about V(tail), V(br), V(a) and V(ar) over a range of values.",
+      'With drain effects ignored, they no longer depend on each other.',
+    ]);
+  });
+
   it('start at the middle of a range where the simplified circuit puts a node past its neighbour', () => {
     const { r } = both(withValue(telescopic, { CM_dc: 1.2, 'in.gm_id': 14, L_in: 5e-7 }));
     const start = r.simplified!.start!;
