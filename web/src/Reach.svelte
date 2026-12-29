@@ -60,7 +60,7 @@
     display: none;
   }
   /* A narrow row stacks what stands beside it in a wide one, and each number has its label. */
-  @container (width < 36rem) {
+  @container (width < 40rem) {
     [data-works-over] {
       display: flex;
       flex-wrap: wrap;

@@ -185,9 +185,12 @@
 
 <style>
   .row {
-    --field-width: 3.75rem;
+    /* As wide as a number such as "−708.6 m", because the number without its prefix is another value. */
+    --field-width: calc(4.9rem * var(--text-scale));
     display: grid;
-    grid-template-columns: minmax(6.5rem, 1fr) 5.5rem 11.5rem minmax(13rem, 1.75fr);
+    grid-template-columns:
+      minmax(6.5rem, 1fr) calc(4.9rem * var(--text-scale) + 1.85rem)
+      11.5rem minmax(13rem, 1.75fr);
     align-items: center;
     column-gap: var(--s-2);
     min-height: 1.75rem;
@@ -242,8 +245,12 @@
     display: none;
   }
 
+  .range {
+    --field-width: 3.75rem;
+  }
+
   /* A narrow row stacks what stands beside it in a wide one. */
-  @container (width < 36rem) {
+  @container (width < 40rem) {
     .head {
       display: none;
     }
