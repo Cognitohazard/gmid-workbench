@@ -114,7 +114,6 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. It gives one of the same five verdicts.
   - The designer marks each requirement as critical or advisory. A physical limit is always critical. An advisory requirement never decides a verdict, and the result names each advisory requirement that fails or that the engine cannot evaluate.
   - Critical requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one critical requirement fails, it decides the verdict. If the engine cannot evaluate a critical requirement, the verdict is undetermined, unless a different one fails. A requirement that fails by less than the error of the table does not decide before one that the engine cannot evaluate.
-  - An imposed value comes before the requirements. It is a value that a script gives to a solved parameter, so the engine takes it as given and does not search for it. The verdict is then undetermined even when a critical requirement fails, because the values are not at a design that the engine solved.
 
   The lookup tables keep the engine in this scope, because the engine reads device behaviour from no other source.
 

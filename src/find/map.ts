@@ -33,11 +33,11 @@ import {
   type SearchedRange,
   type Steps,
 } from './places';
-import { movable } from './range';
+import { movable, nearValues, type NearValues } from './range';
 import { Readings, type DesignState, type Values } from './readings';
 import type { Limit, NoValue } from './result';
 import { ClearPart, joined, readsOn, type Span } from './room';
-import { ChoiceSearch, type End, type Way } from './step';
+import { ChoiceSearch, type End, type Stretch, type Way } from './step';
 
 /** One choice of the map. */
 export interface MapAxis {
@@ -63,7 +63,14 @@ export interface MapPiece {
   readonly ends: readonly [MapEnd, MapEnd];
   /** Where the stretch does not go on in the row before it or in the row after it: what fails there in
    *  the middle of the stretch, and the value of that row (`beyond`). Known once the map is finished. */
-  readonly sides: readonly [MapEnd | undefined, MapEnd | undefined];
+  readonly sides: readonly [MapSide | undefined, MapSide | undefined];
+}
+
+/** What ends a stretch in the row before it or after it. */
+export interface MapSide extends MapEnd {
+  /** The values of the choice of the rows from there on, in the middle of the stretch, that miss by about the error
+   *  of the table. Absent where each row is a length, because no value between two of them was simulated. */
+  readonly near?: NearValues[number];
 }
 
 /** One choice at one value of the other (ChoiceMap.rowsOf): the stretches that pass, the lowest first,
@@ -72,6 +79,8 @@ export interface MapRow {
   readonly at: number;
   readonly pieces: readonly MapPiece[];
   readonly none?: NoValue;
+  /** The values outside the stretches that miss by about the error of the table. Known last (edgesLeft). */
+  readonly near?: NearValues;
 }
 
 /** One design that was calculated for the map. */
@@ -113,6 +122,9 @@ export interface ChoiceMap {
   readonly rows: readonly MapRow[];
   /** How many more rows are known to be needed. Zero where the map is finished. */
   readonly rowsLeft: number;
+  /** How many rows are not compared with the error of the table yet (MapRow.near). That comes last, and it changes
+   *  nothing else. */
+  readonly edgesLeft: number;
   /** Every design that was calculated. */
   readonly pairs: readonly MapPair[];
   /** The named results of the sheet, in the order of MapPair.values, each with its smallest and its
@@ -234,6 +246,7 @@ export function choiceMap(
       rowsOf: 'x',
       rows: [],
       rowsLeft: 0,
+      edgesLeft: 0,
       pairs: [],
       results: [],
     };
@@ -263,6 +276,15 @@ interface RowEnd {
   readonly area: number;
 }
 
+/** A row with the search that made it. */
+interface SearchedRow {
+  readonly row: MapRow;
+  readonly search: ChoiceSearch;
+  readonly got: readonly Stretch[] | NoValue;
+  /** How many points decided when it was made. */
+  readonly decided: number;
+}
+
 /** The work of one map. Here the first choice, with the values `x`, is the one that has one value in each
  *  row. What it gives back has the two in the order that the map was asked in. */
 class Mapping {
@@ -272,8 +294,8 @@ class Mapping {
   readonly #readings: Readings;
   readonly #xs: Steps;
   readonly #ys: Steps;
-  /** The rows by their place, each with how many points decided when it was made. */
-  readonly #rows = new Map<number, { readonly row: MapRow; readonly decided: number }>();
+  /** The rows by their place. */
+  readonly #rows = new Map<number, SearchedRow>();
   #typed: MapDesign | undefined;
   /** The place of the row through the design that the sheet has, where the rows are no lengths. */
   readonly #through: number | undefined;
@@ -343,12 +365,49 @@ class Mapping {
       return room === undefined ? d : { ...d, room };
     };
     const map = this.#map(true);
-    return {
+    return this.#withNear({
       ...map,
       ...(map.typed ? { typed: withRoom(map.typed) } : {}),
       ...(smallest ? { smallest: withRoom(smallest) } : {}),
       ...(roomiest ? { roomiest } : {}),
-    };
+    });
+  }
+
+  /** The finished map with what lies outside its edges, one row after the other. */
+  #withNear(map: ChoiceMap): ChoiceMap {
+    const isList = this.places[1].length !== undefined;
+    const rows = [...map.rows];
+    const places = this.#sorted().map((r) => r.n);
+    let done = map;
+    rows.forEach((row, i) => {
+      const { search, got } = this.#rows.get(places[i])!;
+      this.onRow?.({ ...done, edgesLeft: rows.length - i });
+      const near = nearValues(search.near(got, isList, true), this.#ys);
+      const pieces = row.pieces.map((p) => {
+        const [before, after] = p.sides;
+        return {
+          ...p,
+          sides: [
+            before && this.#beside(before, places[i], places[i - 1]),
+            after && this.#beside(after, places[i], places[i + 1]),
+          ] as const,
+        };
+      });
+      rows[i] = { ...row, pieces, ...(near.length ? { near } : {}) };
+      done = { ...done, rows: [...rows] };
+    });
+    return { ...done, edgesLeft: 0 };
+  }
+
+  /** The side of a stretch with what lies beyond it, between the row that has the stretch and the next one. */
+  #beside(side: MapSide, own: number, next: number): MapSide {
+    if (this.places[0].length) return side;
+    const [over, along] = this.params;
+    const search = new ChoiceSearch(over.name, 'min', this.#readings, this.#xs, {
+      [along.name]: side.at,
+    });
+    const [near] = nearValues([search.nearBetween(own, next)], this.#xs);
+    return near.length ? { ...side, near } : side;
   }
 
   // -- the rows --
@@ -366,7 +425,7 @@ class Mapping {
     this.onRow?.(this.#map());
   }
 
-  #rowAt(n: number): { row: MapRow; decided: number } {
+  #rowAt(n: number): SearchedRow {
     const x = this.#xs.value(n);
     const search = this.#searchAt(x);
     const got = search.around(this.#start(n), 'every');
@@ -390,7 +449,7 @@ class Mapping {
               sides: [undefined, undefined],
             })),
           };
-    return { row, decided: this.#readings.deciding.length };
+    return { row, search, got, decided: this.#readings.deciding.length };
   }
 
   /** Where the search of a row starts: of the values that are always tried, the one nearest the middle
@@ -548,6 +607,7 @@ class Mapping {
       ...this.#axes(),
       rows: drawn,
       rowsLeft: finished ? 0 : this.#left(),
+      edgesLeft: rows.length,
       pairs,
       results: this.#results.map((r, i) => ({ ...r, ...span(clear.map((p) => p.values[i])) })),
       ...(area ? { area } : {}),
@@ -556,7 +616,7 @@ class Mapping {
   }
 
   /** What fails in the middle of a stretch in the row `next`, where it does not go on there. */
-  #side(piece: MapPiece, next: MapRow | undefined): MapEnd | undefined {
+  #side(piece: MapPiece, next: MapRow | undefined): MapSide | undefined {
     const own = spanOf(piece);
     if (!next || joined([own], next.pieces.map(spanOf)).length) return undefined;
     const { to, from } = readsOn(this.places[1].scale);

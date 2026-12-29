@@ -639,6 +639,44 @@ describe('sizeDevice — quantities describe the SIZED device (width rescale)', 
   });
 });
 
+describe('sizeDevice with another number for one property', () => {
+  const table = generateDemoDevice();
+  const asked = { table, L: 0.5e-6, gm_id: 12, id: 2e-5 };
+  const { quantities: q, ...size } = sizeDevice(asked);
+  const withProperty = (key: string, value: number) =>
+    sizeDevice({ ...asked, property: { key, value } });
+
+  it('moves each quantity that reads it, and holds the size and the other properties', () => {
+    const { quantities, ...held } = withProperty('gds', 2 * q.gds);
+    expect(quantities.gds).toBe(2 * q.gds);
+    expect(quantities.ro / q.ro).toBeCloseTo(1 / 2, 12);
+    expect(quantities.av0 / q.av0).toBeCloseTo(1 / 2, 12);
+    for (const key of ['gm', 'gm_id', 'cgg', 'ft', 'id', 'W']) expect(quantities[key]).toBe(q[key]);
+    expect([held.W, held.vgs]).toEqual([size.W, size.vgs]);
+  });
+
+  it('moves a given gm/ID by the exact ratio of the gm', () => {
+    const { quantities } = withProperty('gm', 1.01 * q.gm);
+    expect(quantities.gm_id).toBeCloseTo(12 * 1.01, 12);
+  });
+
+  it('takes zero, a change of sign, and a number where the table has zero', () => {
+    expect(withProperty('gds', 0).quantities.gds).toBe(0);
+    expect(withProperty('gds', -q.gds).quantities.ro).toBeCloseTo(-q.ro, 6);
+    const flat = withColumns(table, { gds: 0 });
+    const { quantities } = sizeDevice({
+      ...asked,
+      table: flat,
+      property: { key: 'gds', value: q.gds },
+    });
+    expect(quantities.ro / q.ro).toBeCloseTo(1, 9);
+  });
+
+  it('changes nothing where the table has no column for it', () => {
+    expect(withProperty('cjd', 1e-15).quantities).toEqual(q);
+  });
+});
+
 describe('sizeDevice — pass-through columns', () => {
   // An imported column the namespace does not name (`ueff`) is a quantity like any other, so the
   // sizing reports it at the operating point — read at the characterization width w0, because

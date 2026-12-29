@@ -15,10 +15,17 @@
   // The feasible range of one choice, as the Sensitivity tab of the sheet has it: the bar, and under it the
   // range between the names of its two limits. Under a chart the bar follows the axis of the chart, and the
   // words stand in one line that starts with what they are about.
-  import { addressOf, feasibleText, paramLabelOf, type LinedSheet } from '@gmid/mostab-core';
+  import {
+    addressOf,
+    feasibleText,
+    nearText,
+    paramLabelOf,
+    type LinedSheet,
+  } from '@gmid/mostab-core';
   import type { ChoiceHost } from './choiceHost.svelte';
   import { spokenRange } from './choicerange';
   import FeasibleBar from './FeasibleBar.svelte';
+  import NearRange from './NearRange.svelte';
   import RangeLimit, { type LimitOpeners } from './RangeLimit.svelte';
 
   let {
@@ -27,6 +34,7 @@
     name,
     value,
     typed,
+    isTried = false,
     limitOf,
     endOf,
     under,
@@ -39,14 +47,17 @@
     value: number;
     /** Whether the designer typed it, and not a search. */
     typed: boolean;
+    /** Whether the value is only tried, and not in the design. */
+    isTried?: boolean;
     under?: UnderChart;
   } & LimitOpeners = $props();
 
   const label = $derived(paramLabelOf(doc, name));
   const range = $derived(choices.range(name));
   const hasNone = $derived(choices.searched?.has(name) === false);
+  const p = $derived(doc.params.find((q) => q.name === name));
+  const near = $derived(range ? nearText(range, p) : '');
   const text = $derived.by((): string => {
-    const p = doc.params.find((q) => q.name === name);
     return range && p ? feasibleText(range, p) : hasNone ? 'no range given' : '';
   });
 </script>
@@ -59,9 +70,10 @@
   style:--width={under ? `${under.to - under.from}px` : '100%'}
 >
   <FeasibleBar
-    spoken={spokenRange(label, text, range, (l) => limitOf(l).name)}
+    spoken={spokenRange(label, { text, near }, range, (l) => limitOf(l).name)}
     {value}
     {typed}
+    isNear={choices.isNear && !isTried}
     searched={choices.searched?.get(name)}
     {range}
     along={under?.along}
@@ -79,6 +91,7 @@
         >{:else}{text}{/if}</span
     >
     <span><RangeLimit {choices} {name} side="high" {limitOf} {endOf} /></span>
+    {#if near}<span class="beside"><NearRange text={near} /></span>{/if}
   </div>
 </div>
 
@@ -94,8 +107,12 @@
     column-gap: var(--s-1);
     min-height: 1rem;
   }
-  .ends > :last-child {
+  .ends > :nth-child(3) {
     text-align: right;
+  }
+  .beside {
+    grid-column: 2;
+    font: var(--t-value);
   }
   .under .ends {
     display: flex;

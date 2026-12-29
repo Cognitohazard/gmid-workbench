@@ -125,7 +125,7 @@ function movedIn(calculation: Pass['of']): ReadonlySet<number> {
   const { order, held } = calculation;
   for (const step of order.steps) {
     const path = step.kind === 'transistor' ? '' : `${step.level}${step.name}`;
-    // A value that a script gives stays where it is.
+    // A value that the circuit takes as given stays where it is (Run.imposed).
     if (step.kind !== 'transistor' && Object.hasOwn(held.imposed ?? {}, path)) continue;
     const isMoved =
       step.kind === 'param'
@@ -326,10 +326,10 @@ export class SpanPass {
   private quantitiesOf(step: TransistorStep): (name: string) => Span {
     let read = this.placed.get(step);
     if (read) return read;
-    const { circuit, held } = this.pass.of;
+    const { circuit } = this.pass.of;
     const device = deviceAt(step.level);
     const { line, table } = circuit.levels.get(step.level) ?? {};
-    if (!line || !table || line.capacitor || held.perturb)
+    if (!line || !table || line.capacitor)
       read = (quantity) => {
         throw new NoSpan<StretchReason>({ kind: 'no-rule', device, quantity });
       };

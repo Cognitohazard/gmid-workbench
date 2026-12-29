@@ -952,13 +952,6 @@ export type Attributes =
     }
   | { readonly kind: 'value' | 'transistor'; readonly fallbacks?: readonly Fallback[] }
   | {
-      /** A value to find that the run imposed at a given one instead of finding it. The point evaluated is
-       *  not a solution of the sheet. */
-      readonly kind: 'imposed';
-      readonly value: number;
-      readonly unit?: string;
-    }
-  | {
       readonly kind: 'search';
       readonly value: number;
       readonly range: SolveRange;
@@ -1233,9 +1226,6 @@ export interface Verdict extends Compared {
   /** The circuit that `failed` is about, where it is not the full circuit. The simplified circuit has no
    *  operating point, and the engine found none for the full circuit and proved nothing about it. */
   readonly circuit?: 'simplified';
-  /** The solved params the run imposed instead of solving, where any was: the reason the verdict is
-   *  undetermined. */
-  readonly imposed?: readonly ItemRef[];
   /** The advisory requirements that fail, with their numbers, where any does. They decide nothing,
    *  so a compliant design can carry them. */
   readonly missed?: readonly MissedRequirement[];
@@ -1395,19 +1385,12 @@ export const isComplete = (res: { items?: readonly Item[] }): boolean =>
 export const isToCompare = (i: Item): i is Item & { readonly status: 'ok' } =>
   i.status === 'ok' && i.attributes?.kind === 'sheet' && !!i.attributes.toCompare;
 
-/** Whether an item is a value to find that the run imposed at a given one instead of finding it. */
-export const isImposed = (
-  i: Item,
-): i is Item & { readonly attributes: Extract<Attributes, { kind: 'imposed' }> } =>
-  i.status === 'ok' && i.attributes?.kind === 'imposed';
-
 const HARDWARE: ReadonlySet<ItemKind> = new Set(['transistor', 'search', 'sheet']);
 
 /** Whether a run has a design: every transistor, search and sheet item is ok, at every depth of the
- *  list. A search imposed at a given value instead of solved counts as ok (isImposed), and so does a
- *  value outside the range of its choice (isFoundOutside). Values and requirements do not enter: a value
- *  that gives no number or a requirement that fails leaves the hardware in place, so the range ends and
- *  checked conditions still run on it. Nor does a part that is not supported: where it keeps a transistor
+ *  list. A value outside the range of its choice counts as ok (isFoundOutside). Values and requirements do not
+ *  enter: a value that gives no number or a requirement that fails leaves the hardware in place, so the range
+ *  ends and checked conditions still run on it. Nor does a part that is not supported: where it keeps a transistor
  *  from its size, that transistor is not ok. */
 export const hasDesign = (items: readonly Item[]): boolean =>
   items.every(

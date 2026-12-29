@@ -58,7 +58,6 @@ import {
   type VoltageFrom,
 } from './types';
 import type {
-  Attributes,
   CannotEvaluateData,
   CurrentTurn,
   Cause,
@@ -4039,11 +4038,9 @@ export function describe(
   { end, design, list }: DescribeOptions = {},
 ): FindingText {
   if (item.status === 'ok')
-    return item.attributes?.kind === 'imposed'
-      ? imposedText(item, item.attributes)
-      : item.attributes?.kind === 'search' && item.attributes.nested
-        ? nestedText(item, item.attributes.nested)
-        : finding('', []);
+    return item.attributes?.kind === 'search' && item.attributes.nested
+      ? nestedText(item, item.attributes.nested)
+      : finding('', []);
   // A range end the engine does not calculate: the design point gives no design, and its items say
   // why.
   if (
@@ -4103,9 +4100,6 @@ export const simplifiedHint = (v: Verdict): readonly Line[] =>
     ? [t`Drain effects are ${IGNORED_HERE}.`, t`With them, the tool found no design and no proof.`]
     : [];
 
-/** What an item the run imposed at a given value instead of solving reads. */
-export const IMPOSED_NAME = 'imposed';
-
 /** What a solved param found in a pair by a search inside a search reads. */
 export const NESTED_NAME = 'nested search';
 
@@ -4115,14 +4109,6 @@ function nestedText(r: ItemRef, pair: { outer: string; inner: string }): Finding
     t`${named(pair.outer)} and ${named(pair.inner)} depend on each other.`,
     t`The engine found them by a search inside a search.`,
     t`At each value of ${named(pair.outer)} that it tried, it searched for ${named(pair.inner)}.`,
-  ]);
-}
-
-function imposedText(r: ItemRef, a: Extract<Attributes, { kind: 'imposed' }>): FindingText {
-  const n = inBlock(r.name, r.path, { kind: r.kind, path: r.path, name: r.name });
-  return finding(IMPOSED_NAME, [
-    t`${n} has the imposed value ${quantityText(a.value, a.unit)}.`,
-    t`The tool did not check what the sheet requires of ${n} at this value.`,
   ]);
 }
 
@@ -4257,9 +4243,8 @@ export function gapGroups<
   return [...groups.values()].sort((a, b) => b.count - a.count);
 }
 
-/** Why a verdict is what it is, where a line says more than its word: for each value the run held
- *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
- *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
+/** Why a verdict is undetermined: a line for each failed item that it rests on. With `lead: false`
+ *  the lines leave out "The verdict is undetermined, because", for a reader that names the verdict
  *  itself, and leave each failed item to that item's own text. */
 export function verdictText(
   v: Verdict,
@@ -4269,17 +4254,7 @@ export function verdictText(
   // A block's verdict names what it rests on by its path from the top, as describe does.
   const rooted = <R extends ItemRef>(r: R): R =>
     within.length ? { ...r, path: [...within, ...r.path] } : r;
-  const held = (v.imposed ?? []).map(rooted);
   const lines: Line[] = [];
-  if (held.length) {
-    const names = andLines(held.map((r) => inBlock(r.name, r.path, r)));
-    const are = held.length > 1 ? 'are' : 'is';
-    lines.push(
-      lead
-        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${names} ${are} imposed and not solved.`
-        : t`${names} ${are} imposed and not solved.`,
-    );
-  }
   // An undetermined verdict gives one clause for each failed item it rests on: a range end's own
   // item by the end's name.
   // Without the lead, a reader that names the verdict itself gives a top-level item's own text, so
@@ -4346,7 +4321,7 @@ const saidTogether = (f: ItemRef & { readonly cause: Cause }): boolean =>
   f.kind === 'part' || unresolvedDevice(f) !== undefined;
 
 /** Everything a verdict rests on, in full, for a reader that names the verdict itself: what the run
- *  imposed or could not size, then the text of each other failed item with its detail and its fix.
+ *  could not size, then the text of each other failed item with its detail and its fix.
  *  `items` are the items of the run, or of the range end, that the verdict is about. */
 export const verdictReason = (v: Verdict, items: readonly Item[] | undefined): readonly Line[] =>
   distinctLines([
@@ -4648,8 +4623,8 @@ const withDrainSizes = <T>(x: T): T => {
     : all;
 };
 
-/** A solved param by the path EvaluateOptions.imposed names it with. */
-const imposedName = (key: string): Line => {
+/** A solved param by the path solvedValuesIn names it with. */
+const solvedName = (key: string): Line => {
   const parts = key.split('.');
   const name = parts.pop() as string;
   return inBlock(name, parts, { kind: 'search', path: parts, name });
@@ -4665,7 +4640,7 @@ function isSmallMiss({ relation: { law }, lhs, rhs }: SimplificationCost): boole
 
 /** Why the simplified circuit has no value for a voltage (SimplifiedReport.undetermined). */
 export const undeterminedText = (name: string): Line =>
-  t`${WITH_IGNORED}, no current depends on ${imposedName(name)}.`;
+  t`${WITH_IGNORED}, no current depends on ${solvedName(name)}.`;
 
 /**
  * Every statement about a sheet's simplified circuit (SimplifiedReport). Each says which circuit it
@@ -4749,7 +4724,7 @@ export function simplifiedText(
   if (r.outcome === 'found') {
     // A view that shows the values itself leaves their sentences out.
     const values = Object.entries(opts.rows ? {} : r.values).map(
-      ([k, v]) => t`${imposedName(k)} = ${quantityText(v, r.units?.[k])}`,
+      ([k, v]) => t`${solvedName(k)} = ${quantityText(v, r.units?.[k])}`,
     );
     // Three values to a line, so a sheet that solves many reads one sentence at a time.
     for (let k = 0; k < values.length; k += 3)

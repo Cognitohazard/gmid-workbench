@@ -2345,7 +2345,6 @@ describe('worstPointByCheck — where each check is tightest', () => {
     const cause = { kind: 'cannot-evaluate', data: { why: 'syntax', name: 'y' } } as const;
     const wrong: Verdict[] = [
       { verdict: 'no-operating-point', failed: [] },
-      { verdict: 'undetermined', failed: [], imposed: [{ kind: 'value', path: [], name: 'L' }] },
       {
         ...{ verdict: 'undetermined' },
         failed: [{ kind: 'value', path: [], name: 'y', cause } as never],

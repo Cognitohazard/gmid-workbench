@@ -23,7 +23,7 @@ import { linesOfFile } from './file/file.fixtures';
 import { runSheet } from './index';
 import { table } from './library.fixtures';
 import { pointsText, type PointsText } from './pointstext';
-import { typedTexts } from './quantity';
+import { compareMisses, typedTexts } from './quantity';
 import { withoutLengthNotes } from './trial.fixtures';
 import type { ListedPoint, SheetResult } from './types';
 
@@ -978,6 +978,19 @@ describe('a circuit with several operating points', () => {
     expect(at(latch('saturation'))).toBe(true);
     expect(at(side('V(a)', '>=', 1))).toBeUndefined();
     expect(at(side('V(a)', '<=', 0.1))).toBeUndefined();
+  });
+});
+
+describe('two designs compared by their misses', () => {
+  it('takes the largest miss first, and the next one where that is the same', () => {
+    expect(compareMisses([0.1, 0.3], [0.31])).toBeLessThan(0);
+    expect(compareMisses([0.1, 0.3], [0.3, 0.05])).toBeGreaterThan(0);
+    expect(compareMisses([0.3], [0.3, 0.05])).toBeLessThan(0);
+  });
+
+  it('gives no order to misses that differ by less than a search leaves open', () => {
+    expect(compareMisses([0.3, 0.1], [0.1, 0.3 + 1e-8])).toBe(0);
+    expect(compareMisses([], [])).toBe(0);
   });
 });
 

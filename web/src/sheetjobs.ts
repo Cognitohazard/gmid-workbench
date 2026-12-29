@@ -254,10 +254,7 @@ export function runJob(
         onRow: onStep,
       });
     case 'place':
-      return runConditions(job.doc, primary, job.keys, deviceOf, job.base, {
-        settings,
-        trial: true,
-      });
+      return runConditions(job.doc, primary, job.keys, deviceOf, job.base, { settings });
     case 'sweep': {
       const here = at(job.at);
       if (!here) return null;

@@ -23,7 +23,8 @@ import {
 } from './places';
 import { Readings } from './readings';
 import type { Limit, NoValue } from './result';
-import { ChoiceSearch, type End, type Reach, type Way } from './step';
+import { ChoiceSearch, type End, type Reach, type Stretch, type Way } from './step';
+import type { KnownShare } from './fade';
 
 /** A sheet and the points it is checked at, as runConditions takes them. */
 export type SheetAsked = [
@@ -47,6 +48,18 @@ export interface RangeEnd {
   readonly again?: number;
 }
 
+/** A value at which a requirement misses, with its largest miss as a part of its table error. Below 1 the table
+ *  cannot tell the miss from a pass, so the design with that value is borderline. */
+export interface NearValue {
+  readonly at: number;
+  readonly share: number;
+}
+
+/** How close the values outside a range are to passing: stretches of values, each lowest first. Between two values
+ *  of a stretch, the share is close to a straight line, and nothing is left of it at 2 (GONE). For a length, each
+ *  stretch is one stored length with a share below 1. */
+export type NearValues = readonly (readonly NearValue[])[];
+
 /** The values of one choice at which every hard requirement passes at every checked point, while the
  *  other choices stay as they are. */
 export interface FeasibleRange {
@@ -57,6 +70,9 @@ export interface FeasibleRange {
    *  why, unless nothing gives a range. */
   readonly ends?: readonly [RangeEnd, RangeEnd];
   readonly none?: NoValue;
+  /** The values outside the range that miss by about the error of the table. A stretch that is too thin to see on the
+   *  range that was searched is left out. */
+  readonly near?: NearValues;
 }
 
 /** The params that a feasible range or a map can move: each choice, and any other param with the ends of a sweep
@@ -118,21 +134,35 @@ export function feasibleRange(at: string, ...asked: SheetAsked): FeasibleRange {
   const { steps } = place;
   const searched = searchedIn(place);
   const readings = new Readings(probe, { [name]: middle(steps) });
-  return { name: at, searched, ...rangeAround(p, readings, steps) };
+  const { search, got, range } = searchAround(p, readings, steps);
+  const near = nearValues(search.near(got, !!searched.lengths), steps);
+  return { name: at, searched, ...range, ...(near.length ? { near } : {}) };
 }
+
+/** The shares that a search found, at the values of its places. */
+export const nearValues = (
+  near: readonly (readonly KnownShare[])[],
+  { value }: Steps,
+): NearValues => near.map((stretch) => stretch.map(({ n, share }) => ({ at: value(n), share })));
+
+type Ends = Pick<FeasibleRange, 'ends' | 'none'>;
 
 /** The values around the present one of `p` at which every hard requirement passes, or why there are
  *  none. */
-export function rangeAround(
+export const rangeAround = (...asked: Parameters<typeof searchAround>): Ends =>
+  searchAround(...asked).range;
+
+/** The same with the search that found it. */
+function searchAround(
   { name, value: here }: Pick<SheetVar, 'name' | 'value'>,
   readings: Readings,
   steps: Steps,
   reach?: Reach,
-): Pick<FeasibleRange, 'ends' | 'none'> {
+): { search: ChoiceSearch; got: readonly Stretch[] | NoValue; range: Ends } {
   const { at, value } = steps;
   const search = new ChoiceSearch(name, 'min', readings, steps, {});
   const got = search.around(at(here), reach);
-  if ('why' in got) return { none: got };
+  if ('why' in got) return { search, got, range: { none: got } };
   const end = ({ at, by, fails, again }: End, way: Way): RangeEnd => ({
     at: value(at),
     ...(by ? { by: search.limit(by, at, way) } : {}),
@@ -140,5 +170,5 @@ export function rangeAround(
     ...(again === undefined ? {} : { again: value(again) }),
   });
   const [[lo, hi]] = got;
-  return { ends: [end(lo, -1), end(hi, 1)] };
+  return { search, got, range: { ends: [end(lo, -1), end(hi, 1)] } };
 }

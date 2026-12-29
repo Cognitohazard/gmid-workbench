@@ -272,14 +272,6 @@ a bias line that never moves drives the gate. A real bias circuit would move wit
 each corner check warns once for each such gate (`sheet-ideal-bias`). See
 [What stays fixed at another condition](sheet-format.md#what-stays-fixed-at-another-condition).
 
-## Imposed value
-
-An imposed value is a value that a script gives in place of one that the tool would find, so the
-tool takes it as given. The relation that would set the value is not checked, so the verdict of the
-run is undetermined. The evaluation option is `imposed`, the result lists the names under `imposed`,
-and the warning is `sheet-imposed`. An imposed voltage replaces no found value, so it is a different
-thing. See [Sweeps](sheet-format.md#sweeps).
-
 ## Imposed voltage
 
 An imposed voltage is the voltage of a node that a source outside the circuit holds, for example a

@@ -9,6 +9,7 @@
     feasibleText,
     finds,
     lengthText,
+    nearText,
     paramLabelOf,
     WITHHELD_NAME,
     type LinedSheet,
@@ -21,6 +22,7 @@
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP } from './help';
   import FeasibleBar from './FeasibleBar.svelte';
+  import NearRange from './NearRange.svelte';
   import FileMessage from './FileMessage.svelte';
   import type { Message } from './filefields';
   import RangeLimit, { type LimitOpeners } from './RangeLimit.svelte';
@@ -185,6 +187,7 @@
                 : undecided
                   ? WITHHELD_NAME
                   : ''}
+            {@const near = range ? nearText(range, p) : ''}
             {@const note = noteOf(name)}
             {@const next = rows.get(name)?.next}
             <tr data-choice={addressOf(name)} class:noted={note}>
@@ -212,9 +215,10 @@
               <td class="low"><RangeLimit choices={host} {name} side="low" {limitOf} {endOf} /></td>
               <td class="track"
                 ><FeasibleBar
-                  spoken={spokenRange(label, text, range, (l) => limitOf(l).name)}
+                  spoken={spokenRange(label, { text, near }, range, (l) => limitOf(l).name)}
                   {value}
                   typed={!found}
+                  isNear={host.isNear}
                   searched={host.searched?.get(name)}
                   {range}
                   ask={host.ready && left.includes(name) ? `find the range of ${label}` : undefined}
@@ -231,7 +235,8 @@
                 title={range?.none?.why === 'never' || range?.none?.why === 'no-answer'
                   ? 'fails at every value tried'
                   : undefined}
-                data-range={addressOf(name)}>{text}</td
+                data-range={addressOf(name)}
+                >{text}{#if near}<span class="beside"><NearRange text={near} /></span>{/if}</td
               >
               {#if hasNext}<td class="next" class:m={typeof next === 'number'} data-next-length
                   >{#if next !== undefined}{#if typeof next === 'number'}<span class="narrow"
@@ -426,6 +431,9 @@
   }
   .range.quiet {
     color: var(--muted);
+  }
+  .beside {
+    display: block;
   }
   .zero {
     color: var(--faint);

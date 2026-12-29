@@ -47,6 +47,8 @@ export interface ChoiceHost extends RangeQueue<FeasibleRange> {
   readonly outdated: boolean;
   /** Where the range of each choice is looked for (searchedRanges). Undefined until it is known. */
   readonly searched: ReadonlyMap<string, SearchedRange | undefined> | undefined;
+  /** Whether the design on the screen is borderline. */
+  readonly isNear: boolean;
   /** How the results lean on the device properties, while its table is open. */
   readonly properties: PropertySensitivities | undefined;
   /** Say whether the table of the device properties is open. */
@@ -163,6 +165,9 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
       return ofSheet(places);
     },
     range: ranges.range,
+    get isNear() {
+      return o.calculation.sheetVerdict === 'borderline';
+    },
     get finding() {
       return ranges.finding;
     },
