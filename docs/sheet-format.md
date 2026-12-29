@@ -940,7 +940,7 @@ Several values can depend on one another. For example, you type `M2.gm` in place
 
 The result is every solution within the ranges. If there are several, the tool chooses between them [by the goal of the sheet](#several-values-that-meet-a-target).
 
-If no solution is left in your typed ranges, the tool searches the full ranges. If nothing is left there, also with the [table error](#table-error), the design has no operating point. If only that error leaves something, the verdict is borderline. The reason names the range of each width that was open.
+If no solution is left in your typed ranges, the tool searches the full ranges. If nothing is left there, also with the [table error](#table-error), the design has no operating point. If only that error leaves something, the verdict is borderline. It is undetermined if a transistor then has a V_DS below the first stored one, because the table does not show its error there. The reason names the range of each width that was open.
 
 A solution can also need a transistor outside its table. The tool then counts it as possible, with a gm/ID of at most *q*/*kT*, which is 38.7 per volt at 27 °C. If only such a transistor leaves a solution, the verdict is undetermined. The reason names the voltage that the table does not hold.
 

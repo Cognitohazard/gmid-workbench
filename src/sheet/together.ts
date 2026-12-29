@@ -6,13 +6,14 @@ import { nodeOfName } from '../expr';
 import type { OutsideTable } from '../types';
 import { asStated, type Circuit } from './circuit';
 import { conditionsOf, WIDTHS, type ConditionDevice } from './conditions';
-import { farthestOf, farthestOutside } from './currentspan';
+import { farthestOf, farthestOutside, firstVdsOf } from './currentspan';
 import { partsLeft, solutionsOf, type Box, type CutOptions } from './cut';
 import { boundsIn } from './directions';
 import { flatCircuit, polarityOf, wireAt } from './flat';
 import { readersIn } from './graph';
 import { isLine, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
+import type { ProofGap } from './proof';
 import type { PointVoltages } from './severalpoints';
 import { directionBy } from './sizedvoltages';
 import { evaluate, readsSome, type SolveContext, type Unknown } from './solvecontext';
@@ -116,9 +117,9 @@ export function typedWith(ctx: SolveContext, names: readonly string[]): Readonly
 }
 
 /**
- * Every set of values of the params `names` at which the sheet holds, with each param in its range. The params `later` are still to be found, so nothing is known of what depends on them. Gives the reason
- * instead, where a statement of these params can't be written as a condition. The relations `without` (relations.ts)
- * don't have to hold.
+ * Every set of values of the params `names` at which the sheet holds, with each param in its range. The params `later`
+ * are still to be found, so nothing is known of what depends on them. Gives the reason instead, where a statement of
+ * these params can't be written as a condition. The relations `without` (relations.ts) don't have to hold.
  */
 export function valuesTogether(
   ctx: SolveContext,
@@ -183,6 +184,12 @@ export function valuesTogether(
   return out;
 }
 
+/** A transistor in the conditions, with its name and its channel. */
+interface NamedDevice extends ConditionDevice {
+  readonly device: string;
+  readonly polarity: 'n' | 'p';
+}
+
 /** The width to which the ranges are cut for a proof. The error of a table moves a voltage by about as much. */
 const PROOF: Pick<CutOptions, 'narrow' | 'most'> = { narrow: 1e-3, most: 400_000 };
 
@@ -230,9 +237,11 @@ export function noneTogether(
   });
   const nodes = conditions.names.flatMap((id) => (id.startsWith('n:') ? [id.slice(2)] : []));
   let outside: OutsideTable | undefined;
+  let gap: ProofGap | undefined;
   const direction = directionBy(devices, {
     isOpen: isOpenAt(new Set(nodes)),
     isSized,
+    gap: () => gap,
     allows: () => {
       const all = partsLeft(conditions.problem, PROOF, SOME);
       if (!all.parts.length) return all.isAll ? false : undefined;
@@ -243,8 +252,9 @@ export function noneTogether(
       if (outside) return undefined;
       const inside = problemWith(false);
       if ('why' in inside) return undefined;
-      const { parts, isAll } = partsLeft(inside.problem, PROOF, 1);
+      const { parts, isAll } = partsLeft(inside.problem, PROOF, SOME);
       if (!parts.length && isAll) outside = outsideAt(devices, all.parts);
+      gap = belowFirstStep(devices, parts);
       return parts.length ? true : undefined;
     },
   });
@@ -256,20 +266,35 @@ export function noneTogether(
   return { direction, ...(widths.length ? { widths: { devices: widths, range: WIDTHS } } : {}) };
 }
 
+/** That a transistor is below the first stored V_DS of its table at each of the `places`, where the table does not show
+ *  its error. */
+function belowFirstStep(
+  devices: readonly NamedDevice[],
+  places: readonly Box[],
+): ProofGap | undefined {
+  const below = places.map((place) => {
+    const at = middleOf(place);
+    return devices.find(({ table, voltsAt }) => Math.abs(voltsAt(at)[0]) < firstVdsOf(table));
+  });
+  const [first] = below;
+  if (!first || below.includes(undefined)) return undefined;
+  const { device, table } = first;
+  return { why: 'first-step', axis: 'vds', step: firstVdsOf(table), devices: [device] };
+}
+
+const middleOf = ({ low, high }: Box): Float64Array => low.map((x, i) => (x + high[i]) / 2);
+
 /** The voltage of a transistor that lies the farthest outside its table in the middle of one of the `places`. */
 const outsideAt = (
-  devices: readonly (ConditionDevice & {
-    readonly device: string;
-    readonly polarity: 'n' | 'p';
-  })[],
+  devices: readonly NamedDevice[],
   places: readonly Box[],
 ): OutsideTable | undefined =>
   farthestOf(
-    places.flatMap(({ low, high }) => {
-      const middle = low.map((x, i) => (x + high[i]) / 2);
+    places.flatMap((place) => {
+      const at = middleOf(place);
       return devices.flatMap(({ device, voltsAt, ...of }): OutsideTable[] => {
         const way = of.polarity === 'p' ? -1 : 1;
-        const [vds, vsb, vgs] = voltsAt(middle).map((v) => way * v);
+        const [vds, vsb, vgs] = voltsAt(at).map((v) => way * v);
         const read = farthestOutside({ ...of, W: 1 }, { d: vds, g: vgs, s: 0, b: -vsb });
         return read ? [{ device, ...read }] : [];
       });

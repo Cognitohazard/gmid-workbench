@@ -67,4 +67,27 @@ describe('the limits of a table over ranges of its voltages', () => {
     }
     expect(read).toBeGreaterThan(1000);
   });
+
+  it.each(TABLES)('hold gm/ID down to a V_DS of zero, for %s', (_, table, polarity) => {
+    // gm and the current are both zero there, and their quotient has a limit.
+    const { signs } = readAs(polarity, { table, L, isChecked: false })!;
+    const of = lengthTable(table, L, signs);
+    const gate = of.axes[2].values.find((x) => x >= 0.7)!;
+    const [out, narrow] = [sloping(), sloping()];
+    const ratioAt = (vds: number): number => {
+      const bias = { l: L, vds: signs.m * vds, vsb: 0, vgs: signs.m * gate };
+      const { gm, id } = lookup(table, bias, ['gm', 'id']).values;
+      return gm / id;
+    };
+    for (const most of [0.01, 0.1]) {
+      const v = Float64Array.of(0, most, 0, 0, gate, gate);
+      of.limits('gm/id', v, out);
+      for (const part of [1e-3, 0.1, 0.5, 1]) {
+        expect(out[0]).toBeLessThanOrEqual(ratioAt(part * most) * (1 + 1e-9));
+        expect(out[1]).toBeGreaterThanOrEqual(ratioAt(part * most) * (1 - 1e-9));
+      }
+      expect(out[1] / out[0]).toBeLessThan(1.5);
+      if (of.over('gm/id', v, narrow)) expect(narrow[1]).toBeCloseTo(out[1], 9);
+    }
+  });
 });

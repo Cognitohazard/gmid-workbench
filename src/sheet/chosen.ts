@@ -639,8 +639,10 @@ export function atValues(
   /** The other values of `param`, beside the design in all other searches, the nearest one first. */
   const besides = (param: string): OtherValue[] => {
     const own = one.solution.valueOf(param) ?? NaN;
+    // The params that are found with it change with it, also where the design is not the first solution.
+    const group = all.find(({ together }) => together.includes(param))?.together;
     const isBeside = (t: Tried): boolean =>
-      params.every((p) => p === param || t.together.includes(p) || isSamePart(t, one, p));
+      params.every((p) => p === param || group?.includes(p) || isSamePart(t, one, p));
     return all
       .filter((t) => t !== one && isBeside(t))
       .flatMap((t): OtherValue[] => {

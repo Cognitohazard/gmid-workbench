@@ -5,7 +5,7 @@ import { generateEkvDevice } from '../demo/ekv';
 import { evaluateSheet } from './eval';
 import { linesOfFile } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
-import { table } from './library.fixtures';
+import { linesWithLibrary, table, wholeFile } from './library.fixtures';
 import type { FileSheet } from './file';
 import type { SheetResult } from './types';
 
@@ -137,5 +137,113 @@ describe('widths that depend on one another', () => {
     expect(verdict?.verdict).toBe('compliant');
     expect(values.Wx * 1e6).toBeCloseTo(6.4438, 3);
     expect(values[`V(${other})`]).toBeCloseTo(0.64954, 4);
+  });
+});
+
+describe('a gm that sets the operating point of another transistor', () => {
+  /** A library sheet that finds the param `name` from the typed gm of one transistor, and the value of its own design.
+   *  Its result has to be that design again. */
+  const foundFrom = (path: string, name: string, transistor: string) => {
+    const file = wholeFile(path);
+    const own = evaluateSheet(linesWithLibrary(file), table).values;
+    const params = file.params!.map((p) => ({
+      ...p,
+      operatingRange: undefined,
+      ...(p.name === name ? { value: 'find' as const, range: { min: 3, max: 25 } } : {}),
+    }));
+    const required = { ...file.required, [`${transistor}.gm`]: own[`${transistor}__gm`] };
+    const { values } = evaluateSheet(linesWithLibrary({ ...file, params, required }), table);
+    return { value: values[name], typed: own[name] };
+  };
+
+  it.each([
+    // The two halves of the pair give the current of the tail twice.
+    ['otas/degenerated-differential-pair', 'gm_id_tail', 'tail'],
+    // The current of the mirror comes from a node whose voltage a later search finds. It cancels between two widths.
+    ['otas/folded-cascode-ota', 'gm_id_cs', 'pcs_r'],
+    // A transistor whose gate is on its drain can be at a V_DS of zero in this search.
+    ['otas/gain-boosted-cascode-ota', 'gm_id_casc', 'casc_n'],
+  ])('is found in %s, for %s from the gm of %s', (path, name, transistor) => {
+    const { value, typed } = foundFrom(path, name, transistor);
+    expect(value / typed).toBeCloseTo(1, 5);
+  });
+});
+
+describe('a transistor below another one, with a resistor as the load', () => {
+  // The gain rises with the input until M1 leaves saturation, and falls again. So two inputs give a gain of 5.
+  const real = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0, max: 1.8, step: 0.025 },
+    vsb: { min: 0, max: 0.9, step: 0.1 },
+  });
+  const gain = 'M1.gm*(M2.gm + M2.gds)/((M1.gds + M2.gm + M2.gds)/1e4 + M1.gds*M2.gds)';
+  /** The result where the designer accepts these values of the gm/ID of M1, which follows from the input. */
+  const withRange = (min: number, max: number): SheetResult =>
+    evaluateSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 't' },
+        params: [{ name: 'g1', owner: 'choice', unit: '1/V', value: 'find', range: { min, max } }],
+        imposed: { vdd: 1.8, vc: 1.1, in: 'find' },
+        transistors: [
+          { ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, W: 1e-5, gm_id: 'g1', region: 'none' },
+          { ...wired('M2', 'n', 'out vc x gnd'), L: 5e-7, W: 1e-5, region: 'none' },
+        ],
+        elements: [ohms('RL', 'vdd', 'out', 1e4)],
+        equations: [{ name: 'Av', expr: gain }],
+        required: { Av: 5 },
+      }),
+      real,
+    );
+  const messages = (res: SheetResult): string[] =>
+    res.warnings.map(({ message }) => message.replace(/\s/g, ' '));
+
+  it('names the design that it does not take', () => {
+    const res = withRange(1, 27);
+    expect(res.verdict?.verdict).toBe('compliant');
+    expect(res.values.g1).toBeCloseTo(17.638, 2);
+    expect(messages(res)).toContain('0.163 V meets Av too. Add a requirement on V(x) to take it.');
+  });
+
+  it.each([
+    [
+      14,
+      27,
+      17.638,
+      '0.163 V meets Av too, but g1 is 9.36 /V there, and its range starts at 14 /V.',
+    ],
+    [1, 14, 9.363, '0.487 V meets Av too, but g1 is 17.6 /V there, and its range ends at 14 /V.'],
+  ])('takes the design with a gm/ID from %s to %s', (min, max, gm_id, other) => {
+    const res = withRange(min, max);
+    expect(res.verdict?.verdict).toBe('compliant');
+    expect(res.values.g1).toBeCloseTo(gm_id, 2);
+    expect(messages(res)).toContain(other);
+  });
+});
+
+describe('a gm and a gds that set the width and the gate voltage', () => {
+  const stage = (gds: number): SheetResult =>
+    run({
+      params: [width('W1')],
+      imposed: { vdd: 1.5, in: 'find' },
+      transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 'W1', region: 'none' }],
+      elements: [ohms('RL', 'vdd', 'out', 2e4)],
+      required: { 'M1.gm': 2e-4, 'M1.gds': gds },
+    });
+
+  it('give the design', () => {
+    const { values, verdict } = stage(3e-6);
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.M1__gm).toBeCloseTo(2e-4, 10);
+    expect(values.M1__gds).toBeCloseTo(3e-6, 12);
+    expect(values.W1 * 1e6).toBeCloseTo(2.834, 3);
+  });
+
+  it('prove nothing where the table does not show its error', () => {
+    // Only a V_DS below the first one of the table comes close to this gds.
+    const { verdict, warnings } = stage(1e-6);
+    expect(verdict?.verdict).toBe('undetermined');
+    expect(warnings.map(({ message }) => message).join()).toContain(
+      'is read below the first stored drain-source voltage of',
+    );
   });
 });

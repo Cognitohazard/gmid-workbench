@@ -3028,16 +3028,15 @@ describe('a solve reads only a child whose own solve landed', () => {
   });
 
   it('reports the limit, not no solution, when the search inside the block reaches it', () => {
-    // P + 1 has no root in [0, 1], but the relation also reads the block. Its chain of eight values
-    // moves only within 0.1 of P = 1, and by steps, so the search for them stops at its limit. The
-    // block then publishes nothing, so nothing is known about P.
-    const child = nest(8, 'IN > 0 ? IN + X : 0', (right) => `IN > 0 ? ${right} : 1`);
+    // The block gives 0 up to P = 0.9 and more than 0.5 above it. So exp(P) + c.X jumps from 2.46 to about 3 there,
+    // past 2.6. The search divides the values around that jump until it stops at its limit.
+    const child = nest(2, 'IN > 0 ? IN + X : 0', (right) => `IN > 0 ? ${right} : 1`);
     const said = searchSaid(
       evaluated(
         around(
           'c',
           child,
-          { params: [sought('P', 0, 1)], required: { 'P + 1 + 0*c.X': 0 } },
+          { params: [sought('P', 0, 1)], required: { 'exp(P) + c.X': 2.6 } },
           { params: { IN: 'P > 0.9 and P < 1 ? P : 0' } },
         ),
         dev,
