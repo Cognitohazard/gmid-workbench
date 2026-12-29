@@ -546,13 +546,19 @@ export class LengthTable {
       const [along, across] = a === 0 ? [d, b] : [b, d];
       [out[2 + 2 * a], out[3 + 2 * a]] = [0, 0];
       if (!along.count) continue;
-      this.#ratioAlong(a, along, across, g, gm, id, out);
+      this.#ratioAlong(a, isStraight, along, across, g, gm, id, out);
     }
   }
 
-  /** The slope of a ratio along V_DS (`a` = 0) or V_SB (1). */
+  /**
+   * The slope of a ratio along V_DS (`a` = 0) or V_SB (1). Between two points of V_GS, a straight ratio has the mean of
+   * the slopes at both, by its distance from them. The quotient of two columns that are read between the points has not,
+   * because the current also moves the weight of each. There, each column, its slope as a part of it, and the quotient go
+   * one way along each voltage, so their extremes are at the ends.
+   */
   #ratioAlong(
     a: number,
+    isStraight: boolean,
     along: Pieces,
     across: Pieces,
     g: Pieces,
@@ -572,7 +578,9 @@ export class LengthTable {
       const width = values[along.from + p + 1] - values[along.from + p];
       const [t0, t1] = [p === 0 ? along.start : 0, p === along.count - 1 ? along.end : 1];
       for (let q = 0; q < Math.max(n - 1, 1); q++) {
-        const slopeAt = (k: number): readonly [number, number] => {
+        /** The limits of the slope at the parts `s` and `e` of the way from the point `k` of V_GS to the next one, and
+         *  between them. */
+        const slopeIn = (k: number, s: number, e: number): readonly [number, number] => {
           let [r0, r1, m0, m1, c0, c1] = [
             Infinity,
             -Infinity,
@@ -581,27 +589,37 @@ export class LengthTable {
             Infinity,
             -Infinity,
           ];
-          for (let z = q; z < Math.min(q + 2, n); z++) {
-            const o = p * step + z * aside + k;
-            const [dy, di] = [y[o + step] - y[o], i[o + step] - i[o]];
-            for (const t of t0 === t1 ? [t0] : [t0, t1]) {
-              const [yt, it] = [y[o] + dy * t, i[o] + di * t];
-              r0 = Math.min(r0, yt / it);
-              r1 = Math.max(r1, yt / it);
-              m0 = Math.min(m0, dy / yt);
-              m1 = Math.max(m1, dy / yt);
-              c0 = Math.min(c0, di / it);
-              c1 = Math.max(c1, di / it);
+          for (let z = q; z < Math.min(q + 2, n); z++)
+            for (const u of s === e ? [s] : [s, e]) {
+              const o = p * step + z * aside + k;
+              const between = (of: Float64Array, at: number): number =>
+                u === 0 ? of[at] : of[at] + (of[at + 1] - of[at]) * u;
+              const [y0, i0] = [between(y, o), between(i, o)];
+              const [dy, di] = [between(y, o + step) - y0, between(i, o + step) - i0];
+              for (const t of t0 === t1 ? [t0] : [t0, t1]) {
+                const [yt, it] = [y0 + dy * t, i0 + di * t];
+                r0 = Math.min(r0, yt / it);
+                r1 = Math.max(r1, yt / it);
+                m0 = Math.min(m0, dy / yt);
+                m1 = Math.max(m1, dy / yt);
+                c0 = Math.min(c0, di / it);
+                c1 = Math.max(c1, di / it);
+              }
             }
-          }
           const [lo, hi] = [(m0 - c1) / width, (m1 - c0) / width];
           return [lo * (lo < 0 ? r1 : r0), hi * (hi < 0 ? r0 : r1)];
         };
-        let next = slopeAt(0);
+        let next = isStraight ? slopeIn(0, 0, 0) : undefined;
         for (let k = 0; k + 1 < ng; k++) {
+          const [s, e] = [k === 0 ? g.start : 0, k === ng - 2 ? g.end : 1];
+          if (!next) {
+            const [lo, hi] = slopeIn(k, s, e);
+            [least, greatest] = [Math.min(least, lo), Math.max(greatest, hi)];
+            continue;
+          }
           const before = next;
-          next = slopeAt(k + 1);
-          for (const t of [k === 0 ? g.start : 0, k === ng - 2 ? g.end : 1]) {
+          next = slopeIn(k, 1, 1);
+          for (const t of [s, e]) {
             least = Math.min(least, before[0] * (1 - t) + next[0] * t);
             greatest = Math.max(greatest, before[1] * (1 - t) + next[1] * t);
           }
