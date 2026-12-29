@@ -24,7 +24,8 @@ import { add, atomPoly, canon, type Poly } from './linear';
 import { belowOf, flowsEitherWay, placeOf, type LinedSheet, type TransistorLine } from './lines';
 import { quantityText, rangeText } from './quantity';
 import { setBy } from './setters';
-import { followersOf, pulledUp } from './sources';
+import { followersOf, pulledPast } from './sources';
+import { foundInputs, supplyLimit } from './supplies';
 import type { Level } from './meaning';
 import { nodeId } from './voltages';
 import { loopsOf, rowOf, type NodePlan } from './plan';
@@ -80,7 +81,12 @@ function openParams(sheet: LinedSheet, params: readonly TreeParam[]): readonly O
 /** A range read for a param: the physical one that its wiring gives a node, or the table's for a
  *  length, a gm/ID and a voltage that no node limits — or why none could be read. */
 export type FoundRange =
-  | (Pick<SolveRange, 'range' | 'wires' | 'wiring' | 'quantity'> & { from: 'wiring' | 'table' })
+  | (Pick<SolveRange, 'range' | 'wires' | 'wiring' | 'quantity'> & {
+      from: 'wiring' | 'table';
+      /** For an input (foundInputs), as far as the tables go. It is searched after `range`, because nothing in the
+       *  circuit stops the node at an end of `range`. */
+      beyond?: [number, number];
+    })
   | { why: string; wires?: string[]; noRoom?: NoRoom };
 
 /** Why a node has no voltage: one node above it is below another one that is below it, as the sheet draws the
@@ -240,6 +246,10 @@ export type NodeBound = {
   readonly wire: string;
   /** Whether a voltage source can take the node past it. */
   readonly isPassed?: true;
+  /** For an input that no node around it holds on this side, the voltage where the tables end. */
+  readonly past?: number;
+  /** The designer states the end of the voltages of this input (supplies.ts). */
+  readonly isStated?: true;
 };
 
 /** The voltage of a wire that the values of the params fix. */
@@ -263,7 +273,7 @@ const hasRoom = (lo: NodeBound, hi: NodeBound): boolean =>
 /** A wire-level param's reading of the wiring: its range between the wires around it, or why none
  *  was read. */
 type WiringRead =
-  | NonNullable<SolveRange['wiring']>
+  | (NonNullable<SolveRange['wiring']> & { readonly beyond?: [number, number] })
   | {
       why: string;
       wires: readonly string[];
@@ -283,8 +293,20 @@ export function readWiringRanges(
   reach0: ReadonlyMap<string, [number, number]>,
   valueOf: (atom: string) => number | undefined,
   unitOf: (name: string) => string | undefined,
-  /** Read each param's range once, from the others' ranges as given, with no widening rounds. */
-  once = false,
+  {
+    once = false,
+    inputs = new Set(),
+    most = 0,
+    typedOf = () => undefined,
+  }: {
+    /** Read each param's range once, from the others' ranges as given, with no widening rounds. */
+    readonly once?: boolean;
+    /** The nodes that are inputs (foundInputs), and the largest voltage of the tables. */
+    readonly inputs?: ReadonlySet<string>;
+    readonly most?: number;
+    /** The values that the designer accepts for a param. */
+    readonly typedOf?: (name: string) => SheetVar['range'];
+  } = {},
 ): Map<string, WiringRead | undefined> {
   const fixed = (w: string): number | undefined =>
     wiring &&
@@ -297,9 +319,20 @@ export function readWiringRanges(
     return (w) => !!all?.has(w);
   };
   const isPulledUp = followsOneOf(
-    wiring ? pulledUp(wiring.flat, (e) => valueOf(componentId(e)), voltageOf) : [],
+    wiring ? pulledPast('up', wiring.flat, (e) => valueOf(componentId(e)), voltageOf) : [],
   );
   const isApart = followsOneOf(wiring?.ends ?? []);
+  const limit = wiring && inputs.size ? supplyLimit(wiring.flat, voltageOf) : {};
+  const known = [...(wiring?.outer ?? []), ...(wiring?.ends ?? [])].flatMap(
+    (w) => voltageOf(w) ?? [],
+  );
+  /** Where the tables end for an input that no channel holds on this side. Nothing in the circuit stops it there. */
+  const pastOf = (wire: string, side: 'below' | 'above'): number | undefined => {
+    if (!inputs.has(wire) || holds(wire, side)) return undefined;
+    return side === 'below' ? Math.min(...known) - most : Math.max(...known) + most;
+  };
+  const holds = (wire: string, side: 'below' | 'above'): boolean =>
+    [...(wiring?.wires.values() ?? [])].some((x) => x.wires.includes(wire) && x[side].length > 0);
   /** The node that bounds one param on each side, or why none does, from the outer ends of the
    *  others' current ranges (rule 2). */
   const bounds = (name: string, sw: SolvedWire, reach: ReadonlyMap<string, Reach>) => {
@@ -317,10 +350,23 @@ export function readWiringRanges(
       const isNearer = (v: number): boolean =>
         !best || (side === 'below' ? v > best.v : v < best.v);
       for (const n of ns) {
-        const v = reaches(n.wire);
+        const v = voltageOf(n.wire) ?? pastOf(n.wire, side) ?? reaches(n.wire);
         if (v !== undefined && isNearer(v)) best = { v, wire: n.wire };
       }
-      if (best) return best;
+      const end = side === 'below' ? 'min' : 'max';
+      const supply = sw.wires.some((w) => inputs.has(w)) ? limit[end] : undefined;
+      if (supply && isNearer(supply.volts)) best = { v: supply.volts, wire: supply.supply! };
+      /** The bound of an input that nothing in the circuit holds on this side. Its range holds all of its limit, because
+       *  a proof about the limit reads the whole range. */
+      const statedAt = (b: NodeBound): NodeBound => {
+        const past = sw.wires.map((w) => pastOf(w, side)).find((v) => v !== undefined);
+        if (past === undefined) return b;
+        const typed = typedOf(name)?.[end];
+        const isWider = typed !== undefined && (side === 'below' ? typed < b.v : typed > b.v);
+        const at = isWider ? { v: typed, wire: '' } : b;
+        return { ...at, past, ...(supply || typed !== undefined ? { isStated: true } : {}) };
+      };
+      if (best) return statedAt(best);
       // A source takes the node that it holds past every other one. Only a node with nothing but gates
       // on it lies between ground and the supply.
       const on = nodeOfName(name) === undefined && sw.wires.find((w) => wiring?.drives.has(w));
@@ -334,8 +380,8 @@ export function readWiringRanges(
         ...(wiring?.ends ?? []).map((wire) => ({ v: fixed(wire), wire })),
       ].flatMap(({ v, wire }) => (v === undefined ? [] : [{ v, wire }]));
       if (outer.length) {
-        const end = outer.reduce((a, b) => ((side === 'below' ? b.v < a.v : b.v > a.v) ? b : a));
-        return sw.wires.some(isApart) ? { ...end, isPassed: true } : end;
+        const last = outer.reduce((a, b) => ((side === 'below' ? b.v < a.v : b.v > a.v) ? b : a));
+        return statedAt({ ...last, ...(sw.wires.some(isApart) ? { isPassed: true } : {}) });
       }
       if (!ns.length) return { why: `no device's channel joins it to a node ${side} it` };
       const many = ns.length > 1;
@@ -361,7 +407,10 @@ export function readWiringRanges(
         why: [lo, hi].flatMap((b) => ('why' in b ? [b.why] : [])).join('; '),
         wires: sw.wires,
       };
-    if (!hasRoom(lo, hi))
+    const isInput = (lo.past ?? hi.past) !== undefined;
+    const beyond: [number, number] = [lo.past ?? lo.v, hi.past ?? hi.v];
+    const isEmpty = !hasRoom(lo, hi);
+    if (isEmpty && !isInput)
       return {
         why:
           `${wireName(lo.wire)}, below it, is placed at ${quantityText(lo.v, unitOf(name))}, not ` +
@@ -385,9 +434,13 @@ export function readWiringRanges(
             }
           : {}),
       };
+    const isLimit =
+      isInput && !isEmpty && [lo, hi].every((b) => b.past === undefined || b.isStated);
     return {
-      ...{ range: [lo.v, hi.v], below: lo.wire, above: hi.wire },
+      ...{ range: isEmpty ? beyond : [lo.v, hi.v], below: lo.wire, above: hi.wire },
       ...(lo.isPassed || hi.isPassed ? { isPassed: true } : {}),
+      ...(isLimit ? { isLimit } : {}),
+      ...(isInput ? { beyond } : {}),
     };
   };
 
@@ -449,7 +502,7 @@ export function readWiringRanges(
  *  3. otherwise it cannot be placed: a device sets its voltage, which moves with the operating point.
  * A side is bounded by the nodes on it that can be placed. One with none leaves no range to read from the
  * wiring, and so does a node placed below another placed above it. So does a node that a source can pull up
- * without a limit (pulledUp), because no node bounds it from above.
+ * without a limit (pulledPast), because no node bounds it from above.
  *
  * Rule 2 reads a range that is still being read, so the ranges are read together (readWiringRanges).
  * Each end is one of finitely many numbers and the ranges only widen, so the rounds end.
@@ -475,20 +528,33 @@ export function rangesOfTree(
   const units = new Map(asked.map(({ p, atom }) => [atom, p.unit]));
   const wiring = wiringOf(circuit, names);
   const known = (atom: string): number | undefined => valueOf(typed.get(atom) ?? atom);
-  const reads = readWiringRanges(wiring, names, reach, known, (a) => units.get(a));
+  const inputs = new Set(foundInputs(sheet).map(({ wire }) => wire));
+  const most = Math.max(
+    0,
+    ...[...circuit.levels.values()].map(({ table }) => largestVoltageOf(table)),
+  );
+  const unitOf = (atom: string): string | undefined => units.get(atom);
+  const typedOf = (atom: string): SheetVar['range'] => asked.find((x) => x.atom === atom)?.p.range;
+  const reads = readWiringRanges(wiring, names, reach, known, unitOf, { inputs, most, typedOf });
   return new Map(
     asked.map(({ id, atom }): [string, FoundRange] => {
       const r = reads.get(atom);
       const wires = wiring?.wires.get(atom)?.wires;
-      if (r && 'range' in r && wires)
-        return [id, { from: 'wiring', wires, range: r.range, wiring: r }];
+      if (r && 'range' in r && wires) {
+        const { beyond, ...read } = r;
+        const past = beyond ? { beyond } : {};
+        return [id, { from: 'wiring', wires, range: r.range, wiring: read, ...past }];
+      }
       const none = r && 'why' in r ? r : undefined;
       const { sets } = open.get(id) ?? {};
       if (sets) return [id, valuesHeld(circuit, sets)];
       // A voltage that no node limits is a supply, for example, or a drop between two nodes.
       const isVoltage = open.has(id) && (!!wires || units.get(atom) === 'V');
       const across = isVoltage && !none?.noRoom ? voltagesHeld(circuit) : undefined;
-      if (across) return [id, across];
+      if (across) {
+        const isInput = wires?.some((w) => inputs.has(w));
+        return [id, { ...across, ...(isInput ? { beyond: [-most, most] } : {}) }];
+      }
       if (none) {
         const { why, noRoom } = none;
         return [id, { why, wires, ...(noRoom ? { noRoom } : {}) }];
@@ -513,6 +579,15 @@ const endsIn = (
   return v && v.length > 1 ? [v[0], v[v.length - 1]] : undefined;
 };
 
+/** The largest voltage of a table, 0 without one. */
+export const largestVoltageOf = (table: DeviceTable | undefined): number =>
+  Math.max(
+    0,
+    ...(table?.grid.axes ?? []).flatMap(({ name, values }) =>
+      name === 'l' ? [] : [values[0], values[values.length - 1]].map(Math.abs),
+    ),
+  );
+
 /** The lengths or the gm/IDs that the tables of every one of some transistors hold. */
 function valuesHeld(
   circuit: Circuit,
@@ -532,7 +607,7 @@ function valuesHeld(
 }
 
 /** From ground to the largest V_DS that a table of the circuit holds. */
-function voltagesHeld(circuit: Circuit): FoundRange | undefined {
+function voltagesHeld(circuit: Circuit): Extract<FoundRange, { range: unknown }> | undefined {
   const ends = [...circuit.levels.values()].flatMap(({ table }) => endsIn(table, 'vds') ?? []);
   const hi = Math.max(0, ...ends.map(Math.abs));
   return hi > 0 ? { range: [0, hi], from: 'table', quantity: 'vds' } : undefined;
@@ -565,7 +640,9 @@ export function endMissed(
  * types is searched first, and then the one that is read for it. `what` is what a message calls the param.
  */
 export function searchRangeOf(p: SheetVar, what: string, read: FoundRange | undefined): SolveRange {
-  return rangeWithEnds(withBothEnds(p, read), what, read);
+  if (!read || !('beyond' in read)) return rangeWithEnds(withBothEnds(p, read), what, read);
+  const { beyond: _beyond, ...first } = read;
+  return rangeWithEnds(withBothEnds(p, first), what, first);
 }
 
 /** The param with a range of two ends where its author gives one: the range that is read has the other one.
@@ -583,8 +660,10 @@ function rangeWithEnds(p: SheetVar, what: string, read: FoundRange | undefined):
   const found = read && 'range' in read ? read : undefined;
   const between =
     found?.wiring &&
-    `${span(found.range)} between ${wireName(found.wiring.below)} below and ` +
-      `${wireName(found.wiring.above)} above`;
+    span(found.range) +
+      (found.wiring.below && found.wiring.above
+        ? ` between ${wireName(found.wiring.below)} below and ${wireName(found.wiring.above)} above`
+        : '');
   if (!ranged(p) && found)
     return {
       ...found,
@@ -612,6 +691,8 @@ function rangeWithEnds(p: SheetVar, what: string, read: FoundRange | undefined):
     const none = on && `no range is read from the wiring for ${on} — `;
     return { ...own, ...wires, why, note: `${first} ${span(author)}: ${none}${why}` };
   }
+  if (span(read.range) === span(author))
+    return { ...own, ...read, note: `${first} ${span(author)}` };
   return {
     ...own,
     ...read,

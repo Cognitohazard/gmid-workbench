@@ -9,7 +9,17 @@
 import { FINGER } from '../lines';
 import { isObject, nameAt, PATH_SEP } from '../types';
 import { addressAt, blockIn, fieldPath, insideOf, targetIn } from './address';
-import { appended, at, entryOf, keysOf, namesIn, readsOf, stated, withEntry } from './entries';
+import {
+  appended,
+  at,
+  entryOf,
+  keysOf,
+  namesIn,
+  nodesOf,
+  readsOf,
+  stated,
+  withEntry,
+} from './entries';
 import {
   FILE_VERSION,
   type DesignValue,
@@ -334,3 +344,13 @@ export const fitted = (design: FileDesign, before: FileSheet, after: FileSheet):
   readdressed(design, (address, isPart) =>
     has(before, address, isPart) && !has(after, address, isPart) ? undefined : address,
   );
+
+/** The sheet without each supply whose node went with the change from `before` to `after`. */
+export function withSuppliesFitted(before: FileSheet, after: FileSheet): FileSheet {
+  const { supplies } = after;
+  if (!Array.isArray(supplies)) return after;
+  const [were, are] = [before, after].map(({ supplies: _, ...file }) => nodesOf(file as FileSheet));
+  const left = supplies.filter((node) => !were.has(node) || are.has(node));
+  if (left.length === supplies.length) return after;
+  return withEntry(after, ['supplies'], left.length ? left : undefined);
+}

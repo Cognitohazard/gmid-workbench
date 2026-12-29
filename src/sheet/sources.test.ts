@@ -60,7 +60,10 @@ const stack = (vdd: number, over: object = {}) => ({
 /** A source beside the stack, between two nodes with a typed voltage. */
 const beside = (from: string, to: string, value: number, over?: object) =>
   calculated(
-    stack(1.8, { elements: [...stack(1.8).elements, source('i2', from, to, value, over)] }),
+    stack(1.8, {
+      supplies: ['vdd'],
+      elements: [...stack(1.8).elements, source('i2', from, to, value, over)],
+    }),
   );
 
 /** One diode under a source. */
@@ -148,7 +151,7 @@ describe('the voltage across an ideal current source', () => {
     expect(verdictOf(load)).toBe('compliant');
   });
 
-  it('has no upper limit for a test bench source in a sheet without a supply', () => {
+  it('limits a test bench source only by the supplies that the sheet names', () => {
     // The input is at 0.3 V and the gate at 0.67 V. Nothing in the sheet says what the source can reach.
     const mirror = (more: object) =>
       calculated({
@@ -157,9 +160,12 @@ describe('the voltage across an ideal current source', () => {
         ...more,
       });
     expect(verdictOf(mirror({}))).toBe('compliant');
-    // A p-channel transistor has its body on the supply.
+    expect(verdictOf(mirror({ supplies: [] }))).toBe('compliant');
+    // The body of a p-channel transistor suggests a supply, and this is a guess.
     const p = { ...wired('M2', 'p', 'gnd vdd vdd vdd'), L: 5e-7, W: 1e-6 };
-    const withSupply = mirror({ transistors: [...diode(0.3, { gm_id: 8 }).transistors, p] });
+    const transistors = [...diode(0.3, { gm_id: 8 }).transistors, p];
+    expect(verdictOf(mirror({ transistors }))).toBe('compliant');
+    const withSupply = mirror({ supplies: ['vdd'] });
     expect(verdictOf(withSupply)).toBe('no-operating-point');
     // The limit is the range of the node and not the voltage across the source.
     expect(said(withSupply, 'voltage across iref')).toEqual([
@@ -170,14 +176,14 @@ describe('the voltage across an ideal current source', () => {
   });
 
   it('is in a sweep only where it has a limit', () => {
-    const swept = (end: string) => {
+    const swept = (supplies: readonly string[]) => {
       const params = [{ name: 'gmid', owner: 'choice', value: 8, range: { min: 8, max: 12 } }];
-      const elements = [source('iref', end, 'g1', 2e-5, { testbench: true })];
-      const f = { ...diode(1.8, { gm_id: 'gmid' }), params, elements };
+      const elements = [source('iref', 'gnd', 'g1', 2e-5, { testbench: true })];
+      const f = { ...diode(1.8, { gm_id: 'gmid' }), supplies, params, elements };
       return sweepSheet(readSheet(f as unknown as FileSheet).lines!, 'gmid', table, 3).checks;
     };
-    expect(swept('vdd').map(({ id }) => id)).toEqual(['voltage across iref']);
-    expect(swept('gnd')).toEqual([]);
+    expect(swept(['vdd']).map(({ id }) => id)).toEqual(['voltage across iref']);
+    expect(swept([])).toEqual([]);
   });
 
   it('lets a test bench source take a node down to a negative supply', () => {
@@ -186,6 +192,7 @@ describe('the voltage across an ideal current source', () => {
       formatVersion: 3,
       title: 'a diode under ground',
       ports: ['vss', 'out'],
+      supplies: ['vss'],
       imposed: { vss: -0.9, out: -0.3 },
       transistors: [
         { ...wired('M1', 'p', 'g1 g1 gnd gnd'), L: 5e-7, gm_id: 8 },

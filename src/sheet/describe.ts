@@ -102,6 +102,7 @@ import {
   ALMOST_NONE,
   heldIn,
   isFingerProblem,
+  isInLimit,
   isInRegions,
   isWithinTableError,
   isMeasured,
@@ -227,8 +228,8 @@ export const outsideMessage = (r: OutsideTable): string =>
  *  sheet writes. */
 export interface Segment {
   /** `value`: a value as the sheet writes it (a number, a word, a reference), set apart from the
-   *  words of the sentence. */
-  readonly kind: 'text' | 'name' | 'expr' | 'value';
+   *  words of the sentence. `equation`: an expression of the calculation, which a screen can typeset. */
+  readonly kind: 'text' | 'name' | 'expr' | 'value' | 'equation';
   readonly text: string;
   /** For a name that names an item of the result: that item, so a reader can link to it. */
   readonly ref?: ItemRef;
@@ -608,7 +609,7 @@ export const upperFirst = (l: Line): Line =>
 
 /** A line with its first letter a capital, whatever the word. A name that opens it stays as it is
  *  written. */
-const capitalized = (l: Line): Line => {
+export const capitalized = (l: Line): Line => {
   const [first, ...rest] = l;
   return first?.kind === 'text'
     ? [{ kind: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) }, ...rest]
@@ -654,7 +655,9 @@ function noRootLines(d: NoSolutionData, p?: Extract<ProofDirection, { shown: tru
         ];
   const none = isInRegions(d)
     ? t`no solution has every transistor in its region`
-    : t`no solution exists`;
+    : isInLimit(d)
+      ? t`no solution lies in its limit`
+      : t`no solution exists`;
   const outside = p?.outside ?? [];
   const [from, to] = d.range.wiring?.range ?? d.searched;
   const left = outside.reduce((rest, { at }) => rest - (at[1] - at[0]), to - from);
@@ -871,37 +874,62 @@ function missText(b: NonNullable<OtherValue['breaks']>): Line {
   }
 }
 
-/** That a choice is found outside the values that the designer accepts for it, with the end of its range
- *  that it misses, and with the line or the law that gives it. It is one sentence, because the line of the
- *  verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA." */
+/** The most characters of a sum of voltages that a sentence gives. */
+const MOST_IN_SENTENCE = 40;
+
+/** That a choice or an input is found outside its limit, with the line or the law that gives it. It is one sentence,
+ *  because the line of the verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at
+ *  10 µA." A voltage that is a sum has the sum in place of a line, because the line says only what the search met:
+ *  "V(cas) = M2.vgs + V(x) = 1.3 V, but the supply vdd is 1.2 V." */
 function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
-  const { value, unit, end, limit, law, proved = NaN, tableError } = d;
+  const { value, unit, end, limit, law, equation, proved = NaN, tableError } = d;
   const name = ref?.name ?? '';
   const isLow = end === 'min';
   // A line that only sets another quantity to the choice says nothing about its value.
   const isCopy = law?.kind === 'line' && [law.left, law.right].includes(name);
-  const by =
-    law?.kind !== 'currents'
-      ? law && !isCopy && lawLine(law)
-      : law.node !== undefined
-        ? kclLine(law.node)
-        : t`KCL for ${currentsOf(law)}`;
+  const by = law && !isCopy && equation === undefined && setterLine(law);
   const number = apartText(value ?? proved, limit, unit);
   const size = t`${isLow ? 'at most' : 'at least'} ${number}`;
+  const isShort = equation !== undefined && equation.length <= MOST_IN_SENTENCE;
+  const sum = isShort ? t`${{ ...ex(equation), kind: 'equation' as const }} = ` : [];
   const is =
     value !== undefined
-      ? t`${nm(name, ref)} = ${number}`
+      ? t`${nm(name, ref)} = ${sum}${number}`
       : t`${nm(name, ref)} ${by ? 'of' : 'must be'} ${size}`;
   const inside = ref?.path.length ? t` in block ${blockSegment(ref.path)}` : t``;
-  // The designer typed this end, so a digit of it that is left out would read as another number.
-  const range = t`its range ${isLow ? 'starts' : 'ends'} at ${quantityText(limit, unit, 4)}`;
   const isNear = isWithinTableError({ kind: 'outside-range', data: d });
   const margin = -Math.abs((value ?? proved) - limit);
   return [
-    t`${by ? t`${by} needs ` : t``}${is}${inside}, but ${range}.`,
+    t`${by ? t`${by} needs ` : t``}${is}${inside}, ${limitClause(d)}.`,
     ...(tableError && isNear ? [withinLine({ margin, limit, unit, tableError })] : []),
   ];
 }
+
+/** What gives a value, as the subject of a sentence: "V(out) = 0.4 V" or "KCL at node out". */
+const setterLine = (law: Law): Line =>
+  law.kind !== 'currents'
+    ? lawLine(law)
+    : law.node !== undefined
+      ? kclLine(law.node)
+      : t`KCL for ${currentsOf(law)}`;
+
+/** The limit that a value misses, as the end of a sentence. */
+function limitClause({ supply, end, limit, unit }: OutsideRangeData): Line {
+  const isLow = end === 'min';
+  if (supply === GROUND) return t`which is ${isLow ? 'below' : 'above'} ground`;
+  // The designer typed this number, so a digit of it that is left out would read as another one.
+  const at = quantityText(limit, unit, 4);
+  return supply === undefined
+    ? t`but its range ${isLow ? 'starts' : 'ends'} at ${at}`
+    : t`but the supply ${nm(supply)} is ${at}`;
+}
+
+/** The same without the number: "above the supply vdd". */
+const pastLimit = ({ supply, end }: OutsideRangeData): Line | undefined => {
+  if (supply === undefined) return undefined;
+  const side = end === 'min' ? 'below' : 'above';
+  return supply === GROUND ? t`${side} ground` : t`${side} the supply ${nm(supply)}`;
+};
 
 /** What a value is that the circuit cannot take. */
 const impossibleText = (d: ImpossibleData, ref?: ItemRef): Line[] =>
@@ -1121,8 +1149,9 @@ function pastTableEnd(d: OutsideTableData, ref: ItemRef | undefined, at?: string
 function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
   const { span } = rangeGiven(d);
   const wire = d.range.wires?.[0];
-  const what =
-    d.stage === 'physical' && wire
+  const what = d.range.wiring?.isLimit
+    ? t`the limit of ${unknownName(d)}`
+    : d.stage === 'physical' && wire
       ? t`all that node ${nm(wire)} can take`
       : d.stage === 'table'
         ? heldInTable(d)
@@ -1417,7 +1446,13 @@ export function noPointLine(v: Verdict): Line | undefined {
   if (turns.length && causes.every((c) => c.kind === 'turns-round'))
     return t`the ${turnRound(turns)}`;
   const several = causes.find((c) => c.kind === 'several-points');
+  if (several?.data.pastLimit)
+    return t`no ${unknownName(several.data.members[0])} found ${betweenText(several.data.pastLimit.limit)}`;
   if (several) return several.data.near ? undefined : severalPointsClause(several.data);
+  const [only, ...more] = causes;
+  // The proof is about one input, whose limit says more than the rest.
+  if (only?.kind === 'no-solution' && isInLimit(only.data) && !more.length)
+    return noneInLimit(only.data);
   const point = causes.find((c) => c.kind === 'no-point' || heldIn(c).length);
   const isOfPoint = ({ kind, cause: c }: Verdict['failed'][number]): boolean =>
     c.kind === 'no-point' || (kind === 'search' && c.kind !== 'outside-range');
@@ -1432,6 +1467,18 @@ export function noPointLine(v: Verdict): Line | undefined {
     return t`no operating point ${isShown ? '' : 'found '}with ${heldText(held, '=')}${but}`;
   const by = unknownName({ path: one.path, unknown: one.by });
   return t`no ${by} ${isShown ? 'gives' : 'found for'} ${heldText([one], '=')}${but}`;
+}
+
+const betweenText = ([low, high]: readonly [number, number]): Line =>
+  t`between ${quantityText(low, 'V', 4)} and ${quantityText(high, 'V', 4)}`;
+
+/** That no voltage inside the limit of an input meets what the circuit asks: "no V(cas) between 0 V and 1.2 V gives
+ *  V(x) = 0.3 V". */
+function noneInLimit(d: NoSolutionData): Line {
+  const { law } = d.relation;
+  const none = t`no ${unknownName(d)} ${betweenText(d.range.wiring!.range)}`;
+  if (law.kind === 'line') return t`${none} gives ${lawLine(law)}`;
+  return t`${none} meets ${law.kind === 'currents' ? setterLine(law) : lawLine(law, d.unknown)}`;
 }
 
 /** Some values with their numbers, for example "V(out) at 0.4 V" or "M5.id = 100 µA". Without a number, it is the
@@ -1566,7 +1613,13 @@ export const nearPointText = ({ near, members }: WithNearPoint): Line =>
 /** Why the voltages of a circuit are not known, where it has several operating points or can have several, or why
  *  the tables leave one of them open. */
 const severalPointsText = (d: SeveralPointsData): Line[] => {
-  const { onlyAt, members, near } = d;
+  const { onlyAt, members, near, pastLimit: past } = d;
+  if (past) {
+    const at = t`At ${unknownName(members[0])} = ${apartText(past.volts, past.limit[1], 'V')}`;
+    return past.law?.kind === 'line'
+      ? [t`${at}, the circuit gives ${lawLine(past.law)}.`]
+      : [t`${at}, the circuit has a solution.`];
+  }
   if (near)
     return [
       t`At another operating point, with ${unknownName(members[0])} = ${quantityText(near.at, 'V')}, ${nearPointClause(near)}.`,
@@ -4183,7 +4236,13 @@ const ownClause = (f: FailedAt): Line =>
       ? rangeMissingClause(f.cause.data, f.path)
       : isOfSimplified(f.cause)
         ? t`${lowerFirst([{ kind: 'text', text: WITH_IGNORED }])}, ${withheldClause(pointerTo(f))}`
-        : (balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
+        : (balanceClause(f.cause) ?? supplyClause(f) ?? withheldClause(pointerTo(f)));
+
+/** That an input is past a supply: "V(cas) is above the supply vdd". */
+function supplyClause(f: FailedAt): Line | undefined {
+  const past = f.cause.kind === 'outside-range' && pastLimit(f.cause.data);
+  return past ? t`${itemName(f)} is ${past}` : undefined;
+}
 
 /** What misses by less than the error of the table: a requirement, a value with a range, the voltage of a
  *  node, or a value that no search found. */
@@ -4192,8 +4251,10 @@ export function withinErrorClause(f: FailedAt): Line {
   switch (f.cause.kind) {
     case 'fails':
       return t`${missName(f)} ${failsClause(f.cause.data)}`;
-    case 'outside-range':
-      return t`${itemName(f)} misses its range ${by}`;
+    case 'outside-range': {
+      const past = supplyClause(f);
+      return past ? t`${past} ${by}` : t`${itemName(f)} misses its range ${by}`;
+    }
     case 'impossible':
       return t`${itemName(f)} misses what the circuit can take ${by}`;
     case 'several-points':

@@ -209,6 +209,7 @@ describe('a requirement beside a required voltage that is just missed', () => {
     const ota: Partial<FileSheet> = {
       ports: ['inn'],
       imposed: { vdd: 1.8, inp: 0.9 },
+      supplies: ['vdd'],
       transistors: [
         pair('M1', 'x inp s gnd'),
         pair('M2', 'out inn s gnd'),

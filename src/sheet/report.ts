@@ -4,7 +4,7 @@
 // quantity again. A trial of a search asks for it only where the trial gives no number and the
 // search has to say why. Pure; zero DOM.
 
-import { namesOf, nodeOfName, nodeVoltageName } from '../expr';
+import { namesOf, nodeVoltageName } from '../expr';
 import { idOf, partsOf, sheetOf, type Level } from './meaning';
 import { relationsOf } from './graph';
 import { type SheetTree } from './structure';
@@ -13,7 +13,7 @@ import { flatCircuit, nodesIn, statedAt as firstPlaced, type FlatElement } from 
 import { componentId } from './currents';
 import type { OutsideTable, QAWarning } from '../types';
 import { statedAt, valuesAt, type Pass, type Reading } from './calculate';
-import { calculatedAt, checkCalculated } from './calculated';
+import { calculatedAt, sumOf, checkCalculated } from './calculated';
 import { capacitancesIn } from './capacitance';
 import { VOLTAGE_ROUNDING, type SourceMiss } from './checks';
 import { providesOf, type Circuit, type CircuitLevel, type UnreadMember } from './circuit';
@@ -62,8 +62,9 @@ import type { ProofMargin } from './proofmargin';
 import { nodesBeyond, vgsBy, type SourceNodes } from './sources';
 import { withWiring, withoutWiring } from './wiring';
 import { noNumberIn, type NoNumber } from './nonumber';
-import { quantityText, rangeText } from './quantity';
 import { acceptedMissed, checksAt, openChoices, valueIn, voltageIn } from './readings';
+import { inputsMissed, inputsOf, type MissedValue } from './foundinputs';
+import { withRanges, type OtherValues, type Solved, type Solving } from './solved';
 import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
 import { problemAt } from './units';
@@ -102,8 +103,6 @@ import {
   type SheetVar,
   type SizingReport,
   type SolveFailure,
-  type SolveRange,
-  type Unsearched,
   type VoltageFrom,
   type LevelResult,
   type TransistorReport,
@@ -157,31 +156,6 @@ export interface PairNames {
   readonly inner: string;
 }
 
-/** A solved param as a report names it. */
-export interface Solved {
-  readonly p: SheetVar;
-  /** What a message calls it. */
-  readonly what: string;
-  /** Where it may be searched, and where that came from. */
-  readonly range: SolveRange;
-  /** The two sides of its relation. */
-  readonly lhs: string;
-  readonly rhs: string;
-}
-
-/** What the solve reads of one sheet before it searches anything. */
-export interface Solving {
-  /** The sheet's own solved params that are searched. */
-  unknowns: readonly Solved[];
-  /** Its solved params whose relation says what they equal: calculated, and never searched. */
-  calculated: readonly Solved[];
-  /** Its solved params that are not searched, and why (Unsearched): what follows from one says so in
-   *  those words, never that a search did not find it. */
-  readonly unsearched: Map<string, Unsearched>;
-  /** Its params that are settled in a set of more than two. */
-  readonly together: Set<string>;
-}
-
 /** How the solve of a circuit stands. Each solved param goes by its path: `V_x` for the top sheet's
  *  own, `amp.V_x` for a block's. */
 export interface Standing {
@@ -208,6 +182,8 @@ export interface Standing {
   ) => ProofMargin | undefined;
   /** The same for the direction of the current of a source (marginOfDirection). */
   readonly marginOfDirection?: (pass: Pass, source: FlatElement) => ProofMargin | undefined;
+  /** That an input whose voltage was found outside its limit can still have one inside (openInLimit). */
+  readonly openInLimit?: (id: string, limit: [number, number]) => Cause | undefined;
 }
 
 /** Voltages of known sizes, by their paths, for which not every value could be tried. */
@@ -277,11 +253,6 @@ export function stoppedBy(
   return (kind === 'param' && on.unfound.get(`${path}${name}`)) || on.gates.withheld.get(id);
 }
 
-/** A value, and a range, of a param as a message quotes them. */
-export const valueText = ({ p }: Pick<Solved, 'p'>, x: number): string => quantityText(x, p.unit);
-export const spanOf = ({ p }: Pick<Solved, 'p'>, lo: number, hi: number): string =>
-  rangeText(lo, hi, p.unit);
-
 // ---------------------------------------------------------------------------------------------
 // The report
 // ---------------------------------------------------------------------------------------------
@@ -313,13 +284,6 @@ interface NoValue {
 
 /** How far apart the two sides of a statement in `required` can be, as a part of the larger one. */
 const REACHED = 1e-3;
-
-/** A choice that misses its range, or a value that the circuit cannot take, as the item that it is and with the
- *  reason. */
-interface MissedValue {
-  readonly ref: ItemRef;
-  readonly cause: Cause;
-}
 
 export class Report {
   private readonly origins = new Map<number, Origin | undefined>();
@@ -1026,6 +990,7 @@ export class Report {
     const solving = this.on.sheets.get(path);
     const gate = this.on.gates.levels.get(path);
     const calculated = calculatedAt(this.pass, path);
+    const inputs = inputsOf(this.pass, level);
     const sizing = this.sizingOf(level);
     const pass: LevelResult = {
       values: { ...valuesAt(this.pass, path) },
@@ -1042,6 +1007,7 @@ export class Report {
       ...(solving?.unsearched.size ? { unsearched: Object.fromEntries(solving.unsearched) } : {}),
       ...(gate ? { structure: gate.problems } : {}),
       ...(calculated.length ? { calculated } : {}),
+      ...(inputs.length ? { inputs } : {}),
     };
     const res = this.withReport(level, at, this.withOutcome(level, pass));
     // The numbers of a sized design are read until here, and they are no values of its result.
@@ -1298,7 +1264,9 @@ export class Report {
     const items = [
       ...(passed ? [passed] : []),
       ...outside.flatMap((o): Item[] =>
-        isPassed(o) ? [] : [{ ...o.ref, status: 'failed', cause: o.cause }],
+        isPassed(o)
+          ? []
+          : [{ ...o.ref, status: 'failed', cause: o.cause, ...(o.openBy && { openBy: o.openBy }) }],
       ),
       ...(failed.length
         ? searchItems(failed, new Map([...unfound].map(([n, o]) => [n, refOf(o, level)])))
@@ -1368,13 +1336,16 @@ export class Report {
     const { at, path } = level;
     const { circuit } = this.pass.of;
     const { at: top } = circuit.top;
-    if (isLine(top) || top.sized) return [];
+    if (isLine(top)) return [];
     if (isLine(at))
-      return this.isSized(level)
+      return top.sized || this.isSized(level)
         ? []
         : (this.negativeCurrent(path, top) ?? this.negativeDrain(path, top));
+    const inputs = inputsMissed(this.pass, level, this.on.openInLimit);
+    if (top.sized) return inputs;
     const choices = openChoices(this.pass, level).flatMap((p): MissedValue[] => {
       const { name, unit, range = {} } = p;
+      if (inputs.some(({ ref }) => ref.name === name)) return [];
       const missed = (x: number): 'min' | 'max' | undefined => acceptedMissed(this.pass, p, x);
       const value = own(res.values, name);
       if (value !== undefined && !missed(value)) return [];
@@ -1386,11 +1357,17 @@ export class Report {
       const limit = range[end] as number;
       const law = lawBehind(circuit, path, name);
       const ref: ItemRef = { kind: paramKind(p), path: [], name };
-      const data = { ...(value === undefined ? { proved } : { value }), unit, end, limit, law };
+      const equation =
+        value === undefined || unit !== 'V'
+          ? undefined
+          : sumOf(this.pass, `p:${path}${name}`)?.equation;
+      const found = value === undefined ? { proved } : { value };
+      const data = { ...found, unit, end, limit, law, ...(equation && { equation }) };
       return [{ ref, cause: { kind: 'outside-range', data } }];
     });
     // A line that the reader left out can say that a current flows both ways.
-    return path === '' && !top.leftOut ? [...choices, ...this.beyondWiring()] : choices;
+    const beyond = path === '' && !top.leftOut ? this.beyondWiring() : [];
+    return [...inputs, ...choices, ...beyond];
   }
 
   /** That the typed values contradict each other, on the transistor that would need a negative current. A
@@ -1844,71 +1821,6 @@ export const withItems = (
     ...runVerdict(resolved),
   };
 };
-
-type OtherValues = Pick<SolveRange, 'others' | 'hasMoreOthers' | 'target'>;
-
-/** A sheet's result with the range each of its searched params may be searched in (SheetResult.ranges),
- *  and a `sheet-range` note for each that is a wire's level, saying where its range came from, and
- *  where it landed if that is outside its author's range. The ranges of a block are its author's (see
- *  searchRangeOf). So a block notes only the range of a param that states none, which is never used
- *  silently. A param that its relation gives was searched nowhere: it is noted only where it lies
- *  outside its author's range. */
-function withRanges(
-  res: SheetResult,
-  path: string,
-  solving: Solving,
-  othersOf: (u: Solved) => OtherValues,
-): SheetResult {
-  const { unknowns, calculated } = solving;
-  const top = path === '';
-  const note = (s: Solved, message = s.range.note): QAWarning => ({
-    rule: 'sheet-range',
-    severity: 'info',
-    message,
-    location: s.p.name,
-  });
-  /** What a note says of a value outside the range that the author typed for its search. */
-  const beyond = (s: Solved): string | undefined => {
-    const x = own(res.values, s.p.name);
-    const author = s.range.author;
-    if (!author || x === undefined || (x >= author[0] && x <= author[1])) return undefined;
-    return `${valueText(s, x)}, outside the author's range ${spanOf(s, ...author)}`;
-  };
-  const settled = res.solve?.kind === 'settled';
-  const ranges = unknowns.map((u): SolveRange => {
-    const isFound = own(res.values, u.p.name) !== undefined;
-    const range = isFound ? { ...u.range, ...othersOf(u) } : u.range;
-    const landed = top && settled && u.range.from === 'wiring' ? beyond(u) : undefined;
-    return landed === undefined
-      ? range
-      : {
-          ...range,
-          outside: res.values[u.p.name],
-          // The choice of a sheet file has a range that it must keep, and a warning says so.
-          note: u.p.range
-            ? u.range.note
-            : `${u.range.note} — it landed at ${landed}: min/max pick which root is meant where there ` +
-              `are several, and do not bound the answer`,
-        };
-  });
-  const notes = [
-    ...unknowns.flatMap((u, i) => {
-      // The sheet doesn't write a value for a node that the circuit leaves open.
-      const isNode = nodeOfName(u.p.name) !== undefined;
-      const said = top ? ranges[i].wires && !isNode : !u.range.author;
-      return said ? [note(u, ranges[i].note)] : [];
-    }),
-    ...calculated.flatMap((c) => {
-      const at = c.p.range ? undefined : beyond(c);
-      return at === undefined ? [] : [note(c, `${c.what} is ${at}`)];
-    }),
-  ];
-  return {
-    ...res,
-    ...(top && ranges.length ? { ranges } : {}),
-    ...(notes.length ? { warnings: [...res.warnings, ...notes] } : {}),
-  };
-}
 
 /** Each search item of the node's own that was found in a set of several, marked with how: settled
  *  in a set by repetition, or found in a pair by a search inside a search. */

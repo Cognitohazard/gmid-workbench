@@ -57,6 +57,7 @@
     }
   ],
   "ports": ["vsup"],
+  "supplies": ["vsup"],
   "imposed": { "vsup": "VDD", "out": null },
   "blocks": [
     {

@@ -41,6 +41,8 @@ const MARKS: ReadonlySet<string> = new Set(['testbench', 'diode', BOTH_WAYS]);
 /** What each part of a sheet holds under one name, or as a whole for a part without names. */
 interface Parts extends Lists {
   ports: string;
+  /** A node, or the empty list of a sheet that says that it has no supply. */
+  supplies: string | [];
   imposed: Expression;
   required: Expression;
   feedback: string;
@@ -146,7 +148,10 @@ function entriesOf(file: FileSheet): Map<string, Map<string, Entry[]>> {
     const shape = Object.hasOwn(SHEET.keys, part) ? SHEET.keys[part] : {};
     // The first simplification that can be calculated applies, so their order counts.
     if ('list' in shape && Array.isArray(held) && part !== 'simplifications')
-      return held.map((item) => inList(part, item));
+      // An empty list of supplies says more than no list, which is the same for no other key.
+      return part === 'supplies' && !held.length
+        ? [{ name: '', as: '', written: held, content: held }]
+        : held.map((item) => inList(part, item));
     if ('names' in shape && isObject(held))
       return Object.entries(held).map(([name, item]) => underName(part, name, item));
     return [{ name: '', as: '', written: held, content: contentOf(part, held) }];

@@ -441,16 +441,12 @@ describe('the typed range of a node voltage', () => {
     } as FileSheet);
     for (const res of [top, inside]) expect(res.verdict?.verdict).toBe(verdict);
     expect(reason(top)).toEqual(
-      isFound
-        ? []
-        : ['V(out) = 0.4\u00a0V needs V_b = 1.05\u00a0V, but its range ends at 0.5\u00a0V.'],
+      isFound ? [] : ['V_b = M1.vgs + V(out) = 1.05\u00a0V, but its range ends at 0.5\u00a0V.'],
     );
     expect(reason(inside)).toEqual(
       isFound
         ? []
-        : [
-            'V(out) = 0.4\u00a0V needs V_b = 1.05\u00a0V in block a, but its range ends at 0.5\u00a0V.',
-          ],
+        : ['V_b = a.M1.vgs + a.V(out) = 1.05\u00a0V in block a, but its range ends at 0.5\u00a0V.'],
     );
     expect(inside.values.a__V_b).toBeCloseTo(top.values.V_b, 6);
   });

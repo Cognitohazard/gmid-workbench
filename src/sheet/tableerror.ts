@@ -16,10 +16,13 @@ import type { HeldNodes, MovedNode } from './loose';
 import { nearestDesigns, type DesignBeside } from './nearest';
 import { levelOf } from './required';
 import { blockFor } from './solvecontext';
+import type { InputMoves } from './limithint';
 import type { WeakValue } from './weak';
 import { withOwnLength } from './proofmargin';
 import { statedBy } from './setters';
-import { numberAt } from './sized';
+import type { FoundInput } from './lines';
+import { numberAt, withInputsMoving } from './sized';
+import { foundAs } from './supplies';
 import {
   decidesNothing,
   hasNumber,
@@ -94,6 +97,8 @@ export interface PointTableErrors {
   readonly held?: HeldNodes;
   /** The nodes and the widths that the typed values fix only weakly. Only at the design point too. */
   readonly weak?: readonly WeakValue[];
+  /** The inputs that miss their limits, with what moves them towards it. Only at the design point too. */
+  readonly inputs?: readonly InputMoves[];
   /** The required voltages that have moved here, because only output resistances hold them. */
   readonly moved?: readonly MovedNode[];
   /** The place of the operating point in its list, where it is not the one that the sheet shows. */
@@ -436,7 +441,10 @@ function errorsOf(design: HeldDesign, point: PointRun): PointTableErrors {
   const errors: PointTableErrors = {
     values: ofValues,
     checks: Object.fromEntries([...checks].map(checkError)),
-    ranges: Object.fromEntries([...compared.ranges].flatMap(rangeError)),
+    ranges: {
+      ...Object.fromEntries([...compared.ranges].flatMap(rangeError)),
+      ...inputErrors(design, point),
+    },
     reads,
     gaps: [...(isJudged ? gaps.verdict : gaps.marks), ...lost.values()],
   };
@@ -455,6 +463,22 @@ function errorsOf(design: HeldDesign, point: PointRun): PointTableErrors {
     ...(source ? { source } : {}),
     ...(leaves ? { leavesPoint: true } : {}),
   };
+}
+
+/** The error of each input that is found outside its limit. The sized design keeps the voltage of such a gate, and what
+ *  gave it this voltage moves with the tables instead. So the gate moves here, and that statement holds. */
+function inputErrors(design: HeldDesign, point: PointRun): PointTableErrors['ranges'] {
+  const { items = [] } = point;
+  const missed = items.filter(rangeMissOf);
+  const isMissed = (input: FoundInput): boolean => {
+    const { sheet, name } = foundAs(input);
+    return missed.some((i) => checkKey(i) === sheet + name);
+  };
+  const sheet = missed.length ? withInputsMoving(design.sheet, isMissed) : undefined;
+  if (!sheet) return {};
+  const of = { ...point, items: missed };
+  const { ranges } = errorsOf({ ...design, sheet }, of);
+  return ranges;
 }
 
 /** Whether a held design leaves its operating point with every error that the tables allow. The error of a

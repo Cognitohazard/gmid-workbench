@@ -131,7 +131,7 @@ export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
     kind === 'I' &&
     between.some(isOutput) &&
     between.some(isHeld) &&
-    !between.some((node) => isMirrorInput(node, transistors) || isTail(node));
+    !between.some((node) => isMirrorInput(node, transistors, isHeld) || isTail(node));
   const loaded = new Set(
     elements
       .filter((e) => e.testbench && isLoadCurrent(e))
@@ -172,7 +172,7 @@ export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
       const [a, b] = between;
       if (kind === 'I') {
         const inner = between.filter((node) => !isHeld(node));
-        if (inner.some((node) => isMirrorInput(node, transistors))) return 'bias current';
+        if (inner.some((node) => isMirrorInput(node, transistors, isHeld))) return 'bias current';
         if (inner.some(isTail)) return 'tail current';
         if (isLoadCurrent(element)) return 'load current';
       }

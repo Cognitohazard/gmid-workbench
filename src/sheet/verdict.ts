@@ -15,6 +15,7 @@ import {
   type VerdictOver,
   decidesNothing,
   heldIn,
+  isInLimit,
   isInRegions,
   isFoundOutside,
   isMeasured,
@@ -178,10 +179,10 @@ function provedOf(failed: Failed, sheet: Failed): Failed {
   return isDetermined ? failed.filter((f) => isProof(f.cause)) : [];
 }
 
-/** Whether a proof holds only with a value that the sheet requires, or only with each transistor in its region. The
- *  circuit can have an operating point without that. */
+/** Whether a proof holds only with a value that the sheet requires, only with each transistor in its region, or only
+ *  with an input in its limit. The circuit can have an operating point without that. */
 const isOfAsked = ({ cause: c }: { cause: Cause }): boolean =>
-  heldIn(c).length > 0 || (c.kind === 'no-solution' && isInRegions(c.data));
+  heldIn(c).length > 0 || (c.kind === 'no-solution' && (isInRegions(c.data) || isInLimit(c.data)));
 
 /** Rule 2, for the proofs of one circuit. */
 const noPointBy = (proved: Failed): Verdict | undefined => {

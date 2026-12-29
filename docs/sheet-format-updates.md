@@ -29,12 +29,13 @@ If a part of an earlier sheet is damaged and the verdict can depend on that part
 
 ## Decide what the conversion leaves open
 
-Look at these four cases after a conversion:
+Look at these five cases after a conversion:
 
 - **Two or more lengths that the tool finds.** The tool can find one length. The result asks you to type each other one.
 - **An end of the operating range that moved several values together.** The tool does not check such an end, and the report names it. Give each value its own `operatingRange`. The tool then checks every combination of the ends.
 - **A block from the library.** The file holds a copy of its sheet. A later change of the library does not reach that copy.
 - **A current, a ratio or a resistance that the tool finds.** It needs a `range`. The report names each one that has none.
+- **The supply.** An earlier sheet does not say which node is its supply. Without the name, the tool sets no limit to an input voltage that it finds. Name the node in [`supplies`](sheet-format.md#the-supplies-supplies), for example `"supplies": ["vdd"]`.
 
 A typed voltage or current that disagreed with the circuit also changes a result. The current format takes the voltages from the nodes and the currents from Kirchhoff's current law. The report gives both statements.
 

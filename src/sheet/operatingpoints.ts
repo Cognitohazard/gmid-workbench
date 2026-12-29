@@ -31,8 +31,8 @@ import { isSwitch } from './lines';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './graph';
-import { followersOf, pulledUp } from './sources';
-import type { DeviceTable } from '../types';
+import { largestVoltageOf } from './ranges';
+import { followersOf, pulledPast } from './sources';
 import { nodesOn, GROUND, type DeviceNodes } from './types';
 
 /** The voltage of a node at an operating point, with the narrow range that holds it. */
@@ -327,7 +327,7 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
     joins.push(apart(e.from, e.to, volts));
   }
   const rules = nodeRules(flat, currentOf);
-  const most = Math.max(0, ...flat.devices.map((dev) => largestIn(sizedOn(dev).table)));
+  const most = Math.max(0, ...flat.devices.map((dev) => largestVoltageOf(sizedOn(dev).table)));
   const { isAbove, open, ...range } = sourceRange(circuit, forms, joins, rules);
   let [lowest, highest] = [range.low, range.high];
   // The nodes below a supply with no value start with as much more as a table holds.
@@ -390,7 +390,7 @@ function put(lines: readonly Poly[], forms: Map<string, Poly>): void {
  *
  * `open` has the nodes that can lie outside it all the same. A source without a value can take a node there, and so
  * can a part whose currents are not known, because it can be a source too. A current source of the test bench can do
- * so where the sheet has no supply. The other nodes that currents join to such a node can follow it. `isAbove` says
+ * so where the sheet doesn't name its supplies. The other nodes that currents join to such a node can follow it. `isAbove` says
  * that one of them can be above the range because the sheet does not give the voltage of a supply.
  */
 function sourceRange(
@@ -414,15 +414,20 @@ function sourceRange(
     (sum, { at, volts }) => sum + (voltsAt(at) === undefined ? Math.abs(volts) : 0),
     0,
   );
+  const voltageAt = (w: string): number | undefined => rangeAt(w)?.[0];
   const above = [
     ...[...rules].flatMap(([w, { rule }]) =>
       (rule === 'fed' || held.has(w)) && !rangeAt(w) ? [w] : [],
     ),
-    ...pulledUp(flat, currentOf, (w) => rangeAt(w)?.[0]),
+    ...pulledPast('up', flat, currentOf, voltageAt),
   ];
   const open = followersOf(
     flat,
-    [...above, ...flat.unsupported.flatMap(({ currentAt }) => currentAt)],
+    [
+      ...above,
+      ...pulledPast('down', flat, currentOf, voltageAt),
+      ...flat.unsupported.flatMap(({ currentAt }) => currentAt),
+    ],
     (w) => voltsAt(w) !== undefined,
   );
   return {
@@ -432,15 +437,6 @@ function sourceRange(
     open: new Set([...open].filter((w) => forms.has(w))),
   };
 }
-
-/** The largest voltage of a table, 0 without one. */
-const largestIn = (table: DeviceTable | undefined): number =>
-  Math.max(
-    0,
-    ...(table?.grid.axes ?? []).flatMap(({ name, values }) =>
-      name === 'l' ? [] : Array.from(values, Math.abs),
-    ),
-  );
 
 /** Gives a form as the places of its values in a list of them. */
 const placeIn =

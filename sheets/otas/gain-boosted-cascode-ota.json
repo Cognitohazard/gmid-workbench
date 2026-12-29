@@ -206,6 +206,7 @@
     }
   ],
   "ports": ["vinp", "vinn", "vgn", "vgp", "bi"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "vinp": "CM_dc", "bo": "vds_bo", "bi": "find" },
   "required": { "V(out)": "V_out_dc", "V(a)": "V_a", "V(b)": "V_b", "in.id": "tail.id*out_share" },
   "feedback": { "out": "vinn", "a": "vgn", "b": "vgp" },

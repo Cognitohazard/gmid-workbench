@@ -1,0 +1,411 @@
+import { describe, expect, it } from 'vitest';
+import { generateDemoDevice } from '../../demo';
+import { groupDevices, runConditions } from '../../corners';
+import { tableErrors } from '../../corners/tableerror';
+import { numbersOf } from '../../grid';
+import type { DeviceTable } from '../../types';
+import { lineText, noPointLine, runSheet, verdictReason } from '..';
+import { limitText } from '../hinttext';
+import type { InputVoltage, SheetResult } from '../types';
+import { wired } from './circuits.fixtures';
+import { linesOfFile } from './file.fixtures';
+import { typeValue } from './change';
+import type { FileDesign, FileSheet } from './form';
+import type { Pair } from './pair';
+
+const table = generateDemoDevice({
+  lengths: [1.8e-7, 5e-7, 1e-6, 2e-6],
+  vds: { min: 0, max: 1.8, step: 0.1 },
+  vsb: { min: 0, max: 1, step: 0.25 },
+});
+
+const run = (file: FileSheet, design?: FileDesign): SheetResult =>
+  runSheet(linesOfFile(file, design), table);
+const verdictOf = (res: SheetResult): string | undefined => res.verdict?.verdict;
+const reason = (res: SheetResult): string =>
+  verdictReason(res.verdict!, res.items).map(lineText).join(' ').replaceAll('\u00a0', ' ');
+const line = (res: SheetResult): string | undefined => {
+  const said = noPointLine(res.verdict!);
+  return said && lineText(said).replaceAll('\u00a0', ' ');
+};
+const inputOf = (res: SheetResult, name: string): InputVoltage | undefined =>
+  res.inputs?.find((one) => one.name === name);
+
+const VDD = { supplies: ['vdd'] };
+/** A cascode with a resistor as its load. The gate of M2 needs 0.98 V at a W of 1 µm, and less where M2 is wider. */
+const cascode = (over: Partial<FileSheet> = {}, W2 = 1e-6): FileSheet => ({
+  formatVersion: 3,
+  title: 'cascode',
+  imposed: { vdd: 0.9, in: 'find', cas: 'find' },
+  transistors: [
+    { ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, W: 1e-5 },
+    { ...wired('M2', 'n', 'out cas x gnd'), L: 5e-7, W: W2 },
+  ],
+  elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 1e4 }],
+  required: { 'V(x)': 0.3, 'M1.id': 2e-5 },
+  ...VDD,
+  ...over,
+});
+/** The same with a name for the gate voltage, and the values that the designer accepts for it. */
+const named = (range?: { min?: number; max?: number }, over: Partial<FileSheet> = {}, W2 = 1e-6) =>
+  cascode(
+    {
+      params: [
+        { name: 'V_cas', owner: 'choice', value: 'find', unit: 'V', ...(range && { range }) },
+      ],
+      imposed: { vdd: 0.9, in: 'find', cas: 'V_cas' },
+      ...over,
+    },
+    W2,
+  );
+/** One transistor whose gate voltage a requirement sets. */
+const one = (required: FileSheet['required'], supply: number, over: Partial<FileSheet> = {}) =>
+  ({
+    formatVersion: 3,
+    title: 'one transistor',
+    imposed: { vdd: supply, in: 'find' },
+    transistors: [{ ...wired('M1', 'n', 'vdd in gnd gnd'), L: 5e-7, W: 1e-5 }],
+    required,
+    ...VDD,
+    ...over,
+  }) as FileSheet;
+
+describe('an input that the tool finds above the supply', () => {
+  it.each([
+    ['as a node to find', cascode(), 'V(cas) = 0.3 + M2.vgs'],
+    ['as a named choice', named(), 'V_cas = M2.vgs + V(x)'],
+  ])('is shown, and the design is non-compliant, written %s', (_, file, sum) => {
+    const res = run(file);
+    expect(verdictOf(res)).toBe('non-compliant');
+    expect(res.nodes?.levels.cas?.level).toBeCloseTo(0.98, 3);
+    expect(reason(res)).toBe(`${sum} = 0.98 V, but the supply vdd is 0.9 V.`);
+  });
+
+  it.each([
+    ['as a node to find', cascode({}, 4e-6)],
+    ['as a named choice', named(undefined, {}, 4e-6)],
+  ])('is no miss where a wider transistor needs less, written %s', (_, file) => {
+    expect(verdictOf(run(file))).toBe('compliant');
+  });
+
+  it('is judged by the supply that the sheet names, whatever its name and its place in the list', () => {
+    const elements = [
+      { name: 'R1', kind: 'R', between: ['avdd', 'out'], value: 1e4 },
+      { name: 'R2', kind: 'R', between: ['vio', 'gnd'], value: 1e5 },
+    ] as FileSheet['elements'];
+    const on = (supplies: string[], vio = 1.2) =>
+      reason(
+        run(
+          cascode({
+            ...{ supplies, elements },
+            imposed: { avdd: 0.9, vio, in: 'find', cas: 'find' },
+          }),
+        ),
+      );
+    const missed = 'V(cas) = 0.3 + M2.vgs = 0.98 V, but the supply avdd is 0.9 V.';
+    expect(on(['avdd'])).toBe(missed);
+    expect(on(['avdd', 'vio'])).toBe('');
+    expect(on(['vio', 'avdd'])).toBe('');
+    expect(on(['vio', 'avdd'], 0.8)).toBe(missed);
+  });
+
+  it('is judged in a block by the supply of the sheet above', () => {
+    const kid: FileSheet = {
+      ...cascode({ ports: ['vdd', 'in', 'cas'] }),
+      ...{ title: 'kid', imposed: undefined },
+    };
+    const parent = (over: Partial<FileSheet>, inKid: Partial<FileSheet>): SheetResult =>
+      run({
+        ...{ formatVersion: 3, title: 'parent', imposed: { vdd: 0.9, vin: 'find', vc: 'find' } },
+        sheets: [{ name: 'kid', sheet: { ...kid, ...inKid } }],
+        blocks: [{ name: 'u', ref: 'kid', ports: { vdd: 'vdd', in: 'vin', cas: 'vc' } }],
+        ...over,
+      } as FileSheet);
+    for (const inKid of [{}, { supplies: [] }]) {
+      const res = parent(VDD, inKid);
+      expect(verdictOf(res)).toBe('non-compliant');
+      expect(reason(res)).toBe('V(vc) = 0.3 + u.M2.vgs = 0.98 V, but the supply vdd is 0.9 V.');
+    }
+    expect(verdictOf(parent({ supplies: undefined }, { supplies: undefined }))).toBe('compliant');
+  });
+
+  it('is named once where it stands inside a block', () => {
+    const { vdd: _, ...found } = cascode().imposed!;
+    const res = run({
+      ...{ formatVersion: 3, title: 'parent', imposed: { vdd: 0.9 }, ...VDD },
+      sheets: [{ name: 'kid', sheet: cascode({ ports: ['vdd'], imposed: found }) }],
+      blocks: [{ name: 'u', ref: 'kid', ports: { vdd: 'vdd' } }],
+    } as FileSheet);
+    expect(res.verdict?.failed.map(({ path, name }) => [...path, name])).toEqual([['u', 'V(cas)']]);
+    expect(reason(res)).toMatch(/= 0\.98 V in block u, but the supply vdd is 0\.9 V\.$/);
+  });
+
+  it('is named with each other input that misses', () => {
+    const res = run(
+      cascode({
+        imposed: { vdd: 0.42, in: 'find', cas: 'find' },
+        required: { 'V(x)': 0.15, 'M1.id': 2e-5 },
+      }),
+    );
+    expect(res.inputs?.map(({ name, missed }) => [name, missed])).toEqual([
+      ['V(in)', 'max'],
+      ['V(cas)', 'max'],
+    ]);
+    expect(reason(res).match(/but the supply vdd is 0\.42 V/g)).toHaveLength(2);
+  });
+
+  it('is below ground at a gate that is held low', () => {
+    const gate = (over: Partial<FileSheet>) =>
+      run({
+        ...{ formatVersion: 3, title: 'common gate', ports: ['vdd', 'vg', 'in'] },
+        imposed: { vdd: 1.8, vg: 0.4, in: 'find' },
+        transistors: [{ ...wired('M1', 'n', 'out vg in in'), L: 5e-7, W: 1e-5 }],
+        elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 2e4 }],
+        required: { 'M1.id': 2e-5 },
+        ...over,
+      } as FileSheet);
+    const res = gate(VDD);
+    expect(verdictOf(res)).toBe('non-compliant');
+    expect(reason(res)).toBe('V(in) = V(vg) - M1.vgs = −39.8 mV, which is below ground.');
+    expect(inputOf(gate({}), 'V(in)')).toMatchObject({ beyondTyped: 'min', limit: {} });
+  });
+});
+
+describe('a range that is typed for an input', () => {
+  it('takes the place of the supply at each end that it has', () => {
+    const limitsOf = (range: { min?: number; max?: number }): unknown =>
+      inputOf(run(named(range)), 'V_cas')?.limit;
+    const [ground, supply] = [
+      { volts: 0, supply: 'gnd' },
+      { volts: 0.9, supply: 'vdd' },
+    ];
+    expect(limitsOf({ max: 1.5 })).toEqual({ min: ground, max: { volts: 1.5 } });
+    expect(limitsOf({ min: 0.2 })).toEqual({ min: { volts: 0.2 }, max: supply });
+    expect(limitsOf({ min: 0.2, max: 1.5 })).toEqual({ min: { volts: 0.2 }, max: { volts: 1.5 } });
+  });
+
+  it('decides as the supply does', () => {
+    expect(verdictOf(run(named({ max: 1.5 })))).toBe('compliant');
+    expect(reason(run(named({ min: 0.2 })))).toMatch(/but the supply vdd is 0\.9 V\.$/);
+    expect(reason(run(named({ max: 0.95 })))).toBe(
+      'V_cas = M2.vgs + V(x) = 0.98 V, but its range ends at 0.95 V.',
+    );
+    expect(verdictOf(run(named({ max: 0.95 }, { supplies: [] })))).toBe('non-compliant');
+  });
+
+  it('is typed in the design too, where the sheet only leaves the node to find', () => {
+    const { supplies, ...sheet } = cascode();
+    const open = (over: Partial<FileSheet>): FileSheet =>
+      ({
+        ...sheet,
+        ...over,
+        imposed: { vdd: null, in: 'find', cas: 'find' },
+        transistors: [wired('M1', 'n', 'x in gnd gnd'), wired('M2', 'n', 'out cas x gnd')],
+        elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'] }],
+        required: {},
+      }) as FileSheet;
+    const design = (range?: { min?: number; max?: number }) =>
+      ({
+        ...{ formatVersion: 3, title: 'one', sheet: 'cascode' },
+        values: {
+          ...{ 'V(vdd)': 0.9, 'V(x)': 0.3, 'M1.id': 2e-5, 'R1.value': 1e4 },
+          ...{ 'M1.L': 5e-7, 'M1.W': 1e-5, 'M2.L': 5e-7, 'M2.W': 1e-6 },
+          ...(range && { 'V(cas)': { value: 'find', range } }),
+        },
+      }) as FileDesign;
+    expect(verdictOf(run(open({}), design()))).toBe('compliant');
+    expect(verdictOf(run(open({ supplies }), design()))).toBe('non-compliant');
+    expect(verdictOf(run(open({ supplies }), design({ max: 1.5 })))).toBe('compliant');
+    expect(reason(run(open({ supplies }), design({ max: 0.95 })))).toBe(
+      'V(cas) = M2.vgs + V(x) = 0.98 V, but its range ends at 0.95 V.',
+    );
+  });
+
+  it('is typed and cleared at a node that the sheet leaves to find', () => {
+    const { imposed, supplies } = cascode();
+    const sheet = { ...{ formatVersion: 3, title: 'cascode', supplies }, imposed } as FileSheet;
+    const pair = {
+      sheet,
+      design: { formatVersion: 3, title: 'one', sheet: 'cascode' } as FileDesign,
+    };
+    const typed = (on: Pair, end: string, text: string): Pair => {
+      const change = typeValue(on, ['imposed', 'cas', 'range', end], text);
+      if (!('pair' in change)) throw new Error(change.refused);
+      return change.pair;
+    };
+    const both = typed(typed(pair, 'max', '1.1'), 'min', '0.2');
+    expect(both.sheet).toEqual(sheet);
+    expect(both.design.values).toMatchObject({ 'V(cas)': { range: { min: 0.2, max: 1.1 } } });
+    const cleared = typed(typed(both, 'min', ''), 'max', '');
+    expect(cleared.design.values?.['V(cas)']).toBeUndefined();
+  });
+});
+
+describe('a sheet that names no supply', () => {
+  const beyond = (over: Partial<FileSheet>): unknown =>
+    run(cascode({ supplies: undefined, ...over })).inputs?.map(({ beyondTyped }) => beyondTyped);
+
+  it('keeps its verdict, and the result says that the voltage is above every typed one', () => {
+    expect(verdictOf(run(cascode({ supplies: undefined })))).toBe('compliant');
+    expect(beyond({})).toEqual([undefined, 'max']);
+  });
+
+  it('counts a voltage across an ideal source as typed', () => {
+    const elements = (value: number) =>
+      [
+        ...cascode().elements!,
+        { name: 'V1', kind: 'V', between: ['vdd', 'gnd'], value },
+      ] as FileSheet['elements'];
+    const imposed = { in: 'find', cas: 'find' } as FileSheet['imposed'];
+    expect(beyond({ imposed, elements: elements(0.9) })).toEqual([undefined, 'max']);
+    expect(beyond({ imposed, elements: elements(1) })).toEqual([undefined, undefined]);
+  });
+
+  it('asks nothing where it says that it has none', () => {
+    const res = run(cascode({ supplies: [] }));
+    expect(verdictOf(res)).toBe('compliant');
+    expect(inputOf(res, 'V(cas)')).toMatchObject({ limit: {} });
+    expect(inputOf(res, 'V(cas)')).not.toHaveProperty('beyondTyped');
+  });
+});
+
+describe('an input that a requirement sets', () => {
+  it('is searched above the supply too, and the line names the requirement', () => {
+    const res = run(one({ 'M1.gm': 2e-3 }, 0.6));
+    expect(verdictOf(res)).toBe('non-compliant');
+    expect(reason(res)).toBe('M1.gm = 2 mS needs V(in) = 0.616 V, but the supply vdd is 0.6 V.');
+    expect(inputOf(res, 'V(in)')).not.toHaveProperty('equation');
+  });
+
+  const K = (expr: string, k: number, supply: number) =>
+    run(one({ K: k }, supply, { equations: [{ name: 'K', expr }] }));
+
+  it('is the one inside the limit, where one inside and one outside meet it', () => {
+    const res = K('(V(in) - 0.5)*(V(in) - 0.9)', 0, 0.8);
+    expect(verdictOf(res)).toBe('compliant');
+    expect(inputOf(res, 'V(in)')?.volts).toBeCloseTo(0.5, 6);
+  });
+
+  it('is missed where it is shown that none inside the limit meets it', () => {
+    const res = K('M1.id*M1.ro', 4, 0.6);
+    expect(verdictOf(res)).toBe('non-compliant');
+    expect(line(res)).toBe('no V(in) between 0 V and 0.6 V gives K = 4 V');
+  });
+
+  it('is not known where one is found outside and one inside is not ruled out', () => {
+    // At 0.3 V, the relation comes within its rounding of zero.
+    const res = K('(V(in) - 0.9)*(V(in) - 0.3)^2', 0, 0.8);
+    expect(verdictOf(res)).toBe('undetermined');
+    expect(line(res)).toBe('no V(in) found between 0 V and 0.8 V');
+    expect(reason(res)).toMatch(/^At V\(in\) = 0\.9 V, the circuit gives K = 0/);
+  });
+});
+
+/** The table of the tests at a condition where each transistor has a part of the current. */
+const at = (corner: string, share: number, from: DeviceTable = table): DeviceTable => ({
+  ...from,
+  id: { device: 'dev', condition: { corner, temp: 27 } },
+  grid: {
+    ...from.grid,
+    quantities: new Map(
+      [...from.grid.quantities].map(([name, column]) => [
+        name,
+        ['id', 'gm', 'gds', 'gmb'].includes(name)
+          ? numbersOf(column).map((x) => share * x)
+          : column,
+      ]),
+    ),
+  },
+});
+
+describe('the limit of an input at a condition', () => {
+  const [device] = groupDevices([at('tt', 1), at('ss', 0.7)]);
+  const [tt, ss] = device.keys;
+
+  it('is missed where the transistor needs more there', () => {
+    const lines = linesOfFile(one({ 'M1.id': 2e-5 }, 0.47));
+    const [typical, slow] = runConditions(lines, device, [tt, ss], () => device, tt);
+    expect(typical.points[0].verdict?.verdict).toBe('compliant');
+    expect(slow.points[0].verdict?.verdict).toBe('non-compliant');
+    expect(reason(slow.result!)).toBe('V(in) = M1.vgs = 0.473 V, but the supply vdd is 0.47 V.');
+  });
+
+  it('is that of the supply there', () => {
+    const file = cascode({
+      params: [{ name: 'VDD', owner: 'spec', value: 1, unit: 'V', operatingRange: { min: 0.95 } }],
+      imposed: { vdd: 'VDD', in: 'find', cas: 'find' },
+    });
+    const [{ points, result }] = runConditions(linesOfFile(file), device, [tt], () => device);
+    expect(points.map(({ verdict }) => verdict?.verdict)).toEqual([
+      ...['compliant', 'non-compliant', 'compliant'],
+    ]);
+    const [end] = result!.rangeEnds!;
+    expect(end.verdict?.failed.map(({ name, cause }) => [name, cause.data])).toEqual([
+      ['V(cas)', expect.objectContaining({ supply: 'vdd', limit: 0.95 })],
+    ]);
+  });
+
+  it('leaves a miss below the error of the table open', () => {
+    const coarse = generateDemoDevice({
+      lengths: [1.8e-7, 3e-7, 8e-7, 1.5e-6],
+      vds: { min: 0, max: 1.8, step: 0.3 },
+      vsb: { min: 0, max: 1, step: 0.5 },
+    });
+    const [rough] = groupDevices([at('tt', 1, coarse)]);
+    const verdictAt = (supply: number): string | undefined => {
+      const lines = linesOfFile(cascode({ imposed: { vdd: supply, in: 'find', cas: 'find' } }));
+      const [{ points }] = runConditions(lines, rough, rough.keys, () => rough);
+      return points[0].verdict?.verdict;
+    };
+    expect([1, 0.96, 0.6].map(verdictAt)).toEqual(['compliant', 'borderline', 'non-compliant']);
+  });
+});
+
+describe('the hint at an input that misses its limit', () => {
+  const [device] = groupDevices([at('tt', 1)]);
+  /** The hints of a sheet whose numbers are typed in its design. */
+  const hints = (sheet: Partial<FileSheet>, values: FileDesign['values']): string[] => {
+    const lines = linesOfFile(
+      { formatVersion: 3, title: 'hinted', ...VDD, ...sheet },
+      { formatVersion: 3, title: 'one', sheet: 'hinted', values },
+    );
+    const [centre] = tableErrors(lines, device, device.keys[0], () => device);
+    return centre.inputs?.map((of) => lineText(limitText(of))) ?? [];
+  };
+  const stack: Partial<FileSheet> = {
+    imposed: { vdd: null, in: 'find', cas: 'find' },
+    transistors: [wired('M1', 'n', 'x in gnd gnd'), wired('M2', 'n', 'out cas x gnd')],
+    elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'] }],
+  } as Partial<FileSheet>;
+  const numbers = {
+    ...{ 'V(vdd)': 0.9, 'V(x)': 0.3, 'M1.id': 2e-5, 'R1.value': 1e4 },
+    ...{ 'M1.L': 5e-7, 'M1.W': 1e-5, 'M2.L': 5e-7, 'M2.W': 1e-6 },
+  };
+
+  it('names what is typed for each part of the sum, on the side that lowers the voltage', () => {
+    expect(hints(stack, numbers)).toEqual(['A lower V(x) or a larger W of M2 lowers it.']);
+  });
+
+  it('names no value whose change misses a requirement', () => {
+    const checks = [{ id: 'room', kind: 'critical', lhs: 'V(x)', op: '>=', rhs: 'least' }];
+    const params = [{ name: 'least', owner: 'spec', unit: 'V' }];
+    expect(
+      hints({ ...stack, params, checks } as Partial<FileSheet>, { ...numbers, least: 0.29 }),
+    ).toEqual(['A larger W of M2 lowers it.']);
+  });
+
+  it('names what is typed for the transistor where a requirement sets the voltage, and not the requirement', () => {
+    const single = {
+      imposed: { vdd: null, in: 'find' },
+      transistors: [wired('M1', 'n', 'vdd in gnd gnd')],
+      params: [{ name: 'gm_min', owner: 'spec', unit: 'S' }],
+      required: { 'M1.gm': 'gm_min' },
+    } as Partial<FileSheet>;
+    const typed = { 'V(vdd)': 0.6, 'M1.L': 5e-7, 'M1.W': 1e-5, gm_min: 2e-3 };
+    expect(hints(single, typed)).toEqual(['A larger W of M1 lowers it.']);
+  });
+
+  it('is absent where every input is inside its limit', () => {
+    expect(hints(stack, { ...numbers, 'V(vdd)': 1.2 })).toEqual([]);
+  });
+});

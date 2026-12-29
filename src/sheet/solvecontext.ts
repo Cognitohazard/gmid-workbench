@@ -10,7 +10,8 @@ import type { SheetTree } from './structure';
 import { relationsOf, restsOn, type SearchInside, type SearchStep } from './graph';
 import { Calculation, valueOf, type Pass, type Reading } from './calculate';
 import type { Asked, Circuit } from './circuit';
-import type { Failed, PairNames, Solved, Solving, Standing, Untried } from './report';
+import type { Failed, PairNames, Standing, Untried } from './report';
+import type { Solved, Solving } from './solved';
 import type { Origin, StructureGates } from './gate';
 import type { ProofReason } from './proof';
 import type { Settings } from './settings';
@@ -101,6 +102,8 @@ export interface Unknown extends Solved {
   /** For the voltage of a node, the range that the nodes around it permit (rangesOfTree). Undefined where a source
    *  can take it past them. */
   readonly permits?: readonly [number, number];
+  /** For an input, as far as the tables go (FoundRange). */
+  readonly beyond?: [number, number];
 }
 
 /** The last stretch a search closed on: its two ends read the relation with opposite signs, or are

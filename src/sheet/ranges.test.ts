@@ -173,7 +173,7 @@ describe('a node voltage with a typed range', () => {
       from: 'wiring',
       author: [0.8, 1.2],
       wires: ['in'],
-      wiring: { range: [0, 1.8], below: 'gnd', above: 'vdd' },
+      wiring: { range: [0, 1.8], below: 'gnd', above: 'vdd', isLimit: true },
       note: expect.any(String),
     });
     expect(r.warnings.filter((w) => w.rule === 'sheet-range' && w.location === 'V_b')).toHaveLength(
@@ -205,32 +205,32 @@ describe('a node voltage with a typed range', () => {
     expect(r.verdict?.verdict).toBe('non-compliant');
   });
 
-  it('wider than its wiring is searched as typed, and a root beyond the nodes around it is dropped', () => {
+  it('wider than its wiring is searched as typed, and a root where the circuit has no voltage is dropped', () => {
     const r = runSheet(biased(-0.5, 2.5, out), swept);
     expect(r.verdict?.verdict).toBe('compliant');
     expect(r.values.V_b).toBeCloseTo(found, 6);
-    expect(rangeOf(r)).toMatchObject({ range: [0, 1.8], author: [-0.5, 2.5] });
-    // One root is at -0.2 V, below ground.
+    expect(rangeOf(r)).toMatchObject({ range: [-0.5, 2.5], author: [-0.5, 2.5] });
+    // One root is at -0.2 V, where the transistor carries no current.
     const two = runSheet(biased(-0.5, 2.5, { '(V_b + 0.2)*(V_b - 1)': 0 }), swept);
     expect(two.verdict?.verdict).toBe('compliant');
     expect(two.values.V_b).toBeCloseTo(1, 6);
-    // The one root is at 2 V, above the supply. An ideal source can take a gate there, so this proves
-    // nothing.
-    const none = runSheet(biased(0, 2.5, { 'V_b*V_b': 4 }), swept);
-    expect(none.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_b', range: [0, 1.8] });
-    expect(errors(none)[0]).toMatch(
-      /No solution lies from 0\sV to 2\.5\sV, the range in the sheet\./,
-    );
-    expect(errors(none)[0]).toMatch(
-      /It searched from 0\sV to 1\.8\sV, all that node in can take\./,
-    );
-    expect(none.verdict?.verdict).toBe('undetermined');
+  });
+
+  it('holds a gate above every source, because nothing in the circuit limits a gate', () => {
+    const above = runSheet(biased(0, 2.5, { 'V_b*V_b': 4 }), swept);
+    expect(above.values.V_b).toBeCloseTo(2, 6);
+    expect(above.verdict?.verdict).toBe('compliant');
+    // The one root is at 4 V, above the typed range and above what the tables hold.
+    const none = runSheet(biased(0, 2.5, { 'V_b*V_b': 16 }), swept);
+    expect(none.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_b', range: [0, 2.5] });
+    expect(errors(none)[0]).toMatch(/It searched from 0\sV to 2\.5\sV, the limit of V_b\./);
+    expect(none.verdict?.verdict).toBe('non-compliant');
   });
 
   it('wholly outside its wiring gives the value, and says that it is outside the typed range', () => {
     const r = runSheet(biased(2, 2.5, out), swept);
     expect(r.values.V_b).toBeCloseTo(found, 6);
-    expect(rangeOf(r)).toMatchObject({ range: [0, 1.8], author: [2, 2.5], outside: r.values.V_b });
+    expect(rangeOf(r)).toMatchObject({ range: [0, 2.5], author: [2, 2.5], outside: r.values.V_b });
     // The same answer as for a typed range that shares a part with the wiring's and does not hold it.
     const part = runSheet(biased(found + 0.2, 2.5, out), swept);
     expect(part.values.V_b).toBeCloseTo(found, 6);
@@ -297,14 +297,11 @@ describe('a node voltage with a typed range', () => {
       expect(beyond.verdict?.verdict).toBe('non-compliant');
     });
 
-    it('is not found where only a value beyond the nodes around it is left', () => {
+    it('is found above every source where the typed range holds it, because nothing in the circuit limits a gate', () => {
       const r = inBlock(0, 2.5, { 'V_b*V_b': 4 });
-      expect(search(r)).toMatchObject({
-        path: ['f'],
-        status: 'failed',
-        cause: { kind: 'no-crossing', data: { searched: [0, 1.8] } },
-      });
-      expect(r.verdict?.verdict).toBe('undetermined');
+      expect(search(r)).toMatchObject({ path: ['f'], status: 'ok' });
+      expect(r.values.f__V_b).toBeCloseTo(2, 6);
+      expect(r.verdict?.verdict).toBe('compliant');
     });
   });
 

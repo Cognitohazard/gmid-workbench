@@ -55,6 +55,7 @@
       "note": "how many times faster than f_c the transconductor must be"
     }
   ],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "vinp": "CM_dc", "vinn": "CM_dc", "outp": "CM_dc", "outn": "CM_dc" },
   "transistors": [
     {

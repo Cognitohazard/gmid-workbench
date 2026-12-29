@@ -149,6 +149,7 @@ describe('a value that the circuit cannot have', () => {
     return run({
       ...file,
       ports: ['in', 'high'],
+      supplies: ['high'],
       imposed: { ...file.imposed, high: 1 },
       elements: [...file.elements!, { ...source, ...over }],
     } as FileSheet);
@@ -508,7 +509,7 @@ describe('a value that puts another one outside its typed range', () => {
     expect(res.verdict?.verdict).toBe('non-compliant');
     expect(res.values['V(out)']).toBeCloseTo(0.7, 6);
     expect(reason(res)).toEqual([
-      '(V(out) - 0.4)*(V(out) - 0.7) = 0\u00a0V² needs V_b = 1.41\u00a0V, but its range starts at 1.6\u00a0V.',
+      'V_b = M1.vgs + V(out) = 1.41\u00a0V, but its range starts at 1.6\u00a0V.',
     ]);
   });
 

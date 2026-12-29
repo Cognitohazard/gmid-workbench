@@ -25,6 +25,7 @@ This sheet is a common-source stage. An n-channel transistor drives the load, an
   ],
   "ports": ["in"],
   "imposed": { "vdd": null, "vb": "find" },
+  "supplies": ["vdd"],
   "required": { "V(out)": null },
   "feedback": { "out": "in" },
   "transistors": [
@@ -47,6 +48,7 @@ The sheet has no numbers. It says these things:
 
 - `params` names two values. The load comes from outside the design, and the designer chooses the drain current.
 - `imposed` lists the nodes that a source holds. The design gives the voltage of `vdd`, and the tool finds the gate voltage `vb`.
+- `supplies` says that `vdd` is the supply. The gate voltage that the tool finds must then be from 0 V to `V(vdd)`.
 - `required` states that `out` must be at a voltage that the design gives.
 - `feedback` states that a loop outside the sheet holds `out` there and drives the input `in`. Without it, nothing holds `out` at another corner or supply.
 - `M1` carries `I_D`. `M2` states no current, because Kirchhoff's current law at `out` gives it the current of `M1`.
@@ -189,7 +191,31 @@ A bias gate is a typical node to `find`. The design types the gm/ID of the trans
 
 A node inside a circuit, such as the tail of a pair, is not in `imposed`. Its voltage follows from the transistors around it.
 
+The design can say which voltages you accept at a node to `find`. [The limit of an input](#the-limit-of-an-input) tells how.
+
 To calculate a circuit at one moment of a slow or stepped waveform, hold the moving node at its voltage of that moment. The library sheet `stages/sampling-switch` does this for a track-and-hold switch.
+
+### The supplies (`supplies`)
+
+`supplies` lists the nodes of the sheet that supply the circuit. Ground needs no entry:
+
+```json
+{ "supplies": ["vdd", "vss"] }
+```
+
+| Value | Meaning |
+|---|---|
+| a list of nodes | these nodes supply the circuit |
+| `[]` | the circuit has no supply, for example one transistor whose drain is held |
+| not written | the sheet does not say it |
+
+The tool uses the names in three places:
+
+- An input voltage that the tool finds must lie between the lowest and the highest of ground and the supplies. [The limit of an input](#the-limit-of-an-input) gives the rule.
+- A current source of the [test bench](#the-test-bench-testbench) stands for a load. The node that it loads must lie between the supplies too. If the sheet does not name them, nothing limits this node.
+- The [goal](#several-values-that-meet-a-target) counts the current that the supplies deliver. Without names, it takes the nodes that look like supplies in the wiring.
+
+A block can name its supply port. The node of the outer sheet at that port is then a supply too, so the outer sheet needs no entry for it. `[]` in the sheet of a block says nothing about the outer sheet.
 
 ### Statements that must hold (`required`)
 
@@ -669,7 +695,7 @@ A block has these keys:
 
 **`params` ties the inside of the block to this sheet.** A key is a value of the block, such as `I_ref`. It can also be an address in the block, such as `ref.L`. A number for the block stands in the design, at `bias.ref.gm_id`. If neither gives a value that the block needs, that value is left to set.
 
-A block brings its critical requirements with it, so one that fails decides the verdict of the whole design. The keys `feedback` and `goal` of a block's sheet do not count there.
+A block brings its critical requirements with it, so one that fails decides the verdict of the whole design. The keys `feedback` and `goal` of a block's sheet do not count there. A node in its [`supplies`](#the-supplies-supplies) is a supply of the whole design.
 
 ### Values that a block gives (`provides`)
 
@@ -882,7 +908,7 @@ The nodes around it limit a node voltage. A transistor or a resistor does not ta
 
 Two kinds of source can take a node further still:
 
-- In a sheet without a supply, a current source of the test bench can pull a node up. An example is the reference current of a mirror that you check alone. This node is searched up to the largest V_DS in the tables.
+- In a sheet that names no supply, a current source of the test bench can pull a node past every other one. An example is the reference current of a mirror that you check alone. This node is searched as far as the largest V_DS in the tables.
 - A voltage source between two nodes can take both past the supplies. The search ends at the supplies all the same. If the equations of the circuit give a voltage past them, this voltage stands.
 
 To say which voltages you accept, give the node a range in the design:
@@ -894,6 +920,41 @@ To say which voltages you accept, give the node a range in the design:
 That range is then searched first, and the range of the circuit after it. A voltage outside your range is still shown, and the design is then non-compliant. If it misses your range by less than the [table error](#table-error), the design is borderline.
 
 If the balance has the same sign at both ends, the tool tries to prove that no value exists. The proof uses the slopes of the tables, and it must also hold with the [table error](#table-error). With a proof, the design has no operating point. If the proof needs a transistor in its stated region, the design is non-compliant. Without a proof, the verdict is undetermined.
+
+### The limit of an input
+
+An input is a node whose voltage something outside the circuit gives, such as the gate of an input pair or a bias. No current flows into a gate, so nothing in the circuit limits its voltage. The limit is what you state:
+
+- **The supplies.** If the sheet names its [supplies](#the-supplies-supplies), an input that the tool finds must lie between the lowest and the highest of them and ground.
+- **A range.** A range that the design types for the input takes the place of the supplies. An end that you leave out still comes from them. A bootstrapped switch, for example, needs a gate above the supply:
+
+```json
+{ "values": { "V(clk)": { "value": "find", "range": { "max": 2.7 } } } }
+```
+
+The tool searches the limit first, and then as far as the tables go. So it also shows a voltage outside the limit. For example, a cascode transistor needs a V_GS of 1 V, and its source is at 0.3 V. The gate then needs 1.3 V, and the supply is 1.2 V. The verdict depends on what the tool knows:
+
+| What the tool found | Verdict |
+|---|---|
+| The voltage lies outside the limit, and no voltage inside fits. | `non-compliant` |
+| The same, and the voltage misses the limit by less than the [table error](#table-error). | `borderline` |
+| The voltage lies outside, and the tool can't rule out one inside. | `undetermined` |
+| No voltage is found, and it is proved that none inside the limit fits. | `non-compliant` |
+
+The limit follows the supply. At a corner with 1.08 V at `vdd`, an input can go up to 1.08 V. It counts at every point that is checked, and a typed range of an input does too.
+
+A sheet that does not name its supplies sets no limit. An input that lies above every typed voltage, or below every one, then has `beyondTyped` in the result, and the app asks which node is the supply. A voltage that you type yourself has no limit either, because it is your statement.
+
+In the result, `inputs` lists each input that was found:
+
+| Field | Content |
+|---|---|
+| `name`, `node` | its name in the values, and its node |
+| `volts` | its voltage |
+| `limit` | the ends `min` and `max`, each with its `volts`. `supply` names the node that gives the end, and a typed end has none. |
+| `missed` | the end that the voltage is past, `min` or `max` |
+| `beyondTyped` | `max` above every typed voltage and `min` below every one, in a sheet that does not name its supplies |
+| `equation` | the sum of voltages that gives it, such as `M2.vgs + V(x)` |
 
 ### Other searches
 
@@ -918,7 +979,7 @@ The design is a combination that meets every critical requirement, with each tra
 | not written | the design with the smallest supply current times gate area |
 | `"none"` | the lowest value |
 
-The supply current is everything that the supplies deliver in the circuit as drawn, so it includes the reference branch of a mirror. An equation of the sheet that adds up currents does not change it. Without a supply, the current into `gnd` counts. Without any current, the gate area alone counts. If two designs cost the same, the tool takes the lowest value. A goal with `min` or `max` chooses [a length](#a-length-found-from-the-requirements). The table then holds at each length.
+The supply current is everything that the supplies deliver in the circuit as drawn, so it includes the reference branch of a mirror. An equation of the sheet that adds up currents does not change it. The supplies are the nodes in [`supplies`](#the-supplies-supplies). Without a supply, the current into `gnd` counts. Without any current, the gate area alone counts. If two designs cost the same, the tool takes the lowest value. A goal with `min` or `max` chooses [a length](#a-length-found-from-the-requirements). The table then holds at each length.
 
 If no combination meets everything, the tool takes the one that misses the fewest regions, current sources and typed ranges. If two are equal in this, it takes the one that comes closer to what it misses, and then the one that misses fewer requirements. A combination that leaves more of the sheet without a number is never taken.
 
@@ -1021,7 +1082,7 @@ A verdict is about the design with the values that it has. It does not say if ot
 | Verdict | Meaning |
 |---|---|
 | `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. This holds whatever the sheet requires. |
-| `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't give a required voltage or current, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
+| `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't give a required voltage or current, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. An input voltage that was found is outside its [limit](#the-limit-of-an-input). |
 | `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio. |
 | `borderline` | What fails misses by less than the [table error](#table-error), or [another operating point](#several-operating-points) does. |
 | `compliant` | Every critical requirement holds. |
@@ -1057,7 +1118,7 @@ The result lists every value, transistor, search, requirement and part under `it
 | `several-points` | The circuit has several operating points, and nothing chooses one. |
 | `did-not-settle` | Values that depend on one another still move. |
 | `limit` | The run used all its calculations. |
-| `outside-range` | The value is outside your range. `value` gives the value that was found. Where none was found, `proved` gives the smallest or the largest value that the known currents allow. |
+| `outside-range` | The value is outside your range, or an input voltage is outside [the supplies](#the-limit-of-an-input). `supply` then names the node that it is past. `value` gives the value that was found. Where none was found, `proved` gives the smallest or the largest value that the known currents allow. |
 | `impossible` | The circuit can't take the value. For example, a node would be above the supply, or a drain current would be negative. |
 | `fails` | A requirement does not hold. |
 
@@ -1100,7 +1161,7 @@ At a corner or a range end, these things stay as the design point gave them:
 - each width, length and finger width
 - each resistor, capacitor and current source inside the circuit, also one whose value an equation calculates from a load or a supply
 
-The node voltages and the currents follow from them. The gm/ID that you typed only sized the transistor, so it changes too. A [typed range](#values-params) says nothing at another condition.
+The node voltages and the currents follow from them. The gm/ID that you typed only sized the transistor, so it changes too. A [typed range](#values-params) says nothing at another condition, unless it is the range of [an input](#the-limit-of-an-input).
 
 A gate that no transistor drives follows the way in which you give its voltage:
 
@@ -1133,7 +1194,7 @@ A requirement that fails takes a wider estimate between two stored lengths, and 
 
 A proof that the design has no operating point must also hold with the table error. The smallest miss in the range of the searched value has to be larger than this error. The error of a proof adds the errors of transistors at two voltages too, because nothing shows that they cancel. If the error is not known, the proof does not count, and the verdict is undetermined. If the stored tables allow no operating point, but tables within this error do, the design is borderline. An axis with only two stored points has no estimate, and `gaps` in the result of `tableErrors` names it.
 
-A design that just misses a required voltage has no operating point, so its requirements have no numbers. The tool then looks for the nearest voltage that the circuit gives, and calculates the critical requirements there. If one of them clearly fails, the design is non-compliant. For example, you require 0.25 V at `V(out)`, and the circuit gives it only down to 0.28 V. A gm of 142 µS there misses a limit of 155 µS. Its table error keeps `V(out)` and finds the input again. The table error can also move the end of `V(out)` below 0.25 V, and 0.25 V then lies inside of it. So the tool also reads the gm at several voltages above 0.28 V. The farthest one is at least as far away as 0.25 V, and each next one is 4 times closer to 0.28 V, because a transistor can turn off there. The miss has to be larger than its table error and the largest change of the gm together. In the cause of the item, `data.at` names the voltage, and `nearest` is its value. The check itself stays without a number, because the design does not have this gm. A requirement can also have a number at the required voltage, for example the gm of a transistor whose drain is `V(out)`. No operating point has that number, so the tool judges it in the same way. An input that a loop or a search sets stays between the voltages of the sources. Where a nearer voltage would need an input beyond them, `inputs` beside `nearest` names it. The other requirements are not calculated beside a required current, or beside two values that are missed together.
+A design that just misses a required voltage has no operating point, so its requirements have no numbers. The tool then looks for the nearest voltage that the circuit gives, and calculates the critical requirements there. If one of them clearly fails, the design is non-compliant. For example, you require 0.25 V at `V(out)`, and the circuit gives it only down to 0.28 V. A gm of 142 µS there misses a limit of 155 µS. Its table error keeps `V(out)` and finds the input again. The table error can also move the end of `V(out)` below 0.25 V, and 0.25 V then lies inside of it. So the tool also reads the gm at several voltages above 0.28 V. The farthest one is at least as far away as 0.25 V, and each next one is 4 times closer to 0.28 V, because a transistor can turn off there. The miss has to be larger than its table error and the largest change of the gm together. In the cause of the item, `data.at` names the voltage, and `nearest` is its value. The check itself stays without a number, because the design does not have this gm. A requirement can also have a number at the required voltage, for example the gm of a transistor whose drain is `V(out)`. No operating point has that number, so the tool judges it in the same way. An input that a loop or a search sets stays inside [its limit](#the-limit-of-an-input). Where a nearer voltage would need an input beyond it, `inputs` beside `nearest` names this end. The other requirements are not calculated beside a required current, or beside two values that are missed together.
 
 ## Values that small errors move far
 
@@ -1166,9 +1227,10 @@ The result of `tableErrors` at a point has these keys:
 | `held.nodes` | the design point | how far each transistor moves each node, and the share of the output conductances |
 | `held.loose` | the design point | the nodes that only output resistances hold |
 | `weak` | the design point | the values that the typed numbers fix only weakly, each with the numbers that move it |
+| `inputs` | the design point | the typed values that move an input toward the limit that it misses, one or two for each input |
 | `moved` | another condition or a range end | the required voltages that have moved, with both voltages |
 
-`looseText`, `movedText` and `weakText` give the sentence for each of them. In a script, `sheetFile.setFeedback` states a loop, and `sheetFile.typeInPlace` types a value in place of another one.
+`looseText`, `movedText`, `weakText` and `limitText` give the sentence for each of them, such as `A lower V(x) or a larger W of M2 lowers it.` In a script, `sheetFile.setFeedback` states a loop, and `sheetFile.typeInPlace` types a value in place of another one.
 
 ## Sweeps
 
@@ -1249,6 +1311,7 @@ sheetFile.numberAt(result, 'gain:limit'); // 20
 | `checks` | each requirement with its two sides, its margin and its status |
 | `transistors` | [the numbers and the status of each transistor](#a-transistor-in-the-result) of the sheet |
 | `blocks` | a report for each block, with its own `verdict`, `checks`, `items`, `transistors` and `blocks` |
+| `inputs` | [each input voltage that was found](#the-limit-of-an-input), with its limit |
 | `items` | [every item with its status and its cause](#items-statuses-and-causes) |
 | `operatingPoints`, `leavesPoint` | [the operating points of a circuit that has several](#several-operating-points) |
 | `calculated` | [how each number was calculated](#the-calculation-of-a-number) |
