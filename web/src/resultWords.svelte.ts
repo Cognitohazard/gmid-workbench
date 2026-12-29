@@ -84,7 +84,7 @@ export const itemAt = (items: readonly Item[] | undefined, ref: ItemRef): Item |
   );
 
 /** Only the first of lines that read the same. */
-const distinct = <T>(of: readonly T[], lineOf: (x: T) => Line): T[] => {
+export const distinct = <T>(of: readonly T[], lineOf: (x: T) => Line): T[] => {
   const texts = of.map((x) => lineText(lineOf(x)));
   return of.filter((_, k) => texts.indexOf(texts[k]) === k);
 };
