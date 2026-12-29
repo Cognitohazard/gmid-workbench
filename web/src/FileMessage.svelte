@@ -2,6 +2,7 @@
   // What is wrong at a field or a row of a sheet file, with the corrections as buttons. The tool never
   // makes a correction by itself. A note says what the designer should know about a value that can stay.
   import type { sheetFile } from '@gmid/mostab-core';
+  import type { Snippet } from 'svelte';
   import type { Message } from './filefields';
   import { inWords } from './fileitems';
 
@@ -11,6 +12,7 @@
     isNote = false,
     onMake,
     onGo,
+    children,
   }: {
     message: Message;
     /** What the field names, so that a screen reader reads the message there. */
@@ -19,6 +21,8 @@
     onMake: (change: sheetFile.Change) => void;
     /** Goes to the field that a message leads to. */
     onGo?: (id: string) => void;
+    /** Another button, for what changes nothing in the sheet yet. */
+    children?: Snippet;
   } = $props();
 </script>
 
@@ -32,6 +36,7 @@
   {#each message.fixes as { html, change }, i (i)}
     <button type="button" class="btn" onclick={() => onMake(change())}>{@html html}</button>
   {/each}
+  {@render children?.()}
   {#if message.lead}{@const { lead } = message}<button
       type="button"
       class="link"

@@ -643,7 +643,8 @@ no field in the Design tab. The choices get more width than the targets, because
 - **A range without an end** is named after the verdict line, as in `· 1 range without an end: I_tail`. The name
   leads to the empty field, which has the look of a field that is left to set. A current, a width, a ratio and a
   resistance need both ends. The table ends a length and a gm/ID, so an empty end there says `table` in grey. The
-  supplies end a voltage, and an empty end there says `supply`.
+  supplies end a voltage, so an empty end there names the supply, for example `vdd`. It says `supply` while the
+  sheet names none.
 - **A range from a high value to a low one** has both fields in red, with the message under the row. The line counts it
   as `1 to correct`, with the name of the row.
 
@@ -849,9 +850,34 @@ A field has one of three states, and one function decides it for every group (`s
 - `find` leaves the value to the tool. It stands on the sunk ground with no edge, and a typed number
   takes its place. A current, a ratio, a resistance or a capacitance also gets the fields `between …
 and …`, which are left to set while they are empty. If something else sets the value, that
-  stands under it, for example `V(out) sets it`. A supply, a reference and a load take no `find`, because
+  stands under it, for example `P1 sets it`. A supply, a reference and a load take no `find`, because
   the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
   says so.
+
+**Under a found voltage stands the equation that gives it,** for example `V_GS,M2 + V(x)`. It is the equation of its
+list, and a press opens that list. Each part of the list says where it is from: `typed`, its own equation, or the
+point of the table. A voltage that a requirement or a current balance gives names that, for example `KCL at node out
+sets it`. A found current, ratio, size or resistance names what sets it too, for example `P1 sets it`. Nothing
+stands under the field before the voltage is calculated.
+
+**The limit of the input** stands in the third column, for example `limit 0 to vdd`. It names the supply and not its
+number, because [the limit](sheet-format.md#the-limit-of-an-input) follows the supply at each corner. A press opens
+the two fields `between … and …` for a range of this input. An empty field shows the end that counts then, for
+example `vdd`. When both are empty, the words come back.
+
+- Where the voltage is outside, `✗` stands before the limit, or `◐` if it misses by less than the table error. If only
+  another point misses it, the point stands after the limit, for example `✗ limit 0 to vdd at VDD = 1.08 V`.
+- The line under the title then says `V(cas) = V_GS,M2 + V(x) = 1.3 V, but the supply vdd is 1.2 V.` A sum longer than
+  40 characters is left out there.
+- A hint under that line says `A lower V(x) or a larger W of M2 lowers it.` It names two typed values at most. It names
+  a value only if the tool has calculated that the voltage then moves towards the limit and nothing else is missed.
+- A sheet that names no supply reads `no limit`. Where a found input then lies above or below every typed voltage, a
+  note under its row asks once: `1.296 V is above every typed voltage.` Its buttons are `vdd is the supply`, `no
+  supply` and `+ range`. The first one is there only where the wiring suggests a node. The note changes no verdict
+  and no count. The load of a test bench has the same note.
+- A typed voltage above the supply has the grey words `above the supply vdd` under its field, or `below ground`. It is
+  the statement of the designer, so no verdict changes.
+- The form of a typed voltage has the field `supply` with `yes` and `no`.
 
 A grey line under the row of a found value, or of a node, says that another value meets the same target,
 because the tool takes only one of them:

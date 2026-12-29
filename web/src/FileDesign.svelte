@@ -16,6 +16,7 @@
   import Equations from './Equations.svelte';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
+  import FieldNote from './FieldNote.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
@@ -24,7 +25,7 @@
   import type { DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
   import { idOf, nodeRowId, type FieldView, type Message } from './filefields';
-  import { inWords, passedHtml } from './fileitems';
+  import { passedHtml } from './fileitems';
   import {
     ELEMENT_WORDS,
     hasList,
@@ -54,6 +55,7 @@
     transistorFields,
   } from './partforms';
   import QuantityPicker from './QuantityPicker.svelte';
+  import RangeFields from './RangeFields.svelte';
   import Requirements from './Requirements.svelte';
   import { notesText } from './rownotes';
   import { setByOptions } from './setbyoptions';
@@ -368,10 +370,10 @@
     hint?: string;
     hasUnit?: boolean;
     size?: 'short';
+    aboutHtml?: string;
     onType?: (text: string) => string | undefined;
   } = {},
 )}
-  {@const note = rows.notes.get(view.id)}
   {@const found = values.foundFor(view)}
   <span class="fieldcell"
     ><span class="fieldbox"
@@ -392,16 +394,17 @@
         }}
       />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span
         >{/if}<ErrorMark mark={found?.mark} about={htmlPlain(view.labelHtml)} /></span
-    >{#if note}<span class="note" data-note
-        >{#if note.by}{@const { by } = note}<button
-            type="button"
-            class="link"
-            onclick={() => onGo(by.to)}>{@html inWords(by)}</button
-          >{/if}{note.by ? ' ' : ''}{note.says}</span
-      >{:else if view.param !== undefined}{@render searched?.(
-        view.param,
-        view.labelHtml,
-      )}{/if}</span
+    ><FieldNote
+      {view}
+      note={rows.notes.get(view.id)}
+      giver={values.giverOf(view)}
+      aboutHtml={options.aboutHtml}
+      {onGo}
+      >{#if view.param !== undefined}{@render searched?.(
+          view.param,
+          view.labelHtml,
+        )}{/if}</FieldNote
+    ></span
   >
 {/snippet}
 
@@ -661,13 +664,18 @@
       <HintLine hint={own} {onFeedback} onInPlace={(typed) => typeInPlace(own, typed)} />
     </div>{/if}{/snippet}
 
-<!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
-{#snippet under(view: FieldView, isUnderField = false)}
-  {@const { id, range, unit, param } = view}
+<!-- Under the row of a field: its range, whose empty ends mean `ends`, and its message. -->
+{#snippet under(view: FieldView, isUnderField = false, ends: readonly string[] = [])}
+  {@const { id, range, param } = view}
   {#if range}<div class="below between" class:underfield={isUnderField} data-range>
-      between {@render field(range.min, { hasUnit: false })} and
-      {@render field(range.max, { hasUnit: false })}
-      <span class="unit">{unit}</span>
+      <RangeFields
+        {host}
+        {view}
+        miss={values.missOf(view)}
+        {ends}
+        {field}
+        onFocusOpener={(to) => element('data-opens', to)?.focus()}
+      />
     </div>{/if}
   {#if param !== undefined}{@render foundHint(param, isUnderField)}{/if}
   {@render below(id)}
@@ -886,6 +894,7 @@
         <OutsideRows
           {host}
           {rows}
+          {values}
           {reach}
           {nodes}
           {editing}
@@ -1371,20 +1380,13 @@
     margin-right: var(--s-3);
     white-space: nowrap;
   }
-  .param .note {
+  .param :global([data-note]) {
     white-space: normal;
   }
   .fieldcell {
     display: inline-flex;
     flex-direction: column;
     align-items: flex-start;
-  }
-  .note {
-    font: var(--t-note);
-    color: var(--muted);
-  }
-  .note .link {
-    font: inherit;
   }
   .between {
     display: flex;
