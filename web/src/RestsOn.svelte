@@ -1,6 +1,6 @@
 <script lang="ts">
-  // What the result on the screen rests on: the imposed values, the solver settings, the wiring, the condition,
-  // the noise model and the currents of the imposed voltages.
+  // What the result on the screen rests on: the solver settings, the wiring, the condition, the noise model and
+  // the currents of the imposed voltages.
 
   import {
     DEFAULT_SETTINGS,
@@ -8,29 +8,23 @@
     UNIT_SPACE,
     fallbackSentences,
     noiseSourcesIn,
-    describe as describeItem,
-    findingLines,
   } from '@gmid/mostab-core';
   import { noiseLine } from './approx';
   import type { Calculation } from './calculationHost.svelte';
   import { CONTROL_HELP, SOLVER_HELP } from './help';
-  import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import { NetlistCompare } from './netlistcompare.svelte';
   import { ERROR_UNKNOWN, type ResultNotes } from './resultNotes.svelte';
-  import { itemAt, distinct } from './resultWords.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
   import Why from './Why.svelte';
 
   let {
     calculation,
     notes,
-    links,
     netlist,
     isSized,
   }: {
     calculation: Calculation;
     notes: ResultNotes;
-    links: ItemLinks;
     /** The comparison with a netlist, whose result stands beside the wiring. */
     netlist: NetlistCompare;
     /** Whether the numbers on the screen are those of a sized design, which have table errors. */
@@ -38,7 +32,7 @@
   } = $props();
 
   const { condLabel, condText } = $derived(calculation);
-  const { result, refRun, refKey, multi, shownVerdict } = $derived(calculation);
+  const { result, refRun, refKey, multi } = $derived(calculation);
   const { wiring, unscaled } = $derived(notes);
 
   const solver = $derived(solverSettings());
@@ -65,17 +59,6 @@
       '\n\n',
     ),
   );
-  /** The values the run imposed instead of solving, each in the core's words. */
-  const imposedLines = $derived(
-    distinct(
-      (shownVerdict?.imposed ?? []).flatMap((ref) => {
-        const item = itemAt(result?.items, ref);
-        return item ? findingLines(describeItem(item)) : [];
-      }),
-      (l) => l,
-    ),
-  );
-
   /** The current the source holding each imposed wire delivers, in the run shown (NodesReport
    *  balance `delivered`). Listed per wire, never summed: the netlist does not say which is a
    *  supply. */
@@ -86,13 +69,6 @@
   );
 </script>
 
-<!-- The values the run imposed instead of solving. An imposed value is not a fault. -->
-{#if imposedLines.length}
-  <div class="simposed" data-imposed-values>
-    <span class="glabel">Imposed</span>
-    {#each imposedLines as l, k (k)}<p><ItemLine line={l} {links} /></p>{/each}
-  </div>
-{/if}
 <p class="sstatus" data-status>
   <!-- The solver ran under settings other than its defaults: these numbers are not the ones
     the same sheet gives at the defaults, and the tooltip lists what differs. -->
@@ -206,17 +182,6 @@
   .snoise {
     font-size: var(--head);
     color: var(--muted);
-  }
-  .simposed {
-    margin-top: var(--s-1);
-    color: var(--muted);
-  }
-  .simposed p {
-    margin: 0;
-  }
-  .simposed :global(code) {
-    font-family: var(--mono);
-    font-size: 0.95em;
   }
   :global(.waiting) .sstatus {
     color: var(--muted);

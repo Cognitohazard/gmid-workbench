@@ -14,11 +14,10 @@ import {
   withParams,
 } from './index';
 import type { FileParam, FileSheet } from './file';
-import { linesOfFile, m1Of, oneTransistor } from './file/file.fixtures';
+import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import { linesWithLibrary, sheet, table } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { withoutRange, type NextLength } from './types';
-import { quantityText } from './quantity';
 
 const dev = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
@@ -285,59 +284,27 @@ describe('the device-property view: which property each formula leans on', () =>
   });
 });
 
-describe('pinning the solved values', () => {
+describe('the solved values of a result', () => {
   const doc = sheet('otas/five-transistor-ota.json');
   const base = evaluateSheet(withoutRange(doc), table);
   const TAIL = 'V(tail)';
 
-  it('names every solved value of the tree by path', () => {
-    const imposed = solvedValuesIn(base);
-    expect(imposed).toEqual({
+  it('have their names in the sheet as keys', () => {
+    expect(solvedValuesIn(base)).toEqual({
       [TAIL]: base.values[TAIL],
       mir_err: base.values.mir_err,
     });
   });
 
-  it('takes an imposed value as given, searches nothing, and says that it held it', () => {
-    // Imposed off its root, the value stays where it is put: a search would have moved it back.
-    const off = base.values[TAIL] + 0.05;
-    const res = evaluateSheet(withoutRange(doc), table, undefined, { imposed: { [TAIL]: off } });
-    expect(res.values[TAIL]).toBe(off);
-    expect(res.solve).toBeUndefined();
-    // The run names what it held, and says once that its relation was not checked: its verdict is
-    // not to be relied on.
-    expect(res.imposed).toEqual([TAIL]);
-    expect(res.warnings.filter((w) => w.rule === 'sheet-imposed').map((w) => w.message)).toEqual([
-      `The script sets ${TAIL} to ${quantityText(off, 'V')}, so no search ran for it. The tool did ` +
-        'not check what the sheet requires of it, and the verdict is undetermined.',
-    ]);
-    // A run with nothing imposed has neither.
-    expect(base.imposed).toBeUndefined();
-    expect(base.warnings.some((w) => w.rule === 'sheet-imposed')).toBe(false);
-    // Imposed at the root, the design is the base design.
-    const same = evaluateSheet(withoutRange(doc), table, undefined, {
-      imposed: solvedValuesIn(base),
-    });
-    expect(same.values).toEqual(base.values);
-  });
-
-  it('names a block’s imposed value by its path, and in the warning', () => {
+  it('have the path of their block in the key', () => {
     const parent = linesWithLibrary({
       formatVersion: 3,
       title: 'parent',
 
       blocks: [{ name: 'amp', ref: 'mirrors-bias/cascode-current-mirror' }],
     });
-    const solvedRun = evaluateSheet(parent, table);
-    const pins = solvedValuesIn(solvedRun);
-    const X = 'amp.V(x)';
-    expect(Object.keys(pins)).toContain(X);
-    const res = evaluateSheet(parent, table, undefined, { imposed: pins });
-    expect(res.imposed).toBeUndefined();
-    expect(res.blocks?.[0].imposed).toEqual(['V(x)']);
-    expect(res.warnings.find((w) => w.rule === 'sheet-imposed')?.message).toContain(
-      `The script sets ${X} to ${quantityText(pins[X], 'V')}, so no search ran for it.`,
-    );
+    const res = evaluateSheet(parent, table);
+    expect(solvedValuesIn(res)['amp.V(x)']).toBe(res.blocks![0].solved!['V(x)']);
   });
 
   it('marks a sheet where a solved value reads a small-signal property', () => {
@@ -416,24 +383,41 @@ describe('the device-property view on a composed sheet', () => {
     });
     expect(devicePropertySensitivities(doc, dev).solvedReads).toEqual(['bias.I_b']);
   });
+
+  it('holds a solved value that an equation gives, and everything that follows from it', () => {
+    const doc = reader({
+      params: [...readerFile().params!, { name: 'I_b', owner: 'choice', value: 'find', unit: 'A' }],
+      equations: [
+        { name: 'twice', expr: '2*I_b' },
+        { name: 'both', expr: 'M1.gm*I_b' },
+      ],
+      required: { I_b: 'M1.gm/10' },
+      checks: [],
+    });
+    const view = devicePropertySensitivities(doc, dev);
+    expect(view.solvedReads).toEqual(['I_b']);
+    const { results } = view.columns.find((c) => c.key === 'gm')!;
+    expect(results.slice(0, 2)).toEqual([
+      { name: 'twice', relPerPct: 0 },
+      { name: 'both', relPerPct: expect.closeTo(1, 9) },
+    ]);
+  });
 });
 
 describe('the device-property view, said where it does not apply', () => {
-  it('records on the sizing that a property was moved, and nothing where it was not', () => {
-    const moved = evaluateSheet(reader(), dev, undefined, {
-      perturb: { device: 'M1', key: 'gds', factor: 1.01 },
+  it('gives no number for a result that has none with the property moved, and the others beside it', () => {
+    const { gm } = evaluateSheet(reader(), dev).transistors![0].values;
+    const doc = reader({
+      equations: [
+        { name: 'a0', expr: 'M1.av0' },
+        { name: 'left', expr: `sqrt(${1.005 * gm} - M1.gm)` },
+      ],
     });
-    expect(m1Of(moved).sizing?.perturbed).toEqual({ key: 'gds', factor: 1.01 });
-    // A device path that does not exist, and a property the device does not hold, move nothing
-    // and say so by the record's absence; the view refuses such a column rather than read zeros.
-    for (const perturb of [
-      { device: 'nope', key: 'gds', factor: 1.01 },
-      { device: 'M1', key: 'cjd', factor: 1.01 },
-    ]) {
-      const r = evaluateSheet(reader(), dev, undefined, { perturb });
-      expect(m1Of(r).sizing?.perturbed).toBeUndefined();
-      expect(r.values).toEqual(evaluateSheet(reader(), dev).values);
-    }
+    const at = devicePropertySensitivities(doc, dev).columns.find((c) => c.key === 'gm')!;
+    expect(at.results.slice(0, 2)).toEqual([
+      { name: 'a0', relPerPct: expect.closeTo(1, 9) },
+      { name: 'left', why: 'left has no value with gm of M1 moved.' },
+    ]);
   });
 
   it('gives a requirement’s right side where only that side reads the property', () => {

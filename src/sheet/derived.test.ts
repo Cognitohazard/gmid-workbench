@@ -16,7 +16,7 @@ import { sweepable, type SheetBlockReport, type SheetResult } from './types';
 import { loadLibrary, sheet, shortTable, table, withNumbers, namedIn } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { readSheet, type FileSheet } from './file';
-import { linesOfFile, oneTransistor, searching, sought } from './file/file.fixtures';
+import { linesOfFile, oneTransistor, sought } from './file/file.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 
@@ -196,7 +196,7 @@ function* libraryRuns(on: DeviceTable): Generator<LibraryRun> {
 }
 
 /** What no run may give: an item withheld on a requirement that only fails, which stops nothing
- *  from evaluating; and an undetermined verdict with neither a failed item nor a held one. */
+ *  from evaluating; and an undetermined verdict with no failed item. */
 function verdictProblems(res: SheetResult): string[] {
   const out: string[] = [];
   const failsAt = new Set(
@@ -210,8 +210,8 @@ function verdictProblems(res: SheetResult): string[] {
         if (o.cause === 'fails' || failsAt.has([...o.path, o.name].join('.')))
           out.push(`${i.kind} ${i.name} withheld on ${o.name}, which fails`);
   const v = res.verdict;
-  if (v?.verdict === 'undetermined' && !v.failed?.length && !v.imposed?.length)
-    out.push('undetermined with no failed and no held item');
+  if (v?.verdict === 'undetermined' && !v.failed?.length)
+    out.push('undetermined with no failed item');
   return out;
 }
 
@@ -468,29 +468,6 @@ describe('an item that gives no number while what it reads was withheld', () => 
   }, 600_000);
 });
 
-describe('a solved param the run imposed at a given value', () => {
-  const heldIn = (res: SheetResult, name: string): Item | undefined =>
-    res.items?.find((i) => i.kind === 'search' && i.path.length === 0 && i.name === name);
-
-  it('decides the verdict ahead of a requirement that fails, on a forced sheet', () => {
-    const d = linesOfFile(
-      searching(
-        [{ name: 'goal', owner: 'spec', value: 3 }, sought('x', 0, 10)],
-        { 'x + x^3/9': 'goal' },
-        { checks: [{ id: 'xc', kind: 'critical', lhs: 'x', op: '<=', rhs: 0 }] },
-      ),
-    );
-    const res = evaluateSheet(d, dev, undefined, { imposed: { x: 2 } });
-    expect(heldIn(res, 'x')?.status).toBe('ok');
-    expect(res.verdict).toMatchObject({
-      verdict: 'undetermined',
-      imposed: [{ kind: 'search', name: 'x' }],
-      failed: [{ kind: 'requirement', name: 'xc', cause: { kind: 'fails' } }],
-    });
-    expectSound(res);
-  });
-});
-
 describe('the data an item carries for its text', () => {
   const at = (res: SheetResult, kind: Item['kind'], name: string): Item | undefined =>
     res.items?.find((i) => i.kind === kind && i.name === name && i.path.length === 0);
@@ -682,11 +659,15 @@ describe('the words of the verdicts, from one table', () => {
   it('writes the word of an undetermined verdict from the table', () => {
     const lines = verdictText({
       verdict: 'undetermined',
-      failed: [],
-      imposed: [{ kind: 'search', path: [], name: 'V_tail' }],
+      failed: [
+        {
+          ...{ kind: 'value', path: [], name: 'y' },
+          cause: { kind: 'cannot-evaluate', data: { why: 'syntax', name: 'y' } },
+        } as never,
+      ],
     }).map((l) => l.map((s) => s.text).join(''));
     expect(lines).toEqual([
-      `The verdict is ${VERDICT_WORDS.undetermined}, because V_tail is imposed and not solved.`,
+      `The verdict is ${VERDICT_WORDS.undetermined}, because y gives no number.`,
     ]);
   });
 });

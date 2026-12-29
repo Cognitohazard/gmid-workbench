@@ -154,7 +154,7 @@ import {
 } from './solvecontext';
 import { findFromSizes, missedRegionsIn } from './fromsizes';
 
-/** Whether a run imposes `name` (EvaluateOptions.imposed). */
+/** Whether a run takes `name` at a given value (Run.imposed). */
 const isImposed = (imposed: Readonly<Record<string, number>> | undefined, name: string): boolean =>
   imposed !== undefined && Object.hasOwn(imposed, name);
 
@@ -2416,9 +2416,9 @@ function noRange(
  */
 function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): void {
   const { ranges } = ctx;
-  const { gates, options } = ctx.run;
+  const { gates } = ctx.run;
   const { unsearched } = ctx.sheets.get(path) as Solving;
-  const imposed = (n: string): boolean => isImposed(options.imposed, `${path}${n}`);
+  const imposed = (n: string): boolean => isImposed(ctx.run.imposed, `${path}${n}`);
   const notFound = (n: string): void =>
     void ctx.unfound.set(`${path}${n}`, { level: path, name: n });
   const fail = (cause: Cause, about: Pick<Failed, 'param' | 'params'> = {}): void =>
@@ -2493,7 +2493,7 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
  * count, and the params that wait on one of them.
  */
 function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefined {
-  const { options, circuit } = ctx.run;
+  const { imposed, circuit } = ctx.run;
   const { graph, levels } = circuit;
   const relations = relationsOf(graph);
   const own = `p:${id}`;
@@ -2506,7 +2506,7 @@ function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefi
     for (const v of x.reads) {
       if (seen.has(v)) continue;
       seen.add(v);
-      if (v.startsWith('p:') && isImposed(options.imposed, v.slice('p:'.length))) continue;
+      if (v.startsWith('p:') && isImposed(imposed, v.slice('p:'.length))) continue;
       const stop = stoppedBy(v, circuit, ctx);
       if (stop && (!blocks || isBlock(stop))) return stop;
       const by = relations.get(v);
@@ -2539,9 +2539,9 @@ interface Before {
  *  searched for. `sides` are the relations of its order. A proof on a shifted table calculates only what the
  *  proof reads, and a node beside it can be held by something else, so the whole circuit is calculated. */
 function calculatedBefore(run: Run, { sides }: Calculation['order']): Before {
-  const { circuit, options } = run;
+  const { circuit, imposed } = run;
   const searched = paramsOfTree(circuit.top.at).flatMap(({ p, id }) =>
-    p.relation && !isImposed(options.imposed, id) && !sides.get(id)?.calculated ? [id] : [],
+    p.relation && !isImposed(imposed, id) && !sides.get(id)?.calculated ? [id] : [],
   );
   let known: Pass | undefined;
   const pass = (): Pass =>
@@ -2833,14 +2833,14 @@ interface OpenSolve {
 }
 
 function openSolve(run: Run): OpenSolve {
-  const { circuit, gates, options, settings } = run;
+  const { circuit, gates, imposed, settings } = run;
   const sheets = new Map<string, OpenSheet>();
   const unknowns = new Map<string, Unknown>();
   const calc = calculationOf(run, []);
   const before = calculatedBefore(run, calc.order);
   const ctx: SolveContext = {
     run,
-    ranges: rangesOfTree(circuit, options.imposed ?? {}, before.valueOf),
+    ranges: rangesOfTree(circuit, imposed ?? {}, before.valueOf),
     settings,
     gates,
     sheets,
@@ -2884,7 +2884,7 @@ function openSolve(run: Run): OpenSolve {
           p.relation &&
           !ctx.unfound.has(id) &&
           !gates.withheld.has(`p:${id}`) &&
-          !isImposed(options.imposed, id)
+          !isImposed(imposed, id)
         );
       })
       .map((p) => unknownOf(doc, path, p, ctx.ranges));
@@ -3015,8 +3015,8 @@ export function solveTree(run: Run): Solution {
       withOthers: (others) => solutionOf({ ...on, others }, at),
       ranges: ctx.ranges,
       foundAt: (typed) => {
-        const { circuit, options } = run;
-        const ranges = rangesOfTree(circuit, options.imposed ?? {}, before.valueAt(typed));
+        const { circuit, imposed = {} } = run;
+        const ranges = rangesOfTree(circuit, imposed, before.valueAt(typed));
         return solvedIn(ctx).flatMap(({ doc, path, p, id }) =>
           ctx.unfound.has(id) ? [] : [unknownOf(doc, path, p, ranges)],
         );

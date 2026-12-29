@@ -42,12 +42,7 @@ export interface SolveOptions {
   /** The document is a sized design (see sizedDesign) asked about at another condition: its
    *  verdict is a sized design's, written as a range end's is (endVerdict). */
   cornerCheck?: boolean;
-  /** Solved params imposed at given values, so the evaluation is one pass with no search: by name for
-   *  the top sheet's own, by block path for a block's (`amp.V_x`, see childPath). An imposed param is
-   *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
-   *  result (see solvedValuesIn) holds that design while something else is moved. */
-  imposed?: Readonly<Record<string, number>>;
-  /** Where almost the same sheet has its solved values, keyed as `imposed`. The params are found beside them
+  /** Where almost the same sheet has its solved values, keyed as in solvedValuesIn. The params are found beside them
    *  without a search (nearby). Where that does not succeed, a search looks there first (aroundOf), so it
    *  finds the same root and takes a third of the evaluations. No other solution is looked for
    *  (chosenSolution). */
@@ -58,11 +53,6 @@ export interface SolveOptions {
   /** The params, keyed as `near`, for which a run of the same design on almost the same tables found no value.
    *  They are not searched for, because no number of that run can be compared with one that rests on them. */
   notFound?: readonly string[];
-  /** One small-signal property of one device taken `factor` times larger, everything else about
-   *  that device held (see SizeQuery.perturb): `device` is its path, as devicesIn
-   *  gives it. For reading how hard the
-   *  sheet's formulas lean on a property; it never describes the hardware. */
-  perturb?: Readonly<{ device: string; key: string; factor: number }>;
 }
 
 /** A circuit to evaluate, with how its caller asked for it. */
@@ -71,6 +61,9 @@ export interface Run {
   readonly circuit: Circuit;
   readonly settings: Settings;
   readonly options: SolveOptions;
+  /** Params that this circuit does not find and takes at given values, by their paths. An undetermined one is
+   *  NaN. Only a simplified circuit has some (simplifiedReport). */
+  readonly imposed?: Readonly<Record<string, number>>;
   /** What the check before the calculation withholds. The simplified circuit has the statements of the
    *  full one, so both read the one of the full circuit. */
   readonly gates: StructureGates;
@@ -258,25 +251,15 @@ export interface SolveContext extends Standing {
 /** The circuit of a run ready to be calculated: what the run holds, what the structure gate withholds
  *  and the params not found. */
 export function calculationOf(
-  { asked, circuit, gates, options }: Run,
+  { asked, circuit, gates, imposed }: Run,
   unfound: Iterable<string>,
 ): Calculation {
-  const { imposed, perturb } = options;
   const unresolved = asked.resolveDevice?.ownDevice;
   return new Calculation(circuit, {
     withheld: new Set([...gates.withheld.keys(), ...[...unfound].map((id) => `p:${id}`)]),
     loops: gates.loops,
     exchanged: gates.exchanged,
     ...(imposed ? { imposed } : {}),
-    ...(perturb
-      ? {
-          perturb: {
-            level: `${perturb.device}${PATH_SEP}`,
-            key: perturb.key,
-            factor: perturb.factor,
-          },
-        }
-      : {}),
     ...(unresolved ? { unresolved } : {}),
   });
 }

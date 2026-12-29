@@ -134,8 +134,6 @@ const PLACED_BY: ReadonlySet<string> = new Set(['L', 'vgs', 'vds', 'vsb']);
 
 /** What the gate is told of the run it reads for. A level is named by its path, as a prefix. */
 export interface GateOptions {
-  /** The params the run imposes at given values, by path: values, not unknowns. */
-  readonly imposed?: Iterable<string>;
   /** The names that more than one param or equation of a level has (duplicateNames). */
   readonly duplicates?: (level: string) => readonly StructureFinding[];
   /** Whether a name of a level that nothing defines is an output of a block that the graph
@@ -248,13 +246,12 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   const unknowns = new Map(r.unknowns.map((u) => [u.id, u]));
   const levelOf = (id: string): string => unknowns.get(id)?.level ?? '';
   const ofDevice = (id: string): boolean => unknowns.get(id)?.kind === 'device';
-  const imposed = new Set([...(opts.imposed ?? [])].map((n) => `p:${n}`));
   const levels = new Map<string, StructureGate>();
   const withheld = new Map<string, Origin>();
   const { counted } = opts;
 
-  /** Those of `from` and everything that reads one of them, directly or through others. An imposed
-   *  param is a value: nothing is reached through it, nor through one of `settled`. */
+  /** Those of `from` and everything that reads one of them, directly or through others. Nothing is
+   *  reached through one of `settled`. */
   const reachedFrom = (
     from: Iterable<string>,
     settled: ReadonlySet<string> = new Set(),
@@ -262,7 +259,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
     reach(from, (u) =>
       readersIn(r)
         .get(u)
-        ?.filter((v) => !imposed.has(v) && !settled.has(v)),
+        ?.filter((v) => !settled.has(v)),
     );
 
   /** The unknowns `open`, which have no value, with what has none because of them. A transistor with an
@@ -270,7 +267,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
    *  point, so it has no gate voltage. A node with a search has its voltage from the value that the search
    *  finds. */
   const openIn = (open: Iterable<string>): string[] => {
-    const ids = [...open].filter((u) => unknowns.has(u) && !imposed.has(u));
+    const ids = [...open].filter((u) => unknowns.has(u));
     const more = ids.flatMap((u) => {
       const { kind, name } = partsOf(u);
       const at = `d:${levelOf(u)}`;
@@ -285,7 +282,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   /** The node voltages and the values to find that nothing gives, apart from those in `open`. */
   const unset = (open: ReadonlySet<string>): string[] =>
     r.unknowns.flatMap(({ id, kind, solved }) => {
-      if (kind !== 'param' || solved || open.has(id) || imposed.has(id)) return [];
+      if (kind !== 'param' || solved || open.has(id)) return [];
       const by = relationsOf(r).get(id);
       const isNode = nodeOfName(partsOf(id).name) !== undefined;
       return !by || (isNode && by.kind === 'value' && by.expr === undefined) ? [id] : [];
@@ -301,12 +298,11 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
     /** An unknown by the name the level reads it by: `p:V_x` is `V_x`, `d:vds` is `vds`. */
     const nameOf = (id: string): string =>
       (unknowns.get(id)?.name ?? id.slice(2)).slice(level.length);
-    // Each problem with what it touches. An imposed param is a value in the run that imposes it:
-    // nothing about it is found, so it is no unknown a problem can leave undetermined.
+    // Each problem with what it touches.
     const found: { finding: StructureFinding; touches: string[] }[] = [];
     const add = (finding: StructureFinding, touches: Iterable<string>): void => {
-      const left = [...touches].filter((u) => !imposed.has(u));
-      if (left.length) found.push({ finding, touches: left });
+      const touched = [...touches];
+      if (touched.length) found.push({ finding, touches: touched });
     };
 
     // A name declared more than once has no one value: no declaration is preferred over another, so
@@ -466,7 +462,6 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
         (x) =>
           x.determines === null &&
           !(r.depends[x.id] ?? []).includes(`p:${x.about}`) &&
-          !imposed.has(`p:${x.about}`) &&
           !unseen(x) &&
           ![...restsOn(r, x)].some((id) => by.get(id)?.determines && unseen(by.get(id)!)),
       )

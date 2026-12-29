@@ -16,9 +16,12 @@ import type * as Read from '../read';
 import { Calculation } from './calculate';
 import type * as CurrentSpan from './currentspan';
 import type * as Eval from './eval';
+import { solveSheet } from './eval';
 import { runSheet } from './index';
 import { sheet, table, withNumbers } from './library.fixtures';
+import { devicePropertySensitivities } from './properties';
 import { sheetSensitivities } from './sensitivity';
+import { withoutRange } from './types';
 
 /** How many times its recorded value a count can be. */
 const MOST = { passes: 1.2, reads: 1.2, limits: 1.5 };
@@ -123,5 +126,19 @@ describe('the work of one calculation', () => {
     expect(all.runs).toBe(1);
     // Two designs for each choice.
     expect(all.passes - design.passes).toBeLessThan(2 * params.length * 6);
+  });
+
+  it('is one run of the sheet for the device properties, and two passes for each property', () => {
+    const doc = withoutRange(sheet('otas/folded-cascode-ota.json'));
+    passes.mockClear();
+    solveSheet(doc, table, undefined, {});
+    const design = passes.mock.calls.length;
+    passes.mockClear();
+    asked.runs = 0;
+    const { columns } = devicePropertySensitivities(doc, table);
+    expect(asked.runs).toBe(1);
+    const properties = columns.filter((c) => !c.notInTable).length;
+    expect(properties).toBeGreaterThan(50);
+    expect(passes.mock.calls.length).toBe(design + 2 * properties);
   });
 });

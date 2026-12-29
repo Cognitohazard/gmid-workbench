@@ -310,28 +310,6 @@ describe('the structure gate', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
-  it('takes an imposed param as a value: what reads it is evaluated', () => {
-    const doc = (equations: Equations): LinedSheet =>
-      linesOfFile({ ...unknown, required: { V: 0.5 }, equations });
-    const direct = evaluateSheet(doc([{ name: 'y', expr: 'V*2' }]), table, undefined, {
-      imposed: { V: 3 },
-    });
-    expect(direct.values.y).toBe(6);
-    expect(direct.withheld).toBeUndefined();
-    expect(direct.structure).toBeUndefined();
-    const through = evaluateSheet(
-      doc([
-        { name: 'z', expr: 'V + 1' },
-        { name: 'y', expr: 'z*2' },
-      ]),
-      table,
-      undefined,
-      { imposed: { V: 3 } },
-    );
-    expect(through.values.y).toBe(8);
-    expect(through.withheld).toBeUndefined();
-  });
-
   it('withholds what reads an unknown that something outside the graph leaves without a value', () => {
     const { graph } = treeOf(
       algebra([
