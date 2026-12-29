@@ -16,7 +16,6 @@ import {
 import { conditionOf } from '../condition';
 import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import { scalarScope } from '../expr';
-import { matchesOf, railsIn, type Part } from '@gmid/circuit-drawing';
 import {
   blockPath,
   withFound,
@@ -142,7 +141,7 @@ import {
 import type { StartIn } from './severalpoints';
 import { leavesPoint } from '../smallsignal/leaves';
 import { paramsOfTree } from './ranges';
-import { circuitOfSheet, flatCircuit } from './flat';
+import { flatCircuit, matchesIn } from './flat';
 import { withSwitches, type Calculated } from './switches';
 import { withTurns } from './turnround';
 import { setAt } from './rangeset';
@@ -276,30 +275,19 @@ function unequalFingerWarnings(
   const sheet = boundTo(doc, table, resolveDevice).doc;
   const on = devicesOf(sheet, { table }, resolveDevice);
   const flat = flatCircuit(treeOf(sheet).levels.values());
-  const placed = new Map(
-    flat.devices.map((d) => {
-      const read = on.get(d.name)?.table;
-      const polarity = d.line.polarity ?? read?.meta.polarity?.device ?? 'n';
-      const own = {
-        name: d.name,
-        device: read?.id.device,
-        finger: fingerOn(d.line, read),
-        polarity,
-      };
-      return [d.name, own] as const;
-    }),
-  );
-  const { ports, ...circuit } = circuitOfSheet(flat);
-  const parts = circuit.parts.map((p): Part =>
-    'g' in p ? { ...p, kind: placed.get(p.name)?.polarity ?? p.kind } : p,
-  );
-  const deviceOf = (i: number): string | undefined => placed.get(parts[i].name)?.device;
-  const matches = matchesOf(parts, railsIn({ parts, ports }), (a, b) =>
-    deviceOf(a) === deviceOf(b) ? 1 : undefined,
+  const placed = flat.devices.map(({ name, line }) => {
+    const read = on.get(name)?.table;
+    const polarity = line.polarity ?? read?.meta.polarity?.device ?? 'n';
+    return { name, device: read?.id.device, finger: fingerOn(line, read), polarity };
+  });
+  const matches = matchesIn(
+    flat,
+    (i) => placed[i].polarity,
+    (a, b) => (placed[a]?.device === placed[b]?.device ? 1 : undefined),
   );
   const said = matches.flatMap(({ a, b }): [string, QAWarning][] => {
-    const [x, y] = [a, b].map((i) => placed.get(parts[i].name));
-    if (x?.finger === undefined || y?.finger === undefined) return [];
+    const [x, y] = [placed[a], placed[b]];
+    if (x.finger === undefined || y.finger === undefined) return [];
     if (isSameFinger(x.finger, y.finger)) return [];
     const message =
       `${x.name} and ${y.name} are drawn to match, and their finger widths are ` +
@@ -470,7 +458,7 @@ export const evaluateSheet = (
 ): SheetResult => solveSheet(authored, table, resolveDevice, opts).res;
 
 /** The result of a sheet with the solutions that it is of. */
-interface SolvedSheet extends Taken {
+export interface SolvedSheet extends Taken {
   /** The sized design at each end of the operating range that was calculated, by the name of the end. */
   readonly ends?: ReadonlyMap<string, SolvedEnd>;
 }

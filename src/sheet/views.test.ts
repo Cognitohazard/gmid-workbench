@@ -420,6 +420,33 @@ describe('the device-property view, said where it does not apply', () => {
     ]);
   });
 
+  it('gives no number for a transistor that the property takes out of its table, and the others beside it', () => {
+    const [m1] = readerFile().transistors!;
+    const m2 = { name: 'M2', type: 'n', L: '0.5u', W: '1u', vds: 'VD', vsb: 0 } as const;
+    // The current of M2 follows from the gm of M1, and brings its gate just inside the largest V_GS of the table.
+    const largest = Math.max(...dev.grid.axes.find(({ name }) => name === 'vgs')!.values);
+    const atEdge = evaluateSheet(
+      reader({ transistors: [m1, { ...m2, vgs: largest - 1e-3 }] }),
+      dev,
+    ).transistors!;
+    const k = atEdge[1].values.id / atEdge[0].values.gm;
+    const doc = reader({
+      transistors: [m1, { ...m2, id: `M1.gm*${k}` }],
+      equations: [
+        { name: 'a0', expr: 'M1.av0' },
+        { name: 'a2', expr: 'M2.av0' },
+      ],
+    });
+    const { error, results } = devicePropertySensitivities(doc, dev).columns.find(
+      (c) => c.device === 'M1' && c.key === 'gm',
+    )!;
+    expect(error).toBeUndefined();
+    expect(results.slice(0, 2)).toEqual([
+      { name: 'a0', relPerPct: expect.closeTo(1, 9) },
+      { name: 'a2', why: 'a2 has no value with gm of M1 moved.' },
+    ]);
+  });
+
   it('gives a requirement’s right side where only that side reads the property', () => {
     const doc = reader({
       checks: [{ id: 'ro-floor', kind: 'critical', lhs: '1k', op: '<=', rhs: 'r_out' }],

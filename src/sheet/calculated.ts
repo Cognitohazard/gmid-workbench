@@ -77,24 +77,24 @@ export function calculatedAt(
 /** What each capacitance of a node that the expressions of a level read is made of. One that the check
  *  before the calculation withholds is not here, because nothing evaluated it. */
 function capacitancesAt(pass: Pass, level: CircuitLevel): CalculatedValue[] {
-  const { circuit, order, held } = pass.of;
+  const { circuit, order } = pass.of;
   if (!order.sums.size) return [];
-  return [...capacitancesIn(circuit.tree, level)].flatMap(([name, node]): CalculatedValue[] => {
+  return [...capacitancesIn(circuit.tree, level)].flatMap(([name, node]) => {
     const id = capacitanceId(node);
-    const terms = order.sums.get(id);
-    if (!terms || held.withheld?.has(id)) return [];
-    const value = pass.values[order.cell.get(id) as number];
-    return [
-      {
-        name,
-        unit: 'F',
-        ...(value !== undefined ? { value } : {}),
-        kind: 'sum',
-        equation: terms.map(termInFile).join(' + ') || '0',
-        parts: terms.map((term) => partOfSum(pass, term)),
-      },
-    ];
+    const how = sumBehind(pass, id);
+    return how ? { ...partOf(pass, id), name, ...how } : [];
   });
+}
+
+function sumBehind(pass: Pass, id: string): How | undefined {
+  const { order, held } = pass.of;
+  const terms = order.sums.get(id);
+  if (!terms || held.withheld?.has(id)) return undefined;
+  return {
+    kind: 'sum',
+    equation: terms.map(termInFile).join(' + ') || '0',
+    parts: terms.map((term) => partOfSum(pass, term)),
+  };
 }
 
 /** A term of a sum in the names of the whole circuit: `M3.cgg + M3.cdd - 2*M3.cgd`, or the name of a
@@ -137,10 +137,27 @@ export function fallbacksBehind(
 
 // One value ----------------------------------------------------------------------------------------
 
+/** One unknown with how it was calculated. Undefined for one that is given. */
+export function calculatedOf(pass: Pass, id: string): CalculatedValue | undefined {
+  const how = howOf(pass, id);
+  return how && { ...partOf(pass, id), ...how };
+}
+
+/** Whether an equation of the sheet gives an unknown, or the capacitances that are on a node. The laws of
+ *  Kirchhoff, a search, a table or the designer give each other one. */
+export function isByEquation(pass: Pass, id: string): boolean {
+  const { kind } = partsOf(id);
+  return (
+    ['equation', 'param', 'capacitance', 'device'].includes(kind) &&
+    ['expression', 'sum'].includes(howOf(pass, id)?.kind ?? '')
+  );
+}
+
 /** How the value of an unknown was calculated. Undefined for one that is given. */
 function howOf(pass: Pass, id: string): How | undefined {
   const { circuit, order, held } = pass.of;
   const { kind, path, name } = partsOf(id);
+  if (kind === 'capacitance') return sumBehind(pass, id);
   if (kind === 'param') {
     if (held.imposed && Object.hasOwn(held.imposed, path + name)) return undefined;
     const sides = order.sides.get(path + name);
@@ -175,7 +192,7 @@ function statedVoltage(tree: SheetTree, node: string): { expr: string; path: str
 }
 
 /** An expression in the words of the sheet at `path`, with its parts. */
-function asWritten(pass: Pass, path: string, expr: string): ReturnType<typeof written> {
+export function asWritten(pass: Pass, path: string, expr: string): ReturnType<typeof written> {
   const parts = new Map(
     [...pass.of.circuit.tree.meanings(expr, path)].flatMap(([name, m]) => {
       const read = m.kind === 'value' ? scalarOf(pass, m.at.path, m.name) : partOf(pass, idOf(m));
@@ -464,7 +481,7 @@ function leastHeadroom(pass: Pass, path: string, volts: number): ReturnType<type
 // The parts of an equation ---------------------------------------------------------------------------
 
 /** A quantity of the circuit as a part of an equation, by its unknown. */
-function partOf(pass: Pass, id: string): CalculatedPart {
+export function partOf(pass: Pass, id: string): CalculatedPart {
   const { kind, path, name } = partsOf(id);
   // Only a quantity that something reads has a place in the calculation.
   const value =
@@ -539,6 +556,9 @@ const renamed = (src: string, to: (name: string) => string | undefined): string 
 const distinct = (parts: readonly CalculatedPart[]): CalculatedPart[] => [
   ...new Map(parts.map((p) => [p.name, p])).values(),
 ];
+
+/** The unknown at each place of an order. */
+export const idsOf = (order: Order): readonly string[] => indexOf(order).ids;
 
 /** The unknown at each place of an order, and what the line of each transistor states, by its level. */
 interface Index {

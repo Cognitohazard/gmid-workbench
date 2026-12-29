@@ -35,8 +35,8 @@ import type {
 } from './types';
 import type { DeviceResolver } from './circuit';
 import { besideOf } from './beside';
-import type { Trial } from './calculate';
-import { solveSheet } from './eval';
+import type { Pass, Trial } from './calculate';
+import { solveSheet, type SolvedSheet } from './eval';
 import { readingsOf } from './readings';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { validateSheet } from './validate';
@@ -84,11 +84,14 @@ export interface SensitivityOptions {
 }
 
 /** What is read of a design. */
-interface Read {
+export interface Read {
   /** The named results that have a value. */
   readonly values: Readonly<Record<string, number>>;
   /** Both sides of each requirement, keyed as treeCheckResults keys them. */
   readonly checks: ReadonlyMap<string, CheckResult>;
+  /** The calculation of the design, and that of its sizes at the end of the operating range that was asked for. */
+  readonly pass: Pass | undefined;
+  readonly atEnd?: Pass;
 }
 
 /** The design with a knob at another value. */
@@ -101,6 +104,21 @@ interface Probe {
   readonly broken?: string;
   /** What it reads beyond a table. Its numbers would come from another bias, so none of them is used. */
   readonly outside: readonly OutsideTable[];
+}
+
+/** The designs that gave the numbers of a knob. */
+export interface Step {
+  readonly knob: SheetVar;
+  /** The design itself, and the ones at `offsets` from its value of the knob. */
+  readonly own: Read;
+  readonly taken: readonly Read[];
+  readonly offsets: Offsets;
+}
+
+/** The numbers of a knob, and the designs behind them where there are any. */
+interface Stepped {
+  readonly entry: SheetSensitivity;
+  readonly step?: Step;
 }
 
 /** One knob to probe, or the reason it cannot be one. */
@@ -179,26 +197,43 @@ function stepFor(p: SheetVar, absStep?: number): number | string {
  * than silently reporting nothing. Checks are keyed exactly as `bindingCheck` names them, so
  * a caller can hand this the id it already has.
  */
-export function sheetSensitivities(
+export const sheetSensitivities = (
   doc: LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: SensitivityOptions = {},
-): SheetSensitivity[] {
+): SheetSensitivity[] =>
+  sensitivitySteps(doc, table, resolveDevice, opts).map(({ entry }) => entry);
+
+/** The same with the designs that the numbers are from, for the reasons behind a number (reasons.ts). */
+export function sensitivitySteps(
+  doc: LinedSheet,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+  opts: SensitivityOptions,
+): Stepped[] {
   const sheet = withFound(doc);
   const picked = select(sheet, opts.params);
   /** An entry with no numbers and the reason there are none — the ONE shape every unprobeable
    *  knob takes, whether the sheet, the knob, or one probe is what could not be done. */
-  const none = (param: string, value: number, error?: string): SheetSensitivity => ({
-    param,
-    value,
-    step: NaN,
-    checks: [],
-    results: [],
-    ...(error === undefined ? {} : { error }),
+  const none = (
+    param: string,
+    value: number,
+    error?: string,
+    more: Partial<SheetSensitivity> = {},
+  ): Stepped => ({
+    entry: {
+      param,
+      value,
+      step: NaN,
+      checks: [],
+      results: [],
+      ...(error === undefined ? {} : { error }),
+      ...more,
+    },
   });
   /** Every entry unavailable for one shared reason (a per-knob reason still wins). */
-  const dead = (why: string): SheetSensitivity[] =>
+  const dead = (why: string): Stepped[] =>
     picked.map((s) => none(s.name, s.param?.value ?? NaN, s.error ?? why));
 
   if (validateSheet(sheet).some((w) => w.severity === 'error'))
@@ -252,21 +287,24 @@ export function sheetSensitivities(
     );
   }
   const named = namedResults(sheet);
-  const readOf = (res: SheetResult): Read => ({
+  const readOf = ({ res, solution, ends }: SolvedSheet): Read => ({
     values: Object.fromEntries(
       named.flatMap(({ name }) => (givesValue(res, name) ? [[name, res.values[name]]] : [])),
     ),
     checks: treeCheckResults(res),
+    pass: solution?.report.pass,
+    ...(onPoint ? { atEnd: ends?.get(end)?.solution.report.pass } : {}),
   });
   const beside = readBeside(solved, onPoint ? end : undefined, opts.settings);
-  const found = readOf(base);
+  const found = readOf(solved);
   // The two ends of a difference have to be as exact as each other, so the design itself is read in the same way.
   const exact = beside?.({}) ?? found;
   const statuses = treeCheckResults(base);
 
   /** The design with the knob at `x`, calculated in full. */
   const runAt = (p: SheetVar, x: number, near?: Readonly<Record<string, number>>): Probe => {
-    const { res } = at({ [p.name]: x }, near);
+    const run = at({ [p.name]: x }, near);
+    const { res } = run;
     const outside = outsideIn(res);
     const place = `${p.name} = ${quantityText(x, p.unit, 4)}`;
     const why = outside.length
@@ -277,7 +315,7 @@ export function sheetSensitivities(
         : `The evaluation at ${place} is not complete, so it is not used.`;
     if (why !== undefined)
       return { why, outside, ...(whole(res) ? {} : { broken: brokenBy(res) }) };
-    return { read: readOf(res), outside };
+    return { read: readOf(run), outside };
   };
 
   /** The entry of a knob from the designs at some values of it, each at a signed offset from its present value. */
@@ -286,24 +324,31 @@ export function sheetSensitivities(
     offsets: Offsets,
     taken: readonly Probe[],
     own: Read,
-  ): SheetSensitivity => ({
-    param: p.name,
-    value: p.value,
-    step: Math.abs(offsets[0]),
-    checks: [...statuses].map(([id, c]) =>
-      record(
-        id,
-        { ...c, ...own.checks.get(id), status: c.status },
-        offsets,
-        taken.map(({ read }) => read?.checks.get(id)),
-        p,
+    more: Partial<SheetSensitivity>,
+  ): Stepped => {
+    const reads = taken.flatMap(({ read }) => read ?? []);
+    const numbers: SheetSensitivity = {
+      param: p.name,
+      value: p.value,
+      step: Math.abs(offsets[0]),
+      checks: [...statuses].map(([id, c]) =>
+        record(
+          id,
+          { ...c, ...own.checks.get(id), status: c.status },
+          offsets,
+          taken.map(({ read }) => read?.checks.get(id)),
+          p,
+        ),
       ),
-    ),
-    results: named.map(({ name, unit }) => {
-      const why = givesValue(base, name) ? undefined : whyNoValue(name, base);
-      return result({ name, unit }, own.values[name], why, taken, offsets, p);
-    }),
-  });
+      results: named.map(({ name, unit }) => {
+        const why = givesValue(base, name) ? undefined : whyNoValue(name, base);
+        return result({ name, unit }, own.values[name], why, taken, offsets, p);
+      }),
+      ...more,
+    };
+    const step = { knob: p, own, taken: reads, offsets };
+    return { entry: numbers, ...(reads.length === taken.length ? { step } : {}) };
+  };
 
   return picked.map((s) => {
     const p = s.param;
@@ -311,18 +356,16 @@ export function sheetSensitivities(
       return none(s.name, p?.value ?? NaN, s.error ?? `The sheet has no value named ${s.name}.`);
 
     const next = opts.nextLengths?.get(p.name);
-    if (next !== undefined && typeof next !== 'number') return { ...none(p.name, p.value), next };
+    if (next !== undefined && typeof next !== 'number')
+      return none(p.name, p.value, undefined, { next });
     if (next !== undefined) {
       // The searches start afresh, so the numbers are those of the sheet with that length typed.
       const there = runAt(p, next);
       const { why, outside } = there;
-      if (why === undefined) return { ...entry(p, [next - p.value], [there], found), next };
+      if (why === undefined) return entry(p, [next - p.value], [there], found, { next });
       const error = outside.length ? why : [why, there.broken].join(' ');
-      return {
-        ...none(p.name, p.value, error),
-        next,
-        ...(outside.length ? { outside: [...outside] } : {}),
-      };
+      const beyond = outside.length ? { outside: [...outside] } : {};
+      return none(p.name, p.value, error, { next, ...beyond });
     }
 
     const h = stepFor(p, opts.absStep);
@@ -380,12 +423,22 @@ export function sheetSensitivities(
     }
     for (const t of taken)
       if (t.why && !errors.some((e) => e.startsWith(t.why as string))) errors.push(t.why);
-    return {
-      ...entry(p, offsets, taken, exact),
+    return entry(p, offsets, taken, exact, {
       ...(errors.length ? { error: errors.join(' ') } : {}),
       ...(beyond.length ? { outside: beyond } : {}),
-    };
+    });
   });
+}
+
+/** How far a quantity moves in a step, from its value at the design and its values at the designs beside it: for
+ *  1 % more of the knob, or at its next length. */
+export function changeIn(
+  { knob, offsets }: Pick<Step, 'knob' | 'offsets'>,
+  own: number,
+  taken: readonly (number | undefined)[],
+): number {
+  const [slope, change] = differences(own, taken, offsets);
+  return offsets[1] === undefined ? change : slope * SENSITIVITY_REL_STEP * knob.value;
 }
 
 /** Reads a design beside the finished one, where typed values have other numbers, or gives nothing where the steps
@@ -399,8 +452,8 @@ function readBeside(
   if (!designAt) return undefined;
   if (end === undefined)
     return (typed) => {
-      const design = designAt(typed);
-      return design && readingsOf(design, settings);
+      const pass = designAt(typed);
+      return pass && { ...readingsOf(pass, settings), pass };
     };
   const sized = ends?.get(end);
   const sizedAt = sized && besideOf(sized.solution);
@@ -414,7 +467,7 @@ function readBeside(
       const { values, checks } = readingsOf(design, settings);
       const own = [...readingsOf(there, settings).checks];
       const atEnd = own.map(([id, c]) => [`${end}${RANGE_END_SEP}${id}`, c] as const);
-      return { values, checks: new Map([...checks, ...atEnd]) };
+      return { values, checks: new Map([...checks, ...atEnd]), pass: design, atEnd: there };
     })
   );
 }
