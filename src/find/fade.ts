@@ -87,8 +87,9 @@ export function fadeFrom(
       const k = seen.findIndex((s) => !isKnown(s) || s.share >= goal);
       const past = k < 0 ? undefined : seen[k];
       const [before, last] = seen.slice(0, k < 0 ? undefined : k).slice(-2) as KnownShare[];
-      const near = last ?? before;
-      if (near.n === to || near.share >= goal - within) break;
+      // The value nearest to passing can miss by more than the error, so the mark can start above a goal.
+      const near: KnownShare | undefined = last ?? before;
+      if (!near || near.n === to || near.share >= goal - within) break;
       if (past && Math.abs(past.n - near.n) <= 1) break;
       const aim = goal - within / 2;
       const guess: number = !past
