@@ -43,7 +43,6 @@ import { pointsShown } from './operatingpoints';
 import {
   detailOf,
   distinct,
-  unnamedEnd,
   keyOf,
   inLine,
   notOpen,
@@ -99,7 +98,7 @@ export function verdictWords(o: {
   const bench = $derived(o.bench());
   const { files, tables, words } = o;
   const { search, condText } = o.calculation;
-  const { waiting, runs, several, homeRun, refRun, keys, baseKey } = $derived(o.calculation);
+  const { waiting, runs, several, homeRun, keys, baseKey } = $derived(o.calculation);
   const { agg, openItems, isClosed, isOld, lastAnswer: runsAnswer } = $derived(o.calculation);
   const { sheetVerdict, shownVerdict, isComparing } = $derived(o.calculation);
   const { missingDevices, missingTypes, unchosenTypes, toCorrect } = $derived(tables);
@@ -149,10 +148,6 @@ export function verdictWords(o: {
     );
     return distinct([...reasons, ...beside.map((line) => ({ line }))], ({ line }) => line);
   });
-  /** The run on screen when it started and did not complete: its values are partial. */
-  const partialRun = $derived(
-    refRun && refRun.state === 'not-evaluated' && refRun.result ? refRun : undefined,
-  );
   /** The corners with no answer, where they leave the verdict undetermined although the design has
    *  its answer where it is sized. The ones of a condition that share a reason are said once, and by
    *  the condition alone where every point of it does. */
@@ -170,9 +165,7 @@ export function verdictWords(o: {
         // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
         const groups = new Map<string, { pts: CompliancePoint[]; lines: readonly Line[] }>();
         for (const pt of r.points.filter(noAnswer)) {
-          const [first = [], ...rest] = pointLines(r, pt);
-          // The place is said beside the reason.
-          const lead = pt.rangeEnd === undefined ? first : unnamedEnd(first, pt.rangeEnd);
+          const [lead = [], ...rest] = pointLines(r, pt);
           const g = groups.get(lineText(lead)) ?? { pts: [], lines: [lead, ...rest] };
           g.pts.push(pt);
           groups.set(lineText(lead), g);
@@ -447,9 +440,6 @@ export function verdictWords(o: {
     },
     get reasonLines() {
       return reasonLines;
-    },
-    get partialRun() {
-      return partialRun;
     },
     get openPoints() {
       return openPoints;

@@ -4137,7 +4137,7 @@ describe('a block whose inputs failed', () => {
     expect(res.checks.find((c) => c.id === 'wb')?.status).toBe('na');
   });
 
-  it('names the transistor every downstream finding follows from, and says so first', () => {
+  it('names the transistor every downstream finding follows from', () => {
     const res = ran(chain(), dev);
     // Everything that reads m, through a and b too, is withheld on its transistor.
     expect(new Set(Object.values(res.withheld ?? {}))).toEqual(new Set(['m.M1']));
@@ -4146,12 +4146,6 @@ describe('a block whose inputs failed', () => {
     const root = res.warnings.filter((w) => w.severity === 'error');
     expect(root.map((w) => w.message)).toEqual([
       expect.stringMatching(/^gm\/ID of transistor m\.M1 is 999\u00a0S\/A\./),
-    ]);
-    // The line ahead of the rest says how much follows from it, and names m.M1.
-    const waiting = res.warnings.filter((w) => w.rule === 'sheet-follow-on');
-    expect(res.warnings.slice(0, waiting.length)).toEqual(waiting);
-    expect(waiting.map((w) => w.message)).toEqual([
-      `1 value, 3 requirements and 2 blocks are not calculated, because ${OUTSIDE}`,
     ]);
   });
 
@@ -4175,9 +4169,9 @@ describe('a block whose inputs failed', () => {
       c__M1__W: 'amp.m.M1',
       c__M1__id: 'amp.m.M1',
     });
-    const waiting = res.warnings.filter((x) => x.rule === 'sheet-follow-on');
-    expect(waiting).toHaveLength(1);
-    expect(waiting[0].message).toMatch(/because transistor amp\.m\.M1 is outside its table\.$/);
+    expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.location)).toEqual([
+      'amp.m.M1',
+    ]);
   });
 
   it('follows a device that did not size through what reads its quantities', () => {
@@ -4212,9 +4206,6 @@ describe('a block whose inputs failed', () => {
       equations: [{ name: 'Wp', expr: 'M1.W' }],
     };
     const res = ran(doc, dev);
-    expect(res.warnings.filter((w) => w.rule === 'sheet-follow-on')[0].message).toBe(
-      '1 value and 1 requirement are not calculated, because transistor M1 cannot be sized.',
-    );
     expect(res.withheld).toMatchObject({ w__M1__W: 'w.M1', M1__W: 'M1', Wp: 'M1' });
     // The transistor's own failure says which statement gives no number, and why.
     expect(res.warnings.find((w) => w.location === 'M1.given gm_id')?.message).toBe(

@@ -379,10 +379,8 @@ export const VERDICT_WORDS: Readonly<
   'not-calculated': 'not calculated',
 };
 
-/** What an item that is withheld reads (the word of a verdict not calculated, VERDICT_WORDS), and
- *  what a checked point or range end that was not run reads. */
+/** What an item that is withheld reads (the word of a verdict not calculated, VERDICT_WORDS). */
 export const WITHHELD_NAME = VERDICT_WORDS['not-calculated'];
-export const NOT_ASKED_NAME = 'not run';
 
 /** A finding as this module reads it: a kind and its data. The causes are the first family; a
  *  later family joins this union and the table in textOf, and nothing else changes. */
@@ -2636,22 +2634,6 @@ function netlistFix(n: NetlistAbout, at: readonly string[] = []): Line | undefin
 /** What may set the voltage that a sheet imposes on a node. */
 const LEVEL_FIX = t`Write the node voltage as a number, or from values that you type.`;
 
-/** One reason a level cannot hold a wire, as the clause after "because". */
-function refusalClause(r: LevelRefusal): Line {
-  switch (r.reason) {
-    case 'cycle':
-      return t`${andLines(r.via.map((v) => [nm(v)]))} read each other`;
-    case 'device':
-      return t`it reads a quantity of ${partName(r.device)}`;
-    case 'node':
-      return t`it reads ${nm(nodeVoltageName(r.node))}`;
-    case 'capacitance':
-      return t`it reads ${nm(nodeCapacitanceName(r.node))}`;
-    case 'equation':
-      return t`it reads equation ${nm(r.name)}`;
-  }
-}
-
 /** The lines of one reason a level cannot hold a wire. */
 function refusalLines(r: LevelRefusal): Line[] {
   switch (r.reason) {
@@ -4007,9 +3989,9 @@ export function withheldClause(r: WithheldOn): Line {
 /** What a text about another point reads of the run of the design point: its items and its verdict. */
 export type DesignRun = Readonly<Pick<SheetResult, 'items' | 'designPoint'>>;
 
-/** The item of the design point's list a pointer names. */
-export const pointedAt = (r: ItemRef, design: readonly Item[] = []): Item | undefined =>
-  design.find(
+/** The item of a list that a pointer names. */
+export const pointedAt = (r: ItemRef, list: readonly Item[] = []): Item | undefined =>
+  list.find(
     (i) =>
       i.kind === r.kind &&
       i.name === r.name &&
@@ -4030,25 +4012,8 @@ export const noDesignClause = (design?: DesignRun): Line => {
   return t`the design point has values the engine could not calculate`;
 };
 
-/** Why a range end is not calculated, from the design point's items its pointers name: the design
- *  point has no design (noDesignClause) where one of them failed for a cause other than
- *  not-determined; else its statements do not determine one design. Undefined where neither is what the
- *  items say. */
-export function designReason(on: readonly WithheldOn[], design: DesignRun): Line | undefined {
-  const items = on.flatMap((r) => {
-    const i = r.frame === 'design' ? pointedAt(r, design.items) : undefined;
-    return i ? [i] : [];
-  });
-  const determined = (i: Item): boolean =>
-    i.status === 'failed' && i.cause.kind === 'not-determined';
-  if (items.some((i) => i.status === 'failed' && !determined(i))) return noDesignClause(design);
-  return items.some(determined)
-    ? t`the statements of the sheet do not determine one design`
-    : undefined;
-}
-
-/** A line as a clause after a name or "At the design point,": its first word in lower case where it opens
- *  with plain text; a name keeps its case. */
+/** A line as a clause after a name: its first word in lower case where it opens with plain text; a name keeps
+ *  its case. */
 export const lowerFirst = (l: Line): Line => {
   const [first, ...rest] = l;
   if (first?.kind !== 'text' || !first.text) return l;
@@ -4058,101 +4023,11 @@ export const lowerFirst = (l: Line): Line => {
   ];
 };
 
-/** The one line a range end that is not calculated gives for a failed item of the design point it waits on:
- *  that item's first specific sentence, after "At the design point, ". A finding that the statements do not
- *  determine one design gives the sentence after its heading; any other cause, the clause that names what
- *  failed. The details stay on the design point. */
-export function designLine(i: Item): Line {
-  const ref = { kind: i.kind, path: i.path, name: i.name };
-  if (i.status === 'failed' && i.cause.kind === 'not-determined') {
-    // A level that cannot hold a wire: the level and wire, with its reason, or how many it has.
-    const [first] = i.cause.data.netlist ?? [];
-    if (first?.problem === 'level-refused' && first.refused?.length) {
-      const head = t`the sheet cannot impose ${ex(first.level ?? '')} on node ${nm(first.wires?.[0] ?? '')}`;
-      return first.refused.length > 1
-        ? t`At the design point, ${head}, for ${String(first.refused.length)} reasons.`
-        : t`At the design point, ${head}, because ${refusalClause(first.refused[0])}.`;
-    }
-    const specific = i.cause.data.why !== 'not-found' && describe(i).segments[1];
-    if (specific) return t`At the design point, ${lowerFirst(specific)}`;
-  }
-  const on = i.status === 'failed' ? pointerTo(i) : { ...ref, cause: 'cannot-evaluate' as const };
-  return t`At the design point, ${withheldClause(on)}.`;
-}
-
 /** Whether a pointer in the list of a block names an item outside it, by its name in the list around it. */
 const isNamedOutside = (r: WithheldOn): boolean => r.frame === 'parent' || r.frame === 'run';
 
-/** The lines of a range end the engine does not calculate. With the design point's list: the reason,
- *  then one line for each failed item its pointers name. Without it: one line, with no reason, as
- *  what the pointer names cannot be told from the pointer alone. */
-function notCalculatedText(
-  on: readonly WithheldOn[],
-  end: string | undefined,
-  design: DesignRun | undefined,
-): Line[] {
-  const who = end === undefined ? t`This range end` : t`Range end ${nm(end)}`;
-  const reason = design ? designReason(on, design) : undefined;
-  const head = reason
-    ? t`${who} is not calculated, because ${reason}.`
-    : t`${who} is not calculated.`;
-  if (!design) return [head];
-  const clauses = on.flatMap((r): Line[] => {
-    const own = pointedAt(r, design.items);
-    return own?.status === 'failed' ? [designLine(own)] : [];
-  });
-  return distinctLines([head, ...clauses]);
-}
-
-/** What each kind of item is called where a sentence counts several. */
-const COUNTED: Readonly<Record<Item['kind'], readonly [one: string, many: string]>> = {
-  value: ['value', 'values'],
-  search: ['value', 'values'],
-  requirement: ['requirement', 'requirements'],
-  transistor: ['transistor', 'transistors'],
-  sheet: ['block', 'blocks'],
-  part: ['part', 'parts'],
-};
-
-/** For each reason that items wait: how many wait for it, by what they are ("9 values and 2
- *  requirements are not calculated, because …"). An item that waits on several failed items counts
- *  under the first. A block that waits counts as one, with all in it that waits for the same
- *  reason. */
-export function waitingLines(items: readonly Item[]): Line[] {
-  // A block waits on its parent in the parent's words; counted here, it waits on the same item
-  // as everything else that does, where the pointer says which.
-  // What each one waits for in the count is the text of its own item.
-  const reasonOf = ([{ blockers: _, ...on }]: readonly WithheldOn[]): Line =>
-    withheldClause(on.cause ? { ...on, frame: undefined } : on);
-  const pathOf = (i: Item): string => i.path.map((n) => n + PATH_SEP).join('');
-  const blocks = items.flatMap((i): [Item, string, string][] =>
-    i.kind === 'sheet' && i.path.length && i.status === 'withheld' && i.on[0]
-      ? [[i, pathOf(i), lineText(reasonOf(i.on))]]
-      : [],
-  );
-  const byReason = new Map<string, { reason: Line; counts: Map<string, number> }>();
-  for (const i of items) {
-    if (i.status !== 'withheld' || !i.on[0]) continue;
-    const reason = reasonOf(i.on);
-    const key = lineText(reason);
-    if (blocks.some(([b, path, why]) => b !== i && why === key && pathOf(i).startsWith(path)))
-      continue;
-    const g = byReason.get(key) ?? { reason, counts: new Map<string, number>() };
-    const word = COUNTED[i.kind][1];
-    g.counts.set(word, (g.counts.get(word) ?? 0) + 1);
-    byReason.set(key, g);
-  }
-  return [...byReason.values()].map(({ reason, counts }) => {
-    const total = [...counts.values()].reduce((a, b) => a + b, 0);
-    const what = Object.values(COUNTED)
-      .filter(([, many], k, all) => counts.has(many) && all.findIndex((w) => w[1] === many) === k)
-      .map(([one, many]) => t`${String(counts.get(many))} ${counts.get(many) === 1 ? one : many}`);
-    return t`${andLines(what)} ${total === 1 ? 'is' : 'are'} not calculated, because ${reason}.`;
-  });
-}
-
 /** What describe is told of a range end that is not calculated: the end's name, and the run of the
- *  design point, whose items its pointers name. */
+ *  design point, whose verdict it names. */
 export interface DescribeOptions {
   readonly end?: string;
   readonly design?: DesignRun;
@@ -4161,23 +4036,21 @@ export interface DescribeOptions {
   readonly list?: readonly Item[];
 }
 
-/** The fix of the first failed item that `on` points at and whose data name one: in the design
- *  point's list for a pointer to it, in `list` for any other. A pointer to the parent sheet names
- *  none, and neither does one to an item outside the block: the list around it holds that item. */
+/** The fix of the first failed item that `on` points at in `list` and whose data name one. A pointer
+ *  to the parent sheet names none, and neither does one to an item outside the block: the list
+ *  around it holds that item. */
 function rootFix(
   on: readonly WithheldOn[],
   list: readonly Item[] | undefined,
-  design: readonly Item[] | undefined,
-  rooted: (r: Item) => Item = (r) => r,
+  rooted: (r: Item) => Item,
 ): Line | undefined {
   for (const r of on) {
     const [first] = findingsOn(r.blockers ?? []);
     if (first) return upperFirst(structureFix(first));
     if (isNamedOutside(r)) continue;
-    const among = r.frame === 'design' ? design : list;
-    const root = among && pointedAt(r, among);
+    const root = pointedAt(r, list);
     // An item of the list read in a block is named by its path from the top, as describe names it.
-    const named = root && r.frame !== 'design' ? rooted(root) : root;
+    const named = root && rooted(root);
     const fix = named?.status === 'failed' ? fixOf(named.cause, named) : undefined;
     if (fix) return upperFirst(fix);
   }
@@ -4196,19 +4069,13 @@ export function describe(
     return item.attributes?.kind === 'search' && item.attributes.foundWith
       ? foundTogetherText(item, item.attributes.foundWith)
       : finding('', []);
-  // A range end the engine does not calculate: the design point gives no design, and its items say
-  // why.
-  if (
-    item.status === 'withheld' &&
-    item.kind === 'sheet' &&
-    !item.path.length &&
-    item.on.some((r) => r.frame === 'design')
-  )
-    return finding(
-      WITHHELD_NAME,
-      notCalculatedText(item.on, end, design),
-      rootFix(item.on, list, design?.items),
-    );
+  // A range end that waits for the design point, which gives the reason in full.
+  if (item.status === 'withheld' && item.on.some((r) => r.frame === 'design')) {
+    const who = end === undefined ? t`This range end` : t`Range end ${nm(end)}`;
+    return finding(WITHHELD_NAME, [
+      t`${who} is not calculated, because ${noDesignClause(design)}.`,
+    ]);
+  }
   // An item read in a block's own list is named by its path from the top, as the parent's list
   // names it: the block's own sheet item as the block, its device as the part.
   const rooted = <R extends ItemRef>(r: R): R =>
@@ -4230,7 +4097,7 @@ export function describe(
               ),
         )
         .filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k),
-      rootFix(item.on, list, design?.items, rooted),
+      rootFix(item.on, list, rooted),
     );
   const text = textOf(item.cause, rooted(item));
   return isOfSimplified(item.cause) ? ofSimplified(text) : text;
@@ -4636,18 +4503,6 @@ export function deviceProblemText(
       ];
   }
 }
-
-/** What a checked point or range end that was not run is shown: its own word, and why. */
-export const notAskedText = (
-  what: 'range end' | 'checked point',
-  name: string,
-  design?: DesignRun,
-): FindingText =>
-  finding(NOT_ASKED_NAME, [
-    what === 'range end'
-      ? t`The engine did not run range end ${nm(name)}, because ${noDesignClause(design)}.`
-      : t`The engine did not run the condition ${nm(name)}, because ${noDesignClause(design)}.`,
-  ]);
 
 /** Why a run is not complete (incompleteOn): the finding of each failed item whose number it does
  *  not have, in the list's order; a withheld item follows from one of them. The list of a range end

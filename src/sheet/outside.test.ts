@@ -71,12 +71,9 @@ describe('a read beyond the table at the design point', () => {
       detail: 'Not calculated, because transistor M1 is outside its table.',
     });
     expect(m1.checks.find((c) => c.id === 'region')?.status).toBe('na');
-    // What waits on the device is one line, not a finding for each: the gain, its requirement and
-    // the saturation that the engine requires.
-    expect(res.warnings.filter((w) => w.rule === 'sheet-follow-on').map((w) => w.message)).toEqual([
-      '1 value and 2 requirements are not calculated, because transistor M1 is outside its ' +
-        'table.',
-    ]);
+    // What waits on the device is no finding: the gain, its requirement and the saturation that the engine
+    // requires.
+    expect(res.warnings.map((w) => w.location)).toEqual(['M1']);
   });
 
   it('is undetermined, with the reason that the sizing of its device gives', () => {

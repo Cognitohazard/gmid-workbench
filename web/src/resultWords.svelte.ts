@@ -32,9 +32,9 @@ import {
   checkDisplayUnit,
   checkSideText,
   lineText,
-  incompleteText,
   isTypedMiss,
   typedName,
+  waitsForPoint,
   type FindWords,
   type RangeEndReport,
   type CheckResult,
@@ -62,7 +62,7 @@ import { checkAt as checkAtPoint, type FileValues } from './filevalues';
 import { escapeHtml } from './labels';
 import { equationHtml } from './mathml';
 import type { SheetTables } from './sheetTables.svelte';
-import { pointWord } from './verdict';
+import { passes, pointWord } from './verdict';
 import { andWords, capital } from './words';
 
 /** Every condition a run evaluates: those asked about, and the one the design is sized at,
@@ -105,19 +105,6 @@ export const detailOf = (line: Line): ReasonLine => ({ line, isDetail: true });
  *  full at the row of that part, except a block that waits on an input from this sheet. */
 export const toldInFull = (f: ItemRef & { cause: Cause; end?: string }): boolean =>
   f.end === undefined && (!isOfPart(f) || parentSaysWhy(f));
-
-/** A range end's sentence inside its own chip, which already names the end in its readable form
- *  ("CM_dc = 1 V"): the end's bare name ("CM_dc=lo") is left out, and the space it held with it. */
-export const unnamedEnd = (l: Line, name: string): Line => {
-  const k = l.findIndex((s) => s.kind !== 'text' && s.text === name);
-  if (k < 0) return l;
-  const before = l[k - 1];
-  return [
-    ...l.slice(0, Math.max(0, k - 1)),
-    ...(before ? [{ ...before, text: before.text.replace(/ $/, '') }] : []),
-    ...l.slice(k + 1),
-  ];
-};
 
 /** The key a row on screen is found by, for a name in an item text that names it. */
 export const itemKey = (ref: ItemRef): string =>
@@ -361,12 +348,14 @@ export function resultWords(o: {
   const sizedRun = $derived(runs.find((r) => r.design === 'sized')?.result);
   /** Whether there is a sized design. Without one no number has a table error. */
   const sizedDesign = $derived(!!sizedRun?.items && hasDesign(sizedRun.items));
-  /** Why a point does not comply or gives no answer, the first line first: at the condition shown a
-   *  range end reads as its chip does, and every other point reads the core's text for it. */
+  /** Why a point does not comply or gives no answer, the first line first. A range end with a verdict at the
+   *  condition shown leaves out what a row says, and every other point reads the core's text for it. */
   const pointLines = (r: ConditionRun, pt: CompliancePoint): readonly Line[] => {
     const here = refKey !== undefined && sameCondition(r.key, refKey);
     const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
-    if (e) return rangeEndLines(e);
+    if (e?.verdict) return passes(e) ? [] : reasonOf(e.verdict, e.items).map(({ line }) => line);
+    // No length was found for the design, which the verdict says.
+    if (e && unfound) return [];
     const closed = closedIn(r, bench.isClosed);
     if (r.state === 'not-evaluated' && closed.length) {
       const text = `${capital(notOpen(closed))}, so this condition has no result.`;
@@ -376,6 +365,10 @@ export function resultWords(o: {
     }
     return linesFor(r, r.points.indexOf(pt));
   };
+  /** The reason that stands beside a point in the list of the corners and in their table. A point that waits for
+   *  another one has none, because the other one gives it. */
+  const ownLines = (r: ConditionRun, pt: CompliancePoint): readonly Line[] =>
+    waitsForPoint(r, r.points.indexOf(pt)) ? [] : pointLines(r, pt);
   /** The core's text for a point of a run. */
   const linesFor = (run: ConditionRun, index: number): readonly Line[] =>
     pointReason({
@@ -445,21 +438,9 @@ export function resultWords(o: {
     const where = lineAt(at);
     return where === undefined ? '' : ` at ${where}`;
   };
-  /** What a range-end chip says beside its verdict: where the sized design's bias landed, where it
-   *  is compliant there; otherwise why, in the core's words — the reason for its verdict, or, at an
-   *  end the engine did not calculate, the end's own text. */
-  const rangeEndLines = (e: RangeEndReport): readonly Line[] => {
-    // No length was found for the design, which the verdict says.
-    if (!e.verdict && unfound) return [];
-    if (!e.verdict)
-      return incompleteText(e.items ?? [], { end: e.name, design: result }).flatMap(findingLines);
-    if (e.verdict.verdict === 'compliant') return [];
-    return reasonOf(e.verdict, e.items).map(({ line }) => line);
-  };
-
   /** One point's verdict, with why in a sentence. */
   const pointText = (r: ConditionRun, pt: CompliancePoint): string => {
-    const [why] = pointLines(r, pt);
+    const [why] = ownLines(r, pt);
     return `${capital(pointWord(pt))}.${why ? ` ${lineText(why)}` : ''}`;
   };
 
@@ -495,6 +476,7 @@ export function resultWords(o: {
     endName,
     pointName,
     pointLines,
+    ownLines,
     worstAt,
     headroomAt,
     checkIdText,
@@ -503,7 +485,6 @@ export function resultWords(o: {
     missMarks,
     missAt,
     atPoint,
-    rangeEndLines,
     get findWords() {
       return findWords;
     },
