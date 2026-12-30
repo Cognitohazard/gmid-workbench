@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
+import { foldedDemo } from '../lookup/fold.fixtures';
 import { Calculation, orderOf } from './calculate';
 import { openCircuit, withSearches } from './circuit';
 import { evaluateSheet } from './index';
@@ -274,9 +275,9 @@ describe('what a new trial calculates again', () => {
 describe('the operating point of a transistor', () => {
   const line = (states: Record<string, number>) =>
     linesOfFile(oneTransistor({ L: 5e-7, vds: 0.6, ...states })).transistors[0];
-  const inputOf = ({ states }: ReturnType<typeof line>) => ({
+  const inputOf = ({ states }: ReturnType<typeof line>, on = table) => ({
     device: 'M1',
-    table,
+    table: on,
     states: new Set(Object.keys(states)),
     stated: (k: string) => states[k] && Number(states[k].expr),
     bySimplification: false,
@@ -293,6 +294,24 @@ describe('the operating point of a transistor', () => {
     expect(shift(point.quantities!.gm_id, gm_id)).toBeLessThan(1e-3);
     // Nothing in it scales with a width that nobody stated.
     for (const k of ['id', 'W', 'gm', 'cgg', 'gds']) expect(point.quantities).not.toHaveProperty(k);
+  });
+
+  it('is that of the sized transistor where several gate voltages give it', () => {
+    const folded = foldedDemo(0.3, { vds: { min: 0, max: 1.2, step: 0.3 } });
+    const lines: [Record<string, number>, number][] = [
+      [{ id: 20e-6, gm_id: 20 }, 0.433],
+      [{ gm: 400e-6, gm_id: 20 }, 0.433],
+      [{ id: 20e-6, gm: 400e-6 }, 0.433],
+      [{ gds: 4e-6, gm_id: 20 }, 0.433],
+      // With a fixed width, the smallest current comes from the lowest gate voltage.
+      [{ W: 10e-6, gm_id: 20 }, 0.285],
+    ];
+    for (const [states, vgs] of lines) {
+      const by = line({ L: 1.8e-7, ...states });
+      const input = inputOf(by, folded);
+      const [sized, point] = [sizeTransistor(by, input), operatingPoint(by, { gm_id: 20 }, input)];
+      expect([sized, point].map((at) => at.report.vgs.toFixed(3))).toEqual(Array(2).fill(`${vgs}`));
+    }
   });
 
   it('gives the names that the table is said to give', () => {
