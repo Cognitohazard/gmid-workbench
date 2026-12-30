@@ -288,7 +288,9 @@ class Writer {
   #fillNumbers(): void {
     const { laws, algebra, statements } = this.#all;
     const open = new Set(
-      [...laws, ...algebra, ...statements].filter(({ said, gives }) => said?.length === 1 && gives),
+      [...laws, ...algebra, ...statements].filter(
+        ({ id, said, gives }) => said?.length === 1 && gives && !this.without.has(id),
+      ),
     );
     for (let before = -1; before !== open.size;) {
       before = open.size;

@@ -3,7 +3,7 @@
 // that length typed and without the line that gives it. The other values are found together there (together.ts), and
 // the line is then read at each solution. Pure; zero DOM.
 
-import type { Circuit } from './circuit';
+import { asStated, type Circuit } from './circuit';
 import { lineLaw } from './laws';
 import type { LinedSheet } from './lines';
 import { setBy } from './setters';
@@ -13,6 +13,7 @@ import { agreesAt, evaluate, relationSides, type SolveContext, type Unknown } fr
 import type { Range } from './span';
 import type { SearchEnd } from './states';
 import { valuesTogether, type FoundTogether, type SearchRanges } from './together';
+import { PATH_SEP, splitProvide } from './types';
 
 /** How close the two sides of the line come at the length that is found, as a part of them. */
 const CLOSE = 1e-9;
@@ -52,30 +53,38 @@ export function lengthAmong(members: readonly Unknown[]): Unknown | undefined {
   return more || members.length < 2 ? undefined : length;
 }
 
-/** A line that the sheet requires, as the relation of one of the params of a group and by its id (relations.ts). */
+/** A line that the sheet requires, as the relation of one of the params of a group and by its id (relations.ts) in the
+ *  sheet as it is stated, which has a quantity that the circuit meets on the line of its transistor. */
 interface GroupLine {
   readonly of: Unknown;
   readonly id: string;
 }
 
-/** The line that the length of a group follows from: the one that the length is searched with, or the first one of the
- *  others. Undefined where only laws of the circuit hold these params. */
-function lineAmong(
+/** The lines that the length of a group can follow from, with the one that the length is searched with before the
+ *  others. None where only laws of the circuit hold these params. */
+function linesAmong(
   { tree, levels }: Circuit,
   members: readonly Unknown[],
   length: Unknown,
-): GroupLine | undefined {
-  const lines = [length, ...members].flatMap((of): GroupLine[] => {
+): GroupLine[] {
+  const others = members.filter(({ id }) => id !== length.id);
+  return [length, ...others].flatMap((of): GroupLine[] => {
     const law = tree.lawOf(`p:${of.id}`);
     if (law?.kind !== 'line') return [];
-    const { required = {} } = levels.get(law.path)?.at as LinedSheet;
+    const sheet = levels.get(law.path)?.at as LinedSheet;
+    const { required = {} } = sheet;
     const line = Object.entries(required).find((sides) => {
       const { left, right } = lineLaw(...sides, law.path);
       return left === law.left && right === law.right;
     });
-    return line ? [{ of, id: `r:${law.path}${line[0]}` }] : [];
+    if (!line) return [];
+    const [name] = line;
+    const isStated = Object.hasOwn(asStated(sheet).required ?? {}, name);
+    const [device, q] = splitProvide(name) ?? [];
+    return [
+      { of, id: isStated ? `r:${law.path}${name}` : `g:${law.path}${device}${PATH_SEP}${q}` },
+    ];
   });
-  return lines[0];
 }
 
 /** The lengths that the tables of its transistors store in a range, with the two ends of the range. */
@@ -92,7 +101,8 @@ function storedIn({ top, levels }: Circuit, { id }: Unknown, [lo, hi]: Range): n
  * Every set of values of the params `names` at which the sheet holds, where one of them is the length `u`. It reads
  * the stored lengths first. Where the number of solutions whose line lies above its target differs between two
  * neighbours, it looks for the length between them where the line holds. This can miss two lengths between two
- * neighbours, so it never shows that there is none.
+ * neighbours. If it finds none, it reads another line in place of the first one, because the number of solutions
+ * without that line can differ. It never shows that there is no length.
  */
 export function valuesAtLengths(
   ctx: SolveContext,
@@ -102,8 +112,24 @@ export function valuesAtLengths(
   ranges: SearchRanges,
 ): FoundAtLengths | NoConditions {
   const members = names.map((name) => ctx.unknowns.get(name)!);
-  const line = lineAmong(ctx.run.circuit, members, u);
-  if (!line) return { why: `no line gives ${u.id}` };
+  let first: FoundAtLengths | NoConditions | undefined;
+  for (const line of linesAmong(ctx.run.circuit, members, u)) {
+    const found = valuesFrom(ctx, u, names, later, ranges, line);
+    if (!('why' in found) && found.points.length) return found;
+    first ??= found;
+  }
+  return first ?? { why: `no line gives ${u.id}` };
+}
+
+/** The same with `line` as the one that is read at the solutions of the others. */
+function valuesFrom(
+  ctx: SolveContext,
+  u: Unknown,
+  names: readonly string[],
+  later: readonly string[],
+  ranges: SearchRanges,
+  line: GroupLine,
+): FoundAtLengths | NoConditions {
   const others = names.filter((name) => name !== u.id);
   let not: NoConditions | undefined;
   const trialAt = (length: number): Trial => {
@@ -128,14 +154,18 @@ export function valuesAtLengths(
   }
   let isAll = trials.every(({ all }) => all);
   const points: PointVoltages[] = trials.flatMap((t) => metAt(t, u));
-  for (const [i, high] of trials.slice(1).entries()) {
-    const low = trials[i];
-    if (!low.all || !high.all) continue;
-    const [least, most] = [low, high].map(aboveIn).sort((a, b) => a - b);
-    for (let place = least; place < most; place++) {
-      const met = between(low, high, place, trialAt);
-      if (met) points.push(...metAt(met, u));
-      else isAll = false;
+  // Two solutions can end between two lengths. Where both are below the target, only the count of those below changes.
+  for (const turned of [(t: Trial): Trial => t, upsideDown]) {
+    if (points.length) break;
+    for (const [i, next] of trials.slice(1).entries()) {
+      const [low, high] = [trials[i], next].map(turned);
+      if (!low.all || !high.all) continue;
+      const [least, most] = [low, high].map(aboveIn).sort((a, b) => a - b);
+      for (let place = least; place < most; place++) {
+        const met = between(low, high, place, (length) => turned(trialAt(length)));
+        if (met) points.push(...metAt(met, u));
+        else isAll = false;
+      }
     }
   }
   points.sort((a, b) => a.get(u.id)!.at - b.get(u.id)!.at);
@@ -160,6 +190,12 @@ const metAt = ({ length, all = [] }: Trial, { id }: Unknown): PointVoltages[] =>
 
 const isSame = (a: PointVoltages, b: PointVoltages): boolean =>
   [...a].every(([name, { low, high }]) => b.get(name)!.low <= high && b.get(name)!.high >= low);
+
+/** A trial with its solutions below the target in the place of those above it. */
+const upsideDown = ({ length, all }: Trial): Trial => ({
+  length,
+  all: all?.map((a) => ({ ...a, above: -a.above })).reverse(),
+});
 
 const aboveIn = ({ all = [] }: Trial): number => all.filter(({ above }) => above > 0).length;
 

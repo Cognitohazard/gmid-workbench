@@ -437,7 +437,8 @@ function linesOfFile(
   /**
    * What the sheet states about each transistor, and what else its design must reach. The line of a transistor has at
    * most two quantities that set it on its table (sizedFrom). The circuit has to meet each other one, as it meets
-   * `required`. One that is the name of a value to find sets the transistor last, because the others give that value.
+   * `required`. One that is the name of a value to find sets the transistor last, because the others give that value. A
+   * threshold voltage never does, because it is the same at each gate voltage.
    */
   const statementsOf = (sheet: FileSheet) => {
     const required = [...requiredOf(sheet)];
@@ -451,8 +452,9 @@ function linesOfFile(
         { expr: said(t[q] as Expression) },
       ]);
       const all = Object.entries(withWidth(t.name, Object.fromEntries(own)));
-      const known = sizedFrom(all.flatMap(([q, { expr }]) => (finds.has(expr) ? [] : [q])));
-      const set = known.length === 2 ? known : sizedFrom(all.map(([q]) => q));
+      const setting = all.filter(([q]) => q !== 'vth');
+      const known = sizedFrom(setting.flatMap(([q, { expr }]) => (finds.has(expr) ? [] : [q])));
+      const set = known.length === 2 ? known : sizedFrom(setting.map(([q]) => q));
       const isBeside = ([q]: [string, unknown]): boolean =>
         SIZING_QUANTITIES.includes(q) && !set.includes(q);
       for (const [q, { expr }] of all.filter(isBeside)) {

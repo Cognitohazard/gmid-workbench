@@ -512,10 +512,10 @@ function withCurrentsRead(doc: LinedSheet): LinedSheet {
   const known = CURRENTS_READ.get(doc);
   if (known) return known;
   const origin = structureOrigin(doc);
-  const paths = origin === doc ? pathsByCurrent(doc) : undefined;
-  const from = paths ? undefined : withCurrentsRead(origin);
-  const out = metByCircuit(doc, paths ?? BY_CURRENT.get(origin) ?? []);
-  if (paths) BY_CURRENT.set(doc, paths);
+  const own = origin === doc ? metInstead(doc) : undefined;
+  const from = own ? undefined : withCurrentsRead(origin);
+  const out = metByCircuit(doc, own ?? BY_CURRENT.get(origin) ?? new Map());
+  if (own) BY_CURRENT.set(doc, own);
   CURRENTS_READ.set(doc, out);
   if (out !== doc) {
     STATED.set(out, asStated(doc));
@@ -524,61 +524,75 @@ function withCurrentsRead(doc: LinedSheet): LinedSheet {
   return out;
 }
 
-/** The transistors of a tree that withCurrentsRead changes, by their paths. */
-function pathsByCurrent(doc: LinedSheet): string[] {
-  const lines = [...treeOf(doc).levels.values()].flatMap(({ path, line }) =>
-    line && atSeveralGates(line).length
-      ? [{ path, line, hasWidth: lineSizedFrom(line).includes('W') }]
-      : [],
-  );
-  const chosen: string[] = [];
+/** The quantities that the circuit has to meet in place of the lines that state them, by the path of the transistor. */
+type MetByCircuit = ReadonlyMap<string, readonly string[]>;
+
+/** The quantities that withCurrentsRead takes from the lines of a tree. */
+function metInstead(doc: LinedSheet): MetByCircuit {
+  const lines = [...treeOf(doc).levels.values()].flatMap(({ path, line }) => {
+    const all = line ? atSeveralGates(line) : [];
+    // Whether a width or a quantity such as a gm/ID stays on the line, which then places the transistor by its current.
+    const isPlacedBeside = (met: readonly string[]): boolean =>
+      lineSizedFrom(line!).some((q) => q !== 'id' && !met.includes(q));
+    return all.length ? [{ path, all, isPlacedBeside }] : [];
+  });
+  const chosen = new Map<string, readonly string[]>();
+  const isSearched = (of: LinedSheet, ids: readonly string[]): boolean =>
+    searchedBehind(treeOf(of).graph, ids).length > 0;
   let searches: number | undefined;
-  for (const { path } of lines.filter(({ hasWidth }) => hasWidth)) {
+  for (const { path, all, isPlacedBeside } of lines) {
+    // A length is searched for around the voltages. At each length, one gate voltage gives a gm beside a current, so
+    // the gm stays on the line where no node gives this voltage.
+    const isAtLengths = isSearched(doc, [`d:${path}L`]) && !isGiven(treeOf(doc).graph, path, 'vgs');
+    const isOne = all.length > 1 && isAtLengths;
+    const met = isOne ? all.filter((q) => !AT_ONE_GATE_BY_CURRENT.has(q)) : all;
+    if (!met.length || !isPlacedBeside(met)) continue;
     searches ??= treeOf(doc).graph.searched.flat().length;
-    const { graph } = treeOf(metByCircuit(doc, [...chosen, path]));
+    const { graph } = treeOf(metByCircuit(doc, new Map([...chosen, [path, met]])));
     const found = graph.searched.flat().length;
     // Each value that is searched for has a relation of its own.
     const isWhole = !graph.cycles.length && graph.sets.flatMap((s) => s.params).length === found;
-    if (isGiven(graph, path) && isWhole && found <= searches) chosen.push(path);
+    const isPlaced = isGiven(graph, path) || isGiven(graph, path, 'vgs');
+    if (isPlaced && isWhole && found <= searches) chosen.set(path, met);
   }
-  for (const { path, line } of lines.filter(({ hasWidth }) => !hasWidth)) {
-    const volts = [`d:${path}vds`, `d:${path}vsb`];
-    const isOpen = searchedBehind(treeOf(metByCircuit(doc, chosen)).graph, volts).length > 0;
-    if (!isOpen) continue;
-    if (line.states.id || isGiven(treeOf(metByCircuit(doc, [...chosen, path])).graph, path))
-      chosen.push(path);
+  for (const { path, all, isPlacedBeside } of lines) {
+    if (chosen.has(path) || isPlacedBeside(all)) continue;
+    const isOpen = isSearched(metByCircuit(doc, chosen), [`d:${path}vds`, `d:${path}vsb`]);
+    const met = new Map([...chosen, [path, all] as const]);
+    if (isOpen && isGiven(treeOf(metByCircuit(doc, met)).graph, path)) chosen.set(path, all);
   }
   return chosen;
 }
 
 /** Whether the circuit gives the current of the transistor at `path`. */
-const isGiven = ({ relations }: CircuitGraph, path: string): boolean =>
-  relations.some(({ kind, determines }) => kind === 'given' && determines === `d:${path}id`);
+const isGiven = ({ relations }: CircuitGraph, path: string, q = 'id'): boolean =>
+  relations.some(({ kind, determines }) => kind === 'given' && determines === `d:${path}${q}`);
 
 /** The quantities that set a transistor beside its width or its current, where several gate voltages can give them: one,
  *  or two that give the width too. */
 function atSeveralGates(line: TransistorLine): string[] {
   const set = lineSizedFrom(line);
-  const met = set.filter((q) => q !== 'W' && q !== 'id');
-  const isByCurrent = met.length === 1 && !set.includes('W');
+  const others = set.filter((q) => q !== 'W' && q !== 'id');
+  if (others.some((q) => line.states[q]?.at !== undefined)) return [];
+  const isByCurrent = others.length === 1 && !set.includes('W');
   const atOne = isByCurrent ? AT_ONE_GATE_BY_CURRENT : AT_ONE_GATE;
-  return met.every((q) => !atOne.has(q) && line.states[q]?.at === undefined) ? met : [];
+  return others.filter((q) => !atOne.has(q));
 }
 
-/** A sheet where the circuit has to meet what the lines of the transistors at `paths` state (atSeveralGates). */
-function metByCircuit(doc: LinedSheet, paths: readonly string[], path = ''): LinedSheet {
-  if (!paths.some((p) => p.startsWith(path))) return doc;
+/** A sheet where the circuit has to meet the quantities `met` of its transistors. */
+function metByCircuit(doc: LinedSheet, met: MetByCircuit, path = ''): LinedSheet {
+  if (![...met.keys()].some((p) => p.startsWith(path))) return doc;
   const required: Record<string, string> = {};
   const out = mapMembers(doc, (b) => {
     if (!isLine(b)) {
-      const below = b.doc && metByCircuit(b.doc, paths, `${path}${b.name}${PATH_SEP}`);
+      const below = b.doc && metByCircuit(b.doc, met, `${path}${b.name}${PATH_SEP}`);
       return below === b.doc ? b : { ...b, doc: below };
     }
-    if (!paths.includes(`${path}${b.name}${PATH_SEP}`)) return b;
-    const met = atSeveralGates(b);
-    for (const q of met) required[joinProvide(b.name, q)] = b.states[q]!.expr;
-    const states = Object.fromEntries(Object.entries(b.states).filter(([q]) => !met.includes(q)));
-    return { ...b, states, ...(met.length > 1 && { met }) };
+    const own = met.get(`${path}${b.name}${PATH_SEP}`);
+    if (!own) return b;
+    for (const q of own) required[joinProvide(b.name, q)] = b.states[q]!.expr;
+    const states = Object.fromEntries(Object.entries(b.states).filter(([q]) => !own.includes(q)));
+    return { ...b, states, ...(own.length > 1 && { met: own }) };
   });
   return Object.keys(required).length
     ? { ...out, required: { ...out.required, ...required } }
@@ -586,7 +600,7 @@ function metByCircuit(doc: LinedSheet, paths: readonly string[], path = ''): Lin
 }
 
 const CURRENTS_READ = new WeakMap<LinedSheet, LinedSheet>();
-const BY_CURRENT = new WeakMap<LinedSheet, readonly string[]>();
+const BY_CURRENT = new WeakMap<LinedSheet, MetByCircuit>();
 
 /** The operating points of a sheet that withPointsRead reads from their transistors although a range is typed
  *  for them, by their paths. A current is read in any case. */
