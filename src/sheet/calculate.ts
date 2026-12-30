@@ -269,7 +269,8 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
     const id = `${part}:${level}`;
     if (!steps.has(id)) {
       const of = states.get(level) ?? new Map<string, number>();
-      const given = [...(gives.get(level) ?? [])];
+      // A current that the sheet gives beside the two quantities that set a transistor has a step of its own.
+      const given = [...(gives.get(level) ?? [])].filter(([n]) => !steps.has(`d:${level}${n}`));
       steps.set(id, {
         kind: 'transistor',
         part,
@@ -291,7 +292,7 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
   /** The step that gives a quantity, with the transistors of `split` in two steps. */
   const giver = (id: string, split: ReadonlySet<string>): string => {
     const u = kind.get(id);
-    if (u?.kind !== 'device') return id;
+    if (u?.kind !== 'device' || steps.has(id)) return id;
     const name = u.name.slice(u.level.length);
     if (!split.has(u.level)) return `whole:${u.level}`;
     return states.get(u.level)?.has(name)

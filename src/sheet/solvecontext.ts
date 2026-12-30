@@ -32,6 +32,7 @@ import type { Range, Span } from './span';
 import type { Part } from './stretches';
 import type { FoundRange } from './ranges';
 import type { PointVoltages, StartIn } from './severalpoints';
+import type { Sized } from './transistor';
 import type { FoundTogether } from './together';
 
 /** What a caller asks of the solve of a sheet. */
@@ -176,7 +177,11 @@ export interface SolveContext extends Standing {
   readonly sheets: ReadonlyMap<string, OpenSheet>;
   calc: Calculation;
   /** The last calculation, which the next one starts from. Shared by the copies of one solve. */
-  readonly last: { pass?: Pass };
+  readonly last: {
+    pass?: Pass;
+    /** What the first calculation that had several transistors for a line gave of the others, by its level. */
+    others?: Map<string, NonNullable<Sized['others']>>;
+  };
   /** The evaluations left: one for each calculation of the circuit. */
   readonly budget: { left: number };
   /** Every param of the tree that is searched. */
@@ -261,7 +266,13 @@ export function evaluate(ctx: SolveContext, at: Readonly<Record<string, number>>
   ctx.budget.left--;
   const trial: Record<string, number> = {};
   for (const [id, x] of Object.entries(at)) if (!ctx.unfound.has(id)) trial[id] = x;
-  return (ctx.last.pass = ctx.calc.run(trial, ctx.last.pass));
+  const pass = (ctx.last.pass = ctx.calc.run(trial, ctx.last.pass));
+  for (const [level, { others }] of pass.sized) {
+    if (!others) continue;
+    const seen = (ctx.last.others ??= new Map());
+    if (!seen.has(level)) seen.set(level, others);
+  }
+  return pass;
 }
 
 /** `lhs - rhs` of an unknown's relation in a calculation; undefined when either side gives no finite

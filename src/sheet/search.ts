@@ -2872,8 +2872,8 @@ export function solveTree(run: Run): Solution {
     return {
       report,
       valueOf: (param) => solvedAt(at, { id: param }) ?? gates.get(param),
-      otherParts: (after) => [...otherGates(at, after), ...otherParts(on, steps, after)],
-      hasOtherGates: [...at.sized.values()].some(({ others }) => others),
+      otherParts: (after) => [...otherGates(ctx, at, after), ...otherParts(on, steps, after)],
+      hasOtherGates: otherGates(ctx, at).length > 0,
       withOthers: (others) => solutionOf({ ...on, others }, at),
       ranges: ctx.ranges,
       foundAt: (typed) => {
@@ -2911,17 +2911,19 @@ export function solveTree(run: Run): Solution {
 }
 
 /** The gate voltages of the other transistors that have what a line states, in the order in which the transistors are
- *  calculated: of those after that of `after`, or of all. */
-function otherGates({ sized }: Pass, after?: string): StartIn[] {
-  const all = [...sized].map(([level, { others }]) => ({ id: gateId(level), others }));
+ *  calculated: of those after that of `after`, or of all. A transistor that has no size, because a search failed, has
+ *  those of a trial, because the search can find a value with another one of them. */
+function otherGates(ctx: SolveContext, { sized }: Pass, after?: string): StartIn[] {
+  const all = [...sized].map(([level, { report, others }]) => ({
+    id: gateId(level),
+    gates: (report.ok ? others : ctx.last.others?.get(level))?.gates ?? [],
+  }));
   const from = all.findIndex(({ id }) => id === after);
   // The searches come after the transistors.
   if (after !== undefined && from < 0) return [];
   return all
     .slice(from + 1)
-    .flatMap(({ id, others }) =>
-      (others?.gates ?? []).map((v) => new Map([[id, [v, v] as const]])),
-    );
+    .flatMap(({ id, gates }) => gates.map((v) => new Map([[id, [v, v] as const]])));
 }
 
 /** Where the searches of a solved circuit could have landed on other values (Solution.otherParts). A voltage that

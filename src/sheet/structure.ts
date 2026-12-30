@@ -350,6 +350,10 @@ function stated(b: Builder, lv: Level, from: TransistorLine, wired?: Wired): Siz
   };
 }
 
+/** Whether two quantities set a transistor, and `q` is neither of them. */
+const isSetWithout = (q: string, bound: readonly string[]): boolean =>
+  bound.length === 2 && !bound.includes(q);
+
 /** The level whose names the line of a transistor uses for a quantity. */
 const levelOfGiven = (b: Builder, lv: Level, { states }: TransistorLine, k: string): Level =>
   b.levelAt(states[k]?.at ?? lv.path) ?? lv;
@@ -830,12 +834,18 @@ function nodes(
       ? [[id, typedIn(b, lv, line, 'id')]]
       : [];
   });
+  // Two other quantities set these transistors on their tables. Each current is then a value of its own, which the
+  // table has to give too.
+  const isSet = new Set(
+    sizings.flatMap(({ lv, bound }) => (isSetWithout('id', bound) ? [`d:${lv.path}id`] : [])),
+  );
   for (const [id, how] of [...plan.currents, ...waiting]) {
     const { kind, path, name } = partsOf(id);
     if (kind === 'component') component(id, boundOf(how));
     else {
       b.device(b.levelAt(path)!, name);
-      b.relation(`g:${path}${name}`, 'given', path, `${path}${name}`, id, boundOf(how));
+      const as = isSet.has(id) ? 'value' : 'given';
+      b.relation(`g:${path}${name}`, as, path, `${path}${name}`, id, boundOf(how));
     }
   }
   for (const [id, how] of plan.shares) {
