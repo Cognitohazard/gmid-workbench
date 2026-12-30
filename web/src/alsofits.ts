@@ -80,7 +80,8 @@ export interface AlsoFits {
   /** The quantities by which they differ, as safe HTML, and the values of each transistor, the used one first. */
   readonly columns: readonly string[];
   readonly rows: readonly (readonly string[])[];
-  /** The name, as safe HTML, and the value of two quantities that tell each other one from the used one. */
+  /** The name, as safe HTML, and the value of the quantities that tell each other one from the used one. The last one
+   *  is that of its limit (limitFor). */
   readonly short: readonly (readonly (readonly [name: string, text: string])[])[];
   /** What lies between two of them, as safe HTML. */
   readonly between?: string;
@@ -118,9 +119,11 @@ export function alsoFits(fits: readonly Fitting[], common: Common): AlsoFits {
       ...shown.map((q) => said(fit, q)),
       isByArea ? areaText(fit) : costText(fit),
     ]),
-    short: others.map((fit) =>
-      [...(main ? [main] : []), GM_ID].map((q) => [qLabel(q), said(fit, q)]),
-    ),
+    short: others.map((fit) => {
+      const { quantity } = limitFor(fit, fits, axes) ?? { quantity: GM_ID };
+      const names = new Set([...(main ? [main] : []), quantity]);
+      return [...names].map((q) => [qLabel(q), said(fit, q)]);
+    }),
     ...(isPair ? betweenThem(used, others[0], common) : {}),
   };
 }

@@ -1817,8 +1817,9 @@ are left to type. A table without V_SB needs four values. These rules hold:
   typed value exactly, the field says `A found L comes in steps, so gm/gds can't be exactly 60.` The button `require at
   least 60` makes the value a limit.
 - Another transistor with the same values stands under W as `also fits`, with the list and the button of
-  [the row in a sheet](#the-design-tab-of-a-sheet-with-a-circuit). It is a grey point on each chart. The one with the
-  smallest current × area is used.
+  [the row in a sheet](#the-design-tab-of-a-sheet-with-a-circuit). The line names its W and its gm/ID. Where the gm/ID is
+  the same, it names the quantity that `use this one` limits, for example `W 5.958 µm, V_DS 42.58 mV`. The other
+  transistor is a grey point on each chart. The one with the smallest current × area is used.
 - While L, V_DS or V_SB is open and not found yet, the charts stay at its last value.
 
 **A typed L is any length inside the table.** A length outside it is refused, and the reason names the range

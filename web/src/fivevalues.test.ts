@@ -164,7 +164,9 @@ describe('several transistors with the same typed values', () => {
     );
     expect(columns).toEqual(['g<sub>m</sub>/I<sub>D</sub>', 'W', 'V<sub>GS</sub>', 'gate area']);
     expect(rows).toHaveLength(3);
-    expect(short).toHaveLength(2);
+    // They have nearly the same gm/ID, so the gate voltage tells them apart.
+    const names = short.map((of) => of.map(([name]) => name));
+    expect(names).toEqual([1, 2].map(() => ['W', 'V<sub>GS</sub>']));
   });
 
   it('says what lies between two of them', () => {
