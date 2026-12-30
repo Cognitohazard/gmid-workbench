@@ -29,6 +29,8 @@ export {
   isFold,
   operatingPointAxis,
   pastTurnNote,
+  turnBetween,
+  type Between,
   type Stated,
 } from './points';
 

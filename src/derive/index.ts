@@ -512,3 +512,4 @@ export * from './availability';
 export * from './capacitance';
 export * from './readernotes';
 export * from './width';
+export { independentOf } from './independent';

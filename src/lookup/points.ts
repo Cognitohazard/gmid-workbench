@@ -236,21 +236,13 @@ const GIVES_WIDTH = [
 export const givesWidth = (stated: readonly string[]): string | undefined =>
   GIVES_WIDTH.find((q) => stated.includes(q));
 
-/**
- * The gate voltage of every transistor of length `L` that has the two stated values, the one with the smallest current
- * times width first. One of the two has to grow with the width.
- *
- * Fails closed: where the table has no such transistor, with the ends of what it reaches, and where it cannot calculate
- * one of the quantities.
- */
-export function gateVoltages(table: DeviceTable, L: number, stated: readonly Stated[]): number[] {
-  operatingPointAxis(table.grid, 'inverse lookup', `find ${stated.map(([q]) => q).join(' and ')}`);
+/** Two stated quantities as one curve over the gate voltage. The first one, `a`, gives the width at each gate voltage.
+ *  Dividing the second one by a power of the first one takes the width out of it, so what is left is a curve of `b` at
+ *  the width of the table. Times `scale`, it is `b` where the transistor has its `a`. */
+function ratioCurve(table: DeviceTable, slice: LengthSlice, stated: readonly Stated[]) {
   const byWidth = givesWidth(stated.map(([q]) => q));
   const [a, valueA] = stated.find(([q]) => q === byWidth)!;
   const [b, valueB] = stated.find(([q]) => q !== byWidth)!;
-  const slice = lengthSlice(table, L);
-  // The first one gives the width at each gate voltage. Dividing the second one by a power of the first one takes the
-  // width out of it, so what is left is one curve over the gate voltage, at the width of the table.
   const grows = widthPower(a)!;
   const power = widthPower(b)! / grows;
   const first = a === 'W' ? undefined : quantityCurve(table, slice, a);
@@ -261,6 +253,24 @@ export function gateVoltages(table: DeviceTable, L: number, stated: readonly Sta
           sliceColumn(table, slice.grid, b).map((y, i) => y / first[i] ** power),
         )
       : quantityCurve(table, slice, b);
+  return { a, b, valueA, valueB, grows, power, first, scale, curve };
+}
+
+/**
+ * The gate voltage of every transistor of length `L` that has the two stated values, the one with the smallest current
+ * times width first. One of the two has to grow with the width.
+ *
+ * Fails closed: where the table has no such transistor, with the ends of what it reaches, and where it cannot calculate
+ * one of the quantities.
+ */
+export function gateVoltages(table: DeviceTable, L: number, stated: readonly Stated[]): number[] {
+  operatingPointAxis(table.grid, 'inverse lookup', `find ${stated.map(([q]) => q).join(' and ')}`);
+  const slice = lengthSlice(table, L);
+  const { a, b, valueA, valueB, grows, power, first, scale, curve } = ratioCurve(
+    table,
+    slice,
+    stated,
+  );
   const x = valueB / scale;
   const ends = endsOf(curve);
   const [lo, hi] = ends.map((i) => curve[i]);
@@ -294,6 +304,43 @@ export function gateVoltages(table: DeviceTable, L: number, stated: readonly Sta
     found.sort((p, q) => size.get(p)! - size.get(q)!);
   }
   return found.map((at) => valueAt(vgs, at));
+}
+
+/** How far a stated quantity goes past its value between two transistors that both have it. */
+export interface Between {
+  readonly quantity: string;
+  /** The highest value between them, or the lowest one, with the gm/ID there. */
+  readonly value: number;
+  readonly gmId: number;
+  readonly isHigher: boolean;
+}
+
+/** What lies between two gate voltages that give the two stated values (gateVoltages): the turn of the quantity that is
+ *  not the one that gives the width. Undefined where it passes its value on the way. */
+export function turnBetween(
+  table: DeviceTable,
+  L: number,
+  stated: readonly Stated[],
+  gates: readonly [number, number],
+): Between | undefined {
+  const slice = lengthSlice(table, L);
+  const { b, valueB, scale, curve } = ratioCurve(table, slice, stated);
+  const vgs = columnOf(slice.grid, 'vgs')!;
+  const [lo, hi] = [Math.min(...gates), Math.max(...gates)];
+  const inside = curve.map((y, i) => (vgs[i] > lo && vgs[i] < hi ? y * scale : NaN));
+  const [least, most] = endsOf(inside);
+  if (least < 0) return undefined;
+  const isHigher = inside[most] - valueB > valueB - inside[least];
+  const [at, other] = isHigher ? [most, least] : [least, most];
+  // A level stretch counts as the value itself, and so does what the rounding of the table moves.
+  const past = (inside[other] - valueB) * (isHigher ? -1 : 1);
+  if (past > LEVEL * Math.abs(valueB)) return undefined;
+  return {
+    quantity: b,
+    value: inside[at],
+    gmId: quantityCurve(table, slice, 'gm_id')[at],
+    isHigher,
+  };
 }
 
 const sig3 = (v: number, unit: string): string => formatQuantity(v, unit, 3);
