@@ -25,12 +25,12 @@ import type { Limits } from './cut';
 import { axesOf, signsOf } from './forms';
 import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
 import { mostPastWeakEnd } from './tablespan';
-import type { TransistorLine } from './lines';
+import { isSwitch, type TransistorLine } from './lines';
 import { isOffAt, mostPastEnd, offFrom } from './off';
 import { diodeFolded } from './transistor';
 
 /** A voltage this close to the end of a table counts as inside it [V]. */
-const EDGE = 1e-9;
+export const EDGE = 1e-9;
 
 /** A range of a voltage wider than this many steps of the table ends at the next stored point, so that the
  *  limits read fewer points of the finer table. */
@@ -48,7 +48,7 @@ const FEW = 8;
 
 /** An axis of the finer table by the size of its voltage, from the lowest up. A table of a p-channel transistor
  *  can hold negative voltages. */
-interface Volts {
+export interface Volts {
   readonly values: Float64Array;
   /** The place in `values` of each stored point. */
   readonly stored: Int32Array;
@@ -63,7 +63,7 @@ const NO_AXIS: Volts = {
   inTable: () => 0,
 };
 
-function voltsOf(axis: PointAxis | undefined, sign: 1 | -1): Volts {
+export function voltsOf(axis: PointAxis | undefined, sign: 1 | -1): Volts {
   if (!axis || axis.values.length === 1) return NO_AXIS;
   if (sign === 1) return { values: axis.values, stored: axis.storedAt, inTable: (i) => i };
   const last = axis.values.length - 1;
@@ -75,7 +75,7 @@ function voltsOf(axis: PointAxis | undefined, sign: 1 | -1): Volts {
 }
 
 /** The last place whose value is at or below `x`, but never the last place of all. */
-function below(values: Float64Array, x: number): number {
+export function below(values: Float64Array, x: number): number {
   let [lo, hi] = [0, values.length - 1];
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
@@ -99,7 +99,7 @@ const lastOf = (values: Float64Array): number => values[values.length - 1];
 // --- the current of a table at one length ----------------------------------------------------------
 
 /** How a table holds the voltages of its transistor: the sign of V_GS and V_DS, and that of V_SB. */
-interface Signs {
+export interface Signs {
   readonly m: 1 | -1;
   readonly k: 1 | -1;
 }
@@ -128,8 +128,6 @@ class CurrentTable {
   readonly #read = new Map<number, number[]>();
   /** Where the current turns. It is found at the first use. */
   #turns?: Turns;
-  /** How far the current can be off. It is found at the first use too. */
-  #error?: CurrentError;
   /** What counts all of them. */
   readonly #held = new Held(() => this.#drop());
   /** The number of blocks along V_GS. */
@@ -161,9 +159,7 @@ class CurrentTable {
 
   /** The logarithms of the current at the stored points of V_GS, at the places `i` and `j`. */
   #logs(lines: FineLines, i: number, j: number): readonly Float64Array[] {
-    const rows = lines.logs(this.#places(i, j));
-    // The rows of a table that runs downward are turned round.
-    return this.#vgs.inTable(0) === 0 ? rows : rows.map((row) => row.slice().reverse());
+    return upward(this.#vgs, lines.logs(this.#places(i, j)));
   }
 
   /** Undefined where the table is not checked for a current that turns. Along V_DS = V_GS, the current moves as it
@@ -187,40 +183,8 @@ class CurrentTable {
   /** By how much the logarithm of the current can be off over a range. */
   #errorOver(d0: number, d1: number, b0: number, b1: number, g0: number, g1: number): number {
     if (this.whole) return this.whole.#errorOver(g0, g1, b0, b1, g0, g1);
-    let error = this.#error;
-    if (!error) {
-      this.#error = error = this.#errorInCells();
-      this.#held.grow(8 * error.numbers);
-    }
-    const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
-    const gates = [cellBelow(G, g0), cellAbove(G, g1)] as const;
-    return error.over(cellsIn(D, d0, d1), cellsIn(B, b0, b1), gates);
-  }
-
-  /** The V_DS from which on the error of the current is known. */
-  #firstVds(): number {
-    const { table } = this.#of;
-    const { values = [] } = table.grid.axes.find((a) => a.name === 'vds') ?? {};
-    const sizes = Array.from(values, Math.abs).sort((a, b) => a - b);
-    return sizes.length > 1 && sizes[0] === 0 && !readsBelowFirstStep(table) ? sizes[1] : 0;
-  }
-
-  #errorInCells(): CurrentError {
-    const { table, L } = this.#of;
-    const lines = new Map<Shift, FineLines>();
-    const linesBy = (by?: Shift): FineLines => {
-      if (!by) return this.#lines;
-      if (!lines.has(by)) lines.set(by, this.#linesOf(shifted(table, by)));
-      return lines.get(by)!;
-    };
-    return errorOf({
-      vds: this.#vds,
-      vsb: this.#vsb,
-      vgs: this.#vgs,
-      shifts: shiftsAnywhere(table, L) ?? [],
-      logs: (f, g, by) => this.#logs(linesBy(by), f, g),
-      value: (f, g, k, by) => linesBy(by).value(this.#places(f, g), this.#vgs.inTable(k)),
-    });
+    const { table, L, signs } = this.#of;
+    return tableErrors(table, L, signs).over('id', d0, d1, b0, b1, g0, g1);
   }
 
   #places(i: number, j: number): number[] {
@@ -259,7 +223,6 @@ class CurrentTable {
   #drop(): void {
     this.#read.clear();
     this.#turns = undefined;
-    this.#error = undefined;
   }
 
   /** The current at one point inside the table. */
@@ -290,7 +253,7 @@ class CurrentTable {
     if (isAbove(D, d1) || isAbove(G, g1) || isBelow(B, b0)) return Infinity;
     if (!withError) return this.#highIn(d0, d1, b0, b1, g0, g1);
     // Below the first V_DS with a known error, the current is at most the one there.
-    const first = this.#firstVds();
+    const first = firstVdsOf(this.#of.table);
     if (this.#hasVds) [d0, d1] = [Math.max(d0, first), Math.max(d1, first)];
     else [g0, g1] = [Math.max(g0, first), Math.max(g1, first)];
     const error = this.#errorOver(d0, d1, b0, b1, g0, g1);
@@ -344,7 +307,7 @@ class CurrentTable {
     const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
     if (isBelow(D, d0) || isBelow(G, g0) || isAbove(B, b1)) return 0;
     if (!withError) return this.#lowIn(d0, d1, b0, b1, g0, g1);
-    if ((this.#hasVds ? d0 : g0) < this.#firstVds()) return 0;
+    if ((this.#hasVds ? d0 : g0) < firstVdsOf(this.#of.table)) return 0;
     const error = this.#errorOver(d0, d1, b0, b1, g0, g1) + this.#bendAt(d0, b1, g0);
     return this.#lowIn(d0, d1, b0, b1, g0, g1) * Math.exp(-error);
   }
@@ -520,6 +483,101 @@ function isWide(axis: Volts, lo: number, hi: number): boolean {
   return hi - lo > WIDE * (values[stored[i + 1]] - values[stored[i]]);
 }
 
+// --- the error of a table ---------------------------------------------------------------------------
+
+/** The V_DS from which on the error of a table is known. */
+export function firstVdsOf(table: DeviceTable): number {
+  const { values = [] } = table.grid.axes.find((a) => a.name === 'vds') ?? {};
+  const sizes = Array.from(values, Math.abs).sort((a, b) => a - b);
+  return sizes.length > 1 && sizes[0] === 0 && !readsBelowFirstStep(table) ? sizes[1] : 0;
+}
+
+/** How far the columns of a table can be off at one length. The error of a column is found at its first use. */
+class TableErrors {
+  readonly #of: Pick<TableAtLength, 'table' | 'L' | 'signs'>;
+  readonly #by = new Map<string, CurrentError>();
+  readonly #held = new Held(() => this.#by.clear());
+
+  constructor(of: Pick<TableAtLength, 'table' | 'L' | 'signs'>) {
+    this.#of = of;
+  }
+
+  /** By how much the logarithm of a column, or of a ratio such as `gm/id`, can be off over ranges of V_DS, V_SB and
+   *  V_GS. */
+  over(
+    name: string,
+    d0: number,
+    d1: number,
+    b0: number,
+    b1: number,
+    g0: number,
+    g1: number,
+  ): number {
+    this.#held.use();
+    const [D, B, G] = this.#axes();
+    let error = this.#by.get(name);
+    if (!error) {
+      this.#by.set(name, (error = this.#inCells(name)));
+      this.#held.grow(8 * error.numbers);
+    }
+    const gates = [cellBelow(G, g0), cellAbove(G, g1)] as const;
+    return error.over(cellsIn(D, d0, d1), cellsIn(B, b0, b1), gates);
+  }
+
+  #known?: readonly [Volts, Volts, Volts];
+  #axes(): readonly [Volts, Volts, Volts] {
+    if (this.#known) return this.#known;
+    const { table, L, signs } = this.#of;
+    const { axes } = fineLines(table.grid, { l: L }, 'id');
+    const axis = (name: string, sign: 1 | -1): Volts =>
+      voltsOf(
+        axes.find((a) => a.name === name),
+        sign,
+      );
+    return (this.#known = [axis('vds', signs.m), axis('vsb', signs.k), axis('vgs', signs.m)]);
+  }
+
+  #inCells(name: string): CurrentError {
+    const { table, L } = this.#of;
+    const [D, B, G] = this.#axes();
+    const lines = new Map<Shift | undefined, FineLines>();
+    const linesBy = (by?: Shift): FineLines => {
+      let of = lines.get(by);
+      if (!of) {
+        const { grid } = by ? shifted(table, by) : table;
+        lines.set(by, (of = fineLines(grid, { l: L }, name)));
+      }
+      return of;
+    };
+    const has = (axis: string): boolean => linesBy().axes.some((a) => a.name === axis);
+    const [hasVds, hasVsb] = [has('vds'), has('vsb')];
+    const places = (i: number, j: number): number[] => [
+      ...(hasVds ? [D.inTable(i)] : []),
+      ...(hasVsb ? [B.inTable(j)] : []),
+    ];
+    return errorOf({
+      ...{ vds: D, vsb: B, vgs: G, shifts: shiftsAnywhere(table, L) ?? [] },
+      logs: (f, g, by) => upward(G, linesBy(by).logs(places(f, g))),
+      value: (f, g, k, by) => linesBy(by).value(places(f, g), G.inTable(k)),
+    });
+  }
+}
+
+const ERRORS = new WeakMap<DeviceTable, Map<string, TableErrors>>();
+
+export function tableErrors(table: DeviceTable, L: number, signs: Signs): TableErrors {
+  let beside = ERRORS.get(table);
+  if (!beside) ERRORS.set(table, (beside = new Map()));
+  const key = `${L} ${signs.m} ${signs.k}`;
+  let of = beside.get(key);
+  if (!of) beside.set(key, (of = new TableErrors({ table, L, signs })));
+  return of;
+}
+
+/** Rows along V_GS from its lowest size up. Those of a table that runs downward are turned round. */
+const upward = (vgs: Volts, rows: readonly Float64Array[]): readonly Float64Array[] =>
+  vgs.inTable(0) === 0 ? rows : rows.map((row) => row.slice().reverse());
+
 // --- the current of a transistor -------------------------------------------------------------------
 
 /** The currents of each table at the lengths that were read, for the next transistor of the same length. */
@@ -571,6 +629,13 @@ export interface SizedTransistor {
   readonly bothWays?: boolean;
 }
 
+/** What the line of a transistor says about the ways that it can conduct: the line of a switch that can be off
+ *  (SizedTransistor.switch), and whether its current may flow both ways. */
+export const waysOf = (line: TransistorLine): Pick<SizedTransistor, 'switch' | 'bothWays'> => ({
+  ...(isSwitch(line) && line.switchIs !== 'on' ? { switch: line } : {}),
+  ...(line.bothWays ? { bothWays: true } : {}),
+});
+
 /** The limits of the current of a transistor while each of its four nodes lies in a range. The current is
  *  positive where it flows as in normal operation: from the drain of an n-channel transistor to its source, and
  *  from the source of a p-channel one to its drain. */
@@ -598,6 +663,15 @@ export const farthestOf = (found: readonly OutsideTable[]): OutsideTable | undef
     const isBefore = Math.abs(more) <= EDGE && x.device < best!.device;
     return more > EDGE || isBefore ? x : best;
   }, undefined);
+
+/** The largest voltage of a table, 0 without one. */
+export const largestIn = (table: DeviceTable | undefined): number =>
+  Math.max(
+    0,
+    ...(table?.grid.axes ?? []).flatMap(({ name, values }) =>
+      name === 'l' ? [] : Array.from(values, Math.abs),
+    ),
+  );
 
 /** The voltage of a transistor that is the farthest outside its table while its nodes are at `at`, as the table
  *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward and its line doesn't
@@ -631,7 +705,7 @@ export function farthestOutside(
 
 /** A table as a transistor of `polarity` reads it, or undefined where it does not say which way its voltages count.
  *  The voltages of a p-channel transistor are turned round, so that it conducts as an n-channel one does. */
-function readAs(
+export function readAs(
   polarity: 'n' | 'p',
   of: Pick<TableAtLength, 'table' | 'L' | 'isChecked'>,
 ): TableAtLength | undefined {
@@ -666,6 +740,25 @@ export function movesOneWay(
   const [g0, g1] = of.gateOnSource ? [0, 0] : [g.low - s.high, g.high - s.low];
   const [d0, d1] = [Math.max(0, d.low - s.high), Math.max(0, d.high - s.low)];
   return currentTable(asked).movesOneWay(d0, d1, b0, b1, g0, g1);
+}
+
+/** The limits of the current while the voltages V_DS, V_SB and V_GS lie in ranges, for a transistor of the width of its
+ *  table. Each voltage is a size. With the limits `in-table`, only what the table holds counts. */
+export function currentOver(
+  of: Pick<SizedTransistor, 'polarity' | 'table' | 'L' | 'isDiode'>,
+  limitsBy: LimitsBy,
+): ((v: Float64Array, out: Limits) => void) | undefined {
+  const isInTable = limitsBy === 'in-table';
+  const withError = limitsBy === 'with-error';
+  const asked = readAs(of.polarity, { table: of.table, L: of.L, isChecked: !isInTable });
+  if (!asked) return undefined;
+  const forward = currentTable({ ...asked, isDiode: of.isDiode });
+  if (of.isDiode) forward.whole = currentTable(asked);
+  if (isInTable) return (v, out) => forward.within(v[0], v[1], v[2], v[3], v[4], v[5], false, out);
+  return (v, out) => {
+    out.low = forward.low(v[0], v[1], v[2], v[3], v[4], v[5], withError);
+    out.high = forward.high(v[0], v[1], v[2], v[3], v[4], v[5], withError);
+  };
 }
 
 /** The limits of the current of one transistor, or undefined where its table does not say which way its

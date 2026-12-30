@@ -3,12 +3,14 @@
 // an expression that reads `C(out)` leaves no part of the circuit out. It holds the wiring, and no table
 // and no value. Pure; zero DOM.
 
+import { isSignedByCgs, type TerminalCapacitance } from '../smallsignal/terms';
 import { blocksWithoutSheet, flatCircuit, type FlatCircuit } from './flat';
 import { originOfPart, originOfTransistor, STRUCTURE, type Origin } from './gate';
 import { isLine } from './lines';
 import { expressionSites } from './sites';
 import type { CircuitGraph } from './graph';
 import { partsOf, type Level, type SheetNames } from './meaning';
+import { hasOneSign, magnitude, minus, NoSpan, pointSpan, product, sum, type Tilted } from './span';
 import { PATH_SEP, TERMINALS, childPath, type Terminal } from './types';
 
 /** A part that adds to the capacitance of a node. Its name is its path from the top of the circuit. */
@@ -51,6 +53,27 @@ export function partsOn(flat: FlatCircuit, node: string): NodePart[] {
       : [],
   );
   return [...transistors, ...capacitors];
+}
+
+/** The capacitance of some terminals of a transistor over a range (capacitanceOn), from what gives each of its columns
+ *  there. Throws NoSpan where the sign of `cgs` is not known, and it is needed. */
+export function capacitanceOver<T extends Tilted>(
+  { terms }: TerminalCapacitance,
+  column: (name: string) => T,
+): T {
+  const signed = (name: string): T => {
+    const cgs = column('cgs').value;
+    if (!hasOneSign(cgs)) throw new NoSpan({ kind: 'sign', expr: 'cgs', values: cgs });
+    return cgs[0] < 0 ? minus(column(name)) : column(name);
+  };
+  return terms
+    .map(([name, times]) =>
+      product(
+        pointSpan(times) as Tilted as T,
+        isSignedByCgs(name) ? signed(name) : magnitude(column(name)),
+      ),
+    )
+    .reduce(sum);
 }
 
 /** The capacitances of nodes that the expressions of one sheet of a tree read: each name there, with the

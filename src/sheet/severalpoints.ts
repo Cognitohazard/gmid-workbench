@@ -1,6 +1,8 @@
 // Which operating point of a circuit a run takes, where its known sizes give several (sizedvoltages.ts). Pure;
 // zero DOM.
 
+import { nodeOfName } from '../expr';
+import { sheetOf } from './meaning';
 import type { PointVoltage } from './operatingpoints';
 import type { Range } from './span';
 
@@ -75,13 +77,21 @@ export function withPoint(
   return { points: [...points, new Map(point)], own: points.length };
 }
 
-/** The place of the point whose voltages are the nearest to `known`. */
+/** Whether a value to find is the voltage of a node, by its path. */
+export const isVoltage = (name: string): boolean =>
+  nodeOfName(name.slice(sheetOf(name).length)) !== undefined;
+
+/** How far two values of a param are apart, in volts or as a part of the value. */
+const between = (name: string, a: number, b: number): number =>
+  Math.abs(a - b) / (isVoltage(name) ? 1 : Math.max(Math.abs(a), Math.abs(b)) || 1);
+
+/** The place of the point whose values are the nearest to `known`. */
 function nearest(
   points: readonly PointVoltages[],
   known: Readonly<Record<string, number>>,
 ): number {
   const far = points.map((point) =>
-    Math.max(...[...point].map(([name, { at }]) => Math.abs(at - (known[name] ?? NaN)))),
+    Math.max(...[...point].map(([name, { at }]) => between(name, at, known[name] ?? NaN))),
   );
   return far.indexOf(Math.min(...far));
 }

@@ -643,18 +643,19 @@ function evaluateNode(
     };
   };
   const preferred = (of: readonly SheetResult[]): number[] => preferredOf(stated, of);
-  const isOneCircuit = isOneCircuitIn(stated);
+  const isSameCircuit = sameCircuitIn(stated);
   const { res, ...taken } = chosenSolution(
-    { first, resultOf, solve, leaves, supplied, withSizes, preferred, isOneCircuit },
+    { first, resultOf, solve, leaves, supplied, withSizes, preferred, isSameCircuit },
     { isHeld: opts.cornerCheck, isTrial: opts.trial, hasOne: opts.hasOne },
   );
   return { res: leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res, ...taken };
 }
 
-/** Whether two results of a sheet are one circuit with the same sizes. */
-const isOneCircuitIn =
+/** Whether two designs of a sheet are one circuit with the same sizes. */
+const sameCircuitIn =
   (doc: LinedSheet) =>
   (a: SheetResult, b: SheetResult): boolean =>
+    [a, b].every(({ items = [] }) => hasDesign(items)) &&
     isSameHardware(sizedDesign(doc, a), sizedDesign(doc, b));
 
 /** A circuit that is ready to be calculated. */
@@ -822,7 +823,8 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
       resultOf: (of) => resultOfSolution(run, undefined, of),
       solve: (parts) => solveTree({ ...run, options: { ...run.options, parts } }),
       preferred: (of) => preferredOf(stated, of),
-      isOneCircuit: isOneCircuitIn(stated),
+      leaves: (res) => leavesPoint(circuit, solvedValuesIn(res)),
+      isSameCircuit: sameCircuitIn(stated),
     },
     ({ res }) => res,
   );
@@ -1011,12 +1013,7 @@ function withFullCircuit(
       ...(repetitions ? { repetitions } : {}),
       ...(read?.refused.length ? { refused: [...read.refused] } : {}),
       ...(read?.unsized ? { unsized: read.unsized } : {}),
-      // A pair is a search inside a search, which starts from neither member's value: only a
-      // member of a larger set is held while another is searched.
-      grouped: run.circuit.graph.searched
-        .map((set) => set.filter((n) => own.includes(n)))
-        .filter((set) => set.length > 2)
-        .flat(),
+      grouped: own.filter((n) => read?.inTurn.has(n)),
     },
   };
   // With a voltage that has no value there, the full circuit is not calculated at these values.

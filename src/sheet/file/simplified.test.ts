@@ -418,44 +418,76 @@ const withValue = (file: FileSheet, values: Record<string, number>): FileSheet =
   return filled({ sheet, design: { ...design, values: { ...design.values, ...values } } });
 };
 
+/** A number that moves with the voltage of a node, and that no range of voltages has a range of. */
+const MOVING = 'noise_rms(1e-30, 1e4, 1, 1e6, 1 + V(tail))';
+
 describe('voltages that depend on one another, with drain effects ignored', () => {
   /** An amplifier of the library with a resistor at one of its inner nodes, in place of its load capacitor. */
   const loaded = (name: string, node: string): FileSheet => ({
     ...libraryFile(name),
     elements: [{ name: 'R_node', kind: 'R', between: [node, 'gnd'], value: 1e7 }],
   });
-  const telescopic = loaded('telescopic-cascode-ota', 'br');
-  const GROUP = ['V(tail)', 'V(br)', 'V(ar)'];
+  const alone = loaded('telescopic-cascode-ota', 'br');
+  /** The same with a bias that the common search can't follow. */
+  const telescopic: FileSheet = {
+    ...alone,
+    blocks: alone.blocks!.map((b) =>
+      b.name === 'cbn'
+        ? { ...b, params: { ...b.params, 'base.gm_id': `gm_id_cbn + ${MOVING}` } }
+        : b,
+    ),
+  };
+  const GROUP = ['V(tail)', 'V(br)', 'V(a)', 'V(ar)'];
   /** What the tool did not find, which the simplified circuit does not change. */
   const failed = (r: SheetResult) =>
     r.items!.filter((i) => i.status === 'failed').map((i) => [i.kind, i.name]);
 
-  it('start at the values of the simplified circuit, and settle where they do without it', () => {
-    const { r, plain } = both(telescopic);
+  it('are found together, without a start', () => {
+    const { r, plain } = both(alone);
+    expect(r.simplified).toMatchObject({
+      outcome: 'found',
+      start: { middle: [], grouped: [], settled: true },
+    });
+    expect(solvedValuesIn(r)).toEqual(solvedValuesIn(plain));
+    expect(said(r.simplified!).join(' ')).not.toMatch(/were then searched for|was kept/);
+  });
+
+  it('start at the values of the simplified circuit where the common search gives no answer', () => {
+    const { r } = both(telescopic);
     const s = r.simplified!;
     expect(s.outcome).toBe('found');
     expect(s.start).toEqual({
-      from: expect.arrayContaining([...GROUP, 'V(b)', 'V(a)']) as string[],
+      from: expect.arrayContaining([...GROUP, 'V(b)']) as string[],
       middle: [],
       grouped: GROUP,
       settled: true,
       repetitions: 4,
     });
-    expect(failed(r)).toEqual(failed(plain));
-    const [there, without] = [{ ...telescopic, ...IGNORED } as FileSheet, telescopic].map((f) =>
+    expect(failed(r)).toEqual([['requirement', 'offset-spec']]);
+    const [there, without] = [{ ...telescopic, ...IGNORED } as FileSheet, alone].map((f) =>
       solvedValuesIn(runSheet(linesOfFile(f), table, undefined, { settings })),
     );
     expect(Object.keys(without)).toEqual(expect.arrayContaining(GROUP));
     for (const [name, v] of Object.entries(there))
       expect(apart(v, without[name]), name).toBeLessThan(1e-9);
     expect(said(s)).toContain(
-      'On the full circuit, each member of a group was kept at its simplified value until it was found.',
+      'Until each was found, V(tail), V(br), V(a) and V(ar) were kept at the simplified values.',
     );
   });
 
+  it('are not found without that start, and the reason names what separates them', () => {
+    const { plain } = both(telescopic);
+    expect(plain.verdict?.verdict).toBe('undetermined');
+    const missed = plain.items!.find((i) => i.status === 'failed' && i.kind === 'search')!;
+    expect(describeItem(missed).lines.map((l) => l.replaceAll('\u00a0', ' '))).toEqual([
+      "The tool can't search for V(tail), V(br), V(a) and V(ar) together.",
+      `It can't calculate ${MOVING} over a range of values.`,
+      'With drain effects ignored, they no longer depend on each other.',
+    ]);
+  });
+
   it('start at the middle of a range where the simplified circuit puts a node past its neighbour', () => {
-    const { r, plain } = both(withValue(telescopic, { CM_dc: 1.2, 'in.gm_id': 14, L_in: 5e-7 }));
-    expect(failed(r)).toEqual(failed(plain));
+    const { r } = both(withValue(telescopic, { CM_dc: 1.2, 'in.gm_id': 14, L_in: 5e-7 }));
     const start = r.simplified!.start!;
     expect(start).toMatchObject({
       from: ['V(br)', 'V(b)'],
@@ -467,17 +499,16 @@ describe('voltages that depend on one another, with drain effects ignored', () =
       ['V(a)', 'below', 'tail'],
       ['V(ar)', 'below', 'tail'],
     ]);
-    // V(a) and V(b) are searched alone on the full circuit, so no sentence says that they were kept.
+    // V(b) is searched alone on the full circuit, so no sentence says that it was kept.
     const lines = said(r.simplified!).map((l) => l.replaceAll('\u00a0', ' '));
-    const from = lines.indexOf(
-      'On the full circuit, V(br) was kept at its simplified value until found.',
-    );
-    expect(lines.slice(from + 1, from + 6)).toEqual([
-      'On the full circuit, V(tail) and V(ar) were kept at the middle of their ranges until found.',
+    const from = lines.indexOf('So they were searched for in turn.');
+    expect(lines.slice(from - 1, from + 5)).toEqual([
+      'On the full circuit, the search for V(tail), V(br), V(a) and V(ar) together gave no answer.',
+      'So they were searched for in turn.',
+      'Until it was found, V(br) was kept at its simplified value.',
+      'Until each was found, V(tail), V(a) and V(ar) were kept at the middle of their ranges.',
       'On the simplified circuit, V(tail) is 0.557 V, above node a at 0.523 V.',
       "The full circuit's wiring puts it below that node, so it was kept at the middle of its range.",
-      'On the simplified circuit, V(ar) is 0.524 V, below node tail at 0.557 V.',
-      "The full circuit's wiring puts it above that node, so it was kept at the middle of its range.",
     ]);
   });
 
@@ -486,17 +517,15 @@ describe('voltages that depend on one another, with drain effects ignored', () =
       vds: { min: 0.2, max: 1.5, step: 0.05 },
       vsb: { min: 0, max: 1.2, step: 0.1 },
     });
-    const { r, plain } = both(telescopic, from200mV);
-    expect(failed(r)).toEqual(failed(plain));
+    const { r } = both(telescopic, from200mV);
     const s = r.simplified!;
-    expect(s.start).toMatchObject({ from: [], grouped: GROUP });
+    expect(s.start).toMatchObject({ from: [], grouped: [] });
     expect(s.start!.unsized!.map((u) => [u.device, u.outside?.quantity])).toEqual([
       ['in', 'vds'],
       ['inr', 'vds'],
     ]);
     const lines = said(s).map((l) => l.replaceAll('\u00a0', ' '));
     for (const l of [
-      'On the full circuit, each member of a group was kept at the middle of its range until found.',
       'The full circuit cannot size in and inr at these values, so its search did not start from them.',
       'At these values the full circuit cannot size transistor in.',
       'Transistor in asks for a drain-source voltage of 0.142 V.',
@@ -523,7 +552,6 @@ describe('voltages that depend on one another, with drain effects ignored', () =
       'With the declared simplifications, V(cr) and V(foldr) still read each other.',
       'Declaring drain effects ignored and V_DS held at V_GS on the sheet separates them.',
       'The engine did not search the simplified circuit.',
-      'On the full circuit, each member of a group was kept at the middle of its range until found.',
       'The full circuit is solved apart from this.',
     ]);
   });

@@ -22,6 +22,7 @@ import {
   type DidNotSettleData,
   type Item,
   type ItemRef,
+  type LimitData,
   type SearchData,
   type NoSolutionRead,
   type DesignVerdict,
@@ -629,6 +630,53 @@ group('the texts a reader sees, by the message standard', () => {
         'The tool kept out_share at 0.518 during this search.',
       ],
     });
+  });
+
+  it('values that are found together: what stopped the search, and what to type', () => {
+    const width = tail({ unknown: 'load.W', unit: 'm', range: authorRange('load.W', 1e-6, 1e-4) });
+    const share = tail({ unknown: 'V_x' });
+    const limit = (over: Partial<LimitData>): { lines: readonly string[]; fix?: string } => {
+      const text = textOf({
+        kind: 'limit',
+        data: { members: [tail(), share], limit: 'ranges', ...over },
+      });
+      return { lines: text.lines, fix: text.fixText };
+    };
+    const reached = (names: string): string =>
+      `The search for ${names} together reached its limit before it had tried every value.`;
+    expect(limit({})).toEqual({
+      lines: [reached('V_tail and V_x')],
+      fix: 'Type a range for V_tail.',
+    });
+    // A width comes before a node voltage, because a range of a voltage says what the designer accepts.
+    expect(limit({ members: [tail(), width] })).toEqual({
+      lines: [reached('V_tail and load.W')],
+      fix: 'Narrow the range of load.W.',
+    });
+    const open = tail({ unknown: 'load.W', unit: 'm' });
+    expect(limit({ members: [tail(), open] }).fix).toBe('Type a range for load.W.');
+    // A line that can't be read over a range is named, and where nothing names it, the first sentence stands alone.
+    const cannot = "The tool can't search for V_tail and V_x together.";
+    expect(limit({ limit: 'statement', expr: 'noise_rms(a, b)' })).toEqual({
+      lines: [cannot, "It can't calculate noise_rms(a, b) over a range of values."],
+      fix: undefined,
+    });
+    expect(limit({ limit: 'statement' }).lines).toEqual([cannot]);
+    // Values were found, and the sheet has no numbers there.
+    expect(limit({ limit: 'landing', at: [0.24, 0.48] })).toEqual({
+      lines: [
+        'The search found V_tail = 0.24\u00a0V and V_x = 0.48\u00a0V together.',
+        "The sheet can't be calculated at these values.",
+      ],
+      fix: undefined,
+    });
+  });
+
+  it('names four values that are found together at most', () => {
+    const members = ['a', 'b', 'c', 'd', 'e', 'f'].map((unknown) => tail({ unknown }));
+    expect(textOf({ kind: 'limit', data: { members, limit: 'ranges' } }).lines).toEqual([
+      'The search for a, b, c, d and 2 more together reached its limit before it had tried every value.',
+    ]);
   });
 
   it('links each name that is an item to that item', () => {

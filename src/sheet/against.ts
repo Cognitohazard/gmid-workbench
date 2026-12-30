@@ -41,6 +41,8 @@ export function turnedBy(cause: Cause, of: ItemRef): readonly TurnedIn[] {
         ? [untried(direction.reason)]
         : [];
     }
+    case 'no-point':
+      return cause.data.untried?.kind === 'turned' ? [untried(cause.data.untried)] : [];
     case 'did-not-settle':
       return cause.data.why.kind === 'member' ? turnedBy(cause.data.why.failure, of) : [];
     case 'not-determined':

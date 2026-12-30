@@ -3,6 +3,7 @@
 // somewhere in the stretch, it has no span, and the reason names the part.
 
 import { describe, expect, it } from 'vitest';
+import '../device';
 import { createEngine, scalarScope } from '../expr';
 import { NoSpan, reciprocal, spanOfText, type Range, type Span, type SpanReason } from './span';
 
@@ -50,6 +51,7 @@ describe('the span of an expression', () => {
     'x^2',
     'x^3 - x',
     '(x + 3)^-1.5',
+    '(x + 3)^x',
     'sqrt(x + 3)*ln(y + 12)',
     'exp(-2*x)/(1 + exp(-2*x))',
     'log10(x + 4) + atan(3*x)',
@@ -58,6 +60,10 @@ describe('the span of an expression', () => {
     'abs(x)*y',
     'dB(x + 5)',
     'min(x, y, k)',
+    'pelgrom_vos(k, y + 12, x + 3, y + 13, x + 4)',
+    'pelgrom_irel(x + 3, k, x + 3, y + 13, y + 12)',
+    'noise_rms(x + 3, y + 12, 1, 100, k)',
+    'noise_rms(y + 12, x + 3, 1, 100, 1)',
     'max(x, y)*min(x, 0.2)',
     'par(x + 4, y + 9, 2)',
     'k > 0.5 ? x : -x',
@@ -121,7 +127,15 @@ describe('the span of an expression', () => {
     });
     expect(reasonOf('sqrt(x - 0.5)', [0, 1])).toMatchObject({ kind: 'sign', expr: 'x - 0.5' });
     expect(reasonOf('par(x, 2)', [-1, 1])).toMatchObject({ kind: 'sign', expr: 'x' });
-    expect(reasonOf('2^x', [0, 1])).toMatchObject({ kind: 'no-rule', form: '^' });
+    expect(reasonOf('(x - 1)^x', [0, 1])).toMatchObject({ kind: 'sign', expr: 'x - 1' });
+    expect(reasonOf('pelgrom_vos(1, 1, 1, 1, x)', [0, 1])).toMatchObject({
+      kind: 'sign',
+      expr: 'x',
+    });
+    expect(reasonOf('noise_rms(1, 2, 1, 9, x)', [0, 1])).toMatchObject({
+      kind: 'no-rule',
+      form: 'noise_rms',
+    });
     expect(reasonOf('x + other', [0, 1])).toEqual({ kind: 'unknown-name', name: 'other' });
   });
 });

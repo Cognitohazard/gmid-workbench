@@ -234,18 +234,13 @@ test('at the width of a phone the section stays inside the page', async ({ page 
   expect(inside).toBeLessThanOrEqual(wide);
 });
 
-/** The folded cascode OTA of the library with a resistor from a cascode node to ground. The current of the
- *  resistor is no fixed part of the tail current, so three voltages depend on each other. The tool searches
- *  each of them once, and they need more. */
+/** The folded cascode OTA of the library with a cascode bias that follows an integral over the tail voltage. The
+ *  tool finds no range of an integral over a range of voltages, so its search for all of them together stops. */
 async function unsettled(page: Page) {
-  await page.addInitScript(() =>
-    localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
-  );
-  const title = 'Loaded folded cascode';
-  const ota = libraryFile('otas/folded-cascode-ota', title, ({ sheet, design }) => {
-    const load = { name: 'R_node', kind: 'R' as const, between: ['c', 'gnd'] as [string, string] };
-    sheet.elements = [...(sheet.elements ?? []), load];
-    design.values = { ...design.values, 'R_node.value': 1e8 };
+  const title = 'Moving folded cascode';
+  const ota = libraryFile('otas/folded-cascode-ota', title, ({ sheet }) => {
+    const cascode = sheet.transistors.find(({ name }) => name === 'pcasc')!;
+    cascode.gm_id = 'gm_id_casc + noise_rms(1e-30, 1e4, 1, 1e6, 1 + V(tail)/V(vdd))';
   });
   await page.goto('/');
   await page
@@ -261,42 +256,42 @@ async function unsettled(page: Page) {
   return { sp, reason, why, offer: why.locator('[data-separate]') };
 }
 
-test('where voltages do not settle, the reason offers to ignore drain effects, and Undo takes it back', async ({
+test('where voltages are not found together, the reason offers to ignore drain effects, and Undo takes it back', async ({
   page,
 }) => {
-  const { sp, why, offer } = await unsettled(page);
+  const { sp, reason, why, offer } = await unsettled(page);
   await why.locator('summary').click();
   await expect(offer).toHaveText(
     /^\s*With drain effects ignored, they no longer depend on each other\.\s+Ignore drain effects\s*$/,
   );
   // The line before it names them.
-  await expect(why).toContainText('depend on');
+  await expect(why).toContainText('V(tail), V(foldr) and V(fold)');
   await offer.getByRole('button').click();
   const section = sp.locator('[data-simplified-circuit]');
   await expect(section).toBeInViewport();
   await expect(section.getByLabel('Where drain effects are ignored')).toBeVisible();
-  // The line is gone, and the rest of the reason stays.
+  // The simplified circuit gives a start, from which the tool finds the voltages. The offset still misses.
   await expect(section).toContainText('On the simplified circuit');
   await expect(offer).toHaveCount(0);
-  await expect(why).toContainText('depend on');
+  await expect(reason.locator('.slead')).toContainText('Non-compliant at tt');
 
   await sp.getByRole('button', { name: 'Undo' }).click();
   await expect(section).toHaveText('+ ignore drain effects');
   await expect(offer).toHaveCount(1);
 });
 
-test('voltages that do not settle say why in the verdict line, and there is no map', async ({
+test('voltages that are not found together say why in the verdict line, and there is no map', async ({
   page,
 }) => {
   const { sp, reason, why } = await unsettled(page);
   await expect(reason.locator('.slead')).toHaveText(
-    /^Undetermined at tt · no value found for V\(tail\) · V\(foldr\) · V\(cr\)\s*$/,
+    /^Undetermined at tt · no value found for V\(tail\) · V\(foldr\) · V\(fold\)\s*$/,
   );
-  // The group, the passes and the last move are the detail, behind "why".
+  // What stopped the search is the detail, behind "why".
   await expect(why).toContainText(
-    'V(tail), V(foldr) and V(cr) depend on one another, and the tool could not settle them.',
+    "The tool can't search for V(tail), V(foldr) and V(fold) together.",
   );
-  await expect(why).toContainText('After one pass they still move.');
+  await expect(why).toContainText(/It can't calculate noise_rms\(.*\) over a range of values\./);
 
   // A map says where the verdict changes, so it waits for one.
   await sheetTab(sp, 'sweep');

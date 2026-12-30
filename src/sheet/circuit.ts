@@ -41,6 +41,7 @@ import {
   firstSimplification,
   joinProvide,
   sameStructure,
+  type SheetVar,
   sheetScalars,
   splitProvide,
   structureOrigin,
@@ -517,7 +518,12 @@ export function withSearches(asked: Asked): LinedSheet {
       isLine(b) || !b.doc ? b : { ...b, doc: within(b.doc, `${path}${b.name}${PATH_SEP}`) },
     );
     const others = doc.params.filter((p) => !found.some(({ name }) => name === p.name));
-    return found.length ? { ...below, params: [...others, ...found] } : below;
+    // Two sheets with one structure share the searches, and each keeps the value of its own design.
+    const own = found.map((p): SheetVar => {
+      const { inDesign } = doc.params.find(({ name }) => name === p.name) ?? {};
+      return inDesign === p.inDesign ? p : { ...p, inDesign };
+    });
+    return found.length ? { ...below, params: [...others, ...own] } : below;
   };
   const out = within(asked.doc, '');
   if (out !== asked.doc) {

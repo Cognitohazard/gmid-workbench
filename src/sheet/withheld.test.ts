@@ -260,16 +260,15 @@ describe('a failed top-level search withholds what it did not find', () => {
         },
       ),
     );
-    const inSet = (res: SheetResult) =>
+    const foundWith = (res: SheetResult) =>
       Object.fromEntries(
         (res.items ?? []).flatMap((i) =>
           i.kind === 'search' && i.status === 'ok' && i.attributes?.kind === 'search'
-            ? [[i.name, i.attributes.nested]]
+            ? [[i.name, i.attributes.foundWith]]
             : [],
         ),
       );
-    const pair = { outer: 'A', inner: 'B' };
-    expect(inSet(evaluateSheet(doc))).toEqual({ A: pair, B: pair });
+    expect(foundWith(evaluateSheet(doc))).toEqual({ A: ['B'], B: ['A'] });
   });
 
   it("says what follows from a refused param in the refusal's words, not a search's", () => {

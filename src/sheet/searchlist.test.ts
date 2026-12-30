@@ -39,7 +39,7 @@ describe('the list of what is searched together', () => {
     for (const { path, file } of library) {
       const { graph } = treeOf(readSheet(file).lines!);
       const steps = searchPlan(graph, graph.searched.flat());
-      expect(steps, path).toEqual(graph.searched.map((names) => ({ names })));
+      expect(steps, path).toEqual(graph.searched);
     }
   });
 

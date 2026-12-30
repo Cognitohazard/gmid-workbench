@@ -239,15 +239,36 @@ export function outsideAtPoint(
  */
 export function noneWithError(circuit: Circuit, { devices, nodes }: NonePart): NoPointDirection {
   const { required, unsized, isSized, isOpenAt, canHaveOne } = statedCircuit(circuit);
-  const [noLimits = gapIn(devices, isOpenAt(nodes))] = shiftsOfSized(devices).gaps.verdict;
-  const allows = noLimits ? undefined : canHaveOne(required, nodes);
-  if (allows === false) return { shown: true };
   // A width that follows from a table can be off with it.
   const [byTable] = [...unsized].find(([, at]) => at.some((w) => nodes.has(w))) ?? [];
-  const noSize = byTable === undefined ? undefined : ({ why: 'size', device: byTable } as const);
-  const gap = noLimits ?? noSize ?? (allows ? undefined : ({ why: 'limit' } as const));
+  return directionBy(devices, {
+    isOpen: isOpenAt(nodes),
+    isSized,
+    allows: () => canHaveOne(required, nodes),
+    gap: () => (byTable === undefined ? undefined : { why: 'size', device: byTable }),
+  });
+}
+
+/**
+ * What the error of the tables says of values that have no solution on the tables as they are. `allows` tells whether
+ * they can have one with the error. It is not asked where the circuit is open (`isOpen`), or where a table does not
+ * show its error. After it, another `gap` can leave the answer open where they can have one.
+ */
+export function directionBy(
+  devices: readonly Pick<NonePart['devices'][number], 'device' | 'table' | 'L' | 'bodyOnSource'>[],
+  of: {
+    readonly isOpen: boolean;
+    readonly isSized: boolean;
+    readonly allows: () => boolean | undefined;
+    readonly gap: () => ProofGap | undefined;
+  },
+): NoPointDirection {
+  const [noLimits = gapIn(devices, of.isOpen)] = shiftsOfSized(devices).gaps.verdict;
+  const allows = noLimits ? undefined : of.allows();
+  if (allows === false) return { shown: true };
+  const gap = noLimits ?? of.gap() ?? (allows ? undefined : ({ why: 'limit' } as const));
   // A design can be simulated where no search is left for a size.
-  return openByError(devices, gap ? { gap } : isSized ? { source: { simulate: 'design' } } : {});
+  return openByError(devices, gap ? { gap } : of.isSized ? { source: { simulate: 'design' } } : {});
 }
 
 /** That the error of the tables leaves open whether these transistors have an operating point. */
@@ -260,7 +281,10 @@ export const openByError = (
 };
 
 /** Why a circuit of known sizes can't be compared with the error of its tables. */
-function gapIn(devices: NonePart['devices'], isOpen: boolean): ProofGap | undefined {
+function gapIn(
+  devices: readonly Pick<NonePart['devices'][number], 'device' | 'table' | 'bodyOnSource'>[],
+  isOpen: boolean,
+): ProofGap | undefined {
   for (const { device, table, bodyOnSource } of devices) {
     const axis = lackingAxis({ table, bodyOnSource });
     if (axis) return { why: 'no-axis', axis, device };
