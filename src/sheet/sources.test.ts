@@ -515,6 +515,29 @@ describe('a node whose voltage follows from other values', () => {
     expect(res.values['V(tail)']).toBeUndefined();
   });
 
+  it('names the gm/ID of each transistor of a stack that a resistor feeds', () => {
+    /** The two diodes set V(g2), and the resistor gives the current that follows from it. */
+    const fed = (M1: number, M2: number) => {
+      const f = stack(1.2);
+      const [m1, m2] = f.transistors;
+      return calculated({
+        ...f,
+        transistors: [
+          { ...m1, gm_id: M1 },
+          { ...m2, gm_id: M2 },
+        ],
+        elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'g2'], value: 2e4 }],
+      });
+    };
+    const needs = (res: SheetResult) => Number(/V\(g2\) (\S+) V/.exec(said(res, 'V(g2)')[0])![1]);
+    const res = fed(8, 8);
+    expect(verdictOf(res)).toBe('no-operating-point');
+    expect(said(res, 'V(g2)').at(-1)).toBe('Raise gm/ID of M1 or gm/ID of M2.');
+    // Each of the two changes lowers what the stack needs.
+    expect(needs(fed(9, 8))).toBeLessThan(needs(res));
+    expect(needs(fed(8, 9))).toBeLessThan(needs(res));
+  });
+
   it('names one end where the supply is below what the node needs at least', () => {
     // Node x is above V_GS of M1 and below the supply, which leaves nothing.
     const res = calculated({

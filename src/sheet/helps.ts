@@ -82,11 +82,14 @@ function gateSetBy(
   const helps = helpsIn(circuit, searched);
   return vgsBy(part, circuit.tree).filter((by) => {
     const at = setIn(circuit, by);
-    // At one length, a gm/ID gives the V_GS by itself. A width or a gm gives it beside a current.
-    const beside = [`d:${path}L`, ...(at === 'gm_id' ? [] : [`d:${path}id`])];
-    return helps(`d:${path}${by.quantity}`, `d:${path}${at}`, [...others, ...beside]);
+    return helps(`d:${path}${by.quantity}`, `d:${path}${at}`, [...others, ...besideOf(part, at)]);
   });
 }
+
+/** What gives the V_GS of a transistor together with the quantity `at`. At one length, a gm/ID gives it by itself. A
+ *  width or a gm gives it beside a current. */
+const besideOf = (part: string, at: string): string[] =>
+  (at === 'gm_id' ? ['L'] : ['L', 'id']).map((q) => `d:${part}${PATH_SEP}${q}`);
 
 /** The quantity that such a typed value sets in this run. With fixed sizes, it is always the width. */
 const setIn = (circuit: Circuit, { quantity }: SetsGate): string =>
@@ -109,8 +112,8 @@ export function helpsStack(
       if (o.part === part) return [];
       // A V_GS that the same typed value sets gets smaller too.
       const isSame = o.by && typedAt(o.by) === typedAt(by);
-      const own = isSame ? [] : [o.by ? setIn(circuit, o.by) : 'vgs'];
-      return ['L', 'id', ...own].map((q) => `d:${o.part}${PATH_SEP}${q}`);
+      const own = o.by ? setIn(circuit, o.by) : 'vgs';
+      return [...besideOf(o.part, own), ...(isSame ? [] : [`d:${o.part}${PATH_SEP}${own}`])];
     });
     return gateSetBy(circuit, part, [...ends.map(nodeId), ...setting]);
   });
