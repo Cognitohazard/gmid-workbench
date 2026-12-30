@@ -67,8 +67,9 @@ export interface Device {
   readonly W0: number;
   /** For a transistor whose current can flow both ways. */
   readonly either?: {
-    /** The current for each metre of width, which is negative where it flows against the drawing. */
-    readonly current: (v: Volts3, out: Limits) => void;
+    /** The current for each metre of width, as drawn or with the drain and the source exchanged. V_DS is not below
+     *  zero. */
+    readonly current: (v: Volts3, isTurned: boolean, out: Limits) => void;
     /** The three voltages with the drain and the source exchanged. */
     readonly volts: readonly Poly[];
   };
@@ -126,7 +127,7 @@ export function deviceOf({ line, isDiode, isEither, W, proof, ...of }: DeviceAsk
   const current = currentOver({ polarity, table, L, isDiode }, limitsBy);
   if (!asked || !current || !table.meta.W) return stop(`no signs for ${path}`);
   return {
-    ...(isEither ? { either: eitherWay({ ...of, W }, line, limitsBy) } : {}),
+    ...(isEither ? { either: eitherWay({ ...of, W, isDiode }, line, limitsBy) } : {}),
     ...of,
     at: lengthTable(table, L, asked.signs, isDiode),
     current,
@@ -136,29 +137,39 @@ export function deviceOf({ line, isDiode, isEither, W, proof, ...of }: DeviceAsk
 
 /** What a transistor has besides, where its current can flow both ways. */
 function eitherWay(
-  { path, table, L, volts, W: known }: Pick<DeviceAsked, 'path' | 'table' | 'L' | 'volts' | 'W'>,
+  {
+    path,
+    table,
+    L,
+    volts,
+    isDiode,
+    W: known,
+  }: Pick<DeviceAsked, 'path' | 'table' | 'L' | 'volts' | 'isDiode' | 'W'>,
   line: TransistorLine,
   limitsBy: 'with-error' | 'table' | 'in-table',
 ): Device['either'] {
   const polarity = line.polarity ?? 'n';
   // A switch counts as off by the current that it has at its own width.
   const W = known !== undefined && known > 0 ? known : 1;
-  const limits = currentLimits({
-    ...{ polarity, table, W, L, limitsBy },
-    ...{ isDiode: false, gateOnSource: false, bodyOnSource: false, bodyOnDrain: false },
-    ...waysOf(line),
-  });
-  if (!limits) return stop(`no current for ${path}`);
+  // Its gate is no longer on its drain with the drain and the source exchanged.
+  const [asDrawn, turned] = [isDiode, false].map((diode) =>
+    currentLimits({
+      ...{ polarity, table, W, L, limitsBy, isDiode: diode },
+      ...{ gateOnSource: false, bodyOnSource: false, bodyOnDrain: false },
+      ...waysOf(line),
+    }),
+  );
+  if (!asDrawn || !turned) return stop(`no current for ${path}`);
   const [vds, vsb, vgs] = volts;
   const sized = (lo: number, hi: number, by: 1 | -1): Limits =>
     by > 0 ? { low: lo, high: hi } : { low: -hi, high: -lo };
   const way = polarity === 'p' ? -1 : 1;
   return {
     // The source is at 0 V here.
-    current: (v, out) => {
+    current: (v, isTurned, out) => {
       const [d, g] = [sized(v[0], v[1], way), sized(v[4], v[5], way)];
       const b = sized(v[2], v[3], way > 0 ? -1 : 1);
-      limits(d, g, { low: 0, high: 0 }, b, out);
+      (isTurned ? turned : asDrawn)(d, g, { low: 0, high: 0 }, b, out);
       out.low /= W;
       out.high /= W;
     },
@@ -263,11 +274,21 @@ export class DeviceSpans {
 
   /** The current for each metre of width of a transistor that can conduct both ways. */
   #signedCurrent(dev: Device, r: Reading): Tilted {
-    const at: Limits = { low: 0, high: 0 };
+    const at: Limits = { low: Infinity, high: -Infinity };
     // Below its table, its current is not that of the table. It stays between two limits, so its line is a flat one.
     const all = r.around ?? r;
     const isFlat = r.isClamped && this.#isBelowTable(dev, all);
-    dev.either!.current(this.volts(dev, isFlat ? all : r), at);
+    const over = isFlat ? all : r;
+    const one: Limits = { low: 0, high: 0 };
+    for (const { of, isTurned } of this.#waysOf(dev, over)) {
+      const v = this.volts(of, over);
+      if (v[0] < 0) v[0] = 0;
+      dev.either!.current(v, isTurned, one);
+      // One of the two ways can be outside the table while the other one is inside it.
+      if (!(one.low <= one.high)) continue;
+      at.low = Math.min(at.low, isTurned ? -one.high : one.low);
+      at.high = Math.max(at.high, isTurned ? -one.low : one.high);
+    }
     if (!(at.low <= at.high)) throw new NoValue();
     if (!r.isClamped || isFlat) return { value: [at.low, at.high], slope: [] };
     const both = this.#bothWays(dev, r, (of, isTurned) => {
@@ -280,10 +301,12 @@ export class DeviceSpans {
   /** The ways that a transistor can conduct over some ranges: as drawn, and with the drain and the source exchanged. */
   #waysOf(dev: Device, r: Reading): { readonly of: Device; readonly isTurned: boolean }[] {
     const { either, ...own } = dev;
+    // The table of a diode-connected transistor holds V_DS at V_GS, which is not so with the two nodes exchanged.
+    const turned = { ...own, at: own.at.whole };
     const [least, most] = this.volts(dev, r);
     return [
       ...(most >= 0 ? [{ of: own, isTurned: false }] : []),
-      ...(least < 0 ? [{ of: { ...own, volts: either!.volts }, isTurned: true }] : []),
+      ...(least < 0 ? [{ of: { ...turned, volts: either!.volts }, isTurned: true }] : []),
     ];
   }
 
@@ -337,13 +360,14 @@ export class DeviceSpans {
   #columnWithError(dev: Device, name: string, v: Volts3, out: Float64Array): Tilted {
     const { at } = dev;
     this.#heldIn(dev, v);
-    const error = at.errorOver(name, v);
+    const { hasError } = this.proof!;
+    const error = hasError || at.reach(v) !== 'inside' ? at.errorOver(name, v) : 0;
     if (error === undefined) {
       const most = name === 'gm:id' ? mostGmId(dev) : Infinity;
       return { value: [at.isPositive(name, v) ? 0 : -Infinity, most], slope: [] };
     }
     at.limits(name, v, out);
-    const by = this.proof!.hasError ? error : 0;
+    const by = hasError ? error : 0;
     return { value: times([out[0], out[1]], [Math.exp(-by), Math.exp(by)]), slope: [] };
   }
 

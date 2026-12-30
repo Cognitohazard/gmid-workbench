@@ -9,6 +9,7 @@ import { currentTermOf, nodeRules, type NodeCurrent } from './balances';
 import {
   currentLimits,
   type CurrentLimits,
+  largestIn,
   type LimitsBy,
   type Range,
   type SizedTransistor,
@@ -32,7 +33,6 @@ import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './graph';
 import { followersOf, pulledUp } from './sources';
-import type { DeviceTable } from '../types';
 import { nodesOn, GROUND, type DeviceNodes } from './types';
 
 /** The voltage of a node at an operating point, with the narrow range that holds it. */
@@ -432,15 +432,6 @@ function sourceRange(
     open: new Set([...open].filter((w) => forms.has(w))),
   };
 }
-
-/** The largest voltage of a table, 0 without one. */
-const largestIn = (table: DeviceTable | undefined): number =>
-  Math.max(
-    0,
-    ...(table?.grid.axes ?? []).flatMap(({ name, values }) =>
-      name === 'l' ? [] : Array.from(values, Math.abs),
-    ),
-  );
 
 /** Gives a form as the places of its values in a list of them. */
 const placeIn =

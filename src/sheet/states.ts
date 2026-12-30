@@ -19,7 +19,7 @@ import type {
   AgainstPath,
   CurrentPath,
 } from './types';
-import type { ProofDirection, TableErrorReason } from './proof';
+import type { UntriedReason, ProofDirection, TableErrorReason } from './proof';
 import type { NoRoom } from './ranges';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
@@ -592,6 +592,8 @@ export interface NoPointData {
   /** There is none where each transistor is inside its table. This voltage of a transistor lies outside its table
    *  at a place where a solution is not ruled out. */
   readonly outside?: OutsideTable;
+  /** Where a solution can lie all the same, because the tool did not search there. */
+  readonly untried?: UntriedReason;
   /** Another part of the circuit has its voltages. */
   readonly othersFound?: true;
 }

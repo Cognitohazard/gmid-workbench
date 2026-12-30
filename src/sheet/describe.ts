@@ -115,7 +115,13 @@ import { endEntryNotWellFormed, isProof } from './verdict';
 import { incompleteOn } from './states';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
-import type { ProofDirection, ProofGap, ProofReason, TableErrorReason } from './proof';
+import type {
+  UntriedReason,
+  ProofDirection,
+  ProofGap,
+  ProofReason,
+  TableErrorReason,
+} from './proof';
 import type { StatementPlace } from './relations';
 import type { NoMeanings } from './meaning';
 import { isRatio } from './laws';
@@ -1341,8 +1347,14 @@ const hintOf = (source: ErrorSource | undefined): Line | undefined =>
 
 /** What the circuit or a table leaves open, so that a search over the physical range is no proof. Any other gap
  *  in a proof is not for the designer to know. */
-function openReasonLines(d: SearchData, r: ProofReason): Line[] {
-  if (r.kind === 'table-error') return tableErrorLines(d, r);
+const openReasonLines = (d: SearchData, r: ProofReason): Line[] =>
+  r.kind === 'table-error'
+    ? tableErrorLines(d, r)
+    : r.kind === 'free-node' || r.kind === 'turned'
+      ? untriedLines(r)
+      : [];
+
+function untriedLines(r: UntriedReason): Line[] {
   if (r.kind === 'turned')
     return [
       r.flows
@@ -1350,7 +1362,6 @@ function openReasonLines(d: SearchData, r: ProofReason): Line[] {
         : t`The current of ${partName(r.device)} may also flow the other way, and that was not tried.`,
       t`To try ${r.flows?.isOneWay ? 'the other way' : 'both ways'}, ${bothWaysText([r])}.`,
     ];
-  if (r.kind !== 'free-node') return [];
   const by = r.source;
   const what =
     r.part !== undefined
@@ -1428,7 +1439,7 @@ const heldText = (of: readonly HeldValue[], is: 'at' | '=' = 'at'): Line =>
 /** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
  *  than the names of all of them. */
 function noPointText(d: NoPointData): Line[] {
-  const { members, direction, range, held = [], past, outside, othersFound, widths } = d;
+  const { members, direction, range, held = [], past, outside, othersFound, widths, untried } = d;
   const names = shortened(members.map(unknownName));
   if (!range) {
     if (outside)
@@ -1444,7 +1455,11 @@ function noPointText(d: NoPointData): Line[] {
         : t`KCL and the lines of the sheet have no solution for ${andLines(names)} together.`,
       ...rangesLines(members),
       ...(widths ? [widthsLine(widths)] : []),
-      ...(direction?.shown || isTyped ? [] : allowedLines(direction?.reason)),
+      ...(untried
+        ? untriedLines(untried)
+        : direction?.shown || isTyped
+          ? []
+          : allowedLines(direction?.reason)),
     ];
   }
   const [low, high] = range.map((v) => quantityText(v, 'V'));

@@ -4,16 +4,24 @@
 
 import { nodeOfName } from '../expr';
 import type { OutsideTable } from '../types';
+import { turnedAt } from './against';
 import { asStated, type Circuit } from './circuit';
 import { conditionsOf, WIDTHS, type ConditionDevice, type NoConditions } from './conditions';
-import { farthestOf, farthestOutside, firstVdsOf } from './currentspan';
+import {
+  farthestOf,
+  farthestOutside,
+  firstVdsOf,
+  largestIn,
+  waysOf,
+  type SizedTransistor,
+} from './currentspan';
 import { partsLeft, solutionsOf, type Box, type CutOptions } from './cut';
 import { boundsIn } from './directions';
 import { flatCircuit, polarityOf, wireAt } from './flat';
 import { readersIn } from './graph';
 import { isLine, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
-import type { ProofGap } from './proof';
+import type { ProofGap, UntriedReason } from './proof';
 import type { PointVoltages } from './severalpoints';
 import { directionBy } from './sizedvoltages';
 import { evaluate, readsSome, type SolveContext, type Unknown } from './solvecontext';
@@ -31,8 +39,10 @@ const CUT: CutOptions = { narrow: 20e-6, finest: 1e-8, most: 400_000 };
  *  by less. */
 const AROUND = 1e-9;
 
-/** How far past the known voltages a node can lie that only gates connect to [V]. */
-const PAST = 1;
+/** How far past the sources a node can lie that only gates connect to, because no current keeps it between them [V].
+ *  Further out, each of its transistors is far outside its table. */
+const pastSources = ({ levels }: Circuit): number =>
+  1 + Math.max(0, ...[...levels.values()].map(({ table }) => largestIn(table)));
 
 /** Every set of values that was found. */
 export interface FoundTogether {
@@ -148,6 +158,7 @@ export function valuesTogether(
   if (known) return known;
   const voltages = numbers.flatMap(([id, x]) => (id.startsWith('n:') ? (x ?? []) : []));
   const [low, high] = [Math.min(0, ...voltages), Math.max(0, ...voltages)];
+  const past = pastSources(circuit);
   const conditions = conditionsOf(circuit, [...members.keys()], {
     numberOf,
     isOut: (id) => waits.has(id),
@@ -155,7 +166,7 @@ export function valuesTogether(
       const u = members.get(id);
       return u ? ranges.of(u) : ranges.calculated?.get(id);
     },
-    nodeRange: (isGate) => (isGate ? [low - PAST, high + PAST] : [low, high]),
+    nodeRange: (isGate) => (isGate ? [low - past, high + past] : [low, high]),
     ...(without ? { without } : {}),
   });
   if ('why' in conditions) return conditions;
@@ -183,7 +194,7 @@ export function valuesTogether(
 }
 
 /** A transistor in the conditions, with its name and its channel. */
-interface NamedDevice extends ConditionDevice {
+interface NamedDevice extends ConditionDevice, Pick<SizedTransistor, 'switch' | 'bothWays'> {
   readonly device: string;
   readonly polarity: 'n' | 'p';
 }
@@ -193,10 +204,13 @@ const PROOF: Pick<CutOptions, 'narrow' | 'most'> = { narrow: 1e-3, most: 400_000
 
 /** The most places that a proof reads. The first ones can be on the end of a table. */
 const SOME = 8;
+/** The same where one place of another kind among them counts. */
+const MANY = 64;
 
 /**
  * What a failed search for params together (valuesTogether) shows. They have no values with the error of the tables
- * either, or this error can give them some, or they can have some where a transistor is outside its table.
+ * either, or this error can give them some, or they can have some where a transistor is outside its table or conducts
+ * against its drawing.
  *
  * Everything that a table gave is open again here, with its error. So the voltages that were found before are among
  * the values to find. The direction of a current counts only where the typed values show it. Empty where a param is no
@@ -206,11 +220,12 @@ export function noneTogether(
   ctx: SolveContext,
   names: readonly string[],
   later: readonly string[],
-): Pick<NoPointData, 'direction' | 'outside' | 'widths'> {
+): Pick<NoPointData, 'direction' | 'outside' | 'untried' | 'widths'> {
   const { circuit } = ctx.run;
   const { members, waits } = groupOf(ctx, names, later);
   if ([...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
   const { isSized, isOpenAt, range } = statedCircuit(circuit);
+  const past = pastSources(circuit);
   const bounds = boundsIn(circuit);
   const problemWith = (hasOutside: boolean, hasError = true) =>
     conditionsOf(circuit, [...members.keys()], {
@@ -220,7 +235,7 @@ export function noneTogether(
       },
       isOut: (id) => waits.has(id),
       rangeOf: (id) => (members.has(id) ? range : undefined),
-      nodeRange: () => range,
+      nodeRange: (isGate) => (isGate ? [range[0] - past, range[1] + past] : range),
       currentIn: bounds.of,
       proof: { hasOutside, hasError },
     });
@@ -230,11 +245,17 @@ export function noneTogether(
     const read = conditions.devices.find(({ path }) => path === device.at.path);
     const { name, on } = device;
     return read
-      ? [{ ...read, device: name, polarity: polarityOf(device), bodyOnSource: on.b === on.s }]
+      ? [
+          {
+            ...{ ...read, device: name, polarity: polarityOf(device), bodyOnSource: on.b === on.s },
+            ...waysOf(device.line),
+          },
+        ]
       : [];
   });
   const nodes = conditions.names.flatMap((id) => (id.startsWith('n:') ? [id.slice(2)] : []));
   let outside: OutsideTable | undefined;
+  let untried: UntriedReason | undefined;
   let gap: ProofGap | undefined;
   const direction = directionBy(devices, {
     isOpen: isOpenAt(new Set(nodes)),
@@ -243,11 +264,15 @@ export function noneTogether(
     allows: () => {
       const all = partsLeft(conditions.problem, PROOF, SOME);
       if (!all.parts.length) return all.isAll ? false : undefined;
-      // Past the end of a table, the tables as they are can already hold what the search looks for.
+      // The search showed that the tables as they are hold nothing where each transistor is inside its table and conducts
+      // as it is drawn. They can already hold a solution elsewhere.
       const asTheyAre = problemWith(true, false);
       if ('why' in asTheyAre) return undefined;
-      outside = outsideAt(devices, partsLeft(asTheyAre.problem, PROOF, SOME).parts);
-      if (outside) return undefined;
+      const now = partsLeft(asTheyAre.problem, PROOF, MANY);
+      outside = outsideAt(devices, now.parts);
+      const turned = turnedIn(devices, now.parts);
+      if (turned !== undefined) untried = { kind: 'turned', ...turnedAt(circuit.tree, turned) };
+      if (outside || untried) return undefined;
       const inside = problemWith(false);
       if ('why' in inside) return undefined;
       const { parts, isAll } = partsLeft(inside.problem, PROOF, SOME);
@@ -257,6 +282,7 @@ export function noneTogether(
     },
   });
   if (outside) return { outside };
+  if (untried) return { untried };
   const widths = conditions.names.flatMap((id) => {
     const { kind, path, name } = partsOf(id);
     return kind === 'device' && name === 'W' ? [blockPath(path)] : [];
@@ -264,21 +290,34 @@ export function noneTogether(
   return { direction, ...(widths.length ? { widths: { devices: widths, range: WIDTHS } } : {}) };
 }
 
-/** That a transistor is below the first stored V_DS of its table at each of the `places`, where the table does not show
- *  its error. */
+/** That each of the `places` reaches below the first stored V_DS of a transistor, where its table does not show its
+ *  error. */
 function belowFirstStep(
   devices: readonly NamedDevice[],
   places: readonly Box[],
 ): ProofGap | undefined {
   const below = places.map((place) => {
     const at = middleOf(place);
-    return devices.find(({ table, voltsAt }) => Math.abs(voltsAt(at)[0]) < firstVdsOf(table));
+    return devices.find(({ table, voltsAt }) => {
+      const first = firstVdsOf(table);
+      return first > 0 && Math.abs(voltsAt(at)[0]) < first + PROOF.narrow;
+    });
   });
   const [first] = below;
   if (!first || below.includes(undefined)) return undefined;
   const { device, table } = first;
   return { why: 'first-step', axis: 'vds', step: firstVdsOf(table), devices: [device] };
 }
+
+/** A transistor that conducts against its drawing at one of the `places`, by its path. */
+const turnedIn = (devices: readonly NamedDevice[], places: readonly Box[]): string | undefined => {
+  for (const at of places.map(middleOf))
+    for (const { device, polarity, voltsAt, bothWays, ...of } of devices) {
+      const vds = (polarity === 'p' ? -1 : 1) * voltsAt(at)[0];
+      if (!bothWays && !of.switch && vds < -PROOF.narrow) return device;
+    }
+  return undefined;
+};
 
 const middleOf = ({ low, high }: Box): Float64Array => low.map((x, i) => (x + high[i]) / 2);
 

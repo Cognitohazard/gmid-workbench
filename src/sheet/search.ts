@@ -62,7 +62,7 @@ import {
   unknownBlock,
 } from './report';
 import { type Origin, undeterminedBy, type StructureGates } from './gate';
-import type { ProofDirection, ProofReason } from './proof';
+import type { UntriedReason, ProofDirection, ProofReason } from './proof';
 import {
   isInRegions,
   noSolutionCause,
@@ -810,7 +810,7 @@ function freeNodeOf(
   ctx: SolveContext,
   { p, range: { wires = [], wiring } }: Unknown,
   sourcesHold = true,
-): Extract<ProofReason, { kind: 'free-node' | 'turned' }> | undefined {
+): UntriedReason | undefined {
   if (!wiring || ctx.run.repeats) return undefined;
   const pass = anyPass(ctx);
   const { levels, top } = ctx.run.circuit.tree;
@@ -843,6 +843,19 @@ function freeNodeOf(
     return { kind: 'free-node', name: p.name, wire: namesAt(top).node(wire), side, ...what };
   }
   return undefined;
+}
+
+/** Voltages that have no solution together, with the node that can lie outside the range that was searched. That is no
+ *  proof then. Where the error of the tables already allows a solution, that is the reason (proofOfSearch). */
+function ifKept(
+  ctx: SolveContext,
+  members: readonly Unknown[],
+  cause: Extract<Cause, { kind: 'no-point' }>,
+): Cause {
+  const { direction, ...data } = cause.data;
+  if (!direction || (!direction.shown && !direction.reason.gap)) return cause;
+  const [untried] = members.flatMap((u) => freeNodeOf(ctx, u) ?? []);
+  return untried ? { ...cause, data: { ...data, untried } } : cause;
 }
 
 /** The current of each source that no searched value moves. A source whose current the error of the tables can
@@ -2508,6 +2521,7 @@ function runSteps(ctx: SolveContext, steps: Steps): Pass {
         const stop = missed.isOpen ? stopInRanges(ctx, members, missed.at) : undefined;
         return failAll(ctx, names, (...of): Cause => {
           const cause = missed.causeOf(...of);
+          if (cause.kind === 'no-point') return ifKept(ctx, members, cause);
           if (cause.kind !== 'limit') return cause;
           const { by, declared } = separationOf(members);
           const separated = {

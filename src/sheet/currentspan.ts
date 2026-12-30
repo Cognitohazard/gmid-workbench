@@ -664,6 +664,15 @@ export const farthestOf = (found: readonly OutsideTable[]): OutsideTable | undef
     return more > EDGE || isBefore ? x : best;
   }, undefined);
 
+/** The largest voltage of a table, 0 without one. */
+export const largestIn = (table: DeviceTable | undefined): number =>
+  Math.max(
+    0,
+    ...(table?.grid.axes ?? []).flatMap(({ name, values }) =>
+      name === 'l' ? [] : Array.from(values, Math.abs),
+    ),
+  );
+
 /** The voltage of a transistor that is the farthest outside its table while its nodes are at `at`, as the table
  *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward and its line doesn't
  *  allow that. For one that conducts both ways, the voltages are those of its channel. The V_GS of a switch that is

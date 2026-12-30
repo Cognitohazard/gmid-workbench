@@ -550,7 +550,7 @@ class Cutter {
       if (now === before) continue;
       for (const t of this.#termsOf[x]) this.#read(t, lo, hi, this.#low, this.#high);
       if (!this.#sumsOf[x].every((sum) => this.#canBeZero(sum))) return false;
-      if (now > (1 - LITTLE) * before) continue;
+      if (!(now <= (1 - LITTLE) * before)) continue;
       if (!this.#invert(this.#sumsOf[x], lo, hi)) return false;
       for (const y of this.#beside[x]) if (this.#isTried[y]) waiting.add(y);
     }

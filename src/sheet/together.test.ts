@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { withColumns } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { numbersOf } from '../grid/column';
+import { lineText, verdictReason } from './describe';
 import { evaluateSheet } from './eval';
 import { linesOfFile } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
@@ -55,12 +56,14 @@ describe('voltages that depend on one another', () => {
 });
 
 describe('a gm that no width can give', () => {
+  const withStep = (step: number) =>
+    generateEkvDevice({
+      lengths: [5e-7],
+      vds: { min: 0, max: 1.8, step },
+      vsb: { min: 0, max: 0.9, step: 0.1 },
+    });
   // A wider M2 has a smaller V_DS, so its gm rises towards 8.39 mS at V_DS = 0. The table is off by 0.2 % there.
-  const real = generateEkvDevice({
-    lengths: [5e-7],
-    vds: { min: 0, max: 1.8, step: 0.025 },
-    vsb: { min: 0, max: 0.9, step: 0.1 },
-  });
+  const real = withStep(0.025);
   it.each([
     [8.28e-3, 'compliant'],
     [8.41e-3, 'borderline'],
@@ -72,6 +75,16 @@ describe('a gm that no width can give', () => {
       real,
     );
     expect(res.verdict?.verdict).toBe(reads);
+  });
+
+  it('proves nothing where the table does not show its error', () => {
+    // With this table, only a V_DS below its first one is left.
+    const lines = linesOfFile({ formatVersion: 3, title: 't', ...threeInSeries(2e-2) });
+    const { verdict, warnings } = evaluateSheet(lines, withStep(0.1));
+    expect(verdict?.verdict).toBe('undetermined');
+    expect(warnings.map(({ message }) => message).join()).toContain(
+      'is read below the first stored drain-source voltage of',
+    );
   });
 });
 
@@ -283,6 +296,52 @@ describe('a transistor below another one, with a resistor as the load', () => {
   });
 });
 
+describe('voltages with no solution in their ranges', () => {
+  const real = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0, max: 1.8, step: 0.025 },
+    vsb: { min: 0, max: 1.8, step: 0.1 },
+  });
+  const of = (sheet: Partial<FileSheet>): readonly [verdict: string | undefined, why: string] => {
+    const lines = linesOfFile({ formatVersion: 3, title: 't', ...sheet });
+    const { verdict, items = [] } = evaluateSheet(lines, real);
+    const why = verdict ? verdictReason(verdict, items).map(lineText).join(' ') : '';
+    return [verdict?.verdict, why.replace(/\u00a0/g, ' ')];
+  };
+
+  it('can have one where a gate that nothing holds lies above the supply', () => {
+    // At V(in) = 0.706 V, the gds of M1 and the distance of the input from 0.9 V give a P of 100.
+    const [verdict, why] = of({
+      params: [width('W1')],
+      imposed: { vdd: 0.6, in: 'find' },
+      transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 'W1', region: 'none' }],
+      elements: [ohms('RL', 'vdd', 'out', 1e3)],
+      equations: [{ name: 'P', expr: 'M1.gds*1e6 + ((V(in) - 0.9)/0.02)^2' }],
+      required: { 'M1.gm': 2e-4, P: 100 },
+    });
+    expect(verdict).toBe('undetermined');
+    expect(why).toContain('A solution can then have V(in) outside the range that was searched.');
+  });
+
+  it('can have one where a diode conducts against its drawing', () => {
+    // The leakage of M2 flows from the higher node `in`, through M1 and RL.
+    const [verdict, why] = of({
+      imposed: { vdd: 1.8 },
+      transistors: [
+        { ...wired('M1', 'n', 'mid mid out gnd'), L: 5e-7, W: 5e-6, region: 'none' },
+        { ...wired('M2', 'n', 'mid mid in gnd'), L: 5e-7, W: 1e-3, region: 'none' },
+      ],
+      elements: [
+        ohms('RA', 'vdd', 'in', 1e5),
+        ohms('RG', 'in', 'mid', 1e11),
+        ohms('RL', 'out', 'gnd', 1e6),
+      ],
+    });
+    expect(verdict).toBe('undetermined');
+    expect(why).toContain('To try the other way, swap the drain and the source of M2.');
+  });
+});
+
 describe('a gm and a gds that set the width and the gate voltage', () => {
   const stage = (gds: number, W1: FileParam = width('W1')): SheetResult =>
     run({
@@ -310,12 +369,11 @@ describe('a gm and a gds that set the width and the gate voltage', () => {
     );
   });
 
-  it('prove nothing where the table does not show its error', () => {
-    // Only a V_DS below the first one of the table comes close to this gds.
+  it('prove nothing where they have no solution, because the input can lie past the supplies', () => {
     const { verdict, warnings } = stage(1e-6);
     expect(verdict?.verdict).toBe('undetermined');
     expect(warnings.map(({ message }) => message).join()).toContain(
-      'is read below the first stored drain-source voltage of',
+      'Nothing in the circuit stops node in from going',
     );
   });
 });

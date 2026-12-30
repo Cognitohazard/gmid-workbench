@@ -10,6 +10,10 @@ import type { PastEnd } from './tablespan';
 /** That the error of the table leaves a proof open. */
 export type TableErrorReason = Extract<ProofReason, { kind: 'table-error' }>;
 
+/** Where a root can lie that was not searched for: at a node outside the voltages that were tried, or where a
+ *  transistor carries its current against its drawing. */
+export type UntriedReason = Extract<ProofReason, { kind: 'free-node' | 'turned' }>;
+
 /** Why a proof was not compared with the error of the tables. */
 export type ProofGap =
   | TableErrorGap

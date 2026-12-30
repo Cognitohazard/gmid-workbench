@@ -143,7 +143,14 @@ describe('a design with an open width', () => {
 });
 
 describe('the terms of the conditions', () => {
-  it.each(CASES)('hold at each point in their ranges, with %s', (_, sheet) => {
+  it.each([
+    ...CASES,
+    // V(a) is far below V(out), so the current of the diode flows from its source to its drain.
+    [
+      'a diode that conducts backward',
+      inSeries({}, [placed('M4', 'n', 'a a out gnd', { W: 1e-2 })]),
+    ],
+  ] as const)('hold at each point in their ranges, with %s', (_, sheet) => {
     // No width gives this gm, so there are the terms of a proof too.
     const { transistors = [], ...all } = sheet;
     const beyond = transistors.map((t) => (t.name === 'M2' ? { ...t, gm: 0.1 } : t));
