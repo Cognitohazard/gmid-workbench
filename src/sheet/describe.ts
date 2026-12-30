@@ -1256,6 +1256,9 @@ function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line 
     const { out, needs = [] } = past;
     return pastTableFix([out, ...needs], needs, isWiderBetter(d.helps, out));
   }
+  // Its table has no such V_SB, however far the search is from its law there.
+  const body = d.ends[closestEnd(law, d)].steppedOutside;
+  if (body && needsOtherBody(body)) return furtherTableFix(body);
   if (d.range.from === 'table')
     return d.ends.includes(closestPoint(law, d)) ? beyondTable(d) : undefined;
   const why = d.direction?.shown === false ? d.direction.reason : undefined;
@@ -3611,7 +3614,7 @@ function pastTableFix(
   const other = reads.find((d) => !isVoltage(d));
   return other
     ? outsideFix(other, transistorRef(other.device))
-    : furtherTableFix(reads[0], needs, isWider);
+    : furtherTableFix(reads.find(needsOtherBody) ?? reads[0], needs, isWider);
 }
 
 /** Whether a wider transistor makes a search end inside its table: its W is typed, and its V_GS follows from its
@@ -3626,13 +3629,13 @@ function furtherTableFix(
   needs: readonly OutsideTable[] = [],
   isWider = false,
 ): Line {
+  if (needsOtherBody(out)) return otherBodyFix(out.device, tableTo(out, []));
   // A table holds the voltages down to 0 V, and none on the other side.
   const within = needs
     .filter(isVoltage)
     .map((x) => (isPastZero(x) ? { ...x, asked: 0 } : x))
     .filter(({ asked, held }) => asked < held[0] || asked > held[1]);
   const load = tableTo(out, within);
-  if (needsOtherBody(out)) return otherBodyFix(out.device, load);
   // At the same current, a wider transistor needs a smaller V_GS.
   return isWider && out.quantity === 'vgs' && !isBelow(out)
     ? t`Make ${partLink(out.device)} wider, or ${load}.`

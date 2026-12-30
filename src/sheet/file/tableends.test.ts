@@ -7,6 +7,9 @@ import type { DeviceTable } from '../../types';
 import { briefLine, evaluateSheet, findingsOf, lineText, textOf, type FindingText } from '..';
 import { wired } from './circuits.fixtures';
 import { endVerdict } from '../items';
+import { designOf, LIBRARY } from '../library.fixtures';
+import { runCondition } from '../../corners';
+import { deviceOf, devices, TYPICAL } from '../../corners/conditions.fixtures';
 import { linesOfFile } from './file.fixtures';
 import type { FileSheet } from './form';
 
@@ -247,5 +250,30 @@ describe('a transistor outside its table', () => {
     expect(findingsOf(verdict).map(({ text }) => plain(lineText(briefLine(text.brief!))))).toEqual([
       'V_DS of M1 over 1.8 V, the end of its table',
     ]);
+  });
+});
+
+describe('a transistor whose current flows against its drawing', () => {
+  const path = 'mirrors-bias/cascode-current-mirror';
+  /** The hints of the cascode mirror with one transistor drawn upside down, and its body on `body` or on its source. */
+  const hintsWith = (name: string, body?: string): (string | undefined)[] => {
+    const file = structuredClone(LIBRARY.get(path)!);
+    const transistors = file.transistors!.map((t) =>
+      t.name === name
+        ? { ...t, d: t.s, s: t.d, b: body ?? t.d, bidirectional: true, region: 'none' as const }
+        : t,
+    );
+    const lines = linesOfFile({ ...file, transistors }, designOf(path));
+    const { result } = runCondition(lines, devices.n, TYPICAL, deviceOf);
+    return findingsOf(result!.verdict!, result!.items).map((f) =>
+      plain(f.text.fix && lineText(f.text.fix)),
+    );
+  };
+
+  it.each(['out', 'out_casc'])('can have the body of %s on another node', (name) => {
+    expect(hintsWith(name)).toEqual([
+      `Connect the body of ${name} to another node, or load a table that goes below V_SB = 0 V.`,
+    ]);
+    expect(hintsWith(name, 'gnd')).toEqual([]);
   });
 });
