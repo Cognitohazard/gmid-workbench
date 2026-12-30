@@ -7,7 +7,7 @@
 // region is outside it over the whole stretch, because no design that satisfies the sheet lies there.
 // Pure; zero DOM.
 
-import { derivedFrom } from '../derive';
+import { throughAnEnd, widthInvariant } from '../derive';
 import { AXIS_DEFAULT_BIAS, FINGERS, OTHER_END } from '../namespace';
 import type { DeviceTable } from '../types';
 import { capacitanceOver } from './capacitance';
@@ -27,7 +27,6 @@ import {
   type Range,
   type Span,
 } from './span';
-import { widthInvariant } from './meaning';
 import { isOffAt } from './off';
 import {
   tableSpans,
@@ -145,9 +144,6 @@ interface StatedSpans {
   readonly isStated: (quantity: string) => boolean;
   readonly stated: (quantity: string) => Span;
 }
-
-/** Whether a quantity is one of the drain or of the source, or is defined through one. */
-const throughAnEnd = derivedFrom([...OTHER_END.keys()]);
 
 /** A circuit over a stretch, with a span for each of the searched values that are known (`seeds`). What
  *  waits on another searched value has none. A quantity is calculated when something asks for it. Where
@@ -344,8 +340,13 @@ export class SpanPass {
     const { isStated, stated, isExchanged } = channel;
     const L = stated('L');
     const by = placedBy(step);
-    if (!by || L.value[0] !== L.value[1])
-      throw new NoSpan<StretchReason>({ kind: 'no-rule', device, quantity: by ? 'l' : 'vgs' });
+    const isPlaced = by !== undefined && !by.pair;
+    if (!isPlaced || L.value[0] !== L.value[1])
+      throw new NoSpan<StretchReason>({
+        kind: 'no-rule',
+        device,
+        quantity: isPlaced ? 'l' : 'vgs',
+      });
     const over = (a: Span, b: Span, expr: string): Span => {
       const q = quotient(a, b);
       if (!q) throw new NoSpan<StretchReason>({ kind: 'sign', expr, values: b.value });

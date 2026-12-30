@@ -470,32 +470,30 @@ function withoutNumber(pair: Pair, path: EntryPath): Pair {
       param.value === undefined ? pair : inSheet(pair, [...paramAt!, 'value'], undefined);
     return inDesign(from, address, others);
   }
-  if (list === 'required') return withoutStatement(pair, path);
-  if (list === 'transistors' && key !== 'L') {
-    // The range stays where the transistor still needs a quantity, because a number comes back to this one.
-    const free = withoutStatement(pair, path);
-    const isOwn = (place: StatementPlace): boolean =>
-      place.list === list && place.name === at(sheet, [list, name, 'name']) && place.key !== 'L';
-    return isLeftIn(free, isOwn) ? inDesign(free, address, others) : free;
-  }
+  if (list === 'required' || (list === 'transistors' && key !== 'L'))
+    return inDesign(withoutStatement(pair, path), address, others);
   if (list === 'imposed') {
     // The inputs of a pair stay together, and a node that has no other voltage stays held. Only the number is
     // left to set then.
     if (hasFollowers(pair, String(name)))
       return inDesign(inSheet(pair, path, null), address, others);
     const free = withoutStatement(pair, path);
-    if (!isLeftIn(free, (place) => place.list === list && place.name === name)) return free;
-    return inDesign(inSheet(pair, path, null), address, others);
+    const isLeft = isOpenNode(free, String(name));
+    return inDesign(isLeft ? inSheet(pair, path, null) : free, address, others);
   }
   const from = by === undefined ? pair : inSheet(pair, path, undefined);
   return { ...from, design: withHeld(design, address, others) };
 }
 
-/** Whether one of these places of the sheet itself is left to set. */
-function isLeftIn({ sheet, design }: Pair, isOne: (place: StatementPlace) => boolean): boolean {
+/** Whether nothing gives the voltage that a node of the sheet itself has from outside. */
+function isOpenNode({ sheet, design }: Pair, node: string): boolean {
   const { lines } = readSheet(sheet, design);
+  if (!lines) return false;
+  const { left, oneTerminal } = countStatements(lines);
   return (
-    !!lines && countStatements(lines).left.some(({ at: place }) => !place.sheet && isOne(place))
+    left.some(
+      ({ at: { sheet: block, list, name } }) => !block && list === 'imposed' && name === node,
+    ) || oneTerminal.some(({ wires }) => wires?.[0] === node)
   );
 }
 

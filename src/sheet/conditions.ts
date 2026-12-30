@@ -12,7 +12,8 @@
 // relations are the conditions on them. Each one is a sum that is zero at a solution. Pure; zero DOM.
 
 import { parse, type ExprNode } from '../expr';
-import { BASE_KEYS, PER_WIDTH_KEYS } from '../namespace';
+import { widthInvariant } from '../derive';
+import { BASE_KEYS, FINGERS, PER_WIDTH_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import { asStated, type Circuit } from './circuit';
 import type { OpenValue, Problem, Sum, Term, Terms } from './cut';
@@ -23,10 +24,11 @@ import {
   ln,
   NotWritten,
   NoValue,
-  SELECTORS,
+  placingCurve,
   stop,
   VOLTAGES,
   type Device,
+  type PlacingCurve,
   type ProofReading,
   type Reading,
 } from './devicespan';
@@ -46,7 +48,7 @@ import {
 } from './linear';
 import { waysOf } from './currentspan';
 import { flowsEitherWay, type LinedSheet } from './lines';
-import { partsOf } from './meaning';
+import { COORDINATES, partsOf } from './meaning';
 import { axisDirection } from './forms';
 import { placedBy } from './transistor';
 import { capacitanceOver } from './capacitance';
@@ -119,7 +121,7 @@ const ROUNDING = 1e-9;
 const FOUND_TO = 1e-5;
 
 /** The quantities of a transistor that are positive while it conducts. */
-const POSITIVE: ReadonlySet<string> = new Set(['id', 'W', 'gm', 'gds', 'gm_id', 'id_w']);
+const POSITIVE: ReadonlySet<string> = new Set(['id', 'W', 'gm', 'gds', 'gm_id', 'id_w', 'gm_gds']);
 
 /** A product of powers, as a line of logarithms: `k` and `of` times each logarithm. */
 interface Logs {
@@ -155,13 +157,42 @@ function overStraight({ k, of }: Straight, { low, high }: Reading): Range {
 
 /** Thrown with the id of a relation that the others already hold in it. */
 class SaysNothing extends Error {}
-const RELATIONS = new WeakMap<LinedSheet, Relations>();
-function relationsIn({ top }: Circuit): Relations {
-  const sheet = asStated(top.at as LinedSheet);
-  let all = RELATIONS.get(sheet);
-  if (!all) RELATIONS.set(sheet, (all = new Relations(sheet)));
-  return all;
+
+/** The relations of a sheet, with those of its tables as the conditions read them. */
+interface Read {
+  readonly all: Relations;
+  readonly tables: readonly Relation[];
 }
+const READ = new WeakMap<LinedSheet, Read>();
+function readIn({ top }: Circuit): Read {
+  const sheet = asStated(top.at as LinedSheet);
+  let read = READ.get(sheet);
+  if (!read) {
+    const all = new Relations(sheet);
+    READ.set(sheet, (read = { all, tables: tablesIn(all) }));
+  }
+  return read;
+}
+
+/** What the table of each transistor gives, as a column or a definition of it says it: each quantity at the voltages, and
+ *  at the width where it grows with this. The count has ratios to the current in their place (Relations.table). */
+const tablesIn = ({ quantities, idle }: Relations): Relation[] =>
+  [...quantities].flatMap(([lv, all]) => {
+    const of = (q: string): string => `d:${lv.path}${q}`;
+    const isIdle = idle.has(lv);
+    const read = new Set([...all].flatMap((q) => (q === 'gm_gds' ? [q, 'gm', 'gds'] : [q])));
+    return [...read].flatMap((q): Relation[] => {
+      if (q === 'gm_gds')
+        return [{ id: `t:${of(q)}`, reads: [q, 'gm', 'gds'].map(of), gives: [of(q)] }];
+      if (q !== 'id' && COORDINATES.includes(q)) return [];
+      const grows = widthInvariant(q) ? [] : ['W'];
+      const gives = q === 'gm' && !isIdle ? ['gm', 'gm_id', 'id'] : [q, ...grows];
+      const isProduct = q === FINGERS || (!isIdle && q === 'gm') || (isIdle && q === 'id');
+      const point = q === 'gm_id' ? ['L', 'vgs'] : ['L', ...VOLTAGES];
+      const reads = [...(isIdle && q === 'id' ? ['id'] : gives), ...(isProduct ? [] : point)];
+      return [{ id: `t:${of(q)}`, reads: reads.map(of), gives: gives.map(of) }];
+    });
+  });
 
 /** Why values can't be found together, with the expression that can't be read over a range where it is one. */
 export interface NoConditions {
@@ -191,6 +222,7 @@ export function conditionsOf(
 
 class Writer {
   readonly #all: Relations;
+  readonly #tables: readonly Relation[];
   readonly known: Known;
   readonly #numbers = new Map<string, number | undefined>();
   /** Each unknown that a relation gives as a sum of others. */
@@ -233,7 +265,7 @@ class Writer {
     readonly without: ReadonlySet<string>,
   ) {
     this.known = known;
-    this.#all = relationsIn(circuit);
+    ({ all: this.#all, tables: this.#tables } = readIn(circuit));
     const { numberOf } = known;
     this.known = {
       ...known,
@@ -383,7 +415,8 @@ class Writer {
   /** The relations that the asked values follow from. */
   #needed(): Relation[] {
     const { laws, algebra, statements, known, absent, unread } = this.#all;
-    const all = [...laws, ...algebra, ...statements, ...known].filter(
+    const ofCircuit = laws.filter(({ id }) => !id.startsWith('t:'));
+    const all = [...ofCircuit, ...this.#tables, ...algebra, ...statements, ...known].filter(
       ({ id }) => !absent.has(id) && !unread.has(id) && !this.without.has(id),
     );
     const open = all.flatMap((r) => {
@@ -589,7 +622,7 @@ class Writer {
     };
     const products = new Map<Row, Logs>();
     const productIn = ({ r, form }: Row): Logs | undefined => {
-      const table = /^t:(d:(.*?))(gm|id_w|vstar)$/.exec(r.id);
+      const table = /^t:(d:(.*?))(gm|id_w|vstar|gm_gds)$/.exec(r.id);
       const id = (q: string) => `${table![1]}${q}`;
       const of = (...powers: [string, number][]): Logs => this.#ratioOf(powers);
       const [, level, read] = /^t:d:(.*?)(id|gm_id)$/.exec(r.id) ?? [];
@@ -614,8 +647,9 @@ class Writer {
         return { ...all, k: all.k - (v.value[0] + v.value[1]) / 2 };
       }
       if (table?.[3] === 'gm') return of([id('gm'), 1], [id('gm_id'), -1], [id('id'), -1]);
+      if (table?.[3] === 'gm_gds') return of([id('gm_gds'), 1], [id('gds'), 1], [id('gm'), -1]);
       if (table?.[3] === 'id_w') return of([id('id_w'), 1], [id('W'), 1], [id('id'), -1]);
-      if (table?.[3] === 'vstar' && this.#placing(table[2]) !== 'vstar') {
+      if (table?.[3] === 'vstar' && this.#placing(table[2])?.quantity !== 'vstar') {
         const all = of([id('vstar'), 1], [id('gm_id'), 1]);
         return { ...all, k: all.k - Math.LN2 };
       }
@@ -716,7 +750,7 @@ class Writer {
       const W = `d:${of}W`;
       const dev = this.#device(of);
       const isProduct = name === 'gm' || name === 'id_w' || name === 'vstar';
-      if (isProduct && !dev.either && this.#placing(of) !== name)
+      if (isProduct && !dev.either && this.#placing(of)?.quantity !== name)
         return stop(`${r.id} is no product`);
       if (name === 'id' && !dev.either) {
         const size = this.known.numberOf(W)! / dev.W0;
@@ -740,13 +774,18 @@ class Writer {
         continue;
       }
       const read = (r: Reading): Tilted => this.#spans.quantity(dev, name, r);
+      const beside = dev.by?.quantity === name ? dev.by.beside : undefined;
       const reads = [
         ...this.#readsOf(dev.volts),
+        ...(beside === undefined ? [] : [`d:${of}${beside}`]),
         ...(PER_WIDTH_KEYS.has(name) || !isIntrinsic(name) ? [W] : []),
         ...(isIntrinsic(name) || BASE_KEYS.has(name) || dev.either ? [] : [`d:${of}id`]),
       ];
       const isColumn =
-        !dev.either && PER_WIDTH_KEYS.has(name) && dev.table.grid.quantities.has(name);
+        !dev.either &&
+        beside === undefined &&
+        PER_WIDTH_KEYS.has(name) &&
+        dev.table.grid.quantities.has(name);
       const given = { reads, of: read, ...(isColumn ? { column: [dev, name] as const } : {}) };
       if (this.known.numberOf(id) === undefined && !isTaken(id)) {
         this.#given.set(id, given);
@@ -853,9 +892,9 @@ class Writer {
 
   // --- transistors ----------------------------------------------------------------------------------
 
-  /** The quantity on whose own curve the sheet places the operating point of a transistor, or undefined where it reads
-   *  the table at its voltages, or by its current or its gm for each metre of width. */
-  #placing(path: string): string | undefined {
+  /** The curve on which the sheet places the operating point of a transistor, or undefined where it reads the table at
+   *  its voltages, or a column of it such as its current for each metre of width. */
+  #placing(path: string): PlacingCurve | undefined {
     if (!this.#states.size)
       for (const { kind, level, about } of this.circuit.graph.relations)
         if (kind === 'given')
@@ -866,8 +905,10 @@ class Writer {
               0,
             ),
           );
-    const by = placedBy({ states: this.#states.get(path) ?? new Map() })?.quantity;
-    return by !== undefined && Object.hasOwn(SELECTORS, by) ? by : undefined;
+    const by = placedBy({ states: this.#states.get(path) ?? new Map() });
+    const table = this.circuit.levels.get(path)?.table;
+    if (!by || !table || by.ratio?.includes('W')) return undefined;
+    return placingCurve(table, by.pair ?? [by.quantity]);
   }
 
   /** Whether the current of a transistor can flow both ways, or it can be off below its table, which its width shows. A

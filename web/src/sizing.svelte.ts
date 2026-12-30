@@ -1,20 +1,20 @@
 // The sizing of one transistor in the Viewer: what the designer typed, the size and the point that
-// follow from it, and what the table says about both. The fields (SizingFields.svelte) show it, and
-// the charts draw its point and its length. All numbers come from the core.
+// follow from it (fivevalues.ts), and what the table says about both. The fields (SizingFields.svelte)
+// show it, and the charts draw its point and its length. All numbers come from the core.
 //
 // Call once during component init (it registers $effect).
 
 import {
   availabilityOf,
+  BIAS_AXES,
   conditionOf,
   deriveColumn,
   fallbackMessage,
   fixTable,
   formatEng,
   formatQuantity,
+  independentOf,
   integratedNoise,
-  LookupError,
-  LookupRangeError,
   metaScalars,
   numbersOf,
   mismatch,
@@ -24,8 +24,9 @@ import {
   parseEng,
   parseSI,
   PER_WIDTH_KEYS,
-  sizeableLengths,
+  sheetFile,
   sizeDevice,
+  SIZING_QUANTITIES,
   SIZER_READOUT,
   sizingTableErrors,
   sameLength,
@@ -37,50 +38,51 @@ import {
   unavailableText,
   UNIT_SPACE,
   widthCopies,
+  widthInvariant,
   type AnyTable,
   type DeviceTable,
   type SizeResult,
 } from '@gmid/mostab-core';
+import { untrack } from 'svelte';
+import { alsoFits, limitFor, saidValue, unitIn } from './alsofits';
 import { markedNoiseLabel } from './approx';
 import { outsideText } from './correct';
-import { LENGTH_AXIS, reduceForSizing, sizingBias, SWEEP_AXIS } from './dashboard';
+import { GM_ID, LENGTH_AXIS, reduceForSizing, sizingBias, SWEEP_AXIS } from './dashboard';
 import { commitEng, fieldText, markInvalid } from './eng';
 import type { ErrorMark } from './errorHost.svelte';
 import { errorText, estimateLine, gapText, reasonHtml } from './errortext';
+import {
+  compared,
+  fiveValues,
+  placeAxes,
+  valueIn,
+  valuesNeeded,
+  type Fit,
+  type FiveValues,
+  type Limit,
+  type Problem,
+} from './fivevalues';
+import { weakHint, type RowHint } from './hints';
 import { axisUnit, qLabel } from './labels';
 import { lengthNote, storedLengths } from './lengthnote';
+import { isGivenBy } from './quantities';
 import { loadJSON, saveJSON, SIZER_KEY } from './storage';
 
-// The quantities that can be typed: any two of {gm/ID, fT, gm/gds} × {ID, gm, W}. The first three are
-// operating-point selectors. Each pins vgs by itself, whatever the width. The others set the scale. So
-// a target such as "fT ≥ 5 GHz" is typed directly, and gm/ID follows. They carry the names of the
-// core's bind keys, so the typed text, the stored text and the query of sizeDevice agree. It is a
-// subset of the core's BINDABLE: av0 is the same expression as gm/gds, V* follows from gm/ID by hand,
-// and vgs ties a gate to another device, which this view does not have.
-export const BIND_FIELDS = ['gm_id', 'ft', 'gm_gds', 'id', 'gm', 'W'] as const;
-export type BindKey = (typeof BIND_FIELDS)[number];
-const isBindKey = (k: string): k is BindKey => (BIND_FIELDS as readonly string[]).includes(k);
+/** The quantities that always have a row, beside the length and the voltages. Any other one of the table can be added. */
+export const OWN_ROWS = ['gm_id', 'id', 'W', 'vgs', 'vdsat', 'gm', 'ft', 'gm_gds', 'id_w'] as const;
 
-/** The unit beside each field. */
-export const BIND_UNIT: Record<BindKey, string> = {
-  gm_id: 'S/A',
-  ft: 'Hz',
-  gm_gds: 'V/V',
-  id: 'A',
-  gm: 'S',
-  W: 'm',
-};
+/** The unit beside a field. gm/ID is a transconductance for each ampere there. */
+export const fieldUnit = (q: string): string => (q === GM_ID ? 'S/A' : unitIn(q));
 /** The unit that a value is written with: gm/ID is written as a plain number, never with a prefix. */
-const writtenUnit = (k: string): string =>
-  k === 'gm_id' ? '1/V' : isBindKey(k) ? BIND_UNIT[k] : '';
-/** A value of one of the six quantities as its field shows it. */
-export const bindText = (k: BindKey, v: number): string => fieldText(v, writtenUnit(k));
+const writtenUnit = (q: string): string => (q === GM_ID ? '1/V' : unitIn(q));
+/** A value of a quantity as its field shows it. */
+export const valueInField = (q: string, v: number): string => fieldText(v, writtenUnit(q));
 
 export type FieldState = 'typed' | 'bad' | 'solved' | 'open';
 
-/** Where a sentence about the result stands: at a field, at the end of the values of the point, or
- *  with the noise. */
-type NotePlace = BindKey | 'point' | 'noise';
+/** Where a sentence about the result stands: at the field of a quantity, at the end of the values of the
+ *  point, or with the noise. */
+type NotePlace = string;
 
 // Field text is read with SI prefixes and may end in the field's unit: "10 µA", "10u", "8 M" (mega),
 // "8 m" (milli). Empty is no value. Text that cannot be read is no value either, and reasonOf says why.
@@ -106,11 +108,22 @@ export const understood = (text: string, unit: string): string => {
   const v = parseNum(text, unit);
   return v === undefined ? text : fieldText(v, unit);
 };
-/** The same for one of the six quantities. */
-export const understoodBind = (k: BindKey, text: string): string => {
-  const v = parseNum(text, BIND_UNIT[k]);
-  return v === undefined ? text : bindText(k, v);
-};
+
+const LIMIT_SIGN = /^\s*[<>≤≥=]/;
+/** What a text such as `>= 60` asks of a quantity. Undefined where it is not a limit, or not a whole one. */
+function limitIn(text: string, unit: string): Limit | undefined {
+  if (!LIMIT_SIGN.test(text)) return undefined;
+  const read = sheetFile.readRequirement(`x ${text}`);
+  if ('refused' in read || read.limit === undefined || read.op === '==') return undefined;
+  const v = parseNum(read.limit, unit);
+  return v === undefined ? undefined : read.op === '>=' ? { min: v } : { max: v };
+}
+/** Why the text of a field is neither a value nor a limit. */
+export function refusalOf(text: string, q: string): string | undefined {
+  if (!LIMIT_SIGN.test(text)) return reasonOf(text, fieldUnit(q));
+  const isLimit = limitIn(text, fieldUnit(q)) !== undefined;
+  return isLimit || text.trim().length <= 2 ? undefined : 'Write a limit as >= or <= and a number.';
+}
 
 // The matching coefficients are PDK constants. Their fields take the usual units (mV·µm, %·µm), and the
 // core takes SI (V·m, ·m). One factor each way: UI = SI × K, SI = UI ÷ K.
@@ -144,6 +157,19 @@ export interface SheetPoint {
   readonly vgs?: number;
   readonly W?: number;
   readonly gm_id?: number;
+}
+
+const namesIn = (saved: unknown): string[] =>
+  Array.isArray(saved) ? saved.filter((q) => typeof q === 'string' && isKnownQuantity(q)) : [];
+const isKnownQuantity = (q: string): boolean =>
+  SIZING_QUANTITIES.includes(q) || [LENGTH_AXIS, ...BIAS_AXES].includes(q);
+function limitsIn(saved: unknown): Record<string, Limit> {
+  const isEnd = (v: unknown): boolean => v === undefined || Number.isFinite(v);
+  return Object.fromEntries(
+    Object.entries((saved ?? {}) as Record<string, Limit | null>).flatMap(([q, limit]) =>
+      isKnownQuantity(q) && limit && isEnd(limit.min) && isEnd(limit.max) ? [[q, limit]] : [],
+    ),
+  );
 }
 
 export type Sizing = ReturnType<typeof createSizing>;
@@ -180,21 +206,32 @@ export function createSizing(o: {
       return text;
     }
   };
-  const bind: Record<BindKey, string> = $state(
+  /** The other quantities that are saved with a text. */
+  const savedNames = Object.keys(saved ?? {}).filter(
+    (k) => SIZING_QUANTITIES.includes(k) && !(OWN_ROWS as readonly string[]).includes(k),
+  );
+  const text: Record<string, string> = $state(
     Object.fromEntries(
-      BIND_FIELDS.map((k) => {
+      [...OWN_ROWS, ...savedNames].map((k) => {
         const unit = writtenUnit(k);
         // 'gmId' is the name an earlier build stored gm/ID under.
-        return [k, restored(k, k === 'gm_id' ? restored('gmId', '', unit) : '', unit)];
+        return [k, restored(k, k === GM_ID ? restored('gmId', '', unit) : '', unit)];
       }),
-    ) as Record<BindKey, string>,
+    ),
   );
+  /** The least and the greatest value that the designer accepts of a quantity. */
+  let limits = $state.raw<Record<string, Limit>>(limitsIn(saved?.limits));
+  /** The rows that the designer added. */
+  let added = $state.raw<string[]>(namesIn(saved?.rows));
+  /** The length and the voltages whose value the designer released. */
+  let released = $state.raw<string[]>(namesIn(saved?.open));
   let flo = $state(restored('flo', '1', 'Hz'));
   let fhi = $state(restored('fhi', '1 G', 'Hz'));
 
   // ── The length. Any length inside the table can be typed. A typed length stays when the table
   // changes, and a table that does not reach it is read at its shortest length, which the field says.
   const lengths = $derived(head.grid.axes.find((a) => a.name === LENGTH_AXIS)?.values);
+  /** The typed length, or the last one that the tool read, where it is released. */
   let typedL = $state(typeof saved?.L === 'number' ? saved.L : undefined);
   /** `v` where this table reaches it, on the stored length where it is one but for rounding. */
   const reached = (v: number): number | undefined => {
@@ -203,10 +240,13 @@ export function createSizing(o: {
     if (near !== undefined) return near;
     return v > lengths[0] && v < lengths[lengths.length - 1] ? v : undefined;
   };
-  const L = $derived.by(() => {
+  const ownL = $derived(
+    (typedL === undefined ? undefined : reached(typedL)) ?? lengths?.[0] ?? NaN,
+  );
+  const L = $derived.by((): number => {
     const of = o.of?.();
     if (of) return (of.L === undefined ? undefined : reached(of.L)) ?? NaN;
-    return (typedL === undefined ? undefined : reached(typedL)) ?? lengths?.[0] ?? NaN;
+    return five?.at[LENGTH_AXIS] ?? ownL;
   });
   const outsideL = (v: number): string =>
     outsideText(
@@ -214,7 +254,11 @@ export function createSizing(o: {
       { unit: 'm' },
     );
   const lNote = $derived(
-    !o.of?.() && typedL !== undefined && lengths?.length && reached(typedL) === undefined
+    !o.of?.() &&
+      !released.includes(LENGTH_AXIS) &&
+      typedL !== undefined &&
+      lengths?.length &&
+      reached(typedL) === undefined
       ? `${outsideL(typedL)} The transistor is read at ${formatQuantity(L, 'm')}.`
       : undefined,
   );
@@ -223,29 +267,56 @@ export function createSizing(o: {
     const around = storedAround([head], L);
     return around && { text: lengthNote({ length: L }), stored: storedLengths(around) };
   });
+  /** Takes the value of the field of a length or a voltage: a number, a limit, or nothing. */
+  function commitAxis(axis: string, el: HTMLInputElement): void {
+    const limit = limitIn(el.value, axisUnit(axis));
+    if (limit) {
+      setLimit(axis, limit);
+      release(axis);
+      el.value = '';
+    } else if (axis === LENGTH_AXIS) commitL(el);
+    else commitBias(axis, el);
+  }
   function commitL(el: HTMLInputElement): void {
     commitEng(
       el,
-      L,
+      released.includes(LENGTH_AXIS) ? undefined : L,
       (v) => {
-        if (v === null || !lengths) return;
-        const at = reached(v);
-        if (at !== undefined) typedL = at;
-        else markInvalid(el, `${outsideL(v)} It is still ${formatQuantity(L, 'm')}.`);
+        if (v === null) return release(LENGTH_AXIS);
+        const at = lengths && reached(v);
+        if (at !== undefined) useL(at);
+        else if (lengths) {
+          const now = released.includes(LENGTH_AXIS)
+            ? ''
+            : ` It is still ${formatQuantity(L, 'm')}.`;
+          markInvalid(el, `${outsideL(v)}${now}`);
+        }
       },
-      false,
+      true,
       'm',
     );
+  }
+  function useL(length: number): void {
+    typedL = length;
+    released = released.filter((a) => a !== LENGTH_AXIS);
   }
 
   // Only what the designer typed is stored. The coefficients and the noise corner come from each device.
   $effect(() => {
-    saveJSON(SIZER_KEY, { ...bind, flo, fhi, L: typedL, si: true });
+    saveJSON(SIZER_KEY, {
+      ...text,
+      ...{ flo, fhi, L: typedL, si: true },
+      ...{ limits, rows: added, open: released },
+    });
   });
 
   // ── The bias: every axis except the length and vgs, each at the value the charts read. A value past an
   // end of the table is read at that end, and the field says so.
-  const fixed = $derived(sizingBias(head, o.bias()));
+  const held = $derived(sizingBias(head, o.bias()));
+  const fixed = $derived.by((): Record<string, number> => {
+    if (o.of?.() || !five) return held;
+    return Object.fromEntries(Object.entries(five.at).filter(([axis]) => axis !== LENGTH_AXIS));
+  });
   /** The value of an axis, vgs too, which the charts along another axis are held at. */
   const biasAt = (axis: string): number | undefined => fixed[axis] ?? o.bias()[axis];
   const clamps = $state<Record<string, { typed: number; at: number }>>({});
@@ -254,7 +325,7 @@ export function createSizing(o: {
   function biasNote(axis: string): string | undefined {
     const c = clamps[axis];
     const held = head.grid.axes.find((a) => a.name === axis)?.values;
-    if (!c || !held || biasAt(axis) !== c.at) return undefined;
+    if (!c || !held || biasAt(axis) !== c.at || released.includes(axis)) return undefined;
     if (c.typed >= held[0] && c.typed <= held[held.length - 1]) return undefined;
     const unit = axisUnit(axis);
     return (
@@ -267,8 +338,9 @@ export function createSizing(o: {
     const unit = axisUnit(axis);
     commitEng(
       el,
-      biasAt(axis),
+      released.includes(axis) ? undefined : biasAt(axis),
       (v) => {
+        if (v === null) release(axis);
         if (v === null || !held) return;
         const at = Math.min(Math.max(v, held[0]), held[held.length - 1]);
         // Committing the value that the field was moved to, as it reads there, keeps the note.
@@ -276,112 +348,215 @@ export function createSizing(o: {
         const same = was !== undefined && Math.abs(v - was.at) < 1e-9;
         if (!same) clamps[axis] = { typed: v, at };
         o.bias()[axis] = same ? was.at : at;
+        released = released.filter((a) => a !== axis);
         el.value = fieldText(at, unit);
       },
-      false,
+      axis !== SWEEP_AXIS,
       unit,
     );
+  }
+
+  // ── What is typed. Five values fix a transistor, and what follows from the typed ones takes no typing.
+  const axes = $derived(placeAxes(head));
+  const isGiven = (q: string): boolean => isGivenBy(head, q);
+  /** The quantities with a row, without the length and the voltages. */
+  const rows = $derived([...OWN_ROWS, ...added].filter((q) => (q === 'vdsat' ? isGiven(q) : true)));
+  const numbers = $derived(
+    Object.fromEntries(rows.map((q) => [q, parseNum(text[q] ?? '', fieldUnit(q))])),
+  );
+  /** The quantities whose typed number counts. A table with less axes than the one before can fix with less. */
+  const typed = $derived(
+    independentOf(
+      [
+        ...axes.filter((a) => !released.includes(a)),
+        ...rows.filter((q) => numbers[q] !== undefined && isGiven(q)),
+      ],
+      axes,
+    ),
+  );
+  /** The typed values as text, so the transistor is calculated only when one of them changes. */
+  const values = $derived(
+    JSON.stringify(
+      typed.map((q) => [q, numbers[q] ?? (q === LENGTH_AXIS ? ownL : held[q])] as const),
+    ),
+  );
+  const five = $derived.by((): FiveValues | undefined => {
+    const t = o.table();
+    if (o.of?.() || !t || !lengths) return undefined;
+    const of = Object.fromEntries(JSON.parse(values) as [string, number][]);
+    // A value that is released stays where the charts were, until the others give it.
+    const last = untrack(() => ({ ...held, [LENGTH_AXIS]: ownL }));
+    return fiveValues(t, { values: of, limits }, last);
+  });
+  // A value that was found is where the charts stay when it is no longer found.
+  $effect(() => {
+    if (!five?.found) return;
+    const { axis } = five.found;
+    const v = five.at[axis];
+    untrack(() => {
+      if (axis === LENGTH_AXIS) typedL = v;
+      else if (o.bias()[axis] !== v) o.bias()[axis] = v;
+    });
+  });
+  const left = $derived(five?.left ?? valuesNeeded(axes) - typed.length);
+  const isFixed = (q: string): boolean =>
+    five?.isFixed(q) ?? independentOf([...typed, q], axes).length === typed.length;
+  /** The state of a field. What the typed values fix is worked out, and takes no typing until one is released. */
+  const stateOf = (q: string): FieldState => {
+    if (typed.includes(q)) return sizing.outside?.key === q ? 'bad' : 'typed';
+    // A quantity that the table has no value for sets nothing.
+    if (isFixed(q) || !(axes.includes(q) || isGiven(q))) return 'solved';
+    return refusalOf(text[q] ?? '', q) === undefined ? 'open' : 'bad';
+  };
+  function release(q: string): void {
+    if (!axes.includes(q)) text[q] = '';
+    else if (!released.includes(q)) released = [...released, q];
+  }
+  /** Takes the text of a field in the form it was understood, or as a limit. */
+  function commit(q: string): void {
+    const limit = limitIn(text[q], fieldUnit(q));
+    if (limit) setLimit(q, limit);
+    text[q] = limit ? '' : understood(text[q], writtenUnit(q));
+  }
+  /** Adds one end to the limits of a quantity, or takes the ends away that are undefined. */
+  function setLimit(q: string, change: Limit): void {
+    const { min, max } = { ...limits[q], ...change };
+    const { [q]: _, ...others } = limits;
+    const ends = { ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) };
+    limits = Object.keys(ends).length ? { ...others, [q]: ends } : others;
+  }
+  /** What is left to set: how many values, and up to three quantities that would give one. */
+  const toSet = $derived.by(() => {
+    const open = [...axes, 'gm_id', 'id', 'W', 'gm', 'gm_gds', 'ft', 'vgs'].filter(
+      (q) => !isFixed(q) && (axes.includes(q) || isGiven(q)),
+    );
+    // Of several, the ones that are named give all of them together.
+    const together = independentOf([...typed, ...open], axes).slice(typed.length);
+    return { left, names: left === 1 ? open.slice(0, 3) : together.slice(0, left) };
+  });
+  /** Whether a length or a voltage is typed or was found. */
+  const isPlaced = (axis: string): boolean =>
+    !five || typed.includes(axis) || five.found?.axis === axis;
+  /** The typed quantities that give a length, a voltage or a gm/ID that is not typed. */
+  function settersOf(q: string): readonly string[] {
+    if (!five?.fit || typed.includes(q) || !isFixed(q)) return [];
+    if (five.found?.axis === q) return [five.found.by];
+    if (q !== GM_ID) return [];
+    const free = five.pair.filter(widthInvariant);
+    return free.length ? free : five.pair;
+  }
+
+  /** What the row of a value that the typed ones fix only weakly says. A length or a voltage stays typed. */
+  function hintAt(q: string): RowHint | undefined {
+    const weak = five?.weak;
+    return weak?.name === q ? weakHint(weak, (_, by) => !axes.includes(by)) : undefined;
+  }
+  /** Types the present number of a quantity in place of another typed one. */
+  function typeInPlace(q: string, by: string): void {
+    const v = axes.includes(q) ? undefined : result?.quantities[q];
+    if (axes.includes(q)) released = released.filter((a) => a !== q);
+    else if (v !== undefined) text[q] = valueInField(q, v);
+    text[by] = '';
   }
 
   // ── The size.
   /** The table at the bias, over the length and vgs, which is the form that sizeDevice reads. */
   const slice = $derived.by(() => {
+    if (five?.fit) return five.fit.slice;
     const t = o.table();
-    return t && reduceForSizing(t, o.bias());
+    return t && reduceForSizing(t, { ...o.bias(), ...fixed });
   });
-  const typed = $derived(BIND_FIELDS.filter((k) => parseNum(bind[k], BIND_UNIT[k]) !== undefined));
-  /** The state of a field. Once two hold a number, the tool works out the other four, and they take no
-   *  typing until one of the two is released. */
-  const stateOf = (k: BindKey): FieldState =>
-    typed.includes(k)
-      ? sizing.outside?.key === k
-        ? 'bad'
-        : 'typed'
-      : bind[k].trim() !== ''
-        ? 'bad'
-        : typed.length >= 2
-          ? 'solved'
-          : 'open';
 
   interface Sized {
     result?: SizeResult;
-    supplied?: Partial<Record<BindKey, number>>;
-    /** Why no size is possible: as text, or as safe HTML at the field that it is about. */
+    /** The two values that set it. */
+    supplied?: Readonly<Record<string, number>>;
+    /** Why no size is possible, as text. */
     err?: string;
-    outside?: { key: BindKey; html: string };
+    /** The same, as safe HTML at the field that it is about. */
+    outside?: { key: string; html: string };
     /** What to do about it, as safe HTML. */
     fix?: string;
+    /** The least value to require in the place of a typed one, and its text. */
+    atLeast?: { quantity: string; text: string };
   }
-  type Supplied = Partial<Record<BindKey, number>>;
-  /** The quantity of a typed pair that the core looks up in the table, with its value. */
-  function lookedUp(s: Supplied): [BindKey, number] {
-    const k = (['gm_id', 'ft', 'gm_gds'] as const).find((key) => s[key] !== undefined);
-    if (k) return [k, s[k]!];
-    if (s.W === undefined) return ['gm_id', s.gm! / s.id!];
-    return s.id !== undefined ? ['id', s.id] : ['gm', s.gm!];
-  }
-  /** The least and the greatest value of a quantity along the gate voltage, at one length and for a
-   *  transistor of width `W`, which only a current and a gm read. */
-  function rangeAt(
-    t: DeviceTable,
-    k: BindKey,
-    l: number,
-    W?: number,
-  ): [number, number] | undefined {
+  /** The least and the greatest value of a quantity along the gate voltage, at one length. */
+  function rangeAt(t: DeviceTable, k: string, l: number): [number, number] | undefined {
     const at = { ...fixed, [LENGTH_AXIS]: l };
-    const grow = k === 'id' || k === 'gm' ? W! / t.meta.W! : 1;
     try {
       const all = deriveColumn(fixTable(t, at).grid, k, {
         ...metaScalars(t.meta),
         ...at,
       });
-      const held = [...all].filter(Number.isFinite).map((v) => v * grow);
+      const held = [...all].filter(Number.isFinite);
       return held.length ? [Math.min(...held), Math.max(...held)] : undefined;
     } catch {
       return undefined;
     }
   }
-  /** The reason why a typed pair has no size at this length, at the field of the value that it is about,
-   *  with the lengths that work. */
-  function noSizeHere(e: LookupError, t: DeviceTable, s: Supplied, works: number[]): Sized {
-    const [key, value] = lookedUp(s);
-    const holds = ([lo, hi]: readonly [number, number]): boolean => value >= lo && value <= hi;
-    const held =
-      e instanceof LookupRangeError ? ([e.min, e.max] as const) : rangeAt(t, key, L, s.W);
-    const name = qLabel(key);
-    const at = key === 'id' || key === 'gm' ? 'this L and W' : 'this L';
-    // A curve that rises and falls passes one value at several gate voltages, and the core reads none of
-    // them. The lengths that hold the value there are named, so the reader does not take it for a
-    // value that the device never has.
-    const folds = `rises and falls along V<sub>GS</sub>`;
-    const folded = works.length
-      ? []
-      : [...(lengths ?? [])].filter((l) => {
-          const r = rangeAt(t, key, l, s.W);
-          return r !== undefined && holds(r);
-        });
-    const list = (ls: readonly number[]): string =>
+  /** Why there is no transistor with the typed values, at the field of the value that it is about. */
+  function noSize(problem: Problem): Sized {
+    const lengthsText = (ls: readonly number[]): string =>
       ls.map((l) => formatQuantity(l, 'm')).join(', ');
-    return {
-      ...(held
-        ? {
-            outside: {
-              key,
-              html: holds(held)
-                ? `At this L, ${name} ${folds}, so it does not set the operating point.`
-                : outsideText(
-                    { quantity: key, value, held, reads: [] },
-                    { unit: writtenUnit(key), at },
-                  ),
-            },
-          }
-        : { err: e.message }),
-      fix: works.length
-        ? `works at L = ${list(works)}`
-        : folded.length
-          ? `The table has it at L = ${list(folded)}, but ${name} ${folds} there. Type another quantity.`
-          : 'no characterized length on this device supports it',
-    };
+    switch (problem.kind) {
+      case 'outside': {
+        const { key, target, reach } = problem.error;
+        const { held, L, gmId, beside } = reach;
+        const words = outsideText(
+          {
+            quantity: key,
+            value: target,
+            held,
+            reads: [{ device: head.id.device, held, L, gmId, beside }],
+          },
+          { unit: writtenUnit(key), at: 'this L' },
+        );
+        return {
+          outside: { key: typed.includes(key) ? key : (five?.pair[0] ?? 'W'), html: words },
+          fix: problem.works.length
+            ? `works at L = ${lengthsText(problem.works)}`
+            : 'no characterized length on this device supports it',
+        };
+      }
+      case 'limit': {
+        const q = problem.quantity;
+        const { min, max } = limits[q];
+        const ends = [
+          ...(min === undefined ? [] : [`at least ${saidValue(q, min)}`]),
+          ...(max === undefined ? [] : [`at most ${saidValue(q, max)}`]),
+        ].join(' and ');
+        const none =
+          released.includes(LENGTH_AXIS) && !five?.fit
+            ? 'No length of the table gives'
+            : 'No transistor with these values has';
+        return { outside: { key: q, html: `${none} a ${qLabel(q)} of ${ends}.` } };
+      }
+      case 'steps': {
+        const q = problem.quantity;
+        const text = saidValue(q, numbers[q]!);
+        const html = `A found L comes in steps, so ${qLabel(q)} can't be exactly ${text}.`;
+        return { outside: { key: q, html }, atLeast: { quantity: q, text } };
+      }
+      case 'not-found': {
+        const q = problem.axis;
+        const all = head.grid.axes.find((a) => a.name === q)!.values;
+        const ends = [all[0], all[all.length - 1]].map((v) => saidValue(q, v));
+        const html = `No ${qLabel(q)} from ${ends.join(' to ')} was found that gives these values together.`;
+        return { outside: { key: q, html } };
+      }
+      case 'several-open': {
+        const names = problem.axes.map(qLabel).join(' and ');
+        const html = `Only one of ${names} is found at a time. Release another value, and type one of them.`;
+        return { outside: { key: problem.axes[0], html } };
+      }
+      case 'refused':
+        return { err: problem.text };
+    }
+  }
+  /** Requires at least the typed value of a quantity, in the place of the value itself. */
+  function requireAtLeast(q: string): void {
+    setLimit(q, { min: numbers[q] });
+    text[q] = '';
   }
   /** The size of the transistor of a sheet. Where it has none, the sheet says why. */
   function sizeOf({ id, vgs, W, gm_id }: SheetPoint): Sized {
@@ -399,19 +574,13 @@ export function createSizing(o: {
     const of = o.of?.();
     if (of) return sizeOf(of);
     if (!lengths) return { err: NO_LENGTH_SWEEP };
-    if (!slice || typed.length !== 2) return {};
-    const supplied = Object.fromEntries(typed.map((k) => [k, parseNum(bind[k], BIND_UNIT[k])]));
-    const query = { table: slice, L, ...supplied };
-    try {
-      return { result: sizeDevice(query), supplied };
-    } catch (e) {
-      // Every failure at one length raises the same design question: at which length does this pair
-      // work? The target can be out of reach of this length, or its curve can fold there (gm/gds
-      // commonly folds near threshold). The answer runs the whole sizing at each length, so it never
-      // names one that would fail in turn.
-      if (!(e instanceof LookupError)) return { err: (e as Error).message };
-      return noSizeHere(e, slice, supplied, sizeableLengths(query));
-    }
+    if (five?.problem) return noSize(five.problem);
+    if (!five?.fit || five.left) return {};
+    const { fit, pair } = five;
+    return {
+      result: fit.result,
+      supplied: Object.fromEntries(pair.map((q) => [q, valueIn(fit, q)!])),
+    };
   });
   const result = $derived(sizing.result);
   /** Why the table gives no value for a figure, in the short form ("no cgg column"), or undefined
@@ -420,9 +589,28 @@ export function createSizing(o: {
     const a = availabilityOf(head, k);
     return a && !a.available ? missingShort(a) : undefined;
   };
-  /** A value of the sized transistor by its name. */
-  const valueOf = (k: string): number | undefined =>
-    k === 'vgs' ? result?.vgs : result?.quantities[k];
+  /** A value of the transistor by its name. While a value is left to set, only what the typed ones fix has one. */
+  const valueOf = (k: string): number | undefined => {
+    if (result) return k === SWEEP_AXIS ? result.vgs : result.quantities[k];
+    return five?.fit && !five.problem && isFixed(k) ? valueIn(five.fit, k) : undefined;
+  };
+
+  // ── The other transistors that have the typed values.
+  const stated = $derived(
+    five?.pair.flatMap((q) => (five.fit ? [[q, valueIn(five.fit, q)!] as const] : [])) ?? [],
+  );
+  const others = $derived(result ? (five?.others ?? []) : []);
+  const several = $derived(
+    others.length && five?.fit ? compared([five.fit, ...others], stated) : undefined,
+  );
+  const comparison = $derived(several && alsoFits(several.fits, several.common));
+  /** Takes another one by a limit on its gm/ID. */
+  function useOther(fit: Fit): void {
+    if (!several) return;
+    const { fits, common } = several;
+    const found = limitFor(fits[others.indexOf(fit) + 1], fits, common.axes);
+    if (found) setLimit(found.quantity, { min: undefined, max: undefined, ...found });
+  }
 
   /** Reads any expression at the sized point, from the table that the size came from: its value at the
    *  width of the table, as a chart draws it, and whether it grows with the width. Undefined where no
@@ -496,6 +684,10 @@ export function createSizing(o: {
       return undefined;
     }
   }
+  /** The same reader at each other transistor that has the typed values. */
+  const readOthers = $derived(
+    others.map(({ at, slice, result }) => readerAt(slice, at[LENGTH_AXIS], result.vgs)),
+  );
   /** Whether the transistor has a size at another gm/ID, with its present current. */
   function isInReach(gm_id: number): boolean {
     return !!result && !!sizeOf({ gm_id, id: result.id }).result;
@@ -664,7 +856,7 @@ export function createSizing(o: {
   /** Each warning of the sizing with the field that it is about. What names no other field is about the
    *  gate voltage at which gm/ID is read. */
   const warned = $derived.by(() => {
-    const r = result;
+    const r = result ?? (five?.problem ? undefined : five?.fit?.result);
     if (!r) return [];
     const placeOf = (w: string): NotePlace => {
       if (w === r.tooNarrow || w === r.partFinger) return 'W';
@@ -677,9 +869,13 @@ export function createSizing(o: {
       });
       return lacking ?? 'gm_id';
     };
-    return r.warnings
-      .filter((w) => w !== slopeNote?.note)
-      .map((w) => ({ text: w, at: placeOf(w), said: r.readerNotes.find((n) => n.note === w) }));
+    return (
+      r.warnings
+        .filter((w) => !r.readerNotes.some((n) => n.note === w && n.about === 'flicker-slope'))
+        // While a value is left to set, only what the typed ones fix is shown, so nothing is said about the rest.
+        .filter((w) => result || (SIZING_QUANTITIES.includes(placeOf(w)) && isFixed(placeOf(w))))
+        .map((w) => ({ text: w, at: placeOf(w), said: r.readerNotes.find((n) => n.note === w) }))
+    );
   });
   const notesAt = (place: NotePlace) => warned.filter((w) => w.at === place);
 
@@ -688,7 +884,8 @@ export function createSizing(o: {
   const tableErrors = $derived.by(() => {
     const t = o.table();
     if (!result || !t) return undefined;
-    return sizingTableErrors({ table: t, L, ...sizing.supplied }, fixed, (r) => {
+    const near = result.others.length ? { near: result.vgs } : {};
+    return sizingTableErrors({ table: t, L, ...near, ...sizing.supplied }, fixed, (r) => {
       const n = noiseOf(r);
       return {
         density: n.density,
@@ -728,7 +925,12 @@ export function createSizing(o: {
           device: of.reads.find((r) => r.axis === error.most?.axis),
           alone: true,
         }),
-      estimate: estimateLine(error, true),
+      estimate: estimateLine(
+        error,
+        five?.found
+          ? `${qLabel(five.found.axis)} as it was found and the two values that set the size`
+          : 'the two values you set',
+      ),
     };
   }
   /** What the errors leave out. */
@@ -793,6 +995,10 @@ export function createSizing(o: {
         line('sigma_Vth', sigma('sigmaVth', mism.sigmaVth, ['avth'])),
         line('sigma_Vos', sigma('sigmaVos', mism.sigmaVos, ['avth', 'abeta'])),
       );
+    for (const fit of others)
+      rows.push(
+        line('also fits', `W ${formatEng(fit.result.W)}m, gm/ID ${formatEng(fit.result.gm_id)}`),
+      );
     // What the view says about these numbers goes with them.
     const said = [...r.warnings, lNote, between?.text, ...Object.keys(fixed).map(biasNote)];
     for (const w of said) if (w) rows.push(`# warning: ${w.replaceAll(UNIT_SPACE, ' ')}`);
@@ -800,8 +1006,52 @@ export function createSizing(o: {
   }
 
   return {
-    /** The text of each field that can be typed. */
-    bind,
+    /** The text of each field that can be typed, by its quantity. */
+    text,
+    commit,
+    commitAxis,
+    release,
+    /** The quantities with a row beside the ones that always have one. */
+    get added() {
+      return added;
+    },
+    add(q: string) {
+      if (!rows.includes(q)) added = [...added, q];
+      text[q] ??= '';
+    },
+    /** Takes an added row away, with its value and its limits. */
+    remove(q: string) {
+      text[q] = '';
+      setLimit(q, { min: undefined, max: undefined });
+      added = added.filter((a) => a !== q);
+    },
+    limitOf: (q: string): Limit | undefined => limits[q],
+    setLimit,
+    /** The length and the voltages that the table has as axes. */
+    get axes() {
+      return axes;
+    },
+    get rows() {
+      return rows;
+    },
+    get toSet() {
+      return toSet;
+    },
+    settersOf,
+    hintAt,
+    typeInPlace,
+    isPlaced,
+    /** The transistors that have the typed values beside the used one, and the words about them. */
+    get others() {
+      return others;
+    },
+    get compared() {
+      return comparison;
+    },
+    useOther,
+    get readOthers() {
+      return readOthers;
+    },
     get flo() {
       return flo;
     },
@@ -846,29 +1096,27 @@ export function createSizing(o: {
     get between() {
       return between;
     },
-    commitL,
     /** Takes a stored length in the place of the typed one. */
-    useL(stored: number) {
-      typedL = stored;
-    },
+    useL,
     get fixed() {
       return fixed;
     },
     biasNote,
     commitBias,
-    get typed() {
-      return typed;
-    },
     stateOf,
     get err() {
       return sizing.err;
     },
-    get outside() {
-      return sizing.outside;
-    },
+    /** What is wrong at the field of a quantity, as safe HTML. */
+    outsideAt: (q: string): string | undefined =>
+      sizing.outside?.key === q ? sizing.outside.html : undefined,
     get fix() {
       return sizing.fix;
     },
+    /** The text of the least value to require of a quantity, where its typed value can't be reached exactly. */
+    atLeastOf: (q: string): string | undefined =>
+      sizing.atLeast?.quantity === q ? sizing.atLeast.text : undefined,
+    requireAtLeast,
     get result() {
       return result;
     },

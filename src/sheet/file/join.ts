@@ -7,13 +7,12 @@
 //
 // Pure; zero DOM.
 
-import { FINGERS } from '../../namespace';
 import { FINGER } from '../lines';
-import { BIAS_AXES, PATH_SEP, addressOf, isObject, nameAt } from '../types';
+import { PATH_SEP, SIZING_QUANTITIES, addressOf, isObject, nameAt } from '../types';
 import {
+  hasNodes,
   blockIn,
   checksInOrder,
-  hasNodes,
   inSheetOrder,
   isLimit,
   limitOf,
@@ -28,7 +27,6 @@ import { fieldAt, unitsIn } from './fields';
 import {
   BOTH_WAYS,
   FIND,
-  QUANTITIES,
   type DesignValue,
   type Expression,
   type FileBlock,
@@ -82,27 +80,9 @@ interface Asked {
 /** An entry whose block has no sheet in the file. The reader says so for the block. */
 const TOLD: Refused = { refused: '' };
 
-/** The quantities that always stand on the line of a transistor. Any other one is what the design must reach
- *  where the line has a statement that sizes the transistor already. */
-const ON_LINE: ReadonlySet<string> = new Set([
-  'L',
-  FINGER,
-  'W',
-  FINGERS,
-  'gm_id',
-  'id',
-  ...BIAS_AXES,
-]);
-
-/** The statements of a line that can size its transistor. */
-const SIZING = QUANTITIES.filter((q) => q !== 'L' && !BIAS_AXES.includes(q));
-
-/** Whether the line of a transistor sizes it without another statement. In a circuit, its current can follow
- *  from a node. */
-function isSized(t: FileSized): boolean {
-  const stated = SIZING.filter((q) => t[q] !== undefined);
-  return hasNodes(t) ? stated.some((q) => q !== 'id') : stated.length > 1;
-}
+/** Whether nothing but its current sizes a transistor. */
+const isCurrentAlone = (t: FileSized): boolean =>
+  SIZING_QUANTITIES.every((q) => q === 'id' || t[q] === undefined);
 
 /** Whether what a line states is the number zero, or a value of the sheet that is. */
 const isZero = ({ params }: FileSheet, stated: unknown): boolean =>
@@ -245,18 +225,15 @@ export function join(
       sheet.Wf = nameAt(address);
       return make(level, address, sheetFinger, asked);
     }
-    const t = list === 'transistors' ? (sheet.transistors[Number(i)] as FileSized) : undefined;
-    const isBeside = t && !asked.toFind && !ON_LINE.has(String(key)) && isSized(t);
-    const path = isBeside ? ['required', address] : to.path;
     // A quantity of a transistor is a choice, wherever the sheet has the statement.
     const [, name, quantity] = /^(\w+)\.(\w+)$/.exec(address) ?? [];
     const isQuantity = entryOf(sheet, 'part', name)?.[0] === 'transistors';
-    const field = isQuantity ? quantityField(name, quantity) : fieldAt(sheet, path)!;
+    const field = isQuantity ? quantityField(name, quantity) : fieldAt(sheet, to.path)!;
     const param = make(level, address, field, asked);
     if (isFoundNode) param.value = FIND;
-    if (path[0] === 'imposed') sheet.imposed[String(path[1])] = param.name;
-    else if (path[0] === 'required') sheet.required[String(path[1])] = param.name;
-    else (at(sheet, path.slice(0, 2)) as Record<string, unknown>)[String(path[2])] = param.name;
+    if (list === 'imposed') sheet.imposed[String(i)] = param.name;
+    else if (list === 'required') sheet.required[String(i)] = param.name;
+    else (at(sheet, [list, i]) as Record<string, unknown>)[String(key)] = param.name;
     return param;
   };
 
@@ -474,7 +451,7 @@ export function join(
       if (c.rhs === undefined) open(limitOf(c.id), ['requirements', prefix + c.id]);
     // Each width fits a current of 0 A, so none follows from it.
     for (const t of transistors as readonly FileSized[])
-      if (t[BOTH_WAYS] && hasNodes(t) && !isSized(t) && isZero(level.sheet, t.id))
+      if (t[BOTH_WAYS] && hasNodes(t) && isCurrentAlone(t) && isZero(level.sheet, t.id))
         open(`${t.name}.W`, ['values', `${prefix}${t.name}.W`]);
     for (const { name, params = {} } of blocks) {
       const inner = level.blocks.get(name);

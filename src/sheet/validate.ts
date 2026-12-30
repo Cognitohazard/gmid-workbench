@@ -98,9 +98,8 @@ function absArgNames(expr: string): readonly ReadonlySet<string>[] {
  * with a symmetric headroom check — `abs(v_bias - dev__vdsat) <= 0.15`, which the format docs
  * recommend — read as a hand-tuned estimate.
  *
- * Hand-maintained, which the GIVENS_KEYS comment warns against for good reason. It stays a list
- * because nothing in the namespace distinguishes a level from a margin; deriving it needs a new
- * flag on BASE_QUANTITIES. Tolerable only because the blast radius is one advisory warning.
+ * It stays a list because nothing in the namespace distinguishes a level from a margin, and it decides one advisory
+ * warning only.
  */
 const ASSUMPTION_TARGETS: readonly string[] = ['vgs', 'vth'];
 

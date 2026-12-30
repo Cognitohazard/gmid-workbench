@@ -8,9 +8,7 @@
 import {
   GROUND,
   andList,
-  kclLine,
   lengthText,
-  lineText,
   nodeVoltageName,
   sheetFile,
   structureMessage,
@@ -36,7 +34,7 @@ import {
   type Item,
   type Message,
 } from './filefields';
-import { FINGER_WORDS, distinct, inWords, itemFor, itemNamed, itemOf } from './fileitems';
+import { FINGER_WORDS, distinct, givenBy, inWords, itemFor, itemNamed, itemOf } from './fileitems';
 import {
   fingerFaults,
   fingerOffers,
@@ -120,6 +118,7 @@ export interface TransistorRow {
   /** What sets it beside the length: each quantity with its field. None where the rest of the sheet
    *  gives all of it. */
   readonly setBy: readonly { readonly quantity: string; readonly field: FieldView }[];
+  readonly limits: ReturnType<Fields['limitsAt']>;
 }
 
 export interface WidthView {
@@ -841,8 +840,9 @@ function transistorRow(
     const isOwn = list === 'transistors' && at === index && key !== undefined && key !== 'L';
     return isOwn && !stated.includes(String(key)) ? [String(key)] : [];
   });
+  const labelOf = (q: string): string => `${quantityWords(q)} of ${escapeHtml(name)}`;
   const field = (q: string, instead = q): FieldView =>
-    fields.add([...path, q], `${quantityWords(q)} of ${escapeHtml(name)}`, [...path, instead]);
+    fields.add([...path, q], labelOf(q), [...path, instead]);
   // A picked quantity takes the place of the one that the count names.
   const picked = quantities?.get(name);
   const isPicked = picked !== undefined && !stated.includes(picked);
@@ -870,6 +870,7 @@ function transistorRow(
     ...(fingers && (t.Wf !== undefined || !width) ? { finger: finger() } : {}),
     width,
     setBy,
+    limits: fields.limitsAt(path, labelOf),
   };
 }
 
@@ -1364,21 +1365,6 @@ function lengthNotes(
     if (row) notes.set(idOf(row), { html: escapeHtml(blockNote(lengths, read)), fixes: [] });
   }
   return notes;
-}
-
-/** Why a statement is one too many. The current balance of a node gives the value, or the other
- *  statements do. */
-export function givenBy(
-  what: string,
-  balances: readonly string[],
-  others: readonly string[],
-): string {
-  if (balances.length || !others.length) {
-    const law = kclLine(balances.length === 1 ? nodeName(balances[0]) : undefined);
-    return `${escapeHtml(lineText(law))} already gives ${what}.`;
-  }
-  const by = others.length > 3 ? [...others.slice(0, 2), `${others.length - 2} more`] : others;
-  return `${andList(by)} already ${by.length > 1 ? 'give' : 'gives'} ${what}.`;
 }
 
 // ---------------------------------------------------------------------------------------------

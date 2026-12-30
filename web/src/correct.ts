@@ -29,6 +29,14 @@ export function outsideText(
   const lengths = new Set(o.reads.map(({ L }) => L));
   const ofLength = lengths.size > 1 ? 'these lengths' : 'this L';
   const ofBias = lengths.has(undefined) ? 'this bias' : ofLength;
+  // What the table reaches of another quantity depends on the gate voltage, so its end comes with the gm/ID.
+  const [{ gmId, beside } = {}] = o.reads;
+  if (gmId && !isOfBias && o.reads.length === 1) {
+    const end = o.value < o.held[0] ? 0 : 1;
+    const most = `${end ? 'at most' : 'at least'} ${end ? hi : lo}`;
+    const size = beside ? ` and ${qLabel(beside)}` : '';
+    return `${name} is ${typed}. At this L${size} the table has ${most}, at gm/ID ${valueText(gmId[end])}.`;
+  }
   const where = at ?? (isOfBias ? ofBias : undefined);
   if (where) return `${name} is ${typed}. At ${where} the table has ${span}.`;
   const apart = o.reads.some(({ held }) => held.some((x, i) => x !== o.held?.[i]));

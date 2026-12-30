@@ -84,9 +84,8 @@ export function defaultScale(expr: string): Scale {
 
 /**
  * The non-(l, vgs) axes pinned for sizing, each fixed at the dashboard's shared-bias value being
- * viewed (so you size at the operating point on screen) else a mid node. sizeDevice/lookupByGmId
- * need an [l × vgs] table, so the caller collapses these axes (via fixTable) before sizing. One
- * home for this policy, shared by the Viewer and every design-sheet panel.
+ * viewed (so you size at the operating point on screen) else a mid node. One home for this policy,
+ * shared by the Viewer and every design-sheet panel.
  */
 export function sizingBias(
   device: AnyTable,
@@ -102,7 +101,7 @@ export function sizingBias(
 }
 
 /** Collapse a table's non-(l, vgs) axes to the shared bias point, yielding the [l × vgs] slice a
- *  sheet sizes on (lookupByGmId brackets gm/ID along vgs and cannot with extra live axes). The one
+ *  sheet sizes on, because one point along vgs is looked for there (sizeDevice). The one
  *  home for the sizing reduction — the Viewer, sheet panels, and resolved child devices all use it. */
 export function reduceForSizing(
   device: DeviceTable,

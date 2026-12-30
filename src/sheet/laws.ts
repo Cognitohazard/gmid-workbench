@@ -2,17 +2,33 @@
 // Kirchhoff's current law at a node, or a line of the sheet file. The reason for a value that was not found
 // names it, because the expressions of the calculation have names that no designer wrote. Pure; zero DOM.
 
+import { widthInvariant } from '../derive';
 import { nodeRules } from './balances';
 import { componentId } from './currents';
 import { withReads } from './file/names';
 import { flatCircuit, prefixAt, REF, wireAt, type FlatCircuit } from './flat';
 import type { Same } from './halves';
-import { isLine, type LinedSheet, type Member, type TransistorLine } from './lines';
+import {
+  isLine,
+  lineSizedFrom,
+  statedCurrent,
+  type LinedSheet,
+  type Member,
+  type TransistorLine,
+} from './lines';
 import type { Law, RelationData } from './states';
 import { relationsOf, restsOn } from './graph';
 import { type Level } from './meaning';
 import { type SheetTree } from './structure';
-import { GROUND, PATH_SEP, PROVIDE_SEP, isConstantName, isMadeName, withDots } from './types';
+import {
+  GROUND,
+  PATH_SEP,
+  PROVIDE_SEP,
+  isConstantName,
+  isMadeName,
+  joinProvide,
+  withDots,
+} from './types';
 import { unitOfRelation } from './units';
 import { nodeId, type VoltageStatement } from './voltages';
 
@@ -214,7 +230,7 @@ function seenFrom({ tree }: InRun, path: string, law: Law | undefined): Law | un
 }
 
 /** The line that a value of a sheet file follows from, for a message that says what to change: the one
- *  line of `required` or the one typed current behind the value, and else what the value itself has to
+ *  line of `required` or the one typed current or gm behind the value, and else what the value itself has to
  *  meet. Its names are those of the sheet at `path`. */
 export const lawBehind = (run: InRun, path: string, name: string): Law | undefined =>
   seenFrom(run, path, lineBehind(run, path, name));
@@ -226,25 +242,30 @@ function lineBehind(run: InRun, path: string, name: string): Law | undefined {
   const behind = by ? restsOn(tree.graph, by) : new Set();
   behind.delete(value);
   const isRead = (id: string): boolean => behind.has(id);
-  // A required gm gives the current of its transistor with its gm/ID.
-  const givesCurrent = (id: string): boolean =>
-    /\.gm$/.test(id) && isRead(`${id}_id`) && isRead(id.replace(/gm$/, 'id'));
   const own = lawAt(run, path, name);
   if (own?.kind === 'line' && isRequired(run, own) && own.left !== name && own.right !== name)
     return own;
-  const lines = [...tree.levels.values()].flatMap(({ at, path, member, parent }) => {
-    const current = isLine(at) ? at.states.id?.expr : undefined;
-    const stated: [string, string][] = isLine(at)
-      ? current === undefined || !member
-        ? []
-        : [[`${member.name}${PROVIDE_SEP}id`, current]]
-      : Object.entries(at.required ?? {});
-    const from = isLine(at) ? (parent?.path ?? '') : path;
-    return stated.flatMap((sides) => {
-      const reads = sides.flatMap((side) => tree.reads(side, from).ids);
-      const isBehind = reads.length > 0 && reads.every((x) => isRead(x) || givesCurrent(x));
-      return isBehind ? [asWritten(run, lineLaw(...sides, from))] : [];
+  const isBehind = (sides: readonly string[], from: string): boolean => {
+    const reads = sides.flatMap((side) => tree.reads(side, from).ids);
+    return reads.length > 0 && reads.every(isRead);
+  };
+  const lines = [...tree.levels.values()].flatMap(({ at, path, member, parent }): Law[] => {
+    if (!isLine(at))
+      return Object.entries(at.required ?? {}).flatMap((sides) =>
+        isBehind(sides, path) ? [asWritten(run, lineLaw(...sides, path))] : [],
+      );
+    if (!member) return [];
+    const from = parent?.path ?? '';
+    const stated = lineSizedFrom(at).filter((q) => q !== 'W' && !widthInvariant(q));
+    // Of a current and a gm that are both behind the value, the gm says more. A gm beside a gm/ID is behind what
+    // the current is behind.
+    const by = stated.reverse().find((q) => {
+      const isCurrent = q === 'gm' && statedCurrent(at) !== at.states.id && isRead(`d:${path}id`);
+      return isCurrent || isBehind([joinProvide(member.name, q), at.states[q]!.expr], from);
     });
+    return by
+      ? [asWritten(run, lineLaw(joinProvide(member.name, by), at.states[by]!.expr, from))]
+      : [];
   });
   return lines.length === 1 ? lines[0] : own;
 }

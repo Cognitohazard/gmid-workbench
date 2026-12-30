@@ -20,20 +20,29 @@ import { add, atomPoly, constantOf, constPoly, replaced, scale, type Poly } from
 import type { LinedSheet } from './lines';
 import type { SizedCircuit } from './onepoint';
 import { openVoltages, type OpenVoltages } from './operatingpoints';
-import { currentId, ENDS, graphOf, Relations, type CircuitNode, type Relation } from './relations';
+import {
+  currentId,
+  ENDS,
+  graphOf,
+  isRequired,
+  Relations,
+  type CircuitNode,
+  type Relation,
+  type StatementPlace,
+} from './relations';
 import { sourceNodes } from './sources';
 import { inputLimits } from './supplies';
 import type { InputEnd, OpenLoop } from './states';
-import { GROUND, nodesOn, PATH_SEP, withDots } from './types';
+import { GROUND, joinProvide, nodesOn, PATH_SEP, withDots } from './types';
 import { unitOfRelation } from './units';
 import type { SizedLength } from './tableshift';
 import { nodeId } from './voltages';
 
-/** An entry in `required` of a sheet. */
+/** What a sheet requires of the circuit (isRequired). */
 export interface RequiredEntry {
   /** The path of the sheet. */
   readonly path: string;
-  /** Its left side, as the file writes it. */
+  /** Its left side, as the file writes it, such as `M1.id`. */
   readonly name: string;
   /** The number that its right side comes to, where it has one before anything is found. */
   readonly value: number | undefined;
@@ -190,7 +199,9 @@ function statedIn(circuit: Circuit): StatedCircuit {
     const line = replaced(row, (id) => inCircuit.get(id)?.form);
     return constantOf(line) === undefined ? line : new Map();
   };
-  const isRequired = ({ at }: Relation): boolean => at?.list === 'required';
+  const joined = ({ name, key }: StatementPlace): string =>
+    key === undefined ? name : joinProvide(name, key);
+  const nameOf = (at: StatementPlace): string => withDots(joined(at));
   const others = all.statements.filter((r) => !isRequired(r)).map(lineOf);
   // A current that has a number stands in each statement as this number, so the transistor gets a line for it.
   const currents = flat.devices.flatMap(({ at }) => {
@@ -200,17 +211,18 @@ function statedIn(circuit: Circuit): StatedCircuit {
   });
   const required = all.statements.filter(isRequired).map((relation): RequiredEntry => {
     const { sheet: path, name } = relation.at!;
+    const left = nameOf(relation.at!);
     const level = tree.levels.get(path)!;
     const doc = level.at as LinedSheet;
-    const right = relation.said?.[1];
+    const right = relation.said?.at(-1);
     const value = right && constantOf(said(right));
     const isName = right && value === undefined && Object.hasOwn(right.binds, right.expr.trim());
     const node = nodeOfName(name);
     const input = node === undefined ? undefined : doc.feedback?.[node];
     return {
-      ...{ path, name: withDots(name), line: lineOf(relation) },
+      ...{ path, name: left, line: lineOf(relation) },
       value,
-      unit: right && unitOfRelation(doc, name, right.expr),
+      unit: right && unitOfRelation(doc, joined(relation.at!), right.expr),
       equals: isName ? withDots(right.expr.trim()) : undefined,
       nodes: relation.reads.flatMap((id) => inCircuit.get(id)?.nodes ?? []),
       ...(input === undefined
@@ -269,9 +281,9 @@ function statedIn(circuit: Circuit): StatedCircuit {
   const isSized = !unsized.size && flat.elements.every(isValued);
   const isSizedByRequired: StatedCircuit['isSizedByRequired'] = (entries) => {
     if (isSized || !entries.length) return false;
-    const isLeftOut = ({ at }: Relation): boolean =>
-      at?.list === 'required' &&
-      entries.some(({ path, name }) => path === at.sheet && name === withDots(at.name));
+    const isLeftOut = (r: Relation): boolean =>
+      isRequired(r) &&
+      entries.some(({ path, name }) => path === r.at!.sheet && name === nameOf(r.at!));
     const rest = all.statements.filter((r) => !isLeftOut(r));
     const open = new Set(decomposeGraph(graphOf([...all.laws, ...all.algebra, ...rest])).under);
     const sizes = [

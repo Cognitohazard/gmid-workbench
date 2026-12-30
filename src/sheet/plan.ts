@@ -255,7 +255,7 @@ export interface Way {
   /** Whether Kirchhoff's current law gives the currents of the transistors that state their widths before
    *  those of the others. */
   readonly isWidthFirst: boolean;
-  /** Whether a gm/ID that follows from a needed gm waits for the current of its transistor, so that a search
+  /** Whether a gm/ID that follows from a stated gm waits for the current of its transistor, so that a search
    *  finds another value in its place. */
   readonly isPointLast: boolean;
 }
@@ -333,17 +333,17 @@ export function chooseWithSearches(
   return best;
 }
 
-/** The ways to choose. The last two differ from the first two only where a needed gm gives a gm/ID. */
+/** The ways to choose. The last two differ from the first two only where a stated gm gives a gm/ID. */
 export function waysOf(stated: Pick<Stated, 'currents' | 'open'>): readonly Way[] {
   const ways = [true, false].map((isWidthFirst) => ({ isWidthFirst, isPointLast: false }));
   const last = pointsByGm(stated).size ? ways.map((w) => ({ ...w, isPointLast: true })) : [];
   return [...ways, ...last];
 }
 
-/** The values that a needed gm gives once the current of its transistor is known, by their unknowns. */
+/** The values that a stated gm gives once the current of its transistor is known, by their unknowns. */
 const pointsByGm = ({ currents, open }: Pick<Stated, 'currents' | 'open'>): ReadonlySet<string> => {
   const read = new Set(
-    currents.flatMap(({ gm }) => (gm ? [...gm.form.keys()].flatMap(factorsOf) : [])),
+    currents.flatMap(({ product }) => (product ? [...product.form.keys()].flatMap(factorsOf) : [])),
   );
   return new Set(open.finds.flatMap(({ id, term }) => (read.has(term) ? [id] : [])));
 };
@@ -573,7 +573,7 @@ export function chooseGivers(
   /** Each statement about a current or a value, with its two sides. */
   const equalities = [
     ...typed.map(({ s, how }): { s: Statement } & EqualStatement => {
-      if (s.gm) return { s, ...s.gm };
+      if (s.product) return { s, ...s.product };
       const { src, at } = s.expr;
       const own = atomPoly(terms.get(s.id)!);
       const form = add(own, sym.srcIn(src, at, false), -1);

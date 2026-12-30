@@ -93,7 +93,6 @@ const NOT_AT_DESIGN = {
   'otas/folded-cascode-ota': 'V(cr): table-reach',
   'otas/gain-boosted-cascode-ota': 'V(br): table-reach',
   'otas/telescopic-cascode-ota': 'V(br): table-reach',
-  'stages/cs-amp-resistive-load': 'V(out): table-reach',
   'stages/source-follower': 'V(out): table-reach',
 };
 

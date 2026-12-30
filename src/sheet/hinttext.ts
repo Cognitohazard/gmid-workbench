@@ -90,12 +90,12 @@ export const MOST_NAMED = 3;
 /** The advice at such a value: to type it in place of one of the others. `open` are the typed values that can give way
  *  to it, and there is no advice without one. */
 export function weakAdvice(
-  { of }: Pick<WeakValue, 'of'>,
+  { name, of }: Pick<WeakValue, 'name' | 'of'>,
   open: readonly string[],
 ): Line | undefined {
   const names = open.slice(0, MOST_NAMED).map((name): Line => [nm(name)]);
   if (!names.length) return undefined;
-  const loose = 'node' in of ? nm(nodeVoltageName(of.node)) : 'W';
+  const loose = 'node' in of ? nm(name) : 'W';
   return t`Type ${loose} in place of ${orLines(names)}.`;
 }
 

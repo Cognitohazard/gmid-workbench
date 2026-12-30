@@ -48,10 +48,37 @@ export interface WeakValue {
   readonly moves: readonly [TypedMove, ...TypedMove[]];
 }
 
+/** How far a typed value moves another one. For a typed voltage, `own` is the change of this voltage itself [V]. */
+export interface MoveBy extends TypedMove {
+  readonly own?: number;
+}
+
+/** A value with the typed values that fix it only weakly, or nothing where none of them moves it far. */
+export function weakFrom(
+  loose: Omit<WeakValue, 'moves'>,
+  all: readonly MoveBy[],
+): WeakValue | undefined {
+  const isNode = 'node' in loose.of;
+  const moving = all.filter(
+    ({ by, own = 0 }) => Number.isFinite(by) && Math.abs(by) > (isNode ? OVER_OWN * own : 0),
+  );
+  const moves = largestFirst(
+    moving,
+    ({ by }) => Math.abs(by),
+    ({ typed }) => typed,
+  );
+  const [first] = moves;
+  if (!first || Math.abs(first.by) <= (isNode ? MOST_VOLTAGE : Math.log(MOST_WIDTH)))
+    return undefined;
+  const [one, ...more] = moves
+    .filter(({ by }) => Math.abs(by) >= PART_NAMED * Math.abs(first.by))
+    .map(({ typed, by }) => ({ typed, by }));
+  return { ...loose, moves: [one, ...more] };
+}
+
 /** One thing that can move: its value, and how a pass reads it. */
 interface Loose extends Omit<WeakValue, 'moves' | 'value'> {
   readonly read: (pass: Pass) => number | undefined;
-  readonly most: number;
 }
 
 /** The nodes and the widths of the top sheet. The width of a transistor in a block is not among them, because the
@@ -65,7 +92,7 @@ function thatCanMove(design: Pass): Loose[] {
     if (node === GROUND || cell === undefined) return [];
     const read = (pass: Pass): number | undefined => pass.values[cell];
     const isOpen = !Object.hasOwn(at.levels ?? {}, node);
-    return [{ name: `V(${node})`, of: { node }, isOpen, most: MOST_VOLTAGE, read }];
+    return [{ name: `V(${node})`, of: { node }, isOpen, read }];
   });
   const widths = at.transistors.flatMap(({ name, states }): Loose[] => {
     const reportIn = (pass: Pass): SizingReport | undefined =>
@@ -76,9 +103,7 @@ function thatCanMove(design: Pass): Loose[] {
       return report?.ok ? Math.log(report.W) : undefined;
     };
     const isOpen = states.W === undefined;
-    return [
-      { name: `${name}.W`, of: { transistor: name }, isOpen, most: Math.log(MOST_WIDTH), read },
-    ];
+    return [{ name: `${name}.W`, of: { transistor: name }, isOpen, read }];
   });
   return [...nodes, ...widths];
 }
@@ -120,33 +145,23 @@ export function weakValues(
       ? [{ typed, pass, by: slopes.movesFor(misses.map((x, i) => x - missed[i])) }]
       : [];
   });
-  const weak = thatCanMove(known).flatMap(({ read, most, ...loose }): WeakValue[] => {
+  const weak = thatCanMove(known).flatMap(({ read, ...loose }): WeakValue[] => {
     const here = read(known);
     if (here === undefined || ('node' in loose.of && except.has(loose.of.node))) return [];
     const rates = moved.map((pass, i) => {
       return ((read(pass) ?? NaN) - here) / (pass.trial[searched[i].id] - start[i]);
     });
-    const moving = changes
-      .map(({ typed, pass, by }) => {
-        const alone = (read(pass) ?? NaN) - here;
-        return { typed, by: rates.reduce((sum, rate, i) => sum + rate * by[i], alone) };
-      })
-      .filter(({ typed: { unit, value }, by }) => {
-        const own = 'node' in loose.of && unit === 'V' ? TYPED_ERROR * Math.abs(value) : 0;
-        return Number.isFinite(by) && Math.abs(by) > OVER_OWN * own;
-      });
-    const moves = largestFirst(
-      moving,
-      ({ by }) => Math.abs(by),
-      ({ typed }) => typed.name,
-    );
-    const [first] = moves;
-    if (!first || Math.abs(first.by) <= most) return [];
-    const [one, ...more] = moves
-      .filter(({ by }) => Math.abs(by) >= PART_NAMED * Math.abs(first.by))
-      .map(({ typed, by }) => ({ typed: addressOf(typed.name), by }));
+    const moves = changes.map(({ typed: { name, unit, value }, pass, by }): MoveBy => {
+      const alone = (read(pass) ?? NaN) - here;
+      return {
+        typed: addressOf(name),
+        by: rates.reduce((sum, rate, i) => sum + rate * by[i], alone),
+        ...(unit === 'V' && { own: TYPED_ERROR * Math.abs(value) }),
+      };
+    });
     const value = 'node' in loose.of ? here : Math.exp(here);
-    return [{ ...loose, value, moves: [one, ...more] }];
+    const found = weakFrom({ ...loose, value }, moves);
+    return found ? [found] : [];
   });
   return oneForEachCause(weak);
 }

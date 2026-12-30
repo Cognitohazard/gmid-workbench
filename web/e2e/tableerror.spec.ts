@@ -354,11 +354,11 @@ test('table error: the Viewer marks what the tool works out, and not what is typ
   await setBias(page, 'vsb', '0.2');
   await typeSizing(page, { gm_id: '15', id: '20u' });
 
-  const width = fields.locator('[data-bind="W"]');
+  const width = fields.locator('[data-value="W"]');
   const mark = width.getByRole('button', { name: /^table error of W, ±/ });
   await expect(mark).toBeVisible();
   for (const typed of ['gm_id', 'id'])
-    await expect(fields.locator(`[data-bind="${typed}"] [data-table-error]`)).toHaveCount(0);
+    await expect(fields.locator(`[data-value="${typed}"] [data-table-error]`)).toHaveCount(0);
 
   await mark.click();
   const reason = fields.locator('[data-table-error-reason]');

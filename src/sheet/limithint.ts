@@ -3,11 +3,12 @@
 // A value is named only where the voltage then moves towards its limit and the design misses nothing else. No verdict
 // changes. Pure; zero DOM.
 
+import { widthInvariant } from '../derive';
 import { largestFirst } from '../smallsignal/moves';
 import type { Order, Pass } from './calculate';
 import { aloneIn, sumOf } from './calculated';
 import { flatCircuit } from './flat';
-import type { LinedSheet } from './lines';
+import { lineSizedFrom, type LinedSheet, type TransistorLine } from './lines';
 import { nameInFile, partsOf } from './meaning';
 import type { Solution } from './search';
 import type { Item } from './states';
@@ -19,9 +20,12 @@ import { typedNumbers } from './weak';
 const CHANGE = 0.1;
 /** The most typed values that a hint names. */
 const MOST_NAMED = 2;
-/** What can be typed for a transistor to give it another V_GS, the first choice first. A current or a gm is not among
- *  them, because the design is asked for these. */
-const TYPED_FOR_VGS = ['W', 'gm_id', 'id_w', 'vstar', 'L'] as const;
+/** What is typed for a transistor that can give it another V_GS, the first choice first. A quantity that grows with the
+ *  width, such as a current or a gm, is not among them, because the design is asked for it. */
+const typedForVgs = (line: TransistorLine): string[] => {
+  const by = lineSizedFrom(line).filter((q) => q !== 'W' && widthInvariant(q));
+  return ['W', ...by, 'L'];
+};
 
 /** A typed value that moves the voltage. */
 export interface InputMove {
@@ -111,7 +115,7 @@ function valuesBehind(pass: Pass, wire: string): Candidate[][] {
   const { order, circuit } = pass.of;
   const { devices, supplies } = flatCircuit(circuit.tree.levels.values());
   const ofTransistor = (path: string): Candidate[] =>
-    TYPED_FOR_VGS.flatMap((q) => {
+    typedForVgs(circuit.levels.get(path)!.line!).flatMap((q) => {
       const name = typedAs(order, `d:${path}${q}`);
       return name === undefined
         ? []

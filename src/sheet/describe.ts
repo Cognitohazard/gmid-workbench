@@ -29,6 +29,7 @@ export {
   withinTexts,
   type WithinError,
 } from './quantity';
+import { namespaceUnit } from '../namespace';
 import {
   BIAS_AXES,
   GROUND,
@@ -45,6 +46,7 @@ import {
   type AgainstPath,
   type CurrentPath,
   type MissingEnd,
+  type OtherTransistors,
   type OtherValue,
   type SimplificationCost,
   type SimplificationRead,
@@ -547,14 +549,14 @@ const QUANTITY_WORDS: Record<string, QuantityWords> = {
   vds: { one: 'drain-source voltage', many: 'drain-source voltages', unit: 'V', symbol: 'V_DS' },
   vsb: { one: 'source-body voltage', many: 'source-body voltages', unit: 'V', symbol: 'V_SB' },
   l: { one: 'length', many: 'lengths', unit: 'm', symbol: 'L' },
-  W: { one: 'width', many: 'widths', unit: 'm' },
+  W: { one: 'width', many: 'widths', unit: 'm', symbol: 'W' },
   id: { one: 'drain current', many: 'drain currents', unit: 'A', symbol: 'I_D' },
-  gm: { one: 'transconductance', many: 'transconductances', unit: 'S' },
+  gm: { one: 'transconductance', many: 'transconductances', unit: 'S', symbol: 'gm' },
   gm_id: { one: 'gm/ID', many: 'values of gm/ID', unit: 'S/A' },
   vstar: { one: 'V*', many: 'values of V*', unit: 'V' },
 };
 const quantityWords = (q: string): QuantityWords =>
-  QUANTITY_WORDS[q] ?? { one: q, many: `values of ${q}` };
+  QUANTITY_WORDS[q] ?? { one: q, many: `values of ${q}`, unit: namespaceUnit(q) };
 
 /** The device quantities a table holds or the namespace derives, by key. */
 const DEVICE_KEYS = new Set([...BASE_QUANTITIES, ...DERIVED_QUANTITIES].map((q) => q.key));
@@ -791,6 +793,18 @@ function targetOf(law: Law, unknown: string): { verb: string; what: Line } {
 const isNameOfValue = (side: string): boolean =>
   /^[A-Za-z_][\w.]*$/.test(side) || nodeOfName(side) !== undefined;
 
+/** What each value that a search can find does, as a verb and its object: it meets a result, a law, or both sides of the
+ *  relation that the sheet writes itself. Undefined where the search has no other value. */
+export function targetOfSearch({
+  target,
+  param,
+}: Pick<SolveRange, 'target' | 'param'>): { verb: string; what: Line } | undefined {
+  if (!target) return undefined;
+  return 'kind' in target
+    ? targetOf(target, param)
+    : { verb: 'meet', what: t`${ex(target[0])} = ${ex(target[1])}` };
+}
+
 /** The most other values that a line names. */
 const MOST_NAMED = 3;
 
@@ -813,11 +827,9 @@ export function otherValueLines(
   unit: string | undefined,
   isApart = false,
 ): Line[] {
-  if (!target) return [];
-  const { verb, what } =
-    'kind' in target
-      ? targetOf(target, param)
-      : { verb: 'meet', what: t`${ex(target[0])} = ${ex(target[1])}` };
+  const task = targetOfSearch({ target, param });
+  if (!task) return [];
+  const { verb, what } = task;
   const start = (of: readonly OtherValue[]): Line =>
     wires?.length && of.every((o) => o.hasOtherSizes) ? t`With other sizes, ` : t``;
   const whole = others.filter((o) => !o.breaks);
@@ -842,6 +854,33 @@ export function otherValueLines(
   return [
     t`${start([first])}${quantityText(first.value, unit)} ${verb}s ${what} too, but ${missText(first.breaks)}.`,
   ];
+}
+
+/** That several transistors have the two quantities that set one, and which of them the sheet uses: "2 transistors have
+ *  ro = 50 kΩ and id = 20 µA. The one with the smaller current × area is used. Type a range for gm_id to take the other
+ *  one." Where nothing holds at another one, the first of them stands there with what does not hold. */
+export function otherTransistorLines(
+  { stated, values, hasMore }: OtherTransistors,
+  hasGoal: boolean,
+): Line[] {
+  const have = andLines(
+    Object.entries(stated).map(([q, v]) => t`${nm(q)} = ${quantityText(v, namespaceUnit(q))}`),
+  );
+  const whole = values.filter((o) => !o.breaks);
+  if (whole.length) {
+    const isPair = whole.length === 1 && !hasMore;
+    const count = `${hasMore ? 'More than ' : ''}${whole.length + 1} transistors`;
+    const measure = hasGoal ? `${isPair ? 'smaller' : 'smallest'} current × area` : `lowest V_GS`;
+    // The gm/ID tells them apart, except where it is what they have in common.
+    const by = 'gm_id' in stated || ('gm' in stated && 'id' in stated) ? 'vgs' : 'gm_id';
+    return [
+      t`${count} have ${have}. The one with the ${measure} is used.`,
+      t`Type a range for ${nm(by)} to take ${isPair ? 'the other one' : 'another one'}.`,
+    ];
+  }
+  const [first] = values;
+  if (!first?.breaks) return [];
+  return [t`Another transistor has ${have} too, but ${missText(first.breaks)}.`];
 }
 
 /** What does not hold at another value of a choice (OtherValue.breaks). */
@@ -1460,8 +1499,10 @@ export function noPointLine(v: Verdict): Line | undefined {
   if (turns.length && causes.every((c) => c.kind === 'turns-round'))
     return t`the ${turnRound(turns)}`;
   const several = causes.find((c) => c.kind === 'several-points');
-  if (several?.data.pastLimit)
-    return t`no ${unknownName(several.data.members[0])} found ${limitRange(several.data.pastLimit.limit)}`;
+  if (several?.data.pastLimit) {
+    const { limit, isNear } = several.data.pastLimit;
+    return t`no ${unknownName(several.data.members[0])} found ${limitRange(limit)}${isNear ? ALLOWS_ONE : []}`;
+  }
   if (several) return several.data.near ? undefined : severalPointsClause(several.data);
   const [only, ...more] = causes;
   // The proof is about one input, whose limit says more than the rest.
@@ -1514,13 +1555,19 @@ const heldText = (of: readonly HeldValue[], is: 'at' | '=' = 'at'): Line =>
 /** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
  *  than the names of all of them. */
 function noPointText(d: NoPointData): Line[] {
-  const { members, direction, range, held = [], past, outside, othersFound, widths, untried } = d;
+  const { members, direction, range, held = [], past, outside, othersFound, widths } = d;
+  const { untried, unreached } = d;
   const names = shortened(members.map(unknownName));
   if (!range) {
     if (outside)
       return [
         t`Where every transistor is inside its table, ${andLines(names)} have no solution together.`,
         outsideLine(outside),
+      ];
+    if (unreached)
+      return [
+        t`KCL and the lines of the sheet have no solution for ${andLines(names)} together.`,
+        ...outsideTableText(unreached),
       ];
     // Only a typed range was tried, so the error of the tables decides nothing.
     const isTyped = members.some(isInTypedRange);
@@ -3089,8 +3136,8 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
   }
   if (d.L !== undefined)
     return [
-      t`${w.one} of ${part} is ${askedText(d)}.`,
-      t`The table has ${toText(lo, hi, w.unit)} at L = ${quantityText(d.L, 'm')}.`,
+      t`${w.symbol ?? w.one} of ${part} is ${askedText(d)}.`,
+      reachText(d, d.L),
       ...(setter ? [advice(t`Change ${setter} to a value in this range.`)] : []),
     ];
   return [
@@ -3106,6 +3153,20 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
         ]
       : []),
   ];
+}
+
+/** What the table reaches at a length. Where the size of the transistor or the shape of the curve matters, it is the
+ *  end that the value lies past, with its gm/ID. */
+function reachText({ asked, held, quantity, gmId, beside }: OutsideTableData, L: number): Line {
+  const { unit } = quantityWords(quantity);
+  const at = quantityText(L, 'm');
+  const end = asked < held[0] ? 0 : 1;
+  if (!gmId || quantity === 'gm_id' || (asked >= held[0] && asked <= held[1]))
+    return t`The table has ${toText(...held, unit)} at L = ${at}.`;
+  const { one, symbol = one } = quantityWords(beside ?? '');
+  const where = beside === undefined ? '' : ` and this ${symbol}`;
+  const most = t`${end ? 'at most' : 'at least'} ${quantityText(held[end], unit)}`;
+  return t`At L = ${at}${where} the table has ${most}, at gm/ID ${quantityText(gmId[end])}.`;
 }
 
 /** What to change where a part is read beyond its table: the value that sets the reading, or the
