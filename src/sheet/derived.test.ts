@@ -688,9 +688,8 @@ describe('the list and the verdict of a sheet name the transistor that has no si
       cause: { kind: 'cannot-evaluate', data: { why: 'no-sweep', name: 'vsb' } },
     });
     expect(describeItem(device as Item).lines).toEqual([
-      'Transistor ref_casc cannot be sized.',
+      'V_SB of ref_casc 0.584\u00a0V\u00a0/\u00a00\u00a0V, the only one in its table.',
       'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
-      'The sheet asks for a source-body voltage of 0.584\u00a0V.',
     ]);
     expect(lineTexts(verdictText(res.verdict!))[0]).toBe(
       'The verdict is undetermined, because transistor ref_casc cannot be sized.',

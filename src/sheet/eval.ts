@@ -263,7 +263,7 @@ function mixedProcessWarnings(
 
 /** One warning for each two transistors that are drawn to match and have different finger widths. The
  *  current of a transistor for each metre of its width depends on its finger width, so the ratio of
- *  their widths does not give the ratio of their currents. `location` and `symbol` are the two. */
+ *  their widths does not give the ratio of their currents. */
 function unequalFingerWarnings(
   doc: LinedSheet,
   table: DeviceTable | undefined,
@@ -290,10 +290,8 @@ function unequalFingerWarnings(
       `${x.name} and ${y.name} are drawn to match, and their finger widths are ` +
       `${fingerText(x.finger)} and ${fingerText(y.finger)}. So the ratio of their currents is not ` +
       `the ratio of their widths. Give both the same finger width.`;
-    const [location, symbol] = [y.name, x.name];
-    return [
-      [message, { rule: 'sheet-finger-width', severity: 'warning', message, location, symbol }],
-    ];
+    const at = { location: y.name, transistors: [x.name, y.name] };
+    return [[message, { rule: 'sheet-finger-width', severity: 'warning', message, ...at }]];
   });
   return [...new Map(said).values()];
 }

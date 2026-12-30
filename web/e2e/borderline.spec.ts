@@ -17,7 +17,7 @@ const LIMITS = [
     verdict: 'borderline',
     word: '◐ borderline',
     mark: '◐',
-    line: /^Borderline\sat\stt\s*◐\sAv\s23\.69\sdB\s±\s[\d.]+\sdB\s\/\s23\.75\sdB\s−1\s%\s*simulate\sM1\sat\sL\s=\s300\snm\sto\sfind\sout$/,
+    line: /^Borderline\sat\stt\s*◐\sAv\s23\.69\sdB\s±\s[\d.]+\sdB\s\/\s23\.75\sdB\s−1\s%\s*simulate\sM1\sat\sL\s=\s300\snm\sto\sfind\sout\s*! 4 warnings$/,
   },
   {
     limit: '30',
@@ -66,7 +66,7 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
   await expect(badge(sheet)).toHaveText('— calculating');
   await expect(badge(sheet)).toHaveAttribute('aria-busy', 'true');
   await expect(line).toHaveText(
-    /^Calculating\sat\stt\s*✗\sAv\s23\.69\sdB\s\/\s23\.75\sdB\s−1\s%$/,
+    /^Calculating\sat\stt\s*✗\sAv\s23\.69\sdB\s\/\s23\.75\sdB\s−1\s%\s*! 4 warnings$/,
     {
       useInnerText: true,
     },
@@ -84,21 +84,22 @@ test('borderline: a value that misses its typed range by less than the table err
     p.name === 'gm_id_M1' ? { ...p, value: 'find', range } : p,
   );
   const sheet = await open(page, whole({ params, required: { 'M1.gm': 1.2e-4 } }));
-  const { panel, line, field, type } = sheet;
+  const { line, field, type } = sheet;
   // At a stored length, the table shows the miss.
   await expect(badge(sheet)).toHaveText('✗ non-compliant');
-  const miss = String.raw`gm of M1 = 120\sµS needs gm/ID of M1 = 12\.\d\s/V, but its range ends at 12\.3\s/V\.`;
+  const miss = String.raw`gm/ID of M1\s12\.\d\s/\s12\.3`;
   await expect(line).toHaveText(
-    new RegExp(String.raw`^\s*Non-compliant at tt: ${miss}\s*(why.*)?$`),
+    new RegExp(
+      String.raw`^\s*Non-compliant at tt ✗\s${miss}, the end of its range\s*widen its range`,
+    ),
   );
   await type('L of M1', '300n');
   await expect(badge(sheet)).toHaveText('◐ borderline');
   await expect(line).toHaveText(
     new RegExp(
-      String.raw`^\s*Borderline at tt: ${miss}\s*Simulate M1 at L = 300\snm to find out\.`,
+      String.raw`^\s*Borderline at tt ◐\s${miss}\s−\d\s%\s±\s[\d.]+\s%, the end of its range\s*simulate M1 at L = 300\snm to find out`,
     ),
   );
-  await expect(panel).toContainText(/its table error is [\d.]+\s%/);
   await expect(field('gm/ID of M1')).toHaveValue(/^12\.6/);
 });
 

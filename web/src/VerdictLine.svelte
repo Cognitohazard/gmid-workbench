@@ -19,6 +19,7 @@
     lineText,
     LOAD_TABLE,
   } from '@gmid/mostab-core';
+  import type { Snippet } from 'svelte';
   import type { Calculation } from './calculationHost.svelte';
   import CheckName from './CheckName.svelte';
   import type { CheckMarks } from './errorHost.svelte';
@@ -59,6 +60,7 @@
     onSimulate,
     onLoad,
     onBind,
+    warnings,
   }: {
     calculation: Calculation;
     /** The open sheet. */
@@ -87,6 +89,8 @@
     onLoad: () => void;
     /** Binds the transistors at these paths to one device. */
     onBind: (paths: readonly string[], binding: string) => void;
+    /** How many warnings there are, at the end of the line. */
+    warnings: Snippet;
   } = $props();
 
   const { waiting, shownSheet, several, firstRun } = $derived(calculation);
@@ -97,12 +101,13 @@
   const { missed } = $derived(words);
   /** Where the line gives a miss of another operating point, with the voltage that names it. */
   const otherAt = $derived(verdict.byValues && missed[0]?.otherPoint ? lineAt(missed[0].at) : null);
-  const { lineMarks, points, byValues, lineReasons, openPoints } = $derived(verdict);
+  const { lineMarks, points, byValues, lineReasons } = $derived(verdict);
   const { noPointAt, nodeToLoop, mayGiveOne, canFindReach, nearProof, nearHint, verdictPlace } =
     $derived(verdict);
   const { isStopped, noPoint, noValueFor, verdictParts, tightest, leastHeadroom } =
     $derived(verdict);
   const { limitHint } = $derived(verdict);
+  const { kind } = $derived(verdict.reason);
   const { waitingText, outdatedText, isUpdating, finding } = $derived(verdict);
 
   /** The node that only output resistances hold, where the missing loop is the reason for the verdict. No voltage was
@@ -344,22 +349,22 @@
               class="btn example"
               onclick={onExample}
               data-use-example>Use the example's numbers</button
-            >{/if}{:else if finding?.text.brief && !(noPointAt && v === 'non-compliant')}<span
-            class="lv">{@render word()}</span
-          >
-          {@render foundValues()}{@render foundHint()}{@render hint()}{@render foundWhy()}{:else if noPoint}<span
+            >{/if}{:else if kind === 'finding'}<span class="lv">{@render word()}</span>
+          {@render foundValues()}{@render foundHint()}{@render hint()}{@render foundWhy()}{:else if noPoint && kind === 'no-point'}<span
             class="lv">{@render word()}</span
           >
           {#if points.several && !points.several.isShown}{@render pointsClause(
               points.several,
             )}{:else}<span class="lv" data-no-point><ItemLine line={noPoint} {links} /></span
-            >{@render foundHint()}{@render foundWhy()}{/if}{:else if noValueFor.length}<span
+            >{@render foundHint()}{@render foundWhy()}{/if}{:else if kind === 'no-value'}<span
             class="lv"
             >{@render word()}<OpenItems items={noValueFor} kind="not found" onGo={onRow} /></span
-          >{@render foundHint()}{@render foundWhy()}{:else if isStopped && !byValues}{@render word()}{@render stops()}{:else if byValues}<span
+          >{#if finding?.text.because}<span class="lv" data-finding-because
+              ><ItemLine line={finding.text.because} {links} /></span
+            >{/if}{@render foundHint()}{@render foundWhy()}{:else if kind === 'stopped'}{@render word()}{@render stops()}{:else if kind === 'checks'}<span
             class="lv">{@render word()}</span
           >
-          {@render lineValues()}{@render hint()}{@render pointsTail()}{#if isStopped}{@render stops()}{/if}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
+          {@render lineValues()}{@render hint()}{@render pointsTail()}{#if isStopped}{@render stops()}{/if}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && kind === 'no-point-at'}<span
             class="lv">{@render word()}</span
           >
           <span class="lv" data-no-operating-point
@@ -370,19 +375,19 @@
           >
           {@render foundValues(
             false,
-          )}{@render foundHint()}{@render foundWhy()}{@render pointsTail()}{:else if nearProof}<span
+          )}{@render foundHint()}{@render foundWhy()}{@render pointsTail()}{:else if nearProof && kind === 'near'}<span
             class="lv">{@render word()}</span
           >
           <span class="lv" data-near-proof
             ><span class="g near" aria-hidden="true">{MARKS.borderline[1]}</span>
             <ItemLine line={nearProof.text} {links} /></span
           >
-          {@render hint()}{@render foundWhy()}{:else if finding}<span class="lv"
-            >{@render word()}</span
+          {@render hint()}{@render foundWhy()}{:else if finding && kind === 'sentence'}<span
+            class="lv">{@render word()}</span
           >
           <span class="lv" data-open-reason
             ><ItemLine line={clauseOf(finding.text.why!.sentence)} {links} /></span
-          >{@render foundHint()}{@render foundWhy()}{:else if openPoints.length}<span class="lv"
+          >{@render foundHint()}{@render foundWhy()}{:else if kind === 'open'}<span class="lv"
             >{@render word()}</span
           >
           {#each lead as l, k (k)}<span class="lv" data-open-reason
@@ -392,7 +397,7 @@
               >{/each}{:else}.{/if}{#if nearHint && !nearHint.choose}<span class="sl" data-near-hint
               >{@render toSimulate(capital(nearHint.text), nearHint.isDesign, 'Simulate')}.</span
             >{/if}{/if}
-        {@render outdated()}
+        {@render outdated()}{@render warnings()}
       </p>
       {#if finding?.text.searched}
         <SearchedBar
@@ -480,10 +485,14 @@
     display: inline-block;
     max-width: 100%;
   }
-  .lv:has(+ .lv)::after {
+  .lv:has(+ .lv)::after,
+  .lv:has(+ :global(.count))::after {
     content: '·';
     margin: 0 0.5ch 0 0.75ch;
     color: var(--muted);
+  }
+  .lv + :global(.count)::before {
+    content: none;
   }
   .lv .g {
     width: auto;

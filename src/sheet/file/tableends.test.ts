@@ -15,7 +15,8 @@ import type { FileSheet } from './form';
 
 interface Ends {
   readonly vds?: number;
-  readonly vsb?: number;
+  /** Null for a table without a column for it. */
+  readonly vsb?: number | null;
   readonly vgs?: number;
   readonly l?: number;
 }
@@ -25,7 +26,7 @@ const tableTo = ({ vds = 1.8, vsb = 0.9, vgs = 1.8, l = 1e-6 }: Ends): DeviceTab
     lengths: [1.8e-7, 5e-7, l],
     vgs: { min: 0, max: vgs, step: 0.02 },
     vds: { min: 0, max: vds, step: 0.1 },
-    vsb: { min: 0, max: vsb, step: 0.15 },
+    ...(vsb === null ? {} : { vsb: { min: 0, max: vsb, step: 0.15 } }),
   });
 
 type Numbers = Readonly<Record<string, number | string>>;
@@ -84,6 +85,15 @@ const cases: readonly Case[] = [
     line: 'V_DS of M1 1.95 V / 1.8 V, the end of its table',
     hint: 'Load a table to V_DS = 1.95 V and V_SB = 1.05 V.',
     changes: [{ on: { vds: 2, vsb: 1.05 } }],
+  },
+  {
+    what: 'a V_SB on a table without a column for it',
+    from: { vsb: null },
+    file: (m1) =>
+      circuit({ d: 1.2, g: 'find', s: 0.3 }, 'd g s gnd', { gm_id: 12, id: 2e-5, ...m1 }),
+    line: 'V_SB of M1 0.3 V / 0 V, the only one in its table',
+    hint: 'Load a table to V_SB = 0.3 V.',
+    changes: [{ on: { vsb: 0.3 } }],
   },
   {
     what: 'a typed V_GS',
@@ -208,6 +218,38 @@ describe('a transistor outside its table', () => {
       ).toBeUndefined();
   });
 
+  it.each([
+    { vdd: 1.7, hint: 'Load a table with V_SB.', to: { vsb: 0.9 } },
+    { vdd: 2.4, hint: 'Load a table with V_SB that goes to V_DS = 2.4 V.', to: { vds: 2.4 } },
+  ])('says that a table without V_SB stops the search of a source, at $vdd V', (x) => {
+    const file = follower({ d: x.vdd, in: 1.2 }, {});
+    const miss = findingOf(file, { vsb: null });
+    expect([miss?.because && lineText(miss.because), miss?.fixText].map(plain)).toEqual([
+      'the table of M1 holds only V_SB = 0 V',
+      x.hint,
+    ]);
+    expect(plain(miss?.lines[2])).toMatch(
+      /the table has no column for the source-body voltage, so it holds only 0 V\.$/i,
+    );
+    expect(findingOf(file, x.to)).toBeUndefined();
+  });
+
+  it('asks for more values of a voltage where the table has only one', () => {
+    const miss = findingOf(follower({ d: 1.7, in: 1.2 }, {}), { vsb: 0 });
+    expect(plain(miss?.fixText)).toBe('Load a table with more values of V_SB.');
+  });
+
+  it('has the voltage and what the table holds in its list where it has no column', () => {
+    const { why } = findingOf(cases[1].file({}), cases[1].from)!;
+    expect(plain(lineText(why!.name))).toBe('V_SB of M1');
+    expect(why!.words).toBe('outside its table');
+    expect(
+      why!.rows.map(({ name, words = [], value }) =>
+        [lineText(name), lineText(words), value].map(plain),
+      ),
+    ).toEqual([['V_SB of M1', 'its table holds only 0 V', '0.3 V']]);
+  });
+
   it('has no hint where a table that goes further gives no solution', () => {
     // The transistor carries more than the source down to 0 V.
     const stage = (vdd: number) =>
@@ -235,7 +277,7 @@ describe('a transistor outside its table', () => {
   });
 
   it('says how far a search goes past the table', () => {
-    const { why } = findingOf(cases[5].file({}))!;
+    const { why } = findingOf(cases[6].file({}))!;
     const past = why?.rows.filter(({ words = [] }) => lineText(words).startsWith('its table'));
     expect(past?.map(({ words = [], value }) => [lineText(words), value].map(plain))).toEqual([
       ['its table ends at 1.8 V', 'up to 2.4 V'],

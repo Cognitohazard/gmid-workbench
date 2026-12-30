@@ -27,6 +27,7 @@ import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
 import { mostPastWeakEnd } from './tablespan';
 import { isSwitch, type TransistorLine } from './lines';
 import { isOffAt, mostPastEnd, offFrom } from './off';
+import { isAtStart, outsideBy } from './outsidetable';
 import { diodeFolded } from './transistor';
 
 /** A voltage this close to the end of a table counts as inside it [V]. */
@@ -651,18 +652,10 @@ export const lackingAxis = ({
     (name) => !table.grid.axes.some((a) => a.name === name && a.values.length > 1),
   );
 
-/** How far a voltage lies outside what a table holds of it, in volts. Less than zero is inside. */
-const outsideBy = ({ asked, held }: Pick<OutsideTable, 'asked' | 'held'>): number =>
-  Math.max(held[0] - asked, asked - held[1]);
-
 /** Whether a V_GS lies past the end where the table starts. The transistor carries less than anywhere in its table
  *  there, so another voltage beyond a table says more about why there is no solution. */
-const isPastWeakEnd = ({
-  quantity,
-  asked,
-  held,
-}: Pick<OutsideTable, 'quantity' | 'asked' | 'held'>): boolean =>
-  quantity === 'vgs' && asked < held[0] === Math.abs(held[0]) < Math.abs(held[1]);
+const isPastWeakEnd = (read: Pick<OutsideTable, 'quantity' | 'asked' | 'held'>): boolean =>
+  read.quantity === 'vgs' && isAtStart(read);
 
 /** The one of some voltages that is the farthest outside its table. Two that are equally far go by the name of their
  *  transistor, so that the order of a file changes nothing. */

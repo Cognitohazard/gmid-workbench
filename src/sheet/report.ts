@@ -1298,7 +1298,7 @@ export class Report {
     if (!path && !oneOf.length && untried?.names.every((name) => !all.has(name)))
       out = { ...out, warnings: [...out.warnings, untriedNote(untried)] };
     const typed = outside.filter(isPassed).map(({ ref, cause }): QAWarning => {
-      const message = textOf(cause, ref).body.map(lineText).join(' ');
+      const message = lineText(textOf(cause, ref).body[0]);
       return { rule: 'sheet-range', severity: 'warning', message, location: ref.name };
     });
     return typed.length ? { ...out, warnings: [...out.warnings, ...typed] } : out;
@@ -1371,12 +1371,10 @@ export class Report {
       const limit = range[end] as number;
       const law = lawBehind(circuit, path, name);
       const ref: ItemRef = { kind: paramKind(p), path: [], name };
-      const equation =
-        value === undefined || unit !== 'V'
-          ? undefined
-          : sumOf(this.pass, `p:${path}${name}`)?.equation;
+      const { equation, parts } =
+        (value !== undefined && unit === 'V' && sumOf(this.pass, `p:${path}${name}`)) || {};
       const found = value === undefined ? { proved } : { value };
-      const data = { ...found, unit, end, limit, law, ...(equation && { equation }) };
+      const data = { ...found, unit, end, limit, law, ...(equation && { equation, parts }) };
       return [{ ref, cause: { kind: 'outside-range', data } }];
     });
     // A line that the reader left out can say that a current flows both ways.

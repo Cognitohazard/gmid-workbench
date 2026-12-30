@@ -5,6 +5,7 @@
 
 import {
   addressOf,
+  briefLine,
   limitText,
   sameCondition,
   lengthText,
@@ -37,7 +38,7 @@ import {
 } from '@gmid/mostab-core';
 import type { Calculation } from './calculationHost.svelte';
 import { closedIn, decidesVerdict } from './designresults';
-import { markOf } from './finding';
+import { clauseOf, markOf } from './finding';
 import type { CheckMarks, ErrorPoint } from './errorHost.svelte';
 import type { Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
@@ -89,6 +90,25 @@ const idOfFirst = ({ members: [{ path, unknown }] }: NonNullable<MissedCheck['ot
   keyOf({ kind: 'search', path, name: unknown });
 
 export type VerdictWords = ReturnType<typeof verdictWords>;
+
+/** The reason in the line under the title. `line` is its words, where they are not the parts of the whole reason. */
+interface VerdictReason {
+  readonly kind:
+    | 'finding'
+    | 'no-point'
+    | 'no-value'
+    | 'checks'
+    | 'stopped'
+    /** The sized design has no operating point at a corner. */
+    | 'no-point-at'
+    /** The error of the tables alone allows an operating point. */
+    | 'near'
+    | 'sentence'
+    /** Another corner has no answer. */
+    | 'open'
+    | 'words';
+  readonly line?: Line | undefined;
+}
 
 export function verdictWords(o: {
   readonly bench: () => Bench;
@@ -368,6 +388,23 @@ export function verdictWords(o: {
       ? undefined
       : findings[0],
   );
+  /** Which reason the line gives after the word of the verdict and its place, and its words. The copied results give the
+   *  same one. */
+  const reason = $derived.by((): VerdictReason => {
+    const { brief, why } = finding?.text ?? {};
+    const sentence = why && clauseOf(why.sentence);
+    const values = brief && briefLine(brief);
+    const isElsewhere = noPointAt && sheetVerdict === 'non-compliant';
+    if (values && !isElsewhere) return { kind: 'finding', line: values };
+    if (noPoint) return { kind: 'no-point', line: noPoint };
+    if (noValueFor.length) return { kind: 'no-value', line: sentence };
+    if (byValues) return { kind: 'checks' };
+    if (isStopped) return { kind: 'stopped' };
+    if (isElsewhere) return { kind: 'no-point-at', line: values ?? sentence };
+    if (nearProof) return { kind: 'near', line: nearProof.text };
+    if (sentence) return { kind: 'sentence', line: sentence };
+    return { kind: openPoints.length ? 'open' : 'words' };
+  });
   /** What the line, or the list behind its "why", already says of it. */
   const isSaid = $derived.by(() => {
     const said = finding ? findingLines(finding.text).map(lineText) : [];
@@ -497,6 +534,9 @@ export function verdictWords(o: {
     },
     get finding() {
       return finding;
+    },
+    get reason() {
+      return reason;
     },
     get reasonLines() {
       return reasonLines;

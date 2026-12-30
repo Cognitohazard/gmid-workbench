@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { copyResults, loadDemo, loadSheetFile, onDesign, openList } from './helpers';
+import { copyResults, loadDemo, loadDemoNoVsb, loadSheetFile, onDesign, openList } from './helpers';
 
 // A node for which no voltage is found: the miss as values, the change that helps, the range that was searched, the
 // same values at the transistor, and the list behind "why".
@@ -39,7 +39,7 @@ test('a node that no voltage fits gives the miss as values, and a hint that remo
   await expect(bar.locator('[data-beyond]')).toHaveAttribute('data-beyond', 'below');
   await expect(bar).toContainText('below 0 V');
 
-  const mark = row('transistors.0').locator('[data-finding-row]');
+  const mark = row('transistors.0').locator('[data-finding-row]').filter({ hasText: 'VGS' });
   await expect(mark).toHaveText(/VGS\s300\smV\s\/\s\d+\smV\s−\d+\smV\sat\sV\(s\) = 0\sV$/);
 
   await line.getByRole('button', { name: `why: ${sentence}` }).click();
@@ -196,4 +196,53 @@ test('each transistor outside its table has a mark at its row, except where its 
   await type('gm/ID of M3', '12');
   await expect(line.locator('[data-finding-values]')).toHaveText(/VDS of M1\s1\.6\sV/);
   await expect(marks).toHaveCount(3);
+});
+
+test('a table without a body voltage says so where it stops the search of a source, and leads to the files', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  await loadDemoNoVsb(page);
+  await loadSheetFile(page, follower(1.2, 1.2));
+  const { line, panel } = await onDesign(page);
+  await expect(line).toContainText('no value found for V(s)');
+  await expect(line.locator('[data-finding-because]')).toHaveText(
+    /^the table of M1 holds only VSB = 0\sV$/,
+  );
+  const hint = line.locator('[data-finding-hint]');
+  await expect(hint).toHaveText('load a table with VSB');
+  await copyResults(panel);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+    'the table of M1 holds only V_SB = 0 V · load a table with V_SB',
+  );
+  await hint.getByRole('button', { name: 'load a table' }).click();
+  await expect(page.getByRole('menu', { name: 'Load tables' })).toBeVisible();
+});
+
+test('the list of the warnings has a typed value outside its range, and the link of a requirement in its sentence', async ({
+  page,
+}) => {
+  const sheet = follower(1.2, 1.2);
+  const range = { min: 3e-5, max: 1e-4 };
+  await page.goto('/');
+  await loadDemo(page);
+  await loadSheetFile(page, {
+    ...sheet,
+    params: [{ name: 'I_b', owner: 'choice', value: 2e-5, unit: 'A', range }],
+    elements: [{ ...sheet.elements[0], value: 'I_b' }],
+    // Its why names the equation, so the list has the requirement.
+    equations: [{ name: 'twice', expr: '2*Av' }],
+    checks: [{ id: 'c1', label: 'gain', lhs: 'Av', op: '>=', rhs: '0.5', kind: 'critical' }],
+  });
+  const { line } = await onDesign(page);
+  await line.locator('[data-warnings]').click();
+  const list = openList(page);
+  await expect(list).toContainText(/I_b\sthe start of its range\s*20\sµA\s\/\s30\sµA/);
+  await expect(list).not.toContainText('c1');
+  const link = list.getByRole('button', { name: 'gain', exact: true });
+  await expect(link).toHaveCount(1);
+  await link.click();
+  await expect(list).toHaveCount(0);
 });

@@ -19,14 +19,16 @@ import {
   VERDICT_WORDS,
   PATH_SEP,
   pathOfItem,
-  tellsFinding,
   unresolvedDevice,
+  warningMarks,
   unitsNotCheckedText,
   widthsNotCheckedText,
   DEVICE_NAMES,
   sheetFile,
   type LinedSheet,
+  type ItemRef,
   type QAWarning,
+  type WarningMark,
 } from '@gmid/mostab-core';
 import type { Calculation } from './calculationHost.svelte';
 import type { ErrorPoint } from './errorHost.svelte';
@@ -35,14 +37,14 @@ import type { FileHost } from './fileHost.svelte';
 import type { FileValues } from './filevalues';
 import { clauseOf } from './finding';
 import type { SheetReport } from './opensheet';
-import { itemAt, toldInFull, type ResultWords } from './resultWords.svelte';
+import { toldInFull, type ResultWords } from './resultWords.svelte';
 import type { SheetTables } from './sheetTables.svelte';
 import { wordOf } from './verdict';
 import type { VerdictWords } from './verdictWords.svelte';
 import { namesWithoutNumber } from './withoutnumber';
-import { andWords } from './words';
 
 const OTHER_VALUE = 'sheet-other-value';
+const UNITS = 'sheet-units';
 const INFO_RULES = new Set([
   'sheet-range',
   'sheet-polarity',
@@ -53,38 +55,6 @@ const INFO_RULES = new Set([
 
 /** What stands where the table error of a number was not calculated. */
 export const ERROR_UNKNOWN = `table error ${VERDICT_WORDS['not-calculated']}`;
-
-/** Warnings that say the same thing of several blocks, folded into one line that names every
- *  block: the same rule and the same words once the block's name is taken out. A line that opens
- *  on the block ("block "ld" names no device…") opens on all of them ("blocks "ldr" and "ld":
- *  each names no device…", "Blocks ldr and ld are not calculated…"); any other names the others
- *  after it. */
-function foldByBlock(ws: readonly { message: string; rule: string; location?: string }[]) {
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
-  const groups = new Map<string, { first: string; names: string[] }>();
-  for (const w of ws) {
-    const opening = `Block ${w.location} is `;
-    const named = w.message.startsWith(opening) ? opening : `"${w.location}"`;
-    const about = w.location !== undefined && w.message.includes(named);
-    const key = about
-      ? `${w.rule}|${w.message.split(named).join('\u0000')}`
-      : `${w.rule}|${w.message}|${groups.size}`;
-    const g = groups.get(key) ?? { first: w.message, names: [] };
-    if (about) g.names.push(w.location as string);
-    groups.set(key, g);
-  }
-  return [...groups.values()].map(({ first, names }) => {
-    if (names.length < 2) return first;
-    const opening = `Block ${names[0]} is `;
-    if (first.startsWith(opening))
-      return `Blocks ${andWords(names)} are ${first.slice(opening.length)}`;
-    const lead = `block "${names[0]}" `;
-    const all = andWords(names.map((n) => `"${n}"`));
-    return first.startsWith(lead)
-      ? `blocks ${all}: each ${first.slice(lead.length)}`
-      : `${first} (the same for ${andWords(names.slice(1).map((n) => `"${n}"`))})`;
-  });
-}
 
 /** The names of the values of a sheet and of its blocks. */
 const namesIn = (d: LinedSheet): string[] => [
@@ -109,9 +79,7 @@ export function resultNotes(o: {
   const { files } = o;
   const { errors, condText } = o.calculation;
   const { firstRun, homeRun, refRun, refKey, result, runs } = $derived(o.calculation);
-  const { shownPoint, shownSheet, shownVerdict, badgeVerdict, sheetVerdict } = $derived(
-    o.calculation,
-  );
+  const { shownPoint, shownSheet, shownVerdict, badgeVerdict } = $derived(o.calculation);
   const { answeredRun, isComparing, several } = $derived(o.calculation);
   const { boundNote } = o.tables;
   const { boundGroups, missingDevices, missingTypes, unchosenTypes, toCorrect } = $derived(
@@ -125,46 +93,32 @@ export function resultNotes(o: {
   /** The lines of the sheet, as it is written. */
   const cfg = $derived(files.counted.lines);
 
-  /** Validation and evaluation diagnostics as one list — walked twice below (warnings, then the
-   *  informational range-end notes), so the concatenation is built once. */
   const allWarn = $derived.by(() => result?.warnings ?? []);
-  /** The findings that the verdict and its "why" tell in full (toldInFull, tellsFinding), which are
-   *  those of the run where the design is sized. */
-  const toldFindings = $derived.by((): ReadonlySet<QAWarning> => {
+  /** The names of what another place on the screen tells: the verdict and its "why", a field, the prompt for a table,
+   *  or the note about the direction of a current. */
+  const toldNames = $derived.by((): readonly string[] => {
     const items = result?.items ?? [];
     const failed = refRun === homeRun ? (shownVerdict?.failed ?? []) : [];
-    const told = [
+    const prompted = firstRun ? [] : [...missingDevices, ...missingTypes, ...unchosenTypes];
+    const told: readonly ItemRef[] = [
       ...failed.filter(toldInFull),
       // The row of a transistor has the mark of what is found about it.
       ...o.verdict.findings.filter(({ end, text }) => end === undefined && text.brief?.row),
       ...(result?.designPoint?.failed ?? []).filter(saidAtField),
       // The "why" of a requirement that was judged beside a required value tells how far the circuit goes to it.
       ...(missed.some(({ fails }) => fails?.at) ? items.filter(isJudgedBeside) : []),
-    ].flatMap((f) => itemAt(items, f) ?? []);
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a new set for each result
-    return new Set(allWarn.filter((w) => told.some((i) => tellsFinding(i, items, w))));
+      ...items.filter((i) => {
+        const device = i.status === 'failed' ? unresolvedDevice(i) : undefined;
+        return device && isFingerProblem(device.problem);
+      }),
+    ];
+    return [
+      ...told.map(pathOfItem),
+      ...toCorrect.map(({ path, param }) => [...path, param].join(PATH_SEP)),
+      ...prompted.flatMap((m) => m.blocks),
+      ...rows.directionNotes.flatMap(({ isReason, part }) => (isReason ? part : [])),
+    ];
   });
-  /** Whether the load prompt names the block that a warning is about, with what to load or to bind
-   *  it to. */
-  const isPrompted = (w: QAWarning): boolean => {
-    if (w.rule !== 'sheet-block' || firstRun || !w.location) return false;
-    const { location } = w;
-    return (
-      missingDevices.some((m) => m.blocks.includes(location)) ||
-      missingTypes.some((m) => m.blocks.includes(location)) ||
-      unchosenTypes.some((m) => m.blocks.includes(location))
-    );
-  };
-  /** The transistors that have no table because of their finger width, by their paths. */
-  const withoutFinger = $derived.by((): readonly string[] =>
-    (result?.items ?? []).flatMap((item) => {
-      const device = item.status === 'failed' ? unresolvedDevice(item) : undefined;
-      return device && isFingerProblem(device.problem) ? [pathOfItem(item)] : [];
-    }),
-  );
-  /** Whether a warning says why such a transistor is not sized. The field for the finger width tells that. */
-  const isAtFinger = (w: QAWarning): boolean =>
-    w.severity === 'error' && withoutFinger.includes(w.location ?? '');
   /** Whether known values alone prove what the verdict says (isProofOfKnown). No search can then succeed, so
    *  what one says to change would not help. */
   const provedByKnown = $derived.by(
@@ -178,32 +132,26 @@ export function resultNotes(o: {
   const provedForCircuit = $derived(
     shownVerdict?.failed.some(({ cause }) => cause.kind === 'no-point' && isProof(cause)) ?? false,
   );
-  /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
-   *  at a field, the note or the ! at a transistor or the mark ≈ of a value tells it. */
-  const isRestated = (w: QAWarning): boolean =>
+  /** Whether another place on the screen tells a warning: one of `toldNames`, the mark ≈ of a value, or the field for
+   *  the drain voltage of a simplification. A search or a table that would not help says nothing. */
+  const isTold = ({ warning: w, items, failed }: WarningMark): boolean =>
+    (failed || w.severity === 'error' || w.rule === 'sheet-param'
+      ? (failed ? [failed] : items).some((ref) => toldNames.includes(pathOfItem(ref)))
+      : w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
     (w.rule === 'sheet-solve' && provedByKnown) ||
     (w.rule === 'sheet-transistor' && provedForCircuit) ||
-    w.rule === 'sheet-find' ||
-    (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
-    (w.about?.kind === 'entry' && w.about.field === 'vds') ||
-    (w.rule === 'sheet-transistor' &&
-      rows.directionNotes.some((n) => n.isReason && n.part === w.location)) ||
-    (w.rule === 'sheet-param' && toCorrect.some((o) => !o.path.length && o.param === w.location)) ||
-    values.tellsFingers(w) ||
-    isAtFinger(w) ||
-    toldFindings.has(w) ||
-    isPrompted(w);
-  const restatedWarnings = $derived(
-    allWarn.filter(isRestated).map((w) => namingRangeEnds(w.message, endNames)),
-  );
-  // A warning that quotes a range end says where that end is (rangeEndNames).
-  const shownWarnings = $derived(
-    foldByBlock(
-      allWarn
-        .filter((w) => w.severity !== 'info' && !isRestated(w) && w.rule !== 'sheet-units')
-        .map((w) => ({ ...w, message: namingRangeEnds(w.message, endNames) })),
+    (w.about?.kind === 'entry' && w.about.field === 'vds');
+  const allMarks = $derived(
+    warningMarks(
+      shownSheet,
+      // A warning that quotes a range end says where that end is (rangeEndNames).
+      allWarn.map((w) => ({ ...w, message: namingRangeEnds(w.message, endNames) })),
+      result?.items,
     ),
   );
+  /** The warnings that the line under the title counts, each with a mark at the row of what it is about. */
+  const marks = $derived(allMarks.filter((mark) => !isTold(mark)));
+
   // The range-end notes are INFO, not warnings: a mirrored current that is different at a
   // range end is the circuit behaving as drawn, not a fault — and an author claiming that range
   // should still see it. So is a device read as n-channel because its sheet declares no polarity:
@@ -223,21 +171,13 @@ export function resultNotes(o: {
       [...values.fits.values()].some(({ param }) => param === w.location));
   const rangeNotes = $derived(infoNotes.filter((w) => !isInRow(w)).map(noteText));
 
-  // Units that do not agree, in the same list, and one note for what could not be checked. Each
-  // name in them is typeset as its own row is.
-  const unitWarnings = $derived(allWarn.filter((w) => w.rule === 'sheet-units'));
-  const unitLines = $derived(unitWarnings.map((w) => w.message));
-  // A line of a sheet file shows its own, so the list has those of its transistors and its blocks.
-  const isListed = ({ location = '' }: QAWarning): boolean =>
-    location.includes(PATH_SEP) || cfg.transistors.some(({ name }) => name === location);
-  const listedUnitLines = $derived(unitWarnings.filter(isListed).map((w) => w.message));
   const unitsNote = $derived.by(() => unitsNotCheckedText(result?.unitsNotChecked ?? []));
   // The tables that give no smallest width, so the widths on them are not checked.
   const widthsNote = $derived.by(() =>
     result?.widthsNotChecked ? widthsNotCheckedText(result.widthsNotChecked) : undefined,
   );
   const unitNames = $derived.by(() =>
-    unitLines.length || unitsNote
+    unitsNote || marks.some(({ warning }) => warning.rule === UNITS)
       ? [
           ...DEVICE_NAMES,
           ...namesIn(shownSheet),
@@ -298,17 +238,16 @@ export function resultNotes(o: {
   /** Why the design has its verdict, in the parts that the line under the title gives. A missed requirement is among
    *  the values. */
   const reason = $derived.by((): string[] => {
-    const { byValues, finding, nearHint, nearProof, noPoint, noPointAt, verdictParts } = o.verdict;
-    if (byValues) return [];
+    const { finding, nearHint, noPointAt, verdictParts } = o.verdict;
+    const { kind, line } = o.verdict.reason;
+    if (kind === 'checks') return [];
     const where =
-      noPointAt && sheetVerdict === 'non-compliant'
+      noPointAt && kind === 'no-point-at'
         ? `${noPointAt.text ? lineText(noPointAt.text) : VERDICT_WORDS['no-operating-point']}${atPoint(noPointAt.at)}`
         : undefined;
-    const { brief, why, fix } = finding?.text ?? {};
-    const own = brief
-      ? briefLine(brief)
-      : (nearProof?.text ?? noPoint ?? (why && clauseOf(why.sentence)));
-    const said = own ? [own] : verdictParts.lead;
+    const fix = finding?.text.fix;
+    const { because } = (kind === 'no-value' && finding?.text) || {};
+    const said = line ? [line, ...(because ? [because] : [])] : verdictParts.lead;
     const hint = nearHint ? 'text' in nearHint && nearHint.text : fix && lineText(clauseOf(fix));
     return [...(where ? [where] : []), ...said.map(lineText), ...(hint ? [hint] : [])];
   });
@@ -329,7 +268,9 @@ export function resultNotes(o: {
     const plain = (text: string): string => text.replace(/\u00a0/g, ' ');
     // A finding that is the reason is not repeated as a warning.
     const isReason = (w: string): boolean => reason.some((x) => plain(w).includes(plain(x)));
-    const warnings = [...shownWarnings, ...unitLines, ...restatedWarnings];
+    const warnings = allMarks.map(({ warning, text: { brief, fixText } }) =>
+      brief ? [lineText(briefLine(brief)), fixText].filter(Boolean).join(' · ') : warning.message,
+    );
     const head = [
       `# ${cfg.title}`,
       `# ${wordOf(badgeVerdict)}${verdictPlace}${refKey && (several || openPoints.length) ? ` · values at ${condText(refKey)}` : ''}`,
@@ -373,7 +314,6 @@ export function resultNotes(o: {
   /** How many notes the Details tab has. */
   const count = $derived(
     rangeNotes.length +
-      restatedWarnings.length +
       boundGroups.length +
       errorNotes.length +
       (unitsNote ? 1 : 0) +
@@ -383,17 +323,11 @@ export function resultNotes(o: {
 
   return {
     resultsText,
-    get restatedWarnings() {
-      return restatedWarnings;
-    },
-    get shownWarnings() {
-      return shownWarnings;
+    get marks() {
+      return marks;
     },
     get rangeNotes() {
       return rangeNotes;
-    },
-    get listedUnitLines() {
-      return listedUnitLines;
     },
     get unitsNote() {
       return unitsNote;

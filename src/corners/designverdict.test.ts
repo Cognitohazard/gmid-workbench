@@ -209,7 +209,7 @@ describe('a value that is found outside its typed range', () => {
     const { verdict } = run.points[0];
     expect(verdict?.verdict).toBe('non-compliant');
     expect(verdict).not.toHaveProperty('notCompared');
-    expect(reasonOf(run)).toMatch(/needs I_tail of at least 20 µA, but its range ends at 10 µA\.$/);
+    expect(reasonOf(run)).toMatch(/I_tail at least 20 µA \/ 10 µA, the end of its range/);
     const swept = sweepSheet(doc, 'g', table, 3, byChannel);
     expect(swept.verdicts).toEqual(Array(3).fill('non-compliant'));
     expect(swept.stops.map((stop) => stop?.failed.map((f) => f.name))).toEqual(

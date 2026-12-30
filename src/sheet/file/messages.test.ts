@@ -284,12 +284,10 @@ describe('a table that states no temperature', () => {
 describe('a message about a sheet file', () => {
   it('keeps the name of a table that has two underscores', () => {
     const device = 'sky130_fd_pr__nfet_01v8';
-    const named = { ...table, id: { ...table.id, device } };
-    const { lines } = readSheet(sheet({ transistors: [{ ...M1, id: 1e-7 }] }));
-    const said = runSheet(lines!, named).warnings.map((w) => w.message);
-    expect(said.join()).toContain(
-      `M1 is narrower than one finger of the table ${device}, 500\u00a0nm`,
-    );
+    const { grid, id, ...of } = withColumnsOf(/^cdg$/);
+    const named = { ...of, grid, id: { ...id, device } };
+    const file = ota({ equations: [{ name: 'c', expr: 'C(x)' }] });
+    expect(said(file, named).join()).toContain(`table ${device}: cdg is read as cgd`);
   });
 
   it('keeps the message standard', () => {

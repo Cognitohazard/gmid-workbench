@@ -251,6 +251,9 @@ export interface QAWarning {
    *  name in "sheet-undeclared") — structured, so a UI can group related warnings
    *  without parsing message text. */
   readonly symbol?: string;
+  /** The transistors that the finding is about, by their paths. Absent where `location` names all that it is
+   *  about. */
+  readonly transistors?: readonly string[];
   /** Set while a sheet is evaluated, on a finding that follows from another: the path of the
    *  composed block (`bias`, `amp.s1`) whose outputs were withheld, or the solved param of the
    *  sheet that its search did not find. A sheet's result lists only the findings that stand on
@@ -267,8 +270,28 @@ export interface QAWarning {
  *  - `entry`: one field of an entry that is not well formed: the field, the value as the sheet
  *    writes it (absent where the field is missing), and for a field that maps names (a block's
  *    params, a range end's set) the key.
+ *  - `narrow`: the width of a transistor and that of one finger of its table.
+ *  - `outside-range`: a typed value and the end of its range that it misses.
  */
-export type FindingAbout = ({ readonly kind: 'netlist' } & NetlistAbout) | EntryAbout;
+export type FindingAbout =
+  ({ readonly kind: 'netlist' } & NetlistAbout) | EntryAbout | NarrowTransistor | PastTypedRange;
+
+/** A transistor that is narrower than one finger of its table (FindingAbout `narrow`), with the two widths [m]. */
+export interface NarrowTransistor {
+  readonly kind: 'narrow';
+  readonly W: number;
+  readonly finger: number;
+}
+
+/** A typed value outside the range that the sheet accepts for it (FindingAbout `outside-range`). */
+export interface PastTypedRange {
+  readonly kind: 'outside-range';
+  readonly value: number;
+  readonly unit?: string;
+  /** The end of the range that the value misses. */
+  readonly end: 'min' | 'max';
+  readonly limit: number;
+}
 
 /** One field of an entry that is not well formed (FindingAbout `entry`): the field, the value as
  *  the sheet writes it, the key for a field that maps names, and what is wrong with it. */

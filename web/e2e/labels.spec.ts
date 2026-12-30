@@ -52,9 +52,7 @@ test('sheet panel: requirements, fields and notes read in the designer’s words
   await expect(bound).toHaveText(
     'Transistors ldr and ld are sized on pmos_twin, the one p-channel device loaded.',
   );
-  await expect(sp.locator('[data-warnings] .pwarn').filter({ hasText: 'pmos_twin' })).toHaveCount(
-    0,
-  );
+  await expect(sp.locator('[data-warnings]')).toHaveCount(0);
 
   // The corners checkbox names each corner it counts: both ends and the design value.
   await expect(sp.locator('[data-corner-axis="CM_dc"]')).toHaveText(
