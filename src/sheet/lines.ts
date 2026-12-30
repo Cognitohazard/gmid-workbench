@@ -115,8 +115,8 @@ export interface TransistorLine {
   /** Each statement, by the quantity it is about: `L`, `vds`, `vsb`, and at most two that set the
    *  transistor (sizedFrom). */
   readonly states: Readonly<Record<string, Statement | undefined>>;
-  /** The two quantities that the file states here and that the circuit has to meet in their place, because several gate
-   *  voltages can give both (withPointsRead). */
+  /** The quantities that the file states here and that the circuit has to meet in their place, one or two, because
+   *  several gate voltages can give them (withPointsRead). */
   readonly met?: readonly string[];
 }
 
@@ -151,6 +151,13 @@ export const canRest = (line: TransistorLine): boolean => {
   const isPlaced = Object.keys(states).some((q) => states[q] && needsCurrent(q));
   if (diode || states.id) return false;
   return states.W ? !isPlaced : line.region === 'triode' || line.region === 'none';
+};
+
+/** Whether the file states so much of a transistor that it can't be off: its current, or two of its width and the
+ *  quantities that need a current. */
+export const isConducting = ({ states, met = [] }: TransistorLine): boolean => {
+  const stated = [...Object.keys(states).filter((q) => states[q]), ...met];
+  return !!states.id || stated.filter((q) => q === 'W' || needsCurrent(q)).length > 1;
 };
 
 /** What a calculation takes a switch for. */

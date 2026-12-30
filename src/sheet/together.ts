@@ -315,19 +315,19 @@ export function noneTogether(
 }
 
 /** The quantity of a transistor that its table does not reach beside another one at any voltage, where the circuit has to
- *  meet both (TransistorLine.met). `of` is between which values each quantity is. */
+ *  meet two (TransistorLine.met). `of` is between which values each quantity is. */
 function unreachedIn(
   { levels }: Circuit,
   devices: readonly NamedDevice[],
   of: (id: string) => Range,
 ): NoPointData['unreached'] {
   for (const { path, device, table } of devices) {
-    const { met } = levels.get(path)?.line ?? {};
-    const [L, ...values] = ['L', ...(met ?? [])].map((q) => {
+    const { met = [] } = levels.get(path)?.line ?? {};
+    const [L, ...values] = ['L', ...met].map((q) => {
       const [least, most] = of(`d:${path}${q}`);
       return least === most ? least : NaN;
     });
-    if (!met || ![L, ...values].every(Number.isFinite)) continue;
+    if (met.length < 2 || ![L, ...values].every(Number.isFinite)) continue;
     const reach = reachOf(
       table,
       L,

@@ -22,6 +22,8 @@ const MOST = 60;
 /** How close two lengths are, as a part of them, where it stops looking for one between them at which a solution
  *  ends: 0.01 nm in 1 µm. */
 const NEAR = 1e-5;
+/** The same where it can stop because the line stays away from its target on both sides (staysAway). */
+const NEAR_END = 0.05;
 /** How far around a length its range goes, as a part of it. */
 const AROUND = 1e-9;
 
@@ -102,7 +104,8 @@ function storedIn({ top, levels }: Circuit, { id }: Unknown, [lo, hi]: Range): n
  * the stored lengths first. Where the number of solutions whose line lies above its target differs between two
  * neighbours, it looks for the length between them where the line holds. This can miss two lengths between two
  * neighbours. If it finds none, it reads another line in place of the first one, because the number of solutions
- * without that line can differ. It never shows that there is no length.
+ * without that line can differ. Outside the ranges that the designer accepts, it reads only the first line, because
+ * no design there is compliant. It never shows that there is no length.
  */
 export function valuesAtLengths(
   ctx: SolveContext,
@@ -110,18 +113,21 @@ export function valuesAtLengths(
   names: readonly string[],
   later: readonly string[],
   ranges: SearchRanges,
+  isAccepted: boolean,
 ): FoundAtLengths | NoConditions {
   const members = names.map((name) => ctx.unknowns.get(name)!);
   let first: FoundAtLengths | NoConditions | undefined;
   for (const line of linesAmong(ctx.run.circuit, members, u)) {
-    const found = valuesFrom(ctx, u, names, later, ranges, line);
+    const found = valuesFrom(ctx, u, names, later, ranges, line, !first);
     if (!('why' in found) && found.points.length) return found;
     first ??= found;
+    if (!isAccepted) break;
   }
   return first ?? { why: `no line gives ${u.id}` };
 }
 
-/** The same with `line` as the one that is read at the solutions of the others. */
+/** The same with `line` as the one that is read at the solutions of the others. Where the solutions at a length are not
+ *  all known, only the `isFirst` line is read at the next ones too, because such a length takes the longest. */
 function valuesFrom(
   ctx: SolveContext,
   u: Unknown,
@@ -129,6 +135,7 @@ function valuesFrom(
   later: readonly string[],
   ranges: SearchRanges,
   line: GroupLine,
+  isFirst: boolean,
 ): FoundAtLengths | NoConditions {
   const others = names.filter((name) => name !== u.id);
   let not: NoConditions | undefined;
@@ -151,6 +158,7 @@ function valuesFrom(
   for (const length of storedIn(ctx.run.circuit, u, ranges.of(u))) {
     trials.push(trialAt(length));
     if (not) return not;
+    if (!isFirst && !trials.at(-1)!.all) break;
   }
   let isAll = trials.every(({ all }) => all);
   const points: PointVoltages[] = trials.flatMap((t) => metAt(t, u));
@@ -199,6 +207,13 @@ const upsideDown = ({ length, all }: Trial): Trial => ({
 
 const aboveIn = ({ all = [] }: Trial): number => all.filter(({ above }) => above > 0).length;
 
+/** Whether a line stays away from its target up to the length where a solution ends. `above` is how far above the target
+ *  it is, and `before` the same before the distance to this length was halved. Near this length, the line moves with the
+ *  square root of the distance. So until there it moves by at most 2.4 times its last move, and 8 leaves a margin where
+ *  it does not follow this law yet. */
+const staysAway = (above: number, before: number): boolean =>
+  Math.abs(above) > 8 * Math.abs(above - before);
+
 /** The length between two others where the line holds at the solution in one `place` of their order. This solution is
  *  above the target at one of the two. Undefined where the line holds at none, or where the solutions of a trial are
  *  not known. */
@@ -210,13 +225,16 @@ function between(
 ): Trial | undefined {
   const isAbove = (t: Trial): boolean => aboveIn(t) > place;
   const wasAbove = isAbove(low);
-  let ends = [low, high].map((t) => ({ t, y: t.all![place]?.above }));
+  let ends = [low, high].map((t) => ({ t, y: t.all![place]?.above, isAway: false }));
   for (let n = 0, kept = -1; n < MOST; n++) {
     const [[a, p], [b, q]] = ends.map(({ t, y }) => [Math.log(t.length), y] as const);
     // Where one of the two has no such solution, only the number of solutions tells the two sides apart.
     const isOneSided = p === undefined || q === undefined;
     if (b - a < (isOneSided ? NEAR : Number.EPSILON * 8)) return undefined;
-    const part = isOneSided ? 0.5 : p / (p - q);
+    // Where their numbers of solutions differ, one ends between them, and the line can jump there.
+    const isJump = b - a < NEAR_END && ends[0].t.all!.length !== ends[1].t.all!.length;
+    if (isJump && ends.every(({ y, isAway }) => y === undefined || isAway)) return undefined;
+    const part = isOneSided || isJump ? 0.5 : p / (p - q);
     const t = trialAt(Math.exp(a + (b - a) * Math.min(Math.max(part, 0.001), 0.999)));
     if (!t.all) return undefined;
     const at = t.all[place];
@@ -226,7 +244,10 @@ function between(
     const side = isLow ? 1 : 0;
     if (kept === side) ends[side].y = ends[side].y && ends[side].y / 2;
     kept = side;
-    ends = isLow ? [{ t, y: at?.above }, ends[1]] : [ends[0], { t, y: at?.above }];
+    const before = ends[1 - side].t.all![place]?.above;
+    const isAway = !!at && before !== undefined && isJump && staysAway(at.above, before);
+    const next = { t, y: at?.above, isAway };
+    ends = isLow ? [next, ends[1]] : [ends[0], next];
   }
   return undefined;
 }
