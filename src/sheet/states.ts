@@ -559,7 +559,7 @@ export const isInLimit = ({
   range,
   direction,
 }: Pick<NoSolutionData, 'range' | 'direction'>): boolean =>
-  !!direction?.shown && !!range.wiring?.isLimit;
+  !!direction?.shown && !!range.wiring?.limit;
 
 /** Whether a proof leaves out voltages where a transistor would only be outside its region. The circuit can have an
  *  operating point there. The last thousandth of a range is no such part: the transistor has no V_DS there. */
@@ -632,7 +632,7 @@ export interface SeveralPointsData extends PointsStanding {
 /** The voltage of an input outside its limit [V], with what gives it. */
 export interface PastLimit extends Pick<OutsideRangeData, 'law'> {
   readonly volts: number;
-  readonly limit: readonly [number, number];
+  readonly limit: { readonly min?: number; readonly max?: number };
 }
 
 /** Several operating points of which one is a near one. */

@@ -84,6 +84,7 @@ import type {
   OutsideRangeData,
   OutsideTableData,
   OutsideValue,
+  PastLimit,
   NoSolutionData,
   NoSolutionRead,
   SampleStop,
@@ -1149,8 +1150,10 @@ function pastTableEnd(d: OutsideTableData, ref: ItemRef | undefined, at?: string
 function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
   const { span } = rangeGiven(d);
   const wire = d.range.wires?.[0];
-  const what = d.range.wiring?.isLimit
-    ? t`the limit of ${unknownName(d)}`
+  const { limit } = d.range.wiring ?? {};
+  const isOpen = limit?.min === undefined || limit.max === undefined;
+  const what = limit
+    ? t`the limit of ${unknownName(d)}${isOpen ? ' as far as the tables go' : ''}`
     : d.stage === 'physical' && wire
       ? t`all that node ${nm(wire)} can take`
       : d.stage === 'table'
@@ -1431,9 +1434,10 @@ const ALLOWS_ONE = t`, but the table error allows one`;
 export function nearProofLine(v: Verdict, where?: string): Line {
   if (where !== undefined) return t`no operating point found at ${where}${ALLOWS_ONE}`;
   const none = v.failed.find((f) => !isMeasured(f.cause));
-  return (
-    noPointLine(v) ?? t`no ${none ? nm(none.name, pointerTo(none)) : 'design'} found${ALLOWS_ONE}`
-  );
+  const wiring = none?.cause.kind === 'no-crossing' ? none.cause.data.range.wiring : undefined;
+  const inLimit = wiring?.limit ? t` ${limitRange(wiring.limit)}` : [];
+  const what = none ? nm(none.name, pointerTo(none)) : 'design';
+  return noPointLine(v) ?? t`no ${what} found${inLimit}${ALLOWS_ONE}`;
 }
 
 /** That no operating point was found, that no input gives the voltage that a circuit has to hold, that the current
@@ -1447,7 +1451,7 @@ export function noPointLine(v: Verdict): Line | undefined {
     return t`the ${turnRound(turns)}`;
   const several = causes.find((c) => c.kind === 'several-points');
   if (several?.data.pastLimit)
-    return t`no ${unknownName(several.data.members[0])} found ${betweenText(several.data.pastLimit.limit)}`;
+    return t`no ${unknownName(several.data.members[0])} found ${limitRange(several.data.pastLimit.limit)}`;
   if (several) return several.data.near ? undefined : severalPointsClause(several.data);
   const [only, ...more] = causes;
   // The proof is about one input, whose limit says more than the rest.
@@ -1469,14 +1473,18 @@ export function noPointLine(v: Verdict): Line | undefined {
   return t`no ${by} ${isShown ? 'gives' : 'found for'} ${heldText([one], '=')}${but}`;
 }
 
-const betweenText = ([low, high]: readonly [number, number]): Line =>
-  t`between ${quantityText(low, 'V', 4)} and ${quantityText(high, 'V', 4)}`;
+/** The voltages in the limit of an input: "between 0 V and 1.2 V", or "above 1 V" where only one end is stated. */
+const limitRange = ({ min, max }: PastLimit['limit']): Line => {
+  const [low, high] = [min, max].map((v) => v !== undefined && quantityText(v, 'V', 4));
+  if (low && high) return t`between ${low} and ${high}`;
+  return low ? t`above ${low}` : t`below ${high || ''}`;
+};
 
 /** That no voltage inside the limit of an input meets what the circuit asks: "no V(cas) between 0 V and 1.2 V gives
  *  V(x) = 0.3 V". */
 function noneInLimit(d: NoSolutionData): Line {
   const { law } = d.relation;
-  const none = t`no ${unknownName(d)} ${betweenText(d.range.wiring!.range)}`;
+  const none = t`no ${unknownName(d)} ${limitRange(d.range.wiring!.limit!)}`;
   if (law.kind === 'line') return t`${none} gives ${lawLine(law)}`;
   return t`${none} meets ${law.kind === 'currents' ? setterLine(law) : lawLine(law, d.unknown)}`;
 }
@@ -1615,7 +1623,7 @@ export const nearPointText = ({ near, members }: WithNearPoint): Line =>
 const severalPointsText = (d: SeveralPointsData): Line[] => {
   const { onlyAt, members, near, pastLimit: past } = d;
   if (past) {
-    const at = t`At ${unknownName(members[0])} = ${apartText(past.volts, past.limit[1], 'V')}`;
+    const at = t`At ${unknownName(members[0])} = ${apartText(past.volts, (past.limit.max ?? past.limit.min)!, 'V')}`;
     return past.law?.kind === 'line'
       ? [t`${at}, the circuit gives ${lawLine(past.law)}.`]
       : [t`${at}, the circuit has a solution.`];

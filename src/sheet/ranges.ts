@@ -265,6 +265,10 @@ function levelOf(
   return undefined;
 }
 
+/** Whether nothing holds an input on one side, and nothing states an end of its limit there. */
+const isOpen = (b: Bound): b is NodeBound & { readonly past: number } =>
+  'v' in b && b.past !== undefined && !b.isStated;
+
 /** Whether a node can have a voltage between the two that bound it. Between two nodes at one voltage, it has that
  *  voltage. One node alone bounds nothing. */
 const hasRoom = (lo: NodeBound, hi: NodeBound): boolean =>
@@ -356,15 +360,13 @@ export function readWiringRanges(
       const end = side === 'below' ? 'min' : 'max';
       const supply = sw.wires.some((w) => inputs.has(w)) ? limit[end] : undefined;
       if (supply && isNearer(supply.volts)) best = { v: supply.volts, wire: supply.supply! };
-      /** The bound of an input that nothing in the circuit holds on this side. Its range holds all of its limit, because
-       *  a proof about the limit reads the whole range. */
+      /** The bound of an input that nothing in the circuit holds on this side: the end of its limit, if one is stated. */
       const statedAt = (b: NodeBound): NodeBound => {
         const past = sw.wires.map((w) => pastOf(w, side)).find((v) => v !== undefined);
         if (past === undefined) return b;
         const typed = typedOf(name)?.[end];
-        const isWider = typed !== undefined && (side === 'below' ? typed < b.v : typed > b.v);
-        const at = isWider ? { v: typed, wire: '' } : b;
-        return { ...at, past, ...(supply || typed !== undefined ? { isStated: true } : {}) };
+        if (typed !== undefined) return { v: typed, wire: '', past, isStated: true };
+        return { ...b, past, ...(supply ? { isStated: true } : {}) };
       };
       if (best) return statedAt(best);
       // A source takes the node that it holds past every other one. Only a node with nothing but gates
@@ -395,13 +397,18 @@ export function readWiringRanges(
           `solved`,
       };
     };
-    return { lo: bound('below'), hi: bound('above') };
+    const [lo, hi] = [bound('below'), bound('above')];
+    const isLimited = [lo, hi].some((b) => 'v' in b && b.isStated);
+    /** Where one end of a limit is stated, the limit is open at the other one, and goes on as far as the tables. */
+    const openAt = (b: Bound): Bound =>
+      isLimited && isOpen(b) ? { v: b.past, wire: '', past: b.past } : b;
+    return { lo: openAt(lo), hi: openAt(hi), isLimited };
   };
   /** One param's wiring range. */
   const read = (name: string, reach: ReadonlyMap<string, Reach>): WiringRead | undefined => {
     const sw = wiring?.wires.get(name);
     if (!sw) return undefined;
-    const { lo, hi } = bounds(name, sw, reach);
+    const { lo, hi, isLimited } = bounds(name, sw, reach);
     if ('why' in lo || 'why' in hi)
       return {
         why: [lo, hi].flatMap((b) => ('why' in b ? [b.why] : [])).join('; '),
@@ -434,12 +441,12 @@ export function readWiringRanges(
             }
           : {}),
       };
-    const isLimit =
-      isInput && !isEmpty && [lo, hi].every((b) => b.past === undefined || b.isStated);
     return {
       ...{ range: isEmpty ? beyond : [lo.v, hi.v], below: lo.wire, above: hi.wire },
       ...(lo.isPassed || hi.isPassed ? { isPassed: true } : {}),
-      ...(isLimit ? { isLimit } : {}),
+      ...(isLimited && !isEmpty
+        ? { limit: { ...(isOpen(lo) ? {} : { min: lo.v }), ...(isOpen(hi) ? {} : { max: hi.v }) } }
+        : {}),
       ...(isInput ? { beyond } : {}),
     };
   };

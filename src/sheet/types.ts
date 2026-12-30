@@ -1810,14 +1810,15 @@ export interface SolveRange {
   wires?: string[];
   /** The wiring's range, where one was read: its ends, and the wire that sets each — the highest
    *  of the wires below the param's wire and the lowest of those above it. A wire is empty where the designer typed
-   *  the end. `isPassed` says that a voltage source can take the param's wire past an end. With `isLimit`, the wire is
-   *  an input, and the range holds all voltages that the designer states for it (supplies.ts). */
+   *  the end. `isPassed` says that a voltage source can take the param's wire past an end. With a `limit`, the wire is
+   *  an input, and the range holds the voltages that it can have there (supplies.ts). Where nothing states an end of
+   *  the limit, the range goes on as far as the tables. */
   wiring?: {
     range: [number, number];
     below: string;
     above: string;
     isPassed?: true;
-    isLimit?: true;
+    limit?: { min?: number; max?: number };
   };
   /** Why no wiring range was read, where none was. */
   why?: string;

@@ -76,6 +76,9 @@ export interface Run {
   /** The run whose proof this one repeats on a shifted table (missOnShifted). The gates of this one calculate
    *  only what the proof reads. The gates of the other one are those of the whole circuit. */
   readonly repeats?: Run;
+  /** The sheet is calculated at every solution of the values that a proof reads (areTried), so the proof is about the
+   *  one that was found. */
+  readonly areOthersTried?: true;
 }
 
 /** One solved param as a search reads it: the range it may be searched in and where that range came
@@ -159,6 +162,12 @@ export interface SearchedEnds {
   between?: Probe;
 }
 
+/** A search inside the limit of an input that found nothing, and why. */
+export interface InsideLimit {
+  readonly cause: Cause;
+  readonly ends?: SearchedEnds;
+}
+
 /** What is shown of the roots of a search over the physical range, at the design point. */
 export interface PartsRead {
   readonly parts: readonly Part[];
@@ -235,6 +244,8 @@ export interface SolveContext extends Standing {
   /** The two ends each search read, by its param, kept so that a later search's proof can ask
    *  whether a param it reads has only one root (see proofOf). */
   readonly searchedEnds: Map<string, SearchedEnds>;
+  /** The search inside the limit of each input whose voltage was then found outside. */
+  readonly insideLimit: Map<string, InsideLimit>;
   /** What the last search of each param shows of its physical range, where something asked (partsIn). */
   readonly parts: Map<string, PartsRead>;
   /** The bracket each param that a search of it alone landed on was found in; undefined for one

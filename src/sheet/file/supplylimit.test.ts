@@ -4,7 +4,7 @@ import { groupDevices, runConditions } from '../../corners';
 import { tableErrors } from '../../corners/tableerror';
 import { numbersOf } from '../../grid';
 import type { DeviceTable } from '../../types';
-import { lineText, noPointLine, runSheet, verdictReason } from '..';
+import { lineText, nearProofLine, noPointLine, runSheet, verdictReason } from '..';
 import { limitText } from '../hinttext';
 import type { InputVoltage, SheetResult } from '../types';
 import { wired } from './circuits.fixtures';
@@ -18,6 +18,19 @@ const table = generateDemoDevice({
   vds: { min: 0, max: 1.8, step: 0.1 },
   vsb: { min: 0, max: 1, step: 0.25 },
 });
+
+/** A device whose table has few points, so that its error is large. */
+const rough = (name: string) =>
+  groupDevices([
+    {
+      ...generateDemoDevice({
+        lengths: [1.8e-7, 3e-7, 8e-7, 1.5e-6],
+        vds: { min: 0, max: 1.8, step: 0.3 },
+        vsb: { min: 0, max: 1, step: 0.5 },
+      }),
+      id: { device: name, condition: { corner: 'tt', temp: 27 } },
+    },
+  ])[0];
 
 const run = (file: FileSheet, design?: FileDesign): SheetResult =>
   runSheet(linesOfFile(file, design), table);
@@ -298,6 +311,113 @@ describe('an input that a requirement sets', () => {
     expect(verdictOf(res)).toBe('undetermined');
     expect(line(res)).toBe('no V(in) found between 0 V and 0.8 V');
     expect(reason(res)).toMatch(/^At V\(in\) = 0\.9 V, the circuit gives K = 0/);
+  });
+
+  const stated = (range: { min?: number; max?: number }, expr: string, vdd = 1.8): SheetResult =>
+    run(
+      one({ K: 0 }, vdd, {
+        params: [{ name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range }],
+        imposed: { vdd, in: 'V_in' },
+        equations: [{ name: 'K', expr }],
+        supplies: [],
+      }),
+    );
+
+  it('is not known either where only one end of its limit is stated', () => {
+    const above = stated({ max: 0.8 }, '(V(in) - 0.9)*(V(in) - 0.3)^2');
+    expect(inputOf(above, 'V_in')?.volts).toBeCloseTo(0.9, 6);
+    expect(verdictOf(above)).toBe('undetermined');
+    expect(line(above)).toBe('no V_in found below 0.8 V');
+    const below = stated({ min: 0.5 }, '(V(in) - 0.3)*(V(in) - 0.9)^2');
+    expect(inputOf(below, 'V_in')?.volts).toBeCloseTo(0.3, 6);
+    expect(verdictOf(below)).toBe('undetermined');
+    expect(line(below)).toBe('no V_in found above 0.5 V');
+  });
+
+  it('is searched as far as the tables go where one end of its limit is stated', () => {
+    // The highest typed voltage is 0.9 V.
+    const res = stated({ min: 0.6 }, '(V(in) - 0.5)*(V(in) - 1.1)', 0.9);
+    expect(verdictOf(res)).toBe('compliant');
+    expect(inputOf(res, 'V_in')?.volts).toBeCloseTo(1.1, 6);
+    const none = stated({ min: 0.6 }, 'V(in) - 0.5', 0.9);
+    expect(verdictOf(none)).toBe('non-compliant');
+    expect(reason(none)).toBe('K = 0 V needs V_in = 0.5 V, but its range starts at 0.6 V.');
+    expect(line(stated({ min: 0.6 }, 'V(in)^2 + 1', 0.9))).toMatch(/^no V_in above 0\.6 V gives K/);
+  });
+
+  it('is borderline where the errors of two tables together give a voltage inside', () => {
+    const [first, second] = [rough('first'), rough('second')];
+    const resolve = Object.assign((name?: string) => (name === 'second' ? second : first), {
+      byPolarity: () => ['first'],
+      nameOf: (name: string) => name,
+    });
+    // K has its lowest value inside the limit at 0.375 V, and falls again above the supply.
+    const sheet = (K: number): FileSheet => ({
+      ...one({ K }, 0.6),
+      transistors: [
+        { ...wired('M1', 'n', 'vdd in gnd gnd'), L: 5e-7, W: 5e-6 },
+        { ...wired('M2', 'n', 'vdd in gnd gnd'), device: 'second', L: 5e-7, W: 5e-6 },
+      ],
+      equations: [{ name: 'K', expr: '2 + 1000*(M1.gm + M2.gm) - 3*V(in)^2 - (1.1*V(in))^60' }],
+    });
+    const at = (K: number): SheetResult =>
+      runConditions(linesOfFile(sheet(K)), first, first.keys, resolve)[0].result!;
+    const near = at(1.59);
+    expect(inputOf(near, 'V(in)')?.missed).toBe('max');
+    expect(verdictOf(near)).toBe('borderline');
+    expect(lineText(nearProofLine(near.verdict!)).replaceAll('\u00a0', ' ')).toBe(
+      'no V(in) found between 0 V and 0.6 V, but the table error allows one',
+    );
+    expect(verdictOf(at(1.5))).toBe('non-compliant');
+  });
+});
+
+describe('an input that follows from another value to find', () => {
+  it('is not known where that value can have a second solution, however the gate is written', () => {
+    // At V(x) = 0.1 V, the relation comes within its rounding of zero, and V(cas) is inside the limit.
+    const two = {
+      equations: [{ name: 'K', expr: '(V(x) - 0.3)*(V(x) - 0.1)^2' }],
+      required: { K: 0, 'M1.id': 2e-5 },
+    } as Partial<FileSheet>;
+    for (const [sheet, name] of [
+      [cascode(two), 'V(cas)'],
+      [named(undefined, two), 'V_cas'],
+    ] as const) {
+      const res = run(sheet);
+      expect(inputOf(res, name)?.missed).toBe('max');
+      expect(verdictOf(res)).toBe('undetermined');
+      expect(line(res)).toBe(`no ${name} found between 0 V and 0.9 V`);
+    }
+  });
+
+  it('is missed where each solution of that value is tried', () => {
+    const equations = [{ name: 'K', expr: '(V(x) - 0.3)*(V(x) - 0.4)' }];
+    const res = run(cascode({ equations, required: { K: 0, 'M1.id': 2e-5 } }));
+    expect(verdictOf(res)).toBe('non-compliant');
+  });
+
+  /** A width between 1 µm and `max` gives gm / (200 fF + cgg). The gate voltage follows from it. */
+  const wide = (max: number, K: number): FileSheet => ({
+    ...one({ K }, 0.5),
+    params: [{ name: 'W1', owner: 'choice', value: 'find', unit: 'm', range: { min: 1e-6, max } }],
+    transistors: [{ ...wired('M1', 'n', 'vdd in gnd gnd'), L: 5e-7, W: 'W1', id: 1e-4 }],
+    equations: [{ name: 'K', expr: 'M1.gm/(200f + M1.cgg)' }],
+  });
+
+  it('is missed where the typed range of that value holds one solution', () => {
+    // The other width is 61 µm.
+    const res = run(wide(1e-5, 4e9));
+    expect(verdictOf(res)).toBe('non-compliant');
+    expect(reason(res)).toBe('V(in) = M1.vgs = 0.643 V, but the supply vdd is 0.5 V.');
+  });
+
+  it('is not known where the error of the table can bring a second solution into that range', () => {
+    // The other width is 47.8 µm on this table, and 46 µm on a finer one.
+    const device = rough('dev');
+    const lines = linesOfFile(wide(4.7e-5, 4.4617e9));
+    const res = runConditions(lines, device, device.keys, () => device)[0].result!;
+    expect(inputOf(res, 'V(in)')?.missed).toBe('max');
+    expect(verdictOf(res)).toBe('undetermined');
   });
 });
 

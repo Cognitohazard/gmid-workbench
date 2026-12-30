@@ -938,8 +938,11 @@ The tool searches the limit first, and then as far as the tables go. So it also 
 |---|---|
 | The voltage lies outside the limit, and no voltage inside fits. | `non-compliant` |
 | The same, and the voltage misses the limit by less than the [table error](#table-error). | `borderline` |
+| The voltage lies outside, and only the table error allows one inside. | `borderline` |
 | The voltage lies outside, and the tool can't rule out one inside. | `undetermined` |
 | No voltage is found, and it is proved that none inside the limit fits. | `non-compliant` |
+
+An input can follow from another value that the tool finds, such as V_GS + V(x) for the gate of a cascode. If V(x) can have a second solution, the gate can have a second voltage too. The verdict is then undetermined, unless the tool calculated the sheet at each solution. If you type a range for V(x), only the solutions inside that range count.
 
 The limit follows the supply. At a corner with 1.08 V at `vdd`, an input can go up to 1.08 V. It counts at every point that is checked, and a typed range of an input does too.
 

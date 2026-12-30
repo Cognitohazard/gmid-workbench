@@ -163,17 +163,17 @@ describe('a node voltage with a typed range', () => {
     return r.values['V(in)'] - r.values['V(out)'];
   }
 
-  it('is searched there first, then in the rest of the range of its wiring, and a note says so', () => {
+  it('is the limit of the voltage, and a note says that it is searched there', () => {
     const r = runSheet(biased(0.8, 1.2, out), swept);
     expect(r.verdict?.verdict).toBe('compliant');
     expect(r.values.V_b).toBeCloseTo(found, 6);
     expect(rangeOf(r)).toEqual({
       param: 'V_b',
-      range: [0, 1.8],
+      range: [0.8, 1.2],
       from: 'wiring',
       author: [0.8, 1.2],
       wires: ['in'],
-      wiring: { range: [0, 1.8], below: 'gnd', above: 'vdd', isLimit: true },
+      wiring: { range: [0.8, 1.2], below: '', above: '', limit: { min: 0.8, max: 1.2 } },
       note: expect.any(String),
     });
     expect(r.warnings.filter((w) => w.rule === 'sheet-range' && w.location === 'V_b')).toHaveLength(
@@ -230,7 +230,7 @@ describe('a node voltage with a typed range', () => {
   it('wholly outside its wiring gives the value, and says that it is outside the typed range', () => {
     const r = runSheet(biased(2, 2.5, out), swept);
     expect(r.values.V_b).toBeCloseTo(found, 6);
-    expect(rangeOf(r)).toMatchObject({ range: [0, 2.5], author: [2, 2.5], outside: r.values.V_b });
+    expect(rangeOf(r)).toMatchObject({ range: [2, 2.5], author: [2, 2.5], outside: r.values.V_b });
     // The same answer as for a typed range that shares a part with the wiring's and does not hold it.
     const part = runSheet(biased(found + 0.2, 2.5, out), swept);
     expect(part.values.V_b).toBeCloseTo(found, 6);

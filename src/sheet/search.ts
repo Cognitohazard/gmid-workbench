@@ -59,6 +59,7 @@ import { type Origin, undeterminedBy, type StructureGates } from './gate';
 import type { ProofDirection, ProofReason } from './proof';
 import {
   isInRegions,
+  isWithinTableError,
   noSolutionCause,
   type Cause,
   type NoPointDirection,
@@ -120,6 +121,7 @@ import type { Settings } from './settings';
 import { andList } from '../units';
 import {
   type Bracket,
+  type InsideLimit,
   type Landed,
   type OpenSheet,
   type PartsRead,
@@ -501,33 +503,52 @@ function marginOf(
     Math.abs(lo.g as number) <= Math.abs(hi.g as number) ? [lo, hi] : [hi, lo];
   // A part of the proof can be that a transistor is outside its region, which the relation need not read.
   const regions = outside.map(({ device }) => device && device + PATH_SEP);
-  // The miss of a ratio is taken on its logarithm. A ratio of two currents can be a million, and still be off
-  // by a small part of itself alone.
-  const marginAt = (at: Probe, between?: number): ReturnType<typeof withinTableError> => {
-    // A ratio that is not positive has no logarithm. One of its sides is then off by all of itself.
-    const onLog = isRatio(relation) && (at.g as number) > -1;
-    const read = (g: number): number => (onLog ? Math.log1p(Math.max(g, -1)) : g);
-    const margin = withinTableError(
-      read(at.g as number),
-      devicesBehind(ctx.run.circuit, [`p:${u.id}`], at.pass, other.pass),
-      (shift, onlyMiss) => {
-        const where = { closest: closest.x, other: other.x, between, regions };
-        const g = missOnShifted(ctx, u, nest, shift, where, onlyMiss);
-        return typeof g === 'number' ? read(g) : g;
-      },
-      (of) => withOwnLength(ctx.run.circuit.tree, of),
-    );
-    const { open } = margin;
-    if (open?.kind !== 'table-error') return margin;
-    const miss = isRatio(relation) && !onLog ? { miss: Infinity, error: undefined } : {};
-    return { open: { ...open, ...miss } };
-  };
-  const margin = marginAt(closest);
+  const of = { u, nest, relation, regions };
+  const margin = marginAt(ctx, of, closest, other);
   const between = closestBetween(ctx, u, nest, relation, ends);
-  const inside = between && marginAt(between, between.x);
+  const inside = between && marginAt(ctx, of, between, other, between.x);
   if (!inside || (margin.open && !inside.open)) return margin;
   ends.between = between;
   return inside;
+}
+
+/** The same at one point `at` of a search, on the way to the `other` one. With `between`, no proof is repeated
+ *  (missOnShifted). */
+function marginAt(
+  ctx: SolveContext,
+  { u, nest, relation, regions = [] }: ReadAt,
+  at: Probe,
+  other: Probe,
+  between?: number,
+): ReturnType<typeof withinTableError> {
+  // The miss of a ratio is taken on its logarithm. A ratio of two currents can be a million, and still be off
+  // by a small part of itself alone. A ratio that is not positive has no logarithm. One of its sides is then off by
+  // all of itself.
+  const onLog = isRatio(relation) && (at.g as number) > -1;
+  const read = (g: number): number => (onLog ? Math.log1p(Math.max(g, -1)) : g);
+  const margin = withinTableError(
+    read(at.g as number),
+    devicesBehind(ctx.run.circuit, [`p:${u.id}`], at.pass, other.pass),
+    (shift, onlyMiss) => {
+      const where = { closest: at.x, other: other.x, between, regions };
+      const g = missOnShifted(ctx, u, nest, shift, where, onlyMiss);
+      return typeof g === 'number' ? read(g) : g;
+    },
+    (of) => withOwnLength(ctx.run.circuit.tree, of),
+  );
+  const { open } = margin;
+  if (open?.kind !== 'table-error') return margin;
+  const miss = isRatio(relation) && !onLog ? { miss: Infinity, error: undefined } : {};
+  return { open: { ...open, ...miss } };
+}
+
+/** The search whose relation is read (marginAt). */
+interface ReadAt {
+  readonly u: Unknown;
+  readonly nest?: Unknown | undefined;
+  readonly relation: RelationData;
+  /** The transistors that the proof shows to be outside their region. */
+  readonly regions?: readonly string[];
 }
 
 /** The point between the ends of the range of `u` where its relation is closest to zero, of those at which the
@@ -621,28 +642,46 @@ function missOnShifted(
 }
 
 /**
- * That the relation of an input can still hold inside its limit, where its voltage was found outside. Undefined where it
- * is shown that it cannot. A voltage that was not searched by itself follows from others, so it has one value. The parts
- * of the search say how many solutions each one can hold. Whether the circuit keeps the node there says nothing here,
- * because nothing keeps an input in its limit.
+ * Why an input can still have a voltage inside its limit, where its voltage was found outside. Undefined where the
+ * search of the limit shows that it cannot, with the error of the tables too. An input that was not searched follows from
+ * other values, so it has another voltage only where one of those has another solution.
  */
 function openInLimit(
   ctx: SolveContext,
   steps: readonly SearchStep[],
   id: string,
-  limit: Range,
+  wire: string,
 ): Cause | undefined {
-  const ends = ctx.searchedEnds.get(id);
-  if (!ends || ctx.fromSizes.has(id)) return undefined;
-  if (ends.alone && areTried(ctx, steps, id)) {
-    const { known } = knownBefore(ctx, ends.u);
-    const asked = { pass: anyPass(ctx), of: id, known, directionOf: directionOfIn(ctx) };
-    const parts = rootParts(asked, limit, 'proof');
-    if (parts.every((p) => p.roots === 0) && !turnedIn(ctx, parts)) return undefined;
-  }
+  const inside = ctx.insideLimit.get(id);
+  if (inside) {
+    const cause = withOthersTried(ctx, steps, inside);
+    if (cause.kind === 'no-solution') return undefined;
+    if (isWithinTableError(cause)) return cause;
+  } else if (areTried(ctx, steps, searchedBehind(ctx.run.circuit.graph, [nodeId(wire)])))
+    return undefined;
   const untried = { names: [id] };
-  const [{ cause }] = severalValues([id], { points: 1, untried, hasNumbers: true });
-  return cause;
+  return severalValues([id], { points: 1, untried, hasNumbers: true })[0].cause;
+}
+
+/** The same answer of a search inside a limit, where only the other solutions of an earlier value left it open. If the
+ *  sheet is calculated at each of them too, the proof holds at the one that was found. */
+function withOthersTried(
+  ctx: SolveContext,
+  steps: readonly SearchStep[],
+  { cause, ends }: InsideLimit,
+): Cause {
+  if (cause.kind !== 'no-crossing' || !ends?.alone) return cause;
+  const { direction, endsRead } = cause.data;
+  const isOpen = direction?.shown === false && direction.reason.kind === 'earlier';
+  if (!isOpen || !areTried(ctx, steps, readBefore(ctx, ends.u.id))) return cause;
+  const on = {
+    ...ctx,
+    run: { ...ctx.run, areOthersTried: true as const },
+    searchedEnds: new Map(ctx.searchedEnds).set(ends.u.id, ends),
+    parts: new Map(),
+  };
+  const proof = proofOfSearch(on, ends.u, { also: [] }, cause.data);
+  return noSolutionCause(cause.data, endsRead, proof);
 }
 
 /** What the error of the tables says of the voltage from the lowest of the nodes `low` to the highest of the
@@ -831,7 +870,7 @@ function readParts(
     ...(nest && inner ? { inner: { of: nest.id, within: inner } } : {}),
   };
   // Nothing in the circuit keeps an input in its limit. The proof is about the limit alone (isInLimit).
-  const free = u.range.wiring?.isLimit ? undefined : freeNodeOf(ctx, u);
+  const free = u.range.wiring?.limit ? undefined : freeNodeOf(ctx, u);
   const why = free ?? (nest && freeNodeOf(ctx, nest)) ?? before.why;
   const parts = rootParts(asked, u.range.range, inner ? 'one' : isProof ? 'proof' : 'search');
   return { known: before.known, parts, isProof, ...(why ? { why } : {}) };
@@ -941,7 +980,7 @@ function knownBefore(
   for (const name of read) {
     if (name === u.id || name === nest?.id) continue;
     const root = rootOf(ctx, name);
-    if (!root) why ??= { kind: 'earlier', name };
+    if (!root && !ctx.run.areOthersTried) why ??= { kind: 'earlier', name };
     known.set(name, { value: root ?? [ctx.at[name], ctx.at[name]], slope: [0, 0] });
   }
   return { known, ...(why ? { why } : {}) };
@@ -970,26 +1009,53 @@ function countedParts(ctx: SolveContext, name: string): PartsRead | undefined {
   const { parts } = read;
   if (turnedIn(ctx, parts) || parts.some((p) => p.roots === undefined)) return undefined;
   // An input can have another value beyond its limit.
-  return rec.u.range.wiring?.isLimit && freeNodeOf(ctx, rec.u) ? undefined : read;
+  return rec.u.range.wiring?.limit && freeNodeOf(ctx, rec.u) ? undefined : read;
 }
 
-/** Whether every solution of each value that the search of `id` reads is tried. A value has one alone, or the sheet is
- *  calculated at each of the others too (otherParts). */
-function areTried(ctx: SolveContext, steps: readonly SearchStep[], id: string): boolean {
-  const read = solvedReadBy(ctx.run.circuit.graph, id);
-  const several = read.filter((name) => name !== id && !rootOf(ctx, name));
+/** Whether every solution of each of the values `names` that a design can have is tried. A value has one alone, or the
+ *  sheet is calculated at each of the others too (otherParts). */
+function areTried(
+  ctx: SolveContext,
+  steps: readonly SearchStep[],
+  names: readonly string[],
+): boolean {
+  const several = names.filter((name) => !rootOf(ctx, name));
   if (!several.length) return true;
   const others = otherParts(ctx, steps);
   return several.every((name) => {
-    const { why, parts } = countedParts(ctx, name) ?? {};
+    const { why, parts } = acceptedParts(ctx, name) ?? {};
     const tried = 1 + others.filter(([of]) => of === name).length;
     return (
       parts !== undefined &&
       parts.filter((p) => p.roots === 1).length <= tried &&
-      (!why || (why.kind === 'earlier' && areTried(ctx, steps, name)))
+      (!why || (why.kind === 'earlier' && areTried(ctx, steps, readBefore(ctx, name))))
     );
   });
 }
+
+/** The parts of the search of `name` by itself that hold values that the designer accepts for it. A solution outside its
+ *  typed range, or outside the limit of an input, misses that in any case. */
+function acceptedParts(ctx: SolveContext, name: string): PartsRead | undefined {
+  const { u, alone } = ctx.searchedEnds.get(name) ?? {};
+  const { range, author, wiring } = u?.range ?? {};
+  const accepted = author ?? (wiring?.limit && range);
+  if (!u || !accepted) return countedParts(ctx, name);
+  const read = partsIn(ctx, u);
+  const parts = read.parts.filter(({ at }) => at[0] <= accepted[1] && at[1] >= accepted[0]);
+  const isRead = alone && !turnedIn(ctx, parts) && parts.every((p) => p.roots !== undefined);
+  return isRead && accepted.every((end) => isApart(ctx, u, end)) ? { ...read, parts } : undefined;
+}
+
+/** Whether the error of the tables takes no solution of the search of `u` across the voltage or the size `x`. */
+function isApart(ctx: SolveContext, u: Unknown, x: number): boolean {
+  const s = searcher(ctx, u, { also: [] });
+  const at = s.probe(x);
+  return !!at?.g && !marginAt(ctx, { u, relation: s.data().relation }, at, at, x).open;
+}
+
+/** The other searched values that the search of `name` reads. */
+const readBefore = (ctx: SolveContext, name: string): string[] =>
+  solvedReadBy(ctx.run.circuit.graph, name).filter((other) => other !== name);
 
 /** A proof that says which circuit it is about, where a sheet that declares a simplification is also
  *  solved on its simplified circuit. */
@@ -1038,7 +1104,7 @@ const hasMore = ({ range: { range, from }, beyond, lo, hi }: Unknown): boolean =
 /** The same search over all of these values. */
 function beyondTyped(u: Unknown): Unknown {
   const { range: first, beyond = first.range, lo, hi } = u;
-  const wiring = first.wiring && { ...first.wiring, range: beyond, isLimit: undefined };
+  const wiring = first.wiring && { ...first.wiring, range: beyond, limit: undefined };
   const range = { ...first, range: beyond, ...(wiring ? { wiring } : {}) };
   if (first.from === 'wiring' && first.author) return { ...u, range, lo, hi };
   return { ...u, range, lo: beyond[0], hi: beyond[1] };
@@ -2570,7 +2636,11 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
       ctx.isBeyondTyped = false;
       ctx.again.clear();
       // Where an input has no solution in the whole table either, what the first search shows of its limit says more.
-      if (!outcome.ok && names.some((id) => ctx.unknowns.get(id)?.beyond)) {
+      const inputs = names.filter((id) => ctx.unknowns.get(id)?.beyond);
+      const { cause } = first.outcome;
+      if (outcome.ok)
+        for (const id of inputs) ctx.insideLimit.set(id, { cause, ends: first.ends.get(id) });
+      else if (inputs.length) {
         outcome = first.outcome;
         for (const [id, ends] of first.ends) ctx.searchedEnds.set(id, ends);
         for (const [id, parts] of first.parts) ctx.parts.set(id, parts);
@@ -2791,6 +2861,7 @@ function openSolve(run: Run): OpenSolve {
     noneFromSizes: new Map(),
     sweeps: 0,
     searchedEnds: new Map(),
+    insideLimit: new Map(),
     parts: new Map(),
     brackets: new Map(),
     seeded: new Set(),

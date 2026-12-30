@@ -183,7 +183,7 @@ export interface Standing {
   /** The same for the direction of the current of a source (marginOfDirection). */
   readonly marginOfDirection?: (pass: Pass, source: FlatElement) => ProofMargin | undefined;
   /** That an input whose voltage was found outside its limit can still have one inside (openInLimit). */
-  readonly openInLimit?: (id: string, limit: [number, number]) => Cause | undefined;
+  readonly openInLimit?: (id: string, wire: string) => Cause | undefined;
 }
 
 /** Voltages of known sizes, by their paths, for which not every value could be tried. */

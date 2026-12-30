@@ -41,24 +41,23 @@ export function inputsOf(pass: Pass, { path }: CircuitLevel): InputVoltage[] {
 export function inputsMissed(
   pass: Pass,
   level: CircuitLevel,
-  openInLimit?: (id: string, limit: [number, number]) => Cause | undefined,
+  openInLimit?: (id: string, wire: string) => Cause | undefined,
 ): MissedValue[] {
   const { path, place } = level;
+  const wires = named(pass, path).map(({ input }) => input.wire);
   return inputsOf(pass, level).flatMap(
-    ({ name, volts, limit, equation, missed: end }): MissedValue[] => {
+    ({ name, volts, limit: { min, max }, equation, missed: end }, i): MissedValue[] => {
       if (volts === undefined || !end) return [];
       const p = place.params.find((one) => one.name === name);
-      const { volts: least = volts } = limit.min ?? {};
-      const { volts: most = volts } = limit.max ?? {};
-      const { volts: at, ...by } = limit[end]!;
+      const { volts: at, ...by } = { min, max }[end]!;
       const law = lawBehind(pass.of.circuit, path, name);
       const data = { value: volts, unit: 'V', end, limit: at, ...by, law, equation };
-      const open = openInLimit?.(path + name, [least, most]);
-      const pastLimit = { volts, limit: [least, most], law } as const;
-      const openBy = open?.kind === 'several-points' && {
-        ...open,
-        data: { ...open.data, pastLimit },
-      };
+      const open = openInLimit?.(path + name, wires[i]);
+      const limit = { ...(min && { min: min.volts }), ...(max && { max: max.volts }) };
+      const openBy =
+        open?.kind === 'several-points'
+          ? { ...open, data: { ...open.data, pastLimit: { volts, limit, law } } }
+          : open;
       return [
         {
           ref: { kind: p ? paramKind(p) : 'value', path: [], name },
