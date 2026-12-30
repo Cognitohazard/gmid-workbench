@@ -21,6 +21,14 @@ export interface MissedValue {
   readonly openBy?: Cause;
 }
 
+/** What the search inside the limit of an input shows, where its voltage was found outside. */
+export interface InLimit {
+  /** Why the input can still have a voltage inside. Absent where it cannot. */
+  readonly open?: Cause;
+  /** The range that was searched. It goes on as far as the tables where nothing states an end of the limit. */
+  readonly searched?: readonly [number, number];
+}
+
 /** The inputs that a sheet names, each with the end of its limit as the sheet names the supply there. */
 export function inputsOf(pass: Pass, { path }: CircuitLevel): InputVoltage[] {
   return named(pass, path).map(({ input, limit: { min, max }, ...at }): InputVoltage => {
@@ -41,7 +49,7 @@ export function inputsOf(pass: Pass, { path }: CircuitLevel): InputVoltage[] {
 export function inputsMissed(
   pass: Pass,
   level: CircuitLevel,
-  openInLimit?: (id: string, wire: string) => Cause | undefined,
+  openInLimit?: (id: string, wire: string) => InLimit,
 ): MissedValue[] {
   const { path, place } = level;
   const wires = named(pass, path).map(({ input }) => input.wire);
@@ -51,8 +59,9 @@ export function inputsMissed(
       const p = place.params.find((one) => one.name === name);
       const { volts: at, ...by } = { min, max }[end]!;
       const law = lawBehind(pass.of.circuit, path, name);
-      const data = { value: volts, unit: 'V', end, limit: at, ...by, law, equation };
-      const open = openInLimit?.(path + name, wires[i]);
+      const { open, searched } = openInLimit?.(path + name, wires[i]) ?? {};
+      const beyond = searched && !(min && max) ? { searched } : {};
+      const data = { value: volts, unit: 'V', end, limit: at, ...by, law, equation, ...beyond };
       const limit = { ...(min && { min: min.volts }), ...(max && { max: max.volts }) };
       const openBy =
         open?.kind === 'several-points'

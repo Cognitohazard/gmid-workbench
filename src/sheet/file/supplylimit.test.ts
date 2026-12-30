@@ -341,7 +341,9 @@ describe('an input that a requirement sets', () => {
     expect(inputOf(res, 'V_in')?.volts).toBeCloseTo(1.1, 6);
     const none = stated({ min: 0.6 }, 'V(in) - 0.5', 0.9);
     expect(verdictOf(none)).toBe('non-compliant');
-    expect(reason(none)).toBe('K = 0 V needs V_in = 0.5 V, but its range starts at 0.6 V.');
+    expect(reason(none)).toBe(
+      'K = 0 V needs V_in = 0.5 V, but its range starts at 0.6 V. The tool searched from 0.6 V, where its range starts, to 2.7 V, where the tables end.',
+    );
     const empty = stated({ min: 0.6 }, 'V(in)^2 + 1', 0.9);
     expect(line(empty)).toMatch(/^no V_in above 0\.6 V gives K/);
     expect(reason(empty)).toContain(

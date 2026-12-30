@@ -741,6 +741,9 @@ export interface OutsideRangeData {
   readonly limit: number;
   /** The node that gives the limit of an input, a supply or ground. Absent where the designer typed the limit. */
   readonly supply?: string;
+  /** The range from this limit to the end of the tables, where no other value was found. Absent where the other end of
+   *  the range is stated too. */
+  readonly searched?: readonly [number, number];
   /** The line or the law of the circuit that gives the value. */
   readonly law?: Law;
   /** The sum of voltages that gives a voltage, such as `M2.vgs + V(x)`. */

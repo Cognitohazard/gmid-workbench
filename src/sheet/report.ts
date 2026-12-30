@@ -63,7 +63,7 @@ import { nodesBeyond, vgsBy, type SourceNodes } from './sources';
 import { withWiring, withoutWiring } from './wiring';
 import { noNumberIn, type NoNumber } from './nonumber';
 import { acceptedMissed, checksAt, openChoices, valueIn, voltageIn } from './readings';
-import { inputsMissed, inputsOf, type MissedValue } from './foundinputs';
+import { inputsMissed, inputsOf, type InLimit, type MissedValue } from './foundinputs';
 import { withRanges, type OtherValues, type Solved, type Solving } from './solved';
 import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
@@ -183,7 +183,7 @@ export interface Standing {
   /** The same for the direction of the current of a source (marginOfDirection). */
   readonly marginOfDirection?: (pass: Pass, source: FlatElement) => ProofMargin | undefined;
   /** That an input whose voltage was found outside its limit can still have one inside (openInLimit). */
-  readonly openInLimit?: (id: string, wire: string) => Cause | undefined;
+  readonly openInLimit?: (id: string, wire: string) => InLimit;
 }
 
 /** Voltages of known sizes, by their paths, for which not every value could be tried. */

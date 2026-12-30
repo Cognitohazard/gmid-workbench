@@ -53,6 +53,7 @@ import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
 import { freeNodesWithSources, vgsBy } from './sources';
 import { nodeId } from './voltages';
+import type { InLimit } from './foundinputs';
 import { Report, stoppedBy, type Failed, type Untried, unknownBlock } from './report';
 import { valueText, type Solving } from './solved';
 import { type Origin, undeterminedBy, type StructureGates } from './gate';
@@ -642,7 +643,7 @@ function missOnShifted(
 }
 
 /**
- * Why an input can still have a voltage inside its limit, where its voltage was found outside. Undefined where the
+ * Why an input can still have a voltage inside its limit, where its voltage was found outside. No `open` where the
  * search of the limit shows that it cannot, with the error of the tables too. An input that was not searched follows from
  * other values, so it has another voltage only where one of those has another solution.
  */
@@ -651,16 +652,15 @@ function openInLimit(
   steps: readonly SearchStep[],
   id: string,
   wire: string,
-): Cause | undefined {
+): InLimit {
   const inside = ctx.insideLimit.get(id);
   if (inside) {
     const cause = withOthersTried(ctx, steps, inside);
-    if (cause.kind === 'no-solution') return undefined;
-    if (isWithinTableError(cause)) return cause;
-  } else if (areTried(ctx, steps, searchedBehind(ctx.run.circuit.graph, [nodeId(wire)])))
-    return undefined;
+    if (cause.kind === 'no-solution') return { searched: cause.data.range.wiring?.range };
+    if (isWithinTableError(cause)) return { open: cause };
+  } else if (areTried(ctx, steps, searchedBehind(ctx.run.circuit.graph, [nodeId(wire)]))) return {};
   const untried = { names: [id] };
-  return severalValues([id], { points: 1, untried, hasNumbers: true })[0].cause;
+  return { open: severalValues([id], { points: 1, untried, hasNumbers: true })[0].cause };
 }
 
 /** The same answer of a search inside a limit, where only the other solutions of an earlier value left it open. If the

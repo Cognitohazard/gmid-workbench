@@ -883,7 +883,7 @@ const MOST_IN_SENTENCE = 40;
  *  10 µA." A voltage that is a sum has the sum in place of a line, because the line says only what the search met:
  *  "V(cas) = M2.vgs + V(x) = 1.3 V, but the supply vdd is 1.2 V." */
 function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
-  const { value, unit, end, limit, law, equation, proved = NaN, tableError } = d;
+  const { value, unit, end, limit, law, equation, proved = NaN, tableError, searched } = d;
   const name = ref?.name ?? '';
   const isLow = end === 'min';
   // A line that only sets another quantity to the choice says nothing about its value.
@@ -902,6 +902,9 @@ function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
   const margin = -Math.abs((value ?? proved) - limit);
   return [
     t`${by ? t`${by} needs ` : t``}${is}${inside}, ${limitClause(d)}.`,
+    ...(searched
+      ? [t`The tool ${openLimitLine(searched, { [end]: limit }, t`its range`, unit)}`]
+      : []),
     ...(tableError && isNear ? [withinLine({ margin, limit, unit, tableError })] : []),
   ];
 }
@@ -1146,12 +1149,17 @@ function pastTableEnd(d: OutsideTableData, ref: ItemRef | undefined, at?: string
     : t`${what} ${isBelow ? 'below' : 'above'} ${end}, and its table ${ends} there`;
 }
 
-/** The range that an input was searched in, where the designer states one end of its limit. */
-function openLimitLine(d: SearchData & NoSolutionRead, { min, max }: PastLimit['limit']): Line {
-  const [low, high] = rangeGiven(d).span.map((v) => quantityText(v, d.unit));
+/** The range that an input was searched in, where the designer states one end of its limit. `its` is that range. */
+function openLimitLine(
+  span: readonly [number, number],
+  { min, max }: PastLimit['limit'],
+  its: Line,
+  unit?: string,
+): Line {
+  const [low, high] = span.map((v) => quantityText(v, unit));
   const at = (end: number | undefined, does: string): Line =>
-    end === undefined ? t`where the tables end` : t`where the range of ${unknownName(d)} ${does}`;
-  return t`It searched from ${low}, ${at(min, 'starts')}, to ${high}, ${at(max, 'ends')}.`;
+    end === undefined ? t`where the tables end` : t`where ${its} ${does}`;
+  return t`searched from ${low}, ${at(min, 'starts')}, to ${high}, ${at(max, 'ends')}.`;
 }
 
 /** The range that a value of a sheet file was searched in, and why the search stopped before an end of it. */
@@ -1174,7 +1182,7 @@ function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
     d.between && d.stage !== 'physical'
       ? t`The tool read ${String(d.between.length + 2)} values ${spanText(span[0], span[1], d.unit)}, ${what}.`
       : limit && (limit.min === undefined || limit.max === undefined)
-        ? openLimitLine(d, limit)
+        ? t`It ${openLimitLine(span, limit, t`the range of ${unknownName(d)}`, d.unit)}`
         : t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
     ...d.ends.flatMap((e, k): Line[] => {
       if (!farStep(d, k as 0 | 1)) return [];
