@@ -8,7 +8,7 @@
     | { readonly kind: 'edge'; readonly id: string; readonly end: EdgeEnd }
   );
   export interface MarkedDesign {
-    readonly kind: 'yours' | 'smallest' | 'roomiest';
+    readonly kind: 'yours' | 'best' | 'roomiest';
     readonly x: number;
     readonly y: number;
   }

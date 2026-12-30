@@ -8,6 +8,7 @@ import { openCircuit, withSearches, type Circuit } from './circuit';
 import {
   describe as textOf,
   lineText,
+  findingsOf,
   nearProofLine,
   noPointLine,
   textOf as reasonOf,
@@ -808,6 +809,12 @@ describe('a circuit without an operating point', () => {
         'The error of the tables allows a solution. ' +
         'M0 and M1 have an L of 420 nm, between the stored 180 nm and 500 nm.',
     );
+    // The list behind "why" has the lines that follow the sentence.
+    const [{ text }] = findingsOf(stopped);
+    expect(text.why?.notes?.map((l) => plain(lineText(l)))).toEqual([
+      'The error of the tables allows a solution.',
+      'M0 and M1 have an L of 420 nm, between the stored 180 nm and 500 nm.',
+    ]);
     expect(line).toBe('no operating point found, but the table error allows one');
     expect(plain(lineText(nearProofLine(stopped)))).toBe(line);
     expect(plain(lineText(nearProofLine(stopped, 'ss, 125 °C')))).toBe(
@@ -891,6 +898,19 @@ describe('a circuit without an operating point', () => {
     ]);
   });
 
+  it('names a V_DS past the end of a table before a V_GS below its start', () => {
+    const at = (vds: number) => {
+      const table = generateEkvDevice({ vds: { min: 0, max: vds, step: 0.1 } });
+      const { failed, texts } = run({ ...ota, required: { 'V(out)': 1.2 } }, {}, table);
+      return failed.length && [plain(texts[0]), plain(textOf(failed[0]).fixText ?? '')];
+    };
+    expect(at(0.8)).toEqual([
+      expect.stringMatching(/^V_DS of M1 over 0\.8 V, the end of its table\./),
+      'Load a table that goes over V_DS = 0.8 V.',
+    ]);
+    expect(at(1.2)).toBe(0);
+  });
+
   it('names the voltage of a transistor that would have to go past an end of its table', () => {
     const short = generateEkvDevice({ vgs: { min: 0, max: 1, step: 0.01 } });
     const at = (output: number) => {
@@ -902,15 +922,13 @@ describe('a circuit without an operating point', () => {
     expect(at(0.36)).toEqual({
       verdict: 'undetermined',
       text:
-        'Where every transistor is inside its table, there is no solution with V(out) at 0.36 V. ' +
-        'The gate-source voltage of transistor M2 may have to be above 1 V, where its table ends.',
-      fix: 'Make transistor M2 wider, or load a table of it that goes above 1 V.',
+        'V_GS of M2 over 1 V, the end of its table. ' +
+        'Where every transistor is inside its table, there is no solution with V(out) at 0.36 V.',
+      fix: 'Load a table that goes over V_GS = 1 V.',
       line: 'no V(inn) found for V(out) = 0.36 V',
     });
     // No current passes M4 with its drain on the supply, so M2 may carry none.
-    expect(at(1.8).text).toContain(
-      'The gate-source voltage of transistor M2 may have to be below 0 V, where its table starts.',
-    );
+    expect(at(1.8).text).toContain('V_GS of M2 below 0 V, the start of its table.');
     // Below the tail node, no V_GS gives this output.
     expect(at(0.34).verdict).toBe('non-compliant');
   });
@@ -936,8 +954,8 @@ describe('a circuit without an operating point', () => {
     expect(values['V(a)']).toBeUndefined();
     expect(failed.map(({ name }) => name)).toEqual(['V(a)', 'V(x)']);
     expect(texts[0]).toBe(
-      'Where every transistor is inside its table, there is no solution for V(a) and V(x) together. ' +
-        'The source-body voltage of transistor M0 may have to be above 0.9 V, where its table ends.',
+      'V_SB of M0 over 0.9 V, the end of its table. ' +
+        'Where every transistor is inside its table, there is no solution for V(a) and V(x) together.',
     );
   });
 

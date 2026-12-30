@@ -328,9 +328,7 @@ describe('a search whose node can go beyond a table', () => {
       kind: 'no-crossing',
       data: { direction: { shown: false, reason: { kind: 'table-reach', axis: 'vsb' } } },
     });
-    expect(expectStandard(c)).toContain(
-      'Above 0.9 V, V_SB of transistor in is past the end of its table.',
-    );
+    expect(expectStandard(c)).toContain('Above 0.9 V, V_SB of in is past the end of its table.');
     // At the end of the table, the currents are far from balance, so no wider table is advised.
     expect(fixOf(c)).toBeUndefined();
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -342,9 +340,7 @@ describe('a search whose node can go beyond a table', () => {
     const res = runSheet(doc, table);
     const c = searchCause(res.items, 'V(ar)');
     expect(c).toMatchObject({ kind: 'no-crossing', data: { direction: { shown: false } } });
-    expect(lineText(fixOf(c)!).replaceAll(UNIT_SPACE, ' ')).toBe(
-      'Load a table of transistor casc_nr that holds source-body voltages above 0.9 V.',
-    );
+    expect(lineText(fixOf(c)!).replaceAll(UNIT_SPACE, ' ')).toBe('Load a table to V_SB = 1.25 V.');
     expect(res.verdict?.verdict).toBe('undetermined');
   });
 });
@@ -537,8 +533,8 @@ describe('two node voltages that depend on each other', () => {
     const r = runSheet(twoNodes({ 'V(ia) + 0.1*V(ib)': 3, ...coupled }), table);
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(expectStandard(searchCause(r.items, 'V(b)'))).toEqual([
+      'V_GS of M1 over 1.2 V, the end of its table.',
       'Where every transistor is inside its table, there is no solution for V(a) and V(b) together.',
-      'The gate-source voltage of transistor M1 may have to be above 1.2 V, where its table ends.',
     ]);
   });
 });

@@ -16,6 +16,7 @@ import {
   millivoltText,
   numberText,
   quantityText,
+  apartTexts,
   typedTexts,
   withSharedUnit,
   withinTexts,
@@ -63,6 +64,7 @@ import {
   withDots,
   type VoltageFrom,
 } from './types';
+import type { NodeAt, OutsideTableData, SetOutside } from './outsidetable';
 import type {
   CannotEvaluateData,
   CurrentTurn,
@@ -88,7 +90,6 @@ import type {
   NegativeData,
   NoRoomAt,
   OutsideRangeData,
-  OutsideTableData,
   OutsideValue,
   PastLimit,
   NoSolutionData,
@@ -117,6 +118,7 @@ import {
   rootsFirst,
   transistorRef,
   pathOfItem,
+  readsOutside,
   isOfPart,
 } from './states';
 import { endEntryNotWellFormed, isProof } from './verdict';
@@ -589,11 +591,25 @@ const QUANTITY_WORDS: Record<string, QuantityWords> = {
   W: { one: 'width', many: 'widths', unit: 'm', symbol: 'W' },
   id: { one: 'drain current', many: 'drain currents', unit: 'A', symbol: 'I_D' },
   gm: { one: 'transconductance', many: 'transconductances', unit: 'S', symbol: 'gm' },
-  gm_id: { one: 'gm/ID', many: 'values of gm/ID', unit: 'S/A', symbol: 'gm/ID' },
+  gm_id: { one: 'gm/ID', many: 'values of gm/ID', symbol: 'gm/ID' },
   vstar: { one: 'V*', many: 'values of V*', unit: 'V' },
 };
 const quantityWords = (q: string): QuantityWords =>
-  QUANTITY_WORDS[q] ?? { one: q, many: `values of ${q}`, unit: namespaceUnit(q) };
+  QUANTITY_WORDS[q] ?? {
+    ...{ one: q, many: `values of ${q}`, unit: namespaceUnit(q) },
+    ...(SYMBOLS.has(q) ? { symbol: SYMBOLS.get(q) } : {}),
+  };
+/** The symbols of the quantities that have no plain words. */
+const SYMBOLS: ReadonlyMap<string, string> = new Map([
+  // A capacitance or a charge, such as C_gd.
+  ...BASE_QUANTITIES.filter(({ unit }) => unit === 'F' || unit === 'C').map(
+    ({ key }) => [key, `${key[0].toUpperCase()}_${key.slice(1)}`] as const,
+  ),
+  ['id_w', 'I_D/W'],
+  ['gm_gds', 'gm/gds'],
+  ['ft', 'f_T'],
+  ['ro', 'r_o'],
+]);
 
 /** The device quantities a table holds or the namespace derives, by key. */
 const DEVICE_KEYS = new Set([...BASE_QUANTITIES, ...DERIVED_QUANTITIES].map((q) => q.key));
@@ -851,7 +867,25 @@ export function otherValueLines(
   ];
 }
 
-/** That several transistors have the two quantities that set one, and which of them the sheet uses: "2 transistors have
+/** What the goal of a sheet makes least, by its short name. */
+export const COST_NAME = 'current × area';
+
+const COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
+/** How many transistors have the same values, and which of them is used: the one that the goal prefers, or without a goal
+ *  the one with the lowest V_GS. `hasMore` says that there are more of them than `n`. */
+export function usedOf(
+  n: number,
+  { hasGoal, hasMore }: { readonly hasGoal: boolean; readonly hasMore?: boolean },
+): { readonly count: string; readonly used: string } {
+  const count = COUNTS[n] ?? String(n);
+  const least = `${n === 2 && !hasMore ? 'smaller' : 'smallest'} ${COST_NAME}`;
+  return {
+    count: `${hasMore ? `More than ${count.toLowerCase()}` : count} transistors`,
+    used: `The one with the ${hasGoal ? least : 'lowest V_GS'} is used.`,
+  };
+}
+
+/** That several transistors have the two quantities that set one, and which of them the sheet uses: "Two transistors have
  *  ro = 50 kΩ and id = 20 µA. The one with the smaller current × area is used. Type a range for gm_id to take the other
  *  one." Where nothing holds at another one, the first of them stands there with what does not hold. */
 export function otherTransistorLines(
@@ -864,12 +898,11 @@ export function otherTransistorLines(
   const whole = values.filter((o) => !o.breaks);
   if (whole.length) {
     const isPair = whole.length === 1 && !hasMore;
-    const count = `${hasMore ? 'More than ' : ''}${whole.length + 1} transistors`;
-    const measure = hasGoal ? `${isPair ? 'smaller' : 'smallest'} current × area` : `lowest V_GS`;
+    const { count, used } = usedOf(whole.length + 1, { hasGoal, hasMore });
     // The gm/ID tells them apart, except where it is what they have in common.
     const by = 'gm_id' in stated || ('gm' in stated && 'id' in stated) ? 'vgs' : 'gm_id';
     return [
-      t`${count} have ${have}. The one with the ${measure} is used.`,
+      t`${count} have ${have}. ${used}`,
       t`Type a range for ${nm(by)} to take ${isPair ? 'the other one' : 'another one'}.`,
     ];
   }
@@ -1166,18 +1199,21 @@ const closestPoint = (law: Law, d: NoSolutionRead): SearchEnd =>
 /** The balance of currents at the end of a table that a larger table can still bring to one. */
 const NEAR_BALANCE = Math.log(1.5);
 
-/** Whether a table that goes further could hold the solution: the search came closest where the table
- *  ends, and what is missing there is small. A voltage can still move by the part of the range that the
- *  search left out. */
-function tableCanHelp(d: SearchData & NoSolutionRead, law: Law): boolean {
+/** The end of a search at which a table ends, where one that goes further could hold the solution: the search came
+ *  closest there, and what is missing is small. A voltage can still move by the part of the range that the search
+ *  left out. */
+function endsAtTable(
+  d: SearchData & NoSolutionRead,
+  law: Law,
+):
+  | { readonly k: 0 | 1; readonly out: OutsideTable; readonly needs?: readonly OutsideTable[] }
+  | undefined {
   const k = closestEnd(law, d);
   const end = d.ends[k];
-  const out = end.steppedOutside;
-  // No table holds a drain-source voltage below zero.
-  if (!out || (out.asked < 0 && out.held[0] === 0)) return false;
-  if (law.kind === 'line') return true;
+  const { steppedOutside: out, needs } = end;
+  if (!out || (isPastZero(out) && !needsOtherBody(out))) return undefined;
   const isNear = law.kind === 'currents' ? NEAR_BALANCE : Math.abs(rangeGiven(d).span[k] - end.x);
-  return distance(law, end) <= isNear;
+  return law.kind === 'line' || distance(law, end) <= isNear ? { k, out, needs } : undefined;
 }
 
 /** The advice about a node that only output resistances hold. */
@@ -1215,29 +1251,18 @@ function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line 
   if (d.direction?.shown)
     return isInRegions(d) ? undefined : changeFix(d.helps, d.direction.source);
   if (d.given?.length) return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, ref));
-  const out = d.ends[closestEnd(law, d)].steppedOutside;
-  if (out && needsOtherBody(out)) return otherBodyFix(out);
-  if (out && tableCanHelp(d, law))
-    return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
+  const past = endsAtTable(d, law);
+  if (past) {
+    const { out, needs = [] } = past;
+    return pastTableFix([out, ...needs], needs, isWiderBetter(d.helps, out));
+  }
+  // Its table has no such V_SB, however far the search is from its law there.
+  const body = d.ends[closestEnd(law, d)].steppedOutside;
+  if (body && needsOtherBody(body)) return furtherTableFix(body);
   if (d.range.from === 'table')
     return d.ends.includes(closestPoint(law, d)) ? beyondTable(d) : undefined;
   const why = d.direction?.shown === false ? d.direction.reason : undefined;
   return why?.kind === 'table-error' ? hintOf(why.source) : undefined;
-}
-
-/** The quantity that a transistor is read at beyond its table, by its symbol, and the end that it passes:
- *  "V_DS of transistor M1 is 1.8 V, and its table ends at 1.5 V." Where a search stops at the end (`at`,
- *  the value that it stopped at), it is "below 0 V, and its table starts there". */
-function pastTableEnd(d: OutsideTableData, ref: ItemRef | undefined, at?: string): Line {
-  const { unit } = quantityWords(d.quantity.toLowerCase());
-  const isBelow = d.asked < d.held[0];
-  const end = quantityText(d.held[isBelow ? 0 : 1], unit);
-  const ends = isBelow ? 'starts' : 'ends';
-  const what = t`${symbolOf(d)} of ${partOutside(d, ref)} is`;
-  if (at === undefined) return t`${what} ${askedText(d)}, and its table ${ends} at ${end}`;
-  return at === end
-    ? t`${what} past the ${isBelow ? 'start' : 'end'} of its table`
-    : t`${what} ${isBelow ? 'below' : 'above'} ${end}, and its table ${ends} there`;
 }
 
 /** The range that an input was searched in, where the designer states one end of its limit. `its` is that range. */
@@ -1287,7 +1312,7 @@ const openLines = (c: NotFoundCause): Line[] => {
           t`The difference changes its sign at ${unknownName(d)} = ${quantityText(d.ended.at.x, d.unit)} without reaching zero.`,
         ]
       : []),
-    ...(c.kind === 'no-solution' ? [] : steppedLines(d)),
+    ...(c.kind === 'no-solution' ? [] : steppedLines(d, d.relation.law)),
     ...(d.direction?.shown === false ? openReasonLines(d, d.direction.reason, searchBrief(c)) : []),
   ];
 };
@@ -1367,10 +1392,12 @@ function furtherText(d: SearchData & NoSolutionRead, law: Law): Line {
 }
 
 /** Where the search stopped before an end of its range, and why. */
-function steppedLines(d: SearchData & NoSolutionRead): Line[] {
+function steppedLines(d: SearchData & NoSolutionRead, law: Law): Line[] {
   const { span } = rangeGiven(d);
+  // The values of the finding say it of this one.
+  const said = endsAtTable(d, law)?.k;
   return d.ends.flatMap((e, k): Line[] => {
-    if (!farStep(d, k as 0 | 1)) return [];
+    if (k === said || !farStep(d, k as 0 | 1)) return [];
     const at = apartText(e.x, span[k], d.unit);
     const past = `${k === 0 ? 'Below' : 'Above'} ${at}`;
     const { steppedOutside: out, steppedCause: cause } = e;
@@ -1385,12 +1412,8 @@ function steppedLines(d: SearchData & NoSolutionRead): Line[] {
 }
 
 /** Two numbers of one unit that a reader compares, with the digits that keep them apart. */
-function pairText(a: number, b: number, unit: string | undefined): [string, string] {
-  const text = (v: number, digits: number): string => numberText(v, unit, digits);
-  let digits = 3;
-  while (a !== b && digits < 15 && text(a, digits) === text(b, digits)) digits++;
-  return [text(a, digits), text(b, digits)];
-}
+const pairText = (a: number, b: number, unit: string | undefined): [string, string] =>
+  apartTexts(a, b, 3, (v, digits) => numberText(v, unit, digits));
 
 /** A search as values: what the circuit gives and what its law asks for, where the two are closest. There are none
  *  where other searched values stood at a trial value, because the numbers would then be those of the trial. */
@@ -1400,7 +1423,14 @@ function searchBrief(c: NotFoundCause): Brief | undefined {
   if (d.given?.length || d.needsFeedback || heldIn(c).length) return undefined;
   if (isInRegions(d) || d.range.wiring?.limit) return undefined;
   const p = closestPoint(law, d);
-  if (c.kind !== 'no-solution' && p.steppedOutside) return undefined;
+  const past = c.kind === 'no-solution' ? undefined : endsAtTable(d, law);
+  if (past) {
+    const at = apartText(p.x, rangeGiven(d).span[past.k], d.unit);
+    return {
+      ...pastEndBrief(past.out),
+      with: t`${unknownName(d)} ${past.k ? 'above' : 'below'} ${at}`,
+    };
+  }
   const reason = d.direction?.shown === false ? d.direction.reason : undefined;
   // The error stands beside the difference, so it needs the same unit.
   const isInVolts =
@@ -1503,6 +1533,7 @@ function searchWhy(c: NotFoundCause): Why {
   const { law } = d.relation;
   const equation = equationOf(law, d);
   const notes = openLines(c);
+  const past = c.kind === 'no-solution' ? undefined : endsAtTable(d, law);
   return {
     name: unknownName(d),
     words: c.kind === 'no-solution' ? 'no value fits' : 'no value found',
@@ -1510,6 +1541,7 @@ function searchWhy(c: NotFoundCause): Why {
     ...(equation ? { equation } : {}),
     rows: [
       ...lawRows(d, law),
+      ...(past?.needs?.length ? outsideRows(past.needs, undefined, true) : []),
       rangeRow(d),
       ...(d.direction?.shown ? provedRows(d, d.direction) : []),
       ...(d.given ?? []).map((o) => ({
@@ -1875,16 +1907,29 @@ const heldText = (of: readonly HeldValue[], is: 'at' | '=' = 'at'): Line =>
 /** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
  *  than the names of all of them. */
 function noPointText(d: NoPointData): Line[] {
-  const { direction, range, held = [], past, outside, notSearched, unreached } = d;
-  const [first, ...rest] = held.length === 1 ? held : [];
-  const near = first && !rest.length ? nearestLines(first) : [];
+  const near = nearestOf(d);
+  if (near.length) return near;
+  const { outside } = d;
+  return [
+    ...(outside ? [t`${briefLine(pastEndBrief(outside))}.`] : []),
+    noPointSentence(d),
+    ...noPointNotes(d),
+  ];
+}
+
+/** How far the circuit goes to the one value that the sheet requires of these voltages. */
+function nearestOf({ held = [], direction }: NoPointData): Line[] {
+  const near = held.length === 1 ? nearestLines(held[0]) : [];
   const { lengths = [] } = direction && !direction.shown ? direction.reason : {};
-  if (near.length) return [...near, ...betweenLengthsLines(lengths)];
+  return near.length ? [...near, ...betweenLengthsLines(lengths)] : [];
+}
+
+/** What follows the sentence: a solution outside the range or the tables, and what the error of the tables allows. */
+function noPointNotes(d: NoPointData): Line[] {
+  const { direction, range, held = [], past, outside, notSearched, unreached } = d;
   // Only a typed range was tried, so the error of the tables decides nothing.
   const isTyped = !range && d.members.some(isInTypedRange);
   return [
-    noPointSentence(d),
-    ...(outside ? [outsideLine(outside)] : []),
     ...(past
       ? [
           t`With ${heldText(past.values.map((v) => ({ ...v, unit: 'V' })))} there is a solution, but the source ${unknownName({ path: past.source.path, unknown: past.source.name })} would then need less than 0 V across it.`,
@@ -1917,6 +1962,8 @@ function noPointSentence({ members, held = [], outside, range }: NoPointData): L
 function noPointWhy(d: NoPointData): Why {
   const { members, range, widths, othersFound } = d;
   const [low, high] = range ?? [NaN, NaN];
+  const near = nearestOf(d);
+  const notes = near.length ? near : noPointNotes(d);
   return {
     name: members.length === 1 ? unknownName(members[0]) : t`node voltages`,
     words: 'no values fit',
@@ -1932,6 +1979,7 @@ function noPointWhy(d: NoPointData): Why {
       })),
       ...(othersFound ? [{ name: t`the other nodes`, value: 'found' }] : []),
     ],
+    ...(notes.length ? { notes } : {}),
   };
 }
 
@@ -1970,12 +2018,8 @@ export const untriedLine = (
   outside?: OutsideTable,
 ): Line =>
   outside
-    ? t`Another operating point is possible where ${symbolOf(outside)} of ${partLink(outside.device)} is ${beyondEnd(outside)}, outside its table.`
+    ? t`Another operating point is possible where ${outsideName(outside)} is ${beyondEnd(outside)}, outside its table.`
     : t`Not every value of ${andLines(names.map(unknownName))} was tried. Another operating point is possible.`;
-
-/** Where a solution is not ruled out, because a transistor is outside its table there. */
-const outsideLine = (outside: OutsideTable): Line =>
-  t`The ${outsideText(outside)} may have to be ${beyondEnd(outside)}, where its table ${isBelow(outside) ? 'starts' : 'ends'}.`;
 
 /** How many of the values that are found together a text names. */
 const MOST_TOGETHER = 4;
@@ -1989,18 +2033,6 @@ const shortened = (names: readonly Line[]): Line[] => {
 /** Whether a param was searched for in a range that the sheet types, and the circuit does not limit it. */
 const isInTypedRange = ({ range }: Partial<Pick<SearchData, 'range'>>): boolean =>
   !!range?.author && range.from === 'author';
-
-/** The voltage of a transistor that lies outside its table. */
-const outsideText = (outside: OutsideTable): Line =>
-  t`${quantityWords(outside.quantity).one} of ${partOutside(outside)}`;
-const isBelow = ({ asked, held }: OutsideTable): boolean => asked < held[0];
-const symbolOf = ({ quantity }: OutsideTable): Segment => {
-  const { one, symbol } = quantityWords(quantity.toLowerCase());
-  return symbol ? sym(symbol) : { kind: 'text', text: one };
-};
-/** Which end of its table it lies past. */
-const beyondEnd = (outside: OutsideTable): Line =>
-  t`${isBelow(outside) ? 'below' : 'above'} ${quantityText(nearEnd(outside), quantityWords(outside.quantity).unit)}`;
 
 /** Whether the circuit is at none of the operating points that were found, or everything holds at none of them, and
  *  there can be others. */
@@ -2184,6 +2216,34 @@ function furthestStop(m: SearchData, points: readonly UnevaluablePoint[]): Line[
   return first ? [t`At ${U}, ${lowerFirst(first)}`, ...rest.map(upperFirst)] : [];
 }
 
+/** The transistor outside its table that keeps a search from a number at every value that it tried, where it is the
+ *  least outside. */
+function stopOutside(m: SearchData, at: UnevaluableAt): Brief | undefined {
+  if (at.where !== 'nowhere') return undefined;
+  const outside = ({ x, failed: [stop] }: UnevaluablePoint) =>
+    stop?.cause.kind === 'outside-table' ? { x, of: stop.ref, d: stop.cause.data } : undefined;
+  const furthest = outside(furthestOf(at.points));
+  if (!furthest) return undefined;
+  const isSame = (a: typeof furthest): boolean =>
+    pathOfItem(a.of) === pathOfItem(furthest.of) && a.d.quantity === furthest.d.quantity;
+  const { x, of, d } = at.points
+    .flatMap((p) => outside(p) ?? [])
+    .reduce((a, b) => (isSame(b) && pastBy(b.d) < pastBy(a.d) ? b : a), furthest);
+  const own = outsideBrief(d, of);
+  return own && { ...own, at: t`${unknownName(m)} = ${numberText(x, m.unit, 3)}` };
+}
+
+/** The list behind it. */
+const notCalculableWhy = (m: SearchData): Why => ({
+  name: unknownName(m),
+  words: 'not calculated',
+  sentence: nowhereSentence(m),
+  rows: [rangeRow(m)],
+});
+
+const nowhereSentence = (m: SearchData): Line =>
+  t`The tool could not calculate the circuit at any ${unknownName(m)} that it tried, ${spanText(...m.searched, m.unit)}.`;
+
 /** Where a search of a sheet file could not calculate what the value has to meet. */
 function notCalculableLines(m: SearchData, law: Law, at: UnevaluableAt): Line[] {
   const U = unknownName(m);
@@ -2196,12 +2256,12 @@ function notCalculableLines(m: SearchData, law: Law, at: UnevaluableAt): Line[] 
       ...furthestStop(m, at.points),
     ];
   }
-  const span = spanText(m.searched[0], m.searched[1], m.unit);
-  if (at.where === 'nowhere')
-    return [
-      t`The tool could not calculate the circuit at any ${U} that it tried, ${span}.`,
-      ...furthestStop(m, at.points),
-    ];
+  if (at.where === 'nowhere') {
+    const brief = stopOutside(m, at);
+    return brief
+      ? [t`${briefLine(brief)}.`, nowhereSentence(m)]
+      : [nowhereSentence(m), ...furthestStop(m, at.points)];
+  }
   const { x, lhs, rhs, steppedOutside: outside, steppedCause: cause, steppedBy: by } = at.end;
   const only = quantityText(x, m.unit);
   const why = outside ? t`${pastTableEnd(outside, by, only)}.` : cause && linesOf(cause, by)[0];
@@ -3378,78 +3438,96 @@ function operationLine(subject: Line, o: NoNumber): Line {
   }
 }
 
+// A value outside the table of a transistor
+
+/** Whether a read lies below its table. */
+const isBelow = ({ asked, held }: OutsideTable): boolean => asked < held[0];
 /** The end of the table nearer to the point a read asks for. */
-const nearEnd = (d: OutsideTableData): number => (d.asked < d.held[0] ? d.held[0] : d.held[1]);
+const nearEnd = (d: OutsideTable): number => d.held[isBelow(d) ? 0 : 1];
+/** Whether that end is the one nearer to zero, where the table starts. The V_DS of a p-channel transistor goes down. */
+const isAtStart = (d: OutsideTable): boolean =>
+  Math.abs(nearEnd(d)) < Math.abs(d.held[isBelow(d) ? 1 : 0]);
 
-/** The point a read asks for, with one more digit where three read it the same as the end of the
- *  table. */
-const askedText = (d: OutsideTableData): string =>
-  apartText(d.asked, nearEnd(d), quantityWords(d.quantity).unit);
+/** Whether a voltage lies on the other side of 0 V than the table. */
+const isPastZero = (d: OutsideTable): boolean => d.asked * (d.held[0] + d.held[1]) < 0;
 
-/** How far past an end of the table a read is, where the point it asks for and that end read the
- *  same in every digit a message quotes; undefined where the two read apart. */
-function pastEnd(
-  d: OutsideTableData,
-): { by: string; side: 'above' | 'below'; end: 'high' | 'low'; at: string } | undefined {
-  const { unit } = quantityWords(d.quantity);
-  const low = d.asked < d.held[0];
-  const near = nearEnd(d);
-  const at = quantityText(near, unit);
-  if (askedText(d) !== quantityText(near, unit, 4)) return undefined;
-  const by = quantityText(Math.abs(d.asked - near), unit, 2);
-  return low ? { by, side: 'below', end: 'low', at } : { by, side: 'above', end: 'high', at };
-}
+/** The point a read asks for and that end, with the digits that keep them apart. */
+const askedPair = (d: OutsideTable): [asked: string, end: string] =>
+  pairText(d.asked, nearEnd(d), quantityWords(d.quantity.toLowerCase()).unit);
+const nearEndText = (d: OutsideTable): string =>
+  quantityText(nearEnd(d), quantityWords(d.quantity.toLowerCase()).unit);
+const symbolOf = ({ quantity }: Pick<OutsideTable, 'quantity'>): Segment => {
+  const { symbol } = quantityWords(quantity.toLowerCase());
+  return symbol ? sym(symbol) : nm(quantity);
+};
+/** Which end of its table a read lies past. */
+const beyondEnd = (d: OutsideTable, above = 'above'): string =>
+  `${isBelow(d) ? 'below' : above} ${nearEndText(d)}`;
 
 /** The names that lead to a transistor from the list that `ref` is read in; none for any other item. */
 const pathTo = (ref?: ItemRef): readonly string[] =>
   ref?.kind === 'transistor' ? [...ref.path, ref.name] : [];
-
 /** A transistor that is read beyond its table: by its item where the item is its own, else by the path in the
  *  record. */
-const partOutside = ({ device }: OutsideTableData, ref?: ItemRef): Line =>
-  partName(pathTo(ref).join(PATH_SEP) || device);
+const deviceOutside = ({ device }: OutsideTable, ref?: ItemRef): string =>
+  pathTo(ref).join(PATH_SEP) || device;
+/** What it is read at, by its name: "V_DS of M1". */
+const outsideName = (d: OutsideTable, ref?: ItemRef): Line =>
+  t`${symbolOf(d)} of ${partLink(deviceOutside(d, ref))}`;
 
-/** A part read beyond its table. In its parent's list, a param of a block that sets the reading names
- *  that block. */
-function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
-  const w = quantityWords(d.quantity);
-  const [lo, hi] = d.held;
-  const path = pathTo(ref);
-  const part = partOutside(d, ref);
-  const past = pastEnd(d);
-  const setter = setterText(d, path);
-  if (d.flows && !d.isExchanged)
-    return [
-      t`${w.symbol ?? w.one} of ${part} is ${askedText(d)}, so its current flows from node ${nm(d.flows.from)} to node ${nm(d.flows.to)}.`,
-      t`The sheet draws it the other way.`,
-    ];
+/** Such a value beside the end of the table: "gm/ID of in 36 / 28.8, the end of its table at L = 500 nm".
+ *  Undefined where the drawing is what is wrong, and where the table has values on both sides. */
+function outsideBrief(d: OutsideTableData, ref?: ItemRef): Brief | undefined {
+  if ((d.flows && !d.isExchanged) || (d.asked >= d.held[0] && d.asked <= d.held[1]))
+    return undefined;
+  const [value, limit] = askedPair(d);
+  const isAtPoint = d.gmId && d.quantity !== 'gm_id';
+  const end = isAtPoint
+    ? `the ${isBelow(d) ? 'least' : 'most'} in its table`
+    : `the ${isAtStart(d) ? 'start' : 'end'} of its table`;
+  const beside =
+    isAtPoint && d.beside !== undefined ? t` and this ${symbolOf({ quantity: d.beside })}` : '';
+  return {
+    name: outsideName(d, ref),
+    value,
+    limit,
+    limitIs: end,
+    ...(d.L === undefined ? {} : { at: t`${sym('L')} = ${quantityText(d.L, 'm')}${beside}` }),
+    row: { device: deviceOutside(d, ref), name: [symbolOf(d)] },
+  };
+}
+
+/** The same where only the end of the table is known, because the value was searched for: "V_DS of in over 1.8 V, the
+ *  end of its table". */
+const pastEndBrief = (d: OutsideTable): Brief => ({
+  name: outsideName(d),
+  value: beyondEnd(d, 'over'),
+  limitIs: `the ${isAtStart(d) ? 'start' : 'end'} of its table`,
+  row: { device: d.device, name: [symbolOf(d)] },
+});
+
+/** That a transistor is read beyond its table, in a sentence: "V_DS of M1 is 2 V, and its table ends at 1.8 V". Where a
+ *  search stops at the end (`at`, the value that it stopped at), it is "below 0 V, and its table starts there". */
+function pastTableEnd(d: OutsideTableData, ref?: ItemRef, at?: string): Line {
+  const what = t`${outsideName(d, ref)} is`;
+  const ends = isAtStart(d) ? 'starts' : 'ends';
+  const [asked, near] = askedPair(d);
+  if (at === undefined) return t`${what} ${asked}, and its table ${ends} at ${near}`;
+  const end = nearEndText(d);
+  return at === end
+    ? t`${what} past the ${isAtStart(d) ? 'start' : 'end'} of its table`
+    : t`${what} ${beyondEnd(d)}, and its table ${ends} there`;
+}
+
+/** The sentence about a transistor that is read beyond its table. */
+function outsideSentence(d: OutsideTableData, ref?: ItemRef): Line {
   if (d.flows) {
     const { from, to } = d.flows;
-    const end = d.asked < lo ? 'starts' : 'ends';
-    return [
-      t`With its current from node ${nm(from)} to node ${nm(to)}, ${part} needs a ${w.one} of ${askedText(d)}.`,
-      t`Its table ${end} at ${quantityText(nearEnd(d), w.unit)}.`,
-    ];
+    return d.isExchanged
+      ? t`With the current from node ${nm(from)} to node ${nm(to)}, ${pastTableEnd(d, ref)}.`
+      : t`${outsideName(d, ref)} is ${askedPair(d)[0]}, so the current flows from node ${nm(from)} to node ${nm(to)}.`;
   }
-  if (d.L !== undefined)
-    return [
-      t`${w.symbol ?? w.one} of ${part} is ${askedText(d)}.`,
-      reachText(d, d.L),
-      ...(setter ? [advice(t`Change ${setter} to a value in this range.`)] : []),
-    ];
-  return [
-    past
-      ? t`${part} asks for a ${w.one} ${past.by} ${past.side} the ${past.end} end of the table.`
-      : t`${part} asks for a ${w.one} of ${askedText(d)}.`,
-    t`The table holds ${w.many} ${spanText(lo, hi, w.unit)}.`,
-    ...(setter
-      ? [
-          advice(
-            meantLine(d, path) ?? t`Change ${setter}, or load a table that holds this ${w.one}.`,
-          ),
-        ]
-      : []),
-  ];
+  return d.L === undefined ? t`${pastTableEnd(d, ref)}.` : reachText(d, d.L);
 }
 
 /** What the table reaches at a length. Where the size of the transistor or the shape of the curve matters, it is the
@@ -3466,18 +3544,168 @@ function reachText({ asked, held, quantity, gmId, beside }: OutsideTableData, L:
   return t`At L = ${at}${where} the table has ${most}, at gm/ID ${quantityText(gmId[end])}.`;
 }
 
-/** What to change where a part is read beyond its table: the value that sets the reading, or the
- *  voltages of the nodes that do. */
-const setterText = (d: OutsideTableData, path: readonly string[]): Line | undefined =>
-  d.setBy
-    ? path.length < (d.setAbove ?? 0)
-      ? t`${nm(d.setBy)} in a parent sheet`
-      : inBlock(d.setBy, path.slice(0, path.length - (d.setAbove ?? 0)))
-    : d.nodes?.reduce<Line>(
-        (said, w, i) =>
-          t`${said}${i ? ' or' : 'the voltage'} of node ${nm(w.replaceAll(PROVIDE_SEP, PATH_SEP))}`,
-        [],
-      );
+/** A part read beyond its table: its values, or in sentences where it has none. */
+function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
+  const brief = outsideBrief(d, ref);
+  if (d.flows && !d.isExchanged)
+    return [outsideSentence(d, ref), t`The sheet draws it the other way.`];
+  if (!brief) return [t`${outsideName(d, ref)} is ${askedPair(d)[0]}.`, outsideSentence(d, ref)];
+  return [
+    t`${briefLine(brief)}.`,
+    ...(d.flows
+      ? [t`The current flows from node ${nm(d.flows.from)} to node ${nm(d.flows.to)}.`]
+      : []),
+  ];
+}
+
+/** The list behind it: the nodes that give the voltage, and what the table holds. */
+function outsideWhy(d: OutsideTableData, ref?: ItemRef): Why | undefined {
+  if (!outsideBrief(d, ref)) return undefined;
+  const given = (d.between ?? []).filter(({ node }) => node !== GROUND);
+  const voltage = ({ node }: NodeAt): string => (node === GROUND ? '' : voltageOf(withDots(node)));
+  const [high, low] = (d.between ?? []).map(voltage);
+  return {
+    name: outsideName(d, ref),
+    words: 'outside its table',
+    sentence: outsideSentence(d, ref),
+    ...(given.length
+      ? {
+          equation: [
+            `${deviceOutside(d, ref)}.${d.quantity}`,
+            high && low ? `${high} - ${low}` : high || `-${low}`,
+          ] as const,
+        }
+      : {}),
+    rows: [
+      ...given.flatMap((x) =>
+        x.volts === undefined ? [] : [{ name: [nm(voltage(x))], value: numberText(x.volts, 'V') }],
+      ),
+      ...outsideRows([d, ...(d.also ?? [])], ref),
+    ],
+  };
+}
+
+/** Each value beyond a table, with the end of that table. `isSearched` says that a search goes as far as the value. */
+const outsideRows = (
+  reads: readonly (OutsideTable & Pick<OutsideTableData, 'L'>)[],
+  ref?: ItemRef,
+  isSearched = false,
+): WhyRow[] =>
+  reads.map((d) => {
+    const { unit } = quantityWords(d.quantity);
+    const value = numberText(d.asked, unit);
+    return {
+      name: outsideName(d, ref),
+      words:
+        d.L === undefined
+          ? t`its table ${isAtStart(d) ? 'starts' : 'ends'} at ${nearEndText(d)}`
+          : t`at L = ${quantityText(d.L, 'm')}, its table has ${toText(...d.held, unit)}`,
+      value: isSearched ? `${isBelow(d) ? 'down' : 'up'} to ${value}` : value,
+    };
+  });
+
+/** What removes the reads past the end of a table that stop a search. Another table helps only where each of them is a
+ *  voltage. For any other quantity, it is the typed value that sets it. `needs` is what the new table has to hold. */
+function pastTableFix(
+  reads: readonly SetOutside[],
+  needs: readonly OutsideTable[] = reads,
+  isWider = false,
+): Line | undefined {
+  const other = reads.find((d) => !isVoltage(d));
+  return other
+    ? outsideFix(other, transistorRef(other.device))
+    : furtherTableFix(reads.find(needsOtherBody) ?? reads[0], needs, isWider);
+}
+
+/** Whether a wider transistor makes a search end inside its table: its W is typed, and its V_GS follows from its
+ *  current. */
+const isWiderBetter = (helps: readonly Helps[] = [], { device }: OutsideTable): boolean =>
+  helps.some((h) => 'part' in h && h.way === 'raise' && h.quantity === 'W' && h.part === device);
+
+/** What makes a table hold what a search or a set of voltages asks for past its end `out`. `needs` is what is read at
+ *  the end of the searched range. `isWider` says that a wider transistor needs no such table. */
+function furtherTableFix(
+  out: OutsideTable,
+  needs: readonly OutsideTable[] = [],
+  isWider = false,
+): Line {
+  if (needsOtherBody(out)) return otherBodyFix(out.device, tableTo(out, []));
+  // A table holds the voltages down to 0 V, and none on the other side.
+  const within = needs
+    .filter(isVoltage)
+    .map((x) => (isPastZero(x) ? { ...x, asked: 0 } : x))
+    .filter(({ asked, held }) => asked < held[0] || asked > held[1]);
+  const load = tableTo(out, within);
+  // At the same current, a wider transistor needs a smaller V_GS.
+  return isWider && out.quantity === 'vgs' && !isBelow(out)
+    ? t`Make ${partLink(out.device)} wider, or ${load}.`
+    : capitalized(t`${load}.`);
+}
+
+/** The words that ask for a table that goes further. An app can lead from them to its files. */
+export const LOAD_TABLE = 'load a table';
+
+/** How far a read is past the end of its table. */
+const pastBy = (d: OutsideTable): number => Math.abs(d.asked - nearEnd(d));
+
+/** To load a table that holds each of the voltages `needs`, the farthest one of each table and quantity. Without them,
+ *  it is one that goes past the end that `out` is beyond. */
+function tableTo(out: OutsideTable, needs: readonly OutsideTable[]): Line {
+  const groups = new Map<string, OutsideTable[]>();
+  for (const x of needs) {
+    const id = [x.quantity, ...x.held, isBelow(x)].join();
+    groups.set(id, [...(groups.get(id) ?? []), x]);
+  }
+  if (!groups.size)
+    return t`${LOAD_TABLE} that goes ${isBelow(out) ? 'below' : 'over'} ${symbolOf(out)} = ${nearEndText(out)}`;
+  const all = [...groups.values()].map((of) => ({
+    farthest: of.reduce((a, b) => (pastBy(b) > pastBy(a) ? b : a)),
+    devices: [...new Set(of.map(({ device }) => device))],
+  }));
+  const isOne = all.every(({ devices }) => devices.join() === all[0].devices.join());
+  const each = all.map(
+    ({ farthest, devices }) =>
+      t`${symbolOf(farthest)} = ${askedPair(farthest)[0]}${isOne ? '' : t` for ${andLines(devices.map((x) => [partLink(x)]))}`}`,
+  );
+  return t`${LOAD_TABLE} to ${andLines(each)}`;
+}
+
+/** A part read beyond its table: to change the typed value that sets the reading, or to load a table that holds the
+ *  point. */
+function outsideFix(d: OutsideTableData, ref?: ItemRef): Line | undefined {
+  const meant = meantLine(d, pathTo(ref));
+  if (meant) return meant;
+  if (d.flows && !d.isExchanged) return swapFix(transistorOf(ref), d.flows);
+  const setter = setterText(d, pathTo(ref));
+  if (isVoltage(d)) {
+    const load = tableTo(d, [d, ...(d.also ?? []).filter(isVoltage)]);
+    if (needsOtherBody(d)) return otherBodyFix(deviceOutside(d, ref), load);
+    // No table holds a V_DS on the other side of 0 V.
+    if (d.quantity !== 'vds' || !isPastZero(d))
+      return setter ? t`Change ${setter}, or ${load}.` : capitalized(t`${load}.`);
+    const nodes = (d.between ?? []).filter(({ node }) => node !== GROUND);
+    const by = setter ? [setter] : nodes.map(({ node }) => [nm(voltageOf(withDots(node)))]);
+    return by.length ? t`Change ${orLines(by)}.` : undefined;
+  }
+  const change = t`${isBelow(d) ? 'Raise' : 'Lower'} ${outsideName(d, ref)}`;
+  if (d.quantity === 'l')
+    return t`${change}, or ${LOAD_TABLE} to ${symbolOf(d)} = ${askedPair(d)[0]}.`;
+  return setter && t`${change}.`;
+}
+
+/** The V_DS, V_SB or V_GS of a transistor, which a table sweeps. */
+const isVoltage = ({ quantity }: OutsideTable): boolean =>
+  quantity === 'vgs' || (BIAS_AXES as readonly string[]).includes(quantity);
+const otherBodyFix = (device: string, load: Line): Line =>
+  t`Connect the body of ${partLink(device)} to another node, or ${load}.`;
+
+/** What sets a reading that the designer typed. */
+const setterText = (d: OutsideTableData, path: readonly string[]): Line | undefined => {
+  if (!d.setBy) return undefined;
+  return path.length < (d.setAbove ?? 0)
+    ? t`${nm(d.setBy)} in a parent sheet`
+    : inBlock(d.setBy, path.slice(0, path.length - (d.setAbove ?? 0)));
+};
 
 /** What to change where the designer typed a length without its prefix (meantLength). */
 function meantLine(d: OutsideTableData, path: readonly string[]): Line | undefined {
@@ -3552,6 +3780,9 @@ export interface Brief {
   readonly error?: string;
   /** Where the value was read, such as `V(tail) = 0 V`. */
   readonly at?: Line;
+  /** The part of a searched range that needs such a value, such as `V(out) below 1.08 V`. A bar of that range says it
+   *  too. */
+  readonly with?: Line;
   /** For a value of a transistor: its path, and the name for the row of that transistor. */
   readonly row?: { readonly device: string; readonly name: Line };
 }
@@ -3564,6 +3795,15 @@ export function briefOf(
   side?: (v: number, of: 'value' | 'limit') => string,
 ): Brief | undefined {
   if (isNotFound(c)) return searchBrief(c);
+  if (c.kind === 'outside-table') return outsideBrief(c.data, ref);
+  if (c.kind === 'cannot-evaluate') {
+    const { unevaluable: of } = c.data;
+    return of && stopOutside(of.member, of.at);
+  }
+  if (c.kind === 'no-point') {
+    const { outside, unreached } = c.data;
+    return outside ? pastEndBrief(outside) : unreached && outsideBrief(unreached);
+  }
   if (c.kind === 'impossible' && c.data.why === 'wiring') return beyondBrief(c.data, ref);
   if (c.kind !== 'fails') return undefined;
   const d = c.data;
@@ -3585,7 +3825,8 @@ export function briefOf(
 }
 
 /** Such values as one line of text: "GBW 8.484 MHz / 100 MHz −92 %". No line break parts the numbers. */
-export const briefLine = ({ name, value, limit, limitIs, difference, error, at }: Brief): Line => {
+export const briefLine = (b: Brief): Line => {
+  const { name, value, limit, limitIs, difference, error, at } = b;
   const against = [
     limit && `/${UNIT_SPACE}${limit}`,
     limit && difference,
@@ -3593,7 +3834,8 @@ export const briefLine = ({ name, value, limit, limitIs, difference, error, at }
   ]
     .map((part) => (part ? `${UNIT_SPACE}${part}` : ''))
     .join('');
-  return t`${name} ${value}${against}${limitIs ? `, ${limitIs}` : ''}${at ? t` at ${at}` : []}`;
+  const of = limitIs ? `, ${limitIs}` : '';
+  return t`${name} ${value}${against}${of}${at ? t` at ${at}` : []}${b.with ? t`, with ${b.with}` : []}`;
 };
 
 /** Why a device whose sheet states no region has a region check at all. */
@@ -3897,16 +4139,27 @@ export function textOf(f: Finding, ref?: ItemRef): FindingText {
   };
 }
 
-const whyOf = (c: Cause, ref?: ItemRef): Why | undefined =>
-  isNotFound(c)
-    ? searchWhy(c)
-    : c.kind === 'no-point'
-      ? noPointWhy(c.data)
-      : c.kind === 'impossible' && c.data.why === 'wiring'
-        ? beyondWhy(c.data, ref)
-        : c.kind === 'fails' && c.data.currentSource && acrossBrief(c.data, c.data.currentSource)
-          ? acrossWhy(c.data, c.data.currentSource, ref)
-          : undefined;
+function whyOf(c: Cause, ref?: ItemRef): Why | undefined {
+  if (isNotFound(c)) return searchWhy(c);
+  switch (c.kind) {
+    case 'outside-table':
+      return outsideWhy(c.data, ref);
+    case 'no-point':
+      return noPointWhy(c.data);
+    case 'impossible':
+      return c.data.why === 'wiring' ? beyondWhy(c.data, ref) : undefined;
+    case 'cannot-evaluate': {
+      const { unevaluable: of } = c.data;
+      return of && stopOutside(of.member, of.at) ? notCalculableWhy(of.member) : undefined;
+    }
+    case 'fails': {
+      const { currentSource: source } = c.data;
+      return source && acrossBrief(c.data, source) ? acrossWhy(c.data, source, ref) : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
 
 function linesOf(c: Cause, ref?: ItemRef): Line[] {
   switch (c.kind) {
@@ -3992,15 +4245,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     }
     case 'no-point': {
       const { direction, outside } = c.data;
-      if (outside) {
-        const { device, quantity, held, asked } = outside;
-        const isBelow = asked < held[0];
-        if (needsOtherBody(outside)) return otherBodyFix(outside);
-        // At the same current, a wider transistor needs a smaller V_GS.
-        return quantity === 'vgs' && !isBelow
-          ? t`Make ${partName(device)} wider, or load a table of it that goes above ${quantityText(held[1], 'V')}.`
-          : widerTable(device, quantity, held, isBelow);
-      }
+      if (outside) return furtherTableFix(outside);
       return direction?.shown === false ? hintOf(direction.reason.source) : undefined;
     }
     case 'several-points':
@@ -4050,18 +4295,6 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
   }
 }
 
-/** To load a table of a transistor that goes further than what its table holds of a quantity. */
-function widerTable(
-  device: string,
-  quantity: string,
-  held: readonly [number, number],
-  isBelow: boolean,
-): Line {
-  const w = quantityWords(quantity);
-  const end = quantityText(held[isBelow ? 0 : 1], w.unit);
-  return t`Load a table of ${partName(device)} that holds ${w.many} ${isBelow ? 'below' : 'above'} ${end}.`;
-}
-
 /** The simplifications a fix may ask the designer to declare: those that separate the set, less
  *  any the sheet already declares. None for a set inside a block: the engine starts only the top
  *  sheet's own searches from the simplified circuit, so no declaration changes how a block's set is
@@ -4090,6 +4323,9 @@ const unevaluableFix = (at: UnevaluableAt): Line | undefined => {
   const [stop] = furthestOf(at.points).failed;
   if (stop?.cause.kind === 'cannot-evaluate' && stop.cause.data.operation)
     return fixOf(stop.cause, stop.ref);
+  // A table that holds the voltages at each of the points lets the search go through its range.
+  const reads = at.points.map((p) => readsOutside(p.failed));
+  if (reads.every((of) => of.length)) return pastTableFix(reads.flat());
   const fixes = at.points.map((p) => {
     for (const f of p.failed) {
       const fix = fixOf(f.cause, f.ref);
@@ -4202,46 +4438,6 @@ export const needsOtherBody = ({
   held,
 }: Pick<OutsideTable, 'isExchanged' | 'quantity' | 'asked' | 'held'>): boolean =>
   !!isExchanged && quantity.toLowerCase() === 'vsb' && asked < held[0];
-
-/** What gives that transistor a table that holds it, where a search stopped at the end of its table. */
-const otherBodyFix = ({ device, held }: OutsideTable): Line =>
-  t`Connect the body of ${partName(device)} to another node, or load a table of it that goes below ${quantityText(held[0], 'V')}.`;
-
-/** The same for the row of that transistor, with the current that puts the body there. The V_SB has a value only where
- *  no search tried it (`isKnown`). */
-export function bodyText(
-  device: string,
-  d: OutsideTable,
-  flows: CurrentPath,
-  isKnown: boolean,
-): Line {
-  const least = quantityText(d.held[0], 'V');
-  const [needs, reaches] = isKnown
-    ? [t`of ${askedText(d)}`, t`reaches ${askedText(d)}`]
-    : [t`below ${least}`, t`goes below ${least}`];
-  return t`With its current from ${wayText(flows)}, ${nm(device)} needs a V_SB ${needs}. Its table starts at ${least}. Connect the body to another node, or load a table that ${reaches}.`;
-}
-
-/** A part read beyond its table: change the value that sets the reading, where the data name it,
- *  or load a table that holds the point. */
-function outsideFix(d: OutsideTableData, ref?: ItemRef): Line {
-  const w = quantityWords(d.quantity);
-  const path = pathTo(ref);
-  const part = partOutside(d, ref);
-  const past = pastEnd(d);
-  const holds = past ? `a ${w.one} ${past.side} ${past.at}` : `a ${w.one} of ${askedText(d)}`;
-  const setter = setterText(d, path);
-  const meant = meantLine(d, path);
-  if (meant) return meant;
-  if (d.flows && !d.isExchanged) return swapFix(transistorOf(ref), d.flows);
-  if (needsOtherBody(d))
-    return t`Connect the body of ${part} to another node, or load a table of it that reaches ${askedText(d)}.`;
-  if (d.L !== undefined)
-    return t`Change ${setter ?? t`the ${w.one} of ${part}`} to a value ${spanText(...d.held, w.unit)}.`;
-  return setter
-    ? t`Change ${setter}, or load a table of ${part} that holds ${holds}.`
-    : t`Load a table of ${part} that holds ${holds}.`;
-}
 
 function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefined {
   // The line that says why an expression is refused says what to write.
@@ -4767,8 +4963,8 @@ export function verdictText(
   const lines: Line[] = [];
   // An undetermined verdict gives one clause for each failed item it rests on: a range end's own
   // item by the end's name.
-  // Without the lead, a reader that names the verdict itself gives a top-level item's own text, so
-  // only an item of a transistor or inside a block (told in full there) and the entry of a range end
+  // Without the lead, a reader that names the verdict itself gives the own text of a top-level item and of one with
+  // values, so only another item of a transistor or inside a block (told in full there) and the entry of a range end
   // (isEndEntry) are said here, as a sentence of their own.
   // A transistor with no table to size on: one clause for each table and reason, naming every
   // transistor sized on it and the one fix. What follows from those is withheld, and names no fix of
@@ -4807,7 +5003,12 @@ export function verdictText(
   if (v.verdict === 'undetermined')
     for (const f of rootsFirst(v.failed).map(rooted)) {
       if (saidTogether(f)) continue;
-      if (!lead && !isEndEntry(f) && (!isOfPart(f) || parentSaysWhy(f, within))) continue;
+      if (
+        !lead &&
+        !isEndEntry(f) &&
+        (!isOfPart(f) || parentSaysWhy(f, within) || describe(failedItem(f)).brief)
+      )
+        continue;
       const clause = failedClause(f);
       lines.push(
         lead
@@ -4842,21 +5043,32 @@ export const verdictReason = (v: Verdict, items: readonly Item[] | undefined): r
     ...simplifiedHint(v),
   ]);
 
-/** The first finding that a verdict rests on, as a line with values or with a list behind it. Undefined where none has
- *  them, and for a requirement, which has a row of its own. */
-export function leadFinding(
-  v: Verdict,
-  items?: readonly Item[],
-): (Pick<Verdict['failed'][number], 'cause' | 'end'> & { readonly text: FindingText }) | undefined {
-  for (const f of rootsFirst(v.failed)) {
+/** A finding that a verdict rests on, with the item that it is about. */
+export type VerdictFinding = Pick<
+  Verdict['failed'][number],
+  'kind' | 'path' | 'name' | 'cause' | 'end'
+> & {
+  readonly text: FindingText;
+};
+
+/** The findings that a verdict rests on and that are a line with values or have a list behind them, with the one that
+ *  the others follow from first. A requirement is not among them, because it has a row of its own. Several searches
+ *  that stop at one transistor are one finding about it. */
+export const findingsOf = (v: Verdict, items?: readonly Item[]): VerdictFinding[] => {
+  const told = new Set<string>();
+  return rootsFirst(v.failed).flatMap(({ kind, path, name, cause, end }): VerdictFinding[] => {
     // The voltage across a current source has no row of its own.
-    const isOfSource = f.cause.kind === 'fails' && f.cause.data.currentSource;
-    if (f.kind === 'requirement' && !isOfSource) continue;
-    const text = describe(failedItem(f), [], { end: f.end, list: items });
-    if (text.why) return { cause: f.cause, ...(f.end === undefined ? {} : { end: f.end }), text };
-  }
-  return undefined;
-}
+    const isOfSource = cause.kind === 'fails' && cause.data.currentSource;
+    if (kind === 'requirement' && !isOfSource) return [];
+    const at = { kind, path, name, cause };
+    const text = describe(failedItem(at), [], { end, list: items });
+    if (!text.why) return [];
+    const row = text.brief?.row && `${text.brief.row.device} ${lineText(briefLine(text.brief))}`;
+    if (row !== undefined && told.has(row)) return [];
+    if (row !== undefined) told.add(row);
+    return [{ ...at, ...(end === undefined ? {} : { end }), text }];
+  });
+};
 
 /** Why a verdict is what it is, for a place with room for a few lines: the whole reason where it
  *  takes `chars` characters or fewer, else one cause and its fix. `cut` says that the run's own

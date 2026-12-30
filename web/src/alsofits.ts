@@ -2,12 +2,18 @@
 // and what lies between them. The sizing tool and the Design tab use them. Pure; the values come as the caller
 // calculated them.
 
-import { andList, type TurnBetween } from '@gmid/mostab-core';
+import {
+  andList,
+  COST_NAME,
+  costValue,
+  usedOf,
+  type DesignCost,
+  type TurnBetween,
+} from '@gmid/mostab-core';
 import { GM_ID, LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
 import { valueText } from './eng';
 import { axisUnit, qLabel, quantityUnit } from './labels';
 
-const COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
 /** Two values that read the same are not compared. */
 const isSame = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-3 * Math.abs(a);
 
@@ -29,7 +35,7 @@ export interface Fitting {
   /** What lies between this one and another one. Undefined where it is not known. */
   readonly turnTo: (other: Fitting) => Turn | undefined;
   /** The supply current [A] and the gate area [m²] of its whole design, where they are known. */
-  readonly cost: { readonly current?: number; readonly area?: number };
+  readonly cost: DesignCost;
 }
 
 /** A value that the transistors have in common. */
@@ -90,7 +96,7 @@ export interface AlsoFits {
 /** The transistors that have the same stated values, the used one first. */
 export function alsoFits(fits: readonly Fitting[], common: Common): AlsoFits {
   const [used, ...others] = fits;
-  const { axes, hasGoal, hasMore } = common;
+  const { axes, hasMore } = common;
   const said = (fit: Fitting, q: string): string => {
     const v = fit.valueOf(q);
     return v === undefined ? '' : saidValue(q, v);
@@ -99,9 +105,8 @@ export function alsoFits(fits: readonly Fitting[], common: Common): AlsoFits {
     const own = used.valueOf(q);
     return others.some((o) => !isSame(own ?? NaN, o.valueOf(q) ?? NaN));
   };
-  const count = `${hasMore ? 'More than ' : ''}${COUNTS[fits.length] ?? fits.length}`;
+  const { count, used: which } = usedOf(fits.length, common);
   const isPair = fits.length === 2 && !hasMore;
-  const measure = hasGoal ? `${isPair ? 'smaller' : 'smallest'} current × area` : `lowest V_GS`;
   const shown = [GM_ID, ...axes, 'id', 'W', SWEEP_AXIS].filter(
     (q) => q === GM_ID || q === SWEEP_AXIS || differs(q),
   );
@@ -110,14 +115,11 @@ export function alsoFits(fits: readonly Fitting[], common: Common): AlsoFits {
   const [current, ...currents] = fits.map(({ cost }) => cost.current ?? NaN);
   const isByArea = !currents.some((i) => !isSame(current, i)) || !Number.isFinite(current);
   return {
-    why: `${count} transistors ${common.haveHtml}. The one with the ${measure} is used.`.replace(
-      'V_GS',
-      qLabel(SWEEP_AXIS),
-    ),
-    columns: [...shown.map(qLabel), isByArea ? 'gate area' : 'current × area'],
+    why: `${count} ${common.haveHtml}. ${which.replace('V_GS', qLabel(SWEEP_AXIS))}`,
+    columns: [...shown.map(qLabel), isByArea ? 'gate area' : COST_NAME],
     rows: fits.map((fit) => [
       ...shown.map((q) => said(fit, q)),
-      isByArea ? areaText(fit) : costText(fit),
+      isByArea ? areaText(fit) : costText(costValue(fit.cost) ?? NaN),
     ]),
     short: others.map((fit) => {
       const { quantity } = limitFor(fit, fits, axes) ?? { quantity: GM_ID };
@@ -132,8 +134,8 @@ export function alsoFits(fits: readonly Fitting[], common: Common): AlsoFits {
 const inSquareMicrometres = (v: number): string => `${valueText(v * 1e12)}\u00a0µm²`;
 const areaText = ({ valueOf }: Fitting): string =>
   inSquareMicrometres((valueOf('W') ?? NaN) * (valueOf(LENGTH_AXIS) ?? NaN));
-const costText = ({ cost: { current = NaN, area = NaN } }: Fitting): string =>
-  `${valueText(current * area * 1e18)}\u00a0µA·µm²`;
+/** The supply current times the gate area [A·m²] as the screen has it. */
+export const costText = (v: number): string => `${valueText(v * 1e18)}\u00a0µA·µm²`;
 
 function betweenThem(a: Fitting, b: Fitting, { sharedOf }: Common): Pick<AlsoFits, 'between'> {
   const turn = a.turnTo(b);
@@ -177,7 +179,7 @@ export function limitFor(
   [used, ...others]: readonly Fitting[],
   axes: readonly string[],
 ): LimitOn | undefined {
-  const costOf = ({ cost: { current = 1, area = NaN } }: Fitting): number => current * area;
+  const costOf = ({ cost }: Fitting): number => costValue(cost) ?? NaN;
   const before = [used, ...others.filter((o) => o !== wanted && !(costOf(o) > costOf(wanted)))];
   const valueIn = ({ valueOf }: Fitting, q: string): number => valueOf(q) ?? NaN;
   const quantity = [GM_ID, ...axes, SWEEP_AXIS].find((q) =>

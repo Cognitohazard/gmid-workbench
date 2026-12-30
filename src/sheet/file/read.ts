@@ -657,7 +657,8 @@ function linesOfFile(
   const ends = goal === 'none' ? undefined : goal;
   const searched = searchedLength(whole);
   if (ends && !isFollowed(whole, ends.min ?? ends.max, searched)) later(file, 'goal');
-  const read: LinedSheet = goal === 'none' ? { ...whole, goal } : whole;
+  const chosen = goal === 'none' ? goal : ends && { length: String(ends.min ?? ends.max) };
+  const read: LinedSheet = chosen ? { ...whole, goal: chosen } : whole;
   if (searched === undefined) return { lines: read, ...others() };
   const { for: inputs = '', values = {} } = file.found ?? {};
   const found = Object.hasOwn(values, searched) && { value: values[searched], for: inputs };

@@ -817,9 +817,7 @@ describe('composition — blocks and the scalars they provide', () => {
     const res = ran(around('c', bad), dev);
     expect(res.blocks![0].verdict?.verdict).toBe('undetermined');
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.warnings.some((w) => w.message.includes('transistor c.M1 is 999\u00a0S/A'))).toBe(
-      true,
-    );
+    expect(res.warnings.some((w) => /^gm\/ID of c\.M1 999/.test(w.message))).toBe(true);
   });
 
   it('a transistor in a block sizes against the device that the design names, or on the table of the sheet', () => {
@@ -1360,7 +1358,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
         rule: 'sheet-other-value',
         severity: 'info',
         message: expect.stringMatching(
-          /3 transistors have gm_id = 20\u00a0\/V and id = 10\u00a0µA\. The one with the smallest current × area is used\./,
+          /Three transistors have gm_id = 20\u00a0\/V and id = 10\u00a0µA\. The one with the smallest current × area is used\./,
         ),
         location: 'M1',
       },
@@ -1381,7 +1379,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
       ofM1(res)?.replace('Load a table', 'Change M1.vds, or load a table'),
     ]);
     expect(m1Of(res).sizing?.error).toMatch(
-      /^Transistor M1 asks for a drain-source voltage of 5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
+      /^V_DS of M1 5\sV\s\/\s1\.2\sV, the end of its table\./,
     );
   });
 
@@ -1499,7 +1497,7 @@ describe('a device is sized only on a table that carries what its givens use', (
         ofM1(res)?.replace('Load a table', 'Change M1.vsb, or load a table'),
       ]);
       expect(m1Of(res).sizing?.error).toMatch(
-        /asks for a source-body voltage of 0\.9\u00a0V\. The table holds source-body voltages from 0\u00a0V to 0\.6\u00a0V\./,
+        /^V_SB of M1 900\smV\s\/\s600\smV, the end of its table\./,
       );
     });
   });
@@ -1741,9 +1739,9 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(m1Of(res).sizing?.outside?.map((r) => [r.quantity, r.asked])).toEqual([['l', 5e-6]]);
       // The finding also names the input that sets the length.
       expect(errorsOf(res)).toEqual([
-        'Transistor M1 asks for a length of 5\u00a0µm. The table holds lengths from ' +
-          '0.18\u00a0µm to 2\u00a0µm. Change L, or load a table of transistor M1 that ' +
-          'holds a length of 5\u00a0µm.',
+        expect.stringMatching(
+          /^L of M1 5\sµm\s\/\s2\sµm, the end of its table\. Lower L of M1, or load a table to L = 5\sµm\.$/,
+        ),
       ]);
     });
 
@@ -1961,7 +1959,7 @@ describe('a device is sized only on a table that carries what its givens use', (
         const loadOnly = highEnd(0);
         expect(loadOnly.verdict?.verdict).toBe('undetermined');
         expect(loadOnly.error).toMatch(
-          /^I_D of transistor load\.M1 is 20\u00a0mA\. At L = .+ and this W the table has at most /,
+          /^I_D of load\.M1 20\smA\s\/\s[\d.]+\sµA, the most in its table at L = .+ and this W\./,
         );
         const both = highEnd(0.3);
         expect(both.verdict?.verdict).toBe('undetermined');
@@ -4141,7 +4139,7 @@ describe('a block whose inputs failed', () => {
     // The one error is that of m.M1: what follows from it is no finding of its own.
     const root = res.warnings.filter((w) => w.severity === 'error');
     expect(root.map((w) => w.message)).toEqual([
-      expect.stringMatching(/^gm\/ID of transistor m\.M1 is 999\u00a0S\/A\./),
+      expect.stringMatching(/^gm\/ID of m\.M1 999\s\/\s/),
     ]);
   });
 

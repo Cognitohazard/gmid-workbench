@@ -397,9 +397,9 @@ export interface LinedSheet {
   /** For a second copy of a block, the path of the first one. What the sheet states is read there: its
    *  values, those of its components and the voltages that it imposes. */
   readonly from?: string;
-  /** `none` where nothing decides between several designs that meet every target. Without it, the smallest supply
-   *  current times gate area does. The goal of a block does not count. */
-  readonly goal?: 'none';
+  /** `none` where nothing decides between several designs that meet every target. Otherwise the smallest supply
+   *  current times gate area does, at each length where the goal names one. The goal of a block does not count. */
+  readonly goal?: 'none' | { readonly length: string };
   /** On a sheet whose transistors have the sizes of a design point. */
   readonly sized?: SizedFrom;
   /** On the same sheet and its blocks: `required` as the sheet states it. An entry that set a size does not

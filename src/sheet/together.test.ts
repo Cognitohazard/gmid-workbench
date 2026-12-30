@@ -551,7 +551,7 @@ describe('a gm and a gds that set the width and the gate voltage', () => {
     const { verdict, warnings } = stage(1e-6);
     expect(verdict?.verdict).toBe('undetermined');
     expect(warnings.map(({ message }) => message.replace(/\s/g, ' ')).join()).toContain(
-      'gds of transistor M1 is 1 µS. At L = 500 nm and this gm the table has at least 1.68 µS',
+      'gds of M1 1 µS / 1.68 µS, the least in its table at L = 500 nm and this gm',
     );
   });
 });

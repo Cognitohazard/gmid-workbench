@@ -58,6 +58,7 @@ describe('an open length in the lines of a sheet file', () => {
     const longest = readSheet(open(['L_in'], { goal: { max: 'L_in' } }));
     expect(longest.notYet).toEqual([]);
     expect(longest.lines!.params.find((p) => p.name === 'L_in')!.prefer).toBe('max');
+    expect(longest.lines!.goal).toEqual({ length: 'L_in' });
   });
 
   it('is searched from the short end where the sheet has no goal', () => {

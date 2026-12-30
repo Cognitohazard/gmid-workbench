@@ -134,14 +134,15 @@ test('netlist export: an undetermined design is refused, with the engine’s rea
   const sp = page.locator('.grid .panel').last();
   // A drain voltage the demo table does not hold: the design is undetermined.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-reason]')).toContainText('is outside its table');
-  // The panel's reason, line by line: the lead's lines and those behind its "why" (the lead also
-  // says where the verdict was asked, which the dialog states in its own header).
-  const reason = (
-    await sp
-      .locator('[data-verdict-reason] .sl, [data-verdict-reason] [data-why] > p:not(.snotev)')
-      .allTextContents()
-  ).join(' ');
+  const values = sp.locator('[data-finding-values]');
+  await expect(values).toHaveText(/VDS of M1 [\d.]+\sV\s\/\s1\.2\sV, the end of its table/);
+  // The panel gives the values and the hint in one line, and the dialog gives each as a sentence.
+  const [found, hint] = await Promise.all(
+    [values, sp.locator('[data-finding-hint]')].map(async (part) =>
+      (await part.innerText()).replace(/^\?\s*/, '').trim(),
+    ),
+  );
+  const reason = `${found}. ${hint[0].toUpperCase()}${hint.slice(1)}.`;
 
   await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();

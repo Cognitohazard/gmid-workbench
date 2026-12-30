@@ -22,6 +22,7 @@ import {
   areaText,
   axisWords,
   colourText,
+  costOnMap,
   estimatedText,
   cornerText,
   comparedText,
@@ -139,6 +140,21 @@ describe('the numbers of a design', () => {
       '0.0126\u00a0µm²',
       '123\u00a0µm²',
     ]);
+  });
+  it('gives the cost of a design with the two numbers that it multiplies', () => {
+    const cost = { current: 38.6e-6, area: 43.7e-12 };
+    const shown = costOnMap(cost, true);
+    expect(shown).toMatchObject({ html: '1687 µA·µm²' });
+    expect(shown && 'list' in shown && shown.list?.()).toMatchObject({
+      ...{ nameHtml: 'current × area', totalHtml: '1687\u00a0µA·µm²' },
+      rows: [
+        ['supply current', '38.6\u00a0µA'],
+        ['gate area', '43.7\u00a0µm²'],
+      ],
+    });
+    // The gate area alone has no parts, and a current that is not known leaves no product.
+    expect(costOnMap(cost, false)).toEqual({ html: '43.7 µm²' });
+    expect(costOnMap({ area: 43.7e-12 }, true)).toBeUndefined();
   });
   it('writes a colour in the unit of the requirement on that result', () => {
     expect(colourText(100, { name: 'Av', unit: 'V/V' }, words)).toBe('40\u00a0dB');

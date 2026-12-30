@@ -420,7 +420,7 @@ describe('the texts of a search that stopped short, and of a block in its own li
       '0\u00a0V to 1.8\u00a0V',
     ]);
     expect(lines).toContain(
-      'Above 0.627\u00a0V, V_DS of transistor ref_casc is below 0\u00a0V, and its table starts there.',
+      'Above 0.627\u00a0V, V_DS of ref_casc is below 0\u00a0V, and its table starts there.',
     );
     expect(lines[0].replaceAll('\u00a0', ' ')).toBe(
       'V_GS of ref_casc 590 mV / 621 mV −31 mV at V(nref) = 0 V.',
@@ -707,7 +707,7 @@ describe('the list and the verdict of a sheet name the transistor that has no si
     );
     const device = res.items?.find((i) => i.kind === 'transistor' && i.name === 'n');
     expect(describeItem(device as Item).lines[0]).toBe(
-      'Transistor n asks for a drain-source voltage of 1.5\u00a0V.',
+      'V_DS of n 1.5\u00a0V\u00a0/\u00a01.2\u00a0V, the end of its table.',
     );
   });
 });

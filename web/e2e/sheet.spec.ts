@@ -540,7 +540,7 @@ test('operating range: each end has a chip with its verdict, and an end without 
   await sheetTab(sp, 'design');
   await typeValue(sp, 'CMlo', '0.3');
   await expect(chips.nth(0)).not.toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(chips.nth(0)).toContainText('there is no solution with V(out) at 0.9 V.');
+  await expect(chips.nth(0)).toContainText(/VDS of in[lr]? over 1\.2\sV, the end of its table/);
   await expect(sp.locator('[data-compliance]')).toHaveText(
     /^complies at 0 of 3 corners · 1 (undetermined|without an operating point)$/,
   );
@@ -988,9 +988,7 @@ test('design sheet: a sweep past the end of the table says where the table ends,
   const ends = sp.locator('[data-uncalculated-note]');
   await expect(ends).toContainText('because transistor M1 is outside its table.');
   await ends.locator('[data-stop-why] summary').click();
-  await expect(ends).toContainText(
-    'The table holds drain-source voltages from 0\u00a0V to 1.2\u00a0V.',
-  );
+  await expect(ends).toContainText(/VDS of M1 1\.\d+\sV\s\/\s1\.2\sV, the end of its table\./);
   const map = await drawMap(sp, 'VD', 'gm_id');
   await expect(map.locator('[data-map-plot]')).toHaveAccessibleName(
     /^VD 400\u00a0mV to 1\.2\u00a0V, /,

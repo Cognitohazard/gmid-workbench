@@ -308,7 +308,7 @@ describe('a table with a current at a V_DS of 0 V', () => {
   it.each([1e-6, 2e-5, 2.7e-5])('is not off by its error where %s A is too little', (current) => {
     const res = pulledUp(2.4, current);
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(linesOf(res).join(' ')).toContain('Above 1.8 V, V_DS of transistor M1 is past the end');
+    expect(linesOf(res).join(' ')).toContain('Above 1.8 V, V_DS of M1 is past the end');
   });
 
   it('has an operating point where the current is between the two', () => {

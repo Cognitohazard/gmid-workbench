@@ -685,10 +685,20 @@ export const lackingAxis = ({
 const outsideBy = ({ asked, held }: Pick<OutsideTable, 'asked' | 'held'>): number =>
   Math.max(held[0] - asked, asked - held[1]);
 
+/** Whether a V_GS lies past the end where the table starts. The transistor carries less than anywhere in its table
+ *  there, so another voltage beyond a table says more about why there is no solution. */
+const isPastWeakEnd = ({
+  quantity,
+  asked,
+  held,
+}: Pick<OutsideTable, 'quantity' | 'asked' | 'held'>): boolean =>
+  quantity === 'vgs' && asked < held[0] === Math.abs(held[0]) < Math.abs(held[1]);
+
 /** The one of some voltages that is the farthest outside its table. Two that are equally far go by the name of their
  *  transistor, so that the order of a file changes nothing. */
 export const farthestOf = (found: readonly OutsideTable[]): OutsideTable | undefined =>
   found.reduce<OutsideTable | undefined>((best, x) => {
+    if (best && isPastWeakEnd(x) !== isPastWeakEnd(best)) return isPastWeakEnd(x) ? best : x;
     const more = best ? outsideBy(x) - outsideBy(best) : Infinity;
     const isBefore = Math.abs(more) <= EDGE && x.device < best!.device;
     return more > EDGE || isBefore ? x : best;
@@ -749,8 +759,12 @@ export function farthestOutside(
     const held: [number, number] = [Math.min(...values), Math.max(...values)];
     return [{ quantity, asked, held, ...(isExchanged ? { isExchanged: true as const } : {}) }];
   });
-  const [farthest] = reads.sort((a, b) => outsideBy(b) - outsideBy(a));
-  return farthest && outsideBy(farthest) > EDGE ? farthest : undefined;
+  const [farthest] = reads
+    .filter((read) => outsideBy(read) > EDGE)
+    .sort(
+      (a, b) => Number(isPastWeakEnd(a)) - Number(isPastWeakEnd(b)) || outsideBy(b) - outsideBy(a),
+    );
+  return farthest;
 }
 
 /** A table as a transistor of `polarity` reads it, or undefined where it does not say which way its voltages count.

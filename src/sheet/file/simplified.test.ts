@@ -527,7 +527,7 @@ describe('voltages that depend on one another, with drain effects ignored', () =
     for (const l of [
       'The full circuit cannot size in and inr at these values, so its search did not start from them.',
       'At these values the full circuit cannot size transistor in.',
-      'Transistor in asks for a drain-source voltage of 0.142 V.',
+      'V_DS of in 142 mV / 200 mV, the start of its table.',
     ])
       expect(lines).toContain(l);
     expect(lines).not.toContain('The full circuit meets its equations at these values too.');
@@ -603,8 +603,8 @@ describe('a simplified circuit beside the full one', () => {
     expect(said(r.simplified!).map((l) => l.replaceAll('\u00a0', ' '))).toEqual([
       'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
       'No value was found for V(tail) on the simplified circuit.',
+      'V_DS of in 831 mV / 800 mV, the end of its table at V(tail) = 0 V.',
       'The tool could not calculate the circuit at any V(tail) that it tried, from 0 V to 0.9 V.',
-      'At V(tail) = 0.45 V, V_DS of transistor in is 0.921 V, and its table ends at 0.8 V.',
       'Type a V_DS in that range.',
       'The full circuit is solved apart from this.',
     ]);

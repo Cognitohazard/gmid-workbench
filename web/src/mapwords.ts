@@ -2,6 +2,7 @@
 // and what the map says where no design was found. No DOM.
 
 import {
+  COST_NAME,
   UNIT_SPACE,
   VERDICT_WORDS,
   WITHHELD_NAME,
@@ -9,6 +10,7 @@ import {
   andLines,
   checkMarginText,
   choiceText,
+  costValue,
   gateArea,
   missedChecks,
   opening,
@@ -33,10 +35,13 @@ import {
   type CheckResult,
   type ChoiceMap,
   type ConditionRun,
+  type DesignCost,
   type FindWords,
   type Limit,
   type SheetVar,
 } from '@gmid/mostab-core';
+import { costText } from './alsofits';
+import type { ShownValue } from './filerows';
 import { resultText, takesNoPrefix } from './labels';
 import { ticksOf, type PlotAxis } from './mapshape';
 import { lookOf } from './verdict';
@@ -162,6 +167,25 @@ export const areaText = (m2: number): string => {
 
 /** The name of the gate area where it colours the map or marks a design on it. */
 export const GATE_AREA = 'gate area';
+
+/** What a design costs, as the table beside the map shows it: the supply current times the gate area, with a list of
+ *  these two, or the gate area alone. Its line can break before the unit. Undefined where it is not known. */
+export function costOnMap(
+  { current, area }: DesignCost,
+  isByCurrent: boolean,
+): ShownValue | undefined {
+  if (area === undefined) return undefined;
+  const breaking = (text: string): string => text.replace(UNIT_SPACE, ' ');
+  if (!isByCurrent) return { html: breaking(areaText(area)) };
+  if (current === undefined) return undefined;
+  const total = costText(costValue({ current, area })!);
+  const rows = [
+    ['supply current', formatDisplay(current, 'A', undefined, true, true)],
+    [GATE_AREA, areaText(area)],
+  ];
+  const list = { nameHtml: COST_NAME, totalHtml: total, rows, notes: [] };
+  return { html: breaking(total), list: () => ({ ...list, columns: ['name', 'number'] }) };
+}
 
 /** A value of the result that colours the map: a gate area, or a result in the unit that a check of the
  *  sheet shows it in. */

@@ -74,10 +74,11 @@ describe('the reason for a value that is not found', () => {
   });
 
   it("is Kirchhoff's current law at a node", () => {
-    // The current into the node is too large for M1 up to the end of its table, so there is no number to compare.
+    // The currents are far from balance at the end of the table, so a table that goes further gives no solution.
     expect(reasonOf(run(loaded(0.45, 1e-3)))).toEqual([
+      'current out of node out 24.9 µA / 1 mA −98 % at V(out) = 1.5 V.',
       'The tool found no V(out) that meets KCL at node out.',
-      'Above 1.5 V, V_DS of transistor M1 is past the end of its table.',
+      'Above 1.5 V, V_DS of M1 is past the end of its table.',
     ]);
   });
 
@@ -100,10 +101,10 @@ describe('the reason for a value that is not found', () => {
     } as Partial<FileSheet>);
     // At 0 V, the drain-source voltage of M1 is outside its table too.
     expect(reasonOf(run(follower))).toEqual([
-      'The tool could not calculate the circuit at any V(out) that it tried, from 0 V to 1.8 V.',
       expect.stringMatching(
-        /^At V\(out\) = 0\.9 V, I_D of transistor M1 is 1 A, and its table ends at \S+ mA\.$/,
+        /^I_D of M1 1 A \/ \S+ mA, the most in its table at V\(out\) = 900 mV\.$/,
       ) as string,
+      'The tool could not calculate the circuit at any V(out) that it tried, from 0 V to 1.8 V.',
     ]);
   });
 
@@ -121,7 +122,7 @@ describe('the reason for a value that is not found', () => {
     expect(reasonOf(res)).toEqual([
       'V_GS of M1 450 mV / 517 mV −67 mV at V(tail) = 0 V.',
       'The tool found no V(tail) that gives M1 the V_GS that it needs.',
-      expect.stringMatching(/, V_DS of transistor M1 is below 0 V, and its table /) as string,
+      expect.stringMatching(/, V_DS of M1 is below 0 V, and its table /) as string,
     ]);
     const { ports: _ports, imposed: _imposed, ...stage } = loaded(0.45, 1e-3);
     const lines = reasonOf(
@@ -133,7 +134,10 @@ describe('the reason for a value that is not found', () => {
         } as Partial<FileSheet>),
       ),
     );
-    expect(lines[0]).toBe('The tool found no V(out) that meets KCL at node out.');
+    expect(lines.slice(0, 2)).toEqual([
+      expect.stringMatching(/^KCL at node out off by a factor of \S+ at V\(out\) = 1\.5 V\.$/),
+      'The tool found no V(out) that meets KCL at node out.',
+    ]);
   });
 
   it('is about a port of a block, or a line of the sheet above it', () => {
@@ -282,14 +286,14 @@ describe('a number that a message quotes', () => {
   });
 
   it.each([
-    ['at the top', 'M1.gm', (gm: number) => readSheet(alone, design({ ...numbers, 'M1.gm': gm }))],
+    ['at the top', 'M1', (gm: number) => readSheet(alone, design({ ...numbers, 'M1.gm': gm }))],
     [
       'in a block',
-      'a.M1.gm',
+      'a.M1',
       (gm: number) =>
         readSheet(inBlock, design({ 'a.M1.L': 5e-7, 'a.M1.W': 1e-5, 'V(y)': 0.9, 'a.M1.gm': gm })),
     ],
-  ])('is the one that the design has now, %s', (_where, name, read) => {
+  ])('is the one that the design has now, %s', (_where, part, read) => {
     const said = [0.5, 0.9].map((gm) => {
       const { lines, findings } = read(gm);
       expect(findings).toEqual([]);
@@ -297,10 +301,10 @@ describe('a number that a message quotes', () => {
         .map(lineText)
         .join(' ');
     });
-    for (const line of said) expect(line).toContain(`Change ${name} to a value from `);
+    for (const line of said) expect(line).toContain(`Lower gm of ${part}.`);
     expect(said).toEqual([
-      expect.stringMatching(/gm of transistor .*M1 is 0\.5\sS\./),
-      expect.stringMatching(/gm of transistor .*M1 is 0\.9\sS\./),
+      expect.stringMatching(/gm of .*M1 500\smS\s\//),
+      expect.stringMatching(/gm of .*M1 900\smS\s\//),
     ]);
   });
 });

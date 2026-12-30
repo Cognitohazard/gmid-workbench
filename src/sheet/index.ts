@@ -126,6 +126,7 @@ export { widthsNotCheckedText, widthsOf, type DeviceWidth } from './widths';
 export { NO_ANSWER_NOTE } from './wiring';
 export { KCL_TOL_REL, composedWiringProblems, unwiredDevices, wiringRefusal } from './nodes';
 export * from './states';
+export * from './outsidetable';
 export * from './verdict';
 export * from './describe';
 export { directionNotes, type DirectionNote } from './directionnotes';
@@ -162,7 +163,7 @@ export type {
   ReasonPart,
   SheetReason,
 } from './reasons';
-export { costOf, gateArea, supplyCurrent } from './goal';
+export { costOf, costValue, gateArea, supplyCurrent } from './goal';
 export * from './properties';
 export * from './spice';
 export { SIMULATORS, spiceNumber, type Simulator } from './simulators';

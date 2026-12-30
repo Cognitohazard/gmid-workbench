@@ -1535,6 +1535,7 @@ export class Report {
         tree: this.pass.of.circuit.tree,
         path,
         origins: this.withheldAt(level),
+        voltageOf: (w) => this.voltageOf(w),
         ...(isLine(at) ? { stated: (expr: string) => statedAt(this.pass, path, expr) } : {}),
       }),
       path,
