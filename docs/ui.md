@@ -391,6 +391,24 @@ of the screen, because a value without its limit says nothing.
   `✗ V_GS 630 mV / 676 mV −46 mV at V(tail) = 0 V`.
 - A finding without a limit is one short sentence, for example `Only output resistances hold V(out). Add feedback.`
 
+**A warning is a mark in the same form.** It has the glyph `!` and changes no verdict (`warningMarks` in
+`src/sheet/warningmarks.ts`). For example, the row of a block reads `! W of ref 597 nm / 1 µm, one finger of its table
+· why`.
+
+- The mark stands under the row of each transistor, block or equation that the warning is about. A warning without a
+  limit gives its first sentence there, and `why` opens the rest.
+- The number of warnings stands at the end of the line under the title, with every verdict, for example `! 3 warnings`
+  (`WarningCount.svelte`). So a warning far down in the sheet is not missed. A press opens their list, and each name
+  in it leads to its row.
+- Some warnings are about no row, such as a table, an operating range or a sheet without connections. They are
+  sentences in that list.
+- Where the sentence of a warning names what it is about, that name in the sentence is the link. Any other line of the
+  list starts with the name.
+- A typed value outside its range is a warning with a limit, as in `! I_tail 1.5 µA / 2 µA, the start of its range`.
+- A warning is left out where another place gives the same reason (`isTold` in `resultNotes.svelte.ts`). This can be
+  the line under the title, a red field, the prompt for a table or the mark ≈ of a value. It is also left out where
+  its advice can't help, because typed values alone or the whole circuit prove that there is no operating point.
+
 The line gives the verdict as values (`.sverdict` in `VerdictLine.svelte`). It starts with the verdict
 word and the condition where the engine checked the design. Then it gives one or two values, each
 after a dot. Each name in the line opens its row.
@@ -496,6 +514,9 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
     typed and the current gives V_GS.
   - No table helps with a V_DS on the other side of 0 V. The hint then names the nodes, as in `change V(a) or V(b)`.
     Where the search is still far from its law at the end of the table, the line gives that miss and no hint.
+  - A table without a column for a voltage holds only one value of it, so the line reads `? V_SB of M1 0.3 V / 0 V, the
+    only one in its table · load a table to V_SB = 0.3 V · why`. Where the tool searches for that voltage, the line says
+    what stops it, as in `no value found for V(s) · the table of M1 holds only V_SB = 0 V · load a table with V_SB · why`.
 - **Any other undetermined design** has no value to show. The line gives the reason in one sentence, in the words of
   the engine.
 
@@ -618,7 +639,7 @@ points also keep room for the marks, so every value stays in its column when the
 
 ### Units that do not agree
 
-If the units of an expression do not agree, the warnings of the sheet show one line. It names the
+If the units of an expression do not agree, the list of the warnings has one line. It names the
 entry and the two units, for example `p_out is in S, declared Hz`. It gives no fix, because either
 the expression or the declared unit can be wrong. It ends without a full stop, and names have
 subscripts, as in the rows. One fault gives one line, so an equation that reads the faulty one gets
@@ -641,8 +662,8 @@ The head row holds the list of the sheets, the title, [the list of the designs](
 the Export menu and Close. The large tabs [`This design` and `This topology`](#this-design-and-this-topology)
 come next, each with its verdict. The verdict line of the open one follows, and then the small tabs of
 `This design`. All of these stay at the top of the sheet's scroll box, so both verdicts are in view in every
-tab, at every width and at any scroll. The warnings and the prompts for missing tables come under them, above
-the content of each tab.
+tab, at every width and at any scroll. The prompts for missing tables come under them, above the content of
+each tab.
 
 Four small tabs divide `This design`:
 
@@ -705,8 +726,8 @@ no field in the Design tab. The choices get more width than the targets, because
 **A name in the line** leads to its field on this side. It leads to `This design` where this side has no field for it,
 such as a supply.
 
-The warnings of the sheet stand on both sides, for example one about a transistor that is narrower than one finger of its
-table. The verdict of the topology rests on the open design, so what is doubtful there is doubtful here.
+The number of warnings stands at the end of the line on both sides. The verdict of the topology rests on the open
+design, so what is doubtful there is doubtful here.
 
 **The line of `This topology`** (`TopologyLine.svelte`) says which design the verdict rests on. The first line that
 applies decides:
@@ -1107,10 +1128,11 @@ the rules of the calculation. These rules hold on the screen:
   `Outside the circuit`, with a grey line under the row, for example `M1 is off (1.6 TΩ), so V(out) holds its
   charge. Type its voltage.` The line has no resistance where the gate voltage is below the table.
 - A switch that is off has a grey `off` under its row. The row of a block says `M1 is off`.
-- A warning stands under the tabs if leakage that the calculation leaves out can move a node by more than
-  1 mV: `M1 is off with V_GS below its table, so its leakage is left out. It is at most 483 pA from drain to
-  source and can move V(out) by up to 4.83 mV. The current into the body is not included. Load a table with V_GS
-  down to −600 mV.` Several switches that move one node have one warning together. It names three of them at most.
+- The row of a switch has a warning if leakage that the calculation leaves out can move a node by more than
+  1 mV: `! M1 is off with V_GS below its table, so its leakage is left out.` Its `why` goes on: `It is at most
+  483 pA from drain to source and can move V(out) by up to 4.83 mV. The current into the body is not included. Load
+  a table with V_GS down to −600 mV.` Several switches that move one node have one warning together, with its mark at
+  each of them. It names three of them at most.
 
 **A transistor has a note where its current flows, or may flow, against the drawing** (`directionnotes.ts` in the
 core). The note stands under the row in the warning colour, with a button for each correction:
@@ -1135,7 +1157,7 @@ These rules hold:
 - A transistor in a block has its note under the row of the block, for example `The current of sw.M1 turns round
 at V(in) = 500 mV.` It has no button, because the mark belongs to the sheet of the block. The line under the
   title, the entry of the corner and `why` have the same name: `the currents of M2 and sw.M1 turn round`.
-- If a note says why a transistor has no size, the warnings under the tabs don't say it again.
+- If a note says why a transistor has no size, no warning says it again.
 - A typed current with a minus sign needs the mark. Its note is that of the last case, without `swap`.
 - A transistor with its gate on its drain or on its source can't have the mark, because it is off in the other
   direction. `swap drain and source` is then the only button.
@@ -1215,9 +1237,8 @@ no Cdg. Cgd stands in its place.`
 - ≈ also stands before the value of an equation that reads such a capacitance, so you see it before you
   open the list. A requirement on that equation, or on the capacitance itself, has the mark too. A value
   that only follows from the equation has none.
-- The warning about the missing column stands with the notes under `Details`, because the mark tells it at
-  its place. It stays at the top of the Design tab where a capacitance has no marked value, for example
-  where only the width of a transistor reads it.
+- The missing column is no warning, because the mark tells it at its place. It counts as one where a
+  capacitance has no marked value, for example where only the width of a transistor reads it.
 - A capacitance without a number has no underline and no list. The value of its equation is a hatch, and
   the reason names the part or the column.
 - A part below 1 fF still reads in femtofarads, for example `0.6102 fF`, because the formatter has no
@@ -1293,9 +1314,9 @@ only the number of fingers stands under each W.
 - A transistor in a block has no field, because it follows the finger width of the sheet. Its message stands
   under the row of the block and leads to the field of the sheet. Where that field has a message too, the line
   under the title names only the field, because one number corrects both.
-- A `!` after the number of fingers tells that W is less than one finger. A click opens the reason.
-- A `!` after the name of a group, such as `matched pair`, tells that its transistors have different finger
-  widths. A click opens the reason.
+- A transistor with a W of less than one finger has the warning `! W 763 nm / 2 µm, one finger of its table`.
+- Transistors that are drawn to match, but have different finger widths, each have the warning `! M1 and M2 are drawn
+  to match, and their finger widths are 500 nm and 2 µm.`
 
 These places outside the rows have the finger width too:
 
@@ -2135,7 +2156,7 @@ table has 180 nm to 2 µm.` (`outsideText` in `correct.ts`). A unit that both en
 as in `1 to 4 µm`. The message takes the width of the column of its
 field, and at 400 px the full width of the row. A length that only lacks its prefix also has a button
 with the correction, `use 0.5 µm`. The tool never applies a correction by itself. The message at the
-field is the one place that gives this reason. The banner, `why` and the corner of the design point
+field is the one place that gives this reason. The warnings, `why` and the corner of the design point
 leave it out, and a check that waits only on such a value reads `not calculated` with no sentence. The lengths and the voltages of a table are fixed. The range of
 gm/ID or V\* follows from the length, and the voltages can narrow it. So its message says `At this L the
 table has`, or `At this bias the table has` where the voltages are known. Where the length itself is
@@ -2561,12 +2582,12 @@ A banner (`.banner`) sits at the top of the panel that it concerns. Choose its k
 reports:
 
 - `info` says what the app just did.
-- `warn` reports a problem in the sheet for you to fix, for example a reference that does not
-  resolve or a finding about the wiring.
+- `warn` reports a problem for you to fix before you go on, for example a node without a source in the netlist
+  that you export. A warning about the sheet is [a mark](#the-checks-and-the-verdict).
 - `err` reports an action that failed, that the app refused, or that cannot be undone. Examples are
   a failed import, a refused netlist export and the confirmation before you delete everything. A run,
-  a sweep, a map or a readout that stops on an error in the app is such an action. Its banner comes
-  before the warnings of the sheet, and goes when a calculation of that kind gives an answer.
+  a sweep, a map or a readout that stops on an error in the app is such an action. Its banner goes when a
+  calculation of that kind gives an answer.
 
 A switch to a different process moves each device to a device of the same polarity in that process
 (`processswitch.ts`). The match uses the polarity, because device names differ between processes.
@@ -3140,29 +3161,17 @@ A list of findings holds only the findings that stand on their own. A value that
 because another item failed [is not a finding](#the-checks-and-the-verdict). The verdict sentence starts
 from the item that the others follow from.
 
-The banner of the sheet panel leaves out each finding that the verdict line and its `why` tell
-in full (`toldFindings` in `resultNotes.svelte.ts`). It matches a finding by the text of the failed item
-and not by its rule, because one rule can carry several findings (`tellsFinding` in
-`src/sheet/items.ts`). When the panel checks several conditions, the
-verdict line has no `why`, so the banner holds every finding. A finding with a mark at the row of a transistor or of a
-block leaves the banner. Any other item inside a block is told in full on the card of that block, so its finding stays
-in the banner. A block with an input that the sheet
-gives no number is told in the verdict, because the reason is an expression of the sheet. The finding that a
-transistor has no size stays out of the banner too, if the note under its row gives the reason.
+A block with an input that the sheet gives no number is told in the verdict, because the reason is an expression of
+the sheet.
 
 Typed values that contradict each other are told in full under the line of the top sheet, because they
-can be in different blocks. A search that found no value then stands with the notes under `Details`, and
-not in the banner (`provedByKnown`). No search can succeed there, so what it says to change would not help. A
-value that is typed in the row of a transistor has the name of its field in the line, for example `ID of M1`.
+can be in different blocks. A value that is typed in the row of a transistor has the name of its field in the line, for
+example `ID of M1`.
 
 An ideal current source that would need less than 0 V across it has no row. So only the line gives the miss, for
 example `✗ voltage across I1 −211 mV / 0 V, the lowest it can take · raise gm/ID of M3`. Its `why` lists the
 voltages that leave the source this much. A calculated node voltage that the circuit cannot take has the same form,
-for example `✗ V(x) −21.1 mV / 0 V, the lowest it can take`. A search that found no value then stands with the
-notes too.
-
-Sometimes it is proved that no voltages fit the circuit as a whole. A warning that asks for a table with a wider
-range then stands with the notes (`provedForCircuit`), because no other table can give such voltages.
+for example `✗ V(x) −21.1 mV / 0 V, the lowest it can take`.
 
 A sheet that is not imported gives its first error. An error of the netlist, of a key or of the
 sizing of a device has its cause and its fix, in the words that the panel uses for the same error

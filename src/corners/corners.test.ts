@@ -1388,9 +1388,8 @@ describe('runCondition', () => {
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].verdict?.verdict).toBe('undetermined');
     expect(why(ss).join(' ')).toBe(
-      'Transistor M1 cannot be sized. The table holds only one drain-source voltage, ' +
-        '0.6\u00a0V. The sheet asks for a drain-source voltage of 0.9\u00a0V. Load a table that ' +
-        'holds a drain-source voltage of 0.9\u00a0V.',
+      'V_DS of M1 0.9\u00a0V\u00a0/\u00a00.6\u00a0V, the only one in its table. The table holds only one ' +
+        'drain-source voltage, 0.6\u00a0V. Load a table to V_DS = 0.9\u00a0V.',
     );
     expect(ss.state === 'not-evaluated' && ss.issues.map((i) => i.kind)).toEqual([
       'runtime-evaluation',
@@ -1444,9 +1443,8 @@ describe('runCondition', () => {
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points[0].verdict?.verdict).toBe('undetermined');
     expect(why(ss).join(' ')).toBe(
-      'Transistor pair.M1 cannot be sized. The table holds only one source-body voltage, ' +
-        '0.3\u00a0V. The sheet asks for a source-body voltage of 0\u00a0V. Load a table that holds ' +
-        'a source-body voltage of 0\u00a0V.',
+      'V_SB of pair.M1 0\u00a0V\u00a0/\u00a00.3\u00a0V, the only one in its table. The table holds only one ' +
+        'source-body voltage, 0.3\u00a0V. Load a table that holds V_SB = 0\u00a0V.',
     );
     expect(ss.result?.blocks?.[0].verdict?.verdict).toBe('undetermined');
     expect(aggregateConditionRuns(runs).checkedPoints).toEqual(

@@ -157,5 +157,6 @@ function leakageWarning(switches: readonly Leaking[], node: string, by: number):
   return {
     ...{ rule: 'sheet-leakage', severity: 'warning', message, symbol },
     location: switches[0].name,
+    transistors: switches.map((x) => x.name),
   };
 }

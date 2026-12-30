@@ -17,7 +17,7 @@ const LIMITS = [
     verdict: 'borderline',
     word: '◐ borderline',
     mark: '◐',
-    line: /^Borderline\sat\stt\s*◐\sAv\s23\.69\sdB\s±\s[\d.]+\sdB\s\/\s23\.75\sdB\s−1\s%\s*simulate\sM1\sat\sL\s=\s300\snm\sto\sfind\sout$/,
+    line: /^Borderline\sat\stt\s*◐\sAv\s23\.69\sdB\s±\s[\d.]+\sdB\s\/\s23\.75\sdB\s−1\s%\s*simulate\sM1\sat\sL\s=\s300\snm\sto\sfind\sout\s*! 4 warnings$/,
   },
   {
     limit: '30',
@@ -66,7 +66,7 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
   await expect(badge(sheet)).toHaveText('— calculating');
   await expect(badge(sheet)).toHaveAttribute('aria-busy', 'true');
   await expect(line).toHaveText(
-    /^Calculating\sat\stt\s*✗\sAv\s23\.69\sdB\s\/\s23\.75\sdB\s−1\s%$/,
+    /^Calculating\sat\stt\s*✗\sAv\s23\.69\sdB\s\/\s23\.75\sdB\s−1\s%\s*! 4 warnings$/,
     {
       useInnerText: true,
     },

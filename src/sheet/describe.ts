@@ -2,7 +2,7 @@
 // code that produces a result writes data, never these sentences, so the app and a script read the
 // same words, and a change of wording is a change here alone.
 
-import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable } from '../types';
+import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PastTypedRange } from '../types';
 import { nodeCapacitanceName, nodeIn, nodeOfName, nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { BARE_UNITS, UNIT_SPACE, andList, formatQuantity, spellUnit, withMinus } from '../units';
@@ -270,7 +270,7 @@ export const nm = (text: string, ref?: ItemRef): Segment => ({
 /** An expression from the sheet, as a segment. */
 const ex = (text: string): Segment => ({ kind: 'expr', text: withAddresses(text.trim()) });
 /** The symbol of a quantity, as a segment. */
-const sym = (text: string): Segment => ({ kind: 'symbol', text });
+export const sym = (text: string): Segment => ({ kind: 'symbol', text });
 
 type Part = string | Segment | Line;
 
@@ -427,6 +427,8 @@ export interface FindingText {
   readonly why?: Why;
   /** The range that a search went through. */
   readonly searched?: SearchBar;
+  /** What keeps a search from any number, as a clause: "the table of M1 holds only V_SB = 0 V". */
+  readonly because?: Line;
 }
 
 /** The list behind a finding: one sentence, the equation that has no solution, and the numbers in it. */
@@ -487,7 +489,7 @@ export const findingLines = (f: FindingText): readonly Line[] =>
 /** A finding as one paragraph: its lines, then the fix it names. */
 export const findingMessage = (f: FindingText): string => findingLines(f).map(lineText).join(' ');
 
-const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => {
+export const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => {
   const body = fix
     ? segments.filter((l) => !ADVICE.has(l) && lineText(l) !== lineText(fix))
     : segments;
@@ -979,6 +981,12 @@ function rangeBrief(d: OutsideRangeData, ref?: ItemRef): Brief | undefined {
     ...(within ? { difference: within.margin, error: within.error } : {}),
     ...(path.length ? { row: { device: [...path, name].join(PATH_SEP), name: [nm(name)] } } : {}),
   };
+}
+
+/** A typed value that its range does not hold. */
+export function typedOutsideText(ref: ItemRef, about: PastTypedRange): FindingText {
+  const brief = rangeBrief(about, ref)!;
+  return { ...finding('', [t`${briefLine(brief)}.`]), brief };
 }
 
 /** What gives such a value: "M1.id = 20 µA needs I_tail = 40 µA." */
@@ -2299,9 +2307,38 @@ function furthestStop(m: SearchData, points: readonly UnevaluablePoint[]): Line[
   if (!stop) return [];
   const U = t`${unknownName(m)} = ${quantityText(at.x, m.unit)}`;
   const { cause, ref } = stop;
+  const gap = gapThatStops(stop);
+  if (gap)
+    return [
+      t`At ${U}, ${gapName(gap, ref)} is ${gapText(gap)}.`,
+      ...gapLines([gap], 'no-sweep', writtenName(ref)),
+    ];
   if (cause.kind === 'outside-table') return [t`At ${U}, ${pastTableEnd(cause.data, ref)}.`];
   const [first, ...rest] = linesOf(cause, ref).slice(0, 2);
   return first ? [t`At ${U}, ${lowerFirst(first)}`, ...rest.map(upperFirst)] : [];
+}
+
+/** The voltage that stops a calculation, where the table holds only one value of it. */
+const gapThatStops = (stop: UnevaluablePoint['failed'][number] | undefined): AxisGap | undefined =>
+  stop?.cause.kind === 'cannot-evaluate' ? singleGaps(stop.cause.data)[0] : undefined;
+
+/** What stops the calculation at the values of a search. */
+const stopAt = (at: UnevaluableAt): UnevaluablePoint['failed'][number] | undefined =>
+  at.where !== 'one-point'
+    ? furthestOf(at.points).failed[0]
+    : at.end.steppedCause && at.end.steppedBy
+      ? { ref: at.end.steppedBy, cause: at.end.steppedCause }
+      : undefined;
+
+/** Why the values of a search cannot be calculated, as a clause: "the table of M1 holds only V_SB = 0 V". */
+function becauseOf(c: Cause): Line | undefined {
+  const at = c.kind === 'cannot-evaluate' ? c.data.unevaluable?.at : undefined;
+  const stop = at && stopAt(at);
+  const gap = gapThatStops(stop);
+  if (!stop || !gap) return undefined;
+  const { unit } = quantityWords(gap.axis);
+  const only = t`${symbolOf({ quantity: gap.axis })} = ${quantityText(gap.held![0], unit)}`;
+  return t`the table of ${partLink(pathOfItem(stop.ref))} holds only ${only}`;
 }
 
 /** The transistor outside its table that keeps a search from a number at every value that it tried, where it is the
@@ -2352,7 +2389,12 @@ function notCalculableLines(m: SearchData, law: Law, at: UnevaluableAt): Line[] 
   }
   const { x, lhs, rhs, steppedOutside: outside, steppedCause: cause, steppedBy: by } = at.end;
   const only = quantityText(x, m.unit);
-  const why = outside ? t`${pastTableEnd(outside, by, only)}.` : cause && linesOf(cause, by)[0];
+  const gap = gapThatStops(stopAt(at));
+  const why = outside
+    ? t`${pastTableEnd(outside, by, only)}.`
+    : gap
+      ? gapLines([gap], 'no-sweep', [])[0]
+      : cause && linesOf(cause, by)[0];
   const past = at.stepped[0]?.side === 'below' ? 'Below' : 'Above';
   return [
     t`The tool found no ${U} that ${verb}s ${what}.`,
@@ -3236,7 +3278,10 @@ function gapLines(
         : g.asked !== undefined
           ? justOff(g)
             ? t`The sheet asks for a ${w.one} ${offBy(g)} ${g.asked < (g.held?.[0] ?? 0) ? 'below' : 'above'} it.`
-            : t`The sheet asks for a ${w.one} of ${quantityText(g.asked, w.unit)}.`
+            : // The value itself stands beside the one that the table holds.
+              g.held
+              ? undefined
+              : t`The sheet asks for a ${w.one} of ${quantityText(g.asked, w.unit)}.`
           : undefined;
     return [holds || t`The table holds no sweep of the ${w.one}.`, ...(asks ? [asks] : [])];
   });
@@ -3258,22 +3303,70 @@ function gapsFix(gaps: readonly AxisGap[], why: 'no-sweep' | 'no-bias'): Line {
     const w = quantityWords(only.axis);
     return t`State the ${w.one} that the table holds, ${quantityText(only.held?.[0] ?? 0, w.unit)}.`;
   }
-  return t`Load a table that holds ${andLines(
-    gaps.map((g) => {
-      const w = quantityWords(g.axis);
-      return g.asked === undefined
-        ? t`a sweep of the ${w.one}`
-        : t`a ${w.one} of ${quantityText(g.asked, w.unit)}`;
-    }),
-  )}.`;
+  if (gaps.some(({ asked }) => asked === undefined))
+    return t`Load a table that holds a sweep of the ${andLines(gaps.map((g) => t`${quantityWords(g.axis).one}`))}.`;
+  const each = gaps.map((g) => t`${symbolOf({ quantity: g.axis })} = ${gapText(g)}`);
+  const isFurther = gaps.every(
+    ({ asked = 0, held: [only] = [0] }) => Math.abs(asked) >= Math.abs(only),
+  );
+  return t`Load a table ${isFurther ? 'to' : 'that holds'} ${andLines(each)}.`;
+}
+
+/** The voltages that a transistor needs and of which its table holds only one other value. */
+const singleGaps = ({ why, gaps = [] }: CannotEvaluateData): AxisGap[] =>
+  why === 'no-sweep'
+    ? gaps.filter((g) => g.asked !== undefined && g.held && g.held[0] === g.held[1] && !justOff(g))
+    : [];
+const gapName = ({ axis }: AxisGap, ref: ItemRef): Line =>
+  t`${symbolOf({ quantity: axis })} of ${partLink(pathTo(ref).join(PATH_SEP))}`;
+const gapText = ({ axis, asked = NaN }: AxisGap): string =>
+  quantityText(asked, quantityWords(axis).unit);
+
+/** Such a voltage beside the only one in its table: "V_SB of M1 300 mV / 0 V, the only one in its table". */
+const gapBrief = (gap: AxisGap, ref: ItemRef): Brief => ({
+  name: gapName(gap, ref),
+  value: gapText(gap),
+  limit: quantityText(gap.held![0], quantityWords(gap.axis).unit),
+  limitIs: 'the only one in its table',
+  row: { device: pathTo(ref).join(PATH_SEP), name: [symbolOf({ quantity: gap.axis })] },
+});
+
+/** The list behind a transistor or a search that is not calculated. Undefined where one sentence says it all. */
+function notEvaluatedWhy(d: CannotEvaluateData, ref?: ItemRef): Why | undefined {
+  const gaps = ref?.kind === 'transistor' ? singleGaps(d) : [];
+  const lines = cannotEvaluateText(d, ref).slice(gaps.length).map(upperFirst);
+  const [sentence, ...notes] = lines;
+  if (gaps.length)
+    return {
+      name: gapName(gaps[0], ref!),
+      words: 'outside its table',
+      sentence,
+      rows: gaps.map((gap) => {
+        const { value, limit } = gapBrief(gap, ref!);
+        return { name: gapName(gap, ref!), words: t`its table holds only ${limit!}`, value };
+      }),
+      ...(notes.length ? { notes } : {}),
+    };
+  if (!notes.length) return undefined;
+  const isTransistor = ref?.kind === 'transistor';
+  return {
+    name: isTransistor ? [partLink(pathOfItem(ref))] : ref ? itemName(ref) : [nm(d.name)],
+    words: 'not calculated',
+    sentence,
+    rows: [],
+    notes,
+  };
 }
 
 function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
   const subject: Line = ref ? writtenName(ref) : [nm(d.name)];
   if (ref?.kind === 'transistor') {
     const sized = t`${subject} cannot be sized.`;
-    if (d.why === 'no-sweep' || d.why === 'no-bias')
-      return [sized, ...gapLines(d.gaps ?? gapsNamed(d.name), d.why, subject, d.bySimplification)];
+    if (d.why === 'no-sweep' || d.why === 'no-bias') {
+      const single = singleGaps(d).map((gap) => t`${briefLine(gapBrief(gap, ref))}.`);
+      const lines = gapLines(d.gaps ?? gapsNamed(d.name), d.why, subject, d.bySimplification);
+      return [...(single.length ? single : [sized]), ...lines];
+    }
     if (d.sizing) {
       const { quantity, value, isGiven, flows } = d.sizing;
       const { one: word, unit } = quantityWords(quantity);
@@ -3733,13 +3826,18 @@ export const LOAD_TABLE = 'load a table';
 /** To load a table that holds each of the voltages `needs`, the farthest one of each table and quantity. Without them,
  *  it is one that goes past the end that `out` is beyond. */
 function tableTo(out: OutsideTable, needs: readonly OutsideTable[]): Line {
+  return needs.length
+    ? t`${LOAD_TABLE} to ${farthestTexts(needs)}`
+    : t`${LOAD_TABLE} that goes ${isBelow(out) ? 'below' : 'over'} ${symbolOf(out)} = ${nearEndText(out)}`;
+}
+
+/** The farthest one of `reads` for each table and quantity: "V_DS = 1.98 V and V_GS = 1.9 V". */
+function farthestTexts(reads: readonly OutsideTable[]): Line {
   const groups = new Map<string, OutsideTable[]>();
-  for (const x of needs) {
+  for (const x of reads) {
     const id = [x.quantity, ...x.held, isBelow(x)].join();
     groups.set(id, [...(groups.get(id) ?? []), x]);
   }
-  if (!groups.size)
-    return t`${LOAD_TABLE} that goes ${isBelow(out) ? 'below' : 'over'} ${symbolOf(out)} = ${nearEndText(out)}`;
   const all = [...groups.values()].map((of) => ({
     farthest: of.reduce((a, b) => (outsideBy(b) > outsideBy(a) ? b : a)),
     devices: [...new Set(of.map(({ device }) => device))],
@@ -3749,7 +3847,7 @@ function tableTo(out: OutsideTable, needs: readonly OutsideTable[]): Line {
     ({ farthest, devices }) =>
       t`${symbolOf(farthest)} = ${askedPair(farthest)[0]}${isOne ? '' : t` for ${andLines(devices.map((x) => [partLink(x)]))}`}`,
   );
-  return t`${LOAD_TABLE} to ${andLines(each)}`;
+  return andLines(each);
 }
 
 /** A part read beyond its table: to change the typed value that sets the reading, or to load a table that holds the
@@ -3881,7 +3979,8 @@ export function briefOf(
   if (c.kind === 'outside-range') return rangeBrief(c.data, ref);
   if (c.kind === 'cannot-evaluate') {
     const { unevaluable: of } = c.data;
-    return of && stopOutside(of.member, of.at);
+    const [gap] = of || ref.kind !== 'transistor' ? [] : singleGaps(c.data);
+    return of ? stopOutside(of.member, of.at) : gap && gapBrief(gap, ref);
   }
   if (c.kind === 'no-point') {
     const { outside, unreached } = c.data;
@@ -4214,11 +4313,13 @@ export function textOf(f: Finding, ref?: ItemRef): FindingText {
   const brief = ref && briefOf(f, ref);
   const why = whyOf(f, ref);
   const searched = isNotFound(f) ? searchBar(f) : undefined;
+  const because = becauseOf(f);
   return {
     ...finding(name, linesOf(f, ref).map(upperFirst), fix && upperFirst(fix)),
     ...(brief ? { brief } : {}),
     ...(why ? { why } : {}),
     ...(searched ? { searched } : {}),
+    ...(because ? { because } : {}),
   };
 }
 
@@ -4235,7 +4336,8 @@ function whyOf(c: Cause, ref?: ItemRef): Why | undefined {
       return c.data.why === 'wiring' ? beyondWhy(c.data, ref) : undefined;
     case 'cannot-evaluate': {
       const { unevaluable: of } = c.data;
-      return of && stopOutside(of.member, of.at) ? notCalculableWhy(of.member) : undefined;
+      if (of && stopOutside(of.member, of.at)) return notCalculableWhy(of.member);
+      return of || ref?.kind === 'transistor' ? notEvaluatedWhy(c.data, ref) : undefined;
     }
     case 'fails': {
       const { currentSource: source } = c.data;
@@ -4407,13 +4509,20 @@ const SEPARATE_FIX = t`Ignore the drain effects of the sheet, so that the tool s
  *  change is then shown to clear them all. An operation with no number, such as a division by zero, is an
  *  exception. It has to change, whatever stopped the other points. */
 const unevaluableFix = (at: UnevaluableAt): Line | undefined => {
-  if (at.where === 'one-point' || !at.points.length) return undefined;
+  if (at.where === 'one-point') {
+    const gap = gapThatStops(stopAt(at));
+    return gap && withSweepFix([gap], []);
+  }
+  if (!at.points.length) return undefined;
   const [stop] = furthestOf(at.points).failed;
   if (stop?.cause.kind === 'cannot-evaluate' && stop.cause.data.operation)
     return fixOf(stop.cause, stop.ref);
   // A table that holds the voltages at each of the points lets the search go through its range.
   const reads = at.points.map((p) => readsOutside(p.failed));
   if (reads.every((of) => of.length)) return pastTableFix(reads.flat());
+  const gaps = at.points.flatMap((p) => gapThatStops(p.failed[0]) ?? []);
+  if (gaps.length && at.points.every((p, i) => reads[i].length || gapThatStops(p.failed[0])))
+    return withSweepFix(gaps, reads.flat());
   const fixes = at.points.map((p) => {
     for (const f of p.failed) {
       const fix = fixOf(f.cause, f.ref);
@@ -4424,6 +4533,19 @@ const unevaluableFix = (at: UnevaluableAt): Line | undefined => {
   const [first] = fixes;
   return first && fixes.every((f) => f && lineText(f) === lineText(first)) ? first : undefined;
 };
+
+/** To load a table that sweeps each voltage of `gaps`, and that holds what is read past its other ends. */
+function withSweepFix(gaps: readonly AxisGap[], reads: readonly SetOutside[]): Line | undefined {
+  const axes = [...new Set(gaps.map(({ axis }) => axis))];
+  const isColumn = !gaps.some(({ noColumn }) => noColumn);
+  const other = reads.find((d) => !isVoltage(d));
+  if (other) return outsideFix(other, transistorRef(other.device));
+  const swept = t`${isColumn ? 'more values of ' : ''}${andLines(axes.map((quantity) => [symbolOf({ quantity })]))}`;
+  const far = reads.filter(({ quantity }) => !axes.includes(quantity));
+  return far.length
+    ? t`Load a table with ${swept} that goes to ${farthestTexts(far)}.`
+    : t`Load a table with ${swept}.`;
+}
 
 function notReadFix(d: NotReadData): Line | undefined {
   if (d.device) return UNRESOLVED_TEXT[d.device.problem](nm(d.device.name), d.device)[1];

@@ -21,6 +21,7 @@ import {
   sizingFields,
   storedTables,
   typeSizing,
+  openList,
 } from './helpers';
 
 // A device with tables of two finger widths. The app shows one finger width at a time, and names it
@@ -238,14 +239,17 @@ test('finger widths: a sheet has one, and a transistor that differs has its own'
 });
 
 test('finger widths: a problem with one stands at its place', async ({ page }) => {
-  const { panel, design, line, field, type } = await open(page, whole(), [N, N_WIDE, P]);
+  const { design, line, field, type } = await open(page, whole(), [N, N_WIDE, P]);
   // The p-channel table has fingers of 500 nm alone.
   await type('finger width', '2u');
   await expect(line).toContainText('1 to correct: finger width');
   const message =
     /M3 and M4 have a finger width of 2\sµm, and pmos_demo has tables for 500\snm\. Load tables of pmos_demo for 2\sµm, or type a finger width that is loaded\./;
   await expect(design).toContainText(message);
-  await expect(panel.locator('[data-warnings]')).toHaveCount(0);
+  // The one warning is about another transistor, so the message stands only here.
+  await line.locator('[data-warnings]').click();
+  await expect(openList(page)).toContainText(/1 warning\s*M6\sW, one finger of its table/);
+  await page.keyboard.press('Escape');
   await design.getByRole('button', { name: 'Canvas' }).click();
   await expect(design).toContainText(message);
   // Neither device has a table for this one, and the line under the title repeats nothing of the message.
@@ -278,28 +282,36 @@ test('finger widths: a pair with two of them, and a W below one finger, have a m
   const transistors = sheet.transistors.map((t) =>
     t.name === 'M2' ? { ...t, Wf: 'W_finger_M2' } : t,
   );
-  const { panel, design, field } = await open(page, { ...sheet, transistors }, [N, N_WIDE, P]);
+  const { line, design, field } = await open(page, { ...sheet, transistors }, [N, N_WIDE, P]);
   await expect(field('finger width of M2')).toHaveValue('2 µ');
-  // M1 and M6 have more than one finger.
-  const mark = (of: string) => design.getByRole('button', { name: `warning about the ${of}` });
-  const reason = design.locator('[data-finger-reason]');
-  await expect(design.locator('[data-finger-mark]')).toHaveCount(4);
-  await expect(reason).toHaveCount(0);
-  await mark('finger widths of this matched pair').click();
-  await expect(reason).toContainText('M1');
-  await expect(reason).toContainText('M2');
-  await mark('finger widths of this matched pair').click();
-  await expect(reason).toHaveCount(0);
-  await mark('fingers of M2').click();
-  await expect(reason).toContainText('M2 is narrower than one finger of the table nmos_demo, 2');
+  const marks = (of: string) => design.locator(`[data-finding-row="${of}"]`);
+  const unequal =
+    /^!\sM1 and M2 are drawn to match, and their finger widths are 500\snm and 2\sµm\./;
+  await expect(marks('M1')).toHaveText([unequal]);
+  await expect(marks('M2')).toHaveText([
+    unequal,
+    /^!\sW \d+\snm\s\/\s2\sµm, one finger of its table\s· why$/,
+  ]);
+  await marks('M2').getByRole('button', { name: /^why/ }).last().click();
+  await expect(openList(page)).toContainText('Type a narrower finger, or load a table for one.');
+  await page.keyboard.press('Escape');
+
+  // The line under the title counts them, and each name in the list leads to its row.
+  const count = line.locator('[data-warnings]');
+  await expect(count).toHaveText('! 4 warnings');
+  await count.click();
+  const list = openList(page);
+  await expect(list.getByRole('button')).toHaveText(['M1', 'M2', 'M2', 'M3', 'M4']);
   await page.screenshot({ path: `${SCREENS}/finger-widths-marks.png` });
-  // On a phone, the reason stands under the number of fingers too, so the mark stays where it is.
+  await list.getByRole('button', { name: 'M4' }).click();
+  await expect(
+    design.locator('[data-row]').filter({ has: page.locator('[data-finding-row="M4"]') }),
+  ).toHaveClass(/sflash/);
+
   await page.setViewportSize({ width: 400, height: 800 });
-  const [above, below] = [mark('fingers of M2'), reason].map((of) => of.boundingBox());
-  expect((await above)!.y).toBeLessThan((await below)!.y);
-  await reason.scrollIntoViewIfNeeded();
+  await marks('M2').first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SCREENS}/finger-widths-marks-400.png` });
-  await expect(panel.locator('[data-warnings]')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
 });
 
 test('finger widths: the message of a transistor in a block leads to the field of the sheet', async ({

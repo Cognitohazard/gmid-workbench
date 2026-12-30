@@ -3,12 +3,11 @@
 // Whether the statements give one design is a question of the count (count.ts), and whether each name has
 // a number is one of the evaluation (eval.ts). Nothing here throws. DOM-free.
 
-import type { EntryAbout, LevelRefusal, QAWarning } from '../types';
+import type { EntryAbout, LevelRefusal, QAWarning, PastTypedRange } from '../types';
 import { compileExpr } from '../derive';
 import { andList } from '../units';
 import { displayConversion } from '../units/display';
 import { unitOfCheck } from './labels';
-import { quantityText } from './quantity';
 import { CONSTANTS } from '../constants';
 import {
   LOGIC_WORDS,
@@ -19,7 +18,7 @@ import {
   type SyntaxProblem,
 } from '../expr';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
-import { lineText, meantSlope, structureMessage } from './describe';
+import { lineText, meantSlope, structureMessage, typedOutsideText } from './describe';
 import type { StructureFinding } from './gate';
 import { docExpressions } from './sites';
 import { isTyped, levelPrefix, loopOf, unresolvedIn } from './depends';
@@ -639,13 +638,24 @@ function paramProblems(doc: LinedSheet): QAWarning[] {
         about: { kind: 'entry', field: 'range', value: p.range, problem: 'empty-range' },
       });
     // The range is every value the designer accepts, so a typed value outside it contradicts it.
-    else if (!finds(p) && !engineSolved(p) && !isInRange(p.value, p.range))
+    else if (!finds(p) && !engineSolved(p) && !isInRange(p.value, p.range)) {
+      const end = p.value < min ? 'min' : 'max';
+      const about: PastTypedRange = {
+        kind: 'outside-range',
+        value: p.value,
+        ...(p.unit === undefined ? {} : { unit: p.unit }),
+        end,
+        limit: end === 'min' ? min : max,
+      };
+      const { lines } = typedOutsideText({ kind: 'value', path: [], name: p.name }, about);
       out.push({
         rule: 'sheet-param',
         severity: 'warning',
-        message: `${p.name} is typed at ${quantityText(p.value, p.unit)}, outside the range that the sheet accepts for it`,
+        message: lines.join(' '),
         location: p.name,
+        about,
       });
+    }
   }
   return out;
 }

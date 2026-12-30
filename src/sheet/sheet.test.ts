@@ -1531,20 +1531,20 @@ describe('a device is sized only on a table that carries what its givens use', (
     it('refuses a device given any other value', () => {
       expectRefused(
         evaluated(stated({ vds: '0.9' }), vdsOnce),
-        /The sheet asks for a drain-source voltage of 0\.9\u00a0V/,
+        /^V_DS of M1 0\.9\sV\s\/\s.*, the only one in its table\./,
         /The table holds only one drain-source voltage, 0\.6\u00a0V\./,
       );
       // A source tied to its body is no better off on a table taken with the body biased.
       expectRefused(
         evaluated(stated({ vds: '0.6', vsb: '0' }), vsbOnce),
-        /The sheet asks for a source-body voltage of 0\u00a0V/,
+        /^V_SB of M1 0\sV\s\/\s.*, the only one in its table\./,
         /The table holds only one source-body voltage, 0\.3\u00a0V\./,
       );
       // Close is not equal: a millivolt away is a different operating point, and so is ten
       // nanovolts — the allowance is float rounding, nothing wider.
       expectRefused(
         evaluated(stated({ vds: '0.601' }), vdsOnce),
-        /The sheet asks for a drain-source voltage of 0\.601\u00a0V/,
+        /^V_DS of M1 0\.601\sV\s\/\s.*, the only one in its table\./,
       );
       expectRefused(
         evaluated(stated({ vds: '0.6 + 1e-8' }), vdsOnce),
@@ -1557,8 +1557,8 @@ describe('a device is sized only on a table that carries what its givens use', (
       const res = evaluated(stated({ vds: '0.1 + 0.2' }), vdsOnce);
       expectRefused(
         res,
-        /The sheet asks for a drain-source voltage of 0\.3\u00a0V/,
-        /Load a table that holds a drain-source voltage of 0\.3\u00a0V\.$/,
+        /^V_DS of M1 0\.3\sV\s\/\s.*, the only one in its table\./,
+        /Load a table that holds V_DS = 0\.3\sV\.$/,
       );
     });
 
@@ -1570,7 +1570,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       expectSilent(evaluated(stated({ vds: '-(0.4 + 0.2)' }), pmos));
       expectRefused(
         evaluated(stated({ vds: '0.6' }), pmos),
-        /The sheet asks for a drain-source voltage of 0\.6\u00a0V/,
+        /^V_DS of M1 0\.6\sV\s\/\s.*, the only one in its table\./,
         /The table holds only one drain-source voltage, −0\.6\u00a0V\./,
       );
     });
@@ -1585,11 +1585,11 @@ describe('a device is sized only on a table that carries what its givens use', (
       // A microvolt is not rounding.
       expectRefused(
         evaluated(body('1e-6'), vsbZero),
-        /The sheet asks for a source-body voltage of 1\u00a0µV/,
+        /^V_SB of M1 1\sµV\s\/\s.*, the only one in its table\./,
       );
       expectRefused(
         evaluated(body('1e-6'), vdsSwept),
-        /The sheet asks for a source-body voltage of 1\u00a0µV/,
+        /^V_SB of M1 1\sµV\s\/\s.*, the only one in its table\./,
       );
     });
 
@@ -1639,13 +1639,13 @@ describe('a device is sized only on a table that carries what its givens use', (
     it('refuses a device whose source sits above its body', () => {
       expectRefused(
         evaluated(stated({ vds: '0.6', vsb: '0.3' }), vdsOnce),
-        /The sheet asks for a source-body voltage of 0\.3\u00a0V/,
+        /^V_SB of M1 0\.3\sV\s\/\s.*, the only one in its table\./,
         /The table has no column for the source-body voltage, so it holds only 0\u00a0V/,
       );
       // The drain sweep being there does not stand in for the body sweep.
       expectRefused(
         evaluated(stated({ vds: '0.6', vsb: '0.3' }), vdsSwept),
-        /The sheet asks for a source-body voltage of 0\.3\u00a0V/,
+        /^V_SB of M1 0\.3\sV\s\/\s.*, the only one in its table\./,
         /The table has no column for the source-body voltage, so it holds only 0\u00a0V/,
       );
     });
@@ -1698,10 +1698,7 @@ describe('a device is sized only on a table that carries what its givens use', (
 
   it('says everything the table lacks in one refusal', () => {
     const res = evaluated(stated({ vds: '0.6', vsb: '0.3' }), noVds);
-    expectRefused(
-      res,
-      /Load a table that holds a drain-source voltage of 0\.6\u00a0V and a source-body voltage of 0\.3\u00a0V\.$/,
-    );
+    expectRefused(res, /Load a table to V_DS = 0\.6\sV and V_SB = 0\.3\sV\.$/);
     // The device's item carries the sweeps the table lacks, so its text says so.
     const device = res.items?.find((i) => i.kind === 'transistor');
     expect(device).toMatchObject({
@@ -1709,11 +1706,10 @@ describe('a device is sized only on a table that carries what its givens use', (
       cause: { kind: 'cannot-evaluate', data: { why: 'no-sweep', name: 'vds, vsb' } },
     });
     expect(describeItem(device!).lines).toEqual([
-      'Transistor M1 cannot be sized.',
+      'V_SB of M1 0.3\u00a0V\u00a0/\u00a00\u00a0V, the only one in its table.',
       'The table has no column for the drain-source voltage.',
       'The sheet asks for a drain-source voltage of 0.6\u00a0V.',
       'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
-      'The sheet asks for a source-body voltage of 0.3\u00a0V.',
     ]);
   });
 
@@ -1728,7 +1724,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(m1Of(same).values.W).toBe(m1Of(evaluated(stage({}), dev)).values.W);
       expectRefused(
         at(1e-6),
-        /The sheet asks for a length of 1\u00a0µm/,
+        /^L of M1 1\sµm\s\/\s500\snm, the only one in its table\./,
         /The table holds only one length, 500\u00a0nm\./,
       );
     });
@@ -1836,9 +1832,8 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(m1Of(load).sizing?.ok).toBe(true);
       // One error, in the sizing's words, naming the transistor of the block.
       const refused =
-        'Transistor pair.M1 cannot be sized. The table has no column for the source-body voltage, so ' +
-        'it holds only 0\u00a0V. The sheet asks for a source-body voltage of 0.3\u00a0V. Load a table ' +
-        'that holds a source-body voltage of 0.3\u00a0V.';
+        'V_SB of pair.M1 0.3\u00a0V\u00a0/\u00a00\u00a0V, the only one in its table. The table has no column for ' +
+        'the source-body voltage, so it holds only 0\u00a0V. Load a table to V_SB = 0.3\u00a0V.';
       expect(errorsOf(res)).toEqual([refused]);
       expect(m1Of(pair).sizing?.error).toBe(refused);
       // What the refused block would have provided is withheld, so the check that reads it has
@@ -1877,9 +1872,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(res.verdict?.verdict).toBe('undetermined');
       const [down, up] = res.rangeEnds!;
       expect(up.verdict?.verdict).toBe('undetermined');
-      expect(up.error).toMatch(
-        /^Transistor pair\.M1 cannot be sized\..*asks for a source-body voltage of 0\.3\u00a0V/,
-      );
+      expect(up.error).toMatch(/^V_SB of pair\.M1 0\.3\sV\s\/\s0\sV, the only one in its table\./);
       expect(down.verdict?.verdict).toBe('compliant');
       expect(down.error).toBeUndefined();
       expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'undetermined']);
@@ -1915,9 +1908,8 @@ describe('a device is sized only on a table that carries what its givens use', (
         [own, ['pair']],
       ] as const)
         expect(describeItem(item!, within).lines).toEqual([
-          'Transistor pair.M1 cannot be sized.',
+          'V_SB of pair.M1 0.3\u00a0V\u00a0/\u00a00\u00a0V, the only one in its table.',
           'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
-          'The sheet asks for a source-body voltage of 0.3\u00a0V.',
         ]);
       // The other way round, the sheet's table would refuse it and the pair's own answers.
       const carried = runSheet(onItsOwn(composed()), vdsSwept, resolveTo(bothSwept));
@@ -1964,7 +1956,7 @@ describe('a device is sized only on a table that carries what its givens use', (
         const both = highEnd(0.3);
         expect(both.verdict?.verdict).toBe('undetermined');
         expect(both.error).toMatch(
-          /^Transistor pair\.M1 cannot be sized\..*asks for a source-body voltage of 0\.3\u00a0V/,
+          /^V_SB of pair\.M1 0\.3\sV\s\/\s0\sV, the only one in its table\./,
         );
         expect(both.error).not.toMatch(/drain current/);
       }

@@ -130,6 +130,7 @@ export type { NodeAt, OutsideTableData, SetOutside } from './outsidetable';
 export * from './verdict';
 export * from './describe';
 export { directionNotes, type DirectionNote } from './directionnotes';
+export { warningMarks, type WarningMark } from './warningmarks';
 export * from './pointstext';
 export * from './hinttext';
 export {

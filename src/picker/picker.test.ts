@@ -972,9 +972,7 @@ describe('the search', () => {
     expect(c.verdict).toBe('could-not-be-searched');
     // Refused before any point was reported: the engine has no verdict to give on one.
     expect(c.sheetVerdict).toBeUndefined();
-    expect(c.cause).toMatch(
-      /^Transistor M1 cannot be sized\. .* asks for a source-body voltage of 0\.3\u00a0V\./,
-    );
+    expect(c.cause).toMatch(/^V_SB of M1 0\.3\sV\s\/\s0\sV, the only one in its table\./);
     expect(c.cause).not.toContain('budget is ');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.worstMargin).toBeUndefined();

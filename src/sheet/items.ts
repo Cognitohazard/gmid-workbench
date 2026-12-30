@@ -102,6 +102,7 @@ import {
   type WithheldOn,
   isOfPart,
   transistorRef,
+  pathOfItem,
 } from './states';
 import { endEntryNotWellFormed, verdictOf, verdictOver, type PointChecked } from './verdict';
 
@@ -1541,6 +1542,16 @@ function aboutRef(sheet: At | undefined, w: QAWarning): ItemRef | undefined {
   return undefined;
 }
 
+/** The item that a finding is about. */
+const itemRefOf = (sheet: At | undefined, w: QAWarning): ItemRef =>
+  aboutRef(sheet, w) ?? locate(sheet, w.location);
+
+/** The item that a warning of a run is about, by its path from the top. None where it is about the whole sheet. */
+export function itemOfWarning(sheet: LinedSheet, warning: QAWarning): ItemRef[] {
+  const ref = itemRefOf(sheet, warning);
+  return ref.kind === 'sheet' && !ref.path.join('') ? [] : [ref];
+}
+
 /** What a finding says it is about, by kind. */
 const netlistOf = (w: QAWarning): NetlistAbout | undefined => {
   if (w.about?.kind !== 'netlist') return undefined;
@@ -1796,7 +1807,7 @@ export function withFindings(
   for (const w of warnings) {
     const covered = FINDING_CAUSES[w.rule] === 'covered';
     if (w.severity !== 'error' || (covered && !uncovered) || w.cause !== undefined) continue;
-    const ref = aboutRef(sheet, w) ?? locate(sheet, w.location);
+    const ref = itemRefOf(sheet, w);
     // A finding of a block or of a transistor is on its own items, in its own list.
     const isBelow = ref.path.length || (ref.kind === 'transistor' && sheet && !isLine(sheet));
     if (mode === 'evaluation' && isBelow) continue;
@@ -1877,6 +1888,21 @@ export function tellsFinding(item: Item, items: readonly Item[], w: QAWarning): 
   );
 }
 
+/** The failed item that a warning gives the reason of, and undefined for any other warning. `about` is what the
+ *  warning is about. */
+export function itemToldBy(
+  items: readonly Item[],
+  warning: QAWarning,
+  about: readonly ItemRef[],
+): (Item & { readonly status: 'failed' }) | undefined {
+  const failed = items.filter((item) => item.status === 'failed');
+  const names = about.map((ref) => pathOfItem(ref));
+  const own = failed.filter((item) => names.includes(pathOfItem(item)));
+  const isCovered = FINDING_CAUSES[warning.rule] === 'covered';
+  const tells = (item: Item): boolean => tellsFinding(item, items, warning);
+  return own.find((item) => isCovered || tells(item)) ?? failed.find(tells);
+}
+
 /** The findings of a run that stand on their own, in the words of the item each one is about: those
  *  of its validation (`pre`) that its evaluation does not repeat, then those of its evaluation. One
  *  that says why an item waiting on another was not calculated follows from that other: the item says so, and the
@@ -1890,7 +1916,7 @@ export function standingFindings(
 ): QAWarning[] {
   const key = (r: ItemRef): string => [r.kind, ...r.path, r.name].join('.');
   const byKey = new Map(items.map((i) => [key(i), i]));
-  const keyOf = (w: QAWarning): string => key(aboutRef(sheet, w) ?? locate(sheet, w.location));
+  const keyOf = (w: QAWarning): string => key(itemRefOf(sheet, w));
   const itemOf = (w: QAWarning): Item | undefined => byKey.get(keyOf(w));
   // The items a finding follows from; undefined for one that stands on its own.
   const followed = (w: QAWarning): readonly ItemRef[] | undefined => {
@@ -2003,7 +2029,7 @@ const isNote = (w: QAWarning): boolean =>
  *  finding as validation wrote it. A reader with no run
  *  to look at, such as the import of a file, reads a finding through this function too. */
 export function inWordsOfCause(w: QAWarning, sheet: LinedSheet): QAWarning {
-  const ref = aboutRef(sheet, w) ?? locate(sheet, w.location);
+  const ref = itemRefOf(sheet, w);
   if (w.severity !== 'error') return w;
   const covered = FINDING_CAUSES[w.rule] === 'covered' ? UNCOVERED[w.rule] : undefined;
   const cause = covered?.(w, ref, stageOf('validation')) ?? findingCause(w, ref, 'validation');
@@ -2091,7 +2117,7 @@ export const withReasons = (
  *  about the sheet as a whole is read in the design point's list. */
 export function aboutTheSheet(sheet: LinedSheet, w: QAWarning): boolean {
   if (w.about?.kind === 'netlist') return true;
-  const ref = aboutRef(sheet, w) ?? locate(sheet, w.location);
+  const ref = itemRefOf(sheet, w);
   return ref.kind === 'sheet' && ref.path.length === 0;
 }
 

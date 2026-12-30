@@ -69,7 +69,6 @@ export {
   byFinger,
   fingerName,
   fingerPart,
-  partFingerText,
   fingerText,
   fingerWidthOf,
   isSameFinger,

@@ -26,6 +26,7 @@ import {
   splitAcrossLines,
   tablesChecked,
   takeExample,
+  openList,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -217,10 +218,16 @@ test('design sheet: a table without body bias sizes what sits at the body, and r
   // The upper transistor of the cascode has its source 0.3 V above its body.
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-reason]')).toContainText('Transistor M1 cannot be sized.');
-  await expect(sp.locator('[data-warnings]')).toContainText(
-    'Load a table that holds a source-body voltage of 0.3\u00a0V.',
+  const reason = sp.locator('[data-verdict-reason]');
+  await expect(reason).toContainText(/of M1 0\.3\sV\s\/\s0\sV, the only one in its table/);
+  await expect(reason).toContainText(/load a table to VSB = 0\.3\sV/);
+  await expect(sp.locator('[data-finding-row="M1"]')).toContainText(/0\.3\sV\s\/\s0\sV/);
+  await reason.locator('[data-list-of="why"]').click();
+  await expect(openList(page)).toContainText(/VSB of M1 outside its table/);
+  await expect(openList(page)).toContainText(
+    /The table has no column for the source-body voltage, so it holds only 0\sV\./,
   );
+  await page.keyboard.press('Escape');
   await expect(widthOf(sp, 'M1')).toHaveCount(0);
   await expect(widthOf(sp, 'cs')).toHaveText(WIDTH);
   expect(errors).toEqual([]);

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The notes on a result, one click away in the Details tab. Nothing went wrong there. A range end can read a
-  // current that the circuit moves, or a device without a declared polarity is read as n-channel. The warnings
-  // that the verdict or a row already tells stand here too, and what a conversion changed.
+  // current that the circuit moves, or a device without a declared polarity is read as n-channel. What a
+  // conversion changed stands here too.
 
   import ConversionNote from './ConversionNote.svelte';
   import { typeset } from './errortext';
@@ -31,8 +31,7 @@
   } = $props();
 
   const { boundNote, boundGroups } = $derived(tables);
-  const { restatedWarnings, rangeNotes, unitsNote, widthsNote, unitNames, errorNotes } =
-    $derived(notes);
+  const { rangeNotes, unitsNote, widthsNote, unitNames, errorNotes } = $derived(notes);
   const { rows } = $derived(files);
   const { file } = $derived(files.counted);
 </script>
@@ -51,7 +50,6 @@
         onDone={onRemoveReport}
       />
     {/if}
-    {#each restatedWarnings as w, k (k)}<p class="pwarn">{w}</p>{/each}
     {#each rangeNotes as n, k (k)}<p class="pinfo">{n}</p>{/each}
     {#if unitsNote}<p class="pinfo" data-units-note>
         {@html markNames(unitsNote, unitNames, [])}
@@ -67,7 +65,6 @@
 {/if}
 
 <style>
-  .pwarn,
   .pinfo {
     margin: 0;
     color: var(--ink);
