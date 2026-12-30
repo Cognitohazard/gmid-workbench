@@ -851,7 +851,25 @@ export function otherValueLines(
   ];
 }
 
-/** That several transistors have the two quantities that set one, and which of them the sheet uses: "2 transistors have
+/** What the goal of a sheet makes least, by its short name. */
+export const COST_NAME = 'current × area';
+
+const COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
+/** How many transistors have the same values, and which of them is used: the one that the goal prefers, or without a goal
+ *  the one with the lowest V_GS. `hasMore` says that there are more of them than `n`. */
+export function usedOf(
+  n: number,
+  { hasGoal, hasMore }: { readonly hasGoal: boolean; readonly hasMore?: boolean },
+): { readonly count: string; readonly used: string } {
+  const count = COUNTS[n] ?? String(n);
+  const least = `${n === 2 && !hasMore ? 'smaller' : 'smallest'} ${COST_NAME}`;
+  return {
+    count: `${hasMore ? `More than ${count.toLowerCase()}` : count} transistors`,
+    used: `The one with the ${hasGoal ? least : 'lowest V_GS'} is used.`,
+  };
+}
+
+/** That several transistors have the two quantities that set one, and which of them the sheet uses: "Two transistors have
  *  ro = 50 kΩ and id = 20 µA. The one with the smaller current × area is used. Type a range for gm_id to take the other
  *  one." Where nothing holds at another one, the first of them stands there with what does not hold. */
 export function otherTransistorLines(
@@ -864,12 +882,11 @@ export function otherTransistorLines(
   const whole = values.filter((o) => !o.breaks);
   if (whole.length) {
     const isPair = whole.length === 1 && !hasMore;
-    const count = `${hasMore ? 'More than ' : ''}${whole.length + 1} transistors`;
-    const measure = hasGoal ? `${isPair ? 'smaller' : 'smallest'} current × area` : `lowest V_GS`;
+    const { count, used } = usedOf(whole.length + 1, { hasGoal, hasMore });
     // The gm/ID tells them apart, except where it is what they have in common.
     const by = 'gm_id' in stated || ('gm' in stated && 'id' in stated) ? 'vgs' : 'gm_id';
     return [
-      t`${count} have ${have}. The one with the ${measure} is used.`,
+      t`${count} have ${have}. ${used}`,
       t`Type a range for ${nm(by)} to take ${isPair ? 'the other one' : 'another one'}.`,
     ];
   }

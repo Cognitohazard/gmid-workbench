@@ -133,7 +133,10 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   mapColour: `This colours the feasible part by one result of the sheet, or by the total gate area. The colour is read between the calculated designs.`,
   mapRoom:
     'How far both choices can move at the same time before a requirement fails. A length counts up to the last one in the table that passes.',
-  mapSmallest: 'The design with the smallest gate area that was found on the map.',
+  mapBest:
+    'The goal of the sheet prefers this design among those that were found on the map. Its current is the supply current.',
+  mapSmallestArea:
+    'The goal of the sheet prefers this design among those that were found on the map. The supply current is not known.',
   // the design sheet
   withinTableError:
     'The check holds, but its margin is smaller than the estimated table error of the margin. The table is too coarse at this point to decide the check.',

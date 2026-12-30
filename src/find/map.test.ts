@@ -11,6 +11,7 @@ import { groupDevices, runConditions } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
 import { lineText, runSheet, withParams } from '../sheet';
 import type { SheetResult } from '../sheet';
+import { wired } from '../sheet/file/circuits.fixtures';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import { readSheet, type FileCheck, type FileParam, type FileSheet } from '../sheet/file';
 import { block, sheet, table, transistorAt } from '../sheet/library.fixtures';
@@ -197,7 +198,7 @@ describe('the rows of a map', () => {
     const never = map(scaled([check('gain', 'Av', '>=', '1e6')]));
     // Nine values that are always tried, and the design of the sheet.
     expect(never.rows.map((r) => r.none?.why)).toEqual(Array(10).fill('never'));
-    expect(never.smallest).toBeUndefined();
+    expect(never.best).toBeUndefined();
     expect(never.roomiest).toBeUndefined();
     expect(never.typed?.by?.id).toBe('gain');
   });
@@ -251,9 +252,19 @@ describe('a map with a length', () => {
     }
   });
 
+  it('names no design that the goal prefers where the goal names its length', () => {
+    const goalOf = (length: string): ChoiceMap =>
+      map({ ...doc, goal: { length } }, ['L_x', 'gmid']);
+    const own = goalOf('L_x');
+    expect([own.best, own.goal]).toEqual([undefined, undefined]);
+    expect(own.roomiest).toBeDefined();
+    // At one length, the goal about another one leaves the choice to the current and the gate area.
+    expect(goalOf('L_y').best).toEqual(map(doc, ['L_x', 'gmid']).best);
+  });
+
   it('names the same designs with its sides turned', () => {
     const [across, up] = [map(doc, ['L_x', 'gmid']), map(doc, ['gmid', 'L_x'])];
-    for (const kind of ['typed', 'smallest', 'roomiest'] as const) {
+    for (const kind of ['typed', 'best', 'roomiest'] as const) {
       const [a, b] = [across[kind]!, up[kind]!];
       expect({ ...b, x: b.y, y: b.x }).toEqual(a);
       expect(LENGTHS.includes(a.x)).toBe(kind !== 'typed');
@@ -273,7 +284,7 @@ describe('a map with a length', () => {
         }),
       ),
     );
-    expect(m.smallest!.area).toBeCloseTo(best, 20);
+    expect(m.best!.area).toBeCloseTo(best, 20);
     const { x, y, room } = m.roomiest!;
     expect(room!).toBeGreaterThan(1);
     for (const L of LENGTHS)
@@ -348,9 +359,9 @@ describe('a map with a length', () => {
     // The typed design has a length between two stored ones on both sides, and it keeps its gate area.
     expect(m.typed!.area! / areaAt(nm(850), nm(600))).toBeCloseTo(1, 12);
     const areas = LENGTHS.flatMap((x) => LENGTHS.map((y) => areaAt(x, y)));
-    expect(m.smallest!.area! / Math.min(...areas)).toBeCloseTo(1, 12);
+    expect(m.best!.area! / Math.min(...areas)).toBeCloseTo(1, 12);
     expect(m.roomiest!.room!).toBeGreaterThan(1);
-    for (const d of [m.smallest!, m.roomiest!])
+    for (const d of [m.best!, m.roomiest!])
       expect([d.x, d.y].every((l) => LENGTHS.includes(l))).toBe(true);
     for (const p of m.pairs)
       expect([withTyped(nm(850)).includes(p.x), tried.includes(p.y)]).toEqual([true, true]);
@@ -389,7 +400,7 @@ describe('what decides a map', () => {
       const m = map(withParams(scaled(checks), { k, gmid: g }));
       expect(rowAt(m, g)).toBeDefined();
       expect(m.rows.filter((r) => r.at !== g)).toEqual(base.rows);
-      expect(m.smallest!.area!).toBeLessThanOrEqual(base.smallest!.area!);
+      expect(m.best!.area!).toBeLessThanOrEqual(base.best!.area!);
     }
   });
 
@@ -431,7 +442,7 @@ describe('what decides a map', () => {
     });
     // Without a list of conditions, all that the device has are checked.
     expect(choiceMap(['L_x', 'gmid'], doc, both)).toEqual(m);
-    const { x, y } = m.smallest!;
+    const { x, y } = m.best!;
     const runs = runConditions(
       withParams(doc, { L_x: x, gmid: y }),
       both,
@@ -563,11 +574,43 @@ describe('the designs of a map', () => {
       const r = runSheet(withParams(doc, { gmid, k: kFor(45, gmid) * (1 + 1e-9) }), tt);
       if (r.verdict?.verdict === 'compliant') best = Math.min(best, areaOf(r));
     }
-    expect(m.smallest!.area! / best).toBeLessThan(1.01);
-    expect(m.smallest!.area! / best).toBeGreaterThan(0.99);
-    expect(m.smallest!.by).toBeUndefined();
+    expect(m.best!.area! / best).toBeLessThan(1.01);
+    expect(m.best!.area! / best).toBeGreaterThan(0.99);
+    expect(m.best!.by).toBeUndefined();
     // It lies on an edge, so it has no room.
-    expect(m.smallest!.room).toBeCloseTo(1, 1);
+    expect(m.best!.room).toBeCloseTo(1, 1);
+  });
+
+  it('name the least cost where it lies between two edges, with either choice along the rows', () => {
+    // The two gm/ID add up to 27 at one current, so the gate area is smallest where they are equal, at 13.5.
+    const size = { id: '20e-6*k', L: nm(500), region: 'none' } as const;
+    const pairOf = (goal?: 'none'): LinedSheet =>
+      linesOfFile({
+        ...{ formatVersion: 3, title: 'pair', params: [K, GMID] },
+        checks: [check('size', 'k', '>=', '0.3')],
+        imposed: { d: VDS, in1: 'find', in2: 'find' },
+        transistors: [
+          { ...wired('M1', 'n', 'd in1 gnd gnd'), ...size, gm_id: 'gmid' },
+          { ...wired('M2', 'n', 'd in2 gnd gnd'), ...size, gm_id: '27 - gmid' },
+        ],
+        ...(goal ? { goal } : {}),
+      });
+    const pair = pairOf();
+    const least = areaOf(runSheet(withParams(pair, { gmid: 13.5, k: 0.3 }), tt));
+    for (const names of [
+      ['gmid', 'k'],
+      ['k', 'gmid'],
+    ] as Names[]) {
+      const { best, goal, x } = map(pair, names);
+      expect(goal).toBe('current-area');
+      expect(best!.area! / least).toBeLessThan(1.01);
+      expect(best!.current! / (2 * 20e-6 * 0.3)).toBeCloseTo(1, 3);
+      expect(Math.abs((x.name === 'gmid' ? best!.x : best!.y) - 13.5)).toBeLessThan(0.8);
+    }
+    const none = map(pairOf('none'));
+    expect(none.goal).toBeUndefined();
+    expect(none.best).toBeUndefined();
+    expect(none.roomiest).toBeDefined();
   });
 
   it('name the one with the most room, whose four corners pass and which has more than the others', () => {
@@ -606,16 +649,16 @@ describe('the designs of a map', () => {
     expect(seen[0]).toMatchObject({ rows: [], rowsLeft: 10, x: { searched: { lo: 8, hi: 20 } } });
     expect(seen[1].rows.map((r) => r.at)).toEqual([12.5]);
     expect(seen[1].rowsLeft).toBe(9);
-    const edges = seen.filter((s) => s.smallest);
+    const edges = seen.filter((s) => s.best);
     const rows = seen.slice(0, -edges.length);
-    expect(rows.every((s) => !s.smallest && !s.roomiest)).toBe(true);
+    expect(rows.every((s) => !s.best && !s.roomiest)).toBe(true);
     expect(rows.map((s) => s.rows.length)).toEqual(rows.map((_, i) => i));
     expect(rows[rows.length - 1].rowsLeft).toBe(0);
     expect(last.rows.map((r) => r.at)).toEqual(rows[rows.length - 1].rows.map((r) => r.at));
     // What lies beyond the edges comes after all of them.
     expect(edges.map((s) => s.edgesLeft)).toEqual(edges.map((_, i) => edges.length - i));
     expect(edges.length).toBe(last.rows.length);
-    expect(edges[0]).toMatchObject({ smallest: last.smallest, roomiest: last.roomiest });
+    expect(edges[0]).toMatchObject({ best: last.best, roomiest: last.roomiest });
     expect(last.edgesLeft).toBe(0);
   });
 });
