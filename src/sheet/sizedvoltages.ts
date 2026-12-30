@@ -13,13 +13,12 @@ import {
   conditionsOf,
   countedAs,
   CUT,
-  isVoltageIn,
   LEFT,
   SOME,
   type ConditionDevice,
   type Conditions,
-  type Known,
 } from './conditions';
+import { isVoltageIn, type Known } from './unknowns';
 import { componentId } from './currents';
 import {
   farthestOf,

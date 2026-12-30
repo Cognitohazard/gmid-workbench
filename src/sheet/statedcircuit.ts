@@ -8,15 +8,8 @@ import { nodeOfName, nodeVoltageName } from '../expr';
 import { nodeRules } from './balances';
 import { typedBounds } from './bounds';
 import { asStated, isSimplified, type Circuit } from './circuit';
-import {
-  conditionsOf,
-  CUT,
-  LEFT,
-  PROOF,
-  type Conditions,
-  type Known,
-  type NoConditions,
-} from './conditions';
+import { conditionsOf, CUT, LEFT, PROOF, type Conditions, type NoConditions } from './conditions';
+import type { Known } from './unknowns';
 import { componentId } from './currents';
 import { flatCircuit, sizedAt, wireAt, type FlatDevice, type FlatElement } from './flat';
 import { lackingAxis, type LimitsBy } from './currentspan';
