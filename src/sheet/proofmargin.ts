@@ -37,6 +37,8 @@ export interface ProofMargin {
   /** Where most of the error comes from, where a transistor behind the proof is read between two stored
    *  lengths. */
   readonly source?: ErrorSource;
+  /** How far the error moves the relation where it was read, where the shifted tables give a number. */
+  readonly error?: number;
 }
 
 /**
@@ -79,11 +81,11 @@ export function withinTableError(
   });
   if (lost && !isUnproved) return { open: { ...open, gap: { why: 'no-result', axis: lost } } };
   const { error, most } = errorOver(runs, (change) => change, Math.abs(miss));
-  if (!most) return {};
+  if (!most) return { error };
   const source = sourceOf(most, reads, ownLength);
   if (isUnproved) return { open: { ...open, source } };
   if (error >= Math.abs(miss)) return { open: { ...open, error, source } };
-  return lengths.length ? { source } : {};
+  return { error, ...(lengths.length ? { source } : {}) };
 }
 
 /** The transistor whose own line gives its length, among several with one length, and the first of them by

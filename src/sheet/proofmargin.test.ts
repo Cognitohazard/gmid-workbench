@@ -351,6 +351,6 @@ describe('what a proof has to hold with', () => {
     const at = (l: number) => withinTableError(1, [span(nmos, { ...on, l })], again);
     expect(at(7e-7)).toMatchObject({ source: { axis: 'l', simulate: { device: 'M1', at: 7e-7 } } });
     expect(at(7e-7).open).toBeUndefined();
-    expect(at(5e-7)).toEqual({});
+    expect(at(5e-7)).toEqual({ error: 0 });
   });
 });
