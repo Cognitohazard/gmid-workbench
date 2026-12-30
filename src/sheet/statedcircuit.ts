@@ -30,8 +30,9 @@ import {
 } from './relations';
 import { helpsBalance, partOf } from './helps';
 import { sourceNodes, sourceRange } from './sources';
-import { inputLimits } from './supplies';
-import type { ClosestBalance, InputEnd, OpenLoop } from './states';
+import { inputLimits, type InputEnd } from './supplies';
+import type { ClosestBalance } from './proof';
+import type { OpenLoop } from './states';
 import { GROUND, joinProvide, nodesOn, PATH_SEP, withDots } from './types';
 import { unitOfRelation } from './units';
 import type { Range } from './span';

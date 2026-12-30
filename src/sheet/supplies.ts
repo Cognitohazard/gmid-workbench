@@ -12,6 +12,14 @@ import { relationsIn, type Relations, type Said } from './relations';
 import { GROUND, structureOrigin, type InputVoltage, type LimitEnd } from './types';
 import { nodeId } from './voltages';
 
+/** An input at an end of its limit. */
+export interface InputEnd {
+  readonly path: readonly string[];
+  readonly name: string;
+  readonly value: number;
+  readonly end: 'min' | 'max';
+}
+
 /** The relations of the sheet that a sheet has its structure from. The numbers in them can be others. */
 const structureOf = (sheet: LinedSheet): Relations => relationsIn(structureOrigin(asStated(sheet)));
 

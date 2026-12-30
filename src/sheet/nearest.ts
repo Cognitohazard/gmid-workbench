@@ -9,7 +9,8 @@ import type { LinedSheet } from './lines';
 import { entryOf, isOfCircuit } from './required';
 import { mapSheets } from './sized';
 import { statedCircuit, type RequiredEntry } from './statedcircuit';
-import { hasDesign, heldIn, isToJudgeBeside, type InputEnd, type Item } from './states';
+import { hasDesign, heldIn, isToJudgeBeside, type Item } from './states';
+import type { InputEnd } from './supplies';
 import { withDots, type SheetResult } from './types';
 
 /** How many times closer to the end the next point lies, and how many points there are. */

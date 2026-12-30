@@ -79,7 +79,6 @@ import type {
   DesignVerdict,
   DidNotSettleData,
   NoPointData,
-  ClosestBalance,
   NearPoint,
   WithNearPoint,
   SeveralPointsData,
@@ -133,6 +132,7 @@ import { incompleteOn } from './states';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type {
+  ClosestBalance,
   FlowAt,
   Helps,
   UntriedReason,

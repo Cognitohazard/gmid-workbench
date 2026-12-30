@@ -21,8 +21,16 @@ import type {
   CurrentPath,
 } from './types';
 import type { OutsideTableData, SetOutside } from './outsidetable';
-import type { FlowAt, Helps, ProofDirection, TableErrorReason, UntriedReason } from './proof';
+import type {
+  ClosestBalance,
+  FlowAt,
+  Helps,
+  ProofDirection,
+  TableErrorReason,
+  UntriedReason,
+} from './proof';
 import type { NoRoom } from './ranges';
+import type { InputEnd } from './supplies';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
 import type { NoMeanings } from './meaning';
@@ -507,14 +515,6 @@ export interface HeldValue {
   readonly inputs?: readonly InputEnd[];
 }
 
-/** An input at an end of its limit. */
-export interface InputEnd {
-  readonly path: readonly string[];
-  readonly name: string;
-  readonly value: number;
-  readonly end: 'min' | 'max';
-}
-
 /** The required values without which the circuit can have an operating point, although it has none with them. The
  *  sheet has known sizes then, so the circuit does not depend on what is required of it. */
 export const heldIn = (c: Cause): readonly HeldValue[] => (canHold(c) ? (c.data.held ?? []) : []);
@@ -618,17 +618,6 @@ export interface NoPointData {
   readonly othersFound?: true;
   /** The currents at the only node of `members`. */
   readonly closest?: ClosestBalance;
-}
-
-/** The currents at a node that has no voltage, at the end of its range where they come closest to balance. */
-export interface ClosestBalance {
-  readonly node: string;
-  readonly volts: number;
-  readonly flows: readonly FlowAt[];
-  /** What makes the miss smaller. */
-  readonly helps?: readonly Helps[];
-  /** How much closer to balance the error of the tables can take the currents there [A]. */
-  readonly error?: number;
 }
 
 /** Node voltages that are not the same at every operating point of a circuit with fixed sizes, where nothing says
