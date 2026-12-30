@@ -234,6 +234,24 @@ export class Fields {
     return { min: end('min', 'Lowest'), max: end('max', 'Highest') };
   }
 
+  /** The ranges that the design has for the quantities of the transistor at `path` that it gives no number for. The rest
+   *  of the sheet sets these, and a range says which values are accepted. */
+  limitsAt(
+    path: Path,
+    labelOf: (quantity: string) => string,
+  ): { readonly quantity: string; readonly range: RangeView }[] {
+    const name = at(this.file, [...path, 'name']);
+    return Object.keys(this.pair.design.values ?? {}).flatMap((address) => {
+      const [part, quantity, ...rest] = address.split('.');
+      if (part !== name || quantity === undefined || rest.length) return [];
+      const own = [...path, quantity];
+      const { range, value, by } = statedAt(this.pair, own);
+      return range && value === undefined && by === undefined
+        ? [{ quantity, range: this.rangeAt(own, labelOf(quantity)) }]
+        : [];
+    });
+  }
+
   /** The name that an expression reads the value at `path` by. `definition` is the entry of a value that
    *  has a name of its own in the file. */
   private nameAt(path: Path, definition: Path | undefined): string | undefined {

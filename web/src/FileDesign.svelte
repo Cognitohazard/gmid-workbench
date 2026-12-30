@@ -11,10 +11,9 @@
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import AlsoFits from './AlsoFits.svelte';
-  import { saidValue, type AlsoFits as AlsoFitsList } from './alsofits';
   import { placesOf } from './canvas';
   import Canvas from './Canvas.svelte';
+  import ComponentRows from './ComponentRows.svelte';
   import Equations from './Equations.svelte';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
@@ -29,7 +28,6 @@
   import { idOf, limitEnd, nodeRowId, oneEndOf, type FieldView, type Message } from './filefields';
   import { passedHtml } from './fileitems';
   import {
-    ELEMENT_WORDS,
     hasList,
     MARKS,
     markOf,
@@ -44,27 +42,23 @@
   import { isNarrow } from './narrow';
   import PartForm from './PartForm.svelte';
   import {
-    addComponent,
     addTransistor,
     blockFields,
-    endFields,
-    endsOf,
     freeName,
     nodeFields,
     nodeOf,
-    setElement,
     setTransistor,
     transistorFields,
   } from './partforms';
   import QuantityPicker from './QuantityPicker.svelte';
   import RangeFields from './RangeFields.svelte';
   import Requirements from './Requirements.svelte';
-  import type { OtherFit } from './otherfits';
-  import { nameIn, quantityOptions, type UsualOf } from './quantities';
+  import { withLimit } from './otherfits';
   import { notesText } from './rownotes';
-  import { setByOptions } from './setbyoptions';
+  import { nameInRow, setByList } from './setbyoptions';
   import SimplifiedCircuit from './SimplifiedCircuit.svelte';
   import OtherFingers from './OtherFingers.svelte';
+  import OtherTransistor from './OtherTransistor.svelte';
   import OutsideRows from './OutsideRows.svelte';
   import { insertName, isLineOpen } from './typedline';
   import UndoButton from './UndoButton.svelte';
@@ -351,31 +345,6 @@
     make(sheetFile.untie(pair, indices));
     void focusField(idOf(['transistors', indices[0], 'L']));
   }
-
-  const regionOf = ({ entry }: TransistorRow): UsualOf =>
-    entry.region === 'triode' ? 'triode' : 'saturation';
-  /** The name of what sets a transistor, as safe HTML. */
-  const nameOf = (row: TransistorRow, q: string): string => nameIn(q, regionOf(row));
-  const optionsFor = (row: TransistorRow, quantity: string) => () => {
-    const all = quantityOptions(tableOf?.(row.name), regionOf(row));
-    const listed = new Map(all.map((o) => [o.value, o]));
-    return setByOptions(pair, row, quantity, [...listed.keys()]).map((o) => ({
-      ...{ value: o.quantity, label: o.quantity, nameHtml: nameOf(row, o.quantity) },
-      ...listed.get(o.quantity),
-      unavailableHtml: o.givenHtml,
-    }));
-  };
-  /** Takes another transistor that would do, by a limit on what tells it from the one that is used. */
-  function takeOther(row: TransistorRow, { limit }: OtherFit): void {
-    if (!limit) return;
-    const field = [...row.path, limit.quantity];
-    const at = sheetFile.statedAt(pair, field).paramAt ?? field;
-    let change: sheetFile.Change = { pair, path: at };
-    for (const end of ['min', 'max'] as const)
-      if (limit[end] !== undefined && 'pair' in change)
-        change = sheetFile.typeValue(change.pair, [...at, 'range', end], String(limit[end]));
-    make(change);
-  }
 </script>
 
 {#snippet message(id: string)}{@const wrong = rows.messages.get(id)}{#if wrong}<FileMessage
@@ -558,11 +527,11 @@
         <span class="by">
           <QuantityPicker
             value={quantity}
-            shownHtml={nameOf(row, quantity)}
+            shownHtml={nameInRow(row, quantity)}
             heading="What sets {row.name}, beside L"
             hasCustom={false}
             hasFilter
-            options={optionsFor(row, quantity)}
+            options={() => setByList(pair, row, quantity, tableOf?.(row.name))}
             onPick={(to) => {
               if (to === quantity) return;
               host.pick(row.index, quantity, to);
@@ -599,7 +568,7 @@
         class="below between underfield"
         data-range
       >
-        <span>{@html nameOf(row, quantity)}</span>
+        <span>{@html nameInRow(row, quantity)}</span>
         <RangeFields
           {host}
           {range}
@@ -636,43 +605,18 @@
       {@render whenOpen(id)}
     {/if}
   </div>
-  {#if fits}{#each fits.others as other, i (i)}{@render otherTransistor(
-        row,
-        fits.list,
-        other,
-        i === 0,
-      )}{/each}{/if}
-{/snippet}
-
-<!-- Another transistor that would do, in the columns of the one that is used. -->
-{#snippet otherTransistor(
-  row: TransistorRow,
-  list: AlsoFitsList,
-  other: OtherFit,
-  isFirst: boolean,
-)}
-  {@const isUnderGmId = row.setBy.length === 1 && row.setBy[0].quantity === GM_ID}
-  {@const textOf = (q: string) => saidValue(q, other.valueOf(q) ?? NaN)}
-  <div class="row trow other" data-also-fits-of={row.name}>
-    <span class="who"
-      >{#if isFirst}<AlsoFits fits={list} />{/if}</span
+  {#each fits?.others ?? [] as other, i (i)}<div
+      class="row trow other"
+      data-also-fits-of={row.name}
     >
-    <span class="take"
-      >{#if other.limit}<button type="button" class="use" onclick={() => takeOther(row, other)}
-          >use this one</button
-        >{/if}</span
-    >
-    <span class="setby"
-      ><span class="by"
-        ><span class="of" class:unseen={isUnderGmId}>{@html qLabel(GM_ID)}</span>
-        <span class="number">{textOf(GM_ID)}</span></span
-      ></span
-    >
-    {#each SHOWN as q (q)}<span class="value {q}"
-        ><span class="narrow">{@html qLabel(q)}</span>
-        <span class="number">{textOf(q)}</span></span
-      >{/each}
-  </div>
+      <OtherTransistor
+        {other}
+        list={i ? undefined : fits!.list}
+        isUnderGmId={row.setBy.length === 1 && row.setBy[0].quantity === GM_ID}
+        shown={SHOWN}
+        onTake={() => make(withLimit(pair, row.path, other.limit!))}
+      />
+    </div>{/each}
 {/snippet}
 
 <!-- The message of a row or a field, on a line of its own under the row. Units that don't fit are a
@@ -1049,64 +993,23 @@
         {/each}
       </section>
       <section aria-label="Components">
-        <h3>
-          Components
-          <button
-            type="button"
-            class="link"
-            data-opens="elements"
-            onclick={() => (editing = 'elements')}>+ component</button
-          >
-        </h3>
-        {#each rows.components as row (idOf(row.path))}
-          {@const id = idOf(row.path)}
-          <div class="row crow" data-row={id} data-is-picked={isPicked(id) || undefined}>
-            {@render nameButton(id, escapeHtml(row.name), 'Rename, connect or remove', row.name)}
-            {#if row.field}{@render field(row.field)}{:else}<span class="gives">not supported</span
-              >{/if}
-            <span class="gives">{row.between}</span>
-            {#if row.field}{@render under(row.field)}{/if}
-            {@render below(id)}
-            {#if editing === id}
-              <div class="below">
-                <PartForm
-                  label={row.name}
-                  fields={[
-                    { key: 'name', label: 'name', value: row.name },
-                    ...(row.field ? endFields(endsOf(file, row.path)) : []),
-                  ]}
-                  {nodes}
-                  onSet={(key, text) => make(setElement(pair, row.path, row.name, key, text))}
-                  onRemove={() => removePart(row.path)}
-                  onClose={close}
-                />
-              </div>
-              {@render whenOpen(id)}
-            {/if}
-          </div>
-        {/each}
-        {#if editing === 'elements'}
-          <PartForm
-            label="New component"
-            fields={[
-              { key: 'name', label: 'name', value: freeName(file, 'R') },
-              { key: 'kind', label: 'kind', value: 'R', options: ELEMENT_WORDS },
-              ...endFields(['', GROUND]),
-              {
-                key: 'place',
-                label: 'it is',
-                value: 'inside',
-                options: [
-                  ['inside', 'in the circuit'],
-                  ['outside', 'outside the circuit'],
-                ],
-              },
-            ]}
-            {nodes}
-            onAdd={(texts) => make(addComponent(pair, texts))}
-            onClose={close}
-          />
-        {/if}
+        <ComponentRows
+          {pair}
+          {file}
+          {rows}
+          {nodes}
+          {editing}
+          {isPicked}
+          {field}
+          {under}
+          {below}
+          {whenOpen}
+          {nameButton}
+          onChange={make}
+          onEdit={(id) => (editing = id)}
+          onClose={close}
+          onRemove={removePart}
+        />
       </section>
     </div>
 
@@ -1263,7 +1166,7 @@
   }
   /* Under the canvas stands only the row of the part that was clicked. A transistor comes with those that
      it shares its sizes with. */
-  .canvas h3,
+  .canvas section :global(h3),
   .canvas section:not(:has(:global([data-is-picked]))),
   .canvas .group:not(:has([data-is-picked])),
   .canvas :global(.row[data-row]:not(.trow, [data-is-picked])) {
@@ -1418,9 +1321,6 @@
   .nrow {
     grid-template-columns: minmax(3rem, 1fr) minmax(4.5rem, auto) minmax(4rem, 1fr);
   }
-  .crow {
-    grid-template-columns: minmax(3rem, 1fr) minmax(7rem, auto) minmax(5rem, 1.5fr);
-  }
   .brow {
     grid-template-columns: minmax(6rem, 1fr) 2fr;
   }
@@ -1434,29 +1334,6 @@
   /* Another transistor belongs to the row over it. */
   .row + .other {
     border-top: 0;
-  }
-  .other,
-  .other .number {
-    color: var(--muted);
-  }
-  .fingered .take {
-    grid-column: span 2;
-  }
-  .use {
-    padding: 0 var(--s-1);
-    font: inherit;
-    color: var(--ink);
-    white-space: nowrap;
-    background: var(--bg);
-    border: 1px solid var(--field-edge);
-    border-radius: 3px;
-    cursor: pointer;
-  }
-  /* The number stands under that of the field, so its name is not needed. It keeps the place of the button with the
-     name, whose edge, padding and arrow take 22 px, and of the edge and the padding of the field. */
-  .unseen {
-    margin-right: 29px;
-    visibility: hidden;
   }
   .near {
     margin: 0 0 var(--s-1);

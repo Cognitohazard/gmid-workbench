@@ -99,6 +99,38 @@ describe('a length or a voltage that another value gives', () => {
   });
 });
 
+describe('a value that the typed ones fix only weakly', () => {
+  const whole = of({ ...AT, gm_id: 14, id: 2e-5 }).fit!.result;
+  const place = without(AT, 'vds');
+
+  it('is a found V_DS, with how far 1 % of each typed value moves it', () => {
+    const typed = { ...place, W: whole.W, id: 2e-5, gm: whole.gm };
+    const { fit, weak } = of(typed);
+    expect(weak).toMatchObject({ name: 'vds', of: { node: 'vds' }, value: fit!.at.vds });
+    expect(weak!.moves.map((m) => m.typed)).toEqual(['gm', 'id']);
+    // A change that is a hundred times smaller moves it by a hundredth of that.
+    for (const { typed: q, by } of weak!.moves as readonly { typed: 'gm' | 'id'; by: number }[]) {
+      const moved = of({ ...typed, [q]: typed[q] * 1.0001 }).fit!.at.vds - fit!.at.vds;
+      expect(moved / (by / 100)).toBeCloseTo(1, 1);
+    }
+  });
+
+  it('is no V_DS that a gm/gds sets', () => {
+    const { found, weak } = of({ ...place, W: whole.W, id: 2e-5, gm_gds: whole.quantities.gm_gds });
+    expect(found?.axis).toBe('vds');
+    expect(weak).toBeUndefined();
+  });
+
+  it('is a W close to the largest gm/gds of the table', () => {
+    const W = (gm_gds: number): number => of({ ...AT, id: 2e-5, gm_gds }).fit!.result.W;
+    const { weak } = of({ ...AT, id: 2e-5, gm_gds: 92 });
+    expect(weak).toMatchObject({ name: 'W', value: W(92) });
+    expect(weak!.moves.map((m) => m.typed)).toEqual(['gm_gds', 'l']);
+    expect(weak!.moves[0].by).toBeCloseTo(Math.log(W(92 * 1.01) / W(92)), 9);
+    expect(of({ ...AT, id: 2e-5, gm_gds: 50 }).weak).toBeUndefined();
+  });
+});
+
 describe('several transistors with the same typed values', () => {
   // The gm/gds of this device falls, rises and falls again along the gate voltage.
   const table = foldedDemo(0.3, { vds: { min: 0.3, max: 1.2, step: 0.3 } });

@@ -302,6 +302,52 @@ test('size: what the typed values fix is worked out, and a released value opens 
   await expect(toSet(page)).toContainText('1 left to set');
 });
 
+test('size: a V_DS that the typed values hardly fix says so, and can be typed in place of one', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const Vds = field(page, 'vds').locator('input');
+  await typeLength(page, '2u');
+  await typeSizing(page, { gm_id: '14', id: '20u' });
+  const [W, gm] = await Promise.all(
+    ['W', 'gm'].map((q) => field(page, q).locator('input').inputValue()),
+  );
+  await release(page, 'gm/ID');
+  await typeSizing(page, { W });
+  await release(page, 'VDS');
+  await typeSizing(page, { gm });
+  await expect(under(page, 'vds')).toHaveText('gm sets it');
+  const hint = sizingFields(page).locator('[data-hint]');
+  await expect(hint).toHaveText(/^1 % of gm moves it by .*V\.\s+Type VDS in place of gm or ID\.$/);
+  await hint.locator('.moves').click();
+  await expect(page.getByRole('group', { name: 'what moves it' })).toContainText(
+    'almost the same thing',
+  );
+  await page.keyboard.press('Escape');
+
+  // The number stays, and the gm follows from it.
+  const found = await Vds.inputValue();
+  await hint.locator('[data-in-place-of="gm"]').click();
+  await expect(Vds).toBeFocused();
+  await expect(Vds).toHaveValue(found);
+  await expect(field(page, 'vds')).toHaveAttribute('data-state', 'typed');
+  await expect(field(page, 'gm')).toHaveAttribute('data-state', 'solved');
+  await expect(field(page, 'gm').locator('input')).toHaveValue(gm);
+  await expect(hint).toHaveCount(0);
+});
+
+test('size: the list of quantities is as wide as the column of the fields', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const col = sizingFields(page);
+  await col.getByRole('button', { name: '+ quantity' }).click();
+  const list = col.getByRole('listbox');
+  await expect(list).toBeVisible();
+  for (const box of [col, list])
+    expect(await box.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
 test('size: an open length takes a limit on gm/gds, and no exact value between two lengths', async ({
   page,
 }) => {

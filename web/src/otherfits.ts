@@ -6,6 +6,7 @@ import {
   BIAS_AXES,
   costOf,
   lineText,
+  sheetFile,
   targetOfSearch,
   type LinedSheet,
   type OtherValue,
@@ -161,4 +162,20 @@ function sharedOf({ target }: SolveRange, { numberOf, textOf }: FitsRead): Share
   if (value === undefined) return undefined;
   const nameHtml = qLabel(name);
   return { nameHtml, saidHtml: `the ${nameHtml}`, value, textOf: (v) => textOf(name, v) };
+}
+
+/** The change that takes another transistor: a limit on what tells it from the one that is used, for the quantity of the
+ *  transistor at `path`. */
+export function withLimit(
+  pair: sheetFile.Pair,
+  path: sheetFile.EntryPath,
+  limit: LimitOn,
+): sheetFile.Change {
+  const field = [...path, limit.quantity];
+  const at = sheetFile.statedAt(pair, field).paramAt ?? field;
+  let change: sheetFile.Change = { pair, path: at };
+  for (const end of ['min', 'max'] as const)
+    if (limit[end] !== undefined && 'pair' in change)
+      change = sheetFile.typeValue(change.pair, [...at, 'range', end], String(limit[end]));
+  return change;
 }

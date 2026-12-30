@@ -124,7 +124,8 @@ function looseHint(loose: LooseNode, moves: NodeMoves): RowHint {
   };
 }
 
-function weakHint(loose: WeakValue, canGiveWay: CanGiveWay): RowHint {
+/** The hint at a value that the typed values fix only weakly. */
+export function weakHint(loose: WeakValue, canGiveWay: CanGiveWay): RowHint {
   const open = loose.isOpen
     ? loose.moves.map(({ typed }) => typed).filter((typed) => canGiveWay(loose, typed))
     : [];

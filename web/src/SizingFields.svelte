@@ -15,6 +15,7 @@
   import FileMessage from './FileMessage.svelte';
   import FingerField from './FingerField.svelte';
   import Help from './Help.svelte';
+  import HintLine from './HintLine.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import ReaderMark from './ReaderMark.svelte';
   import { commitEng, fieldMark, fieldText, unitBeside } from './eng';
@@ -207,6 +208,7 @@
   </div>
   <ErrorReason {mark} />
   {@render limits(q)}
+  {@render weak(q)}
   {#if outside}
     {@const least = sizing.atLeastOf(q)}
     <p class="said bad" class:with-buttons={least} role="alert" data-outside>
@@ -220,6 +222,20 @@
   {:else if st === 'bad'}
     <p class="said bad" role="alert">{refusalOf(sizing.text[q] ?? '', q)}</p>
   {/if}
+{/snippet}
+
+<!-- That the typed values fix this one only weakly. -->
+{#snippet weak(q: string)}
+  {@const hint = sizing.hintAt(q)}
+  {#if hint}<div class="said quiet">
+      <HintLine
+        {hint}
+        onInPlace={(by) => {
+          sizing.typeInPlace(q, by);
+          void goTo(q);
+        }}
+      />
+    </div>{/if}
 {/snippet}
 
 <!-- What gives a value that is not typed, and the least and the greatest value that the designer accepts. -->

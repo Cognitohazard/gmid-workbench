@@ -16,14 +16,19 @@ import {
   sizeDevice,
   sizedFrom,
   turnBetween,
+  TYPED_ERROR,
+  weakFrom,
   widthInvariant,
   type AnyTable,
   type DeviceTable,
+  type MoveBy,
   type SizeResult,
   type Stated,
+  type WeakValue,
 } from '@gmid/mostab-core';
 import { havingHtml, sharedQuantity, type Common, type Fitting } from './alsofits';
 import { LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
+import { axisUnit } from './labels';
 
 /** The least and the greatest value that a designer accepts of a quantity. */
 export interface Limit {
@@ -64,6 +69,8 @@ export interface FiveValues {
   readonly pair: readonly string[];
   /** The length or the voltage that was found, and the typed quantity that gives it. */
   readonly found?: { readonly axis: string; readonly by: string };
+  /** The voltage that was found, or else the width, where the typed values fix it only weakly. */
+  readonly weak?: WeakValue;
   /** Why there is no such transistor. */
   readonly problem?: Problem;
 }
@@ -163,7 +170,9 @@ export function fiveValues(table: DeviceTable, { values, limits }: Typed, last: 
     const missed = asked.find((q) => !isWithin(valueIn(fit, q), limits[q]));
     const problem =
       missed === undefined ? {} : { problem: { kind: 'limit', quantity: missed } as const };
-    return { ...none, at: fit.at, fit, others, ...problem, ...more };
+    const isWhole = left === 0 || more.left === 0;
+    const weak = isWhole ? weaklyFixed(table, fit, values, stated, more.found) : undefined;
+    return { ...none, at: fit.at, fit, others, ...(weak && { weak }), ...problem, ...more };
   };
 
   try {
@@ -212,6 +221,70 @@ export function fiveValues(table: DeviceTable, { values, limits }: Typed, last: 
     }
     return { ...none, problem: { kind: 'limit', quantity: by } };
   }
+}
+
+/** How far a drain or body voltage is moved to read how a quantity changes with it [V]. */
+const STEP = 1e-3;
+
+/**
+ * The voltage that was found, or else the width, where the typed values fix it only weakly. Each typed value is taken
+ * TYPED_ERROR larger, and the slopes of the table say how far the other one then moves. `pair` are the two values that
+ * set the transistor at its place, and `found.by` is the one that gives its voltage.
+ */
+function weaklyFixed(
+  table: DeviceTable,
+  { at, result }: Fit,
+  values: Typed['values'],
+  pair: Readonly<Record<string, number>>,
+  found?: FiveValues['found'],
+): WeakValue | undefined {
+  /** The same transistor with other values, or none where the table ends. */
+  const sized = (place: Place, stated: typeof pair): Fit | undefined => {
+    const slice = sliceAt(table, place);
+    try {
+      const query = { table: slice, L: place[LENGTH_AXIS], ...stated, near: result.vgs };
+      return { at: place, slice, result: sizeDevice(query) };
+    } catch (e) {
+      if (e instanceof LookupError) return undefined;
+      throw e;
+    }
+  };
+  const own = Object.entries(values).filter(([q]) => q in at || q in pair);
+  /** How far each of these values moves something, where `moveIn` reads it from the transistor with the larger one. */
+  const movesOf = (moveIn: (fit: Fit) => number): MoveBy[] =>
+    own.flatMap(([typed, v]) => {
+      const larger = { [typed]: v * (1 + TYPED_ERROR) };
+      const fit =
+        typed in at ? sized({ ...at, ...larger }, pair) : sized(at, { ...pair, ...larger });
+      const isVoltage = axisUnit(typed) === 'V';
+      return fit
+        ? [{ typed, by: moveIn(fit), ...(isVoltage && { own: TYPED_ERROR * Math.abs(v) }) }]
+        : [];
+    });
+
+  if (found && found.axis !== LENGTH_AXIS) {
+    const { axis, by } = found;
+    const here = valueIn({ at, result } as Fit, by)!;
+    const beside = [-STEP, STEP].flatMap((d) => {
+      const read = sized({ ...at, [axis]: at[axis] + d }, pair);
+      const v = read && valueIn(read, by);
+      return v === undefined ? [] : [{ d, v }];
+    });
+    const [low, high] = beside.length > 1 ? beside : [{ d: 0, v: here }, ...beside];
+    const slope = high && (high.v - low.v) / (high.d - low.d);
+    if (!slope) return undefined;
+    const moves = movesOf((fit) => (here - valueIn(fit, by)!) / slope);
+    return weakFrom({ name: axis, of: { node: axis }, value: at[axis], isOpen: true }, [
+      ...moves,
+      { typed: by, by: (TYPED_ERROR * here) / slope },
+    ]);
+  }
+  if ('W' in values || result.steep || givesWidth(Object.keys(pair)) === undefined)
+    return undefined;
+  return weakFrom(
+    { name: 'W', of: { transistor: 'W' }, value: result.W, isOpen: true },
+    movesOf((fit) => Math.log(fit.result.W / result.W)),
+  );
 }
 
 /** How near a transistor has to be to each typed value, where its length or a voltage was found [relative]. */

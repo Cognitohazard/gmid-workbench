@@ -3,9 +3,9 @@
 //
 // A text whose name ends in `Html` is safe for {@html}, and every other one is plain.
 
-import { placeWords, sheetFile, shortList } from '@gmid/mostab-core';
+import { andList, kclLine, lineText, placeWords, sheetFile, shortList } from '@gmid/mostab-core';
 import { idOf, type FieldView, type Fields, type Item } from './filefields';
-import { escapeHtml, qLabel, quantityWords, voltageHtml } from './labels';
+import { escapeHtml, nodeName, qLabel, quantityWords, voltageHtml } from './labels';
 
 const { FINGER, at, pathOf, statedAt } = sheetFile;
 
@@ -63,6 +63,21 @@ export const passedHtml = (param: string): string =>
 export const distinct = (items: readonly Item[]): Item[] => [
   ...new Map(items.map((item) => [`${item.quantityHtml} ${item.nameHtml}`, item])).values(),
 ];
+
+/** Why a statement is one too many. The current balance of a node gives the value, or the other
+ *  statements do. */
+export function givenBy(
+  what: string,
+  balances: readonly string[],
+  others: readonly string[],
+): string {
+  if (balances.length || !others.length) {
+    const law = kclLine(balances.length === 1 ? nodeName(balances[0]) : undefined);
+    return `${escapeHtml(lineText(law))} already gives ${what}.`;
+  }
+  const by = others.length > 3 ? [...others.slice(0, 2), `${others.length - 2} more`] : others;
+  return `${andList(by)} already ${by.length > 1 ? 'give' : 'gives'} ${what}.`;
+}
 
 /** Items of one quantity, which the line names once. */
 export interface ItemGroup {

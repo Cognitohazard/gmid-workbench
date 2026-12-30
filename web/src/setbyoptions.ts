@@ -1,10 +1,11 @@
 // The quantities that can set a transistor in the Design tab, and why the sheet gives some of them already.
 
-import { quantitiesIn, sheetFile, widthInvariant } from '@gmid/mostab-core';
+import { quantitiesIn, sheetFile, widthInvariant, type AnyTable } from '@gmid/mostab-core';
 import { Fields } from './filefields';
-import { distinct, inWords, itemOf } from './fileitems';
-import { givenBy, type TransistorRow } from './filerows';
+import { distinct, givenBy, inWords, itemOf } from './fileitems';
+import type { TransistorRow } from './filerows';
 import { quantityWords } from './labels';
+import { nameIn, quantityOptions, type QuantityOption, type UsualOf } from './quantities';
 
 const { at, statedAt } = sheetFile;
 
@@ -78,4 +79,27 @@ export function setByOptions(
         givenHtml: givenBy(quantityWords(q), conflict.balances, by.map(inWords)),
       };
     });
+}
+
+const regionOf = ({ entry }: Pick<TransistorRow, 'entry'>): UsualOf =>
+  entry.region === 'triode' ? 'triode' : 'saturation';
+
+/** The name of a quantity in the row of a transistor, as safe HTML. */
+export const nameInRow = (row: Pick<TransistorRow, 'entry'>, q: string): string =>
+  nameIn(q, regionOf(row));
+
+/** The list that opens at `quantity` in the row of a transistor, whose table is `table`. */
+export function setByList(
+  pair: Pair,
+  row: TransistorRow,
+  quantity: string,
+  table: AnyTable | undefined,
+): (QuantityOption & { readonly unavailableHtml?: string })[] {
+  const all = quantityOptions(table, regionOf(row));
+  const listed = new Map(all.map((o) => [o.value, o]));
+  return setByOptions(pair, row, quantity, [...listed.keys()]).map((o) => ({
+    ...{ value: o.quantity, label: o.quantity, nameHtml: nameInRow(row, o.quantity) },
+    ...listed.get(o.quantity),
+    unavailableHtml: o.givenHtml,
+  }));
 }

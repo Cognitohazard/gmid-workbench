@@ -12,7 +12,7 @@
   }: {
     hint: RowHint;
     /** Opens the field that states the loop around a node. */
-    onFeedback: (node: string) => void;
+    onFeedback?: (node: string) => void;
     /** Types the value of the row in place of this typed one. */
     onInPlace: (typed: string) => void;
   } = $props();
@@ -32,7 +32,7 @@
       type="button"
       class="link"
       data-add-feedback
-      onclick={() => onFeedback(hint.feedback!)}>{FEEDBACK_LINK}</button
+      onclick={() => onFeedback?.(hint.feedback!)}>{FEEDBACK_LINK}</button
     >.{/if}
   {#each hint.inPlace?.parts ?? [] as { html, typed }, k (k)}{#if typed === undefined}{@html html}{:else}<button
         type="button"

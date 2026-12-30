@@ -62,6 +62,7 @@ import {
   type Limit,
   type Problem,
 } from './fivevalues';
+import { weakHint, type RowHint } from './hints';
 import { axisUnit, qLabel } from './labels';
 import { lengthNote, storedLengths } from './lengthnote';
 import { isGivenBy } from './quantities';
@@ -443,6 +444,19 @@ export function createSizing(o: {
     if (q !== GM_ID) return [];
     const free = five.pair.filter(widthInvariant);
     return free.length ? free : five.pair;
+  }
+
+  /** What the row of a value that the typed ones fix only weakly says. A length or a voltage stays typed. */
+  function hintAt(q: string): RowHint | undefined {
+    const weak = five?.weak;
+    return weak?.name === q ? weakHint(weak, (_, by) => !axes.includes(by)) : undefined;
+  }
+  /** Types the present number of a quantity in place of another typed one. */
+  function typeInPlace(q: string, by: string): void {
+    const v = axes.includes(q) ? undefined : result?.quantities[q];
+    if (axes.includes(q)) released = released.filter((a) => a !== q);
+    else if (v !== undefined) text[q] = valueInField(q, v);
+    text[by] = '';
   }
 
   // ── The size.
@@ -1029,6 +1043,8 @@ export function createSizing(o: {
       return toSet;
     },
     settersOf,
+    hintAt,
+    typeInPlace,
     isPlaced,
     /** The transistors that have the typed values beside the used one, and the words about them. */
     get others() {

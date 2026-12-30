@@ -57,7 +57,7 @@
     isInHead?: boolean;
     /** Whether typed letters shorten the list, for one that is too long to read. */
     hasFilter?: boolean;
-    /** Whether the closed list is only words, as `+ quantity` is. */
+    /** Whether the closed list is only words, as `+ quantity` is. The open one is as wide as its place. */
     isLink?: boolean;
     onPick: (v: string) => void; // receives an option value, or '__custom__' for the escape hatch
   } = $props();
@@ -176,6 +176,7 @@
 <span
   class="qpick"
   class:wide={isWide}
+  class:inline={isLink}
   class:head={isInHead}
   bind:this={root}
   data-value={value}
@@ -415,7 +416,11 @@
     background: var(--field);
     border-bottom-width: 2px;
   }
-  .wide .qmenu {
+  .inline {
+    display: flex;
+  }
+  .wide .qmenu,
+  .inline .qmenu {
     right: 0;
     min-width: 0;
   }
@@ -423,6 +428,10 @@
   .wide .qopt {
     flex-wrap: wrap;
     justify-content: space-between;
+    white-space: normal;
+  }
+  .inline .qopt {
+    flex-wrap: wrap;
     white-space: normal;
   }
   .head,
