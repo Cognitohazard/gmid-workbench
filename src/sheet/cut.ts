@@ -335,8 +335,8 @@ class Cutter {
     return { box, values, error: this.#errorIn(this.#readAt(values)) };
   }
 
-  /** The only solution in some ranges. They are as wide as the rounding of a solve can be at most, so one step along the
-   *  slopes of the sums from their middle comes closer to it. */
+  /** The only solution in some ranges. They are as wide as the rounding of a solve as a rule, so one step along the
+   *  slopes of the sums from their middle comes closer to it. More steps follow where the ranges are still wide. */
   solutionIn(box: Box): Pick<Solution, 'values' | 'error'> {
     const { values: middle, error } = this.at(box);
     const lines = this.#linesIn(middle, middle, new Float64Array(middle.length));
@@ -350,7 +350,9 @@ class Cutter {
     );
     const isInside = values.every((v, x) => v >= box.low[x] - AROUND && v <= box.high[x] + AROUND);
     const to = this.#errorIn(this.#readAt(values));
-    return isInside && to <= error ? { values, error: to } : { values: middle, error };
+    const at = isInside && to <= error ? { values, error: to } : { values: middle, error };
+    if (at.error <= SOLVED) return at;
+    return this.stepsFrom(at.values, { boxes: [box], around: box, margin: AROUND }).solution ?? at;
   }
 
   /**

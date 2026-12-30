@@ -3,10 +3,10 @@
 // conditions of a sheet read them (conditions.ts). Pure; zero DOM.
 
 import { CONSTANTS, thermalScalars } from '../constants';
-import { derivedForm, metaScalars, tableHolds, widthInvariant } from '../derive';
+import { derivedForm, metaScalars, tableHolds, widthInvariant, widthPower } from '../derive';
 import { parse, type ExprNode } from '../expr';
 import { givesWidth } from '../lookup';
-import { BASE_KEYS, PER_WIDTH_KEYS } from '../namespace';
+import { BASE_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import { currentLimits, currentOver, readAs, waysOf } from './currentspan';
 import type { Limits } from './cut';
@@ -438,34 +438,34 @@ export class DeviceSpans {
     const holds = tableHolds(dev.table.grid, metaScalars(dev.table.meta));
     const scalars = metaScalars(dev.table.meta);
     const known = new Map<string, Tilted>();
+    /** A quantity at the width of the table. */
     const read = (q: string): Tilted => {
       let at = known.get(q);
       if (at) return at;
       if (VOLTAGES.has(q)) at = this.values.value(`d:${dev.path}${q}`, r);
       else if (q === 'gm_id') at = this.column(dev, dev.by?.quantity === q ? 'gm/id' : 'gm:id', r);
-      else if (q === 'id' && dev.either)
-        at = product(this.values.value(`d:${dev.path}W`, r), this.#signedCurrent(dev, r));
       else if (q === 'id_w' && dev.either) at = this.#signedCurrent(dev, r);
       else if (q === 'id')
-        at = exp(sum(this.lnCurrent(dev, r), this.values.ln(`d:${dev.path}W`, r)));
+        at = product(
+          dev.either ? this.#signedCurrent(dev, r) : exp(this.lnCurrent(dev, r)),
+          pointSpan(dev.W0) as Tilted,
+        );
       else {
         const hasColumn = dev.table.grid.quantities.has(q);
         const form = hasColumn && BASE_KEYS.has(q) ? undefined : derivedForm(q, holds);
         if (form) at = spanOf<Tilted>(parse(form.compiled.src), read, true);
-        else if (hasColumn) {
-          at = this.column(dev, q, r);
-          if (PER_WIDTH_KEYS.has(q))
-            at = product(
-              at,
-              product(this.values.value(`d:${dev.path}W`, r), pointSpan(1 / dev.W0) as Tilted),
-            );
-        } else if (Object.hasOwn(scalars, q)) at = pointSpan(scalars[q]);
+        else if (hasColumn) at = this.column(dev, q, r);
+        else if (Object.hasOwn(scalars, q)) at = pointSpan(scalars[q]);
+        else if (Object.hasOwn(CONSTANTS, q)) at = pointSpan(CONSTANTS[q]);
         else return stop(`${dev.path}${q} has no column`);
       }
       known.set(q, at);
       return at;
     };
-    return read(name);
+    const by = widthPower(name) ?? 0;
+    if (!by) return read(name);
+    const size = sum(this.values.ln(`d:${dev.path}W`, r), pointSpan(-Math.log(dev.W0)) as Tilted);
+    return product(read(name), exp(product(size, pointSpan(by) as Tilted)));
   }
 }
 

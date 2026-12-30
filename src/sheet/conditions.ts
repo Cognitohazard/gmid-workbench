@@ -12,8 +12,8 @@
 // relations are the conditions on them. Each one is a sum that is zero at a solution. Pure; zero DOM.
 
 import { parse, type ExprNode } from '../expr';
-import { widthInvariant } from '../derive';
-import { BASE_KEYS, FINGERS, PER_WIDTH_KEYS } from '../namespace';
+import { widthInvariant, widthPower } from '../derive';
+import { FINGERS, PER_WIDTH_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import { asStated, type Circuit } from './circuit';
 import type { OpenValue, Problem, Sum, Term, Terms } from './cut';
@@ -121,7 +121,7 @@ const ROUNDING = 1e-9;
 const FOUND_TO = 1e-5;
 
 /** The quantities of a transistor that are positive while it conducts. */
-const POSITIVE: ReadonlySet<string> = new Set(['id', 'W', 'gm', 'gds', 'gm_id', 'id_w', 'gm_gds']);
+const POSITIVE: ReadonlySet<string> = new Set(['id', 'W', 'gm', 'gds', 'gm_id', 'id_w']);
 
 /** A product of powers, as a line of logarithms: `k` and `of` times each logarithm. */
 interface Logs {
@@ -180,10 +180,7 @@ const tablesIn = ({ quantities, idle }: Relations): Relation[] =>
   [...quantities].flatMap(([lv, all]) => {
     const of = (q: string): string => `d:${lv.path}${q}`;
     const isIdle = idle.has(lv);
-    const read = new Set([...all].flatMap((q) => (q === 'gm_gds' ? [q, 'gm', 'gds'] : [q])));
-    return [...read].flatMap((q): Relation[] => {
-      if (q === 'gm_gds')
-        return [{ id: `t:${of(q)}`, reads: [q, 'gm', 'gds'].map(of), gives: [of(q)] }];
+    return [...all].flatMap((q): Relation[] => {
       if (q !== 'id' && COORDINATES.includes(q)) return [];
       const grows = widthInvariant(q) ? [] : ['W'];
       const gives = q === 'gm' && !isIdle ? ['gm', 'gm_id', 'id'] : [q, ...grows];
@@ -622,7 +619,7 @@ class Writer {
     };
     const products = new Map<Row, Logs>();
     const productIn = ({ r, form }: Row): Logs | undefined => {
-      const table = /^t:(d:(.*?))(gm|id_w|vstar|gm_gds)$/.exec(r.id);
+      const table = /^t:(d:(.*?))(gm|id_w|vstar)$/.exec(r.id);
       const id = (q: string) => `${table![1]}${q}`;
       const of = (...powers: [string, number][]): Logs => this.#ratioOf(powers);
       const [, level, read] = /^t:d:(.*?)(id|gm_id)$/.exec(r.id) ?? [];
@@ -647,7 +644,6 @@ class Writer {
         return { ...all, k: all.k - (v.value[0] + v.value[1]) / 2 };
       }
       if (table?.[3] === 'gm') return of([id('gm'), 1], [id('gm_id'), -1], [id('id'), -1]);
-      if (table?.[3] === 'gm_gds') return of([id('gm_gds'), 1], [id('gds'), 1], [id('gm'), -1]);
       if (table?.[3] === 'id_w') return of([id('id_w'), 1], [id('W'), 1], [id('id'), -1]);
       if (table?.[3] === 'vstar' && this.#placing(table[2])?.quantity !== 'vstar') {
         const all = of([id('vstar'), 1], [id('gm_id'), 1]);
@@ -778,8 +774,7 @@ class Writer {
       const reads = [
         ...this.#readsOf(dev.volts),
         ...(beside === undefined ? [] : [`d:${of}${beside}`]),
-        ...(PER_WIDTH_KEYS.has(name) || !isIntrinsic(name) ? [W] : []),
-        ...(isIntrinsic(name) || BASE_KEYS.has(name) || dev.either ? [] : [`d:${of}id`]),
+        ...(widthPower(name) ? [W] : []),
       ];
       const isColumn =
         !dev.either &&
@@ -1402,10 +1397,6 @@ const hasOpaque = (form: Poly): boolean => [...form.keys()].flatMap(factorsOf).s
 /** What a voltage source says of its nodes: the voltage between them, without its value. */
 const nodesIn = (form: Poly): Poly =>
   new Map([...form].filter(([x]) => partsOf(x).kind === 'node'));
-
-/** The quantities of a transistor that hold for any W and current. */
-const isIntrinsic = (name: string): boolean =>
-  name === 'gm_id' || name === 'vdsat' || name === 'vth';
 
 /** A product as a line of logarithms, or undefined where a factor is no unknown. */
 function powersOf(m: string, c: number): Logs | undefined {

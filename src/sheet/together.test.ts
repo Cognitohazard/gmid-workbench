@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { withColumns } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { compileExpr, evalColumn } from '../derive';
+import { sizeDevice } from '../device';
 import { numbersOf } from '../grid/column';
+import { fixTable } from '../series';
 import { lineText, verdictReason } from './describe';
 import { evaluateSheet } from './eval';
 import { linesOfFile } from './file/file.fixtures';
@@ -408,5 +410,48 @@ describe('a gm and a gds that set the width and the gate voltage', () => {
     expect(warnings.map(({ message }) => message.replace(/\s/g, ' ')).join()).toContain(
       'gds of transistor M1 is 1 µS. At L = 500 nm and this gm the table has at least 1.68 µS',
     );
+  });
+});
+
+describe('a ratio and a gm or a gds of a transistor with a current source', () => {
+  // The two columns move with the drain voltage, as those of a real transistor do.
+  const bent = withColumns(
+    narrow,
+    Object.fromEntries(
+      [
+        ['cgd', 'cgg*0.4*exp(-vds/0.15)'],
+        ['gmb', 'gm*(0.2 + 0.05*vds)'],
+      ].map(([key, expr]) => [key, evalColumn(narrow.grid, compileExpr(expr))]),
+    ),
+  );
+  const [L, W] = [5e-7, 5e-6];
+  const known = sizeDevice({ table: fixTable(bent, { vds: 0.25, vsb: 0 }), L, W, vgs: 0.7 });
+  const { id, ...has } = known.quantities;
+
+  it.each(
+    ['ft', 'gm_cgd', 'cgd_cgg', 'gmb_gm', 'av0_ft', 'ft_eff', 'svth'].flatMap((q) => [
+      [q, 'gm'],
+      [q, 'gds'],
+    ]),
+  )('%s and %s give its drain and gate voltages', (...pair) => {
+    const M1 = {
+      ...wired('M1', 'n', 'd g gnd gnd'),
+      ...{ L, region: 'none' as const },
+      ...Object.fromEntries(pair.map((q) => [q, has[q]])),
+    };
+    const I1 = {
+      name: 'I1',
+      kind: 'I' as const,
+      between: ['vdd', 'd'] as [string, string],
+      value: id,
+    };
+    const imposed = { vdd: 1.8, g: 'find' };
+    const { values, verdict } = evaluateSheet(
+      linesOfFile({ formatVersion: 3, title: 't', imposed, transistors: [M1], elements: [I1] }),
+      bent,
+    );
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.M1__id / id).toBeCloseTo(1, 6);
+    for (const q of pair) expect(values[`M1__${q}`] / has[q]).toBeCloseTo(1, 6);
   });
 });
