@@ -689,7 +689,7 @@ describe('a circuit with several operating points', () => {
       const { cause } = open;
       if (cause.kind !== 'several-points' || !cause.data.near) throw new Error(cause.kind);
       expect(textIn(nearPointText({ ...cause.data, near: cause.data.near }))).toBe(
-        'at another operating point, V(a) = 1.2 V',
+        'another operating point, V(a) = 1.2 V',
       );
       expect(noPointLine(verdict)).toBeUndefined();
       const both = compared(

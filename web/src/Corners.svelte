@@ -33,8 +33,8 @@
     type OtherMiss,
     type PointMargin,
     isTypedMiss,
-    typedName,
-    typedTexts,
+    briefLine,
+    briefOf,
   } from '@gmid/mostab-core';
   import { noiseLine } from './approx';
   import type { Calculation } from './calculationHost.svelte';
@@ -48,7 +48,7 @@
   import { CONTROL_HELP } from './help';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import { escapeHtml } from './labels';
-  import MissValues from './MissValues.svelte';
+  import BriefValues from './BriefValues.svelte';
   import {
     marksIn,
     SAME_WIDTH,
@@ -92,9 +92,9 @@
   const { waiting, shownSheet, rrCut, runs, refRun, refKey, result } = $derived(calculation);
   const { multi, holding, agg } = $derived(calculation);
   const { missingDevices, missingTypes } = $derived(tables);
-  const { ofWidth, endName, ownLines, pointText, checkIdText, markLine, withinAt } =
+  const { ofWidth, endName, ownLines, pointText, checkIdText, withMarks, withinAt } =
     $derived(words);
-  const { missMarks, missAt, saidAtField, sizedWords, unitOf } = $derived(words);
+  const { briefOfMiss, missMarks, missAt, saidAtField, sizedWords, unitOf } = $derived(words);
   const { unfound, endNames } = $derived(words);
   const { reasonLines } = $derived(verdict);
   /** The lines of the sheet, as it is written. */
@@ -227,11 +227,10 @@
     ];
   };
   /** What another operating point misses: a requirement with its margin, or a typed value. */
-  const otherMissText = ({ ref, fails }: OtherMiss): string => {
-    if (!isTypedMiss(ref)) return `${checkIdText(keyOf(ref))} ${checkMarginText(fails)}`;
-    const { value, typed } = typedTexts(fails);
-    return `${lineText(typedName(ref))} ${value} / typed ${typed}`;
-  };
+  const otherMissText = ({ ref, fails }: OtherMiss): string =>
+    isTypedMiss(ref)
+      ? lineText(briefLine(briefOf({ kind: 'fails', data: fails }, ref)!))
+      : `${checkIdText(keyOf(ref))} ${checkMarginText(fails)}`;
   /** How many operating points the circuit has at a condition, where it has several. */
   const operatingPointsAt = ({ result }: ConditionRun): number | undefined =>
     result?.operatingPoints?.points.length;
@@ -323,7 +322,7 @@
     refKey && { key: refKey, rangeEnd: e.name };
   /** The reason line of a range end, with the marks of the values it quotes. */
   const endLine = (e: RangeEndReport, l: Line): MarkedLine =>
-    markLine(l, endPoint(e), `end:${e.name}`);
+    withMarks(l, endPoint(e), `end:${e.name}`);
   /** The notes of the axes that each corner sits on. */
   const rangeEndNote = $derived.by(() => {
     const axisNote = new Map((cfg.operatingAxes ?? []).map((a) => [a.param, a.note]));
@@ -395,7 +394,14 @@
       text={checkLabelOf(shownSheet, id)}
       {words}
       {links}
-    />{SAME_WIDTH}{:else}<MissValues miss={m} {marks} {words} {links} />{/if}
+    />{SAME_WIDTH}{:else}<BriefValues
+      brief={briefOfMiss(m)}
+      check={id}
+      {marks}
+      isAdvisory={!m.critical}
+      {words}
+      {links}
+    />{/if}
 {/snippet}
 
 <!-- What follows a margin that is smaller than its table error. -->

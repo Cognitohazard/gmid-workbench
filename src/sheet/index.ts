@@ -101,7 +101,7 @@ export {
   withVerdict,
   type EvaluateOptions,
 } from './eval';
-export { MARGIN_PCT_CAP, typedTexts } from './quantity';
+export { MARGIN_PCT_CAP } from './quantity';
 export { MARGIN_SNAP_REL } from '../constants';
 export type { BindingNamer, DeviceResolver } from './circuit';
 export { namedBindings, type NamedBinding } from './devices';

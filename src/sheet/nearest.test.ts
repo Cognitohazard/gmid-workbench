@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { groupDevices, missedChecks, runConditions } from '../corners';
 import { signedMirrorDemo } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { failsBrief, lineText, noPointLine, textOf } from './describe';
+import { briefLine, briefOf, lineText, noPointLine, textOf } from './describe';
 import { evaluateSheet } from './eval';
 import type { FileElement, FileSheet } from './file';
 import { wired } from './file/circuits.fixtures';
@@ -92,7 +92,7 @@ describe('a requirement beside a required voltage that is just missed', () => {
     expect(said).toContain(
       'The circuit gives V(out) down to 0.2154 V. The table error allows 0.2152 V.',
     );
-    const brief = lineText(failsBrief(failsOf(gm2)!, gm2, () => '')).replaceAll('\u00a0', ' ');
+    const brief = lineText(briefLine(briefOf(gm2.cause, gm2)!)).replaceAll('\u00a0', ' ');
     expect(brief).toContain('at V(out) = 0.2154 V');
     expect(missedChecks(runs).map((m) => m.ref.name)).toEqual(['gm2']);
     // The number is none of the design, so its check has none.

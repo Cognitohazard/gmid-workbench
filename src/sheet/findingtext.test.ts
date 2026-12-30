@@ -11,6 +11,7 @@ import type { FileSheet } from './file';
 import { amplifier, linesOfFile, searching, sought } from './file/file.fixtures';
 import { evaluateSheet, runSheet, tellsFinding } from './index';
 import {
+  briefLine,
   describe as describeItem,
   findingLines,
   fixOf,
@@ -608,5 +609,34 @@ describe('the reason of a verdict', () => {
     expect(detail[0]).toMatch(
       /^gm_gds of transistor M1 is .+, and gain in block X1 requires at least 100 V\/V\.$/,
     );
+  });
+});
+
+describe('a requirement that fails, as values', () => {
+  /** The line of the requirement `A >= least`, where A is `value`. */
+  const lineOf = (value: number, least: number): string | undefined => {
+    const res = evaluateSheet(
+      linesOfFile({
+        formatVersion: 3,
+        title: 'one requirement',
+        params: [{ name: 'A', owner: 'choice', value, unit: 'V' }],
+        checks: [{ id: 'floor', kind: 'critical', lhs: 'A', op: '>=', rhs: least }],
+      }),
+      table,
+    );
+    const { brief } = describeItem(res.items!.find((i) => i.name === 'floor')!) ?? {};
+    return brief && lineText(briefLine(brief));
+  };
+
+  it('has the value, the limit and the difference', () => {
+    expect(lineOf(0.5, 1)).toBe('floor 0.5\u00a0V\u00a0/\u00a01\u00a0V\u00a0\u221250\u00a0%');
+  });
+
+  it('has no percentage of a limit of zero', () => {
+    expect(lineOf(-0.1, 0)).toBe('floor \u22120.1\u00a0V\u00a0/\u00a00\u00a0V');
+  });
+
+  it('is not there where the requirement holds', () => {
+    expect(lineOf(2, 1)).toBeUndefined();
   });
 });

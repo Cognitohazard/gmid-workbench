@@ -103,7 +103,7 @@ export function verdictWords(o: {
   const { sheetVerdict, shownVerdict, isComparing } = $derived(o.calculation);
   const { missingDevices, missingTypes, unchosenTypes, toCorrect } = $derived(tables);
   const { missed, headrooms, findWords, unfound, unfoundText } = $derived(words);
-  const { endName, worstAt, pointLines, reasonOf, untoldAtField, markLine } = words;
+  const { endName, worstAt, pointLines, reasonOf, untoldAtField, withMarks } = words;
   const { missMarks, sharedRowOf } = words;
 
   /** The operating points that the line under the title speaks of. */
@@ -326,7 +326,7 @@ export function verdictWords(o: {
   /** What the line says in words after the verdict and its place, and what opens from its "why". */
   const verdictParts = $derived.by((): Record<'lead' | 'rest', readonly MarkedLine[]> => {
     const marked = (lines: readonly Line[], at: ErrorPoint | undefined, place: string) =>
-      lines.map((l, k) => markLine(l, at, `verdict:${place}.${k}`));
+      lines.map((l, k) => withMarks(l, at, `verdict:${place}.${k}`));
     const home = homeRun && { key: homeRun.key };
     if (byValues || isStopped)
       return {
