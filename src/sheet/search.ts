@@ -1088,12 +1088,16 @@ function searchStaged(ctx: SolveContext, given: Unknown, how: How): Found {
     if (first?.ok || (first && outOfBudget(first.failure))) return first;
   }
   if (u.range.from !== 'wiring') return searchTyped(ctx, u, how);
-  if (u.range.author) {
-    const first = search(ctx, u, how);
-    const [wlo, whi] = u.beyond ?? u.range.range;
+  const { author, range } = u.range;
+  let first: Found | undefined;
+  if (author) {
+    first = search(ctx, u, how);
+    const [wlo, whi] = u.beyond ?? range;
     if (first.ok ? first.x >= wlo && first.x <= whi : outOfBudget(first.failure)) return first;
   }
-  return searchPhysical(ctx, u, u.range.range, how);
+  // Where the author's range is the whole one, as the limit of an input is, its search is not repeated.
+  const isWhole = u.lo === range[0] && u.hi === range[1];
+  return searchPhysical(ctx, u, range, how, isWhole ? first : undefined);
 }
 
 /** Whether a search can go on beyond the range that it runs over first: the table holds more values, or nothing in the
@@ -1182,11 +1186,17 @@ function withBetween(c: Cause, between: readonly SearchEnd[]): Cause {
  * finds nothing, or a root with a transistor outside its region, looks again in the parts of the range
  * (rootParts): first where no transistor is shown to be outside its region, and then elsewhere, from the
  * low end up. This is for the design point, and not for a member of a group, which is searched again with
- * other values beside it.
+ * other values beside it. `first` is what a search of this whole range found already.
  */
-function searchPhysical(ctx: SolveContext, u: Unknown, range: Range, how: How): Found {
+function searchPhysical(
+  ctx: SolveContext,
+  u: Unknown,
+  range: Range,
+  how: How,
+  first?: Found,
+): Found {
   const over = ([lo, hi]: Range): Found => search(ctx, { ...u, lo, hi }, how);
-  const whole = over(range);
+  const whole = first ?? over(range);
   const { also, nest, inside } = how;
   if (ctx.run.options.cornerCheck || inside || (also.length && !nest)) return whole;
   if (whole.ok ? inRegions(ctx, u, nest, whole) : outOfBudget(whole.failure)) return whole;
@@ -2695,7 +2705,8 @@ export const steppedWith = (
     return misses.every(Number.isFinite) ? misses : undefined;
   },
   holdsIn: (pass) => all.every((u) => isMetAt({ settings }, u, pass)),
-  ranges: all.map((u) => u.range.range),
+  // An input that was found outside its limit is still there on almost the same sheet.
+  ranges: all.map(({ beyond, range }) => beyond ?? range.range),
   tolerance: (x, i) => tolAt(all[i], x, settings.solveTolRel),
 });
 

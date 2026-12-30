@@ -334,6 +334,19 @@ describe('an input that a requirement sets', () => {
     expect(line(below)).toBe('no V_in found above 0.5 V');
   });
 
+  it('is missed where a typed minimum lies above the supply, because no voltage meets both', () => {
+    const res = run(
+      one({ 'M1.gm': 1e-4 }, 0.8, {
+        params: [{ name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range: { min: 0.9 } }],
+        imposed: { vdd: 0.8, in: 'V_in' },
+      }),
+    );
+    expect(verdictOf(res)).toBe('non-compliant');
+    expect(reason(res)).toMatch(
+      /^M1\.gm = 100 µS needs V_in = .* but its range starts at 0\.9 V\.$/,
+    );
+  });
+
   it('is searched as far as the tables go where one end of its limit is stated', () => {
     // The highest typed voltage is 0.9 V.
     const res = stated({ min: 0.6 }, '(V(in) - 0.5)*(V(in) - 1.1)', 0.9);
@@ -351,30 +364,46 @@ describe('an input that a requirement sets', () => {
     );
   });
 
-  it('is borderline where the errors of two tables together give a voltage inside', () => {
+  describe('with the errors of two tables', () => {
     const [first, second] = [rough('first'), rough('second')];
     const resolve = Object.assign((name?: string) => (name === 'second' ? second : first), {
       byPolarity: () => ['first'],
       nameOf: (name: string) => name,
     });
-    // K has its lowest value inside the limit at 0.375 V, and falls again above the supply.
-    const sheet = (K: number): FileSheet => ({
-      ...one({ K }, 0.6),
-      transistors: [
-        { ...wired('M1', 'n', 'vdd in gnd gnd'), L: 5e-7, W: 5e-6 },
-        { ...wired('M2', 'n', 'vdd in gnd gnd'), device: 'second', L: 5e-7, W: 5e-6 },
-      ],
-      equations: [{ name: 'K', expr: '2 + 1000*(M1.gm + M2.gm) - 3*V(in)^2 - (1.1*V(in))^60' }],
+    /** Two transistors with a table each, whose gates are at the node `gate`. */
+    const at = (gate: string, K: number, expr: string): SheetResult => {
+      const sheet = one({ K }, 0.6, {
+        imposed: { vdd: 0.6, bias: 0.5, in: 'find' },
+        transistors: [
+          { ...wired('M1', 'n', `vdd ${gate} gnd gnd`), L: 5e-7, W: 5e-6 },
+          { ...wired('M2', 'n', `vdd ${gate} gnd gnd`), device: 'second', L: 5e-7, W: 5e-6 },
+          { ...wired('M3', 'n', 'vdd in gnd gnd'), L: 5e-7, W: 1e-6, region: 'none' },
+        ],
+        equations: [{ name: 'K', expr }],
+      });
+      return runConditions(linesOfFile(sheet), first, first.keys, resolve)[0].result!;
+    };
+
+    it('is borderline where they give a voltage inside only together', () => {
+      // K has its lowest value inside the limit at 0.375 V, and falls again above the supply.
+      const expr = '2 + 1000*(M1.gm + M2.gm) - 3*V(in)^2 - (1.1*V(in))^60';
+      const near = at('in', 1.59, expr);
+      expect(inputOf(near, 'V(in)')?.missed).toBe('max');
+      expect(verdictOf(near)).toBe('borderline');
+      expect(lineText(nearProofLine(near.verdict!)).replaceAll('\u00a0', ' ')).toBe(
+        'no V(in) found between 0 V and 0.6 V, but the table error allows one',
+      );
+      expect(verdictOf(at('in', 1.5, expr))).toBe('non-compliant');
     });
-    const at = (K: number): SheetResult =>
-      runConditions(linesOfFile(sheet(K)), first, first.keys, resolve)[0].result!;
-    const near = at(1.59);
-    expect(inputOf(near, 'V(in)')?.missed).toBe('max');
-    expect(verdictOf(near)).toBe('borderline');
-    expect(lineText(nearProofLine(near.verdict!)).replaceAll('\u00a0', ' ')).toBe(
-      'no V(in) found between 0 V and 0.6 V, but the table error allows one',
-    );
-    expect(verdictOf(at(1.5))).toBe('non-compliant');
+
+    it('is borderline too where the found voltage itself moves by much less than it misses', () => {
+      // K rises slowly up to the supply, and steeply above 0.8 V.
+      const expr = '1000*(M1.gm + M2.gm) + 0.01*V(in) + (V(in)/0.9)^61';
+      const near = at('bias', 1.2, expr);
+      expect(inputOf(near, 'V(in)')?.volts).toBeCloseTo(0.887, 3);
+      expect(verdictOf(near)).toBe('borderline');
+      expect(verdictOf(at('bias', 2, expr))).toBe('non-compliant');
+    });
   });
 });
 

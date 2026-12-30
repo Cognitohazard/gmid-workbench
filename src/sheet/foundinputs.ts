@@ -59,7 +59,9 @@ export function inputsMissed(
       const p = place.params.find((one) => one.name === name);
       const { volts: at, ...by } = { min, max }[end]!;
       const law = lawBehind(pass.of.circuit, path, name);
-      const { open, searched } = openInLimit?.(path + name, wires[i]) ?? {};
+      // A typed minimum above the supply leaves no voltage inside.
+      const isEmpty = min && max && min.volts > max.volts;
+      const { open, searched } = (!isEmpty && openInLimit?.(path + name, wires[i])) || {};
       const beyond = searched && !(min && max) ? { searched } : {};
       const data = { value: volts, unit: 'V', end, limit: at, ...by, law, equation, ...beyond };
       const limit = { ...(min && { min: min.volts }), ...(max && { max: max.volts }) };
