@@ -806,7 +806,8 @@ export function currentOver(
   if (of.isDiode) forward.whole = currentTable(asked);
   if (isInTable) return (v, out) => forward.within(v[0], v[1], v[2], v[3], v[4], v[5], false, out);
   return (v, out) => {
-    out.low = forward.low(v[0], v[1], v[2], v[3], v[4], v[5], withError);
+    // Without a V_DS, no current flows, also where the table has one.
+    out.low = v[0] > 0 ? forward.low(v[0], v[1], v[2], v[3], v[4], v[5], withError) : 0;
     out.high = forward.high(v[0], v[1], v[2], v[3], v[4], v[5], withError);
   };
 }

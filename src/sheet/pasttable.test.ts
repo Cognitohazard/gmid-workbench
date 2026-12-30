@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateEkvDevice } from '../demo/ekv';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { signedMirrorDemo, withColumns } from '../demo';
+import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
 import { lookup } from '../lookup';
 import type { DeviceTable } from '../types';
 import { describe as wordsOf, findingLines, lineText, standardProblems } from './describe';
@@ -283,6 +283,38 @@ function knownCircuits(count: number): { sheet: LinedSheet; reaches: Reached }[]
   }
   return out;
 }
+
+describe('a table with a current at a V_DS of 0 V', () => {
+  // The transistor has 28.1 µA at 0 V already, and 48.4 µA at 1.8 V, where its table ends.
+  const device = generateDemoDevice({
+    lengths: [L],
+    vgs: { min: 0, max: 1.8, step: 0.02 },
+    vds: { min: 0, max: 1.8, step: 0.1 },
+    vsb: { min: 0, max: 0.9, step: 0.15 },
+  });
+  /** A current source from the supply into the drain of the transistor. */
+  const pulledUp = (vdd: number, current: number): SheetResult =>
+    run(
+      linesOfFile({
+        formatVersion: 3,
+        title: 'A transistor under a current source',
+        imposed: { vdd, in: 0.6 },
+        transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L, W: 2e-6 }],
+        elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: current }],
+      }),
+      device,
+    );
+
+  it.each([1e-6, 2e-5, 2.7e-5])('is not off by its error where %s A is too little', (current) => {
+    const res = pulledUp(2.4, current);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(linesOf(res).join(' ')).toContain('Above 1.8 V, V_DS of transistor M1 is past the end');
+  });
+
+  it('has an operating point where the current is between the two', () => {
+    expect(pulledUp(2.4, 4e-5).values['V(out)']).toBeGreaterThan(0.1);
+  });
+});
 
 describe('a table that ends before the operating point of a circuit', () => {
   const circuits = knownCircuits(20);

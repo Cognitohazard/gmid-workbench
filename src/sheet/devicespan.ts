@@ -343,7 +343,9 @@ export class DeviceSpans {
     const error = this.#errorOver(dev, 'id', around);
     isKnown &&= error !== undefined && (!isLog || out[0] > 0);
     const by = error ?? 0;
+    const jump = this.proof && !dev.either ? this.#jumpOf(dev, around) : 0;
     if (isLog) {
+      isKnown &&= !jump;
       out[0] = Math.log(out[0] / dev.W0) - by;
       out[1] = Math.log(out[1] / dev.W0) + by;
       return isKnown;
@@ -353,6 +355,7 @@ export class DeviceSpans {
       out[i] *= out[i] < 0 ? most : least;
       out[i + 1] *= out[i + 1] < 0 ? least : most;
     }
+    out[0] -= jump;
     return isKnown;
   }
 
@@ -428,24 +431,30 @@ export class DeviceSpans {
       const one = this.column(of, 'id', r);
       return isTurned ? minus(one) : one;
     });
-    const jump = this.#jumpOf(dev, r.around ?? r) * dev.W0;
+    const around = r.around ?? r;
+    const jump =
+      this.#jumpOf(dev, this.volts(dev, around), this.volts({ volts: dev.either!.volts }, around)) *
+      dev.W0;
     const [low, high] = both.value;
     const held = jump ? { ...both, value: [low - jump, high + jump] as Range } : both;
     return product(held, pointSpan(1 / dev.W0) as Tilted);
   }
 
-  /** By how much the current of a transistor can jump where it goes from one way to the other, for each metre of width.
-   *  A table can hold a current at a V_DS of 0 V. The slopes on the two sides say nothing of this jump. */
-  #jumpOf(dev: Device, r: Reading): number {
-    const v = this.volts(dev, r);
-    if (v[0] > 0 || v[1] < 0) return 0;
-    const turned = this.volts({ volts: dev.either!.volts }, r);
-    v[0] = v[1] = turned[0] = turned[1] = 0;
-    // The drain and the source are at one voltage there, so the two ways have the same V_SB and V_GS.
-    for (const i of [2, 4]) {
-      v[i] = turned[i] = Math.max(v[i], turned[i]);
-      v[i + 1] = turned[i + 1] = Math.min(v[i + 1], turned[i + 1]);
-      if (!(v[i] <= v[i + 1])) return 0;
+  /** By how much the current of a transistor can jump at a V_DS of 0 V, for each metre of width. A table can hold a
+   *  current there, although none flows without a V_DS. The slopes say nothing of this jump. For a transistor that can
+   *  conduct both ways, `turned` are the ranges with the drain and the source exchanged. */
+  #jumpOf(dev: Device, volts: Volts3, turned?: Volts3): number {
+    if (volts[0] > 0 || volts[1] < 0) return 0;
+    const v = volts.slice();
+    v[0] = v[1] = 0;
+    if (turned) {
+      turned[0] = turned[1] = 0;
+      // The drain and the source are at one voltage there, so the two ways have the same V_SB and V_GS.
+      for (const i of [2, 4]) {
+        v[i] = turned[i] = Math.max(v[i], turned[i]);
+        v[i + 1] = turned[i + 1] = Math.min(v[i + 1], turned[i + 1]);
+        if (!(v[i] <= v[i + 1])) return 0;
+      }
     }
     const at: Limits = { low: 0, high: 0 };
     this.current(dev, v, turned, at);
