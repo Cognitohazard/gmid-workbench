@@ -220,14 +220,17 @@ const MANY = 64;
  *
  * Everything that a table gave is open again here, with its error. So the voltages that were found before are among
  * the values to find. The direction of a current counts only where the typed values show it. Empty where a param is no
- * node voltage, because only its typed range was tried. With `ranges`, it is the same about these ranges.
+ * node voltage, because only its typed range was tried. With `ranges`, it is the same about these ranges. `most` limits
+ * the readings of each of its searches.
  */
 export function noneTogether(
   ctx: SolveContext,
   names: readonly string[],
   later: readonly string[],
   ranges?: SearchRanges,
+  { most = PROOF.most }: Partial<Pick<CutOptions, 'most'>> = {},
 ): Pick<NoPointData, 'direction' | 'outside' | 'untried' | 'widths'> {
+  const proof = { ...PROOF, most };
   const { circuit } = ctx.run;
   const { members, waits } = groupOf(ctx, names, later);
   if (!ranges && [...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
@@ -273,20 +276,20 @@ export function noneTogether(
     isSized,
     gap: () => gap,
     allows: () => {
-      const all = partsLeft(conditions.problem, PROOF, SOME);
+      const all = partsLeft(conditions.problem, proof, SOME);
       if (!all.parts.length) return all.isAll ? false : undefined;
       // The search showed that the tables as they are hold nothing where each transistor is inside its table and conducts
       // as it is drawn. They can already hold a solution elsewhere.
       const asTheyAre = problemWith(true, false);
       if ('why' in asTheyAre) return undefined;
-      const now = partsLeft(asTheyAre.problem, PROOF, MANY);
+      const now = partsLeft(asTheyAre.problem, proof, MANY);
       outside = outsideAt(devices, now.parts);
       const turned = turnedIn(devices, now.parts);
       if (turned !== undefined) untried = { kind: 'turned', ...turnedAt(circuit.tree, turned) };
       if (outside || untried) return undefined;
       const inside = problemWith(false);
       if ('why' in inside) return undefined;
-      const { parts, isAll } = partsLeft(inside.problem, PROOF, SOME);
+      const { parts, isAll } = partsLeft(inside.problem, proof, SOME);
       if (!parts.length && isAll) outside = outsideAt(devices, all.parts);
       gap = belowFirstStep(devices, parts);
       return parts.length ? true : undefined;

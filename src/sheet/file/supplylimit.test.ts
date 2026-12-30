@@ -7,6 +7,7 @@ import { numbersOf } from '../../grid';
 import type { DeviceTable } from '../../types';
 import { lineText, nearProofLine, noPointLine, runSheet, verdictReason } from '..';
 import { limitText } from '../hinttext';
+import { rangeMissOf } from '../tableerror';
 import type { InputVoltage, SheetResult } from '../types';
 import { wired } from './circuits.fixtures';
 import { linesOfFile } from './file.fixtures';
@@ -21,11 +22,11 @@ const table = generateDemoDevice({
 });
 
 /** A device whose table has few points, so that its error is large. */
-const rough = (name: string) =>
+const rough = (name: string, lengths = [1.8e-7, 3e-7, 8e-7, 1.5e-6]) =>
   groupDevices([
     {
       ...generateDemoDevice({
-        lengths: [1.8e-7, 3e-7, 8e-7, 1.5e-6],
+        lengths,
         vds: { min: 0, max: 1.8, step: 0.3 },
         vsb: { min: 0, max: 1, step: 0.5 },
       }),
@@ -353,6 +354,43 @@ describe('a sheet that names no supply', () => {
   });
 });
 
+describe('an input that misses its limit by less than the error of the table', () => {
+  it.each<[string, Readonly<Record<string, number>>]>([
+    ['a gm/ID and a current', { gm_id: 12, id: 2e-5 }],
+    ['a gm/ID and a gm', { gm_id: 12, gm: 2e-4 }],
+    ['a gm/ID and a width', { gm_id: 12, W: 5e-6 }],
+    ['a width and a current', { W: 5e-6, id: 2e-5 }],
+    ['a width and a gm', { W: 5e-6, gm: 2e-4 }],
+  ])('has the same error in a typed range as at the supply, for %s', (_, sizes) => {
+    const device = rough('dev');
+    const at = (over: Partial<FileSheet>): SheetResult => {
+      const transistors = [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, ...sizes }];
+      const sheet = {
+        formatVersion: 3,
+        title: 'one transistor',
+        transistors,
+        ...over,
+      } as FileSheet;
+      return runConditions(linesOfFile(sheet), device, device.keys, () => device)[0].result!;
+    };
+    const bySupply = (vdd: number) => at({ ...VDD, imposed: { vdd, out: 0.4, in: 'find' } });
+    const volts = inputOf(bySupply(5), 'V(in)')!.volts!;
+    const params: FileSheet['params'] = [
+      { name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range: { max: volts - 1e-3 } },
+    ];
+    const near = [
+      bySupply(volts - 1e-3),
+      at({ params, supplies: [], imposed: { out: 0.4, in: 'V_in' } }),
+    ];
+    expect(near.map(verdictOf)).toEqual(['borderline', 'borderline']);
+    const [first, second] = near.map(
+      (res) => rangeMissOf(res.items!.find(rangeMissOf)!)!.tableError,
+    );
+    expect(first!.error).toBeGreaterThan(0.01);
+    expect(second!.error).toBeCloseTo(first!.error, 9);
+  });
+});
+
 describe('an input that a requirement sets', () => {
   it('is searched above the supply too, and the line names the requirement', () => {
     const res = run(one({ 'M1.gm': 2e-3 }, 0.6));
@@ -435,6 +473,35 @@ describe('an input that a requirement sets', () => {
     );
   });
 
+  describe('where the relation comes close to its target between the ends of the limit', () => {
+    /** K has its lowest value inside the limit near 0.4 V, and falls again above the supply. The error of gm grows
+     *  with V(in), because the table holds no L of 460 nm. */
+    const at = (K: number, slope: number, lengths?: number[]): SheetResult => {
+      const expr = `2 + 1000*M1.gm - ${slope}*V(in) - 5*(1.1*V(in))^60`;
+      const sheet = one({ K }, 0.6, {
+        transistors: [{ ...wired('M1', 'n', 'vdd in gnd gnd'), L: 4.6e-7, W: 1e-5 }],
+        equations: [{ name: 'K', expr }],
+      });
+      const device = rough('dev', lengths);
+      return runConditions(linesOfFile(sheet), device, device.keys, () => device)[0].result!;
+    };
+    const FINE = [1.8e-7, 2.5e-7, 3.5e-7, 4.2e-7, 5e-7, 6e-7, 8e-7, 1.2e-6];
+
+    it('is borderline where the error reaches the miss between two voltages that the proof reads', () => {
+      const near = at(0.949, 3, FINE);
+      expect(verdictOf(near)).toBe('borderline');
+      expect(reason(near)).toMatch(
+        /It is closest at V\(in\) = 0\.\d+ V, .* At V\(in\) = 0\.\d+ V, it misses by .*, and the error of the tables there is up to/,
+      );
+      expect(verdictOf(at(0.94, 3, FINE))).toBe('non-compliant');
+    });
+
+    it('is non-compliant where only a gm below zero gives a solution', () => {
+      expect(verdictOf(at(1.68, 1))).toBe('borderline');
+      expect(verdictOf(at(1.55, 1))).toBe('non-compliant');
+    });
+  });
+
   describe('with the errors of two tables', () => {
     const [first, second] = [rough('first'), rough('second')];
     const resolve = Object.assign((name?: string) => (name === 'second' ? second : first), {
@@ -464,7 +531,7 @@ describe('an input that a requirement sets', () => {
       expect(lineText(nearProofLine(near.verdict!)).replaceAll('\u00a0', ' ')).toBe(
         'no V(in) found between 0 V and 0.6 V, but the table error allows one',
       );
-      expect(verdictOf(at('in', 1.5, expr))).toBe('non-compliant');
+      expect(verdictOf(at('in', 0.8, expr))).toBe('non-compliant');
     });
 
     it('is borderline too where the found voltage itself moves by much less than it misses', () => {
@@ -500,6 +567,33 @@ describe('an input that follows from another value to find', () => {
     const equations = [{ name: 'K', expr: '(V(x) - 0.3)*(V(x) - 0.4)' }];
     const res = run(cascode({ equations, required: { K: 0, 'M1.id': 2e-5 } }));
     expect(verdictOf(res)).toBe('non-compliant');
+  });
+
+  it('is not known where not every combination of the solutions is tried', () => {
+    /** Each of these ratios can be 1 or 2, and each 2 lowers V(x) by 0.05 V. */
+    const over = (names: readonly string[]) =>
+      run(
+        cascode({
+          params: names.map((name) => ({
+            ...{ name, owner: 'choice', value: 'find', unit: '' },
+            range: { min: 0.5, max: 2.5 },
+          })),
+          equations: names.map((name) => ({
+            name: `K${name}`,
+            expr: `(${name} - 1)*(${name} - 2)`,
+          })),
+          required: {
+            ...Object.fromEntries(names.map((name) => [`K${name}`, 0])),
+            ...{ 'V(x)': `0.35 - 0.05*(${names.join(' + ')} - ${names.length})`, 'M1.id': 2e-5 },
+          },
+        }),
+      );
+    expect(verdictOf(over(['A']))).toBe('non-compliant');
+    // Three of them have to be 2. With four ratios, the tool compares no such combination.
+    expect(verdictOf(over(['A', 'B', 'C']))).toBe('compliant');
+    const four = over(['A', 'B', 'C', 'D']);
+    expect(inputOf(four, 'V(cas)')?.missed).toBe('max');
+    expect(verdictOf(four)).toBe('undetermined');
   });
 
   /** A width between 1 µm and `max` gives gm / (200 fF + cgg). The gate voltage follows from it. */

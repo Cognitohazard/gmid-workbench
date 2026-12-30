@@ -1287,13 +1287,15 @@ const givenLines = (d: SearchData): Line[] =>
 
 /** That the tables do not decide a miss, because their own error can be as large, and which transistors
  *  are read between two stored lengths. */
-function tableErrorLines({ relation }: SearchData, r: TableErrorReason): Line[] {
-  const { miss = 0, error, gap, lengths } = r;
+function tableErrorLines(d: SearchData, r: TableErrorReason): Line[] {
+  const { relation } = d;
+  const { miss = 0, at, error, gap, lengths } = r;
   const by = offByText(relation, miss);
+  const where = at === undefined ? undefined : t`${unknownName(d)} = ${quantityText(at, d.unit)}`;
   return [
     gap?.why === 'no-result'
       ? t`It misses by ${by}, but the tool found no value for the error of the tables there.`
-      : missLine(by, error === undefined ? undefined : offByText(relation, error)),
+      : missLine(by, error === undefined ? undefined : offByText(relation, error), where),
     ...noErrorLines(gap),
     ...betweenLengthsLines(lengths),
   ];
@@ -1312,11 +1314,14 @@ export const betweenLengthsLines = (
     return t`${parts} ${devices.length > 1 ? 'have' : 'has'} an L of ${l}, between the stored ${a} and ${b}.`;
   });
 
-/** How far something misses, beside the error of the tables there. */
-const missLine = (by: string, error: string | undefined): Line =>
-  error === undefined
-    ? t`It misses by ${by}, and the error of the tables there can be as large.`
-    : t`It misses by ${by}, and the error of the tables there is up to ${error}.`;
+/** How far something misses, beside the error of the tables there. `where` names the place, where the sentence before
+ *  it is about another one. */
+function missLine(by: string, error: string | undefined, where?: Line): Line {
+  const misses = where ? t`At ${where}, it misses by ${by}` : t`It misses by ${by}`;
+  return error === undefined
+    ? t`${misses}, and the error of the tables there can be as large.`
+    : t`${misses}, and the error of the tables there is up to ${error}.`;
+}
 
 /** How far a relation misses. A relation that is a ratio has it on the logarithm of that ratio. */
 function offByText(relation: SearchData['relation'], by: number): string {

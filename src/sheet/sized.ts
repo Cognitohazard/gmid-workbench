@@ -142,7 +142,11 @@ interface Plan {
   readonly numbered: Set<string>;
   readonly atEnds: SizedFrom['atEnds'][number][];
   readonly typedReads: SizedFrom['typedReads'];
-  readonly inputs: SizedFrom['inputs'][number][];
+  /** The inputs, each with the statement that gave it its voltage. Where a gm/ID or a gm gave it, the width stays,
+   *  and the drain current gives the voltage. `right` is then left out, because it is the current of the design point. */
+  readonly inputs: (FoundInput & {
+    readonly by?: Omit<RequiredSides, 'right'> & { readonly right?: string };
+  })[];
   /** Whether a stated width or length follows from a voltage or a current of the circuit. */
   readonly hasSizeOfPoint: boolean;
   /** The values that move and that each stated size, current or component would follow, if it did not keep
@@ -389,7 +393,14 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
     const [right, left = joinProvide(by?.at?.name ?? '', by?.at?.key ?? '')] = (by?.said ?? [])
       .map(({ expr }) => expr)
       .reverse();
-    plan.inputs.push(by?.at ? { ...input, by: { sheet: by.at.sheet, left, right } } : input);
+    if (!by?.at) {
+      plan.inputs.push(input);
+      continue;
+    }
+    const { sheet: from, list, name: line, key } = by.at;
+    const isOfSize = list === 'transistors' && key !== 'id' && !isVoltage(key);
+    const sides = isOfSize ? { left: joinProvide(line, 'id') } : { left, right };
+    plan.inputs.push({ ...input, by: { sheet: from, ...sides } });
   }
   /** The requirements between currents. They stay while the circuit doesn't give them already. */
   const loose = new Set<string>();
@@ -606,6 +617,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
   const assumedSource: string[] = [];
   const unrecorded: string[] = [];
   const gates: SizedFrom['gates'][number][] = [];
+  const inputs: SizedFrom['inputs'][number][] = [];
   const kept: KeptNumber[] = [];
   const keep = (sheet: string, name: string, value: number | undefined, unit: string): void => {
     const by = plan.kept.get(`${sheet}${name}`);
@@ -709,6 +721,11 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
         gates.push({ sheet: path, name: w, value });
       } else unrecorded.push(`${path}${nodeVoltageName(w)}`);
     }
+    for (const { by, ...input } of plan.inputs) {
+      if (by?.sheet !== path) continue;
+      const { left, right = numbers.name(left, values[left], 'A') } = by;
+      inputs.push({ ...input, by: { sheet: path, left, right } });
+    }
     const required = Object.entries(s.required ?? {}).flatMap(([left, right]) => {
       if (plan.gone.has(`${path}${left}`)) return [];
       const now = plan.numbered.has(`${path}${left}`) ? numberOf(right) : undefined;
@@ -727,7 +744,8 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     };
   };
   const doc = sheetOf(sheet, base, '');
-  const { fixed, components, gone, still, currents, atEnds, typedReads, inputs } = plan;
+  const { fixed, components, gone, still, currents, atEnds, typedReads } = plan;
+  inputs.push(...plan.inputs.flatMap(({ by, ...input }) => (by ? [] : [input])));
   const hasFound =
     plan.hasSizeOfPoint ||
     [fixed, components, gone, still, currents].some((of) => of.size > 0) ||
@@ -790,12 +808,12 @@ export function withInputsMoving(
     input.by && among(input) ? [{ ...input.by, gate: input }] : [],
   );
   if (!back.length) return undefined;
-  const { inputs, ...rest } = sized!;
+  const moved = withRequired(sheet, back);
   // Without what gave it its voltage, an input of the new design doesn't move once more.
-  return withRequired(
-    { ...sheet, sized: { ...rest, inputs: inputs.map(({ by: _, ...x }) => x) } },
-    back,
-  );
+  const inputs = sized!.inputs.map(({ by: _, ...input }) => input);
+  const out: LinedSheet = { ...moved, sized: { ...moved.sized!, inputs } };
+  sameStructure(out, moved);
+  return out;
 }
 
 /** The same sized design where the voltages of `back` are required again, and not the voltages of the gates
