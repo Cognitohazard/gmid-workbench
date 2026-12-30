@@ -66,6 +66,25 @@ const latch = {
   elements: [ohms('RA', 'vdd', 'a', 2e3), ohms('RB', 'vdd', 'b', 2e3), ohms('RS', 's', 'gnd', 5e3)],
 };
 
+/** A stage with a resistor at its drain, whose length and resistor are to be found or have the numbers in `typed`. */
+const amplifier = (
+  states: object,
+  required: object,
+  range?: { min: number; max: number },
+  typed: Record<string, number> = {},
+): SheetResult => {
+  const params = [
+    { name: 'L1', unit: 'm', range },
+    { name: 'R1', unit: 'Ω', range: { min: 1e3, max: 4e5 } },
+  ].map((p) => ({ ...p, owner: 'choice', value: typed[p.name] ?? 'find' }));
+  const circuit = {
+    imposed: { vdd: 1.8, in: 'find' },
+    transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), ...size, ...states }],
+    elements: [{ ...ohms('RD', 'vdd', 'out', 0), value: 'R1' }],
+  };
+  return sheet({ ...circuit, params, required }, 'V(out)', 0);
+};
+
 describe('a length that depends on the voltages of the circuit', () => {
   it('is found with them', () => {
     const r = sheet(stage, 'M1.gm/M1.gds', 30);
@@ -110,7 +129,13 @@ describe('a length that depends on the voltages of the circuit', () => {
   it.each([
     ['both lines at each length', { id: 2e-5 }, undefined, false, 4 + 4],
     ['these and the one of a stated gm', { gm: 2.6e-4 }, undefined, false, 4 + 4 + 4],
-    ['both lines in the range, and one outside', { id: 2e-5 }, { min: 3e-7, max: 1e-6 }, false, 10],
+    [
+      'both lines in the range, and then outside',
+      { id: 2e-5 },
+      { min: 3e-7, max: 1e-6 },
+      false,
+      3 + 3 + 4 + 4,
+    ],
     [
       'one line where a search gives up, and the other at one length',
       { id: 2e-5 },
@@ -120,23 +145,18 @@ describe('a length that depends on the voltages of the circuit', () => {
     ],
   ])('is looked for with %s', (_, states, range, isGivenUp, lengths) => {
     tried.isGivenUp = isGivenUp;
-    const free = { owner: 'choice', value: 'find' };
-    const r = sheet(
-      {
-        params: [
-          { ...free, name: 'L1', unit: 'm', range },
-          { ...free, name: 'R1', unit: 'Ω', range: { min: 1e3, max: 4e5 } },
-        ],
-        imposed: { vdd: 1.8, in: 'find' },
-        transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), ...size, gm_id: 13, ...states }],
-        elements: [{ ...ohms('RD', 'vdd', 'out', 0), value: 'R1' }],
-        required: { 'M1.gmb': 8e-5, 'M1.vth': 0.4 },
-      },
-      'V(out)',
-      0,
-    );
+    const r = amplifier({ gm_id: 13, ...states }, { 'M1.gmb': 8e-5, 'M1.vth': 0.4 }, range);
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(tried.lengths).toBe(lengths);
+  });
+
+  it('is named where it lies outside its typed range and only a second line shows it', () => {
+    const set = { gm_id: 13, id: 2e-5 };
+    const { M1__vth, M1__gds } = amplifier(set, {}, undefined, { L1: 4e-7, R1: 3e4 }).values;
+    const required = { 'M1.vth': M1__vth, 'M1.gds': M1__gds };
+    const r = amplifier(set, required, { min: 5e-7, max: 1e-6 });
+    expect(r.verdict?.verdict).toBe('non-compliant');
+    expect(r.values.L1).toBeCloseTo(4e-7, 12);
   });
 
   it('is not known where no length that was tried meets the line', () => {
