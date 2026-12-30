@@ -4,7 +4,7 @@
 import type { Range } from './span';
 import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
 import type { StretchReason } from './stretches';
-import type { AgainstPath, Region, SourceRead } from './types';
+import type { AgainstPath, Region, SetsGate, SourceRead } from './types';
 import type { PastEnd } from './tablespan';
 
 /** That the error of the table leaves a proof open. */
@@ -104,3 +104,14 @@ export type ProofDirection =
       readonly currentSource?: SourceRead;
     }
   | { readonly shown: false; readonly reason: ProofReason };
+
+/** A change that makes the miss of a search smaller: of the typed voltage of a node, or of a typed quantity of a
+ *  transistor. */
+export type Helps = { readonly way: 'raise' | 'lower' } & ({ readonly node: string } | SetsGate);
+
+/** The current of one part at a node. */
+export interface FlowAt {
+  readonly part: string;
+  /** The current [A], positive into the node. */
+  readonly into: number;
+}

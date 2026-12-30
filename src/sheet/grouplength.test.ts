@@ -112,6 +112,20 @@ describe('a length that follows from a quantity of its transistor', () => {
     (q, by) => isFound(follower({ [by]: known[`M1__${by}`] }, { [`M1.${q}`]: known[`M1__${q}`] })),
   );
 
+  it.each([['gm'], ['W'], ['gm and W']])(
+    'is found from a gm beside a width, with %s on its line',
+    (on) => {
+      const [stated, required] = [true, false].map((isOn) =>
+        Object.fromEntries(
+          ['gm', 'W']
+            .filter((q) => on.split(' ').includes(q) === isOn)
+            .map((q) => [isOn ? q : `M1.${q}`, known[`M1__${q}`]]),
+        ),
+      );
+      isFound(follower(stated, required));
+    },
+  );
+
   it('is found from a gm beside a current for each metre of width', () =>
     isFound(follower({ id_w: known.M1__id / known.M1__W }, { 'M1.gm': known.M1__gm })));
 

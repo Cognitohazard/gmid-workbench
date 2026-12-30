@@ -6,7 +6,6 @@
 import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import { PATH_SEP } from './types';
 import type {
-  SetsGate,
   CheckKind,
   CheckOp,
   PointsStanding,
@@ -20,7 +19,7 @@ import type {
   AgainstPath,
   CurrentPath,
 } from './types';
-import type { UntriedReason, ProofDirection, TableErrorReason } from './proof';
+import type { FlowAt, Helps, ProofDirection, TableErrorReason, UntriedReason } from './proof';
 import type { NoRoom } from './ranges';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
@@ -424,17 +423,6 @@ export interface NoSolutionRead {
     | { readonly kind: 'sign' }
     | { readonly kind: 'step'; readonly at: SearchEnd; readonly band: number }
     | { readonly kind: 'flat' };
-}
-
-/** A change that makes the miss of a search smaller: of the typed voltage of a node, or of a typed quantity of a
- *  transistor. */
-export type Helps = { readonly way: 'raise' | 'lower' } & ({ readonly node: string } | SetsGate);
-
-/** The current of one part at a node. */
-export interface FlowAt {
-  readonly part: string;
-  /** The current [A], positive into the node. */
-  readonly into: number;
 }
 
 /** A search over the range the circuit allows, where the relation is shown to have no root (see
