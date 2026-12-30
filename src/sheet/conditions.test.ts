@@ -2,7 +2,7 @@
 // straight line, and an inverse. A design is lost if one of them leaves out what the term is at a point in the ranges.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { signedMirrorDemo } from '../demo';
+import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import type { DeviceTable } from '../types';
 import type { Limits, Problem, Term } from './cut';
@@ -63,14 +63,18 @@ function valueAt(term: Term, at: Float64Array): Limits | undefined {
     : undefined;
 }
 
-/** What each term leaves out, at points in ranges of random size, and how many points were read. */
-function leftOut(of: Problem, next: () => number, count: number) {
+/**
+ * What each term leaves out, at points in ranges of random size, and how many points were read. With `solution`, it is
+ * that point alone. An equation is then zero in each of its two forms, and at another point the two are not the same.
+ */
+function leftOut(of: Problem, next: () => number, count: number, solution?: Float64Array) {
   const wrong: string[] = [];
   let read = 0;
   const { values, terms } = of;
   for (let k = 0; k < count; k++) {
     const width = 1e-4 ** next();
-    const at = Float64Array.from(values, ({ low, high }) => low + next() * (high - low));
+    const at =
+      solution ?? Float64Array.from(values, ({ low, high }) => low + next() * (high - low));
     const low = at.map((x, i) =>
       Math.max(values[i].low, x - width * next() * (values[i].high - values[i].low)),
     );
@@ -81,7 +85,8 @@ function leftOut(of: Problem, next: () => number, count: number) {
       const own = term.reads.length ? valueAt(term, at) : undefined;
       if (!own) continue;
       read++;
-      const near = 1e-7 * Math.max(Math.abs(own.low), Math.abs(own.high)) + 1e-30;
+      const near =
+        1e-7 * Math.max(Math.abs(own.low), Math.abs(own.high)) + (solution ? 1e-9 : 1e-30);
       const holds = (a: number, b: number): boolean => a <= own.high + near && b >= own.low - near;
       const all: Limits = { low: 0, high: 0 };
       term.limits(low, high, all);
@@ -133,12 +138,60 @@ const CASES: readonly (readonly [string, Partial<FileSheet>])[] = [
   ['one that conducts against its drawing', inSeries({ d: 'b', s: 'out', bidirectional: true })],
 ];
 
+/** Two gate voltages, each in the equation of the other one. V(a) = 0.2921 V and V(b) = 0.3485 V meet both. In a part
+ *  of their ranges, K0 and K1 are below zero. */
+const LENGTHS = [1.8e-7, 2.5e-7, 3.5e-7, 4.2e-7, 5e-7, 6e-7, 8e-7, 1.2e-6];
+const withQuotients: FileSheet = {
+  ...{ formatVersion: 3, title: 't', supplies: ['vdd'] },
+  params: ['V_a', 'V_b'].map((name) => ({
+    ...{ name, owner: 'choice', value: 'find', unit: 'V', range: { min: 0.15, max: 0.6 } },
+  })),
+  imposed: { vdd: 0.6, a: 'V_a', b: 'V_b' },
+  transistors: ['a', 'b'].map((g) => ({
+    ...wired(`M${g}`, 'n', `vdd ${g} gnd gnd`),
+    ...{ L: 4.6e-7, W: 1e-5, region: 'none' },
+  })),
+  equations: [
+    { name: 'K0', expr: '0.94625 + 5.3316*1000*Ma.gm/(1 + 0.57633*1000*Mb.gm) - 2.702*V(b)' },
+    { name: 'K1', expr: '-0.19254 + 7.9124*1000*Mb.gm/(1 + 4.988*1000*Ma.gm) + 5.1068*V(a)' },
+  ],
+  required: { K0: 0.0706518, K1: 1.704805 },
+} as FileSheet;
+
 describe('a design with an open width', () => {
   it.each(CASES)('is found with %s', (_, sheet) => {
     const { values, verdict } = run(sheet);
     expect(verdict?.verdict).toBe('compliant');
     expect(values.M2__gm).toBeCloseTo(3e-3, 9);
     expect(values['V(out)']).toBeCloseTo(run(inSeries()).values['V(out)'], 6);
+  });
+});
+
+describe('two voltages in the equations of each other', () => {
+  const demo = generateDemoDevice({
+    lengths: LENGTHS,
+    vds: { min: 0, max: 1.8, step: 0.3 },
+    vsb: { min: 0, max: 1, step: 0.5 },
+  });
+
+  it('are found where a side of an equation changes its sign in their ranges', () => {
+    const { values, verdict } = evaluateSheet(linesOfFile(withQuotients), demo);
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.V_a).toBeCloseTo(0.2921, 3);
+    expect(values.V_b).toBeCloseTo(0.3485, 3);
+  });
+
+  it('are in the limits and the line of each equation, over each range that holds them', () => {
+    const { V_a, V_b } = evaluateSheet(linesOfFile(withQuotients), demo).values;
+    expect(problems.length).toBeGreaterThan(0);
+    for (const of of problems as Problem[]) {
+      const inOrder = [Float64Array.of(V_a, V_b), Float64Array.of(V_b, V_a)].find((at) =>
+        of.terms.every((term) => Math.abs(valueAt(term, at)?.low ?? NaN) < 1e-9),
+      );
+      const { wrong, read } = leftOut(of, numbersFrom(11), 2000, inOrder!);
+      expect(wrong).toEqual([]);
+      expect(read).toBeGreaterThan(100);
+    }
   });
 });
 
