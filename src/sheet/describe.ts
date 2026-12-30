@@ -2022,7 +2022,7 @@ function nearestOf({ held = [], direction }: NoPointData): Line[] {
 
 /** What follows the sentence: a solution outside the range or the tables, and what the error of the tables allows. */
 function noPointNotes(d: NoPointData): Line[] {
-  const { direction, range, held = [], past, outside, untried, unreached } = d;
+  const { direction, range, held = [], past, outside, notSearched, unreached } = d;
   // Only a typed range was tried, so the error of the tables decides nothing.
   const isTyped = !range && d.members.some(isInTypedRange);
   return [
@@ -2033,8 +2033,8 @@ function noPointNotes(d: NoPointData): Line[] {
       : []),
     ...(unreached
       ? outsideTableText(unreached)
-      : untried
-        ? untriedLines(untried)
+      : notSearched
+        ? untriedLines(notSearched)
         : outside || direction?.shown || isTyped
           ? []
           : allowedLines(direction?.reason)),

@@ -43,7 +43,7 @@ const endsOf = ({ d, g, s, b }: DeviceNodes): string[] => [d, g, s, b];
 
 /** The unknown that `same` gives for `id`. It gives the current of a transistor, and each other quantity
  *  of the transistor belongs with its current. */
-function insteadOf(same: ReadonlyMap<string, Same>, id: string): Same | undefined {
+export function insteadOf(same: ReadonlyMap<string, Same>, id: string): Same | undefined {
   const at = Math.max(id.lastIndexOf(PATH_SEP), id.indexOf(':')) + 1;
   const quantity = id.slice(at);
   const is = same.get(id.startsWith('d:') ? `${id.slice(0, at)}id` : id);

@@ -59,10 +59,11 @@ export const isPoint = ({ value, slope }: Tilted): boolean =>
  *  that gives this end. */
 const ROUNDING = 4 * Number.EPSILON;
 
-const widened = (lo: number, hi: number, ofLo = Math.abs(lo), ofHi = Math.abs(hi)): Range => [
-  lo - ROUNDING * ofLo,
-  hi + ROUNDING * ofHi,
-];
+function widened(lo: number, hi: number, ofLo = Math.abs(lo), ofHi = Math.abs(hi)): Range {
+  const [low, high] = [lo - ROUNDING * ofLo, hi + ROUNDING * ofHi];
+  // The logarithm of a current of zero is minus infinity, also as the largest value of a range.
+  return [low === low ? low : lo, high === high ? high : hi];
+}
 
 const sizeOf = (r: Range): number => Math.max(Math.abs(r[0]), Math.abs(r[1]));
 

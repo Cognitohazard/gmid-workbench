@@ -1,13 +1,18 @@
 // The one limit of an ideal current source: it needs at least 0 V across it, in the direction of its
 // current. So it keeps a node on one side of another one, as a transistor does. Pure; zero DOM.
 
-import { freeNodes, type DirectionOf, type FreeFrom } from './balances';
+import { freeNodes, nodeRules, type DirectionOf, type FreeFrom } from './balances';
 import { VOLTAGE_ROUNDING } from './checks';
-import { sizedAt, type FlatCircuit, type FlatElement } from './flat';
+import type { Circuit } from './circuit';
+import { componentId } from './currents';
+import { largestIn, type Range } from './currentspan';
+import { sizedAt, voltagesJoined, type FlatCircuit, type FlatElement } from './flat';
 import { reach } from './graph';
+import { constantOf, constPoly, normalize, parseExpr } from './linear';
 import { isLine } from './lines';
 import type { SheetNames } from './meaning';
-import { GROUND, PATH_SEP, sizedFrom, type SetsGate } from './types';
+import { GROUND, nodesOn, PATH_SEP, sizedFrom, type SetsGate } from './types';
+import { nodeId } from './voltages';
 
 /** The two nodes of a current source: the one that it takes its current from, and the one that it brings it
  *  to. The voltage of the first one can't be below the voltage of the second one. */
@@ -165,6 +170,111 @@ export function freeNodesWithSources(
   return freeNodes(flat, currentOf, directionOf, (e, w) =>
     sourceNodes(flat, e, currentOf(e), voltageOf)?.find((end) => end !== w),
   );
+}
+
+/** The value of a component, where it follows from the numbers that are known. */
+export function valueOfComponent(
+  { tree, levels }: Circuit,
+  { element, sheet: { statedAt } }: FlatElement,
+  numberOf: (id: string) => number | undefined,
+): number | undefined {
+  const expr = String(element.value);
+  const node = parseExpr(expr);
+  const { binds } = tree.reads(expr, statedAt.path);
+  return (
+    node &&
+    constantOf(
+      normalize(node, (name) => {
+        const v = Object.hasOwn(binds, name)
+          ? numberOf(binds[name])
+          : levels.get(statedAt.path)?.scalars[name];
+        return v === undefined ? undefined : constPoly(v);
+      }),
+    )
+  );
+}
+
+/** The range that the sources of a circuit leave its nodes. */
+export interface SourceRange extends Range {
+  /** The nodes that can lie outside it. */
+  readonly open: ReadonlySet<string>;
+  /** How far past it a node can lie that only gates connect to, because no current keeps it inside [V]. It is the
+   *  largest voltage of the tables. */
+  readonly past: number;
+}
+
+/**
+ * The lowest and the highest voltage that the sources of a circuit give. The current of each part flows from a higher
+ * node to a lower one, so every other node lies between the two. That no voltage in this range fits proves something
+ * only where no node can lie outside it. So each source counts, also one that no part is on. Undefined where the value
+ * of a voltage source is not known.
+ *
+ * A source without a value can take a node outside the range, and so can a part whose currents are not known, because
+ * it can be a source too. A current source of the test bench can do so where the sheet doesn't name its supplies. The
+ * other nodes that currents join to such a node can follow it. The range ends the largest voltage of a table higher
+ * where one of them can lie above it.
+ */
+export function sourceRange(
+  circuit: Circuit,
+  flat: FlatCircuit,
+  numberOf: (id: string) => number | undefined,
+): SourceRange | undefined {
+  const sources = [...flat.levels, ...flat.toFind].map(({ wire }) => wire);
+  const wires = new Set([
+    ...flat.devices.flatMap(({ on }) => nodesOn(on)),
+    ...flat.elements.flatMap(({ from, to }) => [from, to]),
+    ...sources,
+  ]);
+  const known = new Map([[GROUND, 0]]);
+  for (const w of wires) {
+    const v = w === GROUND ? 0 : numberOf(nodeId(w));
+    if (v !== undefined) known.set(w, v);
+  }
+  const voltageOf = (w: string): number | undefined => known.get(w);
+  const currentOf = (e: FlatElement): number | undefined => numberOf(componentId(e));
+  const above = [
+    ...[...nodeRules(flat, currentOf)].flatMap(([w, { rule }]) =>
+      (rule === 'fed' || sources.includes(w)) && !known.has(w) ? [w] : [],
+    ),
+    ...pulledPast('up', flat, currentOf, voltageOf),
+  ];
+  const below = pulledPast('down', flat, currentOf, voltageOf);
+  // Two nodes that a voltage source or a part without a current joins follow from each other.
+  const joins = voltagesJoined(flat).map(({ between: [from, to] }) => ({ from, to, volts: 0 }));
+  for (const e of flat.elements) {
+    if (e.element.kind !== 'V') continue;
+    const volts = valueOfComponent(circuit, e, numberOf);
+    if (volts === undefined) return undefined;
+    joins.push({ from: e.from, to: e.to, volts });
+  }
+  for (let before = -1; before < known.size;) {
+    before = known.size;
+    for (const { from, to, volts } of joins) {
+      const [a, b] = [from, to].map(voltageOf);
+      if (a === undefined && b !== undefined) known.set(from, b + volts);
+      if (b === undefined && a !== undefined) known.set(to, a - volts);
+    }
+  }
+  const volts = [...known.values()];
+  // A voltage source between two nodes that no other source gives takes one of them beyond the other sources.
+  const beyond = joins.reduce(
+    (sum, { from, volts }) => sum + (known.has(from) ? 0 : Math.abs(volts)),
+    0,
+  );
+  const past = Math.max(
+    0,
+    ...flat.devices.map(({ at }) => largestIn(circuit.levels.get(at.path)?.table)),
+  );
+  return {
+    low: Math.min(...volts) - beyond,
+    high: Math.max(...volts) + beyond + (above.length ? past : 0),
+    open: followersOf(
+      flat,
+      [...above, ...below, ...flat.unsupported.flatMap(({ currentAt }) => currentAt)],
+      (w) => known.has(w),
+    ),
+    past,
+  };
 }
 
 /** One end of the range that the circuit leaves a node. */

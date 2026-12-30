@@ -146,6 +146,15 @@ describe('a balance that is closest to zero between the ends of its range', () =
     expect(closest(r)).toBe('current out of node a 205 µA / 208 µA −2 % at V(b) = 1.28 V');
   });
 
+  it('leaves a design on each side of it, with two values of the open resistor, and the goal chooses one', () => {
+    const { verdict, values, warnings } = twoWays(2200, ekvTable());
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values['V(b)']).toBeCloseTo(1.2165, 4);
+    expect(warnings.map(({ message }) => message.replace(/\s/g, ' ')).join()).toContain(
+      '1.36 V meets V(a) too.',
+    );
+  });
+
   it('is read where the proof divided its range too', () => {
     const r = twoWays(3e5, ekvTable());
     expect(r.verdict?.verdict).toBe('no-operating-point');

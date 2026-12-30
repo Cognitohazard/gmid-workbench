@@ -738,14 +738,14 @@ describe('the search', () => {
 
   // On a library sheet: with a looser offset target, the five-transistor OTA meets every critical spec
   // where it is sized on the demo device. The upper end of its range is asked at 1.6 V, and the tail
-  // node has no answer there. That end does not show that the design fails, and it does not show that
-  // it passes, so the row stays open and says where.
+  // node has no answer there, by less than the error of the table. That end does not show that the design
+  // fails, and it does not show that it passes, so the row stays open and says where.
   it('does not close a sheet that has no answer at a range end, and names the end', () => {
     const f = 'otas/five-transistor-ota.json';
     const asked = { vos_target: 0.04, CM_hi: 1.6 };
     const own = runSheet(withParams(sheet(f), asked), table);
     expect(own.designPoint?.verdict).toBe('compliant');
-    expect(own.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'undetermined']);
+    expect(own.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'borderline']);
     const c = pick(f, { ...ownTargets(f), ...asked });
     expect(c).toMatchObject({ verdict: 'did-not-close', sheetVerdict: 'undetermined', knobs: {} });
     expect(c.bindingCheck).toBeUndefined();

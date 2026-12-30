@@ -1,19 +1,39 @@
 // Finding every solution of several sums by cutting ranges, with formulas in place of a circuit.
 
 import { describe, expect, it } from 'vitest';
-import { solutionsOf, type CutOptions, type Problem, type Solutions, type Term } from './cut';
+import {
+  isSomeLeft,
+  solutionsOf,
+  type CutOptions,
+  type Problem,
+  type Solutions,
+  type Term,
+} from './cut';
 
 const OPTIONS: CutOptions = { narrow: 1e-5, finest: 1e-8, most: 20_000 };
 
-/** A term that rises with each value it reads. */
-const rising = (reads: readonly number[], f: (...x: number[]) => number): Term => ({
+/** A term that rises with each value it reads. `slope` is its slope along each of them where it is a straight line. The
+ *  slopes of the others are known at one point alone, from a small move up, or down where they have no number above. */
+const rising = (reads: readonly number[], f: (...x: number[]) => number, slope?: number): Term => ({
   reads,
   limits: (low, high, out) => {
     out.low = f(...reads.map((x) => low[x]));
     out.high = f(...reads.map((x) => high[x]));
   },
+  line: (low, high, out) => {
+    const at = reads.map((x) => (low[x] + high[x]) / 2);
+    out[0] = out[1] = f(...at);
+    const moved = (i: number, by: number): number =>
+      (f(...at.map((v, k) => (k === i ? v + by : v))) - out[0]) / by;
+    reads.forEach((_, i) => {
+      out[2 * i + 2] = out[2 * i + 3] =
+        slope ?? [moved(i, 1e-9), moved(i, -1e-9)].find(Number.isFinite) ?? NaN;
+    });
+    const isPoint = reads.every((x) => low[x] === high[x]);
+    return (slope !== undefined || isPoint) && out.every(Number.isFinite);
+  },
 });
-const fixed = (x: number): Term => rising([], () => x);
+const fixed = (x: number): Term => rising([], () => x, 0);
 
 /** The solutions of `sums`, each a list of terms with a number of times, for values from `low` to `high`. */
 function solved(
@@ -35,8 +55,8 @@ function solved(
   return solutionsOf(problem, { ...OPTIONS, ...options });
 }
 
-const x = rising([0], (a) => a);
-const y = rising([1], (a) => a);
+const x = rising([0], (a) => a, 1);
+const y = rising([1], (a) => a, 1);
 const cube = rising([0], (a) => a ** 3);
 const square = [rising([0], (a) => a * a), rising([1], (a) => a * a)];
 
@@ -143,9 +163,40 @@ describe('the solutions of sums that have to be zero', () => {
     expect(isAll).toBe(true);
     expect(found).toHaveLength(1);
     for (const value of found[0].values) expect(value).toBeCloseTo(1, 11);
-    // Many narrow ranges are left around the solution, and not one of them is cut further.
-    expect(found[0].around.high[0] - found[0].around.low[0]).toBeGreaterThan(3 * OPTIONS.narrow);
     expect(reads).toBeLessThan(OPTIONS.most);
+  });
+
+  it('are found where a small term beside large ones sets a value', () => {
+    // As a node that only a leakage of 1e-8 of the other currents sets, so their rounding moves it by about 1e-10. The
+    // limits of a second leakage are all that is known of it.
+    const leakage: Term = {
+      reads: [0],
+      limits: (_low, _high, out) => void ([out.low, out.high] = [0, 1e-13]),
+      line: () => false,
+    };
+    const inverse: Term['inverse'] = (low, high, out) => void ([out.low, out.high] = [low, high]);
+    const [one, other] = [
+      { ...x, inverse },
+      { ...x, inverse },
+    ];
+    const small = rising([1], (b) => 1e-8 * Math.exp((b - 0.5) / 0.026));
+    const { found, isAll } = solved([0, 1], 2, [
+      [
+        [12.41, one],
+        [11.68, other],
+        [-12.045, fixed(1)],
+        [-1, leakage],
+      ],
+      [
+        [-8.03, one],
+        [-16.79, other],
+        [12.41 + 1e-8, fixed(1)],
+        [-1, small],
+      ],
+    ]);
+    expect(isAll).toBe(true);
+    expect(found).toHaveLength(1);
+    for (const value of found[0].values) expect(value).toBeCloseTo(0.5, 5);
   });
 
   it('are exact where the slopes of the sums leave wide ranges around the only one', () => {
@@ -223,6 +274,34 @@ describe('the solutions of sums that have to be zero', () => {
     const [first, ...others] = [...found].sort((a, b) => a.values[1] - b.values[1]);
     for (const { around } of others) expect(around.low[1]).toBeGreaterThan(first.around.high[1]);
     expect(at(-1e-6).found).toHaveLength(1);
+  });
+
+  it.each([
+    // The cut ends with one range around one of them, and the steps from beside it lead to it again.
+    [0.662, 19.8e-6],
+    [0.901, 16.6e-6],
+    // Each one has a range of its own, and the two are closer than a narrow range is wide.
+    [0.853, 7.86e-6],
+    [0.949, 9.82e-6],
+  ])('are listed once each where two lie close together, at %d and %d above it', (at, apart) => {
+    const curve: Term = {
+      ...rising([0], (a) => a * a),
+      line: ([low], [high], out) => {
+        [out[0], out[1], out[2], out[3]] = [((low + high) / 2) ** 2, 0, 2 * low, 2 * high];
+        out[1] = out[0];
+        return true;
+      },
+    };
+    const sum = [
+      [1, curve] as const,
+      [-2 * at - apart, x] as const,
+      [at * (at + apart), fixed(1)] as const,
+    ];
+    const { found, isAll } = solved([0, 2], 1, [sum]);
+    const values = found.map((f) => f.values[0]).sort((a, b) => a - b);
+    expect(isAll).toBe(true);
+    expect(values).toHaveLength(2);
+    [at, at + apart].forEach((value, i) => expect(values[i]).toBeCloseTo(value, 8));
   });
 
   it('are one of two that are too close to tell apart, and there can be others', () => {
@@ -323,6 +402,10 @@ describe('the solutions of sums that have to be zero', () => {
         out.low = 0;
         out.high = width;
       },
+      line: (_low, _high, out) => {
+        [out[0], out[1]] = [0, width];
+        return true;
+      },
     });
     const at = (width: number): Solutions =>
       solved([-2, 2], 1, [
@@ -345,6 +428,7 @@ describe('the solutions of sums that have to be zero', () => {
         out.low = low[0];
         out.high = Infinity;
       },
+      line: () => false,
     };
     const none = solved([1, 2], 1, [[[1, open]]]);
     expect(none).toMatchObject({ found: [], isAll: true });
@@ -364,5 +448,58 @@ describe('the solutions of sums that have to be zero', () => {
       ],
     ]);
     expect(both.found[0].values[0]).toBeCloseTo(-0.5, 11);
+  });
+});
+
+describe('a proof that nothing is left', () => {
+  /** A term that reads no value and is somewhere between two limits, as a table with its error is. */
+  const between = (low: number, high: number): Term => ({
+    reads: [],
+    limits: (_low, _high, out) => {
+      [out.low, out.high] = [low, high];
+    },
+    line: () => false,
+  });
+  /** Whether some of the ranges from 0 to 1 are left at 1,000 readings for each value. */
+  const isLeft = (
+    count: number,
+    sums: readonly (readonly (readonly [number, Term])[])[],
+    { setBy, stages }: Pick<Problem, 'setBy' | 'stages'>,
+  ): boolean | undefined => {
+    const terms = [...new Set(sums.flatMap((sum) => sum.map(([, term]) => term)))];
+    const problem: Problem = {
+      values: Array.from({ length: count }, () => ({ low: 0, high: 1, group: 0 })),
+      terms,
+      sums: sums.map((sum) => ({
+        terms: sum.map(([times, term]) => ({ term: terms.indexOf(term), times })),
+      })),
+      ...{ setBy, stages },
+    };
+    return isSomeLeft(problem, { narrow: 1e-3, most: 1000 * count });
+  };
+  const rises = (i: number): Term => rising([i], (a) => a, 1);
+
+  it('needs no other value where those that are set show it', () => {
+    // x - x² is at most 0.25. The other three values can be anything on a sphere.
+    const others = [1, 2, 3].map((i) => rising([i], (a) => a * a));
+    const sums = [
+      [
+        [1, x],
+        [-1, square[0]],
+        [-1, fixed(0.26)],
+      ],
+      [...others.map((term) => [1, term] as const), [-1, fixed(1)]],
+    ] as const;
+    expect(isLeft(4, sums, { setBy: [0, 1, -1, -1], stages: [[0]] })).toBe(false);
+  });
+
+  it('does not try every range of a value that is known to within an error', () => {
+    // Each of three values lies somewhere in a tenth of its range. No fourth value fits beside any of them.
+    const known = [0, 1, 2].map((i) => [[1, rises(i)] as const, [-1, between(0.8, 0.9)] as const]);
+    const [z, squared] = [rises(3), rising([3], (a) => a * a)];
+    const beside = [0, 1, 2].map((i) => [-1e-3, rises(i)] as const);
+    const last = [[1, z] as const, [-1, squared] as const, [-1, fixed(0.26)] as const, ...beside];
+    const stages = [[0], [1], [2], [3]];
+    expect(isLeft(4, [...known, last], { setBy: [0, 1, 2, 3], stages })).toBe(false);
   });
 });
