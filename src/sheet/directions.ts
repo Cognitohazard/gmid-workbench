@@ -68,12 +68,19 @@ function made(sheet: LinedSheet, sources: Directions): SheetBounds {
     return true;
   };
 
-  /** Adds each direction that the bounds of the currents give, and says whether there is one. */
-  const learnFromCurrents = ({ of }: Bounds, rounding: number): boolean =>
-    [...places.keys()]
+  /** Adds each direction that the bounds of the currents give, and says whether there is one. A bound that is smaller
+   *  than the rounding, but not zero, can have either sign. It gives no direction, because a very small current also
+   *  flows from the higher node to the lower one. */
+  const learnFromCurrents = ({ of }: Bounds, rounding: number): boolean => {
+    const isAtLeastZero = (x: number): boolean => x === 0 || x > rounding;
+    return [...places.keys()]
       .filter((id) => !directions.has(id))
-      .map((id) => learned(id, of(id)[0] >= -rounding, of(id)[1] <= rounding))
+      .map((id) => {
+        const [least, most] = of(id);
+        return learned(id, isAtLeastZero(least), isAtLeastZero(-most));
+      })
       .includes(true);
+  };
 
   /** The same for the voltages of the nodes. */
   const learnFromVoltages = ({ of }: Bounds): boolean => {
