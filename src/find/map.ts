@@ -381,8 +381,7 @@ class Mapping {
       this.#closeGaps();
     }
 
-    const found = this.#cheapest(this.#sorted().map((r) => r.row));
-    const best = found && this.#design(found.x, found.y);
+    const best = this.#best();
     const area = { ...this.#axes(), rows: this.#sorted().map((r) => r.row) };
     const clear = clearPartOf(area);
     const roomiest = clear && this.#roomiest(clear);
@@ -515,17 +514,30 @@ class Mapping {
     return best;
   }
 
+  /** The cheapest design that passes at every point. A requirement can fail between two values that were tried. */
+  #best(): MapDesign | undefined {
+    const rows = this.#sorted().map((r) => r.row);
+    for (let found = this.#cheapest(rows); found; found = this.#cheapest(rows)) {
+      const design = this.#design(found.x, found.y);
+      if (!design.by) return design;
+      this.#costs.get(found.x)!.delete(found.y);
+    }
+    return undefined;
+  }
+
   /** Calculates designs beside the cheapest one of a row until those next to it cost about the same. The least cost
    *  can lie inside a stretch: with a typed gm, more gm/ID takes less current and more width. */
   #narrow(row: MapRow): boolean {
     for (let hasNew = false; ; hasNew = true) {
       const best = this.#cheapest([row]);
-      const [n] = (best?.beside ?? [])
-        .filter(({ cost }) => cost > best!.cost * (1 + FINE))
-        .flatMap(({ y }) => {
-          const [lo, hi] = [best!.y, y].map((v) => this.#ys.at(v)).sort((a, b) => a - b);
-          return this.#between(1, { lo, hi }) ?? [];
-        });
+      const beside = best?.beside ?? [];
+      // The wider gap first: the least cost can lie on the side where the next design costs the same.
+      const [n] = beside.some(({ cost }) => cost > best!.cost * (1 + FINE))
+        ? beside
+            .map(({ y }) => [best!.y, y].map((v) => this.#ys.at(v)).sort((a, b) => a - b))
+            .sort(([a, b], [c, d]) => d - c - (b - a))
+            .flatMap(([lo, hi]) => this.#between(1, { lo, hi }) ?? [])
+        : [];
       if (n === undefined) return hasNew;
       this.#readings.at(this.#set(row.at, this.#ys.value(n)), 0);
     }

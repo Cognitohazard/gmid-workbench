@@ -584,14 +584,14 @@ describe('the designs of a map', () => {
   it('name the least cost where it lies between two edges, with either choice along the rows', () => {
     // The two gm/ID add up to 27 at one current, so the gate area is smallest where they are equal, at 13.5.
     const size = { id: '20e-6*k', L: nm(500), region: 'none' } as const;
-    const pairOf = (goal?: 'none'): LinedSheet =>
+    const pairOf = (goal?: 'none', sum = 27, more: FileCheck[] = []): LinedSheet =>
       linesOfFile({
         ...{ formatVersion: 3, title: 'pair', params: [K, GMID] },
-        checks: [check('size', 'k', '>=', '0.3')],
+        checks: [check('size', 'k', '>=', '0.3'), ...more],
         imposed: { d: VDS, in1: 'find', in2: 'find' },
         transistors: [
           { ...wired('M1', 'n', 'd in1 gnd gnd'), ...size, gm_id: 'gmid' },
-          { ...wired('M2', 'n', 'd in2 gnd gnd'), ...size, gm_id: '27 - gmid' },
+          { ...wired('M2', 'n', 'd in2 gnd gnd'), ...size, gm_id: `${sum} - gmid` },
         ],
         ...(goal ? { goal } : {}),
       });
@@ -607,6 +607,14 @@ describe('the designs of a map', () => {
       expect(best!.current! / (2 * 20e-6 * 0.3)).toBeCloseTo(1, 3);
       expect(Math.abs((x.name === 'gmid' ? best!.x : best!.y) - 13.5)).toBeLessThan(0.8);
     }
+    const bestOf = (sheet: LinedSheet): number => map(sheet, ['k', 'gmid']).best!.y;
+    // The two tried values beside the least cost, 12.5 and 14, cost the same.
+    expect(Math.abs(bestOf(pairOf(undefined, 26.5)) - 13.25)).toBeLessThan(0.3);
+    // A requirement that fails only between two tried values.
+    const hole = check('hole', 'abs(gmid - 13.1)', '>=', '0.45');
+    const beside = map(pairOf(undefined, 27, [hole]), ['k', 'gmid']).best!;
+    expect(beside.by).toBeUndefined();
+    expect(Math.abs(beside.y - 13.1)).toBeGreaterThan(0.45);
     const none = map(pairOf('none'));
     expect(none.goal).toBeUndefined();
     expect(none.best).toBeUndefined();
