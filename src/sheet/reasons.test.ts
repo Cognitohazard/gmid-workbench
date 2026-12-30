@@ -12,8 +12,8 @@ import { linesOfFile } from './file/file.fixtures';
 import { sheet, table, transistorAt } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { reasonIn, sheetReason, type ReasonAsked, type SheetReason } from './reasons';
-import { sensitivitySteps, sheetSensitivities, type SensitivityOptions } from './sensitivity';
-import { RANGE_END_SEP, solvedValuesIn, withParams } from './types';
+import { openChoices, sheetSensitivities, type SensitivityOptions } from './sensitivity';
+import { SIDES, solvedValuesIn, withParams, type Side } from './types';
 
 const devices: Record<string, DeviceTable> = { n: table, p: signedMirrorDemo(table) };
 const resolve = Object.assign((name: string) => devices[name], {
@@ -24,8 +24,8 @@ const reasonFor = (
   doc: LinedSheet,
   param: string,
   of: ReasonAsked['of'],
-  options: Omit<SensitivityOptions, 'params' | 'check'> = {},
-): SheetReason | undefined => sheetReason(doc, table, resolve, { param, of }, options);
+  { side = 'more', ...options }: Omit<SensitivityOptions, 'params'> & { side?: Side } = {},
+): SheetReason | undefined => sheetReason(doc, table, resolve, { param, side, of }, options);
 
 /** The names of each part. */
 const namesOf = ({ parts }: SheetReason): string[][] =>
@@ -48,7 +48,8 @@ describe('the parts of a change', () => {
     return { in: of('in'), inr: of('inr'), ld: of('ld'), ldr: of('ldr') };
   };
   const near = solvedValuesIn(shown);
-  const [own, up, down] = [shown, at(1.01 * value, near), at(0.99 * value, near)].map(quantitiesIn);
+  const own = quantitiesIn(shown);
+  const at1 = { more: at(1.01 * value, near), less: at(0.99 * value, near) };
   /** The gain by its equations. */
   const gain = ({ in: a, inr: b, ld, ldr }: Ota): number => {
     const Ai = ld.gm / (ldr.gm + ldr.gds + b.gds);
@@ -61,36 +62,36 @@ describe('the parts of a change', () => {
         return { ...all, [name]: { ...all[name], [key]: from[name][key] } };
       }, of),
     );
-  const reason = reasonFor(fiveT, param, { result: 'Av' }, { settings })!;
 
-  it('are each the mean of what the equations give where this part moves first and where it moves last', () => {
-    expect(gain(own)).toBeCloseTo(reason.result.value, 6);
-    expect(reason.parts.length).toBeGreaterThan(1);
-    for (const { of, moves } of reason.parts) {
-      const names = of.map(({ name }) => name.split('.')[0] as keyof Ota);
-      const key = of[0].name.split('.')[1];
-      const [more, less] = [up, down].map((there) => {
+  describe.each(SIDES)('for 1 %% %s', (side) => {
+    const there = quantitiesIn(at1[side]);
+    const reason = reasonFor(fiveT, param, { result: 'Av' }, { settings, side })!;
+
+    it('are each the mean of what the equations give where this part moves first and where it moves last', () => {
+      expect(gain(own)).toBeCloseTo(reason.result.value, 6);
+      expect(reason.parts.length).toBeGreaterThan(1);
+      for (const { of, moves } of reason.parts) {
+        const names = of.map(({ name }) => name.split('.')[0] as keyof Ota);
+        const key = of[0].name.split('.')[1];
         const first = withFrom(there, names, key, own) - gain(own);
         const last = gain(there) - withFrom(own, names, key, there);
-        return (first + last) / 2;
-      });
-      expect(moves / ((more - less) / 2)).toBeCloseTo(1, 3);
-      for (const [i, { change }] of of.entries())
-        expect(change / ((up[names[i]][key] - down[names[i]][key]) / 2)).toBeCloseTo(1, 3);
-    }
-  });
+        expect(moves / ((first + last) / 2)).toBeCloseTo(1, 3);
+        for (const [i, { change }] of of.entries())
+          expect(change / (there[names[i]][key] - own[names[i]][key])).toBeCloseTo(1, 3);
+      }
+    });
 
-  it('have causes that are each one read of the table', () => {
-    const part = partNamed(reason, 'ld.gds');
-    const read = (over: Record<string, number>): number => {
-      const { L, vds, vsb, gm_id, id }: Record<string, number> = { ...own.ld, ...over };
-      return sizeDevice({ table: fixTable(devices.p, { vds, vsb }), L, gm_id, id }).quantities.gds;
-    };
-    expect(part.causes!.length).toBeGreaterThan(0);
-    for (const { key, changes } of part.causes!) {
-      const [more, less] = [up, down].map(({ ld }) => read({ [key]: ld[key] }));
-      expect(changes[0] / ((more - less) / 2)).toBeCloseTo(1, 2);
-    }
+    it('have causes that are each one read of the table', () => {
+      const part = partNamed(reason, 'ld.gds');
+      const read = (over: Record<string, number>): number => {
+        const { L, vds, vsb, gm_id, id }: Record<string, number> = { ...own.ld, ...over };
+        return sizeDevice({ table: fixTable(devices.p, { vds, vsb }), L, gm_id, id }).quantities
+          .gds;
+      };
+      expect(part.causes!.length).toBeGreaterThan(0);
+      for (const { key, changes } of part.causes!)
+        expect(changes[0] / (read({ [key]: there.ld[key] }) - read({}))).toBeCloseTo(1, 2);
+    });
   });
 });
 
@@ -114,49 +115,66 @@ describe('the change that a reason explains', () => {
     'otas/current-mirror-ota',
     'stages/source-follower',
   ])('is the number of the tab: %s', (path) => {
+    const doc = sheet(`${path}.json`);
     let count = 0;
-    for (const { entry, step } of sensitivitySteps(sheet(`${path}.json`), table, resolve, {}))
-      for (const [of, relPerPct] of [
-        ...entry.results.map((r) => [{ result: r.name }, r.relPerPct] as const),
-        ...entry.checks.map((c) => [{ check: c.id }, c.relPerPct] as const),
-      ]) {
-        if (relPerPct === undefined) continue;
-        count += 1;
-        const where = `${JSON.stringify(of)} against ${entry.param}`;
-        const reason = reasonIn(step!, of)!;
-        expect(reason, where).toBeDefined();
-        const { value, change } = reason.result;
-        expect((100 * change) / value, where).toBeCloseTo(relPerPct, 9);
-        expect((together(reason) + reason.rest) / value, where).toBeCloseTo(change / value, 12);
+    for (const { entry, step } of openChoices(doc, table, resolve, {})) {
+      const { param, results, checks } = entry();
+      const numbers = [
+        ...results.map((r) => [{ result: r.name }, r] as const),
+        ...checks.map((c) => [{ check: c.id }, c] as const),
+      ];
+      for (const side of SIDES) {
+        const there = step!(side);
+        if (!there || 'why' in there) continue;
+        for (const [of, changes] of numbers) {
+          const { changePct } = changes[side];
+          if (changePct === undefined) continue;
+          count += 1;
+          const where = `${JSON.stringify(of)} for 1 % ${side} of ${param}`;
+          const reason = reasonIn(there, of)!;
+          expect(reason, where).toBeDefined();
+          const { value, change } = reason.result;
+          expect((100 * change) / value, where).toBeCloseTo(changePct, 9);
+          expect((together(reason) + reason.rest) / value, where).toBeCloseTo(change / value, 12);
+        }
       }
-    expect(count).toBeGreaterThan(20);
+    }
+    expect(count).toBeGreaterThan(40);
   });
 
-  it('is the whole change at the next length', () => {
-    const nextLengths = new Map([['L_ld', 1e-6]]);
+  it('is the one to the next longer length, or to the next shorter one', () => {
+    const next = { more: 1e-6, less: 0.5e-6 };
+    const nextLengths = new Map([['L_ld', next]]);
     const [{ results }] = sheetSensitivities(fiveT, table, resolve, {
       ...{ params: ['L_ld'], nextLengths },
     });
-    const { choice, result, parts } = reasonFor(fiveT, 'L_ld', { result: 'Av' }, { nextLengths })!;
-    expect(choice.value + choice.change).toBeCloseTo(1e-6, 15);
-    const { changePct } = results.find(({ name }) => name === 'Av')!;
-    expect((100 * result.change) / result.value).toBeCloseTo(changePct!, 9);
-    expect(parts[0].of[0].name).toBe('ld.gds');
+    const gain = results.find(({ name }) => name === 'Av')!;
+    for (const side of SIDES) {
+      const reason = reasonFor(fiveT, 'L_ld', { result: 'Av' }, { nextLengths, side })!;
+      const { choice, result, parts } = reason;
+      expect(choice.value + choice.change).toBeCloseTo(next[side], 15);
+      expect((100 * result.change) / result.value).toBeCloseTo(gain[side].changePct!, 9);
+      expect(parts[0].of[0].name).toBe('ld.gds');
+    }
+    const ended = { nextLengths: new Map([['L_ld', { ...next, more: 'table' as const }]]) };
+    expect(reasonFor(fiveT, 'L_ld', { result: 'Av' }, ended)).toBeUndefined();
   });
 
-  it('is that of the sized design where the requirement is at an end of the operating range', () => {
-    const check = `CM_dc=lo${RANGE_END_SEP}gain-spec`;
-    const [{ checks }] = sheetSensitivities(fiveT, table, resolve, { params: ['I_tail'], check });
-    const { relPerPct } = checks.find(({ id }) => id === check)!;
-    const { result } = reasonFor(fiveT, 'I_tail', { check })!;
-    expect((100 * result.change) / result.value).toBeCloseTo(relPerPct!, 9);
+  it('is that of the sized design where the requirement is read at an end of the operating range', () => {
+    const points = new Map([['gain-spec', { rangeEnd: 'CM_dc=lo' }]]);
+    const [{ pointChecks }] = sheetSensitivities(fiveT, table, resolve, {
+      ...{ params: ['I_tail'], points },
+    });
+    const { changePct } = pointChecks[0].more;
+    const { result } = reasonFor(fiveT, 'I_tail', { check: 'gain-spec' }, { points })!;
+    expect((100 * result.change) / result.value).toBeCloseTo(changePct!, 9);
     const atDesign = reasonFor(fiveT, 'I_tail', { check: 'gain-spec' })!;
     expect(result.value).not.toBeCloseTo(atDesign.result.value, 3);
   });
 
   it('names a size of the sized design by its transistor', () => {
-    const check = `CM_dc=hi${RANGE_END_SEP}offset-spec`;
-    const reason = reasonFor(fiveT, '__in__gm_id', { check })!;
+    const points = new Map([['offset-spec', { rangeEnd: 'CM_dc=hi' }]]);
+    const reason = reasonFor(fiveT, '__in__gm_id', { check: 'offset-spec' }, { points })!;
     expect(namesOf(reason)).toContainEqual(['in.W']);
     expect(partNamed(reason, 'in.W').of[0]).toMatchObject({ unit: 'm' });
   });
@@ -271,7 +289,7 @@ describe('the parts and the causes in a circuit', () => {
 
   it('put two equal currents in one part, where the smaller of the two gives the result', () => {
     const doc = sheet('otas/current-mirror-ota.json');
-    const nextLengths = new Map([['L_tail', 1e-6]]);
+    const nextLengths = new Map([['L_tail', { more: 1e-6, less: 'table' as const }]]);
     const slewRate = reasonFor(doc, 'L_tail', { result: 'SR' }, { nextLengths })!;
     expect(namesOf(slewRate)).toEqual([['moutp.id', 'moutn.id']]);
     const { result, rest } = slewRate;
@@ -280,7 +298,7 @@ describe('the parts and the causes in a circuit', () => {
   });
 
   it('divide in equal halves what two parts do only together', () => {
-    const nextLengths = new Map([['Lp', 2e-6]]);
+    const nextLengths = new Map([['Lp', { more: 2e-6, less: 'table' as const }]]);
     const reason = reasonFor(doc, 'Lp', { result: 'load' }, { nextLengths })!;
     const [W, gds] = ['M3.W', 'M4.gds'].map((name) => partNamed(reason, name));
     const [[a, da], [b, db]] = [W, gds].map(({ of: [x] }) => [x.value, x.change]);
@@ -294,7 +312,7 @@ describe('the parts and the causes in a circuit', () => {
 
   it('are listed beside a part that has no number where it changes alone', () => {
     // With 1 % less current and the same gm, the root is of a negative number.
-    const reason = why('I', 'root');
+    const reason = reasonFor(doc, 'I', { result: 'root' }, { side: 'less' })!;
     expect(namesOf(reason)).toEqual([['M1.gds']]);
     expect(reason.rest).toBeCloseTo(reason.result.change - reason.parts[0].moves, 12);
   });

@@ -5,9 +5,11 @@ import { PATH_SEP, REGION_CHECK_ID, UNIT_SPACE, type SheetSensitivity } from '@g
 export interface Move {
   /** The name of the choice in the sheet. */
   readonly param: string;
-  /** What it adds to the headroom where it rises by 1 %, or where a length rises to `next` [V]. */
+  /** What it adds to the headroom where it rises by 1 %, or where a length goes to `next` [V]. */
   readonly volts: number;
-  /** For a length, the next one that its tables store [m]. */
+  /** Whether that is for 1 % less, because the choice is at the high end of its range. */
+  readonly falls?: true;
+  /** For a length, the next longer one that its tables store, or the next shorter one where none is longer [m]. */
   readonly next?: number;
 }
 
@@ -26,17 +28,22 @@ export const firstOf = (moves: readonly Move[]): Move[] =>
   );
 
 /** The choices that move it, the largest change first, and then the lengths in the same order, because their
- *  steps are larger. A change that would read 0 is left out. */
-export function movesOf(rows: readonly SheetSensitivity[], transistor: string): Move[] {
+ *  steps are larger. A change that would read 0 is left out. `isLength` tells whether a choice is a length. */
+export function movesOf(
+  rows: readonly SheetSensitivity[],
+  transistor: string,
+  isLength: (param: string) => boolean,
+): Move[] {
   const id = `${transistor}${PATH_SEP}${REGION_CHECK_ID}`;
   return rows
-    .flatMap(({ param, value, next, checks }): Move[] => {
+    .flatMap(({ param, more, less, checks }): Move[] => {
       const change = checks.find((c) => c.id === id);
-      if (!change) return [];
-      const isLength = typeof next === 'number';
-      const volts = isLength ? change.deltaPlus : change.dMarginPerUnit * value * 0.01;
+      const falls = typeof more?.to === 'string';
+      const volts = change?.[falls ? 'less' : 'more'].delta ?? NaN;
       if (!Number.isFinite(volts) || !Number(digits(volts))) return [];
-      return [{ param, volts, ...(isLength ? { next } : {}) }];
+      const next = (falls ? less : more)?.to;
+      if (isLength(param) && typeof next === 'number') return [{ param, volts, next }];
+      return [{ param, volts, ...(falls ? { falls } : {}) }];
     })
     .sort(
       (a, b) =>

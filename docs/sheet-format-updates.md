@@ -149,6 +149,8 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 **The tool finds each value that a sheet leaves to it.** `evaluateSheet` does not take `imposed`, and a result, a block and a verdict have no list `imposed`. To set such a value yourself, type it in the sheet or the design, and take out the statement that gives it.
 
+**A change with a choice has two sides.** Each result and each requirement of `sheetSensitivities` has `more` and `less`, each with `delta` and `changePct`. Read `more.changePct` where an earlier script reads `relPerPct` or `changePct`, and `more.delta` where it reads `deltaPlus`. `dMarginPerUnit` and `next` are not there, and `more.to` gives the next length. `nextLengths` gives both neighbours of each length, and `sheetReason` takes the `side`. A device property is only made larger, and its change is in `changePct`.
+
 **These functions have other names:**
 
 | Earlier name | Current name |

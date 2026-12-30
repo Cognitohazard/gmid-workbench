@@ -24,7 +24,7 @@ import {
   validateSheet,
   withEnds,
 } from '../sheet';
-import type { Line, NextLength, SheetVar } from '../sheet';
+import type { Line, NoStep, SheetVar } from '../sheet';
 import type { FileCheck, FileParam, FileSheet } from '../sheet/file';
 import { lookupOf } from '../corners/conditions.fixtures';
 import { heldOn, wired } from '../sheet/file/circuits.fixtures';
@@ -1421,7 +1421,7 @@ it('writes an order as a reader does', () => {
   ]);
 });
 
-describe('the length that follows in the table', () => {
+describe('the next shorter and the next longer length of the table', () => {
   /** The amplifier at this length [nm], which it types. */
   const at = (value: number, range?: FileRange, more?: More): FileSheet =>
     ampFile(1, [], { value: value * nm, ...(range ? { range } : {}) }, more);
@@ -1429,29 +1429,31 @@ describe('the length that follows in the table', () => {
     doc: LinedSheet,
     dev = device,
     deviceOf: DeviceLookup = () => undefined,
-  ): [string, NextLength][] =>
-    [...nextLengths(doc, dev, TT, deviceOf)].map(([name, l]) => [
-      name,
-      typeof l === 'number' ? um(l) : l,
+  ): [name: string, shorter: number | NoStep, longer: number | NoStep][] => {
+    const text = (l: number | NoStep) => (typeof l === 'number' ? um(l) : l);
+    return [...nextLengths(doc, dev, TT, deviceOf)].map(([name, { more, less }]) => [
+      ...([name, text(less), text(more)] as const),
     ]);
+  };
   const of = (file: FileSheet) => next(linesOfFile(file));
 
-  it('is the next one that the table stores, also from a length between two stored ones', () => {
-    expect(of(at(500))).toEqual([['L_x', 0.7]]);
-    expect(of(at(501))).toEqual([['L_x', 0.7]]);
+  it('are stored, also from a length between two stored ones', () => {
+    expect(of(at(500))).toEqual([['L_x', 0.35, 0.7]]);
+    expect(of(at(501))).toEqual([['L_x', 0.5, 0.7]]);
     // A length of another file can differ in its last digits.
-    expect(of(at(500.0001))).toEqual([['L_x', 0.7]]);
-    expect(of(at(499.9999))).toEqual([['L_x', 0.7]]);
+    expect(of(at(500.0001))).toEqual([['L_x', 0.35, 0.7]]);
+    expect(of(at(499.9999))).toEqual([['L_x', 0.35, 0.7]]);
   });
 
-  it('ends at the longest length of the table, and at the end of the typed range', () => {
-    expect(of(at(2000))).toEqual([['L_x', 'table']]);
-    expect(of(at(700, { min: 200 * nm, max: 900 * nm }))).toEqual([['L_x', 'range']]);
-    expect(of(at(700, { min: 200 * nm, max: 1000 * nm }))).toEqual([['L_x', 1]]);
-    expect(of(at(2000, { min: 200 * nm, max: 2000 * nm }))).toEqual([['L_x', 'table']]);
+  it('end at the last length of the table, and at the end of the typed range', () => {
+    expect(of(at(2000))).toEqual([['L_x', 1, 'table']]);
+    expect(of(at(150))).toEqual([['L_x', 'table', 0.18]]);
+    expect(of(at(700, { min: 600 * nm, max: 900 * nm }))).toEqual([['L_x', 'range', 'range']]);
+    expect(of(at(700, { min: 500 * nm, max: 1000 * nm }))).toEqual([['L_x', 0.5, 1]]);
+    expect(of(at(2000, { min: 200 * nm, max: 2000 * nm }))).toEqual([['L_x', 1, 'table']]);
   });
 
-  it('belongs to each choice that a transistor has as its length, whatever its name or its unit', () => {
+  it('belong to each choice that a transistor has as its length, whatever its name or its unit', () => {
     const params: FileParam[] = [
       { name: 'L_wire', owner: 'choice', value: 500 * nm, unit: 'm' },
       { name: 'size', owner: 'choice', value: 180 * nm },
@@ -1460,8 +1462,8 @@ describe('the length that follows in the table', () => {
     const [m1] = file.transistors!;
     const transistors = [m1, { ...m1, name: 'M2', L: 'size' }, { ...m1, name: 'M3', L: '350n' }];
     expect(of({ ...file, transistors })).toEqual([
-      ['L_x', 0.7],
-      ['size', 0.25],
+      ['L_x', 0.35, 0.7],
+      ['size', 0.15, 0.25],
     ]);
   });
 
@@ -1477,15 +1479,17 @@ describe('the length that follows in the table', () => {
     return (name) => (name === 'other' ? made : undefined);
   };
 
-  it('is in every table that the length is read from', () => {
+  it('are in every table that the length is read from', () => {
     for (const L of ['L_x', 'M1.L'])
-      expect(next(tied(500, L), device, other(180, 500, 1000, 3000))).toEqual([['L_x', 1]]);
-    expect(next(tied(500, 'L_x'), device, other(180, 500))).toEqual([['L_x', 'table']]);
-    // Each table has a longer one, and they share none.
-    expect(next(tied(500, 'L_x'), device, other(180, 500, 800, 3000))).toEqual([['L_x', 'apart']]);
+      expect(next(tied(500, L), device, other(180, 500, 1000, 3000))).toEqual([['L_x', 0.18, 1]]);
+    expect(next(tied(500, 'L_x'), device, other(180, 500))).toEqual([['L_x', 0.18, 'table']]);
+    // Each table has a longer one and a shorter one, and they share none.
+    expect(next(tied(500, 'L_x'), device, other(200, 500, 800, 3000))).toEqual([
+      ['L_x', 'apart', 'apart'],
+    ]);
   });
 
-  it('takes no account of a length that follows from it by an equation', () => {
-    expect(next(tied(350, '2*L_x'), device, other(700, 900))).toEqual([['L_x', 0.5]]);
+  it('take no account of a length that follows from it by an equation', () => {
+    expect(next(tied(350, '2*L_x'), device, other(700, 900))).toEqual([['L_x', 0.25, 0.5]]);
   });
 });

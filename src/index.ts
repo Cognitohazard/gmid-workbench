@@ -40,6 +40,7 @@ export {
 export type { Circuit, Drawing, DrawnPart, Part, PlacedPart, Shape } from '@gmid/circuit-drawing';
 export * from './picker';
 export * from './corners';
+export * from './corners/checkpoints';
 export * from './corners/describe';
 export * from './corners/fingers';
 export * from './corners/lengths';

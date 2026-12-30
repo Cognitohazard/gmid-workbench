@@ -103,21 +103,22 @@ describe('of two values that meet the same target', () => {
     expect(trial.values).toEqual(run(file).values);
   });
 
-  it('keeps the value of the design in each step of a slope', () => {
+  it('keeps the value of the design in each step of a choice', () => {
     const R = { name: 'R', owner: 'choice', value: 5e4, unit: 'Ω' };
     const file = loaded();
-    const slopeOf = (max: number): number => {
+    const changesFor = (max: number): number[] => {
       const sheet = linesOfFile({
         ...file,
         params: [...(file.params ?? []), R],
         elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 'R' }],
         checks: [limit('V(out)', '<=', max)],
       } as FileSheet);
-      const [slope] = sheetSensitivities(sheet, table, undefined, { params: ['R'] });
-      return slope.checks[0].dMarginPerUnit;
+      const [{ checks }] = sheetSensitivities(sheet, table, undefined, { params: ['R'] });
+      return [checks[0].more.delta, checks[0].less.delta];
     };
     // At the higher current, V(out) is 0.4417 V, and it rises where the resistor is smaller.
-    expect(slopeOf(0.442)).toBeCloseTo(slopeOf(1), 9);
+    const [near, far] = [changesFor(0.442), changesFor(1)];
+    for (const [i, x] of near.entries()) expect(x).toBeCloseTo(far[i], 6);
   });
 });
 

@@ -1,8 +1,8 @@
 <script lang="ts">
-  // How each result of a sheet moves with each choice of the designer: one row per named result,
-  // one column per choice, and in each cell the relative change of
-  // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). The lengths stand after the other
-  // choices, with the change at the next length of the table (changePct). Every cell is a difference of
+  // How each result of a sheet moves with each choice of the designer: one row for each named result,
+  // two columns for each choice, and in each cell the relative change of the row for 1 % more and for 1 %
+  // less of the choice (SheetSensitivityResult). The lengths stand after the other choices, with the
+  // changes at the next longer and the next shorter length of the table. Every cell is a difference of
   // full evaluations of the design, sized and solved again. A press on a number opens what moves the
   // result (Sensitivity.svelte). A cell with no number opens its reason
   // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer. Rows
@@ -10,12 +10,13 @@
   import {
     addressOf,
     paramLabelOf,
+    SIDES,
     sheetFile,
     type LinedSheet,
     type SheetSensitivity,
   } from '@gmid/mostab-core';
   import ChangeNumber from './ChangeNumber.svelte';
-  import { changeIn, IF_RISES, inGroups, nextText, type Group } from './changes';
+  import { changeIn, IF_MOVES, inGroups, spokenChange, stepOf } from './changes';
   import { qLabel, rowLabels } from './labels';
   import Why from './Why.svelte';
 
@@ -23,12 +24,15 @@
     rows,
     doc,
     isLength,
+    at,
     outdated = false,
   }: {
     rows: readonly SheetSensitivity[];
     doc?: LinedSheet;
     /** Whether a transistor has the choice of that name as its length. */
     isLength: (name: string) => boolean;
+    /** The condition that the results are read at, where the sheet is checked at several. */
+    at?: string;
     /** The rows are of the sheet before its last change, so they show in grey. */
     outdated?: boolean;
   } = $props();
@@ -53,39 +57,38 @@
   /** Each row's readable name, no two alike: a block's value reads as the quantity of that block. */
   const rowNames = $derived(rowLabels(results));
 
-  /** The columns, by what each choice rises by. */
+  /** The choices, by how each of them moves. */
   const groups = $derived(inGroups(rows, (k) => isLength(k.param)));
-  const hasLengths = $derived(groups.some((g) => g.kind === 'length'));
 
-  /** The first choice in the order of the columns that has a change of this result. */
-  const firstWith = (name: string): SheetSensitivity | undefined =>
-    groups
-      .flatMap(({ kind, of }) => of.map((k) => ({ kind, k })))
-      .find(({ kind, k }) => resultCell(k, kind, name).text)?.k;
+  /** The columns: the two sides of each choice. A choice that could not be moved has one empty column. */
+  const columns = $derived(
+    groups.flatMap(({ kind, of }) =>
+      of.map((row) => ({
+        ...{ row, kind },
+        steps: SIDES.map((side) => ({ side, ...stepOf(row, side, kind) })),
+      })),
+    ),
+  );
 
-  function resultCell(
-    k: SheetSensitivity,
-    kind: Group<SheetSensitivity>['kind'],
-    name: string,
-  ): { text: string; why: string; zero?: boolean } {
-    const r = k.results.find((x) => x.name === name);
-    const change = changeIn(r, kind);
-    if (change) {
-      const by =
-        typeof k.next === 'number'
-          ? `where ${knobName(k.param)} rises to ${nextText(k.next)}`
-          : `for 1\u00a0% of ${knobName(k.param)}`;
+  /** The changes of a result with a choice, one for each side. */
+  const cellsOf = ({ row, kind, steps }: (typeof columns)[number], name: string) =>
+    steps.map(({ side, text: step, isNone }) => {
+      const record = row.results.find((r) => r.name === name)?.[side];
+      const change = changeIn(record, kind);
+      const choice = knobName(row.param);
       return {
-        text: change.text,
-        why: `${resultName(name)} moves ${change.text}\u00a0% ${by}.`,
-        zero: change.size === 0,
+        ...{ side, step, isNone, change },
+        words: change
+          ? spokenChange(resultName(name), change, choice, { side, kind, step })
+          : (record?.why ?? `${resultName(name)} has no value for ${step} of ${choice}.`),
       };
-    }
-    return {
-      text: '',
-      why: r?.why ?? k.error ?? `${resultName(name)} has no value against ${knobName(k.param)}.`,
-    };
-  }
+    });
+  /** The first number of a row, which Tab goes to. */
+  const firstOf = (name: string): string | undefined => {
+    const all = columns.flatMap((c) => cellsOf(c, name).map((x) => ({ ...x, of: c.row.param })));
+    const first = all.find((x) => x.change);
+    return first && `${first.of} ${first.side}`;
+  };
 </script>
 
 {#if results.length}
@@ -103,14 +106,14 @@
     <div class="stable">
       <table>
         <colgroup></colgroup>
-        {#each groups as { kind, of } (kind)}<colgroup class="group" span={of.length}
+        {#each groups as { kind, of } (kind)}<colgroup class="group" span={2 * of.length}
           ></colgroup>{/each}
         <thead>
           <tr class="groups">
             <th></th>
             {#each groups as { kind, of } (kind)}
-              <th colspan={of.length} scope="colgroup"
-                ><b>{IF_RISES[kind]}</b><br />each result changes by, in&nbsp;%</th
+              <th colspan={2 * of.length} scope="colgroup"
+                ><b>{IF_MOVES[kind]}</b><br />each result{at ? ` at ${at}` : ''} changes by, in&nbsp;%</th
               >
             {/each}
           </tr>
@@ -118,7 +121,7 @@
             <th></th>
             {#each groups.flatMap((g) => g.of) as k}
               {@const label = knobLabel(k.param)}
-              <th data-knob={addressOf(k.param)}
+              <th colspan="2" data-knob={addressOf(k.param)}
                 >{#if showNames}<code>{knobName(k.param)}</code>{:else if label}<span class="words"
                     >{label}</span
                   >{:else}<span class="words">{@html qLabel(k.param)}</span>{/if}{#if k.error}<Why
@@ -128,44 +131,59 @@
               >
             {/each}
           </tr>
-          {#if hasLengths}<tr class="next"
-              ><th class="label">next L</th>
-              {#each groups as { kind, of } (kind)}
-                {#each of as k}<td>{k.next === undefined ? '' : nextText(k.next)}</td>{/each}
-              {/each}
-            </tr>{/if}
+          <tr class="steps"
+            ><td></td>
+            {#each columns as { row, steps }}
+              {#if row.error}<td colspan="2"
+                ></td>{:else}{#each steps as { side, text, isNone } (side)}<td
+                    class:words={isNone}
+                    data-side={side}>{text}</td
+                  >{/each}{/if}
+            {/each}
+          </tr>
         </thead>
         <tbody>
           {#each results as name}
+            {@const first = firstOf(name)}
             <tr>
               <th data-result={name}
                 >{#if showNames}<code>{resultName(name)}</code>{:else}<span class="words"
                     >{@html rowNames.get(name)?.html ?? qLabel(name)}</span
                   >{/if}</th
               >
-              {#each groups as { kind, of } (kind)}
-                {#each of as k}
-                  {@const c = resultCell(k, kind, name)}
-                  {#if c.text}
-                    <td class:zero={c.zero} title={c.why}
-                      ><ChangeNumber
-                        text={c.text}
-                        asked={{ param: k.param, of: { result: name } }}
-                        label={c.why}
-                        isNext={k !== firstWith(name)}
-                      /></td
-                    >
-                  {:else if typeof k.next === 'string'}
-                    <td class="none"></td>
-                  {:else}
-                    <td class="none" data-empty-cell
-                      ><Why
-                        text={c.why}
-                        about="is {resultName(name)} empty for {knobName(k.param)}"
-                      /></td
-                    >
-                  {/if}
-                {/each}
+              {#each columns as c}
+                {#if c.row.error}
+                  <td colspan="2" class="none" data-empty-cell
+                    ><Why
+                      text={c.row.error}
+                      about="is {resultName(name)} empty for {knobName(c.row.param)}"
+                    /></td
+                  >
+                {:else}
+                  {#each cellsOf(c, name) as { side, step, isNone, change, words } (side)}
+                    {#if change}
+                      <td class:zero={change.size === 0} title={words} data-side={side}
+                        ><ChangeNumber
+                          text={change.text}
+                          asked={{ param: c.row.param, side, of: { result: name } }}
+                          label={words}
+                          line={name}
+                          column="{c.row.param} {side}"
+                          isNext={first !== `${c.row.param} ${side}`}
+                        /></td
+                      >
+                    {:else if isNone}
+                      <td class="none" data-side={side}></td>
+                    {:else}
+                      <td class="none" data-empty-cell data-side={side}
+                        ><Why
+                          text={words}
+                          about="is {resultName(name)} empty for {step} of {knobName(c.row.param)}"
+                        /></td
+                      >
+                    {/if}
+                  {/each}
+                {/if}
               {/each}
             </tr>
           {/each}
@@ -227,13 +245,10 @@
     font-weight: 600;
     color: var(--ink);
   }
-  .label {
-    font-family: var(--sans);
-    text-align: left;
-  }
-  .next > * {
-    font-weight: 400;
-    color: var(--muted);
+  /* Why a choice has no step on a side, over an empty column. */
+  .steps .words {
+    min-width: 4.5rem;
+    white-space: normal;
   }
   td.none {
     background: var(--sunk);

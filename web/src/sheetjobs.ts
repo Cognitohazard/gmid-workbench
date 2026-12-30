@@ -6,6 +6,7 @@
 // No DOM and no Svelte: the worker bundle imports this file.
 
 import {
+  checkPoints,
   choiceMap,
   devicePropertySensitivities,
   feasibleRange,
@@ -41,6 +42,7 @@ import {
   type FeasibleRange,
   type FindResult,
   type LinedSheet,
+  type PointAt,
   type PointTableErrors,
   type ReadBetween,
   type ReasonAsked,
@@ -126,7 +128,8 @@ export type SheetJob =
       kind: 'sens';
       doc: LinedSheet;
       at: ConditionKey;
-      check?: string;
+      /** The point where each of some requirements is read too. */
+      points: readonly RequirementAt[];
       settings: Settings;
     }
   | {
@@ -135,6 +138,8 @@ export type SheetJob =
       at: ConditionKey;
       /** The number of the job `sens` that is asked about. */
       asked: ReasonAsked;
+      /** The point of the requirement that is asked about, where it has one. */
+      points: readonly RequirementAt[];
       settings: Settings;
     }
   | { kind: 'props'; doc: LinedSheet; at: ConditionKey; settings: Settings }
@@ -157,6 +162,9 @@ export type SheetJob =
       settings: Settings;
     };
 
+/** A requirement by its key, and a point of a run. */
+export type RequirementAt = PointAt & { readonly id: string };
+
 export type JobKind = SheetJob['kind'];
 
 /** The conditions a job evaluates at: every condition it asks about, and the one a run or a held
@@ -177,6 +185,7 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
       return job.base ? [job.at, job.base] : [job.at];
     case 'sens':
     case 'reason':
+      return [job.at, ...job.points.map(({ key }) => key)];
     case 'props':
       return [job.at];
   }
@@ -295,7 +304,7 @@ export function runJob(
         ? sheetSensitivities(job.doc, here.table, here.resolve, {
             settings,
             nextLengths: nextLengths(job.doc, primary, job.at, deviceOf),
-            ...(job.check !== undefined ? { check: job.check } : {}),
+            points: checkPoints(job.points, job.doc, primary, deviceOf, job.at),
           })
         : null;
     }
@@ -307,6 +316,7 @@ export function runJob(
           sheetReason(job.doc, here.table, here.resolve, job.asked, {
             settings,
             nextLengths: lengths,
+            points: checkPoints(job.points, job.doc, primary, deviceOf, job.at),
           })) ??
         null
       );

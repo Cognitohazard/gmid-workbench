@@ -1377,8 +1377,10 @@ point than it needs. A point where the headroom of a transistor is not known is 
 `not calculated at 0.95 V`. The verdict line under the title takes its headroom from the same function.
 
 **A click on a transistor shows what moves its headroom.** Each choice stands there as its own field, with the
-change under `if it rises 1 %`. The lengths follow under `if L rises to the next length`, and each one names
-that length, as in `at 1.4 µm +2.31 mV`. In both groups the largest change comes first. Three choices of each
+change under `if it rises 1 %`. The lengths follow under `if L goes to the next length`, and each one names
+that length, as in `at 1.4 µm +2.31 mV`. A choice at the high end of its range can't rise, so it has the change for 1 %
+less, as in `1 % less −8.00 mV`. In the same way, a length that has no longer one has the change at the next shorter
+one. In both groups the largest change comes first. Three choices of each
 group show, and `more` shows the others. A choice that moves nothing is left out. The changes are calculated
 after the click. After an edit, the old ones stay in grey until the new ones are there. They are hatched where
 nothing can be calculated. A number typed there is the same edit as in the row, with the same undo. A link to
@@ -2310,31 +2312,43 @@ line, and Escape closes them.
 click on one hatched bar finds only that range. An edit of any value clears all the ranges, because
 each one depends on all the other choices.
 
-**The columns on the right give the change of each requirement in percent.** Their heading is
-`If this value rises 1 %`. They fill when the tab opens. The value of a choice is a field, so you can act on a
-row where you read it (`ValueField.svelte`). After an edit the old changes stay in grey until the new ones
-are there. When a cell has no number, a `why` marker opens the reason in place (`Why.svelte`).
+**The columns on the right give the change of each requirement in percent, for 1 % more and for 1 % less.** Their
+heading is `If this value rises or falls 1 %`. Each cell has two lines, and a column before the numbers names the
+step of each line, `+1 %` and `−1 %`. Both numbers show, because one of them can hide what the other does. On a
+cascode, 1 % more of the source node raises the gain by 0.86 %, and 1 % less lowers it by 1.33 %. A mean of the two
+stands nowhere. The changes fill when the tab opens. The value of a choice is a field, so you can act on a row where
+you read it (`ValueField.svelte`). After an edit the old changes stay in grey until the new ones are there. Where a
+line has no number, a `why` marker opens the reason in place (`Why.svelte`).
 
-**The lengths have rows of their own below the others, under `If L rises to the next length in the table`.**
-A length 1 % above a stored one was never simulated, so a change there would come from the curve between the
-stored lengths. The change at the next stored length is one that you can select. The column `next L` names
-that length, and every table that reads the choice stores it. These changes are much larger than those for
-1 %, so they have one digit after the point and the others have two. The two groups share the columns, and a
-sheet that has choices of one kind only has one group.
+**The lengths have rows of their own below the others, under `If L goes to the next length in the table`.** A length
+1 % above a stored one was never simulated, so a change there would come from the curve between the stored lengths.
+The changes at the next longer and the next shorter stored length are ones that you can select. The column of the
+steps names the two lengths, and every table that reads the choice stores them. These changes are much larger than
+those for 1 %, so they have one digit after the point and the others have two. The two groups share the columns, and
+a sheet that has choices of one kind only has one group.
 
-Where no length follows, the `next L` column gives the reason in words, and the changes stay empty without a
-`why` marker:
+Where a choice has no value on a side, words stand in place of the step and run over the empty cells of the line.
+There is no `why` marker then:
 
-- `longest in the table` means that a table has no longer length.
-- `end of your range` means that the next length lies beyond the range that you typed.
-- `longest shared length` means that the tables of the transistors that share it have no longer length in common.
+- `longest in the table` and `shortest in the table` mean that a table has no length beyond this one.
+- `end of your range` means that the step goes beyond the range that you typed.
+- `longest shared length` and `shortest shared length` mean that the tables of the transistors that share it have no
+  length beyond this one in common.
 
-**One requirement orders the rows of each group,** the largest change first. At first it is the one that the line
-under the title names. That column is read at the end of the operating range where the requirement is
-worst, and every other column at the design point. When you point at the head of a column, it says
-where, for example `gain · the design point`. A click on a head orders the rows by that column. When
-the design fails and all the ranges are known, the choices that have a range come first in their group,
-because each of them can repair the design alone. The choices whose limits cross follow.
+**Each requirement is read at its worst point,** which is a condition or an end of the operating range. It is the point
+that the row of the requirement names in the Design tab. Both numbers are read there, also where a step makes another
+point worse. With several conditions, the condition stands under the name of the requirement, for example
+`ss −40 °C`. A name can take two lines there. The line below the heading then says `each result at its worst corner
+changes by, in %`. A requirement that fails has its mark before its name. When you point at the head of a column, it
+also names the end of the range, for example `gain · ss −40 °C, VDD = 1.62 V`.
+
+**One requirement orders the rows of each group** by the larger of its two changes, the largest first. At first it is
+the one that the line under the title names. A click on a head orders the rows by that column. When the design fails
+and all the ranges are known, the choices that have a range come first in their group, because each of them can
+repair the design alone. The choices whose limits cross follow.
+
+**The left and right arrow keys go along one line, and the up and down keys go between the lines.** A screen reader
+hears the side with each number, as in `gain −1.33 % for 1 % less of cascode source node`.
 
 **A press on a change opens the list of what moves the result** (`reasonlist.ts`), because the change alone does not
 say it. The list opens and closes like that of a calculated number, and its parts come
@@ -2343,8 +2357,9 @@ say it. The list opens and closes like that of a calculated number, and its part
 - Every change has a list, also those under `All 12 results`. In the column that orders the rows, the changes have a
   dotted underline at rest, so that you see that they open. In the other columns it shows under the pointer and with
   the focus.
-- The head has the result, the choice with its step and the change, for example `gain`, `L of ld, 700 nm to 1 µm` and
-  `+7.62 %`. It also names the point where that is not the design point.
+- The list is about one of the two numbers. Its head has the result, the choice with its step and the change, for
+  example `gain`, `cascode source node, 1 % lower` and `−1.33 %`. For a length the step is `700 nm to 560 nm`. The head
+  also names the point where that is not the design point, as in `at ss −40 °C, VDD = 1.62 V`.
 - A sentence gives the reason where one of these three forms fits (`changes.ts`). Without one, the rows stand alone.
   - One small part of a sum: `L of ld moves only gds of ld, which is 18 % of the sum in Rout.`
   - Two parts against each other: `A higher gm of in, inr raises the gain, but a higher gds of in lowers it almost as
@@ -2371,17 +2386,19 @@ say it. The list opens and closes like that of a calculated number, and its part
   gives the slew rate.
 - An edit closes the list, because its number is then of an earlier design.
 
-In a panel narrower than 44rem, each choice has three lines. The first has the name, the value and one change,
-the second has the bar, and the third has the range between its two limits. The next length stands before its
-change, as in `at 1.4 µm +17.2`. A list in the head selects the requirement of that change. A wider table that
-does not fit scrolls sideways in its own box, so the page never scrolls sideways.
+In a panel narrower than 44rem, each choice has three lines. The first has the name, the value and the two changes of
+one requirement with their steps, the second has the bar, and the third has the range between its two limits. A list in
+the head selects the requirement, and the words beside it name it with its condition, as in `the offset at ss −40 °C
+changes by, in %`. A wider table that does not fit scrolls sideways in its own box, so the page never scrolls sideways.
 
 Two lists below the table are closed until you open them:
 
-- `All 12 results` gives the change of every result of the sheet for 1 % more of each choice, and at the next
-  length for each length (`DecisionsView.svelte`). Its columns have the same two groups. It evaluates the
-  whole design again for each choice. It names each result by its label, or by its symbol if it has no label.
-- `Device properties` moves each small-signal property of each device by 1 % and holds the design
+- `All 12 results` gives the two changes of every result of the sheet with each choice (`DecisionsView.svelte`).
+  Each choice has two columns, and the columns have the same two groups. A result has no worst condition, so it is
+  read where the design is sized. With several conditions, the heading says so, as in `each result at tt, 27 °C
+  changes by, in %`. The list evaluates the whole design again for each step. It names each result by its label, or by
+  its symbol if it has no label.
+- `Device properties` makes each small-signal property of each device 1 % larger and holds the design
   (`PropertiesView.svelte`). It reads only the formulas. One group of rows holds the results, and the
   other holds the requirements and checks. If two rows read alike, each one names its role in words.
   It is calculated when you open it.
