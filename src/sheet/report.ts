@@ -725,7 +725,7 @@ export class Report {
       gates: isStack ? gates : [],
     };
     const gatesOf = isStack && stack ? stack.gates : [];
-    const takes = helpsStack(this.pass, gatesOf, [start, ...against]).map((by) => ({
+    const takes = helpsStack(this.pass.of.circuit, gatesOf, [start, ...against]).map((by) => ({
       ...by,
       part: part(by.part),
     }));
