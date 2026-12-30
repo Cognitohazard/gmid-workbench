@@ -176,7 +176,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // there (1.5 > 1.4), so it decides the verdict.
     expect(e.verdict?.verdict).toBe('non-compliant');
     expect(e.error).toMatch(
-      /^Transistor M1 asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
+      /^V_DS of M1 1\.5\sV\s\/\s1\.2\sV, the end of its table\. Load a table to V_DS = 1\.5\sV\.$/,
     );
     expect(e.solved).toEqual({});
     expect(outsideIn(e)).toEqual([
@@ -192,9 +192,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
     expect(m1Of(res).sizing?.ok).toBe(false);
     expect(m1Of(res).values).not.toHaveProperty('gm');
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(whyUnmeasured(res)).toMatch(
-      /^Transistor M1 asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
-    );
+    expect(whyUnmeasured(res)).toMatch(/^V_DS of M1 1\.3\sV\s\/\s1\.2\sV, the end of its table\./);
     expect(outsideIn(res).map((r) => [r.device, r.quantity, r.asked])).toEqual([
       ['M1', 'vds', 1.3],
     ]);
@@ -216,7 +214,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
       ['load.M1', 'vds', 1.3],
     ]);
     expect(whyUnmeasured(res)).toMatch(
-      /^Transistor load\.M1 asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
+      /^V_DS of load\.M1 1\.3\sV\s\/\s1\.2\sV, the end of its table\./,
     );
   });
 
@@ -239,9 +237,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // vsb is characterized to 0.4 V; the end asks 0.6 V.
     const vsb = end({ L: 0.5e-6, gm_id: 12, id: 20e-6, vds: 0.6, vsb: 'X' }, 'V', [0, 0.6]);
     expect(vsb.verdict?.verdict).toBe('undetermined');
-    expect(vsb.error).toMatch(
-      /^Transistor M1 asks for a source-body voltage of 0\.6\u00a0V\. The table holds source-body voltages from 0\u00a0V to 0\.4\u00a0V\./,
-    );
+    expect(vsb.error).toMatch(/^V_SB of M1 600\smV\s\/\s400\smV, the end of its table\./);
     // The length of a sized design is hardware, so an end does not ask the table for another one:
     // the point is calculated at the 0.5 µm that the design was sized with.
     const len = evaluateSheet(
@@ -268,9 +264,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // A supplied gate voltage of 1.5 V against a sweep that ends at 1.2 V.
     const vgs = end({ L: 0.5e-6, W: 10e-6, vgs: 'X', vds: 0.6, vsb: 0 }, 'V', [0.6, 1.5]);
     expect(vgs.verdict?.verdict).toBe('undetermined');
-    expect(vgs.error).toMatch(
-      /^Transistor M1 asks for a gate-source voltage of 1\.5\u00a0V\. The table holds gate-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
-    );
+    expect(vgs.error).toMatch(/^V_GS of M1 1\.5\sV\s\/\s1\.2\sV, the end of its table\./);
   });
 
   it('does not call it a failure when the bias the device is asked for is beyond the table', () => {
@@ -302,9 +296,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
     const narrowEnd = high(evaluateSheet(doc, dev));
     expect(narrowEnd.verdict?.verdict).toBe('undetermined');
     expect(outsideIn(narrowEnd).map((r) => r.quantity)).toEqual(['vds']);
-    expect(narrowEnd.error).toMatch(
-      /^Transistor M1 asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from /,
-    );
+    expect(narrowEnd.error).toMatch(/^V_DS of M1 1\.5\sV\s\/\s1\.2\sV, the end of its table\./);
     expect(high(evaluateSheet(doc, wide)).verdict?.verdict).toBe('compliant');
   });
 
@@ -336,9 +328,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // At the centre the gate sits near 0.57 V, inside the drain range: read where it was asked.
     expect(m1Of(short).sizing?.outside).toBeUndefined();
     expect(high(short).verdict?.verdict).toBe('undetermined');
-    expect(high(short).error).toMatch(
-      /^Transistor M1 asks for a drain-source voltage of 0\.\d+\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.6\u00a0V\./,
-    );
+    expect(high(short).error).toMatch(/^V_DS of M1 \d+\smV\s\/\s600\smV, the end of its table\./);
   });
 
   it('does not mistake float rounding at the hull for a clamp', () => {
@@ -382,11 +372,11 @@ describe('a range end the data or the sheet cannot speak for', () => {
     const [lo, hi] = evaluateSheet(doc, dev).rangeEnds!;
     expect(lo.verdict?.verdict).toBe('undetermined');
     expect(lo.error).toMatch(
-      /^I_D of transistor M1 is 1\u00a0fA\. At L = .+ and this W the table has at least .+, at gm\/ID /,
+      /^I_D of M1 1\sfA\s\/\s[\d.]+\spA, the least in its table at L = .+ and this W\./,
     );
     expect(hi.verdict?.verdict).toBe('undetermined');
     expect(hi.error).toMatch(
-      /^I_D of transistor M1 is 1\u00a0A\. At L = .+ and this W the table has at most .+, at gm\/ID /,
+      /^I_D of M1 1\sA\s\/\s[\d.]+\sµA, the most in its table at L = .+ and this W\./,
     );
     expect(outsideIn(hi).map((r) => r.quantity)).toEqual(['id']);
   });
@@ -429,10 +419,10 @@ describe('why the outcomes of a run are not findings about its point', () => {
     // is not checked: that needs the table's gate range to cover all the wiring permits, and the
     // current to rise with gate voltage along the slice.
     expect(whyUnmeasured(beyond(0.002))).toMatch(
-      /^Transistor M1 asks for a drain current of 2\u00a0mA\. The table holds drain currents from /,
+      /^I_D of M1 2\smA\s\/\s1\smA, the end of its table\./,
     );
     expect(whyUnmeasured(beyond(1e-12))).toMatch(
-      /^Transistor M1 asks for a drain current of 1\u00a0pA\. The table holds drain currents from /,
+      /^I_D of M1 1\spA\s\/\s1\snA, the start of its table\./,
     );
   });
 

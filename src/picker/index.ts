@@ -1218,9 +1218,13 @@ function byAxis(
  * `sheet-polarity` warnings); tables read for a gate capacitance of which they hold only the channel
  * part, or for a flicker slope that they do not give (its `sheet-channel-capacitance` and
  * `sheet-flicker-slope` warnings). Empty when the run rests on none of them. A device whose noise is
- * its table's own, by its definition, owes no sentence.
+ * its table's own, by its definition, owes no sentence. `isOutsideSaid` leaves out the reads beyond a
+ * table, where the findings of the run stand beside the sentences.
  */
-export function runCaveats(res: SheetResult): RunCaveats {
+export function runCaveats(
+  res: SheetResult,
+  { isOutsideSaid = false }: { isOutsideSaid?: boolean } = {},
+): RunCaveats {
   const sentences: string[] = [];
   let items = 0;
   const byLabel = new Map<string, string[]>();
@@ -1236,7 +1240,7 @@ export function runCaveats(res: SheetResult): RunCaveats {
   );
   sentences.push(...byAxis(defaulted, (axis) => `${axis} left at its default`));
   items += defaulted.length;
-  const outside = outsideIn(res).map((r) => [r.device, r.quantity] as const);
+  const outside = isOutsideSaid ? [] : outsideIn(res).map((r) => [r.device, r.quantity] as const);
   sentences.push(...byAxis(outside, (axis) => `${axis} asked beyond the table, not sized`));
   items += outside.length;
   // A device read as a channel type no one stated: sized on a table of the other polarity (a block

@@ -58,6 +58,21 @@ export const isOfPart = ({ kind, path }: Pick<ItemRef, 'kind' | 'path'>): boolea
 export const pathOfItem = ({ path, name }: Pick<ItemRef, 'path' | 'name'>): string =>
   [...path, name].filter(Boolean).join(PATH_SEP);
 
+/** The reads beyond a table among what stopped a calculation, with each transistor by its path. */
+export const readsOutside = (stopped: UnevaluablePoint['failed']): SetOutside[] =>
+  stopped.flatMap(({ ref, cause }) =>
+    cause.kind === 'outside-table'
+      ? [cause.data, ...(cause.data.also ?? [])].map(
+          ({ quantity, asked, held, isExchanged, setBy, setAbove }: SetOutside) => ({
+            ...{ device: pathOfItem(ref), quantity, asked, held },
+            ...(isExchanged ? { isExchanged } : {}),
+            ...(setBy ? { setBy } : {}),
+            ...(setAbove ? { setAbove } : {}),
+          }),
+        )
+      : [],
+  );
+
 /** The path of names to the transistor or the block that an item is about. An item of the sheet itself has an
  *  empty one. */
 export const partOfItem = (ref: ItemRef): string =>
@@ -137,18 +152,30 @@ export interface NotReadData {
   readonly stage?: 'validation';
 }
 
-/** A read beyond a device's table, with what sets the quantity it asked for: the value on the sheet,
- *  where that is one value the designer types, or the nodes, for a voltage between two of them. Ground
- *  is left out of the nodes, because its voltage does not change. `setAbove` counts the sheets from the
- *  device's own up to the one that holds the value, and is absent where that is its own. */
-export type OutsideTableData = OutsideTable & {
+/** A read beyond a device's table, with the value on the sheet that sets the quantity it asked for, where that is
+ *  one value the designer types. `setAbove` counts the sheets from the device's own up to the one that holds the
+ *  value, and is absent where that is its own. */
+export type SetOutside = OutsideTable & {
   readonly setBy?: string;
   readonly setAbove?: number;
-  readonly nodes?: readonly string[];
+};
+
+/** Such a read with the nodes, for a voltage between two of them. */
+export type OutsideTableData = SetOutside & {
+  /** The voltage is that of the first node less that of the second one [V]. */
+  readonly between?: readonly [NodeAt, NodeAt];
+  /** What else the transistor is asked for beyond its table at the same point. */
+  readonly also?: readonly OutsideTable[];
   /** The nodes that the current flows between, where it flows against the drawing. The voltage is then that of the
    *  channel (OutsideTable.isExchanged), or the V_DS of a transistor that conducts only as it is drawn. */
   readonly flows?: AgainstPath;
 };
+
+/** A node with its voltage [V], where that is known. */
+export interface NodeAt {
+  readonly node: string;
+  readonly volts?: number;
+}
 
 /** A transistor whose current may flow against the way that the sheet draws it, between the nodes `flows`. */
 export interface TurnedDevice {
@@ -353,6 +380,8 @@ export interface SearchEnd {
   readonly steppedBy?: ItemRef;
   /** Where the end was stepped in because a device was read beyond its table: that read. */
   readonly steppedOutside?: OutsideTable;
+  /** Each read beyond a table at the end of the range itself. */
+  readonly needs?: readonly OutsideTable[];
   /** Where it was stepped in for anything else: the first item that failed at the point that did
    *  not evaluate, with its cause. */
   readonly steppedCause?: Cause;
@@ -415,7 +444,7 @@ export interface NoSolutionRead {
    *  is closest, or where only the ends were read. */
   readonly between?: readonly SearchEnd[];
   /** The changes that make the miss smaller where the search came closest, for a search that is shown to have no
-   *  solution. Absent where none has a known sign (helpsAt). */
+   *  solution or that ends at a V_GS past its table. Absent where none has a known sign (helpsAt). */
   readonly helps?: readonly Helps[];
   /** For Kirchhoff's current law at a node: the current of each part there, where the search came closest. */
   readonly flows?: readonly FlowAt[];

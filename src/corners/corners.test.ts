@@ -1354,7 +1354,7 @@ describe('runCondition', () => {
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].verdict?.verdict).toBe('undetermined');
     expect(why(ss).join(' ')).toMatch(
-      /^Transistor M1 is outside its table\. I_D of transistor M1 is 20\u00a0µA\. At L = .+ and this W the table has at most .+, at gm\/ID /,
+      /^I_D of M1 20\sµA\s\/\s[\d.]+\sµA, the most in its table at L = .+ and this W\./,
     );
     expect(ss.points[0].outside?.map((r) => [r.device, r.quantity])).toEqual([['M1', 'id']]);
     expect(aggregateConditionRuns([tt, ss]).checkedPoints).toEqual(
@@ -1474,9 +1474,7 @@ describe('runCondition', () => {
     expect(ss.points[0].outside).toEqual([
       { device: 'M1', quantity: 'vds', asked: 1, held: [0, expect.closeTo(0.8, 12)] },
     ]);
-    expect(why(ss).join(' ')).toMatch(
-      /^Transistor M1 is outside its table\. Transistor M1 asks for a drain-source voltage of 1\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.8\u00a0V\./,
-    );
+    expect(why(ss).join(' ')).toMatch(/^V_DS of M1 1\sV\s\/\s800\smV, the end of its table\./);
     const agg = aggregateConditionRuns(runs);
     expect(agg.checkedPoints).toEqual(checked({ compliant: 1, undetermined: 1 }));
     // And its margin is not quoted: the only measured point is the base's.

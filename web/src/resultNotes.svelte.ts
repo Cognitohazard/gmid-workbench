@@ -135,6 +135,8 @@ export function resultNotes(o: {
     const failed = refRun === homeRun ? (shownVerdict?.failed ?? []) : [];
     const told = [
       ...failed.filter(toldInFull),
+      // The row of a transistor has the mark of what is found about it.
+      ...o.verdict.findings.filter(({ end, text }) => end === undefined && text.brief?.row),
       ...(result?.designPoint?.failed ?? []).filter(saidAtField),
       // The "why" of a requirement that was judged beside a required value tells how far the circuit goes to it.
       ...(missed.some(({ fails }) => fails?.at) ? items.filter(isJudgedBeside) : []),
@@ -313,10 +315,9 @@ export function resultNotes(o: {
   /** The results as text: the values under comment lines carrying what the panel says beside
    *  them — the verdict and the condition it was asked at, what the run rests on that the document
    *  did not state (runCaveats: a noise source other than the table's own and every fallback, a
-   *  corner or temperature a table filled in, a bias left at its default, an assumed DC input, a
-   *  read beyond a device's table, which is not sized), the numbers read at the characterization width, and
-   *  every warning and note. A pasted number then carries its caveats with it. The values without a number are
-   *  named too. */
+   *  corner or temperature a table filled in, a bias left at its default, an assumed DC input), the
+   *  numbers read at the characterization width, and every warning and note. A pasted number then
+   *  carries its caveats with it. The values without a number are named too. */
   function resultsText(): string {
     const rows = Object.entries(result?.values ?? {})
       .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
@@ -333,7 +334,9 @@ export function resultNotes(o: {
       `# ${cfg.title}`,
       `# ${wordOf(badgeVerdict)}${verdictPlace}${refKey && (several || openPoints.length) ? ` · values at ${condText(refKey)}` : ''}`,
       ...(reason.length ? [`# reason: ${plain(reason.join(' · '))}`] : []),
-      ...(result ? runCaveats(result).sentences : []).map((c) => `# rests on: ${c}`),
+      ...(result ? runCaveats(result, { isOutsideSaid: true }).sentences : []).map(
+        (c) => `# rests on: ${c}`,
+      ),
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
       ...warnings.filter((w) => !isReason(w)).map((w) => `# warning: ${w}`),

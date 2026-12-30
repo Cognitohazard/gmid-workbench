@@ -84,7 +84,7 @@ describe('the sentences under a sweep', () => {
     );
     expect(whyText(why).slice(0, 2)).toEqual([
       'This is the reason at VD = 1.3 V.',
-      'Transistor M1 asks for a drain-source voltage of 1.3 V.',
+      'V_DS of M1 1.3 V / 1.2 V, the end of its table.',
     ]);
   });
 

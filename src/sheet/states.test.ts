@@ -747,10 +747,8 @@ group('the texts a reader sees, by the message standard', () => {
       }),
     ).toMatchObject({
       name: 'outside the table',
-      lines: [
-        'Transistor in asks for a length of 5\u00a0µm.',
-        'The table holds lengths from 0.18\u00a0µm to 2\u00a0µm.',
-      ],
+      lines: ['L of in 5\u00a0µm\u00a0/\u00a02\u00a0µm, the end of its table.'],
+      fixText: 'Lower L of in, or load a table to L = 5\u00a0µm.',
     });
     expect(textOf(hardFail, { kind: 'requirement', path: [], name: 'gain-spec' }).lines).toEqual([
       'gain-spec fails.',
@@ -1404,10 +1402,11 @@ group('the text of a block’s transistor read beyond its table, in its parent�
       },
     };
     expect(describe(i).lines).toEqual([
-      'Transistor ref_casc asks for a source-body voltage of 0.937\u00a0V.',
-      'The table holds source-body voltages from 0\u00a0V to 0.9\u00a0V.',
-      'Change vsb_rc in block ref_casc, or load a table that holds this source-body voltage.',
+      'V_SB of ref_casc 937\u00a0mV\u00a0/\u00a0900\u00a0mV, the end of its table.',
     ]);
+    expect(describe(i).fixText).toBe(
+      'Change vsb_rc in block ref_casc, or load a table to V_SB = 937\u00a0mV.',
+    );
     for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
   });
 });

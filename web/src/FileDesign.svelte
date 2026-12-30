@@ -54,7 +54,7 @@
   import OtherTransistor from './OtherTransistor.svelte';
   import OutsideRows from './OutsideRows.svelte';
   import { insertName, isLineOpen } from './typedline';
-  import TransistorMisses, { type TransistorFinding } from './TransistorMisses.svelte';
+  import TransistorMisses, { type TransistorFindings } from './TransistorMisses.svelte';
   import UndoButton from './UndoButton.svelte';
   import Voltages, { type Effects } from './Voltages.svelte';
 
@@ -79,7 +79,7 @@
     searched,
     hintHtmlOf,
     hints,
-    finding,
+    findings,
     onFeedback,
     isWaiting = false,
   }: {
@@ -123,8 +123,8 @@
     hintHtmlOf?: (param: string) => string | undefined;
     /** What small errors move far, by the name of the value. */
     hints?: ReadonlyMap<string, RowHint>;
-    /** The finding that the verdict rests on, where it is about a transistor. */
-    finding?: TransistorFinding;
+    /** The findings that the verdict rests on and that are about one transistor. */
+    findings: TransistorFindings;
     /** Opens the field that states the loop around a node. */
     onFeedback: (node: string) => void;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey
@@ -584,7 +584,7 @@
       ),
     )}
     {@render below(id)}
-    <TransistorMisses part={row.name} {values} {finding} />
+    <TransistorMisses part={row.name} {values} {findings} />
     {@render hint(`${row.name}.W`)}
     {#if fingers?.warning}{@render fingerReason(row.name, [fingers.warning])}{/if}
     {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
@@ -1012,7 +1012,7 @@
               {/each}
             </span>
             {@render below(id)}
-            <TransistorMisses part={row.name} {values} {finding} />
+            <TransistorMisses part={row.name} {values} {findings} />
             {#if editing === id}
               <div class="below">
                 <PartForm

@@ -20,7 +20,6 @@ import {
   engineCheck,
   regionRequirement,
   withoutRestated,
-  type AgainstPath,
   type CheckResult,
   type RangeEndReport,
   type Region,
@@ -36,7 +35,6 @@ import {
   type SolveFailure,
   splitProvide,
   PATH_SEP,
-  GROUND,
   withDotsAt,
   blockPath,
 } from './types';
@@ -91,6 +89,7 @@ import {
   type RunPoint,
   type Verdict,
   type NotReadData,
+  type NodeAt,
   type OutsideTableData,
   beforeJudged,
   memberOf,
@@ -275,6 +274,8 @@ export interface SheetPlace {
   /** The numbers that an expression on the line of a transistor reads, where the line is in the names of the
    *  sheet around it. */
   readonly stated?: (expr: string) => Readonly<Record<string, number>>;
+  /** The voltage of a node of the circuit. */
+  readonly voltageOf?: (wire: string) => number | undefined;
 }
 
 /** An origin outside a block, as the items of the block name it (WithheldOn). The top sheet itself has no
@@ -1314,10 +1315,19 @@ function deviceCause(
       },
     };
   if (s?.outside?.length) {
-    const o = s.outside[0];
+    const [o, ...also] = s.outside;
     const isAgainst = line && (o.isExchanged || isTurnedDrain(o, line));
-    const by = isAgainst && against ? setAgainst(o.quantity, against, line) : undefined;
-    return { kind: 'outside-table', data: { ...o, ...(by ?? setBy(o.quantity, place)) } };
+    const flows = isAgainst ? against : undefined;
+    const by = flows && line && o.isExchanged ? betweenAgainst(o.quantity, line, place) : undefined;
+    return {
+      kind: 'outside-table',
+      data: {
+        ...o,
+        ...(by ?? setBy(o.quantity, place)),
+        ...(flows ? { flows } : {}),
+        ...(also.length ? { also } : {}),
+      },
+    };
   }
   // A table that does not sweep an axis the line asks for: the refusal is the error, whatever else the
   // line still leaves to declare.
@@ -1383,27 +1393,38 @@ function deviceCause(
 /** What sets the quantity that the device of a sheet was sized at, as its item records it. */
 function setBy(
   quantity: string,
-  { tree, path }: SheetPlace,
-): Pick<OutsideTableData, 'setBy' | 'setAbove' | 'nodes'> {
+  place: SheetPlace,
+): Pick<OutsideTableData, 'setBy' | 'setAbove' | 'between'> {
+  const { tree, path } = place;
   const lv = tree.levels.get(path);
-  const { typed, nodes = [] } = lv ? setterOf(tree, lv, quantity) : {};
+  const { typed, nodes } = lv ? setterOf(tree, lv, quantity) : {};
   if (lv && typed) {
     const above = chainOf(lv).length - chainOf(typed.at).length;
     return { setBy: typed.param, ...(above ? { setAbove: above } : {}) };
   }
-  const moved = [...new Set(nodes)].filter((w) => w !== GROUND);
-  return moved.length ? { nodes: moved } : {};
+  return nodes ? { between: betweenNodes(nodes, place) } : {};
 }
 
-/** The same for a transistor whose current flows against the drawing, with the nodes that it flows between. */
-function setAgainst(
+/** Two nodes with their voltages. */
+const betweenNodes = (
+  [high, low]: readonly [string, string],
+  { voltageOf }: SheetPlace,
+): readonly [NodeAt, NodeAt] => {
+  const at = (node: string): NodeAt => {
+    const volts = voltageOf?.(node);
+    return { node, ...(volts === undefined ? {} : { volts }) };
+  };
+  return [at(high), at(low)];
+};
+
+/** The same for a voltage of the channel, where the current flows against the drawing. */
+function betweenAgainst(
   quantity: string,
-  flows: AgainstPath,
   { nodes }: TransistorLine,
-): Pick<OutsideTableData, 'nodes' | 'flows'> {
-  const ends = VOLTAGES_AGAINST[quantity]?.flatMap((end) => nodes?.[end] ?? []);
-  const moved = [...new Set(ends)].filter((w) => w !== GROUND);
-  return { ...(moved.length ? { nodes: moved } : {}), flows };
+  place: SheetPlace,
+): Pick<OutsideTableData, 'between'> {
+  const [high, low] = VOLTAGES_AGAINST[quantity]?.map((end) => nodes?.[end]) ?? [];
+  return high && low ? { between: betweenNodes([high, low], place) } : {};
 }
 
 /** Whether a read beyond the table is a V_DS on the other side of 0 V, so that the current flows against the drawing.

@@ -6,7 +6,7 @@ import { ota } from './circuits.fixtures';
 import type { FileSized } from './form';
 import { readSheet } from './read';
 import { signedMirrorDemo } from '../../demo';
-import { describe as wordsOf, lineText } from '../describe';
+import { describe as wordsOf } from '../describe';
 import { evaluateSheet } from '../eval';
 import { typedOutside } from '../axisreads';
 import { table } from '../library.fixtures';
@@ -33,10 +33,10 @@ function run(name: string, over: Record<string, unknown>, params: unknown[] = []
 
 describe('a gm/ID that no voltage reaches', () => {
   it.each([
-    ['M1', 40],
-    ['M3', 40],
-    ['M5', 0.01],
-  ])('is named at %s before any search starts: %s', (name, gm_id) => {
+    ['M1', 40, 'Lower'],
+    ['M3', 40, 'Lower'],
+    ['M5', 0.01, 'Raise'],
+  ])('is named at %s before any search starts: %s', (name, gm_id, way) => {
     const { res, failed, typed } = run(name, { gm_id });
     expect(res.verdict!.verdict).toBe('undetermined');
     expect(failed.map((i) => [i.kind, i.name])).toEqual([['transistor', name]]);
@@ -46,7 +46,7 @@ describe('a gm/ID that no voltage reaches', () => {
     const [lo, hi] = typed[0].held!;
     expect(lo).toBeGreaterThan(0.1);
     expect(hi).toBeLessThan(40);
-    expect(lineText(wordsOf(failed[0]).fix!)).toMatch(`Change ${name}.gm_id to a value from `);
+    expect(wordsOf(failed[0]).fixText).toBe(`${way} gm/ID of ${name}.`);
   });
 
   it('is not named where the table does not hold the length, because it has no range there', () => {
@@ -81,5 +81,5 @@ describe('a gm/ID that no voltage reaches', () => {
 it('names a length that a file types in a transistor', () => {
   const { failed, typed } = run('M5', { L: 5e-4 });
   expect(typed).toMatchObject([{ path: [], param: 'M5.L', quantity: 'l', value: 5e-4 }]);
-  expect(lineText(wordsOf(failed[0]).fix!)).toMatch('Change M5.L');
+  expect(wordsOf(failed[0]).fixText).toMatch(/^Lower L of M5, or load a table to L = 500\sµm\.$/);
 });

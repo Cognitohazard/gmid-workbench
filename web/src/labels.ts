@@ -109,7 +109,11 @@ export function qLabel(expr: string): string {
 }
 
 /** The symbol of a quantity in a text of the core, such as `V_GS` or `gm/ID`, as safe HTML. */
-export const symbolHtml = (symbol: string): string => qLabel(symbol === 'gm/ID' ? 'gm_id' : symbol);
+export const symbolHtml = (symbol: string): string =>
+  symbol
+    .split('/')
+    .map((part) => qLabel(part === 'ID' ? 'id' : part))
+    .join('/');
 
 /** The quantities of a transistor that a designer calls by a word. */
 const QUANTITY_WORDS: ReadonlyMap<string, string> = new Map([

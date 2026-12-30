@@ -212,7 +212,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+no operating point found\s*load a table of transistor in[lr]? that holds source-body voltages above 0\.9\sV/,
+    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+\?\s+VSB of in[lr]? over 0\.9\sV, the end of its table\s*load a table that goes over VSB = 0\.9\sV/,
   );
   // The list behind "why" names the nodes.
   const none =
@@ -228,7 +228,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
     await splitAcrossLines(lead, /\w+\s=\s[\d.]+\s[pnµm]?V|[\d.]+\s[pnµm]?V|[\d.]+\s%/g),
   ).toEqual([]);
   const chip = sp.locator('.sedge[data-range-end][data-verdict="undetermined"]');
-  await expect(chip).toContainText(none);
+  await expect(chip).toContainText(/VSB of in[lr]? over 0\.9\sV, the end of its table/);
   const cut = await chip.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
   expect(cut).toBe(false);
 });

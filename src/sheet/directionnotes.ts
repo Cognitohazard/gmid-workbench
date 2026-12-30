@@ -2,20 +2,12 @@
 // Pure; zero DOM.
 
 import { turnedBy, type TurnedIn } from './against';
-import { againstText, bodyText, needsOtherBody, t, turnText, type Line } from './describe';
+import { againstText, t, turnText, type Line } from './describe';
 import { flatCircuit } from './flat';
 import { againstDrawing, canTurnRound, conductsOneWay, type LinedSheet } from './lines';
-import {
-  partOfItem,
-  type Cause,
-  type Item,
-  type ItemRef,
-  type NoSolutionRead,
-  type SearchData,
-  type UnevaluableAt,
-} from './states';
+import { type Cause, type Item, type ItemRef } from './states';
 import { treeOf } from './structure';
-import type { NetlistAbout, OutsideTable } from '../types';
+import type { NetlistAbout } from '../types';
 import {
   PATH_SEP,
   withDots,
@@ -37,8 +29,6 @@ export interface DirectionNote {
   /** The note says why the transistor has no size, as the finding about it does. */
   readonly isReason?: true;
 }
-
-type SearchRead = SearchData & Partial<Pick<NoSolutionRead, 'ends'>>;
 
 const HELPS: Readonly<Record<TurnedIn['by'], DirectionNote['helps']>> = {
   voltages: ['swap', 'mark'],
@@ -76,18 +66,7 @@ export function directionNotes(
       (note) => ({ ...note, ...(isKnown ? { isReason: true } : {}) }),
     );
   };
-  /** A transistor that has the mark and its body on one end. Its table has no V_SB below 0 V. */
-  const onBody = (device: string, d: OutsideTable, isKnown = false): DirectionNote[] =>
-    needsOtherBody(d) ? noteOf(device, [], (flows) => bodyText(device, d, flows, isKnown)) : [];
 
-  const atPoints = (at: UnevaluableAt, path: readonly string[]): DirectionNote[] =>
-    (at.where === 'one-point' ? [] : at.points)
-      .flatMap(({ failed }) => failed)
-      .flatMap(({ ref, cause }) =>
-        cause.kind === 'outside-table'
-          ? onBody([...path, partOfItem(ref)].join(PATH_SEP), cause.data)
-          : [],
-      );
   /** Where every current arrives at a node, or leaves it, one of them can flow in the other direction. */
   const atOneWay = ({ problem, devices: at = [] }: Partial<NetlistAbout>): DirectionNote[] =>
     problem === 'one-way'
@@ -99,38 +78,6 @@ export function directionNotes(
           .flatMap((device) => against({ device, by: 'untried' }))
       : [];
 
-  /** What the body of a marked transistor needs. */
-  const bodiesIn = (cause: Cause, of: ItemRef): DirectionNote[] => {
-    const { path } = of;
-    switch (cause.kind) {
-      case 'no-solution':
-      case 'no-crossing':
-      case 'none-in-range':
-        return ((cause.data as SearchRead).ends ?? []).flatMap(({ steppedOutside: d }) =>
-          d ? onBody([...path, d.device].join(PATH_SEP), d) : [],
-        );
-      case 'did-not-settle': {
-        const { why } = cause.data;
-        if (why.kind === 'member') return bodiesIn(why.failure, of);
-        return why.kind === 'unevaluable' ? atPoints(why.at, path) : [];
-      }
-      case 'no-point': {
-        const { outside } = cause.data;
-        return outside ? onBody(outside.device, outside) : [];
-      }
-      case 'outside-table':
-        return onBody(partOfItem(of), cause.data, true).map((note) => ({
-          ...note,
-          isReason: true,
-        }));
-      case 'cannot-evaluate': {
-        const { unevaluable } = cause.data;
-        return unevaluable ? atPoints(unevaluable.at, path) : [];
-      }
-      default:
-        return [];
-    }
-  };
   const notesIn = (cause: Cause, of: ItemRef): DirectionNote[] => {
     if (cause.kind === 'turns-round')
       return cause.data.flatMap((turn) =>
@@ -141,7 +88,6 @@ export function directionNotes(
     const structure = (cause.kind === 'not-determined' && cause.data.structure) || [];
     return [
       ...turnedBy(cause, of).flatMap(against),
-      ...bodiesIn(cause, of),
       ...structure.flatMap(({ netlist = {} }) => atOneWay(netlist)),
     ];
   };

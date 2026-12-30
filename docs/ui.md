@@ -471,11 +471,29 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   replaces the last one directly. If the calculation stops on an error, the badge reads `— not calculated`, and
   the last verdict doesn't come back.
 - **A node without a voltage** gives the miss where the search came closest, with the voltage of the node there. For
-  Kirchhoff's current law, the miss is the current into the node beside the current out of it. Where the tool could
-  not calculate the closest end, the line names only the voltage, for example `? no value found for V(out)`, and the
-  bar shows which part is not calculated. Several voltages that depend on one another have no pair of numbers,
+  Kirchhoff's current law, the miss is the current into the node beside the current out of it. Where a transistor is
+  outside its table at the closest end, the line names that transistor, and the bar shows which part is not
+  calculated. Several voltages that depend on one another have no pair of numbers,
   because the proof says only that no set of them fits. The line then names them, for example
   `No operating point at tt · KCL has no solution for V(x) and V(out) together · why`.
+- **A transistor outside its table** gives the value that it needs and the end of the table, for example
+  `? V_DS of mpm −2.05 V / −1.8 V, the end of its table · load a table to V_DS = −2.05 V · why`. The table gives the
+  most or the least of a quantity such as I_D at one L and W, for example
+  `? I_D of M1 1 mA / 544 µA, the most in its table at L = 500 nm and this W`. Every such transistor has its mark at
+  its row, and the line gives the first one. The mark shows `?`, because a wider table can give a design.
+  - The row holds the numbers of the design point. So a mark from another corner names that corner, as in
+    `? V_DS 1.98 V / 1.8 V, the end of its table, at VDD = 1.98 V`.
+  - Where a search ends at the table, the value has no number, because the rest of the range is not calculated. The
+    line reads `? V_DS of in over 1.8 V, the end of its table`, and the bar shows that part. The row has no bar, so it
+    also reads `with V(out) below 1.08 V`.
+  - The hint names each V_DS, V_SB and V_GS that the table then has to hold. Its words `load a table` open the
+    menu `Load tables`. A length can also move into the table, as in `lower L of M1, or load a table to L = 5 µm`. A gm/ID
+    above the table has only `lower gm/ID of M1`, because gm/ID is at most _q_/_kT_, 38.7 per volt at 27 °C.
+  - A gm/ID or another quantity that no table sweeps can be outside together with a voltage. The hint then names the
+    typed quantity, because a table with more voltages leaves this miss. It names a wider transistor only where W is
+    typed and the current gives V_GS.
+  - No table helps with a V_DS on the other side of 0 V. The hint then names the nodes, as in `change V(a) or V(b)`.
+    Where the search is still far from its law at the end of the table, the line gives that miss and no hint.
 - **Any other undetermined design** has no value to show. The line gives the reason in one sentence, in the words of
   the engine.
 
@@ -1119,9 +1137,9 @@ at V(in) = 500 mV.` It has no button, because the mark belongs to the sheet of t
 - A typed current with a minus sign needs the mark. Its note is that of the last case, without `swap`.
 - A transistor with its gate on its drain or on its source can't have the mark, because it is off in the other
   direction. `swap drain and source` is then the only button.
-- A transistor with the mark and its body on one end can need a V_SB below its table. The note has no button:
-  `With its current from out to in, M1 needs a V_SB of −24 mV. Its table starts at 0 V. Connect the body to
-another node, or load a table that reaches −24 mV.`
+- A transistor with the mark and its body on one end can need a V_SB below its table. It has no note, because its row
+  has the mark `? V_SB −24 mV / 0 V, the start of its table`. The hint of the line is `connect the body of M1 to
+another node, or load a table to V_SB = −24 mV`.
 
 **A transistor that conducts both ways keeps the signs of its drawing.** If the current flows against the
 drawing, I_D and V_DS have a minus sign for an n-channel transistor. The numbers keep their normal colour,
@@ -1711,8 +1729,8 @@ the key (`ChoiceRange.svelte`). It tells which values pass, so no sentence does.
 
 The sentences under the chart come from one file (`sweepwords.ts`), and their reasons are clauses
 that the engine builds from the result. A hatched span gets one, for example `The chart is hatched from 1.2 V to
-1.6 V, because transistor M1 is outside its table.` The marker `why` after a reason opens the text of the item that
-failed, with its fix. That text is set in from the sentences, and the next sentence starts on its own line. A span or
+1.6 V, because transistor M1 is outside its table.` The marker `why` after a reason opens the values of the item that
+failed, with its hint. That text is set in from the sentences, and the next sentence starts on its own line. A span or
 a gap covers several samples, and the text describes one of them. So it starts with that sample, for example
 `This is the reason at VD = 1.3 V.` The caption of a named result gives each gap in its curve that the hatch does not
 cover.
@@ -3124,8 +3142,9 @@ The banner of the sheet panel leaves out each finding that the verdict line and 
 in full (`toldFindings` in `resultNotes.svelte.ts`). It matches a finding by the text of the failed item
 and not by its rule, because one rule can carry several findings (`tellsFinding` in
 `src/sheet/items.ts`). When the panel checks several conditions, the
-verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full
-on the card of that block, so its finding stays in the banner. A block with an input that the sheet
+verdict line has no `why`, so the banner holds every finding. A finding with a mark at the row of a transistor or of a
+block leaves the banner. Any other item inside a block is told in full on the card of that block, so its finding stays
+in the banner. A block with an input that the sheet
 gives no number is told in the verdict, because the reason is an expression of the sheet. The finding that a
 transistor has no size stays out of the banner too, if the note under its row gives the reason.
 

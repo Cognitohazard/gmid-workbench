@@ -68,8 +68,7 @@ describe('a typed value outside the table, on a sheet with a search', () => {
     expect(errors(res)).toEqual(
       ['in', 'inr'].map(
         (d) =>
-          `Transistor ${d} asks for a length of 0.5\u00a0m. The table holds lengths from ` +
-          '0.18\u00a0µm to 2\u00a0µm. Change L_in to 0.5\u00a0µm.',
+          `L of ${d} 500\u00a0mm\u00a0/\u00a02\u00a0µm, the end of its table. Change L_in to 0.5\u00a0µm.`,
       ),
     );
     // What reads neither the pair nor the tail node keeps its value.
@@ -94,8 +93,8 @@ describe('a typed value outside the table, on a sheet with a search', () => {
     ]);
     const said = errors(res);
     expect(said).toHaveLength(4);
-    expect(said[0]).toMatch(/^Transistor bias\.ref .* Change L_tail to 500\u00a0nm\.$/);
-    expect(said.at(-1)).toMatch(/^Transistor ld .* Change L_ld, or load a table/);
+    expect(said[0]).toMatch(/^L of bias\.ref .* Change L_tail to 500\u00a0nm\.$/);
+    expect(said.at(-1)).toMatch(/^L of ld .* Lower L of ld, or load a table to L = 5\u00a0µm\.$/);
   });
 
   it('names a value that a block holds itself, and says so in the block’s own list', () => {
@@ -143,7 +142,7 @@ describe('a typed value outside the table, on a sheet with a search', () => {
     expect(typed).toEqual([]);
     expect(res.solve).toBeUndefined();
     expect(errors(res)).toEqual([
-      expect.stringMatching(/Change the voltage of node vdd or of node out, or load a table/),
+      expect.stringMatching(/^V_DS of ld .* Change V\(vdd\) or V\(out\)\.$/),
     ]);
   });
 

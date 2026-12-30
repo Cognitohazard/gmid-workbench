@@ -174,7 +174,7 @@ test('a V_DS typed for a p-channel transistor is a size', async ({ page }) => {
   await expect(value('V(out)')).toHaveText(['1.063 V', '1.132 V']);
   await type('VDS held in M4', '2 V');
   await expect(section.locator('[data-not-found]')).toContainText(
-    'The table holds drain-source voltages from 0.3 V to 1.2 V.',
+    /VDS of M4 2\sV\s\/\s1\.2\sV, the end of its table\./,
   );
 });
 
