@@ -79,7 +79,7 @@ test('a corner without an operating point asks for the feedback too, and a phone
 }) => {
   await page.setViewportSize({ width: 400, height: 760 });
   const { design, row, line } = await open(page, stage(1.1));
-  await expect(line).toContainText('no operating point at VDD = 1.1');
+  await expect(line).toContainText('no operating point with ID of in = 13.1 µA at VDD = 1.1');
   const sheet = design.page().locator('.sheet:visible');
   const under = sheet.locator('[data-loose]');
   await expect(under).toHaveText(/^Only output resistances hold V\(out\)\.\s+Add feedback\.\s*$/);

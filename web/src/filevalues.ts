@@ -894,14 +894,17 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const missed = missedElsewhere(of, own);
     if (missed) return missed;
     const required = result.required?.find((r) => r.name === sheetFile.withJoinedNames(of));
-    if (!required) return own;
+    // A transistor has what its line states, so its number is there only where the circuit gives it.
+    const [name, quantity = ''] = of.split('.');
+    const line = counted.lines.transistors.find((t) => t.name === name);
+    if (!required && !line?.states[quantity]) return own;
     return {
       atDesign: {
         value: v,
         valueHtml: html,
         valueList: own.list,
         marginHtml: '',
-        status: required.isReached ? 'pass' : 'fail',
+        status: required?.isReached === false ? 'fail' : 'pass',
       },
       withoutHtml: [],
     };

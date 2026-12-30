@@ -302,6 +302,80 @@ test('of two values that meet the same target, the one that passes the requireme
   await panel.screenshot({ path: `${SCREENS}/file-passed-over.png` });
 });
 
+test('another transistor that meets the target has a row, and its button takes it with a limit', async ({
+  page,
+}) => {
+  const { panel, design, line, field, row } = await openOta(page, {
+    ...{ formatVersion: 3, title: 'A stage with two solutions' },
+    imposed: { vdd: 1.2, out: 0.9, in: 'find' },
+    transistors: [
+      { ...{ name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' }, L: 1e-6, id: 1e-5 },
+    ],
+    equations: [{ name: 'GBW', expr: 'M1.gm/(2*pi*(20f + M1.cgg))', unit: 'Hz' }],
+    required: { GBW: 4e8 },
+  });
+  await expect(line).toContainText('Compliant');
+  const other = design.locator('[data-also-fits-of="M1"]');
+  await expect(other).toHaveCount(1);
+  const wide = await other.locator('.value.W .number').innerText();
+  const own = row('transistors.0').locator('.value.W');
+  await expect(own).not.toContainText(wide);
+  // The row takes the place of the line about another voltage of the gate.
+  await expect(design.locator('[data-found-hint]')).toHaveCount(0);
+
+  await other.getByRole('button', { name: 'also fits' }).click();
+  const list = other.locator('[data-also-fits]');
+  await expect(list).toContainText('Two transistors have a GBW of 400 MHz.');
+  await expect(list).toContainText('Between them, the GBW is higher');
+  await expect(list.locator('tbody tr')).toHaveCount(2);
+  await panel.screenshot({ path: `${SCREENS}/file-also-fits.png` });
+  await page.keyboard.press('Escape');
+
+  await other.getByRole('button', { name: 'use this one' }).click();
+  await expect(own).toContainText(wide);
+  await expect(other).toHaveCount(0);
+  const limit = row('transistors.0').locator('[data-range]');
+  await expect(limit).toHaveText(/^\s*gm\/ID\s+at least\s*$/);
+  await expect(line).toContainText('Compliant');
+  // Without the limit, the smaller one is used again.
+  await field('Lowest gm/ID of M1').fill('');
+  await field('Lowest gm/ID of M1').press('Enter');
+  await expect(other).toHaveCount(1);
+  await expect(own).not.toContainText(wide);
+  await expect(field('Lowest gm/ID of M1')).toHaveCount(0);
+});
+
+test('any quantity of the table can set a transistor, and the list says which ones the sheet gives', async ({
+  page,
+}) => {
+  const { line, field, row, type } = await openOta(page, {
+    ...{ formatVersion: 3, title: 'One transistor' },
+    imposed: { vdd: 1.2, in: 'find' },
+    transistors: [
+      {
+        ...{ name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+        ...{ L: 1e-6, gm_id: 12 },
+      },
+    ],
+    elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 1e-5 }],
+    required: { 'V(out)': 0.6 },
+  });
+  const trigger = row('transistors.0').locator('.by').getByRole('button').first();
+  await trigger.click();
+  const options = page.getByRole('listbox', { name: 'What sets M1, beside L' }).getByRole('option');
+  await expect(options.first()).toContainText('gm/ID');
+  await expect(options.and(page.locator('[data-value="id"]'))).toContainText(
+    'KCL at node out already gives ID.',
+  );
+  // Letters that are typed go into the field that shortens the list.
+  await page.keyboard.type('transit');
+  await expect(options).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(field('fT of M1')).toBeFocused();
+  await type('fT of M1', '1G');
+  await expect(line).toContainText('Compliant');
+});
+
 test('the line about another voltage stands in the row of its node', async ({ page }) => {
   const { panel, row, line } = await openOta(page, {
     ...LOADED,

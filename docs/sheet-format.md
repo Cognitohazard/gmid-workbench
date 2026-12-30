@@ -297,8 +297,7 @@ Each transistor is one entry:
 | `L` | the channel length |
 | `W`, `nf` | the total width, or the number of fingers in place of it |
 | `Wf` | the width of one finger |
-| `gm_id`, `ft`, `gm_gds`, `av0`, `vstar`, `vgs` | the operating point, by one of these quantities |
-| `id`, `gm` | the drain current and the transconductance |
+| `gm_id`, `id`, `gm`, `vgs`, `gm_gds`, `ro`, `ft`, `vstar` and each other quantity of the table | what the transistor must have. [Two of them](#the-statements-that-size-a-transistor) set it on its table. |
 | `testbench` | `true` for a transistor that belongs to the [test bench](#the-test-bench-testbench) |
 | `headroom` | the [least headroom](#the-least-headroom-headroom) of this transistor |
 | `simplifications` | a [simplification](#a-declared-simplification-simplifications) for this transistor |
@@ -312,16 +311,29 @@ A transistor with its drain and its source on one node is a MOS capacitor. Give 
 
 ### The statements that size a transistor
 
-In a table, a length and an operating point give the current density. A length and two more statements therefore fix a transistor:
+Five values fix a transistor on its table: the length, V_DS, V_SB and two more. In a circuit, the nodes give V_DS and V_SB. So a length and any two quantities of the table size a transistor:
 
-- One statement gives the operating point, for example `gm_id`, `vstar` or a gate voltage that a node gives.
-- The other gives the scale: `id`, `gm` or `W`. In a circuit, the current often follows from a node, so you state nothing.
+- `gm` with `gm_id` gives the current and then the width.
+- `id` with `W` gives the current density, and the table gives the gate voltage.
+- `id` with `ro` gives the gate voltage at which the table has this output resistance, and then the width.
 
-For example, `gm` with `gm_id` gives the current and then the width. `id` with `W` gives the current density, and the table gives the gate voltage. `gm` with `id` gives gm/ID.
+In a circuit, the current often follows from a node, so you state one quantity or none. At least one of the two must depend on the width, because `gm_id` with `ft` says nothing of the size. A quantity that follows from others counts once: `gm`, `id` and `gm_id` are two statements.
 
-These statements can stand anywhere in the circuit, because its connections pass them on. A transistor of a mirror needs no operating point, since it has the gate voltage and the source of its partner.
+These statements can stand anywhere in the circuit, because its connections pass them on. A transistor of a mirror needs no operating point, since it has the gate voltage and the source of its partner. `M1.gm` in [`required`](#statements-that-must-hold-required) means the same as `gm` on the line of `M1`.
+
+A transistor can state more than two quantities, if something else is left to find. The tool then finds, for example, the drain voltage at which all of them hold.
 
 If the sheet and the design state more than the circuit can take, the result names the statements of which one is too many. [The check before the calculation](#the-check-before-the-calculation) shows how to count them.
+
+### Several transistors with the same values
+
+A quantity can have one value at several gate voltages. For example, on sky130 a transistor with a length of 500 nm, 200 µA and an output resistance of 50 kΩ is 1.3 µm or 23 µm wide. The tool calculates the sheet with each of them. The goal of the sheet decides between those that meet every requirement, as with [several values that meet a target](#several-values-that-meet-a-target).
+
+`sizing.others` of the [transistor in the result](#a-transistor-in-the-result) lists the other ones. To take one of them, limit a quantity that tells them apart. One end is enough:
+
+```json
+{ "values": { "M1.ro": 5e4, "M1.gm_id": { "range": { "min": 4 } } } }
+```
 
 ### The finger width
 
@@ -760,7 +772,7 @@ An entry is a number, the word `find`, or an object with these keys:
 | Key | Meaning |
 |---|---|
 | `value` | the number, or `find` for a choice or the voltage of a node |
-| `range` | the values that you accept for a choice, as the numbers `min` and `max` |
+| `range` | the values that you accept for a choice, as the numbers `min` and `max`. One of the two is enough for a length, a voltage or a quantity that the tool reads from a table. |
 | `operatingRange` | the ends at which a value from outside must also work, as `min` and `max` |
 | `held` | `true` for a choice that keeps its number when the tool looks at [other values](#choices-that-keep-their-number-held) |
 | `note` | an explanation |
@@ -771,7 +783,7 @@ What an entry does depends on the place:
 - At a quantity of a transistor, it states that quantity, as if it stood on the transistor.
 - At any other node, the voltage must have this value, as in [`required`](#statements-that-must-hold-required). The same holds for an equation, such as `"Av": 40`.
 
-A supply and an input have an `operatingRange`, because the application sets them. A length, a gm/ID and a current that you choose have a `range`.
+A supply and an input have an `operatingRange`, because the application sets them. A length, a gm/ID and a current that you choose have a `range`. A quantity of a transistor can have a `range` and no number, where the rest of the sheet sets it. The range is then a limit on the value that the tool finds.
 
 A design can also type one quantity and let the tool find another one for it. This design types the `gm` of `M1`, and the tool finds the gm/ID:
 
@@ -1303,7 +1315,7 @@ console.log(result.transistors[0].checks.map(({ id, status }) => [id, status]));
 | `status` | `ok` where it was calculated, else `failed` or `withheld`. Its [item](#items-statuses-and-causes) says why. |
 | `values` | every number of the transistor in SI units, by the name that an expression reads after `M1.`, such as `gm_id` |
 | `checks` | the requirement on its region, and the one on its smallest width where the table gives one |
-| `sizing` | what the numbers rest on, such as the source of the noise in `noise`, the lesser forms in `fallbacks` and the [reads beyond the table](#a-read-beyond-the-table) in `outside` |
+| `sizing` | what the numbers rest on, such as the source of the noise in `noise`, the lesser forms in `fallbacks` and the [reads beyond the table](#a-read-beyond-the-table) in `outside`. `others` has the [other transistors with the same values](#several-transistors-with-the-same-values). |
 | `calculated` | [how each number was calculated](#the-calculation-of-a-number), with the option `operatingPoint` |
 
 A transistor has no verdict, because a verdict is about a sheet. A transistor without a size has in `values` only the numbers that are known.

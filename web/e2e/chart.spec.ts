@@ -346,7 +346,7 @@ test('near-constant X (gm/ID swept over L) draws with a non-fatal warning', asyn
   await expect(p0.locator('canvas')).toBeVisible(); // non-fatal — the chart still draws
 });
 
-test('one gm/ID at several gate voltages: the fields and the charts say which one they read', async ({
+test('one gm/ID at several gate voltages: the charts say so, and the tool lists each transistor', async ({
   page,
 }) => {
   await page.goto('/');
@@ -360,14 +360,14 @@ test('one gm/ID at several gate voltages: the fields and the charts say which on
   expect(await note.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1280, height: 720 });
 
-  const said = sizingFields(page).locator('[data-note="gm_id"]');
+  const fits = sizingFields(page).getByRole('button', { name: 'also fits' });
   await typeSizing(page, { gm_id: '20', id: '10u' });
-  await expect(said).toContainText('at 3 gate voltages');
-  await expect(said).toContainText('the nearest to strong inversion');
-  await typeSizing(page, { gm_id: '25' });
-  await expect(said).toContainText('times as wide');
+  await fits.first().click();
+  const list = sizingFields(page).locator('[data-also-fits]').first();
+  await expect(list).toContainText('Three transistors have a gm/ID of 20.');
+  await expect(list.locator('tbody tr')).toHaveCount(3);
   await typeSizing(page, { gm_id: '12' });
-  await expect(said).toHaveCount(0);
+  await expect(fits).toHaveCount(0);
 });
 
 test('a chart that does not draw one curve for each length is held at the length of the transistor', async ({

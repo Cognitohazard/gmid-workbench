@@ -6,28 +6,37 @@ import { foldedDemo } from '../../lookup/fold.fixtures';
 import { table } from '../library.fixtures';
 import type { SheetResult } from '../types';
 import { linesOfFile } from './file.fixtures';
-import type { FileSheet, FileTransistor } from './form';
+import type { FileDesign, FileSheet, FileTransistor } from './form';
+import { split } from './split';
 
 const VDD = 1.8;
 const I = 2e-5;
 const L = 1e-6;
 const line = (name: string, over: Partial<FileTransistor>): FileTransistor =>
   ({ name, type: 'n', g: `g_${name}`, s: 'gnd', b: 'gnd', region: 'none', L, ...over }) as never;
-const run = (over: Partial<FileSheet>, transistors: FileTransistor[], on = table): SheetResult =>
-  evaluateSheet(
-    linesOfFile({
-      formatVersion: 3,
-      title: 'one transistor',
-      ...over,
-      transistors,
-      imposed: {
-        vdd: VDD,
-        ...Object.fromEntries(transistors.map((t) => [t.g!, 'find'])),
-        ...over.imposed,
-      },
-    } as FileSheet),
-    on,
-  );
+const run = (
+  over: Partial<FileSheet>,
+  transistors: FileTransistor[],
+  on = table,
+  opts?: Parameters<typeof evaluateSheet>[3],
+  limits?: FileDesign['values'],
+): SheetResult => {
+  const file = {
+    formatVersion: 3,
+    title: 'one transistor',
+    ...over,
+    transistors,
+    imposed: {
+      vdd: VDD,
+      ...Object.fromEntries(transistors.map((t) => [t.g!, 'find'])),
+      ...over.imposed,
+    },
+  } as FileSheet;
+  // A limit is a part of a design, which then holds every number.
+  const { sheet, design } = limits ? split(file) : { sheet: file };
+  const limited = design && { ...design, values: { ...design.values, ...limits } };
+  return evaluateSheet(linesOfFile(sheet, limited), on, undefined, opts);
+};
 const FED = [{ name: 'I1', kind: 'I', between: ['vdd', 'd'], value: I }] as never;
 const VD = { name: 'VD', owner: 'choice', unit: 'V', value: 'find', range: { min: 0, max: VDD } };
 
@@ -91,5 +100,97 @@ describe('a transistor with a typed width and one more quantity', () => {
     expect(verdict!.verdict).toBe('compliant');
     expect(values.M1__gds / M1__gds).toBeCloseTo(1, 6);
     expect(values.M1__vgs).toBeCloseTo(0.35, 4);
+  });
+});
+
+describe('another transistor that fits', () => {
+  const folded = foldedDemo(0.3, { vds: { min: 0, max: 1.8, step: 0.1 } });
+  const M1 = (own: Partial<FileTransistor>) => [line('M1', { d: 'd', L: 0.18e-6, ...own })];
+  const HELD = { imposed: { d: 0.9 } };
+  const READ = { calculated: true };
+  const areaOf = (W: number): number => W * 0.18e-6;
+
+  describe('for a quantity that the transistor states', () => {
+    const stated = M1({ gm_gds: 40, id: 1e-5 });
+    const read = run(HELD, stated, folded, READ);
+    const { sizing, values: own } = read.transistors![0];
+    const others = sizing!.others!.values.map((o) => ({ ...o, own: o.devices![0].values }));
+
+    it('has the same values and a larger current times area than the one that is used', () => {
+      expect(read.verdict!.verdict).toBe('compliant');
+      expect(others).toHaveLength(2);
+      for (const { own: values, breaks, hasOtherSizes, cost } of others) {
+        expect([breaks, hasOtherSizes]).toEqual([undefined, true]);
+        expect(values.gm_gds / 40).toBeCloseTo(1, 4);
+        expect(values.id / 1e-5).toBeCloseTo(1, 6);
+        expect(values.W).toBeGreaterThan(own!.W);
+        expect(cost!.area! / areaOf(values.W)).toBeCloseTo(1, 6);
+      }
+    });
+
+    it('says how far the quantity goes between two neighbours', () => {
+      const byGate = [...others].sort(
+        (a, b) => Math.abs(a.own.vgs - own!.vgs) - Math.abs(b.own.vgs - own!.vgs),
+      );
+      const [{ between }, last] = byGate;
+      expect(between).toMatchObject({ quantity: 'gm_gds', isHigher: between!.value > 40 });
+      expect(Math.abs(between!.value - 40)).toBeGreaterThan(0.1);
+      // The quantity has the typed value again on the way to the last one.
+      expect(last.between).toBeUndefined();
+    });
+
+    it('is compared only where a reader asks for the whole calculation', () => {
+      const { values } = run(HELD, stated, folded).transistors![0].sizing!.others!;
+      expect(values).toHaveLength(2);
+      expect(values.flatMap((o) => [o.between, o.cost])).toEqual(Array(4).fill(undefined));
+    });
+
+    it.each([0, 1])('is used once a limit on its gate voltage leaves only it (%i)', (i) => {
+      const { vgs, W } = others[i].own;
+      const range = { min: vgs - 0.005, max: vgs + 0.005 };
+      const { transistors, verdict } = run(HELD, stated, folded, {}, { 'M1.vgs': { range } });
+      expect(verdict!.verdict).toBe('compliant');
+      expect(transistors![0].values!.W / W).toBeCloseTo(1, 6);
+    });
+  });
+
+  describe('for a result that sets a gate voltage', () => {
+    const GBW = { name: 'GBW', expr: 'M1.gm/(2*pi*(20f + M1.cgg))', unit: 'Hz' };
+    const at = (gbw: number, limits?: FileDesign['values']) =>
+      run(
+        { ...HELD, equations: [GBW], required: { GBW: gbw } },
+        [line('M1', { d: 'd', L: 1e-6, id: 1e-5 })],
+        table,
+        READ,
+        limits,
+      );
+    const read = at(4.5e8);
+    const [other] = read.ranges!.flatMap((r) => r.others ?? []);
+    const wide = other.devices![0].values;
+
+    it('is the one in weaker inversion, whose capacitance takes the larger gm', () => {
+      const { W, gm_id } = read.transistors![0].values!;
+      expect(read.verdict!.verdict).toBe('compliant');
+      expect(wide.W).toBeGreaterThan(3 * W);
+      expect(wide.gm_id).toBeGreaterThan(gm_id);
+      expect(other.cost!.area! / (wide.W * 1e-6)).toBeCloseTo(1, 6);
+    });
+
+    it('comes with the highest value between the two', () => {
+      const { value, isHigher, gmId } = other.between!;
+      expect(isHigher).toBe(true);
+      // No gate voltage gives more, and a value just below the top still has two transistors around it.
+      expect(at(1.01 * value).verdict!.verdict).not.toBe('compliant');
+      const near = at(0.99 * value).transistors![0].values!.gm_id;
+      expect(near).toBeLessThan(gmId.M1);
+      expect(gmId.M1).toBeLessThan(wide.gm_id);
+    });
+
+    it('is used once a limit on the gm/ID leaves only it', () => {
+      const min = Math.ceil(other.between!.gmId.M1);
+      const limited = at(4.5e8, { 'M1.gm_id': { range: { min } } });
+      expect(limited.verdict!.verdict).toBe('compliant');
+      expect(limited.transistors![0].values!.W / wide.W).toBeCloseTo(1, 6);
+    });
   });
 });

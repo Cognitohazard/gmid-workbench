@@ -132,7 +132,7 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 ## Tables and lookups in a script
 
-**Read a lookup through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`, so write `r.values.gm_id`. Name each swept axis in lower case. A missing axis gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` say so.
+**Read a lookup through `values`.** `lookup` returns `{ values, at, clamped, warnings }`, so write `r.values.gm_id`. Name each swept axis in lower case. A missing axis gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` say so.
 
 **A device can have tables of several finger widths.** `tableAt(device, key, width)` and `canProjectAt(device, key, width)` take the finger width in metres, or `undefined` where there is one. `nominal` of a device is a condition, so read its table with `tableAt(device, device.nominal, width)`. A resolver that you write gets the finger width as its second argument. `projectingResolver` takes the device of the sheet as its third argument.
 
@@ -141,6 +141,8 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 **Give `widthCopies` a list.** It takes the widths of matched transistors and the finger width, and it returns the copies of each one. For one transistor, write `widthCopies([W], Wf)[0]`. The finger width of a transistor in a result is `values.Wf`, where an earlier script reads `W0`.
 
 **Give `noise_rms` and `integratedNoise` five arguments.** The fifth one is the slope of the flicker noise, for example `M1.ef`.
+
+**Size a transistor from any two quantities.** `sizeDevice({ table, L, gm_id: 12, id: 20e-6 })` takes every quantity of the table in this way, such as `ro` or `gm_gds`. It replaces `lookupByGmId` and `lookupByQuantity`, because `vgs` and each other number of the transistor stand in its result. Where several transistors have both values, `others` lists the gate voltages of the other ones, and `near` takes one of them.
 
 **Give `sizeDevice` the new number of a property in `property`.** It takes `{ key, value }`, for example `{ key: 'gds', value: 2e-6 }`, in place of `perturb` with a factor. `evaluateSheet` does not take `perturb`. `devicePropertySensitivities` gives how each result moves with each property.
 
