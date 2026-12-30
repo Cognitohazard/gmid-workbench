@@ -134,6 +134,7 @@ import {
   type OpenSheet,
   type PartsRead,
   type PointsFound,
+  type FoundOfGroup,
   type Probe,
   type Run,
   type SearchedEnds,
@@ -1132,6 +1133,10 @@ function countedParts(ctx: SolveContext, name: string): PartsRead | undefined {
   return rec.u.range.wiring?.limit && freeNodeOf(ctx, rec.u) ? undefined : read;
 }
 
+/** The solutions of the values that were found together with `name`, where there can be several. */
+const groupOf = ({ several }: SolveContext, name: string): FoundOfGroup | undefined =>
+  [...several.values()].find(({ landed }) => landed.has(name));
+
 /** Whether every solution of each of the values `names` that a design can have is tried. A value has one alone, or the
  *  sheet is calculated at each of the others too (otherParts). */
 function areTried(ctx: SolveContext, steps: Steps, names: readonly string[]): boolean {
@@ -1142,7 +1147,7 @@ function areTried(ctx: SolveContext, steps: Steps, names: readonly string[]): bo
   const others = otherParts(ctx, steps);
   return several.every((name) => {
     const of = steps.find((step) => step.includes(name)) ?? [];
-    const group = ctx.several.get(of[0]);
+    const group = groupOf(ctx, name);
     if (group) return group.isAll && areTried(ctx, steps, readBefore(ctx, of));
     const { why, parts } = acceptedParts(ctx, name) ?? {};
     const tried = 1 + others.filter((start) => start.has(name)).length;
@@ -3092,8 +3097,12 @@ function otherGates(ctx: SolveContext, { sized }: Pass, after?: string): StartIn
 function otherParts(solved: SolveContext, steps: Steps, after?: string): StartIn[] {
   const from = after === undefined ? 0 : steps.findIndex((names) => names.includes(after)) + 1;
   return steps.slice(from).flatMap((names, i): StartIn[] => {
-    const group = solved.several.get(names[0]);
-    if (group) return group.points.filter((point) => point !== group.landed).map(startAt);
+    const groups = names.flatMap((name) => solved.several.get(name) ?? []);
+    if (groups.length)
+      return groups.flatMap(({ points, landed }) =>
+        points.filter((p) => p !== landed).map(startAt),
+      );
+    if (names.some((name) => groupOf(solved, name))) return [];
     // What later searches found follows from this value, so it is not known here. The solution keeps what its own
     // searches read.
     const later = new Set(steps.slice(from + i).flat());

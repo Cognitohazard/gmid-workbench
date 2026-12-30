@@ -84,6 +84,49 @@ describe('voltages that depend on one another', () => {
   });
 });
 
+describe('voltages that known sizes give two solutions', () => {
+  // The body transconductance of the upper transistor is the same at two of its voltages.
+  const device = generateEkvDevice({
+    lengths: [2e-7, 5e-7],
+    vds: { min: 0, max: 1.8, step: 0.05 },
+    vsb: { min: 0, max: 0.9, step: 0.1 },
+  });
+  const cascode = (
+    imposed: FileSheet['imposed'],
+    lower: Partial<FileTransistor>,
+    required: Record<string, number>,
+  ): SheetResult =>
+    evaluateSheet(
+      linesOfFile({
+        formatVersion: 3,
+        title: 't',
+        imposed: { vdd: 1.8, ...imposed },
+        transistors: [
+          { ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, region: 'none', ...lower },
+          { ...wired('M2', 'n', 'out b x gnd'), L: 2e-7, region: 'none', W: 2e-5 },
+        ],
+        elements: [ohms('R1', 'vdd', 'out', 8e3)],
+        required,
+      }),
+      device,
+    );
+
+  it.each([
+    ['a width', { in: 'find', b: 1.1 }, { gm_id: 13 }, { 'V(x)': 0.5253 }],
+    ['the input of the lower transistor', { in: 'find', b: 1.1 }, { W: 1e-5 }, { 'V(x)': 0.5253 }],
+    ['the input of the upper transistor', { in: 0.6, b: 'find' }, { W: 1e-5 }, { 'V(x)': 0.3 }],
+  ] as const)('are two designs where %s follows from them', (_, imposed, lower, required) => {
+    const { values } = cascode(imposed, lower, required);
+    const found = cascode(imposed, lower, { 'M2.gmb': values.M2__gmb });
+    expect(found.verdict?.verdict).toBe('compliant');
+    for (const name of ['V(x)', 'V(out)', 'V(in)', 'V(b)', 'M1__W'])
+      expect(found.values[name] / values[name]).toBeCloseTo(1, 6);
+    expect(found.warnings.map(({ message }) => message).join()).toMatch(
+      /V meets M2\.gmb too\. Add a requirement on V\(x\) to take it\./,
+    );
+  });
+});
+
 describe('a gm that no width can give', () => {
   const withStep = (step: number) =>
     generateEkvDevice({

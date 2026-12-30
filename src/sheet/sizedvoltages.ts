@@ -32,15 +32,17 @@ import {
 } from './currentspan';
 import { VOLTAGES } from './devicespan';
 import { partsLeft, solutionsOf, type Box, type Solutions } from './cut';
-import { flatCircuit, polarityOf, type FlatCircuit, type FlatElement } from './flat';
+import { drivenPorts, flatCircuit, polarityOf, type FlatCircuit, type FlatElement } from './flat';
 import { givenBy, reach, readersIn, solvedReadBy } from './graph';
 import { insteadOf } from './halves';
+import type { LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import type { ProofGap, TableErrorReason } from './proof';
-import { inOrder, type PointVoltage, type PointVoltages } from './severalpoints';
+import { apartAt, inOrder, type PointVoltage, type PointVoltages } from './severalpoints';
 import { sourceNodes, sourceRange, valueOfComponent, type SourceRange } from './sources';
 import type { NoPointDirection } from './states';
 import { statedCircuit } from './statedcircuit';
+import { foundInputs } from './supplies';
 import { shiftsOfSized, type SizedLength } from './tableshift';
 import { GROUND, nodesOn, type DeviceNodes } from './types';
 import { nodeId } from './voltages';
@@ -92,6 +94,14 @@ export function uncheckedIn(circuit: Circuit, among: readonly string[]): readonl
   const left = among.filter((name) => !checked.has(name) && waitsOnlyForVoltages(name));
   if (!left.length) return [];
   return isSized(circuit) ? left : [];
+}
+
+/** Whether several solutions are designs, and no operating points of one circuit. They are where a voltage that differs
+ *  between them gives a size, the value of a component or an input, because this then differs too. */
+export function areDesigns(circuit: Circuit, points: readonly PointVoltages[]): boolean {
+  if (points.length < 2) return false;
+  const { choices, readBy } = fixedOf(circuit);
+  return [...readBy(apartAt(points).map((name) => `p:${name}`))].some((id) => choices.has(id));
 }
 
 /** Whether each transistor has a known width and length before any search. */
@@ -438,8 +448,9 @@ interface Fixed {
   /** The number of an unknown that no search moves. The width that a table gives is one, so nothing is proved with these
    *  numbers. */
   readonly numberOf: (id: string) => number | undefined;
-  /** The currents of the components whose values are still to be found. */
-  readonly unvalued: ReadonlySet<string>;
+  /** What a design has besides its voltages and that waits for a search: the size of a transistor, the current of a
+   *  component without a value, and the voltage of an input that no feedback loop holds. */
+  readonly choices: ReadonlySet<string>;
 }
 
 const FIXED = new WeakMap<Circuit, Fixed>();
@@ -465,25 +476,25 @@ function fixedIn(circuit: Circuit): Fixed {
   const flat = flatCircuit(tree.levels.values());
   const isUnvalued = (e: FlatElement): boolean =>
     e.element.kind !== 'V' && valueOfComponent(circuit, e, numberOf) === undefined;
-  const unvalued = new Set(flat.elements.filter(isUnvalued).map(componentId));
-  return { flat, searched, readBy, numberOf, unvalued };
+  const sizes = flat.devices.flatMap(({ at: { path } }) => [`d:${path}W`, `d:${path}L`]);
+  const driven = drivenPorts(flat);
+  const inputs = foundInputs(circuit.top.at as LinedSheet).filter(({ wire }) => !driven.has(wire));
+  const choices = new Set([
+    ...sizes.filter((id) => numberOf(id) === undefined),
+    ...flat.elements.filter(isUnvalued).map(componentId),
+    ...inputs.map(({ wire }) => nodeId(wire)),
+  ]);
+  return { flat, searched, readBy, numberOf, choices };
 }
 
-/**
- * The voltages can lie beside a component whose value is still to be found, where the balances of two nodes are enough
- * without its current. Several solutions then give this component several values. They are designs, and no operating
- * points of one circuit. So these voltages are left to the other searches (`hasOpen` is false), and the goal of the
- * sheet chooses.
- */
 function opened(
   circuit: Circuit,
   among: readonly string[],
   limitsBy: TableLimits,
-  hasOpen = true,
 ): Opened | undefined {
   let names = isSimplified(circuit) ? [] : among.filter((name) => isVoltageIn(circuit, name));
   if (!names.length) return undefined;
-  const { flat, searched, readBy, numberOf, unvalued } = fixedOf(circuit);
+  const { flat, searched, readBy, numberOf } = fixedOf(circuit);
   const range = flat.devices.length ? sourceRange(circuit, flat, numberOf) : undefined;
   if (!range) return undefined;
   const idOf = (name: string): string => countedAs(circuit, name);
@@ -493,7 +504,7 @@ function opened(
   const isOfCircuit = (id: string): boolean => {
     const { kind, path, name } = partsOf(id);
     if (kind === 'device') return VOLTAGES.has(name) || (name === 'id' && widthOf(path)! > 0);
-    return kind !== 'capacitance' && (hasOpen || !unvalued.has(id));
+    return kind !== 'capacitance';
   };
   /** The conditions on some voltages, where nothing is known of what waits for a value besides `left`. */
   const conditionsWith = (left: readonly string[]) => {
@@ -547,9 +558,6 @@ function opened(
         }
         return part;
       };
-      const isBesideOpen = [...all.behind(names.map(idOf)).unknowns].some((id) => unvalued.has(id));
-      if (isBesideOpen && limitsBy === 'table' && partFor(names).solutions().points.length > 1)
-        return opened(circuit, among, limitsBy, false);
       return { names, range, partFor };
     }
     // What waits for a value that is left out is left out too.

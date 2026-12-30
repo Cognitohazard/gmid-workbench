@@ -14,6 +14,7 @@ import { statedCircuit } from './statedcircuit';
 import { noSolutionCause, type HeldValue, type NoPointDirection, type SearchData } from './states';
 import { isLine } from './lines';
 import {
+  areDesigns,
   noneWithError,
   beyondTables,
   isSized,
@@ -33,14 +34,7 @@ import {
   type FoundTogether,
   type SearchRanges,
 } from './together';
-import {
-  apartAt,
-  isVoltage,
-  voltagesOf,
-  wantedPoint,
-  type PointVoltage,
-  type PointVoltages,
-} from './severalpoints';
+import { apartAt, isVoltage, voltagesOf, wantedPoint, type PointVoltages } from './severalpoints';
 import {
   type SolveContext,
   type Unknown,
@@ -68,10 +62,15 @@ export type Steps = readonly (readonly string[])[];
  * that are left. It is used where these sizes give exactly one operating point and every relation of these
  * voltages holds there. Where they give none, the voltages that have none together are not found (failTogether).
  * The voltages are searched for one after another in all other cases.
+ *
+ * Several operating points of one circuit fail, because nothing says which one is meant. But where a size, the value of
+ * a component or an input still follows from these voltages, each solution is a design of its own. The run then lands on
+ * one of them, and the others are kept for the choice between the designs (SolveContext.several).
  */
 export function findFromSizes(ctx: SolveContext, steps: Steps): Steps {
   const { circuit } = ctx.run;
   const names = steps.flat().filter((name) => !ctx.unfound.has(name));
+  const known = pointsOfSizes(ctx, names);
   const without = (given: (name: string) => boolean): Steps =>
     searchPlan(
       circuit.graph,
@@ -80,18 +79,14 @@ export function findFromSizes(ctx: SolveContext, steps: Steps): Steps {
 
   const isSettled = (name: string): boolean => ctx.fromSizes.has(name) || ctx.unfound.has(name);
 
-  const all = sizedVoltages(circuit, names);
   const unchecked = uncheckedIn(circuit, steps.flat());
   if (unchecked.length) {
     ctx.untried = { names: unchecked };
     const alone = steps.flatMap((of) => (of.length === 1 ? of : []));
     ctx.retried = new Set(alone.filter((name) => unchecked.includes(name)));
   }
-  if (!all) return steps;
-  const isPermitted = ([name, { low, high }]: readonly [string, PointVoltage]): boolean => {
-    const wires = ctx.unknowns.get(name)!.permits;
-    return !wires || (high >= wires[0] && low <= wires[1]);
-  };
+  if (!known) return steps;
+  const { points, isAll, isAllInside } = known;
   // A part of the circuit can fail alone.
   const inParts = (beyond?: ReturnType<typeof pointBeyond>): Steps => {
     const found = partsFromSizes(ctx, names, beyond);
@@ -100,21 +95,16 @@ export function findFromSizes(ctx: SolveContext, steps: Steps): Steps {
       ctx.untried = { ...ctx.untried, names: ctx.untried.names.filter((name) => !found.has(name)) };
     return found ? without(isSettled) : steps;
   };
-  // Past an end of its table, a transistor has only wide limits, and a part of the ranges can then stay open. But a
-  // sheet has numbers only where each transistor is inside its table. Where not every range could be tried there
-  // either, or a current of a table jumps, the points that were found count, and the result says that there can be
-  // others.
-  const inside = all.isAll ? all : sizedVoltages(circuit, names, 'in-table')!;
-  const permitted = all.isAll
-    ? pointsAsDrawn(circuit, names, all.points)
-    : inside.points.filter((point) => [...point].every(isPermitted));
-  // Two that no searched voltage tells apart land as one, and the result says that there can be others.
-  const points = permitted.filter(
-    (point, i) => !permitted.slice(0, i).some((before) => !apartAt([before, point]).length),
-  );
-  if (!inside.isAll || all.isJump || points.length < permitted.length) ctx.untried = { names };
-  else if (!all.isAll) ctx.untried = { names, ...beyondTables(circuit, names) };
-  if (!all.isAll && !points.length) return inParts();
+  if (!isAllInside) ctx.untried = { names };
+  else if (!isAll) ctx.untried = { names, ...beyondTables(circuit, names) };
+  if (!isAll && !points.length) return inParts();
+  if (areDesigns(circuit, points)) {
+    const landed = landFirst(ctx, points);
+    // The solutions are told from each other after everything that they depend on (otherParts).
+    const last = [...points[0].keys()].at(-1)!;
+    if (landed) ctx.several.set(last, { landed, points, isAll: isAll && isAllInside });
+    return landed ? without((name) => landed.has(name)) : steps;
+  }
   const { nearPoints = [] } = ctx.run.options;
   if (points.length > 1 || (points.length && nearPoints.length)) {
     const point = wantedPoint(ctx.run.options, points);
@@ -134,9 +124,38 @@ export function findFromSizes(ctx: SolveContext, steps: Steps): Steps {
   // No operating point has every node between the sources. An ideal current source can take a node beyond them.
   // The sheet then has numbers, and the check of the source fails.
   const beyond = pointBeyond(circuit, names);
-  if (beyond && [...beyond.values].every(isPermitted))
+  if (beyond && isPermitted(ctx, beyond.values))
     return landTogether(ctx, beyond.values) ? without((name) => beyond.values.has(name)) : steps;
   return inParts(beyond);
+}
+
+/** Whether the sources permit each voltage of an operating point. */
+const isPermitted = (ctx: SolveContext, point: PointVoltages): boolean =>
+  [...point].every(([name, { low, high }]) => {
+    const wires = ctx.unknowns.get(name)!.permits;
+    return !wires || (high >= wires[0] && low <= wires[1]);
+  });
+
+/** The operating points that the known sizes give the voltages `names`. They are all of them with `isAll`, and all at
+ *  which each transistor is inside its table with `isAllInside`. */
+function pointsOfSizes(ctx: SolveContext, names: readonly string[]) {
+  const { circuit } = ctx.run;
+  const all = sizedVoltages(circuit, names);
+  if (!all) return undefined;
+  // Past an end of its table, a transistor has only wide limits, and a part of the ranges can then stay open. But a
+  // sheet has numbers only where each transistor is inside its table. Where not every range could be tried there
+  // either, or a current of a table jumps, the points that were found count, and the result says that there can be
+  // others.
+  const inside = all.isAll ? all : sizedVoltages(circuit, names, 'in-table')!;
+  const permitted = all.isAll
+    ? pointsAsDrawn(circuit, names, all.points)
+    : inside.points.filter((point) => isPermitted(ctx, point));
+  // Two that no searched voltage tells apart land as one, and the result says that there can be others.
+  const points = permitted.filter(
+    (point, i) => !permitted.slice(0, i).some((before) => !apartAt([before, point]).length),
+  );
+  const isAllInside = inside.isAll && !all.isJump && points.length === permitted.length;
+  return { points, isAll: all.isAll, isAllInside };
 }
 
 /** Some operating points without those that no design has. Where a size is still to be found, a transistor that would
@@ -276,18 +295,13 @@ export function findGroup(
     };
   }
   const { points, isAll, tried, by } = found;
-  const { parts, near } = ctx.run.options;
-  const asked = { ...(parts ? { parts } : {}), ...(near ? { near } : {}) };
-  const wanted = wantedPoint(asked, points);
   const isOnly =
     isAll &&
     points.length === 1 &&
     members.every(
       ({ range, beyond }) => !range.author && range.from === 'wiring' && (!beyond || isInMore),
     );
-  const landed = [...(wanted ? [wanted] : []), ...points].find((point) =>
-    landTogether(ctx, point, isOnly),
-  );
+  const landed = landFirst(ctx, points, isOnly);
   if (landed) {
     ctx.several.set(names[0], { landed, points, isAll, ...(isOutside ? { isOutside } : {}) });
     return undefined;
@@ -342,6 +356,18 @@ export function findGroup(
 
 /** All values that a param can have. */
 const mostOf = ({ beyond, range }: Unknown): Range => beyond ?? range.range;
+
+/** Lands params on the solution that the run asks for, or else on the first one at which the relation of each holds. */
+function landFirst(
+  ctx: SolveContext,
+  points: readonly PointVoltages[],
+  isOnly = false,
+): PointVoltages | undefined {
+  const { parts, near } = ctx.run.options;
+  const asked = { ...(parts ? { parts } : {}), ...(near ? { near } : {}) };
+  const wanted = wantedPoint(asked, points);
+  return [...(wanted ? [wanted] : []), ...points].find((point) => landTogether(ctx, point, isOnly));
+}
 
 /** Lands params on values that were found together. False where the relation of one of them does not hold there. A
  *  relation that reads a param which is still to be found says nothing yet. `isOnly` says that no other values solve
