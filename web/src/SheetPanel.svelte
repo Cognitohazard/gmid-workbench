@@ -368,9 +368,9 @@
     const row = rowOfItem(ref);
     return row === undefined ? undefined : () => void goToField(row);
   };
-  /** What the names in a line of an item text are here, and where they lead. */
   /** The transistor that the finding of the verdict line is about. */
   const foundRow = $derived(verdict.finding?.text.brief?.row);
+  /** What the names in a line of an item text are here, and where they lead. */
   const links: ItemLinks = { labelOf, openItem, openCheck: (id) => openCheck(id) };
   /** Brings a field of a sheet file into view and puts the cursor in it. A mistake without a field
    *  leads to its row. */
