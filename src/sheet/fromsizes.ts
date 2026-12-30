@@ -227,19 +227,19 @@ export function findGroup(
 ): NotTogether | undefined {
   const members = names.map((name) => ctx.unknowns.get(name)!);
   const length = lengthAmong(members);
-  const foundIn = (ranges: SearchRanges): FoundInRanges =>
+  const foundIn = (ranges: SearchRanges, isAccepted: boolean): FoundInRanges =>
     length
-      ? valuesAtLengths(ctx, length, names, later, ranges)
+      ? valuesAtLengths(ctx, length, names, later, ranges, isAccepted)
       : valuesTogether(ctx, names, later, ranges);
   const accepted = acceptedWith(ctx, names);
   const isTyped =
     !!accepted.calculated?.size || members.some((u) => u.lo > mostOf(u)[0] || u.hi < mostOf(u)[1]);
-  let found = foundIn(accepted);
+  let found = foundIn(accepted, true);
   const isInMore =
     isTyped && !('why' in found) && (found.isAll || !!length) && !found.points.length;
   // Another length between two of those that were tried can still have values inside.
   const isOutside = isInMore && !length;
-  if (isInMore) found = foundIn({ of: mostOf });
+  if (isInMore) found = foundIn({ of: mostOf }, false);
   /** The params as they were searched for last. */
   const searchedFor = (of: readonly SearchData[]): readonly SearchData[] =>
     isInMore ? of.map((m, i) => ({ ...m, searched: mostOf(members[i]) })) : of;
