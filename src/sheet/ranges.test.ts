@@ -355,7 +355,7 @@ describe('a length that states no range', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve).toMatchObject({ kind: 'no-solution', unknown: 'L_d', from: 'table' });
     expect(r.solve && 'message' in r.solve ? r.solve.message : '').toMatch(
-      /^The tool found no L_d that meets V\(d\) = V_GS of transistor M1\. .* the lengths that the table holds\. Load a table that holds a wider range of lengths\.$/,
+      /^V_GS of M1 700\smV\s\/\s609\smV\s\+91\smV at L_d = 2\sµm\. The tool found no L_d that gives M1 the V_GS that it needs\. Load a table that holds a wider range of lengths\.$/,
     );
   });
 });

@@ -225,7 +225,7 @@ describe('the typed range of a quantity of a transistor', () => {
     const small = wide({ min: 1e-9, max: 2e-9 });
     expect(small.verdict?.verdict).toBe('undetermined');
     expect(small.values.W1).toBeUndefined();
-    expect(reason(small)[0]).toMatch(
+    expect(reason(small)[1]).toMatch(
       /^The tool found no W1 that meets M1\.gm \+ M2\.gm = 200\sµS\.$/,
     );
   });

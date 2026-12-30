@@ -552,10 +552,8 @@ function metInstead(doc: LinedSheet): MetByCircuit {
     const found = graph.searched.flat().length;
     // Each value that is searched for has a relation of its own.
     const isWhole = !graph.cycles.length && graph.sets.flatMap((s) => s.params).length === found;
-    // Where only the gate voltage is open, it follows from the line.
-    const beside = ['L', 'vds', 'vsb'].map((q) => `d:${path}${q}`);
-    const isAtGate = isGiven(graph, path, 'vgs') && searchedBehind(graph, beside).length > 0;
-    const isPlaced = isGiven(graph, path) || isAtGate;
+    const isPlaced =
+      isGiven(graph, path) || (isGiven(graph, path, 'vgs') && !isGateFromLine(graph, path, met));
     if (isPlaced && isWhole && found <= searches) chosen.set(path, met);
   }
   for (const { path, all, isPlacedBeside } of lines) {
@@ -565,6 +563,13 @@ function metInstead(doc: LinedSheet): MetByCircuit {
     if (isOpen && isGiven(treeOf(metByCircuit(doc, met)).graph, path)) chosen.set(path, all);
   }
   return chosen;
+}
+
+/** Whether an open gate voltage of a transistor follows from its line: where nothing else is open, and where the line
+ *  states a gm, which grows with the gate voltage up to its peak. */
+function isGateFromLine(graph: CircuitGraph, path: string, met: readonly string[]): boolean {
+  const isOpen = (q: string): boolean => searchedBehind(graph, [`d:${path}${q}`]).length > 0;
+  return isOpen('vgs') && (met.join() === 'gm' || !['L', 'vds', 'vsb'].some(isOpen));
 }
 
 /** Whether the circuit gives the current of the transistor at `path`. */
