@@ -33,14 +33,15 @@ import {
 } from '../lines';
 import {
   type SheetVar,
-  GIVENS_KEYS,
   PATH_SEP,
+  SIZING_QUANTITIES,
   SOURCE_CHECK_ID,
   TERMINALS,
   addressOf,
   isObject,
   joinProvide,
   sameStructure,
+  sizedFrom,
   withDots,
   type DeviceNodes,
   type SheetAxis,
@@ -74,8 +75,9 @@ import {
   type FileTransistor,
   type Named,
 } from './form';
+import { withQuantitiesAtParts } from './atparts';
 import { sizesOf, withCopies } from './copies';
-import { fieldPath } from './address';
+import { fieldPath, wordsOf } from './address';
 import {
   check,
   keyOf,
@@ -145,9 +147,6 @@ const headroom = ({ min, kind }: FileHeadroom): object => ({
 const fingerWidth = (width: Expression): object => ({
   [FINGER]: typeof width === 'number' ? width : said(width),
 });
-
-/** The quantities of a transistor that the calculation can start from. */
-const STATED: ReadonlySet<string> = new Set(['L', FINGERS, ...GIVENS_KEYS]);
 
 const DESCRIBED = { label: APART, note: APART } as const;
 
@@ -408,8 +407,14 @@ function linesOfFile(
   };
 
   /** The lines of the transistors of a sheet, each second placement with a line of its own. */
-  const transistorLines = (all: readonly FileTransistor[], start: number): TransistorLine[] => {
-    const sized = new Map(all.flatMap((t) => (isPlaced(t) ? [] : [[t, sizedLine(t)] as const])));
+  const transistorLines = (
+    all: readonly FileTransistor[],
+    states: ReadonlyMap<FileTransistor, TransistorLine['states']>,
+    start: number,
+  ): TransistorLine[] => {
+    const sized = new Map(
+      all.flatMap((t) => (isPlaced(t) ? [] : [[t, sizedLine(t, states.get(t)!)] as const])),
+    );
     return all.flatMap((t, i): TransistorLine[] => {
       const first = isPlaced(t) ? firstOf(t, all) : t;
       if (!first || !canConductBothWays(t, first)) return [];
@@ -424,14 +429,48 @@ function linesOfFile(
   };
 
   /** What a transistor with sizes says about itself, wherever it stands. */
-  const sizedLine = (t: FileSized): TransistorLine => {
-    const states = QUANTITIES.filter((q) => t[q] !== undefined).map((q): [string, Statement] => {
-      const value = t[q] as Expression;
-      if (!STATED.has(q)) later(t, q);
-      return [q, { expr: said(value) }];
-    });
+  const sizedLine = (t: FileSized, states: TransistorLine['states']): TransistorLine => {
     const [rest] = line<TransistorLine, FileTransistor>(t, IN_LINES.transistor);
-    return { ...rest, states: withWidth(t.name, Object.fromEntries(states)) };
+    return { ...rest, states };
+  };
+
+  /**
+   * What the sheet states about each transistor, and what else its design must reach. The line of a transistor has at
+   * most two quantities that set it on its table (sizedFrom). The circuit has to meet each other one, as it meets
+   * `required`. One that is the name of a value to find sets the transistor last, because the others give that value. A
+   * threshold voltage never does, because it is the same at each gate voltage.
+   */
+  const statementsOf = (sheet: FileSheet) => {
+    const required = [...requiredOf(sheet)];
+    const isOpen = ({ value }: FileParam): boolean => value === undefined || value === FIND;
+    const finds = new Set(sheet.params?.flatMap((p) => (isOpen(p) ? [p.name] : [])));
+    const states = new Map<FileTransistor, TransistorLine['states']>();
+    for (const t of sheet.transistors ?? []) {
+      if (isPlaced(t)) continue;
+      const own = QUANTITIES.filter((q) => t[q] !== undefined).map((q): [string, Statement] => [
+        q,
+        { expr: said(t[q] as Expression) },
+      ]);
+      const all = Object.entries(withWidth(t.name, Object.fromEntries(own)));
+      const setting = all.filter(([q]) => q !== 'vth');
+      const known = sizedFrom(setting.flatMap(([q, { expr }]) => (finds.has(expr) ? [] : [q])));
+      const set = known.length === 2 ? known : sizedFrom(setting.map(([q]) => q));
+      const isBeside = ([q]: [string, unknown]): boolean =>
+        SIZING_QUANTITIES.includes(q) && !set.includes(q);
+      for (const [q, { expr }] of all.filter(isBeside)) {
+        const name = joinProvide(t.name, q);
+        if (!required.some(([left]) => left === name)) required.push([name, expr]);
+        else {
+          const address = withDots(name);
+          report(
+            keyOf(at(sheet), 'required', address),
+            `${wordsOf(address)} is stated twice. Keep one of the two.`,
+          );
+        }
+      }
+      states.set(t, Object.fromEntries(all.filter((x) => !isBeside(x))));
+    }
+    return { required, states };
   };
 
   /** The statements of a transistor with its width in place of its number of fingers, which gives the
@@ -515,7 +554,7 @@ function linesOfFile(
     const read = new Set<string>();
     for (const e of expressionsOf(whole)) withVoltages(e, (node) => void read.add(node));
     const voltagesRead = levels.flatMap(([node]) => (read.has(node) ? [node] : []));
-    const required = requiredOf(sheet);
+    const { required, states } = statementsOf(sheet);
     const axes = params.flatMap(axisOf);
     const parts = elements.flatMap((e): SheetElement[] =>
       e.kind === 'unsupported' ? [] : line(e, IN_LINES.element),
@@ -541,7 +580,7 @@ function linesOfFile(
       const isThere = whole.sheets?.some(({ name }) => name === b.ref);
       if (b.ref !== undefined && !isThere) notInFile.set(String(place.path), place);
     }
-    const transistors = transistorLines(sheet.transistors ?? [], blocks.length);
+    const transistors = transistorLines(sheet.transistors ?? [], states, blocks.length);
     const lines = new Set(transistors.map(({ name }) => name));
     const inLines = {
       ...{ elements, blocks },
@@ -723,7 +762,7 @@ export function readSheet(raw: unknown, numbers?: unknown): FileRead;
 export function readSheet(raw: unknown, numbers?: unknown): FileRead {
   const problem = problemOf(raw, 'sheet');
   if (problem) return problem;
-  const file = raw as FileSheet;
+  const file = withQuantitiesAtParts(raw as FileSheet);
   if (numbers === undefined) return readBoth(file, check<FileSheet>({ ...file }, SHEET));
   const notDesign = problemOf(numbers, 'design');
   // Each number has one place, so a sheet with a design has none of its own.
@@ -748,8 +787,20 @@ function readBoth(
 ): FileRead {
   const { lines: own, notYet, notInFile } = linesOfFile(join(sheet, design), sheet);
   const findings = [...sheet.findings, ...(design?.findings ?? [])];
-  const lines = withSharedPlan(withLeftOut(own, [...findings, ...notYet]));
+  const lines = withSharedPlan(withLimits(withLeftOut(own, [...findings, ...notYet])));
   return { file, lines, findings, notYet, notInFile };
+}
+
+/** The lines where each range without a number is a limit, if the other statements give the quantity: the tool finds
+ *  the value, and compares it with the range. If they do not, the number is left to set. */
+function withLimits(lines: LinedSheet): LinedSheet {
+  const isLimit = (p: SheetVar): boolean => p.open === 'empty' && !!p.range;
+  if (!lines.params.some(isLimit)) return lines;
+  const given = new Set(countStatements(lines).left.flatMap((x) => (x.givenBy ? x.at.name : [])));
+  const params = lines.params.map((p) =>
+    isLimit(p) && given.has(p.name) ? { ...p, open: 'find' as const } : p,
+  );
+  return { ...lines, params };
 }
 
 /** The sheets that were read, by their text without the typed values. A sheet that nothing else uses leaves the
@@ -788,7 +839,8 @@ const withLeftOut = (lines: LinedSheet, said: readonly (NotYet | FileFinding)[])
 
 /** The lines of a sheet as a part of the sheet that uses it as a block. The second copies in it have no
  *  sheet yet (withCopies), because only the whole circuit says where the first ones stand. */
-export function linesInParent(file: FileSheet): LinedSheet {
+export function linesInParent(written: FileSheet): LinedSheet {
+  const file = withQuantitiesAtParts(written);
   const checked = check<FileSheet>({ ...file }, SHEET);
   return linesOfFile(join(checked, undefined, true), checked, true).lines;
 }

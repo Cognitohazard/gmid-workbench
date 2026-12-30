@@ -283,7 +283,7 @@ test('the views are 32 px tabs, and the picker takes the full width', async ({ p
   await page.locator('[data-view="sheets"]').click();
   await expect(page.locator('#pane-viewer')).toBeHidden();
   await page.locator('[data-view="viewer"]').click();
-  await expect(sizingFields(page).locator('[data-bind="gm_id"] input')).toHaveValue('15');
+  await expect(sizingFields(page).locator('[data-value="gm_id"] input')).toHaveValue('15');
 });
 
 test('Load is a button in the tab order whose menu opens the file chooser', async ({ page }) => {

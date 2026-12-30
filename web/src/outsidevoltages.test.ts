@@ -75,14 +75,19 @@ describe('a voltage that the tool finds', () => {
   });
 
   it('says that a requirement sets it, in the words of the rows', () => {
-    const at = shown(
-      cascode({
-        imposed: { vdd: 0.9, in: 'find' },
-        transistors: [{ ...wired('M1', 'n', 'vdd in gnd gnd'), L: 5e-7, W: 1e-5 }],
-        elements: [],
-        required: { 'M1.gm': 2e-4 },
-      }),
-    );
+    const asked = (required: object) =>
+      shown(
+        cascode({
+          imposed: { vdd: 0.9, in: 'find' },
+          transistors: [{ ...wired('M1', 'n', 'vdd in gnd gnd'), L: 5e-7, W: 1e-5 }],
+          elements: [],
+          equations: [{ name: 'gm_all', expr: 'M1.gm + M1.gmb' }],
+          required,
+        }),
+      );
+    // A gm sizes M1 with its width.
+    expect(givenAt(asked({ 'M1.gm': 2e-4 }), 'in')).toBe('VGS,M1');
+    const at = asked({ gm_all: 2e-4 });
     const { field } = rowOf(at, 'in');
     expect(at.values.valueFor('V(in)')).toHaveProperty('html');
     expect(at.values.giverOf(field)).toBeUndefined();

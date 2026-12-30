@@ -2,10 +2,11 @@
 // follow from them. A value can carry the limits of its slopes along the values that a search moves (Tilted). The
 // conditions of a sheet read them (conditions.ts). Pure; zero DOM.
 
-import { thermalScalars } from '../constants';
-import { derivedForm, metaScalars, tableHolds } from '../derive';
-import { parse } from '../expr';
-import { BASE_KEYS, PER_WIDTH_KEYS } from '../namespace';
+import { CONSTANTS, thermalScalars } from '../constants';
+import { derivedForm, metaScalars, tableHolds, widthInvariant, widthPower } from '../derive';
+import { parse, type ExprNode } from '../expr';
+import { givesWidth } from '../lookup';
+import { BASE_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import { currentLimits, currentOver, readAs, waysOf } from './currentspan';
 import type { Limits } from './cut';
@@ -44,20 +45,73 @@ const mostGmId = ({ table: { meta }, at }: Device): number => {
 
 /** The voltages at which a table is read. */
 export const VOLTAGES: ReadonlySet<string> = new Set(['vgs', 'vds', 'vsb']);
-/** The curve on which each quantity places the operating point of a transistor, and how often it counts. */
-export const SELECTORS: Readonly<Record<string, readonly [curve: string, times: number]>> = {
-  gm_id: ['gm/id', 1],
-  vstar: ['id/gm', 2],
-  ft: ['gm/cgg', 1 / (2 * Math.PI)],
-  gm_gds: ['gm/gds', 1],
-  av0: ['gm/gds', 1],
-};
+
+/** A quantity on whose own curve the operating point of a transistor is placed, where that is a quotient of two columns
+ *  of its table: the f_T is gm/cgg over 2π. The quotient runs straight along V_GS between two points of the table, which
+ *  the quotient of two straight columns does not (tablelines.ts). */
+export interface PlacingCurve {
+  readonly quantity: string;
+  /** The quotient, such as `gm/cgg`, and how often it counts. */
+  readonly curve: string;
+  readonly times: number;
+  /** The quantity that takes the width out of it, where it grows with the width: a gds is placed by its part of the
+   *  current. */
+  readonly beside?: string;
+}
+
+/** The curve that two quantities, or one that the width does not change, place a transistor of a table on. Undefined
+ *  where that is a column of the table itself. */
+export function placingCurve(
+  table: DeviceTable,
+  stated: readonly string[],
+): PlacingCurve | undefined {
+  const free = stated.find(widthInvariant);
+  const beside = free === undefined ? givesWidth(stated) : undefined;
+  const quantity = free ?? stated.find((q) => q !== beside)!;
+  const holds = tableHolds(table.grid, metaScalars(table.meta));
+  const own = productOf(parse(quantity), holds);
+  const by = beside === undefined || beside === 'W' ? undefined : productOf(parse(beside), holds);
+  if (!own || (beside !== undefined && beside !== 'W' && !by))
+    return stop(`${quantity} is no quotient of two columns`);
+  const { times, of } = by ? over(own, by) : own;
+  const powers = [...of].filter(([, n]) => n);
+  if (powers.length === 1 && powers[0][1] === 1) return undefined;
+  const [above, below] = [1, -1].map((n) => powers.find(([, power]) => power === n)?.[0]);
+  if (powers.length !== 2 || !above || !below)
+    return stop(`${quantity} is no quotient of two columns`);
+  return { quantity, curve: `${above}/${below}`, times, ...(by ? { beside } : {}) };
+}
+
+/** A product of columns of a table, each to a power, and a number. */
+interface Product {
+  readonly times: number;
+  readonly of: ReadonlyMap<string, number>;
+}
+function over(a: Product, b: Product, by = -1): Product {
+  const of = new Map(a.of);
+  for (const [q, n] of b.of) of.set(q, (of.get(q) ?? 0) + by * n);
+  return { times: a.times * b.times ** by, of };
+}
+function productOf(n: ExprNode, holds: (name: string) => boolean): Product | undefined {
+  if (n.type === 'Literal') return { times: Number(n.value), of: new Map() };
+  if (n.type === 'Identifier') {
+    if (Object.hasOwn(CONSTANTS, n.name)) return { times: CONSTANTS[n.name], of: new Map() };
+    // A column is taken at one width.
+    if (n.name === 'w') return { times: 1, of: new Map() };
+    const form = BASE_KEYS.has(n.name) ? undefined : derivedForm(n.name, holds);
+    return form
+      ? productOf(parse(form.compiled.src), holds)
+      : { times: 1, of: new Map([[n.name, 1]]) };
+  }
+  if (n.type !== 'BinaryExpression' || !['*', '/'].includes(n.operator)) return undefined;
+  const [a, b] = [n.left, n.right].map((of) => productOf(of, holds));
+  return a && b && over(a, b, n.operator === '*' ? 1 : -1);
+}
 
 /** A transistor, with its voltages as straight lines of node voltages. */
 export interface Device {
   readonly path: string;
-  /** The quantity whose curve places the operating point, where it is none of the voltages (SELECTORS). */
-  readonly by: string | undefined;
+  readonly by: PlacingCurve | undefined;
   readonly at: LengthTable;
   readonly current: (v: Volts3, out: Limits) => void;
   readonly table: DeviceTable;
@@ -373,42 +427,45 @@ export class DeviceSpans {
 
   /** A quantity of a transistor at its size. */
   quantity(dev: Device, name: string, r: Reading): Tilted {
-    if (name === dev.by) {
-      const [curve, by] = SELECTORS[name];
-      return product(this.column(dev, curve, r), pointSpan(by) as Tilted);
+    if (name === dev.by?.quantity) {
+      const { curve, times, beside } = dev.by;
+      const at = product(this.column(dev, curve, r), pointSpan(times) as Tilted);
+      return beside === undefined
+        ? at
+        : product(at, this.values.value(`d:${dev.path}${beside}`, r));
     }
     if (name === 'gm_id') return this.column(dev, 'gm:id', r);
     const holds = tableHolds(dev.table.grid, metaScalars(dev.table.meta));
     const scalars = metaScalars(dev.table.meta);
     const known = new Map<string, Tilted>();
+    /** A quantity at the width of the table. */
     const read = (q: string): Tilted => {
       let at = known.get(q);
       if (at) return at;
       if (VOLTAGES.has(q)) at = this.values.value(`d:${dev.path}${q}`, r);
-      else if (q === 'gm_id') at = this.column(dev, dev.by === q ? 'gm/id' : 'gm:id', r);
-      else if (q === 'id' && dev.either)
-        at = product(this.values.value(`d:${dev.path}W`, r), this.#signedCurrent(dev, r));
+      else if (q === 'gm_id') at = this.column(dev, dev.by?.quantity === q ? 'gm/id' : 'gm:id', r);
       else if (q === 'id_w' && dev.either) at = this.#signedCurrent(dev, r);
       else if (q === 'id')
-        at = exp(sum(this.lnCurrent(dev, r), this.values.ln(`d:${dev.path}W`, r)));
+        at = product(
+          dev.either ? this.#signedCurrent(dev, r) : exp(this.lnCurrent(dev, r)),
+          pointSpan(dev.W0) as Tilted,
+        );
       else {
         const hasColumn = dev.table.grid.quantities.has(q);
         const form = hasColumn && BASE_KEYS.has(q) ? undefined : derivedForm(q, holds);
         if (form) at = spanOf<Tilted>(parse(form.compiled.src), read, true);
-        else if (hasColumn) {
-          at = this.column(dev, q, r);
-          if (PER_WIDTH_KEYS.has(q))
-            at = product(
-              at,
-              product(this.values.value(`d:${dev.path}W`, r), pointSpan(1 / dev.W0) as Tilted),
-            );
-        } else if (Object.hasOwn(scalars, q)) at = pointSpan(scalars[q]);
+        else if (hasColumn) at = this.column(dev, q, r);
+        else if (Object.hasOwn(scalars, q)) at = pointSpan(scalars[q]);
+        else if (Object.hasOwn(CONSTANTS, q)) at = pointSpan(CONSTANTS[q]);
         else return stop(`${dev.path}${q} has no column`);
       }
       known.set(q, at);
       return at;
     };
-    return read(name);
+    const by = widthPower(name) ?? 0;
+    if (!by) return read(name);
+    const size = sum(this.values.ln(`d:${dev.path}W`, r), pointSpan(-Math.log(dev.W0)) as Tilted);
+    return product(read(name), exp(product(size, pointSpan(by) as Tilted)));
   }
 }
 

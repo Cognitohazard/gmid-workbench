@@ -33,6 +33,8 @@
     shownHtml,
     isWide = false,
     isInHead = false,
+    hasFilter = false,
+    isLink = false,
     onPick,
   }: {
     value: string;
@@ -53,6 +55,10 @@
     /** Whether it stands in the head row of a panel. Its label stands beside it there too. On a phone the
      *  open list is as wide as that row, which must be positioned. */
     isInHead?: boolean;
+    /** Whether typed letters shorten the list, for one that is too long to read. */
+    hasFilter?: boolean;
+    /** Whether the closed list is only words, as `+ quantity` is. The open one is as wide as its place. */
+    isLink?: boolean;
     onPick: (v: string) => void; // receives an option value, or '__custom__' for the escape hatch
   } = $props();
 
@@ -60,7 +66,17 @@
   let root = $state<HTMLElement>();
   let trigger = $state<HTMLButtonElement>();
   let menu = $state<HTMLUListElement>();
-  const listed = $derived(typeof options !== 'function' ? options : open ? options() : []);
+  const all = $derived(typeof options !== 'function' ? options : open ? options() : []);
+  let filter = $state('');
+  const listed = $derived.by(() => {
+    const words = filter.trim().toLowerCase();
+    if (!open || !words) return all;
+    // The name comes first, so `gm` leads to gm and not to a meaning that has these letters.
+    const isIn = (text = ''): boolean => text.toLowerCase().includes(words);
+    const nameOf = (o: Option): string => htmlPlain(o.nameHtml ?? qLabel(o.value));
+    const named = all.filter((o) => isIn(nameOf(o)) || isIn(o.value));
+    return [...named, ...all.filter((o) => !named.includes(o) && isIn(o.meaning))];
+  });
   const picked = $derived(listed.find((o) => o.value === value));
   const isListed = $derived(typeof options === 'function' || picked !== undefined);
 
@@ -103,6 +119,7 @@
   // one of them while open.
   function onKey(e: KeyboardEvent): void {
     if (!open) return;
+    const isInFilter = e.target instanceof HTMLInputElement;
     if (e.key === 'Escape') {
       // What is around the list, such as a panel, stays open.
       e.preventDefault();
@@ -115,10 +132,17 @@
     const items = [...menu.querySelectorAll<HTMLButtonElement>('button')];
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      goTo(e, items, i);
+      if (!hasFilter) goTo(e, items, i);
+      else if (e.key !== ' ') menu.querySelector('input')?.focus();
       return;
     }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    if (isInFilter && e.key === 'Enter') {
+      e.preventDefault();
+      items[0]?.click();
+      return;
+    }
+    const keys = ['ArrowDown', 'ArrowUp', ...(isInFilter ? [] : ['Home', 'End'])];
+    if (!keys.includes(e.key)) return;
     e.preventDefault();
     if (items.length === 0) return;
     const next =
@@ -139,6 +163,11 @@
   // have a starting point and the listbox is announced.
   $effect(() => {
     if (!open || !menu) return;
+    filter = '';
+    if (hasFilter) {
+      menu.querySelector('input')?.focus();
+      return;
+    }
     const sel = menu.querySelector<HTMLButtonElement>('.qopt.sel');
     (sel ?? menu.querySelector<HTMLButtonElement>('button'))?.focus();
   });
@@ -147,6 +176,7 @@
 <span
   class="qpick"
   class:wide={isWide}
+  class:inline={isLink}
   class:head={isInHead}
   bind:this={root}
   data-value={value}
@@ -159,6 +189,7 @@
   <button
     type="button"
     class="qtrigger"
+    class:link={isLink}
     {title}
     aria-haspopup="listbox"
     aria-expanded={open}
@@ -175,11 +206,20 @@
           >{@html ` · ${picked.detailHtml}`}</span
         >{/if}</span
     >
-    <span class="qcar" aria-hidden="true">▾</span>
+    {#if !isLink}<span class="qcar" aria-hidden="true">▾</span>{/if}
   </button>
   {#if open}
     <ul class="qmenu" role="listbox" aria-label={heading} bind:this={menu} onkeydown={onKey}>
       {#if heading && !isWide && !isInHead}<li class="qhead" role="presentation">{heading}</li>{/if}
+      {#if hasFilter}<li class="qfilter" role="presentation">
+          <input
+            type="text"
+            aria-label="Find a quantity"
+            placeholder="find"
+            spellcheck="false"
+            bind:value={filter}
+          />
+        </li>{/if}
       {#each listed as o}
         {#if o.group}<li class="qgroup" role="presentation">{o.group}</li>{/if}
         <!-- role=presentation: the exposed a11y tree must be listbox → option, without
@@ -239,6 +279,23 @@
     padding: 0.05rem 0.4rem;
     cursor: pointer;
     max-width: 11rem;
+  }
+  .qtrigger.link {
+    border-color: transparent;
+    padding: 0;
+    color: var(--accent);
+  }
+  .qtrigger.link:hover {
+    text-decoration: underline;
+  }
+  .qfilter {
+    position: sticky;
+    top: -0.15rem;
+    padding: 0.15rem 0.35rem;
+    background: var(--bg);
+  }
+  .qfilter input {
+    width: 100%;
   }
   .qtrigger .qsym {
     overflow: hidden;
@@ -359,7 +416,11 @@
     background: var(--field);
     border-bottom-width: 2px;
   }
-  .wide .qmenu {
+  .inline {
+    display: flex;
+  }
+  .wide .qmenu,
+  .inline .qmenu {
     right: 0;
     min-width: 0;
   }
@@ -367,6 +428,10 @@
   .wide .qopt {
     flex-wrap: wrap;
     justify-content: space-between;
+    white-space: normal;
+  }
+  .inline .qopt {
+    flex-wrap: wrap;
     white-space: normal;
   }
   .head,

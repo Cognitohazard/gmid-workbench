@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo, withColumns } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
-import { lookup, lookupByGmId, lookupByQuantity } from '../lookup';
+import { gateVoltages, lookup } from '../lookup';
 import { columnOf, diodeGrid, sliceGrid } from '../read';
 import type { DeviceTable } from '../types';
 import { table as simpleTable } from './library.fixtures';
@@ -50,6 +50,13 @@ const engineTable = (
   diode = false,
 ): DeviceTable => ({ ...t, grid: sliceGrid(diode ? diodeGrid(t.grid).grid : t.grid, point) });
 
+/** The gate voltage at which a table with one point of V_DS and V_SB gives a quantity at its own width. */
+const gateAt = (at: DeviceTable, quantity: string, value: number): number =>
+  gateVoltages(at, L, [
+    ['W', at.meta.W!],
+    [quantity, value],
+  ])[0];
+
 /** The points of `[lo, hi]`, with both ends. */
 const across = ([lo, hi]: Range, n = 16): number[] =>
   Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n);
@@ -86,7 +93,7 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
       expectInside(
         vgs,
         xs,
-        xs.map((vsb) => lookupByGmId(engineTable(t, { ...fixed, vsb }, diode), 12, L).values.vgs),
+        xs.map((vsb) => gateAt(engineTable(t, { ...fixed, vsb }, diode), 'gm_id', 12)),
       );
     }
   });
@@ -99,9 +106,10 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
       by: { quantity: 'id_w', at: still(density) },
       bias: { vds: { value: [0.65, 0.7], slope: [-1, -1] }, vsb: moving(...at) },
     });
-    const points = xs.map((x) =>
-      lookupByQuantity(engineTable(t, { vds: 0.9 - x, vsb: x }), 'id', density * t.meta.W!, L),
-    );
+    const points = xs.map((x) => {
+      const at = engineTable(t, { vds: 0.9 - x, vsb: x });
+      return lookup(at, { l: L, vgs: gateAt(at, 'id', density * t.meta.W!) });
+    });
     for (const name of ['vgs', 'gm'])
       expectInside(
         s.at(name),
@@ -227,7 +235,7 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
           bias: { vds: signed ? moving(-0.7, -0.5) : moving(0.5, 0.7), vsb: moving(...vsb) },
         });
       const gate = (vsb: number, vds: number): number =>
-        sign * lookupByGmId(engineTable(whole, { vds: sign * vds, vsb }), 15, L).values.vgs;
+        sign * gateAt(engineTable(whole, { vds: sign * vds, vsb }), 'gm_id', 15);
       const least = (at: Range): number => {
         const { value, slope } = read(at).at('vgs');
         expect(hasOneSign(slope)).toBe(false);

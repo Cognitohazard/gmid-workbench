@@ -18,7 +18,7 @@ for each loaded [condition](terms.md#condition) of the selected device, for exam
 °C. The second row is one line that counts the problems that the data-quality checks found in the
 loaded tables. The third row holds the tabs of the views.
 
-The app has three views. The Viewer sizes one transistor from any two quantities that you give, and it
+The app has three views. The Viewer works out one transistor from any five values that you give, and it
 shows the charts of its table beside the fields. It can also show a transistor of an open sheet. The Sheets view shows one design with its
 [sheet](terms.md#sheet). The sheet has the circuit, the equations and the requirements, and the
 [design](terms.md#design) has the numbers of the designer. The Picker
@@ -820,6 +820,9 @@ these groups:
   is empty or an expression. `untie` gives each of them a length and a size of its own. Where the
   circuit already gives the gm/ID, that size is a width, which is then left to set or follows from the
   rest. A transistor that takes only its length from another one gets its own with a click on `as M1`.
+- `set by` opens the list of every quantity that the table of the transistor gives, with a field that shortens it. The
+  usual ones come first (`quantities.ts`). A quantity that the sheet gives already is grey, and the list names what
+  gives it. The quantity `ro` is `r_o` in saturation and `R_on` in triode.
 - The ratio of a mirror is a field in its row, as in `W is 2 × M6`. It takes `find` like any other
   ratio.
 - `Outside the circuit` has the supply, the inputs, the bias currents and the loads. The word for each
@@ -872,7 +875,9 @@ change it. The row itself has no sign for it. These rules hold:
 
 The range of a typed choice stands in the same place, above the notes, for example `L from 180 n to 2 µ m`.
 A row shows a range only while its field says `find`, because a range at every typed value would crowd the
-sheet. An empty end sets no limit, so only the table limits the value there. No table limits a current, so
+sheet. In the row of a transistor, a range with one typed end reads `at least 12` or `at most 20`. The words that say what
+sets the value stand before it, as in `GBW sets it · at least 12`. A quantity that has no field in the row gets its
+name there, as in `gm/ID at least 12`. An empty end sets no limit, so only the table limits the value there. No table limits a current, so
 without both ends the Sensitivity tab reads `no range given`. A given value, such as the supply, has `must
 work over` in place of a range.
 
@@ -913,8 +918,22 @@ example `vdd`. When both are empty, the words come back.
   the statement of the designer, so no verdict changes.
 - The form of a typed voltage has the field `supply` with `yes` and `no`.
 
-A grey line under the row of a found value, or of a node, says that another value meets the same target,
-because the tool takes only one of them:
+Another transistor can have the same values. It then has a grey row under the one that the tool uses
+(`otherfits.ts`, `AlsoFits.svelte`):
+
+- The row starts with `also fits`, and its numbers stand in the columns of the row above. A gm/ID stands under the field
+  of the gm/ID, or with its name where another quantity sets the transistor.
+- A press on `also fits` opens a list that compares the transistors. Its first line says what they share and why the
+  first one is used, as in `Two transistors have a GBW of 2 GHz. The one with the smaller current × area is used.` The
+  last line says what lies between them, as in `Between them, the GBW is higher, up to 5.7 GHz.`
+- `use this one` types a limit on the gm/ID, or on V_GS where the gm/ID is the same. The limit is a round number near the
+  turn between the two. One end is enough, and you can change or clear it.
+- Only a transistor with which the design meets every critical requirement, each stated region and each typed range has
+  a row.
+- If several transistors of the sheet change together, no row can show the other design. The grey line below then says it.
+
+In all other cases, a grey line under the row of a found value, or of a node, says that another value meets the same
+target, because the tool takes only one of them:
 
 - It names the target, as `P1 sets it` does, for example `27.2 µA meets P1 too. Narrow the range to take
 it.` The balance of the currents at a node reads `With other sizes, 0.7 V meets KCL at node out too.`
@@ -1794,23 +1813,42 @@ it.
 
 The Viewer has two parts (`Viewer.svelte`). The left column holds the fields of one transistor, and the
 charts of its table stand at the right. Each part scrolls by itself. The values come from
-`sizing.svelte.ts`, and `SizingFields.svelte` shows them. The column has these groups:
+`fivevalues.ts` and `sizing.svelte.ts`, and `SizingFields.svelte` shows them. The column has these groups:
 
-- `Operating point · your choice` holds gm/ID, L and one field for each bias of the table. These set
-  the operating point, which does not depend on the width.
-- `Size · set by your target` holds I_D and W, because a target such as GBW sets one of them.
-- `At this point` holds what follows: V_GS, V_dsat where the table stores it, gm, f_T, gm/g_ds and
-  I_D/W.
+- `Operating point` holds gm/ID, L and one field for each bias of the table. None of them depends on the width.
+- `Size` holds I_D and W.
+- `At this point` holds V_GS, V_dsat where the table stores it, gm, f_T, gm/g_ds and I_D/W. `+ quantity` adds a row for
+  any other quantity of the table, such as r_o or C_gg. Its list is as wide as the column.
 - `Noise and matching` is folded. The closed line gives the thermal noise. The coefficients in it can
   be typed before the transistor has a size.
 
-**You type any two of six quantities, and the others follow.** The six are gm/ID, f_T, gm/g_ds, I_D, gm
-and W. Each of the two that you type has a × that releases it. A line under the size names the two, for
-example `You set gm/ID and ID.` Each other quantity then shows in a solved field. To type in a solved
-field, you first release one of your two quantities. An empty field shows an example with its prefix,
-such as `e.g. 100 µ`.
+**Any value can be typed, and five typed values fix the transistor.** L, V_DS and V_SB start with a value, so two more
+are left to type. A table without V_SB needs four values. These rules hold:
 
-**L takes any length inside the table.** A length outside it is refused, and the reason names the range
+- A typed value has a white field with a × that releases it. A value that follows from the typed ones is grey as soon as
+  they fix it. For example, gm/ID turns grey after gm and I_D. Every other field is empty, with an example such as
+  `e.g. 100 µ`.
+- The line under W says what is missing, with up to three names that would help, as in `1 left to set · type I_D, W or
+  gm`. At least one value has to depend on the width.
+- The tool finds one of L, V_DS and V_SB at a time. If more are open, the line says so, because a search in two of them
+  takes more than 10 s.
+- A gm/ID with a V_GS finds an open V_DS or V_SB. The other transistors with the same values stand under W, as for any
+  other found value.
+- Under a found V_DS or V_SB, or a W, that the typed values fix only weakly, a grey line says how far 1 % of one of them
+  moves it. It is [the line of a sheet](#the-design-tab-of-a-sheet-with-a-circuit), with the same list and the same press
+  on a name. Where other transistors with the same values are named, the size has no warning that several widths fit.
+- `>= 60` or `<= 60` in a field sets a limit in place of a value. The field then shows the calculated number, with `at
+  least 60` under it. With an open L, a limit takes the shortest stored length that meets it.
+- The tool finds only a length that the table stores, because only these lengths were simulated. If none of them has a
+  typed value exactly, the field says `A found L comes in steps, so gm/gds can't be exactly 60.` The button `require at
+  least 60` makes the value a limit.
+- Another transistor with the same values stands under W as `also fits`, with the list and the button of
+  [the row in a sheet](#the-design-tab-of-a-sheet-with-a-circuit). The line names its W and its gm/ID. Where the gm/ID is
+  the same, it names the quantity that `use this one` limits, for example `W 5.958 µm, V_DS 42.58 mV`. The other
+  transistor is a grey point on each chart. The one with the smallest current × area is used.
+- While L, V_DS or V_SB is open and not found yet, the charts stay at its last value.
+
+**A typed L is any length inside the table.** A length outside it is refused, and the reason names the range
 of the table. The typed length stays when you select a device whose table does not reach it. The
 transistor is then read at the shortest length of that table, and a line under L says so. A length
 between two stored ones has a note, with a button for each of the two. The copied result has the same
@@ -1822,12 +1860,10 @@ says whether the size can be built from the table. A ✓ is a size inside the ta
 the smallest width of the table or below one finger of it, and a ✗ is a gm/ID above what the table
 reaches. The reason of a ! or a ✗ is a line under the field. For example, a line under W says `W of
 310 nm is below the smallest width of the table, 420 nm.` A typed value that this length does not
-reach turns its field red. The reason under it gives the range, for example `gm/ID is 40. At this L the table has 1.088 to 29.54.` (`outsideText`
-in `correct.ts`), and the next line gives the lengths that work. On many tables gm/g_ds falls again
-toward weak inversion, so one value can stand at several gate voltages. The reason then says `At this L,
-gm/gds rises and falls along VGS, so it does not set the operating point.` Where only such a curve
-holds the value, the next line says `The table has it at L = 1 µm, but gm/gds rises and falls along VGS
-there. Type another quantity.`
+reach turns its field red. The reason under it says what the table has (`outsideText` in `correct.ts`). A gm/ID gets its
+range, as in `gm/ID is 40. At this L the table has 1.088 to 29.54.` Any other quantity gets the nearest end, with the
+gm/ID where it stands, as in `gm/gds is 200. At this L the table has at most 180, at gm/ID 14.` The next line gives the
+lengths that work.
 
 A note about the noise is in the fold, and the closed line then has a !, so the fold hides no warning.
 

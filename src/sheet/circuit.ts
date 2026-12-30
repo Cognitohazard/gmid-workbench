@@ -4,6 +4,7 @@
 // declaration says. One graph says what depends on what (structure.ts), with the names that the
 // tables give, and everything that asks about dependence reads that graph. Pure; zero DOM.
 
+import { widthInvariant } from '../derive';
 import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
 import { noTableMessage } from './describe';
@@ -12,6 +13,7 @@ import {
   belowOf,
   isLine,
   namesProvided,
+  lineSizedFrom,
   partWord,
   placeOf,
   readsScalar,
@@ -28,10 +30,9 @@ import {
 import { axesOf, typedNumber, type Placed } from './forms';
 import { statesWiring } from './flat';
 import { docExpressions } from './sites';
-import { hasEnd } from './relations';
-import { type CircuitGraph, reach } from './graph';
-import { isSetByGm, treeOf, SheetTree } from './structure';
-import { widthInvariant } from './meaning';
+import { hasEnd, hasRange } from './relations';
+import { type CircuitGraph, reach, searchedBehind } from './graph';
+import { SheetTree, treeOf } from './structure';
 import type { NotReadData, UnresolvedDevice } from './states';
 import { tableNames, type TableNames } from './transistor';
 import { netlistRefused } from './validate';
@@ -41,11 +42,11 @@ import {
   firstSimplification,
   joinProvide,
   sameStructure,
-  type SheetVar,
   sheetScalars,
   splitProvide,
   structureOrigin,
   type SimplificationName,
+  type SheetVar,
 } from './types';
 
 /** How a caller names a device binding in a sentence: the binding as a sheet stores it, in, and
@@ -415,11 +416,14 @@ export function openCircuit(asked: Asked): Circuit {
  * A sheet from a file where each operating point that the tool finds is what the circuit gives. A file
  * states `gm_id: g` with `g` to find. The line is then calculated as one that leaves out its
  * gm/ID, and `g` is the gm/ID that the transistor has. A second line that states `g` follows the first one.
- * A line that states its gm gives its current in the same way, where that needs no search.
+ * A line that states another quantity gives its current in the same way, where the current has no range to search.
  * A value that a requirement reads follows from that requirement, so it stays as it is. So does one of
  * `kept`, by their paths: a value that the run sets, or one that is searched for in its typed range.
  */
-export function withPointsRead(doc: LinedSheet, kept: readonly string[] = []): LinedSheet {
+export const withPointsRead = (doc: LinedSheet, kept: readonly string[] = []): LinedSheet =>
+  withCurrentsRead(pointsRead(doc, kept));
+
+function pointsRead(doc: LinedSheet, kept: readonly string[]): LinedSheet {
   let made = POINTS_READ.get(doc);
   if (!made) POINTS_READ.set(doc, (made = new Map()));
   const key = kept.join();
@@ -431,30 +435,34 @@ export function withPointsRead(doc: LinedSheet, kept: readonly string[] = []): L
       return path.startsWith(start) ? [path.slice(start.length)] : [];
     });
   const below = mapMembers(doc, (b) =>
-    isLine(b) || !b.doc || b.params ? b : { ...b, doc: withPointsRead(b.doc, within(b.name)) },
+    isLine(b) || !b.doc || b.params ? b : { ...b, doc: pointsRead(b.doc, within(b.name)) },
   );
   const stays = new Set(kept);
   const sides = Object.entries(doc.required ?? {}).flat();
-  // A requirement on a gm reads the gm/ID of the transistor too (openOf in structure.ts).
-  const points = doc.transistors.flatMap((line) =>
-    isSetByGm(line) && sides.some((side) => side.trim() === joinProvide(line.name, 'gm'))
-      ? (line.states.gm_id?.expr ?? [])
-      : [],
-  );
-  const required = namesBehind(doc, [...sides, ...points]);
-  const from = new Map<string, { line: string; quantity: string }>();
-  const gives = ({ states }: TransistorLine, q: string, name: string): boolean =>
-    q === 'id'
-      ? !!states.gm && !treeOf(doc).graph.searched.flat().includes(name)
-      : q !== 'L' && widthInvariant(q);
-  for (const { name, open } of doc.params) {
+  const required = namesBehind(doc, sides);
+  const from = new Map<string, { readonly line: string; readonly quantity: string }>();
+  /** What the line of a transistor states beside a quantity to set it. */
+  const beside = (line: TransistorLine, q: string): string[] =>
+    lineSizedFrom(line).filter((other) => other !== q);
+  /** Whether a transistor gives a quantity that grows with its width, from what its line states beside it. A value with
+   *  a range is searched for there instead. */
+  const givesScaled = (line: TransistorLine, q: string, p: SheetVar): boolean =>
+    !hasRange(p) && beside(line, q).some((other) => other !== 'W' && !widthInvariant(other));
+  for (const p of doc.params) {
+    const { name, open } = p;
     if (open !== 'find' || required.has(name) || stays.has(name)) continue;
-    for (const line of doc.transistors) {
+    const readers = doc.transistors.flatMap((line) => {
       const quantity = Object.keys(line.states).find(
-        (q) => line.states[q]?.expr.trim() === name && gives(line, q, name),
+        (q) =>
+          line.states[q]?.expr.trim() === name &&
+          q !== 'L' &&
+          (widthInvariant(q) || givesScaled(line, q, p)),
       );
-      if (quantity && !from.has(name)) from.set(name, { line: line.name, quantity });
-    }
+      return quantity ? [{ line: line.name, quantity, by: beside(line, quantity).length }] : [];
+    });
+    // One that states something beside the value gives it, and the others follow.
+    const giver = readers.find(({ by }) => by > 0) ?? readers[0];
+    if (giver) from.set(name, giver);
   }
   const leavesOut = (line: TransistorLine): TransistorLine => {
     const own = [...from.values()].filter((x) => x.line === line.name);
@@ -478,10 +486,130 @@ export function withPointsRead(doc: LinedSheet, kept: readonly string[] = []): L
   if (out !== doc) {
     STATED.set(out, asStated(doc));
     const origin = structureOrigin(doc);
-    if (origin !== doc) sameStructure(out, withPointsRead(origin, kept));
+    if (origin !== doc) sameStructure(out, pointsRead(origin, kept));
   }
   return out;
 }
+
+/** The quantities that a transistor has at one gate voltage only. Several gate voltages can give one of the others,
+ *  such as a gds. */
+const AT_ONE_GATE: ReadonlySet<string> = new Set(['gm_id', 'vgs', 'id_w']);
+
+/** Those that a transistor has at one gate voltage for its current, because they give its gm/ID. */
+const AT_ONE_GATE_BY_CURRENT: ReadonlySet<string> = new Set([...AT_ONE_GATE, 'gm', 'vstar']);
+
+/**
+ * A sheet where a transistor with a typed width is placed by this width and its current, if the circuit gives that
+ * current. One gate voltage gives it, so a search over a node voltage follows one transistor. The other quantity that
+ * the line states is then one more that the circuit has to meet, like those in `required`. A line whose
+ * current the circuit does not give stays as it is, and so does one that would need another search.
+ *
+ * The circuit has to meet both quantities of a line such as a gm with a gds, if the drain, source or body voltage is
+ * open. Several gate voltages can have both at each trial of this voltage, so the gate voltage is found with it. The
+ * same holds for one such quantity beside a current.
+ */
+function withCurrentsRead(doc: LinedSheet): LinedSheet {
+  const known = CURRENTS_READ.get(doc);
+  if (known) return known;
+  const origin = structureOrigin(doc);
+  const own = origin === doc ? metInstead(doc) : undefined;
+  const from = own ? undefined : withCurrentsRead(origin);
+  const out = metByCircuit(doc, own ?? BY_CURRENT.get(origin) ?? new Map());
+  if (own) BY_CURRENT.set(doc, own);
+  CURRENTS_READ.set(doc, out);
+  if (out !== doc) {
+    STATED.set(out, asStated(doc));
+    if (from) sameStructure(out, from);
+  }
+  return out;
+}
+
+/** The quantities that the circuit has to meet in place of the lines that state them, by the path of the transistor. */
+type MetByCircuit = ReadonlyMap<string, readonly string[]>;
+
+/** The quantities that withCurrentsRead takes from the lines of a tree. */
+function metInstead(doc: LinedSheet): MetByCircuit {
+  const lines = [...treeOf(doc).levels.values()].flatMap(({ path, line }) => {
+    const all = line ? atSeveralGates(line) : [];
+    // Whether a width or a quantity such as a gm/ID stays on the line, which then places the transistor by its current.
+    const isPlacedBeside = (met: readonly string[]): boolean =>
+      lineSizedFrom(line!).some((q) => q !== 'id' && !met.includes(q));
+    return all.length ? [{ path, all, isPlacedBeside }] : [];
+  });
+  const chosen = new Map<string, readonly string[]>();
+  const isSearched = (of: LinedSheet, ids: readonly string[]): boolean =>
+    searchedBehind(treeOf(of).graph, ids).length > 0;
+  let searches: number | undefined;
+  for (const { path, all, isPlacedBeside } of lines) {
+    // A length is searched for around the voltages. At each length, one gate voltage gives a gm beside a current, so
+    // the gm stays on the line where no node gives this voltage.
+    const isAtLengths = isSearched(doc, [`d:${path}L`]) && !isGiven(treeOf(doc).graph, path, 'vgs');
+    const isOne = all.length > 1 && isAtLengths;
+    const met = isOne ? all.filter((q) => !AT_ONE_GATE_BY_CURRENT.has(q)) : all;
+    if (!met.length || !isPlacedBeside(met)) continue;
+    searches ??= treeOf(doc).graph.searched.flat().length;
+    const { graph } = treeOf(metByCircuit(doc, new Map([...chosen, [path, met]])));
+    const found = graph.searched.flat().length;
+    // Each value that is searched for has a relation of its own.
+    const isWhole = !graph.cycles.length && graph.sets.flatMap((s) => s.params).length === found;
+    const isPlaced =
+      isGiven(graph, path) || (isGiven(graph, path, 'vgs') && !isGateFromLine(graph, path, met));
+    if (isPlaced && isWhole && found <= searches) chosen.set(path, met);
+  }
+  for (const { path, all, isPlacedBeside } of lines) {
+    if (chosen.has(path) || isPlacedBeside(all)) continue;
+    const isOpen = isSearched(metByCircuit(doc, chosen), [`d:${path}vds`, `d:${path}vsb`]);
+    const met = new Map([...chosen, [path, all] as const]);
+    if (isOpen && isGiven(treeOf(metByCircuit(doc, met)).graph, path)) chosen.set(path, all);
+  }
+  return chosen;
+}
+
+/** Whether an open gate voltage of a transistor follows from its line: where nothing else is open, and where the line
+ *  states a gm at a known length, which grows with the gate voltage up to its peak. */
+function isGateFromLine(graph: CircuitGraph, path: string, met: readonly string[]): boolean {
+  const isOpen = (q: string): boolean => searchedBehind(graph, [`d:${path}${q}`]).length > 0;
+  const isSet = (met.join() === 'gm' || !['vds', 'vsb'].some(isOpen)) && !isOpen('L');
+  return isOpen('vgs') && isSet;
+}
+
+/** Whether the circuit gives the current of the transistor at `path`. */
+const isGiven = ({ relations }: CircuitGraph, path: string, q = 'id'): boolean =>
+  relations.some(({ kind, determines }) => kind === 'given' && determines === `d:${path}${q}`);
+
+/** The quantities that set a transistor beside its width or its current, where several gate voltages can give them: one,
+ *  or two that give the width too. */
+function atSeveralGates(line: TransistorLine): string[] {
+  const set = lineSizedFrom(line);
+  const others = set.filter((q) => q !== 'W' && q !== 'id');
+  if (others.some((q) => line.states[q]?.at !== undefined)) return [];
+  const isByCurrent = others.length === 1 && !set.includes('W');
+  const atOne = isByCurrent ? AT_ONE_GATE_BY_CURRENT : AT_ONE_GATE;
+  return others.filter((q) => !atOne.has(q));
+}
+
+/** A sheet where the circuit has to meet the quantities `met` of its transistors. */
+function metByCircuit(doc: LinedSheet, met: MetByCircuit, path = ''): LinedSheet {
+  if (![...met.keys()].some((p) => p.startsWith(path))) return doc;
+  const required: Record<string, string> = {};
+  const out = mapMembers(doc, (b) => {
+    if (!isLine(b)) {
+      const below = b.doc && metByCircuit(b.doc, met, `${path}${b.name}${PATH_SEP}`);
+      return below === b.doc ? b : { ...b, doc: below };
+    }
+    const own = met.get(`${path}${b.name}${PATH_SEP}`);
+    if (!own) return b;
+    for (const q of own) required[joinProvide(b.name, q)] = b.states[q]!.expr;
+    const states = Object.fromEntries(Object.entries(b.states).filter(([q]) => !own.includes(q)));
+    return { ...b, states, ...(own.length > 1 && { met: own }) };
+  });
+  return Object.keys(required).length
+    ? { ...out, required: { ...out.required, ...required } }
+    : out;
+}
+
+const CURRENTS_READ = new WeakMap<LinedSheet, LinedSheet>();
+const BY_CURRENT = new WeakMap<LinedSheet, MetByCircuit>();
 
 /** The operating points of a sheet that withPointsRead reads from their transistors although a range is typed
  *  for them, by their paths. A current is read in any case. */

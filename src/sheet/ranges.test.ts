@@ -47,7 +47,7 @@ describe('a node voltage that states no range', () => {
       }
       return nodes.length ? [file] : [];
     });
-    expect(searched).toHaveLength(23);
+    expect(searched).toHaveLength(22);
   });
 
   it('lands where each transistor is in its region, and else where it comes the closest to that', () => {
@@ -355,7 +355,7 @@ describe('a length that states no range', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve).toMatchObject({ kind: 'no-solution', unknown: 'L_d', from: 'table' });
     expect(r.solve && 'message' in r.solve ? r.solve.message : '').toMatch(
-      /^M1\.W 213\snm\s\/\s500\snm\s−57\s% at L_d = 2\sµm\. The tool found no L_d that meets M1\.W = 500\snm\. Load a table that holds a wider range of lengths\.$/,
+      /^V_GS of M1 700\smV\s\/\s609\smV\s\+91\smV at L_d = 2\sµm\. The tool found no L_d that gives M1 the V_GS that it needs\. Load a table that holds a wider range of lengths\.$/,
     );
   });
 });

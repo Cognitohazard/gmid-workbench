@@ -31,6 +31,7 @@ import {
   PROVIDE_SEP,
   REGION_CHECK_ID,
   sizedDevices,
+  type DesignCost,
   type ListedPoint,
   type MeasuredMiss,
   type Miss,
@@ -137,6 +138,9 @@ interface Choice extends Asked {
   readonly preferred: (of: readonly SheetResult[]) => readonly number[];
   /** Whether two designs are one circuit with the same sizes, so they are two operating points of it. */
   readonly isSameCircuit: (a: SheetResult, b: SheetResult) => boolean;
+  /** What a design costs. It is there where a reader is told what another design costs, and what lies between it and
+   *  the design that is taken (OtherValue.between). */
+  readonly costOf?: (res: SheetResult) => DesignCost;
 }
 
 interface Asked {
@@ -193,7 +197,7 @@ export function chosenSolution(
       ? { res, solution }
       : besideUntried({ res, solution }, choice, { ...choice, untried });
   };
-  const own = isHeld || hasOne ? resultOf(first) : undefined;
+  const own = isHeld || (hasOne && !first.hasOtherGates) ? resultOf(first) : undefined;
   const { res, solution }: Taken = first.points
     ? atPoint(choice, first.points)
     : own && (isHeld || !standingOf(own.items ?? []).misses.length)
@@ -583,7 +587,10 @@ function solutionsOf({ first, resultOf, solve }: Pick<Choice, 'first' | 'resultO
  * is never taken. The other values stand with the design (SolveRange.others).
  */
 export function atValues(
-  choice: Pick<Choice, 'first' | 'resultOf' | 'solve' | 'preferred' | 'leaves' | 'isSameCircuit'>,
+  choice: Pick<
+    Choice,
+    'first' | 'resultOf' | 'solve' | 'preferred' | 'leaves' | 'isSameCircuit' | 'costOf'
+  >,
   amongPoints: (design: Design) => SheetResult,
 ): Design {
   const found = solutionsOf(choice);
@@ -626,9 +633,20 @@ export function atValues(
     noNumberAt(t.res.items ?? [], one.open) ??
     (left.includes(t) ? { kind: 'left' } : undefined) ??
     (several.includes(t) ? { kind: 'several-points' } : undefined);
-  const widths = widthsIn(one.res);
-  const hasOtherSizes = ({ res }: Tried): boolean =>
-    [...widthsIn(res)].some(([device, W]) => !isSameValue(W, widths.get(device) ?? W));
+  const sized = new Map(sizedDevices(one.res).map((x) => [x.device, x]));
+  /** The transistors of another design that differ from those of the one that is taken. */
+  const devicesOf = ({ res }: Tried): Pick<OtherValue, 'devices' | 'hasOtherSizes'> => {
+    if (choice.isSameCircuit(res, one.res)) return {};
+    const devices = sizedDevices(res).filter((x) => {
+      const { values } = sized.get(x.device) ?? x;
+      return !['W', 'vgs'].every((q) => isSameValue(x.values[q], values[q]));
+    });
+    if (!devices.length) return {};
+    const hasOtherSizes = devices.some(
+      ({ device, W }) => !isSameValue(W, sized.get(device)?.W ?? W),
+    );
+    return { devices, ...(hasOtherSizes ? { hasOtherSizes } : {}) };
+  };
   /** The other values of `param`, beside the design in all other searches, the nearest one first. */
   const besides = (param: string): OtherValue[] => {
     const own = one.solution.valueOf(param) ?? NaN;
@@ -642,8 +660,14 @@ export function atValues(
         const value = t.solution.valueOf(param);
         if (value === undefined) return [];
         const breaks = breaksAt(t);
-        const sizes = hasOtherSizes(t) ? ({ hasOtherSizes: true } as const) : {};
-        return [{ value, ...(breaks ? { breaks } : {}), ...sizes }];
+        if (breaks) return [{ value, breaks, ...devicesOf(t) }];
+        const { devices, ...of } = devicesOf(t);
+        if (!devices || !of.hasOtherSizes || !choice.costOf)
+          return [{ value, ...(devices ? { devices } : {}), ...of }];
+        const names = devices.map(({ device }) => device);
+        const between = one.solution.between(param, value, names);
+        const cost = choice.costOf(t.res);
+        return [{ value, devices, ...of, cost, ...(between ? { between } : {}) }];
       })
       .sort((a, b) => Math.abs(a.value - own) - Math.abs(b.value - own));
   };
@@ -653,10 +677,6 @@ export function atValues(
   });
   return { res: choice.resultOf(solution), solution };
 }
-
-/** The width of each transistor of a result that has one, by its path. */
-const widthsIn = (res: SheetResult): ReadonlyMap<string, number> =>
-  new Map(sizedDevices(res).map(({ device, W }) => [device, W]));
 
 /** Whether two values that a search found are one, within the accuracy of a search. */
 const isSameValue = (a: number, b: number): boolean =>

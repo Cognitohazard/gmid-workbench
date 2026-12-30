@@ -11,10 +11,10 @@ import { movedBy, typedBehind } from './graph';
 import { isLine, type SizedFrom } from './lines';
 import type { Level } from './meaning';
 import { valueIn } from './readings';
-import { isOfPoint } from './relations';
 import { vgsBy, widthBy } from './sources';
-import type { FlowAt, Helps, Law } from './states';
-import { PATH_SEP } from './types';
+import type { FlowAt, Helps } from './proof';
+import type { Law } from './states';
+import { PATH_SEP, sizedFrom } from './types';
 import { nodeId } from './voltages';
 
 /** Where a search came closest to its law. */
@@ -144,5 +144,5 @@ function helpsIn(
 function growsWithWidth(lv: Level | undefined): boolean {
   const line = lv && sizedAt(lv).at;
   if (!line || !isLine(line)) return false;
-  return Object.keys(line.states).every((q) => q === 'W' || isOfPoint(q));
+  return sizedFrom(Object.keys(line.states)).every((q) => ['W', 'gm_id', 'vgs'].includes(q));
 }

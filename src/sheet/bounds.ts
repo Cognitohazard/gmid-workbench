@@ -18,7 +18,13 @@ import {
   type Poly,
 } from './linear';
 import { isLine } from './lines';
-import type { Relation, Relations, Said, StatementPlace } from './relations';
+import {
+  isRequired,
+  type Relation,
+  type Relations,
+  type Said,
+  type StatementPlace,
+} from './relations';
 import type { Range } from './span';
 import type { TypedValue } from './states';
 import { partsOf } from './meaning';
@@ -81,7 +87,7 @@ export interface Bounds {
 }
 
 /** The bounds of the values of a sheet. A current that others leave can be off by `rounding` [A]. They rest on
- *  no statement of the lists `without`. */
+ *  no statement of the lists `without`, where `required` is what a circuit has to give (isRequired). */
 export function typedBounds(
   all: Relations,
   {
@@ -201,7 +207,9 @@ export function typedBounds(
   };
 
   // The relation of an empty value has no number, so it says nothing yet.
-  const statements = all.statements.filter(({ at }) => !at || !without.includes(at.list));
+  const isLeftOut = (r: Relation): boolean =>
+    without.some((list) => (list === 'required' ? isRequired(r) : list === r.at?.list));
+  const statements = all.statements.filter((r) => !isLeftOut(r));
   const relations = [
     ...[...all.laws, ...all.algebra, ...statements].filter(({ id }) => !all.absent.has(id)),
     ...efficiencies(all, directions),

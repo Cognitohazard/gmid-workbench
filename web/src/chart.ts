@@ -76,6 +76,8 @@ export interface ChartData {
   /** One point set apart from the lines, such as a sized transistor on its curve: an open circle in
    *  the accent colour, with its words beside it. */
   point?: { x: number; y: number; label: string };
+  /** Where the other transistors are that have the same typed values: open circles in grey, with no words. */
+  otherPoints?: readonly PlotPoint[];
   /** Pieces of the point's curve that are set apart, such as the feasible part of it: a wide band in the
    *  accent colour behind the lines. */
   stretch?: readonly (readonly PlotPoint[])[];
@@ -1375,6 +1377,7 @@ export class ChartAdapter {
   private drawPoint(self: uPlot): void {
     this.el.dataset.point = '';
     this.placePoint(self);
+    this.drawOtherPoints(self);
     const p = this.lastData.point;
     const { x: xs, y: ys } = self.scales;
     if (!p || xs.min == null || xs.max == null || ys.min == null || ys.max == null) return;
@@ -1412,15 +1415,7 @@ export class ChartAdapter {
       undefined,
     );
     this.drawSpan(self, x);
-    ctx.beginPath();
-    ctx.arc(x, y, 5.5 * dpr, 0, 2 * Math.PI);
-    ctx.fillStyle = this.tok.bg;
-    ctx.fill();
-    ctx.setLineDash([]); // the last curve can have left its dash
-    ctx.lineWidth = 2.4 * dpr;
-    ctx.strokeStyle = this.tok.accent;
-    ctx.stroke();
-    this.reserved.push({ x0: x - half, x1: x + half, y0: y - half, y1: y + half });
+    this.drawCircle(ctx, x, y, this.tok.accent);
     if (box) {
       const cy = (box.y0 + box.y1) / 2;
       ctx.lineWidth = 4 * dpr;
@@ -1433,6 +1428,33 @@ export class ChartAdapter {
     }
     ctx.restore();
     this.el.dataset.point = JSON.stringify({ x: x / dpr, y: y / dpr, label: p.label });
+  }
+
+  /** An open circle on the canvas. */
+  private drawCircle(ctx: CanvasRenderingContext2D, x: number, y: number, color: string): void {
+    const dpr = devicePixelRatio;
+    ctx.beginPath();
+    ctx.arc(x, y, 5.5 * dpr, 0, 2 * Math.PI);
+    ctx.fillStyle = this.tok.bg;
+    ctx.fill();
+    ctx.setLineDash([]); // the last curve can have left its dash
+    ctx.lineWidth = 2.4 * dpr;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    const half = 7 * dpr;
+    this.reserved.push({ x0: x - half, x1: x + half, y0: y - half, y1: y + half });
+  }
+
+  /** The points of the other transistors, inside the plot. Their number is published on the chart's element. */
+  private drawOtherPoints(self: uPlot): void {
+    const { left, top, width, height } = self.bbox;
+    const inside = (this.lastData.otherPoints ?? [])
+      .map((p) => [self.valToPos(p.x, 'x', true), self.valToPos(p.y, 'y', true)] as const)
+      .filter(([x, y]) => x >= left && x <= left + width && y >= top && y <= top + height);
+    self.ctx.save();
+    for (const [x, y] of inside) this.drawCircle(self.ctx, x, y, this.tok.muted);
+    self.ctx.restore();
+    this.el.dataset.otherPoints = String(inside.length);
   }
 
   /** Tells where the point is, for the handle that moves it. */

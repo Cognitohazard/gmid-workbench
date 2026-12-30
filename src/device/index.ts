@@ -1,25 +1,17 @@
-// bind-any-2 device sizing. Given any two of {gm, gm/ID, ID, W, fT, gm/gds, A_v0, V*}
-// plus a channel length L, recover the rest via gm = (gm/ID)·ID and the
-// width/current-density relation, placing the operating point on the table by inverse
-// lookup (of a width-invariant selector such as gm/ID or fT, or of a gm/id column at
-// the density target when W is bound). The gm/ID ceiling at the L-slice gates
-// feasibility. Pure, deterministic, zero DOM imports.
+// The size of a transistor from its length and any two of its quantities, such as its gm and its output resistance, at
+// given drain and body voltages. Pure, deterministic, zero DOM imports.
 
+import { type DeviceTable, type OutsideTable, SizingQuantityError } from '../types';
 import {
-  type DeviceTable,
-  type OutsideTable,
-  LookupRangeError,
-  SizingQuantityError,
-} from '../types';
-import {
-  foldNote,
+  gateVoltages,
+  givesWidth,
   gmIdRange,
   lookup,
-  lookupByGmId,
-  lookupByQuantity,
   operatingPointAxis,
+  pastTurnNote,
   reportsDerived,
   storedKeys,
+  type Stated,
 } from '../lookup';
 import { offHull } from '../grid';
 import { slopeEndAt, type SlopeEnd } from '../read';
@@ -31,7 +23,9 @@ import {
   DERIVED_FORMS,
   availabilityOf,
   fallbackMessage,
+  isPositive,
   widthHeaderText,
+  widthPower,
   metaScalars,
   readerNotes,
   readsNoted,
@@ -52,47 +46,40 @@ import {
 import { unreadHeader } from '../parse';
 
 /**
- * A sizing query: a table and length L, plus EXACTLY two bound quantities.
- *
- * The two split into different jobs. An OPERATING-POINT SELECTOR (gm_id, ft, gm_gds,
- * av0, vstar, vgs) pins vgs on the L-slice by itself and says nothing about size; an
- * EXTENSIVE quantity (gm, id, W) sets the scale. A legal
- * bind is therefore one selector plus one extensive quantity — or two extensive ones,
- * which pin the point between them (gm + id fixes gm/ID; W + gm or W + id fixes a
- * current/transconductance density). Two selectors over-determine vgs and are refused.
- *
- * Binding a selector other than gm/ID is what lets a designer state the spec they
- * actually have — "fT ≥ 5 GHz", "intrinsic gain ≥ 40 dB", "this gate is on the same wire
- * as that one" — instead of hand-iterating gm/ID until the reported fT lands.
+ * A transistor to size: its table, its length and two of its quantities by name, for example
+ * `{ table, L, gm: 1e-3, ro: 50e3 }`. Any quantity that the table gives can be one of the two, and one of them has to
+ * grow with the width. Several transistors can have both values. The one with the smallest current times width is
+ * sized, and `near` takes another one.
  */
-export interface SizeQuery {
-  table: DeviceTable;
-  L: number;
-  gm?: number;
-  gm_id?: number;
-  id?: number;
-  W?: number;
-  ft?: number;
-  gm_gds?: number;
-  av0?: number;
-  vstar?: number;
-  /** The gate-source voltage itself, in the table's own axis convention (signed: a
-   *  signed-export PMOS vgs is negative). See OP_SELECTORS for why it is a selector. */
-  vgs?: number;
+export type SizeQuery = SizeOptions & Readonly<Record<string, unknown>>;
+
+interface SizeOptions {
+  readonly table: DeviceTable;
+  readonly L: number;
+  /** The gate voltage of the transistor to take where several have both values: the one nearest to it is sized. */
+  readonly near?: number;
   /** Another number for one small-signal property of the sized device, with the operating point, the
    *  width and every other property held: each reported quantity that reads it moves with it, and
    *  nothing else does (see sizeDevice). It shows how the formulas of a sheet read the property, and
    *  is never a model of hardware. A property that the table has no column for is not changed. */
-  property?: { readonly key: string; readonly value: number };
+  readonly property?: { readonly key: string; readonly value: number };
   /** The drain and the source are at one voltage, so the device carries no current, whatever the table
    *  holds there. It needs its width and its gate voltage. A quantity that only a current gives, such as
    *  gm/ID, is then not in the result. */
-  isAtRest?: boolean;
+  readonly isAtRest?: boolean;
   /** The channel has its source at the drain of the drawing. The query and the result are those of the channel, and
    *  each quantity of one end, such as `cgd`, is that of the end which the drawing calls so. Nothing says which end
    *  a pass-through column belongs to, so it is not in the result. */
-  isExchanged?: boolean;
+  readonly isExchanged?: boolean;
 }
+const OPTIONS: ReadonlySet<string> = new Set<keyof SizeOptions>([
+  'table',
+  'L',
+  'near',
+  'property',
+  'isAtRest',
+  'isExchanged',
+]);
 
 /** A solved operating point with the sized width and feasibility against the slice ceiling. */
 export interface SizeResult {
@@ -101,6 +88,8 @@ export interface SizeResult {
   id: number;
   W: number;
   vgs: number;
+  /** The gate voltage of each other transistor that has the two stated values, the smaller current times width first. */
+  others: readonly number[];
   feasible: boolean;
   /** The lowest and the highest gm/ID that the table gives at this length (gmIdRange). */
   floor: number;
@@ -170,149 +159,44 @@ export interface SizeResult {
   slopeEnd?: SlopeEnd;
 }
 
-/**
- * Operating-point selectors: quantities that pin vgs on the L-slice by themselves.
- *
- * All but the last are a ratio of two per-width base quantities (gm/id, gm/(2π·cgg), gm/gds,
- * 2·id/gm), hence width-INVARIANT — which is exactly why they carry no size information and
- * must be paired with an extensive quantity. A per-width key here would silently size wrong,
- * so a property test asserts the invariance of every member.
- *
- * That invariance is NECESSARY BUT NOT SUFFICIENT — this is a curated list, not everything
- * that qualifies. `gm_cgd`, `cgd_cgg`, `gmb_gm`, `ft_eff`, `av0_ft` and `id_w` are all
- * width-invariant ratios and all deliberately absent. A member must also be monotonic in vgs
- * on real data (or the inversion fails closed, which is a poor headline feature) and be a
- * quantity designers actually state as a spec. Add one only when all three hold.
- *
- * `vgs` is the DEGENERATE member, and it meets all three:
- *  - **width-invariant.** It is a terminal voltage, not a per-width quantity at all — two
- *    devices of any widths on one gate wire share it exactly. The property test covers it
- *    with the rest.
- *  - **monotone in vgs.** It IS vgs, strictly increasing on the sweep axis by construction,
- *    so the inversion is the identity and can never fail closed on a fold.
- *  - **stated as a spec.** "These two gates are the same wire" is the most common structural
- *    statement in analog bias design — every current mirror, every cascode rail. Until now
- *    the sheets could only approximate it by typing one device's gm/ID into the other, an
- *    equality that holds only while both sit on the same table at the same bias.
- *
- * Being degenerate, it needs no inverse lookup: the operating point IS the given value, read
- * forward off the L-slice (see `atGateVoltage`). It is also the only member carried in the
- * table's own axis convention rather than as a canonicalized magnitude — see checkBindPair.
- */
-export const OP_SELECTORS = ['gm_id', 'ft', 'gm_gds', 'av0', 'vstar', 'vgs'] as const;
-
-/** Extensive quantities: these set the device's SCALE once the operating point is fixed. */
-export const EXTENSIVE = ['gm', 'id', 'W'] as const;
-
-/** The bind-any-2 quantity set — the one home for the list, shared by the sizer's own
- *  arity check and the sheet bind's eval/validate sites (same set, same error text). */
-export const BINDABLE = [...OP_SELECTORS, ...EXTENSIVE] as const;
-
-/**
- * The bind rule, in one place: EXACTLY two bound quantities, at most one of them an
- * operating-point selector. Returns null for a legal bind, else the problem in the
- * words every caller reports (sizeDevice throws it; the sheet's eval and validate
- * surface it as a sheet-transistor error), so the three can never describe it differently.
- */
-export function bindProblem(supplied: readonly (typeof BINDABLE)[number][]): string | null {
-  if (supplied.length !== 2) {
-    return `require EXACTLY two of {${BINDABLE.join(', ')}}; got ${supplied.length}`;
+/** The two quantities that a query states. Refused in words that a script can act on, where they are not two values that
+ *  fix one width. A NaN fails here by name, and so does a value that is not positive: the tables hold magnitudes. */
+function statedOf(q: SizeQuery): readonly Stated[] {
+  const stated = Object.entries(q).filter(([k, v]) => !OPTIONS.has(k) && v !== undefined);
+  const names = stated.map(([k]) => k);
+  const refuse = (why: string): never => {
+    throw new Error(`sizeDevice: ${why} (${stated.map(([k, v]) => `${k}=${v}`).join(', ')})`);
+  };
+  const unknown = names.find((k) => widthPower(k) === undefined);
+  if (unknown !== undefined) refuse(`"${unknown}" is no quantity that sets a transistor`);
+  if (names.length !== 2)
+    refuse(`state EXACTLY two quantities of the transistor; got ${names.length}`);
+  if (!givesWidth(names)) refuse(`${names.join(' and ')} do not depend on W; state one that does`);
+  const fixed = names.find((k) => AXIS_KEYS.has(k) && k !== 'vgs');
+  if (fixed !== undefined) refuse(`the table is taken at one ${fixed}; choose it with fixTable`);
+  for (const [k, v] of stated) {
+    if (!Number.isFinite(v)) refuse(`${k} must be a finite number`);
+    // A swept axis keeps its sign, and vgs = 0 is a point of the table like any other.
+    if (k !== 'vgs' && (isPositive(k) ? !((v as number) > 0) : v === 0))
+      throw new SizingQuantityError(k, v as number, true);
   }
-  const selectors = supplied.filter((k) => (OP_SELECTORS as readonly string[]).includes(k));
-  if (selectors.length > 1) {
-    return (
-      `${selectors.join(' and ')} both set the operating point; ` +
-      `supply one of them plus one of {${EXTENSIVE.join(', ')}}`
-    );
-  }
-  return null;
+  return stated as [string, number][];
 }
 
 /**
- * Check the query supplies a legal bind, each value finite and strictly positive. A
- * NaN must fail here, by name, not surface downstream as a misleading out-of-range
- * lookup error; and the tables hold magnitudes (PMOS is canonicalized on import), so
- * a negative or zero bind — e.g. an author expression like gm/(1+gm·Rs) driven past
- * its pole — is always a mistake, never a convention.
+ * The gate voltage that a stated `vgs` is read at. One beyond the table is read at the nearest end of the table, and a
+ * warning says so, as for a length beyond it.
  */
-function checkBindPair(q: SizeQuery): void {
-  const supplied = BINDABLE.filter((k) => q[k] !== undefined);
-  const problem = bindProblem(supplied);
-  if (problem) {
-    const shown = supplied.map((k) => `${k}=${q[k]}`).join(', ');
-    throw new Error(`sizeDevice: ${problem}${shown ? ` (${shown})` : ''}`);
-  }
-  for (const k of supplied) {
-    const v = q[k] as number;
-    if (!Number.isFinite(v)) {
-      throw new Error(`sizeDevice: ${k} must be a finite number, got ${v}`);
-    }
-    // Axis coordinates are exempt from the positivity rule; today vgs is the only bindable
-    // one. Import keeps a swept axis SIGNED (a signed PMOS export sweeps vgs negative) and
-    // vgs = 0 is a characterized node like any other. Every other bindable is a value column,
-    // canonicalized to a magnitude, where <= 0 can only be an author error.
-    if (!AXIS_KEYS.has(k) && !(v > 0)) {
-      throw new SizingQuantityError(k, v, true);
-    }
-  }
-}
-
-/**
- * Invert a characterization-width column at a density target, reporting an out-of-reach
- * failure in the quantity the CALLER bound. The value handed to the lookup is q·w0/W, an
- * internal rescaling — surfacing it would tell a designer whose 1 nA request failed that
- * "gm 1e-11 is out of range", a number they never typed.
- */
-function atDensity(
-  table: DeviceTable,
-  key: 'gm' | 'id',
-  bound: number,
-  scale: number,
-  L: number,
-  keys: string[],
-): Record<string, number> {
-  try {
-    return lookupByQuantity(table, key, bound * scale, L, keys).values;
-  } catch (e) {
-    throw e instanceof LookupRangeError ? e.rescaled(scale) : e;
-  }
-}
-
-/**
- * Place the operating point at a GIVEN gate-source voltage — the degenerate selector.
- *
- * Every other selector inverts its curve over the L-slice to find a vgs; this one is handed
- * the vgs, so the inversion is the identity and the point is a plain forward read — which is
- * why it goes straight to `lookup` rather than through `lookupByQuantity`, whose kernel would
- * build and orient a curve to invert a mapping already known to be the identity.
- *
- * The table still has to have the shape any operating point needs, so this shares
- * `operatingPointAxis` with the inverse path rather than restating the rule.
- *
- * Off the hull this CLAMPS and warns rather than throwing, which is the treatment the sizer
- * already gives an off-hull L and for the same reason: an axis coordinate has a nearest
- * characterized node to fall back to, so the honest report is "read at a different point than
- * you asked for". A selector past the data's range throws instead, because there the
- * inversion has no answer at all. The clamped value is what the caller sees as `vgs`, so the
- * report and the data agree; the requested value survives in the warning.
- */
-function atGateVoltage(
+function heldGateVoltage(
   table: DeviceTable,
   vgs: number,
-  L: number,
   warnings: string[],
   outside: OutsideTable[],
-  keys: string[],
-): Record<string, number> {
-  const vgsAxis = operatingPointAxis(
-    table.grid,
-    'sizeDevice',
-    'read the operating point at a bound vgs',
-  );
-  const lo = vgsAxis.values[0];
-  const hi = vgsAxis.values[vgsAxis.values.length - 1];
-  const used = vgs < lo ? lo : vgs > hi ? hi : vgs;
-  if (offHull(vgsAxis.values, vgs)) {
+): number {
+  const { values } = operatingPointAxis(table.grid, 'sizeDevice', 'read a transistor at its vgs');
+  const [lo, hi] = [values[0], values[values.length - 1]];
+  const used = Math.min(Math.max(vgs, lo), hi);
+  if (offHull(values, vgs)) {
     outside.push({ device: '', quantity: 'vgs', asked: vgs, held: [lo, hi] });
     warnings.push(
       `vgs = ${formatQuantity(vgs, 'V')} is outside the table, which holds vgs from ` +
@@ -320,7 +204,7 @@ function atGateVoltage(
         `vgs = ${formatQuantity(used, 'V')}.`,
     );
   }
-  return lookup(table, { l: L, vgs: used }, keys).values;
+  return used;
 }
 
 /** How much a step away from the finger width counts, against copies that differ in width: 10 % more
@@ -380,13 +264,17 @@ const STEEPEST_WIDTH = 15;
 
 /** What a device sized from its gm/ID says where gm/ID hardly sets W, as deep in weak inversion.
  *  `point` is its operating point at any width: the slope of the current density against gm/ID, on
- *  logarithms, follows from the slope of gm along vgs. */
-function steepNote(gmId: number, { gm, id, dgm }: Record<string, number>): string | undefined {
+ *  logarithms, follows from the slope of gm along vgs. With `hasOthers`, the result names the other widths that fit. */
+function steepNote(
+  gmId: number,
+  { gm, id, dgm }: Record<string, number>,
+  hasOthers: boolean,
+): string | undefined {
   const inverse = 1 - (dgm * id) / gm ** 2;
   const at = `At gm/ID ${Number(gmId.toPrecision(3))}`;
   const fix = 'Set W and ID instead.';
   // gm/ID turns back here, so there is no slope to tell.
-  if (inverse <= 0) return `${at}, several widths fit. ${fix}`;
+  if (inverse <= 0) return hasOthers ? undefined : `${at}, several widths fit. ${fix}`;
   const percent = 1 / inverse;
   return percent > STEEPEST_WIDTH
     ? `${at}, 1${UNIT_SPACE}% more gm/ID makes W ` +
@@ -395,40 +283,33 @@ function steepNote(gmId: number, { gm, id, dgm }: Record<string, number>): strin
 }
 
 /** What sizeDevice calculates from other quantities and does not read from the table, where it is given the
- *  two quantities `bound`: an equation for each. With `isExchanged`, the current flows against the drawing, so it is
+ *  quantities `stated`: an equation for each. With `isExchanged`, the current flows against the drawing, so it is
  *  negative while gm and gm/ID stay positive. */
 export function sizingEquations(
-  bound: readonly string[],
+  stated: readonly string[],
   isExchanged = false,
 ): ReadonlyMap<string, string> {
   const id = isExchanged ? 'abs(id)' : 'id';
-  const given = (k: string): boolean => bound.includes(k);
-  const hasPoint = OP_SELECTORS.some(given);
+  const given = (k: string): boolean => stated.includes(k);
+  const isByCurrent = given('id') || given('gm');
   const all: readonly [string, string | false][] = [
-    ['W', 'id/id_w'],
+    ['W', isByCurrent && 'id/id_w'],
     ['id', given('gm') ? `${isExchanged ? '-' : ''}gm/gm_id` : 'W*id_w'],
     ['gm', `gm_id*${id}`],
-    ['gm_id', !hasPoint && !given('W') && `gm/${id}`],
-    ['id_w', !hasPoint && given('W') && given('id') && 'id/W'],
+    ['gm_id', given('gm') && given('id') && `gm/${id}`],
+    ['id_w', given('W') && given('id') && 'id/W'],
   ];
   return new Map(all.flatMap(([k, by]) => (by && !given(k) ? [[k, by] as const] : [])));
 }
 
 /**
- * Size a device by binding any two of {gm, gm/ID, ID, W, fT, gm/gds, A_v0, V*} at a
- * chosen length L (see SizeQuery for which pairs are legal).
- *
- * A bound SELECTOR is inverted on the L-slice to a vgs — gm/ID, or a spec-level
- * quantity like fT or intrinsic gain, or vgs itself, which needs no inversion because it
- * already IS the coordinate — and the paired extensive quantity then scales
- * the device: width from the current density W = id / (id_char/w0), or current from
- * the density at a given W. Two extensive quantities instead pin the point between
- * them: gm + ID fixes gm/ID, while W + gm / W + ID invert the matching
- * characterization column at the density target gm·w0/W / id·w0/W. Feasibility is
- * gm/ID <= the slice ceiling in every case.
+ * Size a transistor of length L from two of its quantities (see SizeQuery). The table gives the gate voltage at which a
+ * transistor has both values. It is read there once, and every quantity is scaled from the width of the table to the
+ * width that the stated values ask for.
  */
 export function sizeDevice(q: SizeQuery): SizeResult {
-  checkBindPair(q);
+  const stated = statedOf(q);
+  const given = new Map(stated);
   const L = q.L;
 
   // The characterization width — every binding path sizes width against it.
@@ -474,59 +355,41 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     }
   }
 
-  // Resolve the bound pair to the full (gm, gm_id, id, W) + the characterization-width
-  // operating point. Each path inverts exactly one monotone curve on the L-slice. The point holds
-  // the stored columns alone: every derived quantity is evaluated below, at the sized width, so
-  // one evaluated at w0 would only be discarded.
+  // The point holds the stored columns alone: every derived quantity is evaluated below, at the sized width.
   const keys = storedKeys(q.table);
-  let gm: number;
-  let gm_id: number;
-  let id: number;
-  let W: number;
-  let point: Record<string, number>;
-  const selector = OP_SELECTORS.find((k) => q[k] !== undefined);
-  const isAtRest = !!q.isAtRest && selector === 'vgs' && q.W !== undefined;
-  if (selector !== undefined) {
-    // One selector pins the operating point; the single extensive quantity scales it. Each
-    // selector inverts its OWN curve — including V*, which could be rewritten as the gm/ID
-    // it names but must not be: the failure and the reported operating point would then
-    // come back in a quantity the caller never bound. vgs is the degenerate case: nothing to
-    // invert, the point is read forward at the gate voltage given.
-    point =
-      selector === 'vgs'
-        ? atGateVoltage(q.table, q.vgs as number, L, warnings, outside, keys)
-        : lookupByQuantity(q.table, selector, q[selector] as number, L, keys).values;
-    if (isAtRest) for (const key of ['id', 'gm', 'gmb']) if (key in point) point[key] = 0;
-    // A bound gm/ID is honoured exactly: gm and id each run straight between the
-    // points of the read, so their ratio does not, and reading it back would return a hair off what
-    // the designer asked for — and a gm to match. Every other selector has no such closed
-    // form; there the solved point IS the answer, to interpolation accuracy.
-    gm_id = selector === 'gm_id' ? (q.gm_id as number) : point.gm / point.id;
-    if (q.W !== undefined) {
-      W = q.W;
-      id = (point.id / Wchar) * W;
-    } else {
-      id = q.id ?? (q.gm as number) / gm_id;
-      W = (id / point.id) * Wchar; // = id / (id_char/w0), the current-density sizing
-    }
-    gm = isAtRest ? 0 : (q.gm ?? gm_id * id);
-  } else if (q.W === undefined) {
-    // gm + id: the pair fixes gm/ID between them, which places the point.
-    gm = q.gm as number;
-    id = q.id as number;
-    gm_id = gm / id;
-    point = lookupByGmId(q.table, gm_id, L, keys).values;
-    W = (id / point.id) * Wchar;
-  } else {
-    // W + gm or W + id: invert whichever characterization column was bound, at its
-    // density target. The two differ only in that column.
-    W = q.W;
-    const key = q.id !== undefined ? 'id' : 'gm';
-    point = atDensity(q.table, key, q[key] as number, Wchar / W, L, keys);
-    gm_id = point.gm / point.id;
-    id = q.id ?? (q.gm as number) / gm_id;
-    gm = q.gm ?? gm_id * id;
-  }
+  const isAtRest = !!q.isAtRest && given.has('vgs') && given.has('W');
+  const typedVgs = given.get('vgs');
+  const { near } = q;
+  const found =
+    typedVgs !== undefined
+      ? [heldGateVoltage(q.table, typedVgs, warnings, outside)]
+      : gateVoltages(q.table, L, stated);
+  const gate =
+    near === undefined
+      ? found[0]
+      : found.reduce((a, v) => (Math.abs(v - near) < Math.abs(a - near) ? v : a));
+  const others = found.filter((v) => v !== gate);
+  const point = lookup(q.table, { l: L, vgs: gate }, keys).values;
+  if (isAtRest) for (const key of ['id', 'gm', 'gmb']) if (key in point) point[key] = 0;
+  // gm, gm/ID and ID agree exactly, and so does each of them that is stated. gm and ID each run straight between the
+  // points of the read, so their ratio is a hair off the gm/ID that the gate voltage was found from.
+  const gmStated = given.get('gm');
+  const gm_id =
+    given.get('gm_id') ??
+    (gmStated !== undefined && given.has('id') ? gmStated / given.get('id')! : point.gm / point.id);
+  const byWidth = givesWidth([...given.keys()])!;
+  /** How many of the table's transistors in parallel make the sized one, from the quantity that gives the width. */
+  const copies = (): number => {
+    const at = lookup(q.table, { l: L, vgs: gate }, [byWidth]).values[byWidth];
+    return (given.get(byWidth)! / at) ** (1 / widthPower(byWidth)!);
+  };
+  const isByCurrent = byWidth === 'id' || byWidth === 'gm';
+  const typedW = given.get('W') ?? (isByCurrent ? undefined : copies() * Wchar);
+  const id =
+    given.get('id') ??
+    (gmStated !== undefined ? gmStated / gm_id : (point.id / Wchar) * (typedW as number));
+  const W = typedW ?? (id / point.id) * Wchar;
+  const gm = isAtRest ? 0 : (gmStated ?? gm_id * id);
   // Plausibility gate on the DERIVED quantities (checkBindPair covered the supplied
   // pair): a sign-inconsistent pair, or a degenerate operating point (vanishing
   // current density sizing W to ±Infinity), must fail here by name — letting it
@@ -552,12 +415,13 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // At the ceiling itself, the rounding of the read can take gm/ID just past it.
   const feasible = isAtRest || gm_id <= ceiling * (1 + 1e-12);
   const vgs = point.vgs;
-  // A device where the table gives one gm/ID at several gate voltages is said to be there, however
-  // it was sized: the pair that placed it on its gm/ID is a gm/ID, a V*, or a gm and an ID.
-  const byGmId = selector === 'gm_id' || selector === 'vstar' || (!selector && q.W === undefined);
-  const fold = isAtRest ? undefined : foldNote(q.table, L, vgs, gm_id, byGmId);
-  const steep = !fold && byGmId && q.W === undefined ? steepNote(gm_id, point) : undefined;
-  const note = fold ?? steep;
+  // One that is set by its gm/ID, also as a V* or as a gm and an ID, is told where that sets it badly.
+  const isByGmId =
+    given.has('gm_id') || given.has('vstar') || (gmStated !== undefined && given.has('id'));
+  const past = isByGmId ? pastTurnNote(q.table, L, vgs, gm_id) : undefined;
+  const steep =
+    !past && isByGmId && !given.has('W') ? steepNote(gm_id, point, others.length > 0) : undefined;
+  const note = past ?? steep;
   if (note) warnings.push(note);
   const id_w = point.id / Wchar; // current per unit width [A/m], width-invariant
 
@@ -615,11 +479,11 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // — and so is a temperature the table did not declare, which kT was taken at.
   const fallbacks = tableFallbacks(q.table);
   warnings.push(...fallbacks.map(fallbackMessage));
-  // The readout shows fT, and its noise over a band reads the corner fco.
+  // The readout shows fT, and its noise over a band reads the corner fco. The size can follow from a noted figure too.
   const notes = readerNotes(q.table);
+  const shown = ['ft', 'fco'].filter((key) => quantities[key] !== undefined);
   for (const { about, note } of notes)
-    if (['ft', 'fco'].some((key) => quantities[key] !== undefined && readsNoted(about, key)))
-      warnings.push(note);
+    if ([...shown, ...given.keys()].some((key) => readsNoted(about, key))) warnings.push(note);
   // A figure the readout shows that the table cannot compute is said, in the words the app shows
   // beside it, never left as an empty value.
   const unavailable: string[] = [];
@@ -646,20 +510,12 @@ export function sizeDevice(q: SizeQuery): SizeResult {
         `${formatQuantity(finger, 'm')}, so the table describes a wider transistor.`
       : undefined;
   if (partFinger) warnings.push(partFinger);
-  // Bound targets and sizing outputs win over anything reconstructed above; id_w is the
-  // (width-invariant) current density; `w0` records the characterization width so a consumer
-  // can refer an unknown pass-through column (not rescaled) by hand.
+  // The stated values win over those read at the point. A curve that is read back at its own crossing differs by up to
+  // 0.05 %, because it runs straight between points where its columns do. That is far inside the resolution of the data
+  // and far outside the margin of a check, so a requirement on a stated value would fail against itself.
   //
-  // That includes a bound SELECTOR, which is recovered by inverting a curve sampled at the
-  // vgs points of the read while the point re-evaluates it from bases read separately — for a
-  // ratio the two differ by up to ~0.05% between them, well inside the data's own resolution but
-  // far outside the sheet engine's margin-snap tolerance. Without it, the most natural thing
-  // an author writes — bind a gain spec, then require that gain — fails against its own bind.
-  //
-  // A bound `vgs` is the exception and must NOT be restored: it is the axis coordinate the
-  // point was read AT, so there is no inversion residual to repair, and after a hull clamp
-  // the requested value is a gate voltage the data never covered. Reporting it would put a
-  // number in the result that disagrees with every other quantity beside it.
+  // A stated `vgs` is the exception: it is the coordinate that the point was read at, and one beyond the table was read
+  // at the end of the table. `w0` is the width of the table, for a column that is not rescaled.
   Object.assign(quantities, {
     id_w,
     gm,
@@ -667,9 +523,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     id,
     W,
     w0: Wchar,
-    ...(selector !== undefined && !AXIS_KEYS.has(selector)
-      ? { [selector]: q[selector] as number }
-      : {}),
+    ...Object.fromEntries(stated.filter(([k]) => !AXIS_KEYS.has(k))),
   });
 
   // A changed property moves every quantity read from it by the ratio of the derived layer
@@ -703,6 +557,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     id,
     W,
     vgs,
+    others,
     feasible,
     floor,
     ceiling,

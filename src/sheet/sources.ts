@@ -7,7 +7,7 @@ import { sizedAt, type FlatCircuit, type FlatElement } from './flat';
 import { reach } from './graph';
 import { isLine } from './lines';
 import type { SheetNames } from './meaning';
-import { GROUND, PATH_SEP, type SetsGate } from './types';
+import { GROUND, PATH_SEP, sizedFrom, type SetsGate } from './types';
 
 /** The two nodes of a current source: the one that it takes its current from, and the one that it brings it
  *  to. The voltage of the first one can't be below the voltage of the second one. */
@@ -116,17 +116,25 @@ export function loadOn(
   return { ...loaded, lowest, ...(at(highest) > 0 ? { highest } : {}) };
 }
 
-/** The first quantity of `among` that the line of the transistor `part` states. A transistor that takes its sizes from
- *  another one names that one as `first`. */
-function statedOf(
+/** A quantity, and what may set the transistor beside it so that the sign of its effect is known. Absent for anything. */
+type Setter = readonly [quantity: string, beside?: readonly string[]];
+
+/** The first quantity of `among` that sets the transistor `part`. A transistor that takes its sizes from another one
+ *  names that one as `first`. */
+function setterAmong(
   part: string,
   levels: SheetNames['levels'],
-  among: readonly SetsGate['quantity'][],
+  among: readonly Setter[],
 ): SetsGate[] {
   const lv = levels.get(`${part}${PATH_SEP}`);
   const sized = lv && sizedAt(lv);
   const line = sized?.at;
-  const quantity = line && isLine(line) ? among.find((q) => line.states[q]) : undefined;
+  const setting = line && isLine(line) ? sizedFrom(Object.keys(line.states)) : [];
+  const [quantity] =
+    among.find(
+      ([q, beside]) =>
+        setting.includes(q) && (!beside || setting.every((x) => x === q || beside.includes(x))),
+    ) ?? [];
   if (!sized || !quantity) return [];
   return [{ part, quantity, ...(sized === lv ? {} : { first: sized.path.slice(0, -1) }) }];
 }
@@ -139,13 +147,12 @@ export function vgsBy(
 ): SetsGate[] {
   const changes = isLine(top.at) ? undefined : top.at.sized?.changes;
   if (changes) return changes.flatMap(({ by }) => (by?.part === part ? [by] : []));
-  return statedOf(part, levels, ['gm_id', 'W', 'gm']);
+  return setterAmong(part, levels, [['gm_id'], ['W', ['id']], ['gm', ['id']]]);
 }
 
-/** The typed quantity that sets the width of the transistor `part`, so that a larger value of it gives a wider one. A
- *  gm or a gm/ID does so only beside a known current. */
+/** The typed quantity that sets the width of the transistor `part`, so that a larger value of it gives a wider one. */
 export const widthBy = (part: string, levels: SheetNames['levels']): SetsGate[] =>
-  statedOf(part, levels, ['W', 'gm_id', 'gm']);
+  setterAmong(part, levels, [['W'], ['gm_id', ['id']], ['gm', ['id']]]);
 
 /** Finds the node that a circuit does not keep on one side of other nodes (freeNodes), where each current
  *  source keeps its nodes apart as a transistor does. `voltageOf` gives the voltages that are known. */

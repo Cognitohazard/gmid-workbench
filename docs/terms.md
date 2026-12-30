@@ -365,8 +365,8 @@ in its [region](#region), or the design has no operating point at a corner only.
 
 The operating point and the scale of a design are defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. In a table,
-a length and an operating point give the current density. `gm_id`, `ft`, `gm_gds`, `av0`, `vstar`
-and `vgs` of a transistor state its operating point. See
+a length and an operating point give the current density. Each quantity of a transistor that does not
+depend on its width states its operating point, for example `gm_id`, `ft`, `gm_gds`, `vstar` or `vgs`. See
 [The statements that size a transistor](sheet-format.md#the-statements-that-size-a-transistor).
 
 A circuit with fixed sizes can have several operating points, for example a latch. The line under the title then says
@@ -480,8 +480,8 @@ up to the last one in the table that passes. See
 ## Scale
 
 The scale of a design is defined, with the operating point, in
-[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. `gm`, `id`
-and `W` of a transistor state its scale. See
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Each quantity
+of a transistor that depends on its width states its scale, for example `W`, `id`, `gm` or `ro`. See
 [The statements that size a transistor](sheet-format.md#the-statements-that-size-a-transistor).
 
 ## Second placement

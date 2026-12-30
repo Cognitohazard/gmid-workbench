@@ -11,7 +11,7 @@ import { flatCircuit, switchesInDoubt, type FlatCircuit } from './flat';
 import { isSwitch, type LinedSheet, type OffSwitch, type SwitchState } from './lines';
 import { quantityText } from './quantity';
 import { treeOf } from './structure';
-import { devicesIn, solvedValuesIn, type SheetResult } from './types';
+import { devicesIn, solutionIn, type SheetResult } from './types';
 
 /** A calculation of a sheet: the sheet with its searches, and its result. */
 export interface Calculated {
@@ -105,7 +105,7 @@ function leakageWarnings(circuit: Circuit, res: SheetResult, leaking: SheetResul
   const { devices } = flatCircuit(circuit.tree.levels.values());
   const off = devices.filter(({ line }) => line.off);
   const without = new Set(off.map(({ name }) => name));
-  const conductances = conductancesAt(circuit, solvedValuesIn(res), without);
+  const conductances = conductancesAt(circuit, solutionIn(res), without);
   const found = offIn(res);
   let left = off.flatMap(({ name, on }): Leaking[] => {
     const { leakage: amps, needs } = found.get(name) ?? {};

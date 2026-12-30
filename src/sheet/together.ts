@@ -3,6 +3,7 @@
 // all of them (cut.ts). Pure; zero DOM.
 
 import { nodeOfName } from '../expr';
+import { reachOf } from '../lookup';
 import type { OutsideTable } from '../types';
 import { turnedAt } from './against';
 import { asStated, type Circuit } from './circuit';
@@ -28,7 +29,7 @@ import { evaluate, readsSome, type SolveContext, type Unknown } from './solvecon
 import type { Range } from './span';
 import { statedCircuit } from './statedcircuit';
 import type { NoPointData } from './states';
-import { blockPath } from './types';
+import { blockPath, type Limits } from './types';
 import { nodeId } from './voltages';
 
 /** A node voltage is narrow at 20 µV, and a W at the same part of its logarithm (conditions.ts). The search stops at
@@ -103,6 +104,9 @@ export interface SearchRanges {
   readonly of: (u: Unknown) => Range;
   /** The typed ranges of the params that are calculated from the ones to find, where they count too. */
   readonly calculated?: ReadonlyMap<string, Range>;
+  /** Other unknowns of the count that have to be in a range at the same time. Without an end, the range goes on as far
+   *  as the tables. */
+  readonly also?: ReadonlyMap<string, Limits>;
 }
 
 /** The values that the designer accepts for the params `names` and for what is calculated from them. */
@@ -229,7 +233,7 @@ export function noneTogether(
   later: readonly string[],
   ranges?: SearchRanges,
   { most = PROOF.most }: Partial<Pick<CutOptions, 'most'>> = {},
-): Pick<NoPointData, 'direction' | 'outside' | 'untried' | 'widths'> {
+): Pick<NoPointData, 'direction' | 'outside' | 'untried' | 'widths' | 'unreached'> {
   const proof = { ...PROOF, most };
   const { circuit } = ctx.run;
   const { members, waits } = groupOf(ctx, names, later);
@@ -238,7 +242,7 @@ export function noneTogether(
   const past = pastSources(circuit);
   const bounds = boundsIn(circuit);
   const problemWith = (hasOutside: boolean, hasError = true) =>
-    conditionsOf(circuit, [...members.keys()], {
+    conditionsOf(circuit, [...members.keys(), ...(ranges?.also?.keys() ?? [])], {
       numberOf: (id) => {
         const [least, most] = bounds.of(id);
         return least === most ? least : undefined;
@@ -246,6 +250,8 @@ export function noneTogether(
       isOut: (id) => waits.has(id),
       rangeOf: (id) => {
         const u = members.get(id);
+        const also = ranges?.also?.get(id);
+        if (also) return [also.min ?? range[0] - past, also.max ?? range[1] + past];
         if (ranges) return u ? ranges.of(u) : ranges.calculated?.get(id);
         return u && (u.beyond ?? range);
       },
@@ -283,6 +289,8 @@ export function noneTogether(
       const asTheyAre = problemWith(true, false);
       if ('why' in asTheyAre) return undefined;
       const now = partsLeft(asTheyAre.problem, proof, MANY);
+      // A value that was searched for alone can have another solution, which gives a voltage inside.
+      if (ranges?.also && now.parts.length && !isAtEnd(ctx, ranges.also)) return undefined;
       outside = outsideAt(devices, now.parts);
       const turned = turnedIn(devices, now.parts);
       if (turned !== undefined) untried = { kind: 'turned', ...turnedAt(circuit.tree, turned) };
@@ -295,6 +303,8 @@ export function noneTogether(
       return parts.length ? true : undefined;
     },
   });
+  const unreached = unreachedIn(circuit, devices, bounds.of);
+  if (unreached && !direction?.shown) return { unreached };
   if (outside) return { outside };
   if (untried) return { untried };
   const widths = conditions.names.flatMap((id) => {
@@ -302,6 +312,39 @@ export function noneTogether(
     return kind === 'device' && name === 'W' ? [blockPath(path)] : [];
   });
   return { direction, ...(widths.length ? { widths: { devices: widths, range: WIDTHS } } : {}) };
+}
+
+/** The quantity of a transistor that its table does not reach beside another one at any voltage, where the circuit has to
+ *  meet both (TransistorLine.met). `of` is between which values each quantity is. */
+function unreachedIn(
+  { levels }: Circuit,
+  devices: readonly NamedDevice[],
+  of: (id: string) => Range,
+): NoPointData['unreached'] {
+  for (const { path, device, table } of devices) {
+    const { met } = levels.get(path)?.line ?? {};
+    const [L, ...values] = ['L', ...(met ?? [])].map((q) => {
+      const [least, most] = of(`d:${path}${q}`);
+      return least === most ? least : NaN;
+    });
+    if (!met || ![L, ...values].every(Number.isFinite)) continue;
+    const reach = reachOf(
+      table,
+      L,
+      met.map((q, i) => [q, values[i]]),
+    );
+    if (reach.asked < reach.held[0] || reach.asked > reach.held[1]) return { device, ...reach };
+  }
+  return undefined;
+}
+
+/** Whether each of some unknowns is so close to an end of its range that a proof still holds it for one inside. */
+function isAtEnd(ctx: SolveContext, ranges: ReadonlyMap<string, Limits>): boolean {
+  const { values, of } = evaluate(ctx);
+  return [...ranges].every(([id, { min = -Infinity, max = Infinity }]) => {
+    const x = values[of.order.cell.get(id)!] ?? NaN;
+    return Math.min(Math.abs(x - min), Math.abs(x - max)) < 2 * PROOF.narrow;
+  });
 }
 
 /** That each of the `places` reaches below the first stored V_DS of a transistor, where its table does not show its

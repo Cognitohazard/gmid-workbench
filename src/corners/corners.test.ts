@@ -1354,7 +1354,7 @@ describe('runCondition', () => {
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].verdict?.verdict).toBe('undetermined');
     expect(why(ss).join(' ')).toMatch(
-      /^Transistor M1 is outside its table\. Transistor M1 asks for a drain current of 20\u00a0µA\. The table holds drain currents from /,
+      /^Transistor M1 is outside its table\. I_D of transistor M1 is 20\u00a0µA\. At L = .+ and this W the table has at most .+, at gm\/ID /,
     );
     expect(ss.points[0].outside?.map((r) => [r.device, r.quantity])).toEqual([['M1', 'id']]);
     expect(aggregateConditionRuns([tt, ss]).checkedPoints).toEqual(

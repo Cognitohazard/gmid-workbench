@@ -202,7 +202,8 @@ export function wholeFingers(
       continue;
     }
     const isInRow = address === `${name}${PATH_SEP}${size.quantity}`;
-    next = inDesign(next, address, isInRow ? {} : { ...held, value: FIND });
+    // Its range stays. In the row of the transistor, it is then a limit of what the number of fingers gives.
+    next = inDesign(next, address, { ...held, value: isInRow ? undefined : FIND });
     next = inDesign(next, `${name}${PATH_SEP}${FINGERS}`, { value: whole });
   }
   /** Why a transistor stays as it is, or the one whose width it takes. */

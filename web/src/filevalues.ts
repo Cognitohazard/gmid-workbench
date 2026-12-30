@@ -76,6 +76,7 @@ import {
   type TransistorGroup,
 } from './filerows';
 import { asTool, escapeHtml, nameHtml, nameParts, qLabel } from './labels';
+import { otherFits, type OtherFits } from './otherfits';
 import {
   giverIn,
   isFoundVoltage,
@@ -126,7 +127,7 @@ export interface FileValues {
    *  requirement sets. */
   readonly giverOf: (view: FieldView) => Giver | undefined;
   /** That the value of a field is found outside its range. */
-  readonly missOf: (view: FieldView) => RangeMiss | undefined;
+  readonly missOf: (view: Pick<FieldView, 'param' | 'found'>) => RangeMiss | undefined;
   /** The voltages at each calculated point, with those of the design on the screen first. */
   readonly points: readonly PointVoltages[];
   /** The voltages that lie past every typed one, in a sheet that says nothing about its supplies. */
@@ -149,6 +150,8 @@ export interface FileValues {
   readonly offIn: (part: string) => readonly string[];
   /** The fingers that make the width of a transistor. Absent where its table states no finger width. */
   readonly fingersFor: (transistor: string) => FingerCount | undefined;
+  /** The other transistors that would do in the place of one, by its name. */
+  readonly fits: ReadonlyMap<string, OtherFits>;
   /** What is wrong with the finger widths of a group whose transistors are drawn to match. */
   readonly fingersApart: (group: TransistorGroup) => readonly string[];
   /** Whether a warning about finger widths stands in the rows in full. */
@@ -297,6 +300,7 @@ export const NO_VALUES: FileValues = {
   limits: () => new Map(),
   offIn: () => [],
   fingersFor: () => undefined,
+  fits: new Map(),
   fingersApart: () => [],
   tellsFingers: () => false,
   voltages: {
@@ -554,7 +558,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   }
 
   const misses = rangeMisses(runs, isHere, whereOf);
-  const missOf = ({ param, found }: FieldView): RangeMiss | undefined =>
+  const missOf = ({ param, found }: Pick<FieldView, 'param' | 'found'>): RangeMiss | undefined =>
     [param && addressOf(param), found].flatMap((name) => (name && misses.get(name)) || [])[0];
 
   function valueIn({ found, text, units }: FieldView): ShownValue | undefined {
@@ -925,14 +929,17 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const missed = missedElsewhere(of, own);
     if (missed) return missed;
     const required = result.required?.find((r) => r.name === sheetFile.withJoinedNames(of));
-    if (!required) return own;
+    // A transistor has what its line states, so its number is there only where the circuit gives it.
+    const [name, quantity = ''] = of.split('.');
+    const line = counted.lines.transistors.find((t) => t.name === name);
+    if (!required && !line?.states[quantity]) return own;
     return {
       atDesign: {
         value: v,
         valueHtml: html,
         valueList: own.list,
         marginHtml: '',
-        status: required.isReached ? 'pass' : 'fail',
+        status: required?.isReached === false ? 'fail' : 'pass',
       },
       withoutHtml: [],
     };
@@ -1023,6 +1030,16 @@ export function fileValues(calculated: CalculatedFile): FileValues {
         name === part ? [inside.length ? `${inside.join(PATH_SEP)} is off` : 'off'] : [],
       ),
     fingersFor,
+    fits: otherFits({
+      lines: counted.lines,
+      result,
+      sized: rows.groups.flatMap((g) => g.rows.flatMap((r) => (r.width ? [] : [r.name]))),
+      numberOf,
+      textOf: (name, v) => {
+        const { unit, displayUnit } = unitsOf(name);
+        return escapeHtml(formatDisplay(v, unit, displayUnit, false, true));
+      },
+    }),
     fingersApart,
     tellsFingers,
     voltages: {

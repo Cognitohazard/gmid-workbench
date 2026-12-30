@@ -219,7 +219,7 @@ it('keeps the field of a gm/ID that has a range and no number', () => {
 
 it('gives the reason for each quantity that the sheet has already', () => {
   const row = rowsOf(ldo).groups[0].rows[0];
-  const options = setByOptions(ldo, row, 'gm_id');
+  const options = setByOptions(ldo, row, 'gm_id', ['gm_id', 'vstar', 'ft', 'gm', 'W', 'id']);
   expect(options.map(({ quantity }) => quantity)).toEqual([
     'gm_id',
     'vstar',

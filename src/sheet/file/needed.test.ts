@@ -59,14 +59,20 @@ describe('a gm that a transistor has to give', () => {
     expect(at(1e-4)).toEqual(['compliant']);
     expect(at(1e-5)).toEqual([
       'non-compliant',
-      'I1 = 20\u00a0µA, but its range ends at 10\u00a0µA.',
+      'M1.gm = 240\u00a0µS needs I1 = 20\u00a0µA, but its range ends at 10\u00a0µA.',
     ]);
   });
 
-  it('is in the list of what the sheet requires, with the value that the transistor has', () => {
-    const { required } = run(searching('I1', 'A', { required: { 'M1.gm': GM } }));
-    expect(required).toMatchObject([{ name: 'M1__gm', required: GM }]);
-    expect(required![0].value / GM).toBeCloseTo(1, 9);
+  it('means the same at the transistor and in the list of what the sheet requires', () => {
+    const at = (m1: object, required?: object): SheetResult => {
+      const transistors = amplifier().transistors!.map((t) =>
+        t.name === 'M1' ? { ...t, ...m1 } : t,
+      );
+      return run(searching('I1', 'A', { transistors, ...(required && { required }) }));
+    };
+    const [own, listed] = [at({ gm: GM }), at({}, { 'M1.gm': GM })];
+    expect(own.values.M1__gm / GM).toBeCloseTo(1, 12);
+    expect(listed.values).toEqual(own.values);
   });
 
   it('sets the current where the gate voltage is typed, so gm/ID follows from it', () => {
@@ -82,9 +88,8 @@ describe('a gm that a transistor has to give', () => {
   });
 
   it('sets the gm/ID at a typed current, as gm divided by the current', () => {
-    const { values, required } = run(searching('gm_id_in', 'S/A', { required: { 'M1.gm': GM } }));
+    const { values } = run(searching('gm_id_in', 'S/A', { required: { 'M1.gm': GM } }));
     expect(values.gm_id_in / (GM / 2e-5)).toBeCloseTo(1, 9);
-    expect(required).toMatchObject([{ name: 'M1__gm', required: GM }]);
   });
 
   it('sets a gm/ID past the end of its range', () => {

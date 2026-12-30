@@ -347,10 +347,9 @@ describe('an item that gives no number', () => {
       status: 'withheld',
       on: [{ kind: 'transistor', path: [], name: 'in' }],
     });
-    // One cause, one failed item.
-    expect(res.items?.filter((i) => i.status === 'failed').map((i) => i.kind)).toEqual([
-      'transistor',
-    ]);
+    // The gm over the gm/ID is a current without the table, and it takes V(out) below ground.
+    const failed = res.items?.filter((i) => i.status === 'failed').map((i) => i.name);
+    expect(failed).toEqual(['V(out)', 'in']);
     expectSound(res);
   });
 });

@@ -4,10 +4,10 @@
 // lattice. Pure, deterministic, zero DOM imports. Reuses sliceGrid (fix the
 // family + any other axes) + deriveColumn (evaluate the expression).
 
-import type { AnyTable, DeviceTable, GridHeader } from '../types';
+import type { AnyTable, DeviceTable, Grid, GridHeader } from '../types';
 import { conditionOf } from '../condition';
-import { orient, interp1, offHull } from '../grid';
-import { type BiasCurve, isFold, orientBias } from '../lookup';
+import { orient, orientFrom, interp1, offHull, type Fold, type Oriented } from '../grid';
+import { isFold, strongFirst } from '../lookup';
 import { columnOf, fineGrid, quantitiesOf, sliceGrid, slopeEndAt } from '../read';
 import {
   DERIVED_FORMS,
@@ -166,6 +166,28 @@ export interface FamilyCurvesXY {
   readonly reason: string; // human-readable cause when degenerate, else ''
   readonly undrawn: readonly UndrawnValue[]; // the family values with no curve, where others have one
   readonly warning: string; // non-fatal note (X nearly constant ⇒ curves pile up), else ''
+}
+
+/** A curve ordered by its X, and the turns of X where it is read from strong inversion. */
+type BiasCurve = Oriented & { readonly folds?: readonly Fold[] };
+
+/** The quantities read from strong inversion, and whether each rises (1) or falls (-1) from there
+ *  toward weak inversion. `gm/id` is gm_id as a chart's X can be written. */
+const FROM_STRONG_INVERSION: ReadonlyMap<string, 1 | -1> = new Map([
+  ['gm_id', 1],
+  ['gm/id', 1],
+  ['vstar', -1],
+]);
+
+/**
+ * The curve of a chart over the vgs points of `grid`, ordered by its X, `key`. `xs` holds X there and `ys` what is
+ * drawn or read back at each. gm/ID and V* are walked from the end that carries the most current. Where gm/ID falls
+ * again toward weak inversion, one gm/ID has several gate voltages, and the curve shows the one nearest strong
+ * inversion, which has the smallest transistor. Any other X is ordered as orient does.
+ */
+function orientBias(grid: Grid, key: string, xs: Float64Array, ys: Float64Array): BiasCurve {
+  const way = FROM_STRONG_INVERSION.get(key.replace(/\s/g, ''));
+  return way ? orientFrom(xs, ys, strongFirst(grid) ? 'first' : 'last', way) : orient(xs, ys);
 }
 
 /** One curve with its points counted: how many the sweep has, and how many give no number. */

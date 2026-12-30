@@ -6,7 +6,6 @@
 import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import { PATH_SEP } from './types';
 import type {
-  SetsGate,
   CheckKind,
   CheckOp,
   PointsStanding,
@@ -20,7 +19,7 @@ import type {
   AgainstPath,
   CurrentPath,
 } from './types';
-import type { UntriedReason, ProofDirection, TableErrorReason } from './proof';
+import type { FlowAt, Helps, ProofDirection, TableErrorReason, UntriedReason } from './proof';
 import type { NoRoom } from './ranges';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
@@ -426,17 +425,6 @@ export interface NoSolutionRead {
     | { readonly kind: 'flat' };
 }
 
-/** A change that makes the miss of a search smaller: of the typed voltage of a node, or of a typed quantity of a
- *  transistor. */
-export type Helps = { readonly way: 'raise' | 'lower' } & ({ readonly node: string } | SetsGate);
-
-/** The current of one part at a node. */
-export interface FlowAt {
-  readonly part: string;
-  /** The current [A], positive into the node. */
-  readonly into: number;
-}
-
 /** A search over the range the circuit allows, where the relation is shown to have no root (see
  *  noSolutionCause). `direction` holds how that was shown. */
 export type NoSolutionData = SearchData & NoSolutionRead;
@@ -618,6 +606,8 @@ export interface NoPointData {
   readonly outside?: OutsideTable;
   /** Where a solution can lie all the same, because the tool did not search there. */
   readonly untried?: UntriedReason;
+  /** The table of a transistor does not reach this value beside another one that the circuit has to meet too. */
+  readonly unreached?: OutsideTableData;
   /** Another part of the circuit has its voltages. */
   readonly othersFound?: true;
 }
@@ -651,6 +641,8 @@ export interface SeveralPointsData extends PointsStanding {
 export interface PastLimit extends Pick<OutsideRangeData, 'law'> {
   readonly volts: number;
   readonly limit: { readonly min?: number; readonly max?: number };
+  /** The tables hold no voltage inside, and their error allows one. */
+  readonly isNear?: true;
 }
 
 /** Several operating points of which one is a near one. */
@@ -1354,7 +1346,7 @@ export function isWithinTableError(c: Cause): boolean {
   if (c.kind === 'fails') return isBelowError(c.data.margin, c.data.tableError);
   if (isFoundOutside(c)) return isBelowError(c.data.value - c.data.limit, c.data.tableError);
   if (c.kind === 'impossible') return c.data.why === 'wiring' && !!c.data.tableError;
-  if (c.kind === 'several-points') return !!c.data.near;
+  if (c.kind === 'several-points') return !!c.data.near || !!c.data.pastLimit?.isNear;
   const reason = openBy(c);
   return !!reason && !reason.gap && !setOf(c);
 }

@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../demo';
+import { sizeDevice } from '../device';
 import { makeGrid, numbersOf } from '../grid';
 import { lookup } from '../lookup';
 import { runCaveats } from '../picker';
@@ -87,6 +88,21 @@ describe('a distortion equation', () => {
     );
     const plain = sheet({ id: 1e-5, gm_id: 12 }, 'g', 'M1.gm/M1.gm');
     expect(messages(runSheet(plain, wide(nch)))).toEqual([]);
+  });
+});
+
+describe('a transistor that is sized for a slope of gm', () => {
+  it('names the step of a table with a wide step, in a sheet and by itself', () => {
+    const table = wide(nch);
+    const { dgm } = m1Of(runSheet(sheet({ id: 1e-5, gm_id: 12 }, 'g', '1'), table)).values;
+    const said = 'table has a V_GS step of 100\u00a0mV, so dgm and d2gm are not exact';
+    const res = runSheet(sheet({ id: 1e-5, dgm }, 'g', '1'), table);
+    expect(messages(res).join(' ')).toContain(
+      'What reads it here: the dgm transistor "M1" is sized',
+    );
+    const size = { table: fixTable(table, { vds: 0.6 }), L: 5e-7, id: 1e-5 };
+    expect(sizeDevice({ ...size, dgm }).warnings).toContainEqual(expect.stringContaining(said));
+    expect(sizeDevice({ ...size, gm_id: 12 }).warnings.join(' ')).not.toContain(said);
   });
 });
 

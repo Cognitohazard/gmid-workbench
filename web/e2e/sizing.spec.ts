@@ -13,6 +13,7 @@ import {
   selectTable,
   setBias,
   sizingFields,
+  sizingRow,
   storedTables,
   sweepAlong,
   typeLength,
@@ -24,8 +25,15 @@ const SCREENS = 'e2e/__screens__';
 // The operating point and the size of one transistor in the Viewer: its fields, what the tool says at
 // each of them, and the point and the length that the charts draw for it.
 
-const field = (page: Page, k: string) => sizingFields(page).locator(`[data-bind="${k}"]`);
-const lengthField = (page: Page) => sizingFields(page).locator('[data-length] input');
+const field = sizingRow;
+const lengthField = (page: Page) => field(page, 'l').locator('input');
+/** What stands under the field of a quantity: what gives its value, and the limits on it. */
+const under = (page: Page, k: string) => sizingFields(page).locator(`[data-under="${k}"]`);
+const toSet = (page: Page) => sizingFields(page).locator('[data-to-set]');
+const release = (page: Page, name: string) =>
+  sizingFields(page)
+    .getByRole('button', { name: `release ${name}`, exact: true })
+    .click();
 const said = (page: Page, place: string) => sizingFields(page).locator(`[data-note="${place}"]`);
 
 /** Load a table from the text of a fixture, changed by `edit`. */
@@ -39,7 +47,7 @@ async function loadEdited(page: Page, name: string, edit: (csv: string) => strin
   await confirmImport(page);
 }
 
-test('size: bind any two of {gm, gm/ID, ID} → width, vgs, noise and matching', async ({
+test('size: gm/ID and ID give the width, VGS, the noise and the matching', async ({
   page,
   context,
 }) => {
@@ -47,10 +55,9 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, noise and matching',
   await page.goto('/');
   await loadDemo(page);
   const col = sizingFields(page);
-  await expect(col).toContainText('Operating point · your choice');
-  await expect(col).toContainText('Size · set by your target');
-  await expect(col).toContainText('At this point');
-  await expect(col.locator('[data-pair]')).toContainText('Type any two'); // nothing entered yet
+  await expect(col.locator('h3')).toHaveText([/^Operating point/, /^Size/, 'At this point']);
+  // The length and the two voltages are typed, and two values are missing.
+  await expect(toSet(page)).toHaveText('2 left to set · type any two, such as gm/ID and ID');
 
   // gm/ID = 15 (below the demo's ~30 ceiling) at ID = 100 µA.
   await typeSizing(page, { gm_id: '15', id: '100u' });
@@ -148,7 +155,7 @@ test('size: fT sets the operating point, and an unreachable one names the length
   const none = col.locator('[data-no-size], [data-outside]');
   await expect(field(page, 'ft')).toHaveAttribute('data-state', 'bad');
   await expect(none).toHaveText(
-    /^fT is 30\u00a0GHz\. At this L the table has [\d.]+\u00a0[kMG]?Hz to [\d.]+\u00a0GHz\.$/,
+    /^fT is 30\u00a0GHz\. At this L the table has at most [\d.]+\u00a0GHz, at gm\/ID [\d.]+\.$/,
   );
   await expect(col.locator('[data-fix]')).toHaveText('works at L = 180\u00a0nm');
   // With no size there is no point on the charts and no number in the fields.
@@ -158,7 +165,8 @@ test('size: fT sets the operating point, and an unreachable one names the length
   await typeLength(page, '180n');
   await expect(none).toHaveCount(0);
   await expect(col.locator('[data-size="ok"]')).toBeVisible();
-  // fT is typed. gm/ID is worked out, so its field is read-only.
+  // fT is typed. gm/ID follows from it, so its field is read-only and says what sets it.
+  await expect(under(page, 'gm_id')).toHaveText('fT sets it');
   await expect(field(page, 'ft')).toHaveAttribute('data-state', 'typed');
   await expect(field(page, 'gm_id').locator('input')).not.toHaveValue('');
   await expect(field(page, 'gm_id').locator('input')).toHaveAttribute('readonly', '');
@@ -167,95 +175,285 @@ test('size: fT sets the operating point, and an unreachable one names the length
   await typeSizing(page, { ft: '' });
   await typeSizing(page, { id: '1', W: '1u' });
   await expect(field(page, 'id')).toHaveAttribute('data-state', 'bad');
-  await expect(none).toContainText('At this L and W the table has');
+  await expect(none).toContainText('At this L and W the table has at most');
   await typeSizing(page, { W: '' });
   await typeSizing(page, { ft: '30G' });
 
-  // Two targets of the operating point and no size: both set the gate voltage, and the line says so.
+  // Without a size, fT still sets the operating point, and gm/ID takes no typing beside it.
   await typeSizing(page, { id: '' });
-  await typeSizing(page, { gm_id: '15' });
-  await expect(none).toContainText('both set the operating point');
+  await expect(field(page, 'gm_id')).toHaveAttribute('data-state', 'solved');
+  await expect(toSet(page)).toHaveText('1 left to set · type ID, W or gm');
 });
 
-test('size: a gm/gds curve that rises and falls at a length says so, and names the lengths that work', async ({
-  page,
-}) => {
-  await page.goto('/');
-  // At the shortest length, a tenfold gds near threshold makes gm/gds fall again toward low V_GS.
-  await loadEdited(page, 'demo-coarse.mostab.csv', (csv) => {
+/** The demo device with a gm/gds that rises and falls along V_GS, as that of a long transistor does. */
+const loadPeaked = (page: Page) =>
+  loadEdited(page, 'demo-coarse.mostab.csv', (csv) => {
     const lines = csv.split('\n');
     const header = lines.findIndex((l) => l !== '' && !l.startsWith('#'));
-    const [L, vgs, gds] = ['L', 'VGS', 'GDS'].map((c) => lines[header].split(',').indexOf(c));
+    const [vgs, gds] = ['VGS', 'GDS'].map((c) => lines[header].split(',').indexOf(c));
     return lines
       .map((line, i) => {
         const cells = line.split(',');
-        if (i > header && Number(cells[L]) < 2e-7 && Number(cells[vgs]) < 0.4)
-          cells[gds] = String(10 * Number(cells[gds]));
+        if (i > header && line !== '')
+          cells[gds] = String(
+            Number(cells[gds]) * (1 + 10 ** ((0.45 - Number(cells[vgs])) / 0.15)),
+          );
         return cells.join(',');
       })
       .join('\n');
   });
+
+test('size: two transistors with one gm/gds, of which the smaller one is used', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadPeaked(page);
   const col = sizingFields(page);
-  await typeSizing(page, { gm_gds: '20', id: '10u' });
-  await expect(field(page, 'gm_gds')).toHaveAttribute('data-state', 'bad');
-  await expect(col.locator('[data-outside]')).toHaveText(
-    'At this L, gm/gds rises and falls along VGS, so it does not set the operating point.',
+  await typeSizing(page, { id: '10u', gm_gds: '15' });
+  const [width, gmId] = ['W', 'gm_id'].map((q) => field(page, q).locator('input'));
+  await expect(width).not.toHaveValue('');
+  const [used, point] = [await width.inputValue(), Number(await gmId.inputValue())];
+  await expect(under(page, 'gm_id')).toHaveText('gm/gds sets it');
+
+  // The other one stands under the width, and as a grey point on each chart.
+  const also = col.locator('[data-also]');
+  await expect(also).toContainText('also fits');
+  const chart = page.locator('.grid .pchart').first();
+  await expect(chart).toHaveAttribute('data-other-points', '1');
+
+  // Why the first one is used, and what lies between the two.
+  await also.getByRole('button', { name: 'also fits' }).click();
+  const list = page.locator('[data-also-fits]');
+  await expect(list).toContainText(
+    'Two transistors have a gm/gds of 15. The one with the smaller current × area is used.',
   );
-  await expect(col.locator('[data-fix]')).toContainText('works at L = 500\u00a0nm');
-  // A gain above the whole curve is out of reach, whatever the shape of the curve.
+  await expect(list.locator('tbody tr')).toHaveCount(2);
+  await expect(list).toContainText(
+    /Between them, gm\/gds is higher, up to [\d.]+\. gm\/gds ≥ 15 leaves gm\/ID from [\d.]+ to [\d.]+\./,
+  );
+  await page.keyboard.press('Escape');
+
+  // A limit on gm/ID takes the other one, and without the limit the first one is back.
+  await also.getByRole('button', { name: 'use this one' }).click();
+  await expect(also).toHaveCount(0);
+  await expect(width).not.toHaveValue(used);
+  expect(Number(await gmId.inputValue())).toBeGreaterThan(point);
+  const limit = under(page, 'gm_id').getByRole('textbox', { name: 'at least gm/ID' });
+  await expect(limit).toHaveValue(/^[\d.]+$/);
+  await limit.fill('');
+  await limit.press('Enter');
+  await expect(width).toHaveValue(used);
+  await expect(also).toHaveCount(1);
+
+  // A gm/gds above the whole curve is out of reach.
   await typeSizing(page, { gm_gds: '400' });
   await expect(col.locator('[data-outside]')).toContainText(
-    'gm/gds is 400. At this L the table has',
+    'gm/gds is 400. At this L the table has at most',
   );
 });
 
-test('size: the pair in force is named, the rest is worked out, and releasing one reopens the fields', async ({
+test('size: what the typed values fix is worked out, and a released value opens its fields', async ({
   page,
 }) => {
   await page.goto('/');
   await loadDemo(page);
   const col = sizingFields(page);
-  const pair = col.locator('[data-pair]');
 
+  // gm/ID fixes the operating point, and no size.
   await typeSizing(page, { gm_id: '15' });
-  await expect(pair).toContainText('You set gm/ID. Type one more.');
-  // One typed value determines nothing: every other field stays open for typing.
-  await expect(field(page, 'ft')).toHaveAttribute('data-state', 'open');
+  await expect(toSet(page)).toHaveText('1 left to set · type ID, W or gm');
+  for (const k of ['ft', 'gm_gds', 'vgs', 'id_w']) {
+    await expect(field(page, k)).toHaveAttribute('data-state', 'solved');
+    await expect(field(page, k).locator('input')).not.toHaveValue('');
+  }
+  for (const k of ['id', 'W', 'gm'])
+    await expect(field(page, k)).toHaveAttribute('data-state', 'open');
 
   await typeSizing(page, { id: '10u' });
-  await expect(pair).toHaveText(/^\s*You set gm\/ID and ID\.\s*$/);
-  // The other four are worked out: read-only, in engineering notation with the prefix only, because
-  // the unit stands beside the field.
-  for (const k of ['ft', 'gm_gds', 'gm', 'W']) {
+  await expect(toSet(page)).toHaveCount(0);
+  // The others are read-only, in engineering notation with the prefix only, because the unit stands beside
+  // the field.
+  for (const k of ['ft', 'gm_gds', 'gm', 'W', 'vgs']) {
     await expect(field(page, k)).toHaveAttribute('data-state', 'solved');
     await expect(field(page, k).locator('input')).toHaveAttribute('readonly', '');
   }
   await expect(field(page, 'gm').locator('input')).toHaveValue('150 µ');
   await expect(field(page, 'W').locator('input')).toHaveValue(/^\d+(\.\d+)? [nµ]$/);
-  await expect(col.locator('[data-out="vgs"] input')).toHaveValue(/ m$/);
+  await expect(field(page, 'vgs').locator('input')).toHaveValue(/ m$/);
 
-  // Releasing one of the two clears it. The worked-out values go with it, and the fields take typing
-  // again.
-  await col.getByRole('button', { name: 'release ID' }).click();
-  await expect(pair).toContainText('You set gm/ID. Type one more.');
-  for (const k of ['ft', 'gm_gds', 'gm', 'W', 'id']) {
+  // A released value leaves what still follows from the others.
+  await release(page, 'gm/ID');
+  await expect(field(page, 'gm_id').locator('input')).toBeFocused();
+  for (const k of ['gm_id', 'ft', 'gm_gds', 'gm', 'W', 'vgs']) {
     await expect(field(page, k)).toHaveAttribute('data-state', 'open');
     await expect(field(page, k).locator('input')).toHaveValue('');
   }
-  await expect(col.locator('[data-out="vgs"] input')).toHaveValue('');
 
-  // A different pair: gm/ID with W, and now ID is worked out.
-  await typeSizing(page, { W: '1u' });
-  await expect(pair).toContainText('You set gm/ID and W.');
-  await expect(field(page, 'id')).toHaveAttribute('data-state', 'solved');
-  await expect(field(page, 'id').locator('input')).toHaveValue(/ µ$/);
+  // A gm and a current give the gm/ID. The two set it together.
+  await typeSizing(page, { gm: '150u' });
+  await expect(field(page, 'gm_id').locator('input')).toHaveValue('15');
+  await expect(under(page, 'gm_id')).toHaveText('ID and gm set it');
 
   // Text that is not a number says so at its field and counts as no value.
-  await col.getByRole('button', { name: 'release W' }).click();
-  await typeSizing(page, { id: 'ten' });
-  await expect(field(page, 'id')).toHaveAttribute('data-state', 'bad');
+  await release(page, 'gm');
+  await typeSizing(page, { W: 'ten' });
+  await expect(field(page, 'W')).toHaveAttribute('data-state', 'bad');
   await expect(col.getByRole('alert')).toHaveCount(1);
-  await expect(pair).toContainText('You set gm/ID. Type one more.');
+  await expect(toSet(page)).toContainText('1 left to set');
+});
+
+test('size: a V_DS that the typed values hardly fix says so, and can be typed in place of one', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const Vds = field(page, 'vds').locator('input');
+  await typeLength(page, '2u');
+  await typeSizing(page, { gm_id: '14', id: '20u' });
+  const [W, gm] = await Promise.all(
+    ['W', 'gm'].map((q) => field(page, q).locator('input').inputValue()),
+  );
+  await release(page, 'gm/ID');
+  await typeSizing(page, { W });
+  await release(page, 'VDS');
+  await typeSizing(page, { gm });
+  await expect(under(page, 'vds')).toHaveText('gm sets it');
+  const hint = sizingFields(page).locator('[data-hint]');
+  await expect(hint).toHaveText(/^1 % of gm moves it by .*V\.\s+Type VDS in place of gm or ID\.$/);
+  await hint.locator('.moves').click();
+  await expect(page.getByRole('group', { name: 'what moves it' })).toContainText(
+    'almost the same thing',
+  );
+  await page.keyboard.press('Escape');
+
+  // The number stays, and the gm follows from it.
+  const found = await Vds.inputValue();
+  await hint.locator('[data-in-place-of="gm"]').click();
+  await expect(Vds).toBeFocused();
+  await expect(Vds).toHaveValue(found);
+  await expect(field(page, 'vds')).toHaveAttribute('data-state', 'typed');
+  await expect(field(page, 'gm')).toHaveAttribute('data-state', 'solved');
+  await expect(field(page, 'gm').locator('input')).toHaveValue(gm);
+  await expect(hint).toHaveCount(0);
+});
+
+test('size: the list of quantities is as wide as the column of the fields', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const col = sizingFields(page);
+  await col.getByRole('button', { name: '+ quantity' }).click();
+  const list = col.getByRole('listbox');
+  await expect(list).toBeVisible();
+  for (const box of [col, list])
+    expect(await box.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
+test('size: an open length takes a limit on gm/gds, and no exact value between two lengths', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const L = lengthField(page);
+  await typeSizing(page, { gm_id: '15', id: '10u' });
+  const gain = field(page, 'gm_gds').locator('input');
+  // The values of a table file can come a moment after its name.
+  await expect(gain).not.toHaveValue('');
+  const at180 = parseFloat(await gain.inputValue());
+
+  await release(page, 'L');
+  await expect(L).toHaveValue('');
+  await expect(toSet(page)).toHaveText('1 left to set · type L, W or gm/gds');
+  // Only the gm still follows from what is typed.
+  await expect(field(page, 'gm').locator('input')).toHaveValue('150 µ');
+  await expect(gain).toHaveValue('');
+
+  // The shortest length of the table that reaches the limit.
+  await gain.fill(`>= ${(at180 * 1.5).toPrecision(3)}`);
+  await gain.press('Enter');
+  await expect(L).toHaveValue('500 n');
+  await expect(L).toHaveAttribute('readonly', '');
+  await expect(under(page, 'l')).toHaveText('gm/gds sets it');
+  await expect(page.locator('[data-lengths] .own')).toHaveText('500\u00a0nm');
+  expect(parseFloat(await gain.inputValue())).toBeGreaterThan(at180 * 1.5);
+
+  // A limit that no length reaches.
+  const limit = under(page, 'gm_gds').locator('input');
+  await limit.fill('5k');
+  await limit.press('Enter');
+  await expect(sizingFields(page).locator('[data-outside]')).toHaveText(
+    'No length of the table gives a gm/gds of at least 5000.',
+  );
+  await expect(L).toHaveValue('');
+  await limit.fill('');
+  await limit.press('Enter');
+
+  // No length of the table has this gm/gds, so the tool offers it as a limit.
+  const wanted = String(Math.round(at180 * 1.2));
+  await typeSizing(page, { gm_gds: wanted });
+  const refusal = sizingFields(page).locator('[data-outside]');
+  await expect(refusal).toContainText(
+    `A found L comes in steps, so gm/gds can't be exactly ${wanted}.`,
+  );
+  await expect(field(page, 'gm_gds')).toHaveAttribute('data-state', 'bad');
+  await expect(L).toHaveValue('');
+  await expect(field(page, 'W').locator('input')).toHaveValue('');
+  await refusal.getByRole('button', { name: `require at least ${wanted}` }).click();
+  await expect(refusal).toHaveCount(0);
+  await expect(L).toHaveValue('500 n');
+  await expect(limit).toHaveValue(wanted);
+  expect(parseFloat(await gain.inputValue())).toBeGreaterThan(Number(wanted));
+
+  // A reload keeps what is typed, the limit and what is released.
+  await page.reload();
+  await expect(L).toHaveValue('500 n');
+  await expect(L).toHaveAttribute('readonly', '');
+});
+
+test('size: an open drain voltage follows from the five typed values', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await setBias(page, 'vds', '600m');
+  await typeSizing(page, { gm_id: '15', id: '10u' });
+  const gain = await field(page, 'gm_gds').locator('input').inputValue();
+  await release(page, 'VDS');
+  await expect(toSet(page)).toHaveText('1 left to set · type VDS, W or gm/gds');
+  await typeSizing(page, { gm_gds: gain });
+  await expect(under(page, 'vds')).toHaveText('gm/gds sets it');
+  const vds = await biasField(page, 'vds').inputValue();
+  expect(parseFloat(vds) / 600).toBeCloseTo(1, 1);
+  await expect(toSet(page)).toHaveCount(0);
+
+  // The gm/ID of this table does not change with V_DS, so a gate voltage beside it gives none.
+  await typeSizing(page, { gm_gds: '' });
+  await typeSizing(page, { vgs: '0.6' });
+  await expect(sizingFields(page).locator('[data-outside]')).toHaveText(
+    /^No VDS from .* to .* was found that gives these values together\.$/,
+  );
+});
+
+test('size: any other quantity of the table gets a row, and sets the transistor there', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const add = sizingFields(page).getByRole('button', { name: '+ quantity' });
+  await add.click();
+  // Typed letters shorten the list.
+  await page.getByRole('textbox', { name: 'Find a quantity' }).fill('output res');
+  await expect(sizingFields(page).getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  const ro = field(page, 'ro').locator('input');
+  await expect(ro).toBeFocused();
+  await ro.fill('200k');
+  await typeSizing(page, { gm_id: '15' });
+  await expect(field(page, 'W').locator('input')).not.toHaveValue('');
+  await page.reload();
+  await expect(ro).toHaveValue('200 k');
+  // The first press takes the value away, and the second one the row.
+  await release(page, 'ro');
+  await expect(ro).toHaveValue('');
+  await sizingFields(page).getByRole('button', { name: 'remove ro' }).click();
+  await expect(field(page, 'ro')).toHaveCount(0);
 });
 
 test('size: a coefficient that is a placeholder, not from the process, reads amber with its note', async ({
@@ -376,7 +574,7 @@ for (const [name, length] of [
     const shown = async (l: Locator) => parseFloat(await l.locator('input').inputValue());
     const gain = await shown(field(page, 'gm_gds'));
     expect(parseFloat(labels[2]) / gain).toBeCloseTo(1, 2);
-    const vgs = await shown(sizingFields(page).locator('[data-out="vgs"]'));
+    const vgs = await shown(field(page, 'vgs'));
     expect(parseFloat(labels[3]) / vgs).toBeCloseTo(1, 2);
   });
 
@@ -417,7 +615,7 @@ test('charts along another axis are held at the sized gate voltage, or at the on
   await expect(gate).toHaveValue('600 m');
   // The gate voltage of a sized transistor stands with the fields, so this one leaves.
   await typeSizing(page, { gm_id: '14', id: '10u' });
-  await expect(sizingFields(page).locator('[data-out="vgs"] input')).not.toHaveValue('');
+  await expect(field(page, 'vgs').locator('input')).not.toHaveValue('');
   await expect(gate).toHaveCount(0);
 });
 

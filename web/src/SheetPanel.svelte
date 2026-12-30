@@ -317,7 +317,9 @@
     const found = name === search.open ? search.found : undefined;
     const line = found?.value === undefined ? undefined : hintLine(found);
     const range = searchOf(name);
-    const lines = line ? [line] : range ? otherValueLines(range, unitOf(name)) : [];
+    // Another transistor that would do has a row of its own.
+    const isInRow = [...values.fits.values()].some(({ param }) => param === name);
+    const lines = line ? [line] : range && !isInRow ? otherValueLines(range, unitOf(name)) : [];
     const html = (l: Line): string => l.map((s) => labelOf(s) ?? escapeHtml(s.text)).join('');
     return lines.length ? lines.map(html).join(' ') : undefined;
   };
@@ -1078,6 +1080,7 @@
           stated={imported?.stated}
           devices={bench.options}
           deviceOf={bench.deviceOf}
+          tableOf={tableOfTransistor}
           onGo={goToField}
           onCurves={viewer && ((name) => viewer.open(id, name))}
           {values}

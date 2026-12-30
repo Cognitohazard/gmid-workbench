@@ -24,6 +24,7 @@ import {
   outsideIn,
   PATH_SEP,
   childPath,
+  solutionIn,
   solvedValuesIn,
   engineSolved,
   lastSolveFailure,
@@ -39,7 +40,7 @@ import {
 import { openCapacitances } from './capacitance';
 import { nameInFile, type Level } from './meaning';
 import { countedIn } from './count';
-import { preferredOf, supplyCurrent } from './goal';
+import { costOf, preferredOf, supplyCurrent } from './goal';
 import { givenBy, type CircuitGraph } from './graph';
 import { lengthsNotStored, storedBeside } from './lengths';
 import { treeOf } from './structure';
@@ -595,7 +596,7 @@ function evaluateNode(
   if (opts.near || opts.parts)
     return { res: { ...resultOf(first), ...listedIn(first) }, solution: first };
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
-  const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solvedValuesIn(res));
+  const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solutionIn(res));
   const supplied = (res: SheetResult): number | undefined => supplyCurrent(stated, res);
   const withSizes = (design: SheetResult): Sized | undefined => {
     if (!hasDesign(design.items ?? [])) return undefined;
@@ -608,12 +609,12 @@ function evaluateNode(
       first: solveTree(sized),
       resultOf: (solution) => resultOfSolution(sized, undefined, solution),
       solve: (parts) => solveTree({ ...sized, options: { ...sized.options, parts } }),
-      leaves: (res) => leavesPoint(sized.circuit, solvedValuesIn(res)),
+      leaves: (res) => leavesPoint(sized.circuit, solutionIn(res)),
       supplied,
       missedAt: (res, own) => statementsMissed(stated, own, res),
       beside: (point) => {
         const near = Object.fromEntries(
-          Object.entries(solvedValuesIn(design)).map(([id, own]) => {
+          Object.entries(solutionIn(design)).map(([id, own]) => {
             const there = valueAt(point, id);
             return [id, Number.isFinite(there) ? there : own];
           }),
@@ -626,7 +627,10 @@ function evaluateNode(
   const preferred = (of: readonly SheetResult[]): number[] => preferredOf(stated, of);
   const isSameCircuit = sameCircuitIn(stated);
   const { res, ...taken } = chosenSolution(
-    { first, resultOf, solve, leaves, supplied, withSizes, preferred, isSameCircuit },
+    {
+      ...{ first, resultOf, solve, leaves, supplied, withSizes, preferred, isSameCircuit },
+      ...(opts.calculated === true ? { costOf: (of) => costOf(stated, of) } : {}),
+    },
     { isHeld: opts.cornerCheck, isTrial: opts.trial, hasOne: opts.hasOne },
   );
   return { res: leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res, ...taken };

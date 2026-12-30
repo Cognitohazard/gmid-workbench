@@ -5,14 +5,15 @@
   import {
     GROUND,
     nodeVoltageName,
-    quantityLabel,
     sheetFile,
+    type AnyTable,
     type DeviceLookup,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { placesOf } from './canvas';
   import Canvas from './Canvas.svelte';
+  import ComponentRows from './ComponentRows.svelte';
   import Equations from './Equations.svelte';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
@@ -24,45 +25,35 @@
   import { GM_ID } from './dashboard';
   import type { DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
-  import { idOf, nodeRowId, type FieldView, type Message } from './filefields';
+  import { idOf, limitEnd, nodeRowId, oneEndOf, type FieldView, type Message } from './filefields';
   import { passedHtml } from './fileitems';
-  import {
-    ELEMENT_WORDS,
-    hasList,
-    markOf,
-    type FieldOffer,
-    type FileRows,
-    type TransistorRow,
-  } from './filerows';
+  import { hasList, markOf, type FieldOffer, type FileRows, type TransistorRow } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
-  import { escapeHtml, htmlPlain, mathText, nodeName, qLabel, quantityWords } from './labels';
+  import { escapeHtml, htmlPlain, mathText, nodeName, qLabel } from './labels';
   import HintLine from './HintLine.svelte';
   import type { RowHint } from './hints';
   import { isNarrow } from './narrow';
   import PartForm from './PartForm.svelte';
   import {
-    addComponent,
     addTransistor,
     blockFields,
-    endFields,
-    endsOf,
     freeName,
     nodeFields,
     nodeOf,
-    setElement,
     setTransistor,
     transistorFields,
   } from './partforms';
   import QuantityPicker from './QuantityPicker.svelte';
   import RangeFields from './RangeFields.svelte';
   import Requirements from './Requirements.svelte';
+  import { withLimit } from './otherfits';
   import { notesText } from './rownotes';
-  import { setByOptions } from './setbyoptions';
+  import { nameInRow, setByList } from './setbyoptions';
   import SimplifiedCircuit from './SimplifiedCircuit.svelte';
   import OtherFingers from './OtherFingers.svelte';
+  import OtherTransistor from './OtherTransistor.svelte';
   import OutsideRows from './OutsideRows.svelte';
   import { insertName, isLineOpen } from './typedline';
-  import { inList } from './viewernames';
   import TransistorMisses, { type TransistorFinding } from './TransistorMisses.svelte';
   import UndoButton from './UndoButton.svelte';
   import Voltages, { type Effects } from './Voltages.svelte';
@@ -73,6 +64,7 @@
     stated,
     devices,
     deviceOf,
+    tableOf,
     onGo,
     onCurves,
     before,
@@ -99,6 +91,8 @@
     devices: readonly DeviceOption[];
     /** The device that a transistor names. */
     deviceOf: DeviceLookup;
+    /** The table of a transistor, by the name of the transistor. */
+    tableOf?: (transistor: string) => AnyTable | undefined;
     /** Brings a field into view and puts the cursor in it. */
     onGo: (id: string) => void;
     /** Shows a transistor on the curves of its table. */
@@ -348,15 +342,6 @@
     make(sheetFile.untie(pair, indices));
     void focusField(idOf(['transistors', indices[0], 'L']));
   }
-
-  const optionsFor = (row: TransistorRow, quantity: string) => () =>
-    setByOptions(pair, row, quantity).map((o) => ({
-      value: o.quantity,
-      label: o.quantity,
-      nameHtml: quantityWords(o.quantity),
-      meaning: inList(quantityLabel(o.quantity.toLowerCase())),
-      unavailableHtml: o.givenHtml,
-    }));
 </script>
 
 {#snippet message(id: string)}{@const wrong = rows.messages.get(id)}{#if wrong}<FileMessage
@@ -397,17 +382,17 @@
         }}
       />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span
         >{/if}<ErrorMark mark={found?.mark} about={htmlPlain(view.labelHtml)} /></span
-    ><FieldNote
-      {view}
-      note={rows.notes.get(view.id)}
-      giver={values.giverOf(view)}
-      aboutHtml={options.aboutHtml}
-      {onGo}
-      >{#if view.param !== undefined}{@render searched?.(
-          view.param,
-          view.labelHtml,
-        )}{/if}</FieldNote
-    ></span
+    >{#if !limitEnd(view)}<FieldNote
+        {view}
+        note={rows.notes.get(view.id)}
+        giver={values.giverOf(view)}
+        aboutHtml={options.aboutHtml}
+        {onGo}
+        >{#if view.param !== undefined}{@render searched?.(
+            view.param,
+            view.labelHtml,
+          )}{/if}</FieldNote
+      >{/if}</span
   >
 {/snippet}
 
@@ -475,6 +460,7 @@
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
   {@const fingers = values.fingersFor(row.name)}
+  {@const fits = values.fits.get(row.name)}
   {@const first = SHOWN.find((q) => hasList(valueFor(`${row.name}.${q}`)))}
   <div class="row trow" data-row={id} data-is-picked={isPicked(id) || undefined}>
     <span class="who"
@@ -538,10 +524,11 @@
         <span class="by">
           <QuantityPicker
             value={quantity}
-            shownHtml={quantityWords(quantity)}
+            shownHtml={nameInRow(row, quantity)}
             heading="What sets {row.name}, beside L"
             hasCustom={false}
-            options={optionsFor(row, quantity)}
+            hasFilter
+            options={() => setByList(pair, row, quantity, tableOf?.(row.name))}
             onPick={(to) => {
               if (to === quantity) return;
               host.pick(row.index, quantity, to);
@@ -574,6 +561,21 @@
     {#if row.finger?.field}{@render below(row.finger.field.id)}{/if}
     {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
     {#each row.setBy as { field: view } (view.id)}{@render under(view, true)}{/each}
+    {#each row.limits as { quantity, range } (quantity)}<div
+        class="below between underfield"
+        data-range
+      >
+        <span>{@html nameInRow(row, quantity)}</span>
+        <RangeFields
+          {host}
+          {range}
+          end={oneEndOf(range)}
+          miss={values.missOf({ found: `${row.name}.${quantity}` })}
+          hasUnit={quantity !== GM_ID}
+          {field}
+        />
+      </div>
+      {@render below(range.min.id)}{@render below(range.max.id)}{/each}
     {#if row.width?.factor}{@render under(row.width.factor, true)}{/if}
     {@render below(
       idOf([...row.path, 'W']),
@@ -600,6 +602,18 @@
       {@render whenOpen(id)}
     {/if}
   </div>
+  {#each fits?.others ?? [] as other, i (i)}<div
+      class="row trow other"
+      data-also-fits-of={row.name}
+    >
+      <OtherTransistor
+        {other}
+        list={i ? undefined : fits!.list}
+        isUnderGmId={row.setBy.length === 1 && row.setBy[0].quantity === GM_ID}
+        shown={SHOWN}
+        onTake={() => make(withLimit(pair, row.path, other.limit!))}
+      />
+    </div>{/each}
 {/snippet}
 
 <!-- The message of a row or a field, on a line of its own under the row. Units that don't fit are a
@@ -644,15 +658,21 @@
       <HintLine hint={own} {onFeedback} onInPlace={(typed) => typeInPlace(own, typed)} />
     </div>{/if}{/snippet}
 
-<!-- Under the row of a field: its range, whose empty ends mean `ends`, and its message. -->
+<!-- Under the row of a field: its range, whose empty ends mean `ends`, and its message. What gives the value stands
+     beside a limit. -->
 {#snippet under(view: FieldView, isUnderField = false, ends: readonly string[] = [])}
   {@const { id, range, param } = view}
+  {@const end = limitEnd(view)}
+  {@const note = end && rows.notes.get(id)}
   {#if range}<div class="below between" class:underfield={isUnderField} data-range>
+      {#if note}<FieldNote {view} {note} {onGo} /> ·{/if}
       <RangeFields
         {host}
-        {view}
+        {range}
+        {end}
         miss={values.missOf(view)}
         {ends}
+        hasUnit={view.path.at(-1) !== GM_ID}
         {field}
         onFocusOpener={(to) => element('data-opens', to)?.focus()}
       />
@@ -947,64 +967,23 @@
         {/each}
       </section>
       <section aria-label="Components">
-        <h3>
-          Components
-          <button
-            type="button"
-            class="link"
-            data-opens="elements"
-            onclick={() => (editing = 'elements')}>+ component</button
-          >
-        </h3>
-        {#each rows.components as row (idOf(row.path))}
-          {@const id = idOf(row.path)}
-          <div class="row crow" data-row={id} data-is-picked={isPicked(id) || undefined}>
-            {@render nameButton(id, escapeHtml(row.name), 'Rename, connect or remove', row.name)}
-            {#if row.field}{@render field(row.field)}{:else}<span class="gives">not supported</span
-              >{/if}
-            <span class="gives">{row.between}</span>
-            {#if row.field}{@render under(row.field)}{/if}
-            {@render below(id)}
-            {#if editing === id}
-              <div class="below">
-                <PartForm
-                  label={row.name}
-                  fields={[
-                    { key: 'name', label: 'name', value: row.name },
-                    ...(row.field ? endFields(endsOf(file, row.path)) : []),
-                  ]}
-                  {nodes}
-                  onSet={(key, text) => make(setElement(pair, row.path, row.name, key, text))}
-                  onRemove={() => removePart(row.path)}
-                  onClose={close}
-                />
-              </div>
-              {@render whenOpen(id)}
-            {/if}
-          </div>
-        {/each}
-        {#if editing === 'elements'}
-          <PartForm
-            label="New component"
-            fields={[
-              { key: 'name', label: 'name', value: freeName(file, 'R') },
-              { key: 'kind', label: 'kind', value: 'R', options: ELEMENT_WORDS },
-              ...endFields(['', GROUND]),
-              {
-                key: 'place',
-                label: 'it is',
-                value: 'inside',
-                options: [
-                  ['inside', 'in the circuit'],
-                  ['outside', 'outside the circuit'],
-                ],
-              },
-            ]}
-            {nodes}
-            onAdd={(texts) => make(addComponent(pair, texts))}
-            onClose={close}
-          />
-        {/if}
+        <ComponentRows
+          {pair}
+          {file}
+          {rows}
+          {nodes}
+          {editing}
+          {isPicked}
+          {field}
+          {under}
+          {below}
+          {whenOpen}
+          {nameButton}
+          onChange={make}
+          onEdit={(id) => (editing = id)}
+          onClose={close}
+          onRemove={removePart}
+        />
       </section>
     </div>
 
@@ -1161,7 +1140,7 @@
   }
   /* Under the canvas stands only the row of the part that was clicked. A transistor comes with those that
      it shares its sizes with. */
-  .canvas h3,
+  .canvas section :global(h3),
   .canvas section:not(:has(:global([data-is-picked]))),
   .canvas .group:not(:has([data-is-picked])),
   .canvas :global(.row[data-row]:not(.trow, [data-is-picked])) {
@@ -1316,9 +1295,6 @@
   .nrow {
     grid-template-columns: minmax(3rem, 1fr) minmax(4.5rem, auto) minmax(4rem, 1fr);
   }
-  .crow {
-    grid-template-columns: minmax(3rem, 1fr) minmax(7rem, auto) minmax(5rem, 1.5fr);
-  }
   .brow {
     grid-template-columns: minmax(6rem, 1fr) 2fr;
   }
@@ -1328,6 +1304,10 @@
   }
   .trow .below {
     grid-column: 2 / -1;
+  }
+  /* Another transistor belongs to the row over it. */
+  .row + .other {
+    border-top: 0;
   }
   .near {
     margin: 0 0 var(--s-1);

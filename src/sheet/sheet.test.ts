@@ -1357,9 +1357,11 @@ describe('bias declared in the givens (vds/vsb)', () => {
     expect(m1Of(res).sizing?.ok).toBe(true);
     expect(res.warnings).toEqual([
       {
-        rule: 'sheet-transistor',
-        severity: 'warning',
-        message: expect.stringMatching(/gives gm\/ID = 20\u00a01\/V at 3 gate voltages/),
+        rule: 'sheet-other-value',
+        severity: 'info',
+        message: expect.stringMatching(
+          /3 transistors have gm_id = 20\u00a0\/V and id = 10\u00a0µA\. The one with the smallest current × area is used\./,
+        ),
         location: 'M1',
       },
     ]);
@@ -1959,7 +1961,7 @@ describe('a device is sized only on a table that carries what its givens use', (
         const loadOnly = highEnd(0);
         expect(loadOnly.verdict?.verdict).toBe('undetermined');
         expect(loadOnly.error).toMatch(
-          /^Transistor load\.M1 asks for a drain current of 20\u00a0mA\. The table holds drain currents from/,
+          /^I_D of transistor load\.M1 is 20\u00a0mA\. At L = .+ and this W the table has at most /,
         );
         const both = highEnd(0.3);
         expect(both.verdict?.verdict).toBe('undetermined');

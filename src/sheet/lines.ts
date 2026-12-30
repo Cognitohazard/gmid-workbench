@@ -5,8 +5,8 @@
 // Pure: zero DOM.
 
 import { fingerWidthOf } from '../finger';
+import { derivedFrom } from '../derive';
 import type { DeviceTable } from '../types';
-import { BINDABLE } from '../device';
 import { FINGERS, PER_WIDTH_KEYS } from '../namespace';
 import {
   DEVICE_NAMES,
@@ -16,6 +16,7 @@ import {
   joinProvide,
   regionRequirement,
   type AgainstPath,
+  sizedFrom,
   type DeviceNodes,
   type Region,
   type SetsGate,
@@ -111,9 +112,12 @@ export interface TransistorLine {
    *  second placement of or, in a second copy of a block, the one of the first. `states` then says only
    *  that. */
   readonly placed?: string;
-  /** Each statement, by the quantity it is about: `L`, `id`, `gm_id`, `vds` and the others of
-   *  GIVENS_KEYS. */
+  /** Each statement, by the quantity it is about: `L`, `vds`, `vsb`, and at most two that set the
+   *  transistor (sizedFrom). */
   readonly states: Readonly<Record<string, Statement | undefined>>;
+  /** The two quantities that the file states here and that the circuit has to meet in their place, because several gate
+   *  voltages can give both (withPointsRead). */
+  readonly met?: readonly string[];
 }
 
 /** What was found of a switch that is off. It leaks what its table gives, but it doesn't hold a node. */
@@ -133,9 +137,9 @@ export interface OffSwitch {
   };
 }
 
-/** Whether a quantity that a transistor states comes from its current alone, such as its gm or its gm/ID. */
-export const needsCurrent = (quantity: string): boolean =>
-  quantity !== 'W' && quantity !== 'vgs' && BINDABLE.some((q) => q === quantity);
+/** Whether a quantity comes from the current of a transistor, such as its gm or its gm/ID. Without a current it is zero
+ *  or has no value. The on-resistance and the capacitances don't need one. */
+export const needsCurrent = derivedFrom(['id', 'gm', 'gmb', 'dgm', 'd2gm']);
 
 /**
  * Whether a transistor can stand in the circuit without a current. One with its gate on its drain conducts, and so
@@ -674,9 +678,19 @@ export function leastHeadroomsIn(
 export type PartWord = 'transistor' | 'block';
 export const partWord = (part: Member): PartWord => (isLine(part) ? 'transistor' : 'block');
 
+/** The quantities that the line of a transistor sets it by. */
+export const lineSizedFrom = ({ states }: Pick<TransistorLine, 'states'>): string[] =>
+  sizedFrom(Object.keys(states).filter((q) => states[q] !== undefined));
+
+/** The current that the line of a transistor states: its I_D, or its gm over its gm/ID. */
+export function statedCurrent({ states }: TransistorLine): Statement | undefined {
+  const { id, gm, gm_id } = states;
+  if (id || !gm || !gm_id || gm.at !== gm_id.at) return id;
+  return { ...gm, expr: `(${gm.expr})/(${gm_id.expr})` };
+}
+
 /** Whether the circuit gives what the line of a transistor leaves out. */
-export const isOpenLine = (line: TransistorLine): boolean =>
-  BINDABLE.filter((k) => line.states[k] !== undefined).length < 2;
+export const isOpenLine = (line: TransistorLine): boolean => lineSizedFrom(line).length < 2;
 
 /** What a sheet sets for values of one of its members. It sets none for those of a transistor. */
 export const valuesSet = (member: Member): Readonly<Record<string, string>> =>

@@ -7,14 +7,13 @@
 // from the same order (report.ts). Pure; zero DOM.
 
 import { namesOf, nodeCapacitanceName, nodeVoltageName } from '../expr';
-import { compileExpr, DERIVED_FORMS } from '../derive';
-import { BINDABLE } from '../device';
+import { compileExpr, DERIVED_FORMS, widthInvariant } from '../derive';
 import type { CompiledExpr, Scope } from '../types';
 import type { Circuit, CircuitLevel } from './circuit';
 import { flatCircuit, nodesIn } from './flat';
 import { isLine, namesProvided, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
-import { idOf, widthInvariant, type NameMeaning } from './meaning';
+import { idOf, type NameMeaning } from './meaning';
 import { blockPath } from './types';
 import {
   tarjan,
@@ -35,7 +34,9 @@ import {
   type TransistorInput,
 } from './transistor';
 import {
+  SIZING_QUANTITIES,
   engineSolved,
+  gateId,
   isConstantName,
   joinProvide,
   type CurrentPath,
@@ -149,7 +150,7 @@ const partOf = (name: string): 'point' | 'size' => (widthInvariant(name) ? 'poin
  *  names. The point reads none about its scale, except on a line that states nothing else to place it:
  *  the ratio of the two that it does bind then does. */
 function statedFor(part: 'whole' | 'point' | 'size', stated: readonly string[]): readonly string[] {
-  const binds = (n: string): boolean => (BINDABLE as readonly string[]).includes(n);
+  const binds = (n: string): boolean => SIZING_QUANTITIES.includes(n);
   const places = (n: string): boolean => n === 'id_w' || (binds(n) && widthInvariant(n));
   return part === 'point' && stated.some(places)
     ? stated.filter((n) => !binds(n) || widthInvariant(n))
@@ -268,7 +269,8 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
     const id = `${part}:${level}`;
     if (!steps.has(id)) {
       const of = states.get(level) ?? new Map<string, number>();
-      const given = [...(gives.get(level) ?? [])];
+      // A current that the sheet gives beside the two quantities that set a transistor has a step of its own.
+      const given = [...(gives.get(level) ?? [])].filter(([n]) => !steps.has(`d:${level}${n}`));
       steps.set(id, {
         kind: 'transistor',
         part,
@@ -290,7 +292,7 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
   /** The step that gives a quantity, with the transistors of `split` in two steps. */
   const giver = (id: string, split: ReadonlySet<string>): string => {
     const u = kind.get(id);
-    if (u?.kind !== 'device') return id;
+    if (u?.kind !== 'device' || steps.has(id)) return id;
     const name = u.name.slice(u.level.length);
     if (!split.has(u.level)) return `whole:${u.level}`;
     return states.get(u.level)?.has(name)
@@ -401,6 +403,9 @@ function sumOf(src: string, terms: readonly Term[]): Reading {
 export interface Held {
   /** Params held at given values, by path, whatever gives them otherwise. */
   readonly imposed?: Readonly<Record<string, number>>;
+  /** The gate voltage that a transistor is taken near, by its path (gateId), where several have what its line states.
+   *  One of `imposed` counts too. */
+  readonly gates?: Readonly<Record<string, number>>;
   /** Quantities that are not calculated, by their ids: the check before the calculation withholds
    *  them. A transistor is withheld with its width, and its operating point with its gate voltage. */
   readonly withheld?: ReadonlySet<string>;
@@ -737,7 +742,8 @@ export class Calculation {
     stated: Stated,
     property?: ChangedProperty,
   ): TransistorInput {
-    const { unresolved } = this.held;
+    const { unresolved, gates, imposed } = this.held;
+    const near = own(gates, gateId(path)) ?? own(imposed, gateId(path));
     return {
       device: blockPath(path),
       table,
@@ -746,6 +752,7 @@ export class Calculation {
       bySimplification,
       isUnwired: this.circuit.tree.refused,
       isIdle: this.idle.has(path),
+      ...(near === undefined ? {} : { near }),
       ...(names ? { columns: names.columns } : {}),
       ...(property?.level === path ? { property } : {}),
       ...(!table && unresolved ? { unresolved } : {}),

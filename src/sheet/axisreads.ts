@@ -83,12 +83,7 @@ export interface TypedOutside {
   readonly quantity: string;
   readonly value: number;
   /** The transistors that read it outside their tables, each with the range that its table holds. */
-  readonly reads: readonly {
-    readonly device: string;
-    readonly held: readonly [number, number];
-    /** The length that `held` is for, over every voltage of the table (OutsideTable.L). */
-    readonly L?: number;
-  }[];
+  readonly reads: readonly Omit<OutsideTable, 'quantity' | 'asked'>[];
   /** The range that all those tables hold; absent where they share no value. */
   readonly held?: readonly [number, number];
   /** For a length typed without its prefix: the length that was meant, which all of them hold. */
@@ -103,24 +98,20 @@ export interface TypedOutside {
 export function typedOutside(doc: LinedSheet, res: TreeReports): TypedOutside[] {
   const tree = treeOf(doc);
   const found = new Map<string, TypedOutside>();
-  const read = (lv: Level, o: OutsideTable): void => {
-    const by = setterOf(tree, lv, o.quantity).typed;
+  const read = (lv: Level, { quantity, asked, device, ...reach }: OutsideTable): void => {
+    const by = setterOf(tree, lv, quantity).typed;
     if (!by) return;
-    const id = `${by.at.path}${by.param} ${o.quantity}`;
-    const { held: ofTable, L } = o;
-    const reads = [
-      ...(found.get(id)?.reads ?? []),
-      { device: o.device, held: ofTable, ...(L === undefined ? {} : { L }) },
-    ];
+    const id = `${by.at.path}${by.param} ${quantity}`;
+    const reads = [...(found.get(id)?.reads ?? []), { ...reach, device }];
     const lo = Math.max(...reads.map((r) => r.held[0]));
     const hi = Math.min(...reads.map((r) => r.held[1]));
     const held = lo <= hi ? ([lo, hi] as const) : undefined;
-    const meant = held && o.quantity === 'l' ? meantLength(o.asked, held) : undefined;
+    const meant = held && quantity === 'l' ? meantLength(asked, held) : undefined;
     found.set(id, {
       path: chainOf(by.at).map((m) => m.name),
       param: by.param,
-      quantity: o.quantity,
-      value: o.asked,
+      quantity,
+      value: asked,
       reads,
       ...(held ? { held } : {}),
       ...(meant !== undefined ? { meant } : {}),

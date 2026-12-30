@@ -146,8 +146,11 @@ describe('the hint after a search without a solution', () => {
     expect(missOf(at(1.3, 'V(in) - 1'), 'V(s)')).toMatchObject({ fixText: 'Lower gm/ID of M1.' });
   });
 
-  it('leaves out a W beside a typed gm, because a wider transistor can carry less', () => {
-    const at = { input: 'find', W: 4e-6, gm: 1e-4 };
+  it.each([
+    ['gm', { gm: 1e-4 }],
+    ['gds', { gds: 1e-6 }],
+  ])('leaves out a W beside a typed %s, because a wider transistor can carry less', (_, other) => {
+    const at = { input: 'find', W: 4e-6, ...other };
     const miss = missOf(circuit('n', 'out in gnd gnd', at, source('vdd', 'out', 2e-5)), 'V(out)');
     expect(miss?.kind).toBe('no-solution');
     expect(miss?.fixText).toBeUndefined();
