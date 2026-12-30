@@ -106,8 +106,7 @@ function storedIn({ top, levels }: Circuit, { id }: Unknown, [lo, hi]: Range): n
  * the stored lengths first. Where the number of solutions whose line lies above its target differs between two
  * neighbours, it looks for the length between them where the line holds. This can miss two lengths between two
  * neighbours. If it finds none, it reads another line in place of the first one, because the number of solutions
- * without that line can differ. Outside the ranges that the designer accepts, it reads only the first line, because
- * no design there is compliant. It never shows that there is no length.
+ * without that line can differ. It never shows that there is no length.
  */
 export function valuesAtLengths(
   ctx: SolveContext,
@@ -115,7 +114,6 @@ export function valuesAtLengths(
   names: readonly string[],
   later: readonly string[],
   ranges: SearchRanges,
-  isAccepted: boolean,
 ): FoundAtLengths | NoConditions {
   const members = names.map((name) => ctx.unknowns.get(name)!);
   let first: FoundAtLengths | NoConditions | undefined;
@@ -123,7 +121,6 @@ export function valuesAtLengths(
     const found = valuesFrom(ctx, u, names, later, ranges, line, !first);
     if (!('why' in found) && found.points.length) return found;
     first ??= found;
-    if (!isAccepted) break;
   }
   return first ?? { why: `no line gives ${u.id}` };
 }
