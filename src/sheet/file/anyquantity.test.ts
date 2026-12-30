@@ -151,6 +151,39 @@ describe('another transistor that fits', () => {
     });
   });
 
+  describe('for a cascode whose current is found after the voltage at its source', () => {
+    /** M2 sets V(x) by its gm/ID, and the current of M1 follows from V(y), which is found after V(x). */
+    const cascode = (most: number) => {
+      const wide = { g: 'in', L: 1e-6, W: 1e-6 };
+      const file: Partial<FileSheet> = {
+        imposed: { d: 1.5, in: 0.8, g_M2: 1 },
+        checks: [{ id: 'most', kind: 'critical', lhs: 'M1.id', op: '<=', rhs: most }],
+      };
+      const transistors = [
+        line('M3', { ...wide, d: 'y' }),
+        line('M1', { ...wide, d: 'x', s: 'y', b: 'y' }),
+        line('M2', { d: 'd', s: 'x', b: 'x', L: 0.18e-6, gm_id: 20 }),
+      ];
+      return run(file, transistors, folded, READ);
+    };
+    const read = cascode(1e-3);
+
+    it('is wider than the one that is used', () => {
+      const { sizing, values } = read.transistors!.find((t) => t.name === 'M2')!;
+      const others = sizing!.others!.values.map((o) => o.devices!.find((d) => d.device === 'M2')!);
+      expect(read.verdict!.verdict).toBe('compliant');
+      expect(values!.vgs).toBeCloseTo(0.433, 3);
+      expect(others).toHaveLength(2);
+      for (const other of others) expect(other.values.W).toBeGreaterThan(5 * values!.W);
+    });
+
+    it('does not change V(x) where a requirement fails with each of them', () => {
+      const { verdict, values } = cascode(1e-7);
+      expect(verdict!.verdict).toBe('non-compliant');
+      expect(values['V(x)']).toBe(read.values['V(x)']);
+    });
+  });
+
   describe('for a result that sets a gate voltage', () => {
     const GBW = { name: 'GBW', expr: 'M1.gm/(2*pi*(20f + M1.cgg))', unit: 'Hz' };
     const at = (gbw: number, limits?: FileDesign['values']) =>

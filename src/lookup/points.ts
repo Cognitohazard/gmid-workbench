@@ -307,19 +307,22 @@ function ratioCurve(table: DeviceTable, slice: LengthSlice, stated: readonly Sta
 
 /**
  * The gate voltage of every transistor of length `L` that has the two stated values, the one with the smallest current
- * times width first. One of the two has to grow with the width.
+ * times width first. One of the two has to grow with the width. It gives the width of each, unless `width` names
+ * another quantity that does: with a fixed current the smallest width comes first, and with a fixed width the smallest
+ * current.
  *
  * Fails closed: where the table has no such transistor, with the ends of what it reaches, and where it cannot calculate
  * one of the quantities.
  */
-export function gateVoltages(table: DeviceTable, L: number, stated: readonly Stated[]): number[] {
+export function gateVoltages(
+  table: DeviceTable,
+  L: number,
+  stated: readonly Stated[],
+  width = givesWidth(stated.map(([q]) => q))!,
+): number[] {
   operatingPointAxis(table.grid, 'inverse lookup', `find ${stated.map(([q]) => q).join(' and ')}`);
   const slice = lengthSlice(table, L);
-  const { a, b, valueA, valueB, grows, power, first, scale, curve } = ratioCurve(
-    table,
-    slice,
-    stated,
-  );
+  const { a, b, valueA, valueB, power, first, scale, curve } = ratioCurve(table, slice, stated);
   const x = valueB / scale;
   const ends = endsOf(curve);
   const [lo, hi] = ends.map((i) => curve[i]);
@@ -358,9 +361,10 @@ export function gateVoltages(table: DeviceTable, L: number, stated: readonly Sta
   }
   if (found.length > 1) {
     const id = quantityCurve(table, slice, 'id');
-    // The current and the width both grow with the copies of the table's transistor.
+    const fixed = width === 'W' ? undefined : quantityCurve(table, slice, width);
+    // The current and the width both grow with the copies of the table's transistor that give one value of `width`.
     const copies = (at: Place): number =>
-      first ? (valueA / valueAt(first, at)) ** (1 / grows) : 1;
+      fixed ? Math.abs(valueAt(fixed, at)) ** (-1 / widthPower(width)!) : 1;
     const size = new Map(found.map((at) => [at, valueAt(id, at) * copies(at) ** 2]));
     found.sort((p, q) => size.get(p)! - size.get(q)!);
   }

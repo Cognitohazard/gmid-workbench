@@ -384,6 +384,19 @@ describe('gm/ID that several gate voltages give', () => {
       expect(lookup(folded, { l: L, vgs }, ['gm_id']).values.gm_id).toBeCloseTo(20, 0);
     // Below the dip, one gate voltage gives a gm/ID.
     expect(at(15)).toHaveLength(1);
+    // The narrowest one is first for a fixed current, and the one with the smallest current for a fixed width.
+    const beside = (width?: string): number[] =>
+      gateVoltages(
+        folded,
+        L,
+        [
+          ['gm_id', 20],
+          ['W', 1e-6],
+        ],
+        width,
+      );
+    expect(beside('id')).toEqual(at(20));
+    expect(beside()).toEqual([...at(20)].reverse());
   });
 
   it('past the turn is read at the far smaller current that gives it, and says how far', () => {
