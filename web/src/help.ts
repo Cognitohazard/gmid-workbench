@@ -234,9 +234,6 @@ export const NO_POINT_TITLE =
 /** What the panel says before the engine has given a verdict for the sheet. */
 export const NOT_YET = 'The engine has not calculated this sheet yet.';
 
-/** What the panel says under a run that did not complete, above the values it calculated. */
-export const PARTIAL_VALUES = `The run is not complete. Some values below are ${VERDICT_WORDS['not-calculated']}.`;
-
 /** The topology picker's per-sheet search bounds, as Settings shows them beside the solver's. */
 export const PICKER_BUDGET_HELP: Readonly<
   Record<'msBudget' | 'evalBudget', { label: string; unit: string; text: string; floor: number }>

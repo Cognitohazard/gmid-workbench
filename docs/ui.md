@@ -457,6 +457,13 @@ The line shows a table error only where it is larger than the margin, because th
 decide the check. The row shows every other mark. On a narrow panel, the line
 breaks at a dot, so a value stays beside its name. A value that is wider than the panel wraps.
 
+**What only follows from another finding says nothing.** Where the tool finds no voltage for a node, the
+values, transistors and requirements that need this voltage have no numbers. Only the node has a reason. Each
+missing number is a hatch, and a press on it says what it waits for. A corner that waits for the design point
+reads `— not calculated`, because the design point gives the reason. The copied results have no hatch, so one
+line names what has no number, for example `# not calculated: V(tail), Gm, M1.W, M1.id`. A transistor or a
+block without any number has only its name there.
+
 If a corner is undetermined and nothing fails, the line names the corner and gives its reason. One
 open corner leaves the verdict undetermined. For a device that has no table at a condition, the reason
 is short, for example `no table of pch there`. Only the first corner shows. The others open from
@@ -1598,10 +1605,9 @@ corner of a condition, the reason stands once, after the name of the condition (
 there are unknown. The chips, the count and the corner table all read the verdict of the point
 (`shownAs` in `verdict.ts`).
 
-A corner without a verdict shows the mark `—` and says what it waits for. For example, when a voltage
-of the sheet is classed `assumed`, the design point is undetermined and each corner of the operating
-range is not calculated. The count then reads `1 undetermined · 4 not calculated`, so the one place
-that needs a fix stands out.
+A corner without a verdict reads `— not calculated`. For example, when a voltage of the sheet is classed
+`assumed`, the design point is undetermined and each corner of the operating range is not calculated. The
+count then reads `1 undetermined · 4 not calculated`, so the one place that needs a fix stands out.
 
 An advisory requirement never changes the verdict of a corner. If one fails at a corner, the chip
 says so after its verdict, as in `✓ compliant · ✗ 1 target missed` (`advisoryFails` in
@@ -3074,9 +3080,8 @@ trial that came furthest. The advice to load a larger table stands only where th
 at the end of a table and little is missing there.
 
 A list of findings holds only the findings that stand on their own. A value that is not calculated
-because another item failed is not a finding. One line for each failed item says how many values,
-requirements and transistors wait on it, and each of these says what it waits on. The verdict
-sentence starts from the item that the others follow from.
+because another item failed [is not a finding](#the-checks-and-the-verdict). The verdict sentence starts
+from the item that the others follow from.
 
 The banner of the sheet panel leaves out each finding that the verdict line and its `why` tell
 in full (`toldFindings` in `resultNotes.svelte.ts`). It matches a finding by the text of the failed item
@@ -3089,9 +3094,8 @@ transistor has no size stays out of the banner too, if the note under its row gi
 
 Typed values that contradict each other are told in full under the line of the top sheet, because they
 can be in different blocks. A search that found no value then stands with the notes under `Details`, and
-not in the banner (`provedByKnown`). No search can succeed there, so what it says to change would not help.
-A design with no operating point is proved, so its `why` does not say that the run is not complete. A value that is
-typed in the row of a transistor has the name of its field in the line, for example `ID of M1`.
+not in the banner (`provedByKnown`). No search can succeed there, so what it says to change would not help. A
+value that is typed in the row of a transistor has the name of its field in the line, for example `ID of M1`.
 
 An ideal current source that needs less than 0 V across it has no row that shows this. So the line gives the
 reason itself, for example `The source iref would need less than 0 V across it.` Its `why` names the

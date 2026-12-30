@@ -81,7 +81,6 @@ import {
   structureProblems,
   t,
   validationText,
-  waitingLines,
   withheldClause,
 } from './describe';
 import {
@@ -1633,7 +1632,6 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-collision': 'never-an-error',
   'sheet-find': 'covered',
   'sheet-eval': 'never-an-error',
-  'sheet-follow-on': 'never-an-error',
   'sheet-ideal-bias': 'never-an-error',
   'sheet-typed-read': 'never-an-error',
   'sheet-kept-number': 'never-an-error',
@@ -2014,8 +2012,7 @@ export function inSheetNames(sheet: LinedSheet, warnings: readonly QAWarning[]):
  * One evaluation with what resolving and validating its sheet found (`pre`), as both seams that
  * run a sheet report it (runSheet, and a condition run). Its warnings are the validation findings,
  * less those the evaluation repeats, then the evaluation's, less those that follow from another
- * (standingFindings); ahead of them, one line for each failed item that others wait on, with how
- * many do. The wiring check's verdict counts the netlist's structural problems (a misspelt wire, a
+ * (standingFindings). The wiring check's verdict counts the netlist's structural problems (a misspelt wire, a
  * short, a level that may not be held) as findings, since they belong to that verdict as much as
  * what the walk found. A walk that did not run stays not-evaluated, with the structural findings
  * counted. `items` is the run's final list, validation's findings included.
@@ -2042,15 +2039,7 @@ export function withValidation(
   const noWidth = widthsNotChecked(res);
   return {
     ...res,
-    warnings: inSheetNames(sheet, [
-      ...waitingLines(items).map((l): QAWarning => ({
-        rule: 'sheet-follow-on',
-        severity: 'info',
-        message: lineText(l),
-        location: '',
-      })),
-      ...standingFindings(sheet, items, res.warnings, pre),
-    ]),
+    warnings: inSheetNames(sheet, standingFindings(sheet, items, res.warnings, pre)),
     ...(nodes ? { nodes } : {}),
     ...(notChecked.length ? { unitsNotChecked: notChecked } : {}),
     ...(noWidth ? { widthsNotChecked: noWidth } : {}),

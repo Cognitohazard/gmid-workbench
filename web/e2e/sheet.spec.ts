@@ -548,7 +548,9 @@ test('operating range: each end has a chip with its verdict, and an end without 
 
 test('operating range: an end is not calculated while the design has no answer to hold', async ({
   page,
+  context,
 }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await loadDemoPair(page);
   await addSheet(page, '5T OTA');
@@ -564,12 +566,15 @@ test('operating range: an end is not calculated while the design has no answer t
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'undetermined');
   for (const i of [0, 1]) {
     await expect(chips.nth(i)).toHaveAttribute('data-verdict', 'not-calculated');
-    await expect(chips.nth(i)).toContainText('range end is not calculated');
-    await expect(chips.nth(i)).not.toContainText('✗');
+    await expect(chips.nth(i)).toHaveText(/^\s*— not calculated\s+·\s+CM_dc\s=\s[\d.]+\sV\s*$/);
   }
   await expect(sp.locator('[data-compliance]')).toHaveText(
     '0 of 3 corners decided · 1 undetermined · 2 not calculated',
   );
+  // The screen has a hatch where a number is missing. The copied results name what has none.
+  await copyResults(sp);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toMatch(/^# not calculated: .*V\(tail\), .*ldr\.W, ldr\.id, inr/m);
 
   // The ends are calculated again once the design has an answer.
   await typeValue(sp, 'V(vinp)', '1.1');

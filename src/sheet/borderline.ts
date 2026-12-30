@@ -41,10 +41,10 @@ import { failedItems } from './verdict';
 /** The table errors at one point of a result: its design point, or the range end `end`. */
 export type ErrorsOfPoint = (point: PointRun, end?: string) => PointTableErrors | undefined;
 
-/** The errors of a point of a design, which is held only where a point asks for them. */
+/** The errors of what misses at a point of a design, which is held only where a point asks for them. */
 export function errorsOfDesign(hold: () => HeldDesign): ErrorsOfPoint {
   let design: HeldDesign | undefined;
-  return (point) => errorsAt((design ??= hold()), point);
+  return (point) => errorsAt((design ??= hold()), point, { ofMisses: true });
 }
 
 /**

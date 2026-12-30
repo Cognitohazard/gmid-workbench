@@ -856,8 +856,10 @@ class Writer {
     const reads = this.#unknownIn(r);
     const of = (at: Reading): Tilted => {
       const [left, right] = this.#sidesOf(r, at);
-      // The quotient of two positive values is closer to a straight line than their difference.
-      return left.value[0] > 0 && right.value[0] > 0
+      // The quotient of two positive values is closer to a straight line than their difference. The middle of a range
+      // takes the form that the whole range has, because the slopes over the range are those of that form.
+      const sides = at.around ? this.#sidesOf(r, at.around) : [left, right];
+      return sides.every(({ value }) => value[0] > 0)
         ? sum(ln(left), minus(ln(right)))
         : sum(left, minus(right));
     };

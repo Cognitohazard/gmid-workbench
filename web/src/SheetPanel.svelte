@@ -210,7 +210,7 @@
     values: () => values,
   });
   const { labelOf, sizedWords, unitOf } = words;
-  const { endName, pointLines, headroomAt, checkIdText } = words;
+  const { endName, pointLines, ownLines, headroomAt, checkIdText } = words;
   const { findWords, endNames, sizedDesign, missed } = $derived(words);
 
   const verdict = verdictWords({ bench: () => bench, files: host, calculation, tables, words });
@@ -977,14 +977,16 @@
     {/if}
   </div>
   <!-- A condition refused before the engine ran has no items to read: its refusal is said in the
-       words the run gives for it. A run that started and did not complete shows what it
-       calculated before it stopped, said as such. -->
+       words the run gives for it. -->
   {#if refRun && refRun.state === 'not-evaluated' && !refRun.result && closedIn(refRun, bench.isClosed).length < refRun.issues.length}
-    <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
-      {#each pointLines(refRun, refRun.points[0]) as l, k (k)}
-        <p class="sissue"><ItemLine line={l} {links} /></p>
-      {/each}
-    </div>
+    {@const refusal = ownLines(refRun, refRun.points[0])}
+    {#if refusal.length}
+      <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
+        {#each refusal as l, k (k)}
+          <p class="sissue"><ItemLine line={l} {links} /></p>
+        {/each}
+      </div>
+    {/if}
   {/if}
   <!-- A calculation that stopped is an action that failed, not a problem of the sheet: it has a
        banner of its own, before the sheet's warnings. -->
