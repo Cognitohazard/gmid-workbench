@@ -100,6 +100,13 @@ describe('a required value that a circuit of known sizes can not give', () => {
     expect(said.join()).toContain('KCL has no solution with V(mir) = V(tail).');
   });
 
+  it('can be a gm', () => {
+    const { verdict, said, line } = run(ota({ 'M5.gm': 0.1 }));
+    expect(verdict).toBe('non-compliant');
+    expect(line).toBe('no operating point with M5.gm = 0.1 S');
+    expect(said.join()).toContain('the lines of the sheet have no solution with M5.gm = 0.1 S.');
+  });
+
   it('says so in place of a search that has no range', () => {
     // V(tail) is between ground and V(out), and V(out) is at ground.
     const { verdict, failed, said } = run(ota({ 'V(out)': 0, 'M5.id': 2e-5 }, { imposed: PAIR }));
@@ -462,8 +469,13 @@ describe('the voltages that a proof goes through', () => {
 });
 
 describe('what the question does not decide', () => {
-  it('is a required gm that no voltage gives', () => {
-    const { verdict } = run(ota({ 'M5.gm': 0.1 }));
+  it('is a required gm that no voltage gives, where one voltage is searched by itself', () => {
+    const { verdict } = run({
+      imposed: { vdd: 1.8, in: 'find' },
+      transistors: [sized('M1', 'n', 'out in gnd gnd', 5e-6)],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 1e4 }],
+      required: { 'M1.gm': 0.1 },
+    });
     expect(verdict).toBe('undetermined');
   });
 });

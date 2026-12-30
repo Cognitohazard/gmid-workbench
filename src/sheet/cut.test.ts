@@ -239,6 +239,16 @@ describe('the solutions of sums that have to be zero', () => {
     expect({ isAll, isJump }).toEqual({ isAll: false, isJump: true });
   });
 
+  it('are not known where a value has no range, and the search still ends', () => {
+    const { found, isAll } = solved([NaN, NaN], 1, [
+      [
+        [1, x],
+        [-0.1, fixed(1)],
+      ],
+    ]);
+    expect({ found, isAll }).toEqual({ found: [], isAll: false });
+  });
+
   it('are not known where a sum is zero at every value of a range', () => {
     // Rounding still leaves a little of it at most of them.
     const flat = rising([0], (a) => (a < 0 ? a : a > 1 ? a - 1 : 1e-17 * Math.sin(1e7 * a)));

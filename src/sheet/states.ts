@@ -19,7 +19,7 @@ import type {
   AgainstPath,
   CurrentPath,
 } from './types';
-import type { ProofDirection, TableErrorReason } from './proof';
+import type { UntriedReason, ProofDirection, TableErrorReason } from './proof';
 import type { NoRoom } from './ranges';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
@@ -397,10 +397,6 @@ export interface SearchData {
    *  stretch, shown with the table checks it rests on, or not shown with the first reason (see
    *  noSolutionCause). Absent where the engine did not look. */
   readonly direction?: ProofDirection;
-  /** For the outer member of a pair found by a search inside a search: the inner member, which the
-   *  engine searched for at each trial value of this one, and whether the engine also searched the
-   *  pair with the roles swapped (`swapped`), which found nothing either. */
-  readonly nested?: { readonly inner: string; readonly swapped?: true };
   /** The required values that it has to agree with (heldIn). */
   readonly held?: readonly HeldValue[];
   /** For a node voltage of a circuit with fixed sizes: only output resistances hold it (isDrainsOnly). */
@@ -570,10 +566,7 @@ export const isInRegions = ({
 }: Pick<NoSolutionData, 'searched' | 'range' | 'direction'>): boolean => {
   if (!direction?.shown) return false;
   const [from, to] = range.wiring?.range ?? searched;
-  return (
-    direction.nested?.outside !== undefined ||
-    !!direction.outside?.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from))
-  );
+  return !!direction.outside?.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from));
 };
 /** The part of a range that reads as its end. */
 export const ALMOST_NONE = 1e-3;
@@ -581,10 +574,16 @@ export const ALMOST_NONE = 1e-3;
 /** Node voltages of a circuit with fixed sizes that depend on one another, and for which no values together satisfy
  *  Kirchhoff's current law. Every value in `range` was tried. */
 export interface NoPointData {
-  readonly members: readonly Pick<SearchData, 'path' | 'unknown' | 'needsFeedback'>[];
+  readonly members: readonly (Pick<SearchData, 'path' | 'unknown' | 'needsFeedback'> &
+    Partial<Pick<SearchData, 'searched' | 'unit' | 'range'>>)[];
+  /** The transistors whose width was open too, with the widths that were tried [m]. */
+  readonly widths?: {
+    readonly devices: readonly string[];
+    readonly range: readonly [number, number];
+  };
   /** Whether this holds with the error of the tables too. Absent where it was not compared with it. */
   readonly direction?: NoPointDirection;
-  readonly range: readonly [number, number];
+  readonly range?: readonly [number, number];
   /** The required values that these node voltages have to agree with (heldIn). */
   readonly held?: readonly HeldValue[];
   /** The voltages of the only operating point that lie past the range, and the ideal current source that would have
@@ -600,6 +599,8 @@ export interface NoPointData {
   /** There is none where each transistor is inside its table. This voltage of a transistor lies outside its table
    *  at a place where a solution is not ruled out. */
   readonly outside?: OutsideTable;
+  /** Where a solution can lie all the same, because the tool did not search there. */
+  readonly untried?: UntriedReason;
   /** Another part of the circuit has its voltages. */
   readonly othersFound?: true;
 }
@@ -713,8 +714,22 @@ export interface SearchStep {
  *  may take. */
 export interface LimitData {
   readonly members: readonly SearchData[];
-  readonly limit: 'evaluations' | 'probes';
-  readonly count: number;
+  /** The number of calculations, the number of trial values of one search, or the number of parts of the ranges of
+   *  values that are found together. These can also not be searched for, because a statement can't be read over a range
+   *  (`statement`), or they were found and the sheet has no numbers there (`landing`). */
+  readonly limit: 'evaluations' | 'probes' | 'ranges' | 'statement' | 'landing';
+  readonly count?: number;
+  /** For `statement`: the expression that can't be read over a range, where it is one. */
+  readonly expr?: string;
+  /** For `landing`: the value of each member that was found. */
+  readonly at?: readonly number[];
+  /** For values that are found together: what stops the calculation of the circuit at some values in
+   *  their ranges, with the value of each member there. For `landing`, it is at the values that were found. */
+  readonly stop?: { readonly at: readonly number[]; readonly ref: ItemRef; readonly cause: Cause };
+  /** For values that are found together: the simplifications under which they no longer depend on one another, and
+   *  those that the sheet already declares. */
+  readonly separatedBy?: readonly string[];
+  readonly declared?: readonly string[];
   /** For a member of a set: the set it was searched in, which its message names. `members[0]` is
    *  the member whose search the limit stopped. */
   readonly set?: readonly SearchData[];
@@ -978,12 +993,9 @@ export type Attributes =
       readonly value: number;
       readonly range: SolveRange;
       readonly inFirstRange: boolean;
-      /** Found in a set of several solved params that read each other, settled by repetition;
-       *  false where it was found by one search of its own. */
-      readonly settledInSet: boolean;
-      /** Found as one of a pair of solved params that read each other, by a search inside a
-       *  search: at each trial value of `outer`, the engine searched for `inner`. */
-      readonly nested?: { readonly outer: string; readonly inner: string };
+      /** The other values that it depends on and that were found together with it. Absent where it was found
+       *  by a search of its own. */
+      readonly foundWith?: readonly string[];
     }
   | {
       readonly kind: 'requirement';

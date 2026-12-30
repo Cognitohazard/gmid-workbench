@@ -1,0 +1,382 @@
+// Values of a sheet that depend on one another, found all at once.
+
+import { describe, expect, it } from 'vitest';
+import { withColumns } from '../demo';
+import { generateEkvDevice } from '../demo/ekv';
+import { numbersOf } from '../grid/column';
+import { lineText, verdictReason } from './describe';
+import { evaluateSheet } from './eval';
+import { linesOfFile } from './file/file.fixtures';
+import { wired } from './file/circuits.fixtures';
+import { linesWithLibrary, table, wholeFile } from './library.fixtures';
+import type { FileParam, FileSheet } from './file';
+import type { SheetResult } from './types';
+
+const run = (sheet: Partial<FileSheet>): SheetResult =>
+  evaluateSheet(linesOfFile({ formatVersion: 3, title: 't', ...sheet }), table);
+
+const ohms = (name: string, a: string, b: string, value: number | string) => ({
+  name,
+  kind: 'R' as const,
+  between: [a, b] as [string, string],
+  value,
+});
+
+/** One current through three transistors, with the gm of the middle one typed. */
+const threeInSeries = (gm: number): Partial<FileSheet> => ({
+  imposed: { vdd: 1.8, i1: 0.8, i2: 1.1, i3: 1.4 },
+  transistors: [
+    { ...wired('M1', 'n', 'a i1 gnd gnd'), L: 5e-7, W: 1e-5, region: 'none' },
+    { ...wired('M2', 'n', 'b i2 a gnd'), L: 5e-7, gm, region: 'none' },
+    { ...wired('M3', 'n', 'out i3 b gnd'), L: 5e-7, W: 1e-5, region: 'none' },
+  ],
+  elements: [ohms('RL', 'vdd', 'out', 1e3)],
+});
+
+describe('voltages that depend on one another', () => {
+  it('are found through the capacitance of a node', () => {
+    // The resistor at the source reads the capacitance at the drain, which moves with both voltages.
+    const res = run({
+      imposed: { vdd: 1.8, in: 0.9 },
+      transistors: [{ ...wired('M1', 'n', 'out in s gnd'), L: 5e-7, W: 1e-5 }],
+      elements: [ohms('RL', 'vdd', 'out', 5e3), ohms('Rs', 's', 'gnd', '1e3*(1 + C(out)/1e-13)')],
+    });
+    expect(res.verdict?.verdict).toBe('compliant');
+    expect(res.values['V(out)']).toBeCloseTo(0.74616, 4);
+    expect(res.values['V(s)']).toBeCloseTo(0.23184, 4);
+  });
+
+  it('are found where one current passes three transistors', () => {
+    const { values, verdict } = run(threeInSeries(3e-3));
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.M2__gm).toBeCloseTo(3e-3, 9);
+    for (const id of [values.M1__id, values.M2__id]) expect(id / values.M3__id).toBeCloseTo(1, 6);
+    expect((1.8 - values['V(out)']) / 1e3 / values.M3__id).toBeCloseTo(1, 6);
+  });
+});
+
+describe('a gm that no width can give', () => {
+  const withStep = (step: number) =>
+    generateEkvDevice({
+      lengths: [5e-7],
+      vds: { min: 0, max: 1.8, step },
+      vsb: { min: 0, max: 0.9, step: 0.1 },
+    });
+  // A wider M2 has a smaller V_DS, so its gm rises towards 8.39 mS at V_DS = 0. The table is off by 0.2 % there.
+  const real = withStep(0.025);
+  it.each([
+    [8.28e-3, 'compliant'],
+    [8.41e-3, 'borderline'],
+    [8.5e-3, 'no-operating-point'],
+    [8e-2, 'no-operating-point'],
+  ])('at %s S reads %s', (gm, reads) => {
+    const res = evaluateSheet(
+      linesOfFile({ formatVersion: 3, title: 't', ...threeInSeries(gm) }),
+      real,
+    );
+    expect(res.verdict?.verdict).toBe(reads);
+  });
+
+  it('proves nothing where the table does not show its error', () => {
+    // With this table, only a V_DS below its first one is left.
+    const lines = linesOfFile({ formatVersion: 3, title: 't', ...threeInSeries(2e-2) });
+    const { verdict, warnings } = evaluateSheet(lines, withStep(0.1));
+    expect(verdict?.verdict).toBe('undetermined');
+    expect(warnings.map(({ message }) => message).join()).toContain(
+      'is read below the first stored drain-source voltage of',
+    );
+  });
+});
+
+describe('a transistor that is off, with a gate below its table', () => {
+  // The gate of M2 is at ground, and its source is above that. The table starts at a V_GS of 0 V.
+  const real = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0, max: 1.8, step: 0.05 },
+    vsb: { min: 0, max: 1.8, step: 0.1 },
+  });
+  const { quantities } = real.grid;
+  // Its gm/ID goes up to 41.6 /V.
+  const steep = withColumns(real, {
+    gm: Float64Array.from(numbersOf(quantities.get('gm')!), (x) => 1.4 * x),
+  });
+  it.each([
+    ['is undetermined, because the table has no current there', 20e-3, real, 'undetermined'],
+    ['is proved to have none above q/kT', 30e-3, real, 'no-operating-point'],
+    ['is undetermined where the table has a gm/ID above q/kT', 30e-3, steep, 'undetermined'],
+  ])('%s', (_, gm, of, reads) => {
+    const chain = threeInSeries(gm);
+    const res = evaluateSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 't', ...chain },
+        imposed: { ...chain.imposed, i2: 0, i3: 1.8 },
+      }),
+      of,
+    );
+    expect(res.verdict?.verdict).toBe(reads);
+  });
+});
+
+/** A width that the tool finds. */
+const width = (name: string) => ({
+  ...{ name, owner: 'choice' as const, unit: 'm', value: 'find' as const },
+  range: { min: 1e-7, max: 1e-3 },
+});
+
+describe('a current that only leaks', () => {
+  // The gate of M1 is 0.5 V below its source, so about 0.01 fA passes the three transistors.
+  const leaky = generateEkvDevice({
+    lengths: [1e-6],
+    vgs: { min: -0.6, max: 1.8, step: 0.02 },
+    vds: { min: 0, max: 1.8, step: 0.05 },
+    vsb: { min: 0, max: 1.8, step: 0.1 },
+  });
+  const chainOf = (m2: { W: number } | { gm: number }): SheetResult =>
+    evaluateSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 't' },
+        imposed: { vdd: 1.8, i1: -0.5, i2: 0.9 },
+        transistors: [
+          { ...wired('M1', 'n', 'a i1 gnd gnd'), L: 1e-6, W: 1e-5, region: 'none' },
+          { ...wired('M2', 'n', 'b i2 a gnd'), L: 1e-6, ...m2, region: 'none' },
+          { ...wired('M3', 'n', 'out i2 b gnd'), L: 1e-6, W: 3e-5, region: 'none' },
+        ],
+        elements: [ohms('RL', 'vdd', 'out', 1e4)],
+      }),
+      leaky,
+    );
+
+  it('gives the W that a gm asks for', () => {
+    const sized = chainOf({ W: 1e-5 });
+    expect(sized.values.M1__id).toBeLessThan(1e-16);
+    const { verdict, values } = chainOf({ gm: sized.values.M2__gm });
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.M2__W * 1e6).toBeCloseTo(10, 6);
+  });
+});
+
+describe('widths that depend on one another', () => {
+  it.each([
+    ['M1', 'M2'],
+    ['M2', 'M1'],
+  ])('follow from their sum and their difference, with the names %s and %s', (a, b) => {
+    const { values, verdict } = run({
+      params: [width('W1'), width('W2')],
+      imposed: { d: 0.9, g: 0.9 },
+      transistors: [
+        { ...wired(a, 'n', 'd g gnd gnd'), L: 5e-7, W: 'W1' },
+        { ...wired(b, 'n', 'd g gnd gnd'), L: 5e-7, W: 'W2' },
+      ],
+      required: { 'W1 + W2': 1e-5, 'W1 - W2': 2e-6 } as unknown as FileSheet['required'],
+    });
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.W1 * 1e6).toBeCloseTo(6, 6);
+    expect(values.W2 * 1e6).toBeCloseTo(4, 6);
+  });
+
+  it('are found from a target for the offset, together with the voltage at the source', () => {
+    const { values, verdict } = run({
+      params: [width('W1')],
+      imposed: { vdd: 1.8, g: 0.7 },
+      transistors: [{ ...wired('M1', 'n', 'out g s gnd'), L: 5e-7, W: 'W1' }],
+      elements: [ohms('RL', 'vdd', 'out', 2e3), ohms('Rs', 's', 'gnd', 5e2)],
+      required: {
+        'pelgrom_vos(5e-9, 1e-8, W1, M1.L, M1.gm_id)': 1.5e-3,
+      } as unknown as FileSheet['required'],
+    });
+    expect(verdict?.verdict).toBe('compliant');
+    // The offset of a pair is the mismatch of V_TH and that of the current over gm/ID.
+    const area = Math.sqrt(values.W1 * 5e-7);
+    expect(Math.hypot(5e-9, 1e-8 / values.M1__gm_id) / area).toBeCloseTo(1.5e-3, 8);
+    expect(values['V(s)'] / 5e2 / values.M1__id).toBeCloseTo(1, 6);
+  });
+
+  // Two transistors as diodes, and a pair of equal widths that each drive the other output. With 0.6 V at both
+  // outputs, the pair is wider than the diodes, and the smallest disturbance then moves the outputs apart.
+  it.each([
+    ['a', 'b'],
+    ['b', 'a'],
+  ])('are those of a circuit that stays, with 0.6 V at %s', (at, other) => {
+    const diode = (name: string, node: string) => wired(name, 'n', `${node} ${node} gnd gnd`);
+    const { values, verdict } = run({
+      params: [width('Wx')],
+      imposed: { vdd: 1.8 },
+      transistors: [
+        { ...diode('D1', at), L: 5e-7, W: 5e-6 },
+        { ...diode('D2', other), L: 5e-7, W: 5e-6 },
+        { ...wired('X1', 'n', `${at} ${other} gnd gnd`), L: 5e-7, W: 'Wx' },
+        { ...wired('X2', 'n', `${other} ${at} gnd gnd`), L: 5e-7, W: 'Wx' },
+      ],
+      elements: [ohms('R1', 'vdd', at, 4.5e3), ohms('R2', 'vdd', other, 4.5e3)],
+      required: { [`V(${at})`]: 0.6 } as unknown as FileSheet['required'],
+    });
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.Wx * 1e6).toBeCloseTo(6.4438, 3);
+    expect(values[`V(${other})`]).toBeCloseTo(0.64954, 4);
+  });
+});
+
+describe('a gm that sets the operating point of another transistor', () => {
+  /** A library sheet that finds the param `name` from the typed gm of one transistor, and the value of its own design.
+   *  Its result has to be that design again. */
+  const foundFrom = (path: string, name: string, transistor: string) => {
+    const file = wholeFile(path);
+    const own = evaluateSheet(linesWithLibrary(file), table).values;
+    const params = file.params!.map((p) => ({
+      ...p,
+      operatingRange: undefined,
+      ...(p.name === name ? { value: 'find' as const, range: { min: 3, max: 25 } } : {}),
+    }));
+    const required = { ...file.required, [`${transistor}.gm`]: own[`${transistor}__gm`] };
+    const { values } = evaluateSheet(linesWithLibrary({ ...file, params, required }), table);
+    return { value: values[name], typed: own[name] };
+  };
+
+  it.each([
+    // The two halves of the pair give the current of the tail twice.
+    ['otas/degenerated-differential-pair', 'gm_id_tail', 'tail'],
+    // The current of the mirror comes from a node whose voltage a later search finds. It cancels between two widths.
+    ['otas/folded-cascode-ota', 'gm_id_cs', 'pcs_r'],
+    // A transistor whose gate is on its drain can be at a V_DS of zero in this search.
+    ['otas/gain-boosted-cascode-ota', 'gm_id_casc', 'casc_n'],
+  ])('is found in %s, for %s from the gm of %s', (path, name, transistor) => {
+    const { value, typed } = foundFrom(path, name, transistor);
+    expect(value / typed).toBeCloseTo(1, 5);
+  });
+});
+
+describe('a transistor below another one, with a resistor as the load', () => {
+  // The gain rises with the input until M1 leaves saturation, and falls again. So two inputs give a gain of 5.
+  const real = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0, max: 1.8, step: 0.025 },
+    vsb: { min: 0, max: 0.9, step: 0.1 },
+  });
+  const gain = 'M1.gm*(M2.gm + M2.gds)/((M1.gds + M2.gm + M2.gds)/1e4 + M1.gds*M2.gds)';
+  /** The result where the designer accepts these values of the gm/ID of M1, which follows from the input. */
+  const withRange = (min: number, max: number): SheetResult =>
+    evaluateSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 't' },
+        params: [{ name: 'g1', owner: 'choice', unit: '1/V', value: 'find', range: { min, max } }],
+        imposed: { vdd: 1.8, vc: 1.1, in: 'find' },
+        transistors: [
+          { ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, W: 1e-5, gm_id: 'g1', region: 'none' },
+          { ...wired('M2', 'n', 'out vc x gnd'), L: 5e-7, W: 1e-5, region: 'none' },
+        ],
+        elements: [ohms('RL', 'vdd', 'out', 1e4)],
+        equations: [{ name: 'Av', expr: gain }],
+        required: { Av: 5 },
+      }),
+      real,
+    );
+  const messages = (res: SheetResult): string[] =>
+    res.warnings.map(({ message }) => message.replace(/\s/g, ' '));
+
+  it('names the design that it does not take', () => {
+    const res = withRange(1, 27);
+    expect(res.verdict?.verdict).toBe('compliant');
+    expect(res.values.g1).toBeCloseTo(17.638, 2);
+    expect(messages(res)).toContain('0.163 V meets Av too. Add a requirement on V(x) to take it.');
+  });
+
+  it.each([
+    [
+      14,
+      27,
+      17.638,
+      '0.163 V meets Av too, but g1 is 9.36 /V there, and its range starts at 14 /V.',
+    ],
+    [1, 14, 9.363, '0.487 V meets Av too, but g1 is 17.6 /V there, and its range ends at 14 /V.'],
+  ])('takes the design with a gm/ID from %s to %s', (min, max, gm_id, other) => {
+    const res = withRange(min, max);
+    expect(res.verdict?.verdict).toBe('compliant');
+    expect(res.values.g1).toBeCloseTo(gm_id, 2);
+    expect(messages(res)).toContain(other);
+  });
+});
+
+describe('voltages with no solution in their ranges', () => {
+  const real = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0, max: 1.8, step: 0.025 },
+    vsb: { min: 0, max: 1.8, step: 0.1 },
+  });
+  const of = (sheet: Partial<FileSheet>): readonly [verdict: string | undefined, why: string] => {
+    const lines = linesOfFile({ formatVersion: 3, title: 't', ...sheet });
+    const { verdict, items = [] } = evaluateSheet(lines, real);
+    const why = verdict ? verdictReason(verdict, items).map(lineText).join(' ') : '';
+    return [verdict?.verdict, why.replace(/\u00a0/g, ' ')];
+  };
+
+  it('can have one where a gate that nothing holds lies above the supply', () => {
+    // P is the gds of M1 and the distance of the input from 0.9 V. Its lowest value is 8.856.
+    const at = (P: number) =>
+      of({
+        params: [width('W1')],
+        imposed: { vdd: 0.6, in: 'find' },
+        transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 'W1', region: 'none' }],
+        elements: [ohms('RL', 'vdd', 'out', 1e3)],
+        equations: [{ name: 'P', expr: 'M1.gds*1e6 + ((V(in) - 0.9)/0.02)^2' }],
+        required: { 'M1.gm': 2e-4, P },
+      });
+    expect(at(100)[0]).toBe('compliant');
+    const [verdict, why] = at(8);
+    expect(verdict).toBe('undetermined');
+    expect(why).toContain('A solution can then have V(in) outside the range that was searched.');
+  });
+
+  it('can have one where a diode conducts against its drawing', () => {
+    // The leakage of M2 flows from the higher node `in`, through M1 and RL.
+    const [verdict, why] = of({
+      imposed: { vdd: 1.8 },
+      transistors: [
+        { ...wired('M1', 'n', 'mid mid out gnd'), L: 5e-7, W: 5e-6, region: 'none' },
+        { ...wired('M2', 'n', 'mid mid in gnd'), L: 5e-7, W: 1e-3, region: 'none' },
+      ],
+      elements: [
+        ohms('RA', 'vdd', 'in', 1e5),
+        ohms('RG', 'in', 'mid', 1e11),
+        ohms('RL', 'out', 'gnd', 1e6),
+      ],
+    });
+    expect(verdict).toBe('undetermined');
+    expect(why).toContain('To try the other way, swap the drain and the source of M2.');
+  });
+});
+
+describe('a gm and a gds that set the width and the gate voltage', () => {
+  const stage = (gds: number, W1: FileParam = width('W1')): SheetResult =>
+    run({
+      params: [W1],
+      imposed: { vdd: 1.5, in: 'find' },
+      transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 'W1', region: 'none' }],
+      elements: [ohms('RL', 'vdd', 'out', 2e4)],
+      required: { 'M1.gm': 2e-4, 'M1.gds': gds },
+    });
+
+  it('give the design', () => {
+    const { values, verdict } = stage(3e-6);
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.M1__gm).toBeCloseTo(2e-4, 10);
+    expect(values.M1__gds).toBeCloseTo(3e-6, 12);
+    expect(values.W1 * 1e6).toBeCloseTo(2.834, 3);
+  });
+
+  it('are found where the width has no range, and the result asks for one', () => {
+    const { values, warnings } = stage(3e-6, { ...width('W1'), range: undefined });
+    expect(values['V(out)']).toBeCloseTo(1.27358, 5);
+    expect(values.W1).toBeUndefined();
+    expect(warnings.map(({ message }) => message)).toContainEqual(
+      expect.stringContaining('W1 has no range to search.'),
+    );
+  });
+
+  it('prove nothing where they have no solution, because the input can lie past the supplies', () => {
+    const { verdict, warnings } = stage(1e-6);
+    expect(verdict?.verdict).toBe('undetermined');
+    expect(warnings.map(({ message }) => message).join()).toContain(
+      'Nothing in the circuit stops node in from going',
+    );
+  });
+});

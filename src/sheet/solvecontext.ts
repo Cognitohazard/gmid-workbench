@@ -7,10 +7,10 @@ import { namesOf, nodeOfName } from '../expr';
 import { flatCircuit, isDrainsOnly, wireAt } from './flat';
 import { PATH_SEP, type PointsStanding, type RegionMiss, type SolveFailure } from './types';
 import type { SheetTree } from './structure';
-import { relationsOf, restsOn, type SearchInside, type SearchStep } from './graph';
+import { relationsOf, restsOn } from './graph';
 import { Calculation, valueOf, type Pass, type Reading } from './calculate';
 import type { Asked, Circuit } from './circuit';
-import type { Failed, PairNames, Standing, Untried } from './report';
+import type { Failed, Standing, Untried } from './report';
 import type { Solved, Solving } from './solved';
 import type { Origin, StructureGates } from './gate';
 import type { ProofReason } from './proof';
@@ -33,6 +33,7 @@ import type { Range, Span } from './span';
 import type { Part } from './stretches';
 import type { FoundRange } from './ranges';
 import type { PointVoltages, StartIn } from './severalpoints';
+import type { FoundTogether } from './together';
 
 /** What a caller asks of the solve of a sheet. */
 export interface SolveOptions {
@@ -120,10 +121,6 @@ export interface Landed {
   x: number;
   slope: number;
   bracket?: Bracket;
-  /** For the outer member of a pair, the inner one. */
-  inner?: Landed;
-  /** The solve as what was found again at this value left it (SearchStep.inside). */
-  inside?: SolveContext;
 }
 
 /** An item that failed in one calculation, with its cause. */
@@ -143,11 +140,14 @@ export interface Probe {
   /** What leaves the relation without a number here, read where it is asked for (stoppedAt). For the
    *  outer search of a pair whose inner search found nothing, the inner member's search. */
   readonly stopped: () => readonly Stopped[];
-  /** For the outer search of a pair (see nestedPair): the inner member where its search at this
-   *  probe landed, with the slope it read there. */
-  readonly inner?: Landed;
-  /** The solve as what was found again at this probe left it (SearchStep.inside). */
-  readonly inside?: SolveContext;
+}
+
+/** What was found for a group of params that depend on one another (findGroup). */
+export interface FoundOfGroup extends FoundTogether {
+  /** The one that the solve landed on. */
+  readonly landed: PointVoltages;
+  /** That no such values lie inside the ranges that are searched first, because every value there was tried. */
+  readonly isOutside?: true;
 }
 
 /** What one search read at the two ends of its stretch (SolveContext.searchedEnds). */
@@ -206,12 +206,6 @@ export interface SolveContext extends Standing {
   /** The transistors that values known before any search put beyond their tables, by path. */
   beyond: ReadonlySet<string>;
   readonly failed: Failed[];
-  readonly pairs: Map<string, PairNames>;
-  /** Whether this is one trial of another search (runInside). */
-  readonly isTrial?: true;
-  /** Whether the typed ranges held no solution of the step that is searched, so that its params are searched
-   *  for in all values of their tables (runSteps). */
-  isBeyondTyped?: boolean;
   /** The slope of each param's relation at its root, as its search read it: what the tolerance of
    *  that relation is taken from where it is read again (tolOf). */
   readonly slope: Record<string, number>;
@@ -220,6 +214,9 @@ export interface SolveContext extends Standing {
   readonly fromSizes: Map<string, Range>;
   /** Every operating point that the known sizes give, where there are several (Solution.points). */
   points?: readonly PointVoltages[];
+  /** The sets of values that solve a group of params which depend on one another, by the first of these params, with
+   *  the one that the solve landed on (findGroup). */
+  readonly several: Map<string, FoundOfGroup>;
   /** The regions that are missed at the operating point that was asked for (Solution.missedRegions). */
   missedRegions?: readonly RegionMiss[];
   /** The voltages of known sizes for which not every value could be tried. */
@@ -256,10 +253,8 @@ export interface SolveContext extends Standing {
   /** The params still at the simplified circuit's value they started from (Run.start): none
    *  has landed on this circuit yet. */
   readonly seeded: Set<string>;
-  /** Each answer found so far for what is found again at each trial, by the values it follows from
-   *  (SearchInside.reads), so that a trial that asks the same question again takes one evaluation
-   *  and no search. */
-  readonly again: Map<SearchInside, Map<string, Pick<SolveContext, 'at' | 'slope' | 'pairs'>>>;
+  /** The params that searches in turn looked for from the values of the simplified circuit (settle). */
+  readonly inTurn: Set<string>;
 }
 
 /** The circuit of a run ready to be calculated: what the run holds, what the structure gate withholds
@@ -348,10 +343,6 @@ export function isWithoutCurrent(pass: Pass, { id }: Pick<Unknown, 'id'>): boole
   return !!lhs && Number.isNaN(valueOf(lhs, pass));
 }
 
-/** Every param that some steps find, with those found inside them. */
-export const namesIn = (steps: readonly SearchStep[]): Set<string> =>
-  new Set(steps.flatMap((s) => [...s.names, ...(s.inside ? namesIn(s.inside.steps) : [])]));
-
 /** Whether the relation of a param reads one of some others, directly or through other values. */
 export function readsSome(ctx: SolveContext, id: string, others: Iterable<string>): boolean {
   const { graph } = ctx.run.circuit;
@@ -372,12 +363,12 @@ function stageOf(u: Unknown): SearchData['stage'] {
 const fixedIn = (tree: SheetTree, { path }: Unknown, expr: string): boolean =>
   [...tree.meanings(expr, path).values()].every(isTyped);
 
-/** The two members of a pair by their names in the sheet that holds both. */
-export function pairNames(outer: Unknown, inner: Unknown): PairNames {
+/** The path of `other` as the sheet that holds both of two params names it. */
+function nameBeside(u: Unknown, other: Unknown): string {
   let from = 0;
-  const [a, b] = [outer.path, inner.path];
+  const [a, b] = [u.path, other.path];
   for (let i = 0; i < a.length && a[i] === b[i]; i++) if (a[i] === PATH_SEP) from = i + 1;
-  return { outer: outer.id.slice(from), inner: inner.id.slice(from) };
+  return other.id.slice(from);
 }
 
 /** One unknown as a failed search reports it (SearchData): its relation, its range, the stretch
@@ -411,7 +402,7 @@ export function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unkno
     ...(also.length
       ? {
           given: also.map((o) => ({
-            name: pairNames(u, o).inner,
+            name: nameBeside(u, o),
             value: ctx.at[o.id],
             ...(o.p.unit !== undefined ? { unit: o.p.unit } : {}),
             ...(ctx.seeded.has(o.id) ? { start: 'simplified' as const } : {}),

@@ -180,14 +180,9 @@ describe('a pair of values in a sheet and its block', () => {
     expect(Q + Q ** 3).toBeCloseTo(20 * (P - 0.3), 5);
     expect(P).toBeCloseTo(0.3608, 4);
     expect(res.verdict?.verdict).toBe('compliant');
-    // One of the two is the outer value, and both are named by their path from the sheet.
+    // The other value is named by its path from the sheet.
     const found = itemOf(res, 'P');
-    expect(found?.status === 'ok' && found.attributes).toMatchObject({
-      nested: {
-        outer: expect.stringMatching(/^(P|b\.Q)$/),
-        inner: expect.stringMatching(/^(P|b\.Q)$/),
-      },
-    });
+    expect(found?.status === 'ok' && found.attributes).toMatchObject({ foundWith: ['b.Q'] });
   });
 });
 

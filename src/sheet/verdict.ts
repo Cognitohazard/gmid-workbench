@@ -182,7 +182,9 @@ function provedOf(failed: Failed, sheet: Failed): Failed {
 /** Whether a proof holds only with a value that the sheet requires, only with each transistor in its region, or only
  *  with an input in its limit. The circuit can have an operating point without that. */
 const isOfAsked = ({ cause: c }: { cause: Cause }): boolean =>
-  heldIn(c).length > 0 || (c.kind === 'no-solution' && (isInRegions(c.data) || isInLimit(c.data)));
+  heldIn(c).length > 0 ||
+  (c.kind === 'no-solution' && (isInRegions(c.data) || isInLimit(c.data))) ||
+  (c.kind === 'no-point' && c.data.members.some(({ range }) => !!range?.wiring?.limit));
 
 /** Rule 2, for the proofs of one circuit. */
 const noPointBy = (proved: Failed): Verdict | undefined => {

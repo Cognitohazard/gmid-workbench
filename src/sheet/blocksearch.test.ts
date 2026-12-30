@@ -92,8 +92,8 @@ describe('one list of searches for a sheet and its blocks', () => {
     expect(res.values.P).toBeCloseTo(0.5, 5);
   });
 
-  // P follows from what block b gives, b reads what block a gives, and a reads P: one loop, which three
-  // searches in turn close only where its gain is small. Each value is 0.3 at the root.
+  // P follows from what block b gives, b reads what block a gives, and a reads P: one loop. Each
+  // value is 0.3 at the root, which is the only one where the product of the two gains is below 1.
   const loop = (g: number, h: number): LinedSheet =>
     lines(
       [zeroOf('P', 'P + P^3 - b.X - 0.027')],
@@ -107,7 +107,7 @@ describe('one list of searches for a sheet and its blocks', () => {
     [0.1, 0.1],
     [0.5, 0.5],
     [0.9, 0.9],
-    [1.2, 1.2],
+    [1.5, 0.6],
     [-0.3, 0.3],
     [-0.7, 0.7],
     [-1.5, 1.5],

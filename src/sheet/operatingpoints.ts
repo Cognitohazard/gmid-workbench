@@ -9,9 +9,11 @@ import { currentTermOf, nodeRules, type NodeCurrent } from './balances';
 import {
   currentLimits,
   type CurrentLimits,
+  largestIn,
   type LimitsBy,
   type Range,
   type SizedTransistor,
+  waysOf,
 } from './currentspan';
 import {
   partsLeft,
@@ -27,11 +29,9 @@ import {
 import { VOLTAGE_ROUNDING } from './checks';
 import { polarityOf, voltagesJoined, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constantOf, constPoly, rankOf, replaced, scale, type Poly } from './linear';
-import { isSwitch } from './lines';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './graph';
-import { largestVoltageOf } from './ranges';
 import { followersOf, pulledPast } from './sources';
 import { nodesOn, GROUND, type DeviceNodes } from './types';
 
@@ -255,7 +255,7 @@ export function openVoltages(
         const { table, W, L } = circuit.sizedOn(device);
         const { name, on } = device;
         const size = { polarity: polarityOf(device), table: table!, W: W!, L };
-        return { device: name, on, ...size, bodyOnSource: on.b === on.s, ...waysOf(device) };
+        return { device: name, on, ...size, bodyOnSource: on.b === on.s, ...waysOf(device.line) };
       });
       return { values, devices, nodes: new Set(of.flatMap(nodesOf)) };
     },
@@ -327,7 +327,7 @@ function voltagesOf(circuit: SizedCircuit, isBeyond: boolean): Voltages | undefi
     joins.push(apart(e.from, e.to, volts));
   }
   const rules = nodeRules(flat, currentOf);
-  const most = Math.max(0, ...flat.devices.map((dev) => largestVoltageOf(sizedOn(dev).table)));
+  const most = Math.max(0, ...flat.devices.map((dev) => largestIn(sizedOn(dev).table)));
   const { isAbove, open, ...range } = sourceRange(circuit, forms, joins, rules);
   let [lowest, highest] = [range.low, range.high];
   // The nodes below a supply with no value start with as much more as a table holds.
@@ -471,13 +471,6 @@ function rangeOf(
 }
 
 // --- the currents -----------------------------------------------------------------------------------
-
-/** What the line of a transistor says about the ways that it can conduct: the line of a switch that can be off
- *  (SizedTransistor.switch), and whether its current may flow both ways. */
-const waysOf = ({ line }: FlatDevice): Pick<SizedTransistor, 'switch' | 'bothWays'> => ({
-  ...(isSwitch(line) && line.switchIs !== 'on' ? { switch: line } : {}),
-  ...(line.bothWays ? { bothWays: true } : {}),
-});
 
 /** The nodes of the transistors in a sum. */
 const nodesOf = ({ devices }: CurrentSum): string[] =>
@@ -783,7 +776,7 @@ class TermList {
       gateOnSource: g === s,
       bodyOnSource: b === s,
       bodyOnDrain: b === d,
-      ...waysOf(device),
+      ...waysOf(device.line),
       limitsBy: this.#limitsBy,
     });
     this.#isKnown &&= limits !== undefined;

@@ -27,8 +27,8 @@ export interface Solving {
   /** Its solved params that are not searched, and why (Unsearched): what follows from one says so in
    *  those words, never that a search did not find it. */
   readonly unsearched: Map<string, Unsearched>;
-  /** Its params that are settled in a set of more than two. */
-  readonly together: Set<string>;
+  /** Its params that depend on others and are found together with them, each with the paths of all of these. */
+  readonly together: Map<string, readonly string[]>;
 }
 
 /** A value, and a range, of a param as a message quotes them. */

@@ -8,10 +8,9 @@
 // (Tarjan). A set of one value is one search. In a set of more, the values read each other through their
 // relations. Pure; zero DOM.
 
-import { PATH_SEP } from './types';
 import type { TerminalCapacitance } from '../smallsignal/terms';
 import type { NodePart } from './capacitance';
-import { type UnknownKind, type Bound, sheetOf } from './meaning';
+import type { UnknownKind, Bound } from './meaning';
 
 export type RelationKind =
   | 'value'
@@ -345,61 +344,26 @@ export function searchGroups(
   return tarjan(names, new Map(reads));
 }
 
-/** Solved params that are found together. */
-export interface SearchStep {
-  /** The params by path. Two can lie in different sheets. More than two lie in one. */
-  readonly names: readonly string[];
-  /** What is found again at each trial of one of them. */
-  readonly inside?: SearchInside;
-}
-
-/** The values of a loop that lie in the blocks below the params that are searched for it. */
-export interface SearchInside {
-  readonly steps: readonly SearchStep[];
-  /** The other solved params that their relations read: the values found follow from these alone. */
-  readonly reads: readonly string[];
-}
-
-/**
- * The searches that find the params `among` of a circuit, with every other one known: one step for each
- * group of CircuitGraph.searched.
- *
- * A set of three or more that spans sheets is cut. Those of its params in the sheet nearest the top
- * are searched. At each of their trials the ones in the blocks below are found again
- * (SearchStep.inside), in the order this gives for them with the outer values known. Searching one
- * value at a time in turn does not close such a loop within the few repetitions a set is given.
- */
-export function searchPlan(graph: CircuitGraph, among: readonly string[]): readonly SearchStep[] {
+/** The searches that find the params `among` of a circuit, with every other one known: one step for each group of
+ *  CircuitGraph.searched, with the paths of its params. A group can reach into the blocks of a sheet. */
+export function searchPlan(
+  graph: CircuitGraph,
+  among: readonly string[],
+): readonly (readonly string[])[] {
   let plans = SEARCH_PLAN.get(graph);
   if (!plans) SEARCH_PLAN.set(graph, (plans = new Map()));
   const key = among.join();
   let steps = plans.get(key);
   if (!steps) {
-    const plan = (names: readonly string[]): SearchStep[] =>
-      searchGroups(graph, names).map((set) => {
-        const depth = (id: string): number => id.split(PATH_SEP).length;
-        const least = Math.min(...set.map(depth));
-        const path = sheetOf(set.find((n) => depth(n) === least) as string);
-        const below = set.filter((n) => sheetOf(n) !== path);
-        if (set.length < 3 || !below.length) return { names: set };
-        const read = below.flatMap((n) => solvedReadBy(graph, n));
-        return {
-          names: set.filter((n) => sheetOf(n) === path),
-          inside: {
-            steps: plan(below),
-            reads: [...new Set(read)].filter((n) => !below.includes(n)),
-          },
-        };
-      });
     // Anything the analysis has no relation for is searched last, alone.
     const placed = new Set(graph.searched.flat());
-    steps = [...plan(among), ...among.filter((n) => !placed.has(n)).map((n) => ({ names: [n] }))];
+    steps = [...searchGroups(graph, among), ...among.filter((n) => !placed.has(n)).map((n) => [n])];
     plans.set(key, steps);
   }
   return steps;
 }
 
-const SEARCH_PLAN = new WeakMap<CircuitGraph, Map<string, SearchStep[]>>();
+const SEARCH_PLAN = new WeakMap<CircuitGraph, Map<string, readonly (readonly string[])[]>>();
 
 /** The solved params that the relation of the solved param `name` reads, itself among them, by path. */
 export const solvedReadBy = (graph: CircuitGraph, name: string): readonly string[] => {

@@ -96,8 +96,8 @@ import {
   addressOf,
   type CheckResult,
   type CurrentPath,
-  type OtherSolutions,
   type RequiredValue,
+  type OtherSolutions,
   type SheetBlockReport,
   type SheetResult,
   type SheetVar,
@@ -149,13 +149,6 @@ export interface Failed {
   readonly from?: string;
 }
 
-/** A pair of values found by a search inside a search, by their names in the sheet that holds both: a
- *  value of a block below it by its path (`amp.V_x`). */
-export interface PairNames {
-  readonly outer: string;
-  readonly inner: string;
-}
-
 /** How the solve of a circuit stands. Each solved param goes by its path: `V_x` for the top sheet's
  *  own, `amp.V_x` for a block's. */
 export interface Standing {
@@ -165,7 +158,6 @@ export interface Standing {
   readonly unfound: ReadonlyMap<string, Origin>;
   /** The failures, in the order the solve met them. */
   readonly failed: readonly Failed[];
-  readonly pairs: ReadonlyMap<string, PairNames>;
   /** The other solutions, where the sheet has several. */
   readonly others?: OtherSolutions;
   /** The voltages of known sizes for which not every value could be tried. */
@@ -1516,21 +1508,15 @@ export class Report {
     calculated: SheetResult,
   ): SheetResult {
     const { path, place } = level;
-    const pairs = new Map(
-      place.params.flatMap((p) => {
-        const pair = this.on.pairs.get(`${path}${p.name}`);
-        return pair ? [[p.name, pair] as const] : [];
-      }),
-    );
-    const res = withSettledInSet(
+    const res = withFoundTogether(
       withItems(at, calculated, {
         tree: this.pass.of.circuit.tree,
         path,
         origins: this.withheldAt(level),
         ...(isLine(at) ? { stated: (expr: string) => statedAt(this.pass, path, expr) } : {}),
       }),
+      path,
       this.on.sheets.get(path)?.together,
-      pairs,
     );
     const found = place.params.filter(engineSolved).map((p) => p.name);
     const values = found.filter((name) => Number.isFinite(res.values[name]));
@@ -1822,29 +1808,23 @@ export const withItems = (
   };
 };
 
-/** Each search item of the node's own that was found in a set of several, marked with how: settled
- *  in a set by repetition, or found in a pair by a search inside a search. */
-function withSettledInSet(
+/** Each search item of the sheet at `path` whose value was found together with others, marked with their names. One
+ *  in a block below goes by its path in this sheet (`amp.V_x`), and one in another sheet by its path from the top. */
+function withFoundTogether(
   res: SheetResult,
-  together: ReadonlySet<string> | undefined,
-  nested: ReadonlyMap<string, PairNames> | undefined,
+  path: string,
+  together: ReadonlyMap<string, readonly string[]> = new Map(),
 ): SheetResult {
-  if ((!together?.size && !nested?.size) || !res.items) return res;
+  if (!together.size || !res.items) return res;
   return {
     ...res,
     items: res.items.map((i) => {
-      if (
-        i.kind !== 'search' ||
-        i.path.length !== 0 ||
-        i.status !== 'ok' ||
-        i.attributes?.kind !== 'search'
-      )
-        return i;
-      const pair = nested?.get(i.name);
-      if (pair) return { ...i, attributes: { ...i.attributes, nested: pair } };
-      return together?.has(i.name)
-        ? { ...i, attributes: { ...i.attributes, settledInSet: true } }
-        : i;
+      const all = i.kind === 'search' && !i.path.length ? together.get(i.name) : undefined;
+      if (!all || i.status !== 'ok' || i.attributes?.kind !== 'search') return i;
+      const foundWith = all
+        .filter((name) => name !== `${path}${i.name}`)
+        .map((name) => (name.startsWith(path) ? name.slice(path.length) : name));
+      return { ...i, attributes: { ...i.attributes, foundWith } };
     }),
   };
 }

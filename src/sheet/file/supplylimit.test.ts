@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../../demo';
+import { generateEkvDevice } from '../../demo/ekv';
 import { groupDevices, runConditions } from '../../corners';
 import { tableErrors } from '../../corners/tableerror';
 import { numbersOf } from '../../grid';
@@ -453,6 +454,101 @@ describe('an input that follows from another value to find', () => {
     const res = runConditions(lines, device, device.keys, () => device)[0].result!;
     expect(inputOf(res, 'V(in)')?.missed).toBe('max');
     expect(verdictOf(res)).toBe('undetermined');
+  });
+});
+
+describe('an input that is found together with other values', () => {
+  /** A stage whose gm and gds set its width and its input. The supply `vref` limits the input, and not the output. */
+  const stage = (vref: number): FileSheet => ({
+    formatVersion: 3,
+    title: 'stage',
+    params: [
+      { name: 'W1', owner: 'choice', value: 'find', unit: 'm', range: { min: 1e-7, max: 1e-3 } },
+    ],
+    imposed: { vdd: 1.5, vref, in: 'find' },
+    transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 'W1' }],
+    elements: [
+      { name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 2e4 },
+      { name: 'R2', kind: 'R', between: ['vref', 'gnd'], value: 1e5 },
+    ],
+    required: { 'M1.gm': 2e-4, 'M1.gds': 3e-6 },
+    supplies: ['vref'],
+  });
+
+  /** A table with small steps near a V_DS of 0 V, where a table does not show its error in the first step. */
+  const real = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0, max: 1.8, step: 0.025 },
+    vsb: { min: 0, max: 0.9, step: 0.1 },
+  });
+
+  it.each([
+    [0.5, 'compliant'],
+    [0.45, 'borderline'],
+    [0.4, 'non-compliant'],
+  ])('is judged by a supply of %s V too', (supply, verdict) => {
+    const res = runSheet(linesOfFile(stage(supply)), real);
+    const attributes = expect.objectContaining({ foundWith: ['V(in)'] }) as unknown;
+    expect(res.items).toContainEqual(expect.objectContaining({ name: 'V(out)', attributes }));
+    expect(inputOf(res, 'V(in)')?.volts).toBeCloseTo(0.45035, 5);
+    expect(verdictOf(res)).toBe(verdict);
+  });
+
+  it('is not known where a V_DS in the first step of the table can still give one inside', () => {
+    expect(verdictOf(run(stage(0.4)))).toBe('undetermined');
+  });
+
+  it('can still have a voltage inside where a transistor that is off at the found one conducts', () => {
+    const high = generateEkvDevice({
+      ...{ lengths: [5e-7], vtShift: 0.3 },
+      vds: { min: 0, max: 1.8, step: 0.025 },
+      vsb: { min: 0, max: 0.9, step: 0.1 },
+    });
+    // K has its lowest value inside the limit, and falls again below ground.
+    const at = (K: number): SheetResult => {
+      const sheet: FileSheet = {
+        formatVersion: 3,
+        title: 'stage',
+        params: [
+          {
+            ...{ name: 'V_in', owner: 'choice', value: 'find', unit: 'V' },
+            range: { min: 0, max: 0.8 },
+          },
+        ],
+        imposed: { out: 0.6, cas: 1.3, in: 'V_in' },
+        transistors: [
+          { ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, W: 2e-6, region: 'none' },
+          { ...wired('M2', 'n', 'out cas x gnd'), L: 5e-7, W: 1e-5, region: 'none' },
+        ],
+        equations: [{ name: 'K', expr: 'M2.id*1e5 + 3*V(x) + 3.4*(V(in)/0.8)^61' }],
+        required: { K },
+      };
+      return runSheet(linesOfFile(sheet), high);
+    };
+    expect(verdictOf(at(1.64))).toBe('compliant');
+    const past = at(1.63);
+    expect(inputOf(past, 'V_in')?.missed).toBe('min');
+    expect(verdictOf(past)).toBe('undetermined');
+  });
+
+  it('is judged by its limit alone, where a voltage past it is all that the error of the table allows', () => {
+    // The smallest P is 8.856, at 0.897 V.
+    const { supplies: _, ...unnamed } = stage(0.6);
+    const asked = (P: number, supplies?: string[]): string | undefined => {
+      const file: FileSheet = {
+        ...unnamed,
+        imposed: { vdd: 0.6, in: 'find' },
+        elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 1e3 }],
+        equations: [{ name: 'P', expr: 'M1.gds*1e6 + ((V(in) - 0.9)/0.02)^2' }],
+        required: { 'M1.gm': 2e-4, P },
+        ...(supplies ? { supplies } : {}),
+      };
+      return verdictOf(runSheet(linesOfFile(file), real));
+    };
+    expect(asked(8.85, ['vdd'])).toBe('non-compliant');
+    expect(asked(8.85)).toBe('borderline');
+    // Nothing stops the gate at the end of the table.
+    expect(asked(8)).toBe('undetermined');
   });
 });
 

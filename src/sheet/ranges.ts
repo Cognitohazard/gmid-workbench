@@ -9,6 +9,7 @@ import { gmIdHeld } from '../lookup';
 import type { DeviceTable } from '../types';
 import type { Circuit } from './circuit';
 import { componentId } from './currents';
+import { largestIn } from './currentspan';
 import {
   GROUND,
   PATH_SEP,
@@ -536,10 +537,7 @@ export function rangesOfTree(
   const wiring = wiringOf(circuit, names);
   const known = (atom: string): number | undefined => valueOf(typed.get(atom) ?? atom);
   const inputs = new Set(foundInputs(sheet).map(({ wire }) => wire));
-  const most = Math.max(
-    0,
-    ...[...circuit.levels.values()].map(({ table }) => largestVoltageOf(table)),
-  );
+  const most = Math.max(0, ...[...circuit.levels.values()].map(({ table }) => largestIn(table)));
   const unitOf = (atom: string): string | undefined => units.get(atom);
   const typedOf = (atom: string): SheetVar['range'] => asked.find((x) => x.atom === atom)?.p.range;
   const reads = readWiringRanges(wiring, names, reach, known, unitOf, { inputs, most, typedOf });
@@ -585,15 +583,6 @@ const endsIn = (
   const v = table?.grid.axes.find((a) => a.name === quantity)?.values;
   return v && v.length > 1 ? [v[0], v[v.length - 1]] : undefined;
 };
-
-/** The largest voltage of a table, 0 without one. */
-export const largestVoltageOf = (table: DeviceTable | undefined): number =>
-  Math.max(
-    0,
-    ...(table?.grid.axes ?? []).flatMap(({ name, values }) =>
-      name === 'l' ? [] : [values[0], values[values.length - 1]].map(Math.abs),
-    ),
-  );
 
 /** The lengths or the gm/IDs that the tables of every one of some transistors hold. */
 function valuesHeld(

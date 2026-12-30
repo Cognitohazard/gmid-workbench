@@ -203,7 +203,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 3 of 3 corners');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   // At the upper end of this common-mode range, the input pair carries more current than the tail
-  // transistor at every voltage that the tail node can take.
+  // transistor at every voltage of the tail node that the table of the pair holds.
   await typeValue(sp, 'Highest V(vinp)', '1.7');
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'complies at 2 of 3 corners · 1 undetermined',
@@ -211,12 +211,16 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+·\s+no value found for V\(tail\)/,
+    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+·\s+no operating point found\s*$/,
   );
-  // The reason stands under "why", in the engine's words.
+  // The reason stands under "why", in the engine's words. It names the nodes, and the table that ends too early.
+  const none =
+    'Where every transistor is inside its table, V(tail) and V(mir) have no solution together.';
   await sp.locator('[data-verdict-reason] summary').click();
-  await expect(sp.locator('[data-verdict-reason] [data-why]')).toContainText(
-    'The tool found no V(tail) that meets KCL at node tail.',
+  const why = sp.locator('[data-verdict-reason] [data-why]');
+  await expect(why).toContainText(none);
+  await expect(why).toContainText(
+    /The source-body voltage of transistor in[lr]? may have to be above 0\.9\sV, where its table ends\./,
   );
   // On a narrow window the undetermined chip wraps its reason; nothing is cut.
   await page.setViewportSize({ width: 400, height: 900 });
@@ -226,7 +230,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
     await splitAcrossLines(lead, /\w+\s=\s[\d.]+\s[pnµm]?V|[\d.]+\s[pnµm]?V|[\d.]+\s%/g),
   ).toEqual([]);
   const chip = sp.locator('.sedge[data-range-end][data-verdict="undetermined"]');
-  await expect(chip).toContainText('The tool found no V(tail) that meets KCL at node tail.');
+  await expect(chip).toContainText(none);
   const cut = await chip.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
   expect(cut).toBe(false);
 });
