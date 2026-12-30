@@ -13,9 +13,8 @@ import { fixTable } from '../../series';
 import type { DeviceTable } from '../../types';
 import { gdsOf, relErr } from '../library.math';
 import { runTrial } from '../trial.fixtures';
-import type { SheetBlockReport, SizingReport } from '../types';
 import { wired } from './circuits.fixtures';
-import { linesOfFile } from './file.fixtures';
+import { linesOfFile, sizedAt, m1Of } from './file.fixtures';
 import type { FileSheet } from './form';
 
 const dev = generateDemoDevice({
@@ -47,8 +46,6 @@ function atBoth(file: FileSheet, dn: number, dp: number) {
   return [typical, slow].map((key) => all.find((r) => r.key === key)!.result!);
 }
 
-const sizeOf = (at: { blocks?: readonly SheetBlockReport[] }, name: string): SizingReport =>
-  at.blocks!.find((b) => b.name === name)!.sizing!;
 /** The current that a table gives for a width and three voltages, read with no sheet in between. */
 const currentAt = (t: DeviceTable, W: number, vgs: number, vds: number, vsb = 0): number =>
   sizeDevice({ table: fixTable(t, { vds, vsb }), L, W, vgs }).id;
@@ -76,9 +73,9 @@ describe('a CMOS inverter where the thresholds of its two transistors moved', ()
   it('has the input voltage at which the currents balance', () => {
     const [typical, slow] = atBoth(inverter, DN, DP);
     expect([typical, slow].map((r) => r.verdict?.verdict)).toEqual(['compliant', 'compliant']);
-    const [n, p] = ['Mn', 'Mp'].map((name) => sizeOf(slow, name));
-    expect(relErr(sizeOf(typical, 'Mp').W, sizeOf(typical, 'Mn').W)).toBeLessThan(2e-3);
-    expect([n.W, p.W]).toEqual(['Mn', 'Mp'].map((name) => sizeOf(typical, name).W));
+    const [n, p] = ['Mn', 'Mp'].map((name) => sizedAt(slow, name));
+    expect(relErr(sizedAt(typical, 'Mp').W, sizedAt(typical, 'Mn').W)).toBeLessThan(2e-3);
+    expect([n.W, p.W]).toEqual(['Mn', 'Mp'].map((name) => sizedAt(typical, name).W));
 
     const V_in = slow.values['V(in)'];
     expect(V_in).toBeCloseTo((VDD + DN - DP) / 2, 4);
@@ -113,7 +110,7 @@ describe('a transistor with a stated current at a range end', () => {
     const r = runTrial(linesOfFile(file), dev);
     expect(r.verdict?.verdict).toBe('compliant');
     const at = r.rangeEnds!.find((e) => e.name === end)!;
-    return { base: sizeOf(r, 'M1'), end: sizeOf(at, 'M1'), of: at.blocks![0].provides };
+    return { base: sizedAt(r, 'M1'), end: sizedAt(at, 'M1'), of: m1Of(at).values };
   };
 
   it('needs a lower gate-source voltage by the body effect alone', () => {

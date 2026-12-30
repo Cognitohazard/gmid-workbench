@@ -231,13 +231,13 @@ export class Relations {
   /** Each transistor on the nodes of its first placement. */
   readonly placed = new Map<Level, DeviceNodes>();
   /** The transistors that carry no current because of how the circuit is connected. */
-  private readonly idle = new Set<Level>();
+  readonly idle = new Set<Level>();
   /** The nodes at the two ends of each part without a current, as the unknowns of their voltages. */
   private readonly sameVoltages: (readonly string[])[] = [];
   readonly tree: SheetNames;
   /** Whether a part of the sheet or of its blocks is left out for a mistake. */
   private readonly hasMistake: boolean;
-  private readonly quantities = new Map<Level, Set<string>>();
+  readonly quantities = new Map<Level, Set<string>>();
 
   /** `columns` gives the names that the table of a transistor has. While its table is not known, a name
    *  that nothing else defines can be a column of it. */

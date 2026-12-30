@@ -15,12 +15,12 @@ import { generateDemoDevice, signedMirrorDemo, toMostabCsv } from './demo';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = join(ROOT, 'dist', 'index.js');
 
-/** The JavaScript code blocks of the README's "Scripting the core" section, in order. */
-function scriptingExamples(): string[] {
-  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
-  const start = readme.indexOf('## Scripting the core');
-  const end = readme.indexOf('\n## ', start + 1);
-  const section = readme.slice(start, end < 0 ? undefined : end);
+/** The JavaScript code blocks of a section of a document, in order. */
+function examplesOf(file: string, heading: string): string[] {
+  const text = readFileSync(join(ROOT, file), 'utf8');
+  const start = text.indexOf(`\n${heading}\n`) + 1;
+  const end = text.indexOf(`\n${heading.split(' ')[0]} `, start);
+  const section = text.slice(start, end < 0 ? undefined : end);
   return [...section.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
 }
 
@@ -60,12 +60,18 @@ describe('the core runs under plain Node, as the README says', () => {
   });
 
   it('every example runs as written, one after another in one script', () => {
-    const blocks = scriptingExamples();
+    const blocks = examplesOf('README.md', '## Scripting the core');
     // Each block continues from the ones before it, as the README says: the later ones read the
     // `table` and the imports of the first.
     expect(blocks.length).toBe(6);
     expect(blocks[0]).toContain("from './dist/index.js'");
-    const script = [...blocks, "console.log('example finished');"]
+    // The page about the sheet format goes through the transistors of a result.
+    const ofResult = examplesOf('docs/sheet-format.md', '### A transistor in the result');
+    expect(ofResult).toHaveLength(1);
+    const script = [
+      ...[...blocks, 'const result = out;', ...ofResult],
+      "console.log('example finished');",
+    ]
       .join('\n')
       .replaceAll("'./dist/index.js'", JSON.stringify(pathToFileURL(DIST).href));
     writeFileSync(join(dir, 'example.mjs'), script);
@@ -74,6 +80,8 @@ describe('the core runs under plain Node, as the README says', () => {
     // The lookup example's clamp report: nothing off the table, so two empty lists.
     // The first example's sheet is fully determined and meets its one check.
     expect(out).toMatch(/^compliant /m);
+    expect(out).toMatch(/^M1 ok( [\d.e-]+){3}$/m);
+    expect(out).toContain("[ [ 'region', 'pass' ]");
     expect(out).toContain('[] []');
     // The composed example's netlist, with the verdict in its header.
     expect(out).toMatch(/^\* verdict: /m);

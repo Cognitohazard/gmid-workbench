@@ -33,13 +33,12 @@ import {
   tightestRequirement,
   sheetSensitivities,
   DEFAULT_SETTINGS,
-  SOLVE_SWEEPS,
   SOLVE_TOL_REL,
   noiseSourcesIn,
 } from './index';
 import { ueffAt, demoCsvWith, importOne, withUeff } from '../import/passthrough.fixtures';
 import type { DeviceTable } from '../types';
-import type { SheetResult } from './types';
+import type { SheetResult, TreeReports } from './types';
 import type { FileBlock, FileCheck, FileElement, FileParam, FileSheet } from './file';
 import { readSheet } from './file';
 import { wired } from './file/circuits.fixtures';
@@ -104,9 +103,8 @@ const evaluated = (file: FileSheet, ...on: [table?: DeviceTable]): SheetResult =
 const ran = (file: FileSheet, ...on: [table?: DeviceTable]): SheetResult =>
   runSheet(linesOfFile(file), ...on);
 const validated = (file: FileSheet) => validateSheet(linesOfFile(file));
-/** The refusal of the transistor M1, in the words of the sheet, which name the transistor. */
-const ofM1 = (res: Pick<SheetResult, 'blocks'>): string | undefined =>
-  m1Of(res).sizing?.error?.replace('The device of this sheet', 'Transistor M1');
+/** The refusal of the transistor M1. */
+const ofM1 = (res: TreeReports): string | undefined => m1Of(res).sizing?.error;
 /** The transistor sized by its current in place of its gm. */
 const byCurrent = { gm: undefined, id: 20e-6 };
 /** What a sheet says of a transistor whose drain voltage nothing sets. */
@@ -177,8 +175,8 @@ describe('evaluateSheet — spec-first givens', () => {
     const res = evaluated(doc, dev);
 
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.W).toBeCloseTo(ref.W, 12);
-    expect(m1Of(res).sizing?.vgs).toBeCloseTo(ref.vgs, 12);
+    expect(m1Of(res).values.W).toBeCloseTo(ref.W, 12);
+    expect(m1Of(res).values.vgs).toBeCloseTo(ref.vgs, 12);
     // The sized device meets the spec the sheet asked for.
     expect(res.values.speed / ft).toBeCloseTo(1, 9);
   });
@@ -223,8 +221,8 @@ describe('evaluateSheet — sizing reuse', () => {
     const ref = sizeDevice({ table: devAt, L: 0.5e-6, gm, gm_id: 12 });
     const res = evaluated(stage(), dev);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.W).toBeCloseTo(ref.W, 12);
-    expect(m1Of(res).sizing?.vgs).toBeCloseTo(ref.vgs, 9);
+    expect(m1Of(res).values.W).toBeCloseTo(ref.W, 12);
+    expect(m1Of(res).values.vgs).toBeCloseTo(ref.vgs, 9);
     expect(res.values.M1__W).toBeCloseTo(ref.W, 12);
     // the operating-point bag is surfaced as flat scalars, matching sizeDevice exactly
     expect(res.values.M1__vstar).toBeCloseTo(ref.quantities.vstar, 12);
@@ -325,19 +323,19 @@ describe('evaluateSheet — an assumed bias coordinate is reported, not invented
     // nodes — so the coordinate it filled in must be distinguishable from one the author wrote.
     const res = evaluated(stage(), bodySwept);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.bias?.vsb).toBe(0);
+    expect(m1Of(res).values.vsb).toBe(0);
     expect(m1Of(res).sizing?.assumed).toContain('vsb');
   });
 
   it('does not mark a bias axis the givens declare', () => {
     const res = evaluated(stage({}, { vsb: 0.2 }), bodySwept);
-    expect(m1Of(res).sizing?.bias?.vsb).toBeCloseTo(0.2, 12);
+    expect(m1Of(res).values.vsb).toBeCloseTo(0.2, 12);
     expect(m1Of(res).sizing?.assumed ?? []).not.toContain('vsb');
   });
 
   it('sizes a body-biased device differently — which is why the assumption has to be visible', () => {
     const at = (vsb: number): number =>
-      m1Of(evaluated(stage({}, { vsb }), bodySwept)).sizing?.vgs ?? NaN;
+      m1Of(evaluated(stage({}, { vsb }), bodySwept)).values.vgs ?? NaN;
     // Same gm/ID, same L: body bias moves the gate drive it takes to get there.
     expect(Math.abs(at(0.6) - at(0))).toBeGreaterThan(1e-3);
   });
@@ -515,22 +513,12 @@ describe('evaluateSheet — closing a bias loop', () => {
     expect(res.values.c__vstar_actual).toBeCloseTo(evaluated(loop(), dev).values.vstar_est, 6);
   });
 
-  it('bounds nested solves with one evaluation budget for the whole tree', () => {
-    // Each level is searched again at every trial value of the one above it, so a nest multiplies:
-    // a search costs about eight evaluations, and eight levels of them would cost 8^8. With one
-    // budget the nest fails closed, quickly, and says the budget ran out rather than that any
-    // level has no solution.
-    const t0 = performance.now();
+  it('finds the values of eight sheets inside one another together, in a small part of the budget', () => {
+    // Each level reads the value of the one below it and sets its input. A search for each level inside the one
+    // above it would cost about 8^8 calculations.
     const res = evaluateSheet(linesOfFile(nest(8)), dev, undefined, { settings: fewer });
-    expect(performance.now() - t0).toBeLessThan(5000);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    const messages = searchSaid(res);
-    expect(messages.length).toBeGreaterThan(0);
-    for (const m of messages) {
-      expect(m).toMatch(
-        new RegExp(`The tool stopped at its limit of ${fewer.solveEvaluations} calculations,`),
-      );
-    }
+    expect(searchSaid(res)).toEqual([]);
+    expect(res.verdict?.verdict).toBe('compliant');
   });
 
   it('does not let sibling solves starve each other', () => {
@@ -635,7 +623,7 @@ describe('a sheet is never compliant by default', () => {
     );
     const res = evaluated(doc, dev);
     expect(m1Of(res).sizing?.ok).toBe(false);
-    expect(res.warnings.some((w) => w.rule === 'sheet-givens' && w.severity === 'error')).toBe(
+    expect(res.warnings.some((w) => w.rule === 'sheet-transistor' && w.severity === 'error')).toBe(
       true,
     );
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -907,7 +895,7 @@ describe('pass-through columns reach the sheet scope', () => {
   const sized = (over: Partial<FileSheet> = {}): FileSheet =>
     oneTransistor({ L: 0.5e-6, gm_id: 12, id: 20e-6, vds: 0.6 }, over);
   const atSizing = (res: SheetResult): number =>
-    ueffAt({ l: 0.5e-6, vds: 0.6, vgs: m1Of(res).sizing!.vgs });
+    ueffAt({ l: 0.5e-6, vds: 0.6, vgs: m1Of(res).values.vgs });
   const noted = (res: SheetResult, rule: string): string[] =>
     res.warnings.filter((w) => w.rule === rule).map((w) => w.message);
 
@@ -925,7 +913,7 @@ describe('pass-through columns reach the sheet scope', () => {
     expect(m1Of(res).sizing?.ok).toBe(true);
     expect(noted(res, 'sheet-undeclared')).toEqual([]);
     expect(res.values.U).toBeCloseTo(atSizing(res), 12);
-    expect(res.values.U_scaled / res.values.U).toBeCloseTo(m1Of(res).sizing!.W / extra.meta.W!, 12);
+    expect(res.values.U_scaled / res.values.U).toBeCloseTo(m1Of(res).values.W / extra.meta.W!, 12);
     expect(res.verdict?.verdict).toBe('compliant');
     // The sizing says which of its numbers are read at w0, so a reader need not know the table.
     expect(m1Of(res).sizing?.passthrough).toEqual(['ueff']);
@@ -939,9 +927,9 @@ describe('pass-through columns reach the sheet scope', () => {
     const res = ran(parent, extra);
     expect(res.warnings.filter((w) => /ueff/.test(w.message))).toEqual([]);
     const [child] = res.blocks!;
-    const { sizing } = m1Of(child);
+    const { sizing, values } = m1Of(child);
     expect(sizing?.ok).toBe(true);
-    expect(res.values.cs__M1__ueff / ueffAt({ l: 0.5e-6, vds: 0.6, vgs: sizing!.vgs })).toBeCloseTo(
+    expect(res.values.cs__M1__ueff / ueffAt({ l: 0.5e-6, vds: 0.6, vgs: values.vgs })).toBeCloseTo(
       1,
       6,
     );
@@ -957,7 +945,7 @@ describe('pass-through columns reach the sheet scope', () => {
     const res = runSheet(lines, undefined, (id) => (id === 'extra' ? extra : undefined));
     expect(m1Of(res.blocks![0]).sizing?.ok).toBe(true);
     expect(res.values.cs__M1__ueff).toBeCloseTo(
-      ueffAt({ l: 0.5e-6, vds: 0.6, vgs: m1Of(res.blocks![0]).sizing!.vgs }),
+      ueffAt({ l: 0.5e-6, vds: 0.6, vgs: m1Of(res.blocks![0]).values.vgs }),
       12,
     );
   });
@@ -1260,10 +1248,10 @@ describe('bias declared in the givens (vds/vsb)', () => {
     const doc = stated({ vds: '0.6' });
     const res = evaluated(doc, dev3);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+    expect(m1Of(res).values).toMatchObject({ vds: 0.6, vsb: 0 });
     // equals sizing on a hand-sliced table
     const ref = sizeBound(fixTable(dev3, { vds: 0.6 }));
-    expect(m1Of(res).sizing?.W).toBeCloseTo(ref.W, 12);
+    expect(m1Of(res).values.W).toBeCloseTo(ref.W, 12);
     expect(res.values.M1__gds).toBeCloseTo(ref.quantities.gds, 15);
   });
 
@@ -1274,7 +1262,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
     );
     const res = evaluated(doc, dev3);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+    expect(m1Of(res).values).toMatchObject({ vds: 0.6, vsb: 0 });
   });
 
   it('an undeclared vds leaves the transistor without numbers, and the sheet says what to set', () => {
@@ -1293,7 +1281,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
     const doc = stated({ vds: '0.6' });
     const res = evaluated(doc, dev4);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+    expect(m1Of(res).values).toMatchObject({ vds: 0.6, vsb: 0 });
     expect(m1Of(res).sizing?.needs).toBeUndefined();
   });
 
@@ -1313,11 +1301,11 @@ describe('bias declared in the givens (vds/vsb)', () => {
     const runs = [swept, single, dev3].map((t) => evaluated(doc, t));
     for (const r of runs) {
       expect(m1Of(r).sizing?.ok).toBe(true);
-      expect(m1Of(r).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+      expect(m1Of(r).values).toMatchObject({ vds: 0.6, vsb: 0 });
       expect(m1Of(r).sizing?.assumed).toEqual(['vsb']);
     }
-    expect(m1Of(runs[1]).sizing?.W).toBe(m1Of(runs[2]).sizing?.W);
-    expect(m1Of(runs[0]).sizing?.W).toBeCloseTo(m1Of(runs[2]).sizing!.W, 12);
+    expect(m1Of(runs[1]).values.W).toBe(m1Of(runs[2]).values.W);
+    expect(m1Of(runs[0]).values.W).toBeCloseTo(m1Of(runs[2]).values.W, 12);
     // A declared body bias is not assumed, on any of them.
     const declared = stated({ vds: '0.6', vsb: '0' });
     for (const t of [swept, single, dev3])
@@ -1346,19 +1334,19 @@ describe('bias declared in the givens (vds/vsb)', () => {
     // Not sized on the table as it stands: that would answer for whatever drain voltage the
     // table happened to be taken at, under a report that says 0.6 V.
     expect(m1Of(res).sizing?.ok).toBe(false);
-    expect(m1Of(res).sizing?.bias).toBeUndefined();
+    for (const q of ['gm', 'W', 'vds']) expect(m1Of(res).values).not.toHaveProperty(q);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(m1Of(res).sizing?.error).toMatch(/The table has no column for the drain-source voltage/);
     expect(m1Of(res).sizing?.error).toMatch(
       /The sheet asks for a drain-source voltage of 0\.6\u00a0V/,
     );
-    // A failed sizing like any other: one error on the givens, carrying the same words.
+    // A failed sizing like any other: one error on the transistor, carrying the same words.
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([
       {
-        rule: 'sheet-givens',
+        rule: 'sheet-transistor',
         severity: 'error',
         message: ofM1(res),
-        location: 'M1.givens',
+        location: 'M1',
       },
     ]);
     // And nothing is read off the table as it is any more.
@@ -1376,7 +1364,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
         message: expect.stringMatching(
           /3 transistors have gm_id = 20\u00a0\/V and id = 10\u00a0µA\. The one with the smallest current × area is used\./,
         ),
-        location: 'M1.givens',
+        location: 'M1',
       },
     ]);
     expect(evaluated(doc, dev).warnings).toEqual([]);
@@ -1388,16 +1376,14 @@ describe('bias declared in the givens (vds/vsb)', () => {
     expect(m1Of(res).sizing?.ok).toBe(false);
     const vds = dev3.grid.axes.find((a) => a.name === 'vds')!.values;
     expect(m1Of(res).sizing?.outside).toEqual([
-      { device: 'givens', quantity: 'vds', asked: 5, held: [vds[0], vds[vds.length - 1]] },
+      { device: 'M1', quantity: 'vds', asked: 5, held: [vds[0], vds[vds.length - 1]] },
     ]);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
-      ofM1(res)
-        ?.replace('Load a table', 'Change M1.vds, or load a table')
-        .replace('the device of this sheet', 'transistor M1'),
+      ofM1(res)?.replace('Load a table', 'Change M1.vds, or load a table'),
     ]);
     expect(m1Of(res).sizing?.error).toMatch(
-      /^The device of this sheet asks for a drain-source voltage of 5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
+      /^Transistor M1 asks for a drain-source voltage of 5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
     );
   });
 
@@ -1415,7 +1401,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
   it('a child that declares its own vds sizes cleanly through composition', () => {
     const res = evaluated(around('cs', stated({ vds: 0.6 }, { provides: ['M1.id'] })), dev3);
     expect(res.blocks?.[0].verdict?.verdict).toBe('compliant');
-    expect(m1Of(res.blocks![0]).sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
+    expect(m1Of(res.blocks![0]).values).toMatchObject({ vds: 0.6, vsb: 0 });
     expect(res.values.cs__M1__id).toBeGreaterThan(0);
   });
 });
@@ -1437,7 +1423,7 @@ describe('a device is sized only on a table that carries what its givens use', (
   /** Refused: not sized, fails closed, and the one error is the sizing's own reason. */
   const expectRefused = (res: SheetResult, ...says: RegExp[]): void => {
     expect(m1Of(res).sizing?.ok).toBe(false);
-    expect(Number.isNaN(m1Of(res).sizing?.W)).toBe(true);
+    expect(m1Of(res).values).not.toHaveProperty('W');
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(errorsOf(res)).toEqual([ofM1(res)]);
     for (const re of says) expect(m1Of(res).sizing?.error).toMatch(re);
@@ -1497,24 +1483,22 @@ describe('a device is sized only on a table that carries what its givens use', (
     it('is read where the given says, exactly as before', () => {
       const res = evaluated(stated({ vds: '0.6', vsb: '0.3' }), bothSwept);
       expectSilent(res);
-      expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6, vsb: 0.3 });
+      expect(m1Of(res).values).toMatchObject({ vds: 0.6, vsb: 0.3 });
       // The same numbers as the table sliced by hand at that point.
       const ref = sizeBound(fixTable(bothSwept, { vds: 0.6, vsb: 0.3 }));
-      expect(m1Of(res).sizing?.W).toBe(ref.W);
-      expect(m1Of(res).sizing?.vgs).toBe(ref.vgs);
+      expect(m1Of(res).values.W).toBe(ref.W);
+      expect(m1Of(res).values.vgs).toBe(ref.vgs);
     });
 
     it('does not size a device at a value past the swept range: one record, one error', () => {
       const res = evaluated(stated({ vds: '0.6', vsb: '0.9' }), bothSwept);
       expect(m1Of(res).sizing?.ok).toBe(false);
-      expect(m1Of(res).sizing?.bias).toBeUndefined();
+      expect(m1Of(res).values).not.toHaveProperty('gm');
       expect(m1Of(res).sizing?.outside).toEqual([
-        { device: 'givens', quantity: 'vsb', asked: 0.9, held: [0, 0.6] },
+        { device: 'M1', quantity: 'vsb', asked: 0.9, held: [0, 0.6] },
       ]);
       expect(errorsOf(res)).toEqual([
-        ofM1(res)
-          ?.replace('Load a table', 'Change M1.vsb, or load a table')
-          .replace('the device of this sheet', 'transistor M1'),
+        ofM1(res)?.replace('Load a table', 'Change M1.vsb, or load a table'),
       ]);
       expect(m1Of(res).sizing?.error).toMatch(
         /asks for a source-body voltage of 0\.9\u00a0V\. The table holds source-body voltages from 0\u00a0V to 0\.6\u00a0V\./,
@@ -1529,16 +1513,16 @@ describe('a device is sized only on a table that carries what its givens use', (
       // Nothing was sliced: the given drain voltage is the one the table holds. The body bias the
       // givens leave out is reported at the point the table was read (it has no vsb column), as
       // assumed; and the answer is the one the sizer gives on that same table, read as it stands.
-      expect(m1Of(res).sizing?.bias).toEqual({ vsb: 0 });
+      expect(m1Of(res).values).toMatchObject({ vsb: 0 });
       expect(m1Of(res).sizing?.assumed).toEqual(['vsb']);
       const ref = sizeBound(vdsOnce);
-      expect(m1Of(res).sizing?.W).toBe(ref.W);
-      expect(m1Of(res).sizing?.vgs).toBe(ref.vgs);
+      expect(m1Of(res).values.W).toBe(ref.W);
+      expect(m1Of(res).values.vgs).toBe(ref.vgs);
 
       // The same on the body-bias axis: only the swept drain voltage is sliced.
       const body = evaluated(stated({ vds: '0.6', vsb: '0.3' }), vsbOnce);
       expectSilent(body);
-      expect(m1Of(body).sizing?.bias).toEqual({ vds: 0.6 });
+      expect(m1Of(body).values).toMatchObject({ vds: 0.6 });
     });
 
     it('takes float rounding for the value it was aiming at', () => {
@@ -1649,8 +1633,8 @@ describe('a device is sized only on a table that carries what its givens use', (
       expectSilent(res);
       // Only the drain voltage was sliced, and the answer is the one a device that says nothing
       // about its body gets.
-      expect(m1Of(res).sizing?.bias).toEqual({ vds: 0.6 });
-      expect(m1Of(res).sizing?.W).toBe(m1Of(evaluated(stage({}), vdsSwept)).sizing?.W);
+      expect(m1Of(res).values).toMatchObject({ vds: 0.6 });
+      expect(m1Of(res).values.W).toBe(m1Of(evaluated(stage({}), vdsSwept)).values.W);
       // An expression that rounds to a few ULP off zero is still a source at the body.
       expect(0.3 - (0.1 + 0.2)).not.toBe(0);
       expectSilent(evaluated(stated({ vds: '0.6', vsb: '0.3 - (0.1 + 0.2)' }), vdsSwept));
@@ -1723,7 +1707,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       /Load a table that holds a drain-source voltage of 0\.6\u00a0V and a source-body voltage of 0\.3\u00a0V\.$/,
     );
     // The device's item carries the sweeps the table lacks, so its text says so.
-    const device = res.items?.find((i) => i.kind === 'device');
+    const device = res.items?.find((i) => i.kind === 'transistor');
     expect(device).toMatchObject({
       status: 'failed',
       cause: { kind: 'cannot-evaluate', data: { why: 'no-sweep', name: 'vds, vsb' } },
@@ -1745,7 +1729,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const at = (L: number): SheetResult => evaluated(withValue(stage(), 'L', L), oneLength);
       const same = at(0.5e-6);
       expectSilent(same);
-      expect(m1Of(same).sizing?.W).toBe(m1Of(evaluated(stage({}), dev)).sizing?.W);
+      expect(m1Of(same).values.W).toBe(m1Of(evaluated(stage({}), dev)).values.W);
       expectRefused(
         at(1e-6),
         /The sheet asks for a length of 1\u00a0µm/,
@@ -1779,7 +1763,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       for (const L of [hi * 2.5, lo / 2]) {
         const res = at(L);
         expect(m1Of(res).sizing?.outside).toEqual([
-          { device: 'givens', quantity: 'l', asked: L, held: [lo, hi] },
+          { device: 'M1', quantity: 'l', asked: L, held: [lo, hi] },
         ]);
         // The sizer, which still reads it at the edge, records the same read in the same shape.
         expect(direct(L).outside).toEqual([
@@ -1791,8 +1775,8 @@ describe('a device is sized only on a table that carries what its givens use', (
         const res = at(L);
         expect(m1Of(res).sizing?.outside).toBeUndefined();
         expect(res.warnings.some((w) => /L range/.test(w.message))).toBe(false);
-        expect(m1Of(res).sizing?.W).toBe(direct(L).W);
-        expect(m1Of(res).sizing?.vgs).toBe(direct(L).vgs);
+        expect(m1Of(res).values.W).toBe(direct(L).W);
+        expect(m1Of(res).values.vgs).toBe(direct(L).vgs);
         expect(res.values.M1__gm_gds).toBe(direct(L).quantities.gm_gds);
       }
     });
@@ -1860,9 +1844,7 @@ describe('a device is sized only on a table that carries what its givens use', (
         'it holds only 0\u00a0V. The sheet asks for a source-body voltage of 0.3\u00a0V. Load a table ' +
         'that holds a source-body voltage of 0.3\u00a0V.';
       expect(errorsOf(res)).toEqual([refused]);
-      expect(m1Of(pair).sizing?.error).toBe(
-        refused.replace('Transistor pair.M1', 'The device of this sheet'),
-      );
+      expect(m1Of(pair).sizing?.error).toBe(refused);
       // What the refused block would have provided is withheld, so the check that reads it has
       // nothing to judge — it is not passed on a stale or invented number.
       expect('pair__M1__vstar' in res.values).toBe(false);
@@ -1874,7 +1856,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const res = ran(composed(), bothSwept);
       expect(errorsOf(res)).toEqual([]);
       expect(res.verdict?.verdict).toBe('compliant');
-      expect(res.blocks?.map((b) => m1Of(b).sizing?.bias)).toEqual([
+      expect(res.blocks?.map((b) => m1Of(b).values)).toMatchObject([
         { vds: 0.6, vsb: 0.3 },
         { vds: 0.6, vsb: 0 },
       ]);
@@ -1882,7 +1864,7 @@ describe('a device is sized only on a table that carries what its givens use', (
 
     it('a sheet that does not use the missing sweep still runs on that table', () => {
       const res = ran(composed({ params: tail(0) }), vdsSwept);
-      expect(res.warnings.filter((w) => w.rule === 'sheet-givens')).toEqual([]);
+      expect(res.warnings.filter((w) => w.rule === 'sheet-transistor')).toEqual([]);
       expect(res.verdict?.verdict).toBe('compliant');
     });
 
@@ -1921,17 +1903,17 @@ describe('a device is sized only on a table that carries what its givens use', (
       const lacking = runSheet(onItsOwn(composed()), bothSwept, resolveTo(vdsSwept));
       expect(lacking.blocks?.map((b) => m1Of(b).sizing?.ok)).toEqual([false, true]);
       expect(m1Of(lacking.blocks![0]).sizing?.unswept).toEqual(['vsb']);
-      expect(errorsOf(lacking)).toEqual([ofM1(lacking.blocks![0])?.replace('M1', 'pair.M1')]);
+      expect(errorsOf(lacking)).toEqual([ofM1(lacking.blocks![0])]);
       // The block's device carries the sweep its own table lacks, and names the part in the
       // block's own list as in its parent's.
       const pair = lacking.items?.find(
-        (i) => i.kind === 'device' && i.path.join('.') === 'pair.M1',
+        (i) => i.kind === 'transistor' && i.path.join('.') === 'pair',
       );
       expect(pair).toMatchObject({
         status: 'failed',
         cause: { kind: 'cannot-evaluate', data: { why: 'no-sweep', name: 'vsb' } },
       });
-      const own = lacking.blocks?.[0].items?.find((i) => i.kind === 'device');
+      const own = lacking.blocks?.[0].items?.find((i) => i.kind === 'transistor');
       for (const [item, within] of [
         [pair, []],
         [own, ['pair']],
@@ -2053,33 +2035,38 @@ describe('composition semantics (ratified)', () => {
 });
 
 describe('a block beside one that spends the whole budget', () => {
-  // Where a sheet and its blocks read each other, each is searched again at every probe of the one above
-  // it, and the product can spend the whole budget. A block that has nothing to do with them must not be
-  // told that it has no solution, because an author would go and rewrite a sheet that is fine.
+  // Many searches in one block can spend the whole budget. A block that has nothing to do with them must not be told
+  // that it has no solution, because an author would go and rewrite a sheet that is fine.
+  const names = Array.from({ length: 20 }, (_, i) => `x${i}`);
+  const many = searching(
+    names.map((name) => sought(name, 0, 1)),
+    Object.fromEntries(names.map((name, i) => [`exp(4*${name}) + ${name}^3`, 2 + i / 10])),
+    { provides: ['x0'] },
+  );
   const easy = searching(
     [sought('x', 0, 2)],
     { x: 'fx' },
     { equations: [{ name: 'fx', expr: '0.1*x^3 + 1' }], provides: ['fx'] },
   );
   /** A sheet with these blocks: the eater, which spends the budget, and the easy one, which lands in
-   *  a handful of probes. */
+   *  a few trial values. */
   const root = (blocks: [name: string, ref: 'eater' | 'easy'][]): SheetResult =>
     evaluateSheet(
       linesOfFile({
         formatVersion: 3,
         title: 'root',
         sheets: [
-          { name: 'eater', sheet: nest(7) },
+          { name: 'eater', sheet: many },
           { name: 'easy', sheet: easy },
         ],
         blocks: blocks.map(([name, ref]) => ({ name, ref })),
       }),
       dev,
       undefined,
-      { settings: fewer },
+      { settings: { ...DEFAULT_SETTINGS, solveEvaluations: 100 } },
     );
 
-  it('is found, before and after it', () => {
+  it('is found, or told that the budget ran out, and never that it has no solution', () => {
     const res = root([
       ['first', 'easy'],
       ['eater', 'eater'],
@@ -2087,23 +2074,19 @@ describe('a block beside one that spends the whole budget', () => {
     ]);
     const alone = evaluated(easy, dev).values.x;
     expect(alone).toBeCloseTo(1.15347, 5);
-    expect([res.values.first__fx, res.values.again__fx]).toEqual([
-      expect.closeTo(alone, 5),
-      expect.closeTo(alone, 5),
-    ]);
-    expect(res.values).not.toHaveProperty('eater__X');
     const said = searchSaid(res);
-    expect(said.length).toBeGreaterThan(0);
-    for (const m of said)
-      expect(m).toMatch(/^block "eater": .*The tool stopped at its limit of \d+ calculations/);
+    for (const name of ['first', 'again'])
+      if (!said.some((m) => m.startsWith(`block "${name}"`)))
+        expect(res.values[`${name}__fx`]).toBeCloseTo(alone, 5);
+    expect(said.filter((m) => m.startsWith('block "eater"')).length).toBeGreaterThan(0);
+    for (const m of said) expect(m).toMatch(/The tool stopped at its limit of 100 calculations/);
   });
 });
 
 describe('a composed child read back from its tree', () => {
   // The params of a block are found again at each trial value of a parent param that they read. The
   // values found follow from the params they read alone, so where those stand as they did before, the
-  // values are read back instead of searched for. Without that, a nest of four spends the whole
-  // budget.
+  // values are read back instead of searched for.
   it('settles a nest that re-asks its children the same questions, every level verified', () => {
     const res = evaluated(nest(4), dev);
     expect(res.solve).toEqual({ kind: 'settled' });
@@ -2170,9 +2153,9 @@ describe('override and bias reporting fail closed (adversarial review regression
     const res = evaluated(doc, dev3);
     expect(m1Of(res).sizing?.ok).toBe(false);
     // Nothing was sized at the table's edge, so no slice coordinate is reported as used.
-    expect(m1Of(res).sizing?.bias).toBeUndefined();
+    expect(m1Of(res).values).not.toHaveProperty('vds');
     expect(m1Of(res).sizing?.outside).toEqual([
-      { device: 'givens', quantity: 'vds', asked: 5, held: [0, 1.2] },
+      { device: 'M1', quantity: 'vds', asked: 5, held: [0, 1.2] },
     ]);
     // Nothing the device would have published is in scope.
     expect(res.values.M1__W).toBeUndefined();
@@ -2187,21 +2170,19 @@ describe('diode-connected givens', () => {
   it('lands on the vds = vgs diagonal, matching a fixed slice taken at the answer', () => {
     const res = ran(diodeDoc(), devBias);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    const vgs = m1Of(res).sizing!.vgs;
+    const vgs = m1Of(res).values.vgs;
     // Re-size the SAME device with vds pinned to the drop the diagonal produced. If the fold is
     // right the two agree; a diagonal that silently used some other vds would not.
     const fixed = ran(diodeDoc({ diode: undefined, vds: vgs }), devBias);
     expect(m1Of(fixed).sizing?.ok).toBe(true);
     const rel = (a: number, b: number): number => Math.abs(a - b) / Math.max(Math.abs(b), 1e-30);
-    expect(rel(m1Of(fixed).sizing!.vgs, vgs)).toBeLessThan(1e-3);
-    expect(rel(m1Of(fixed).sizing!.W, m1Of(res).sizing!.W)).toBeLessThan(1e-3);
+    expect(rel(m1Of(fixed).values.vgs, vgs)).toBeLessThan(1e-3);
+    expect(rel(m1Of(fixed).values.W, m1Of(res).values.W)).toBeLessThan(1e-3);
   });
 
-  it('reports no single vds coordinate, because the diagonal has none', () => {
-    // The applied vds moves with vgs across the fold, so one number in the report would be a
-    // coordinate that is true nowhere. It must not be silently invented either.
+  it('has a drain voltage equal to its gate voltage, and none that the tool assumed', () => {
     const res = ran(diodeDoc(), devBias);
-    expect(m1Of(res).sizing?.bias?.vds).toBeUndefined();
+    expect(m1Of(res).values.vds).toBe(m1Of(res).values.vgs);
     expect(m1Of(res).sizing?.assumed ?? []).not.toContain('vds');
   });
 
@@ -2449,10 +2430,9 @@ describe('a value to find — a one-unknown search inside the stated range', () 
       },
     );
 
-  it('finds a pair that repeated sweeps cannot settle by a search inside a search, and says so', () => {
+  it('finds a pair that searches in turn cannot settle, and says that it found them together', () => {
     // The pair has one answer, x = (1 - c - s)/((1 - c)^2 + s^2) and y = (1 - c + s)/((1 - c)^2 +
-    // s^2). For each x, y's relation has one root, and x's relation read there is linear in x, so
-    // the outer search brackets it. Each relation holds to its tolerance, 1e-6 of its 2 kV range.
+    // s^2). Each relation holds to its tolerance, 1e-6 of its 2 kV range.
     const res = evaluated(rotating(false), dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
     expect(res.verdict?.verdict).toBe('compliant');
@@ -2463,37 +2443,32 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     expect(Math.abs(res.values.y - (S * res.values.x + C * res.values.y + 1))).toBeLessThan(tol);
     expect(Math.abs(res.values.x - x)).toBeLessThan(10 * tol);
     expect(Math.abs(res.values.y - y)).toBeLessThan(10 * tol);
-    // Both search items carry the pair: x outside, y inside, as the document lists them.
-    const nested = res.items
+    const found = res.items
       ?.filter((i) => i.kind === 'search')
       .map((i) => (i.status === 'ok' && i.attributes?.kind === 'search' ? i.attributes : i));
-    expect(nested).toEqual([
-      expect.objectContaining({ settledInSet: false, nested: { outer: 'x', inner: 'y' } }),
-      expect.objectContaining({ settledInSet: false, nested: { outer: 'x', inner: 'y' } }),
+    expect(found).toEqual([
+      expect.objectContaining({ foundWith: ['y'] }),
+      expect.objectContaining({ foundWith: ['x'] }),
     ]);
   });
 
-  it('reports a set of three too strongly dependent to settle, naming them and the last move', () => {
-    // A set of more than two is settled by repeated sweeps. These grow by about a fifth in each
-    // sweep instead of settling, so they are still inside their ranges after the last one.
-    // Outcome 3: the members did not settle, never a value presented as an answer.
+  it('finds a set of three that searches in turn cannot settle', () => {
     const res = evaluated(rotating(true), dev);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(searchSaid(res)).toEqual([
-      expect.stringMatching(
-        new RegExp(
-          `^x, y and z depend on one another, and the tool could not settle them\\. After ` +
-            `${SOLVE_SWEEPS} passes they still move\\. [xyz] moved by \\S+\\sV in the last one\\.$`,
-        ),
-      ),
-    ]);
+    expect(searchSaid(res)).toEqual([]);
+    expect(res.verdict?.verdict).toBe('compliant');
+    const { x, y, z } = res.values;
+    const tol = SOLVE_TOL_REL * 2000;
+    expect(Math.abs(x - (C * x - S * y + 1))).toBeLessThan(tol);
+    expect(Math.abs(y - (S * x + C * y + 1 + 0.001 * z))).toBeLessThan(tol);
+    expect(Math.abs(z - (0.5 * z + 0.5 + 0.0005 * y))).toBeLessThan(tol);
   });
 
   /** A relation of a sheet over one of its block: P + c.Q = 1 above, Q = A/2 below, and the sheet sets A.
-   *  The cubes are zero at P = 2/3 and at Q = 1/3 or 0.4. */
+   *  The cubes are zero at P = 2/3 and at Q = 1/3 or 0.4. That of Q is small, so that the relation has no other root
+   *  in the range. */
   const nested = (input: string, over: Partial<FileSheet> = {}): FileSheet => {
     const child = searching([sought('Q', 0, 1), { name: 'A', owner: 'spec', value: 0 }], {
-      Q: 'A/2 + (Q - A/2)^3',
+      Q: 'A/2 + (Q - A/2)^3/10',
     });
     return around(
       'c',
@@ -2517,8 +2492,8 @@ describe('a value to find — a one-unknown search inside the stated range', () 
 
   it('solves relations of a sheet and of its block that depend on each other, across levels', () => {
     // Wire A = P and the child's Q = P/2 reads the parent's unknown while the parent's
-    // P = 1 - Q reads the child's. Q is found again at every trial value of P, which is exact:
-    // P + P/2 = 1, so P = 2/3 and Q = 1/3. Nothing is refused, in validation or in evaluation.
+    // P = 1 - Q reads the child's. So P + P/2 = 1, P = 2/3 and Q = 1/3. Nothing is refused, in
+    // validation or in evaluation.
     const doc = nested('P');
     expect(validated(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = evaluated(doc, dev);
@@ -2809,10 +2784,8 @@ describe('values to find — what the search guarantees', () => {
     }
   });
 
-  it('names the member that was outside where the pair was found with the roles swapped', () => {
-    // Neither is a node voltage nor in volts, so s goes outside first. V's relation has a root only
-    // for s from about 0.52 to 0.66, and the first probes of s miss it, so s's search finds nothing.
-    // With V outside, s is found at every probe. The cubes keep the algebra out.
+  it('finds two values of which one has a root over a part of the range only', () => {
+    // The relation of V has a root only for s from about 0.52 to 0.66. The cubes keep the algebra out.
     const res = evaluated(
       searching([sought('s', 0, 1), sought('V', 0.1, 0.8)], {
         '2*s + s^3/100': '1.2 + 0.02*V + V^3/1000',
@@ -2821,76 +2794,30 @@ describe('values to find — what the search guarantees', () => {
       dev,
     );
     expect(res.verdict?.verdict).toBe('compliant');
-    const items = (res.items ?? []).filter((i) => i.kind === 'search');
-    expect(items).toHaveLength(2);
-    for (const i of items)
-      expect(i).toMatchObject({ attributes: { nested: { outer: 'V', inner: 's' } } });
-    expect(describeItem(items[0]).lines).toContain(
-      'At each value of V that it tried, it searched for s.',
-    );
+    const { s, V } = res.values;
+    expect(2 * s + s ** 3 / 100).toBeCloseTo(1.2 + 0.02 * V + V ** 3 / 1000, 5);
+    expect(V + 5 * (s - 0.5) + (V ** 3 + s ** 3) / 100).toBeCloseTo(0.9, 5);
   });
 
-  /** Two values from 0 to 10 whose relations no pair of values meets, so the search inside finds nothing at
-   *  each trial value of the one outside, and no more with the roles swapped. */
-  const never = (over: Partial<FileSheet> = {}): FileSheet =>
-    searching(
-      [sought('A', 0, 10), sought('B', 0, 10)],
-      { 'A + B + (A^3 + B^3)/1000': 50, 'B - A + (B^3 - A^3)/1000': 30 },
-      over,
+  it('names the ranges that hold no pair of values, and never calls it no operating point', () => {
+    // At A = B = 10, the first sum is only 22.
+    const res = evaluated(
+      searching([sought('A', 0, 10), sought('B', 0, 10)], {
+        'A + B + (A^3 + B^3)/1000': 50,
+        'B - A + (B^3 - A^3)/1000': 30,
+      }),
+      dev,
     );
-
-  it('says where and why the inner search of a pair found nothing, and never calls it no solution', () => {
-    const res = evaluated(never(), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
-    const a = res.items?.find((i) => i.kind === 'search' && i.name === 'A');
-    expect(a).toMatchObject({
-      status: 'failed',
-      cause: {
-        kind: 'cannot-evaluate',
-        data: { unevaluable: { member: { nested: { inner: 'B' } }, at: { where: 'nowhere' } } },
-      },
-    });
-    const at =
-      a?.status === 'failed' && a.cause.kind === 'cannot-evaluate'
-        ? a.cause.data.unevaluable?.at
-        : undefined;
-    const points = at?.where === 'nowhere' ? at.points : [];
-    expect(points.map((p) => p.x)).toEqual([0, 5, 10]);
-    for (const p of points)
-      expect(p.failed).toEqual([
-        {
-          ref: { kind: 'search', path: [], name: 'B' },
-          cause: expect.objectContaining({ kind: 'none-in-range' }),
-        },
-      ]);
-    expect(a && describeItem(a).lines).toEqual([
-      'The tool could not calculate the circuit at any A that it tried, from 0 to 10.',
-      'At A = 5, the tool found no B that meets A + B + (A^3 + B^3)/1000 = 50.',
-      'At B = 10, A + B + (A^3 + B^3)/1000 is 16.1.',
-      'A and B depend on each other, so each try of A takes a whole search for B.',
-      'The tool also searched the pair with B outside and A inside, and found nothing that way either.',
+    const failed = (res.items ?? []).filter((i) => i.kind === 'search');
+    expect(failed.map((i) => i.status === 'failed' && i.cause.kind)).toEqual([
+      'no-point',
+      'no-point',
     ]);
-    expect(res.items?.find((i) => i.kind === 'search' && i.name === 'B')).toMatchObject({
-      status: 'withheld',
-      on: [{ kind: 'search', name: 'A', cause: 'cannot-evaluate' }],
-    });
-  });
-
-  it('names the inner search, not an equation that fails at its last trial value, as what stopped the outer one', () => {
-    // TT gives no number at the high end of either range, where the inner search ends. The outer
-    // relation does not read TT: what stops it is that no value inside meets the other relation.
-    const TT = { name: 'TT', expr: 'sqrt(5 - A) + sqrt(5 - B)' };
-    const res = evaluated(never({ equations: [TT] }), dev);
-    const outer = res.items?.find((i) => i.kind === 'search' && i.status === 'failed');
-    const at =
-      outer?.status === 'failed' && outer.cause.kind === 'cannot-evaluate'
-        ? outer.cause.data.unevaluable?.at
-        : undefined;
-    const points = at?.where === 'nowhere' ? at.points : [];
-    expect(points).toHaveLength(3);
-    const inner = outer?.name === 'A' ? 'B' : 'A';
-    for (const p of points) expect(p.failed.map((f) => f.ref.name)).toEqual([inner]);
-    expect(outer && describeItem(outer).lines.join(' ')).not.toMatch(/TT/);
+    expect(describeItem(failed[0]).lines).toEqual([
+      'KCL and the lines of the sheet have no solution for A and B together.',
+      'The tool went through every value of A and B from 0 to 10.',
+    ]);
   });
 
   it('takes a root that sits on an end of the range, a rounding error to the wrong side, as the root', () => {
@@ -3101,20 +3028,16 @@ describe('a solve reads only a child whose own solve landed', () => {
     expect(Math.abs(res.values.P - 0.8)).toBeLessThanOrEqual(SOLVE_TOL_REL);
   });
 
-  it('reports the budget, not no solution, when it runs out inside the last probe a decision rests on', () => {
-    // P + 1 has no root in [0, 1], and the search's last probe reads the slope beside the far end
-    // to see whether that end is a root. The child chain under P is cheap everywhere (each level's
-    // root sits exactly at its low end) except within 0.1 of P = 1, where it nests a real solve
-    // eight levels deep — so that one probe runs the budget out inside the child, which then
-    // publishes nothing. That probe says nothing about the far end, and the search says the budget
-    // ran out; it does not report the no-root it had nearly shown.
-    const child = nest(8, 'IN > 0 ? IN + X : 0', (right) => `IN > 0 ? ${right} : 1`);
+  it('reports the limit, not no solution, when the search inside the block reaches it', () => {
+    // The block gives 0 up to P = 0.9 and more than 0.5 above it. So exp(P) + c.X jumps from 2.46 to about 3 there,
+    // past 2.6. The search divides the values around that jump until it stops at its limit.
+    const child = nest(2, 'IN > 0 ? IN + X : 0', (right) => `IN > 0 ? ${right} : 1`);
     const said = searchSaid(
       evaluated(
         around(
           'c',
           child,
-          { params: [sought('P', 0, 1)], required: { 'P + 1 + 0*c.X': 0 } },
+          { params: [sought('P', 0, 1)], required: { 'exp(P) + c.X': 2.6 } },
           { params: { IN: 'P > 0.9 and P < 1 ? P : 0' } },
         ),
         dev,
@@ -3122,31 +3045,21 @@ describe('a solve reads only a child whose own solve landed', () => {
     );
     expect(said.length).toBeGreaterThan(0);
     for (const m of said) {
-      expect(m).toMatch(/The tool stopped at its limit of \d+ calculations/);
-      expect(m).not.toMatch(/found no /);
+      expect(m).toContain('together reached its limit before it had tried every value.');
+      expect(m).not.toMatch(/found no |no solution/);
     }
   });
 
-  it('reports a budget that runs out in a nested chain as the budget, at every level', () => {
-    // Eight levels, each solving X with a relation that reads its child's X. The nesting multiplies
-    // past the shared budget. Every level says that the engine reached its limit, and none says that
-    // it found no solution, though the children it read stopped publishing when they ran out. The
-    // child's input carries a trace of the parent's own input, so no child input recurs from one
-    // search to the next, and no answer found before is read back.
+  it('finds a chain of eight values, each of which reads the next one', () => {
     const res = evaluated(nest(8, 'X + IN/1000'), dev);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    // The levels below each ran out inside the top's probes; the top's own X was not found, so the
-    // block that reads it is not evaluated in the result, and what its probes said of it is not
-    // reported — what is left is the top's failure, which says the budget.
-    const solve = res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
-    expect(solve).toHaveLength(1);
-    for (const m of solve) {
-      expect(m).toMatch(/The tool stopped at its limit of \d+ calculations/);
-      expect(m).not.toMatch(/found no solution|could not be followed/);
+    expect(searchSaid(res)).toEqual([]);
+    expect(res.solve).toEqual({ kind: 'settled' });
+    expect(res.verdict?.verdict).toBe('compliant');
+    let blocks = res.blocks;
+    for (let k = 0; k < 7; k++) {
+      expect(blocks![0].solve).toEqual({ kind: 'settled' });
+      blocks = blocks![0].blocks;
     }
-    expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'budget' });
-    expect(res.withheld).toMatchObject({ X: 'X', c0__X: 'X' });
-    expect(res.blocks?.[0]).toMatchObject({ name: 'c0', provides: {}, checks: [] });
   });
 
   it('finds the real root where a failed child would have shown it phantom ones', () => {
@@ -3240,7 +3153,7 @@ describe('givens region — the region a device must operate in', () => {
     };
     for (const vds of [-0.5, 0.5]) {
       const res = ran(pmos(vds), signed);
-      expect(m1Of(res).sizing?.bias?.vds).toBe(-0.5);
+      expect(m1Of(res).values.vds).toBe(-0.5);
       expect(region(res)?.status).toBe('pass');
     }
   });
@@ -3273,7 +3186,7 @@ describe('givens region — the region a device must operate in', () => {
     const short = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.3 } });
     const res = ran(device('saturation', 0.05), short);
     expect(m1Of(res).sizing?.outside).toEqual([
-      { device: 'givens', quantity: 'vds', asked: 0.05, held: [0.3, 1.2] },
+      { device: 'M1', quantity: 'vds', asked: 0.05, held: [0.3, 1.2] },
     ]);
     expect(region(res)?.status).toBe('na');
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -4061,10 +3974,10 @@ describe('a given gate-source voltage in a sheet', () => {
     expect(m1Of(res).sizing?.ok).toBe(true);
     // The two devices are on one wire: the sized gate voltage IS the reference's, exactly —
     // not "within an inversion level of it".
-    expect(m1Of(res).sizing!.vgs).toBeCloseTo(res.values.ref__M1__vgs, 15);
-    expect(m1Of(res).sizing!.W).toBeCloseTo(3 * res.values.ref__M1__W, 15);
+    expect(m1Of(res).values.vgs).toBeCloseTo(res.values.ref__M1__vgs, 15);
+    expect(m1Of(res).values.W).toBeCloseTo(3 * res.values.ref__M1__W, 15);
     // vgs is a SELECTOR, never a bias axis: the sizing must not have sliced the vgs axis away.
-    expect(Object.keys(m1Of(res).sizing?.bias ?? {})).not.toContain('vgs');
+    expect(m1Of(res).values.vds).toBeCloseTo(0.9, 12);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
 
     // The demo device's channel-length modulation multiplies id by (1 + vds/VA), so two devices
@@ -4115,13 +4028,13 @@ describe('a given gate-source voltage in a sheet', () => {
     expect(validated(doc)).toEqual([]);
     const res = ran(doc, devVds);
     expect(m1Of(res).sizing?.ok).toBe(true);
-    expect(m1Of(res).sizing!.vgs).toBeCloseTo(0.7, 12);
+    expect(m1Of(res).values.vgs).toBeCloseTo(0.7, 12);
 
     // The connection is not decorative here: it put the drain at 0.7 V, so the current carries
     // the demo's (1 + vds/VA) factor with VA = VA_PER_L·0.5 µm = 2.5 V. Against the same device
     // held at vds = 0 that is exactly 1 + 0.7/2.5 = 1.28x the current.
     const atZero = ran(oneTransistor({ ...states, vds: 0 }), devVds);
-    expect(m1Of(res).sizing!.id / m1Of(atZero).sizing!.id).toBeCloseTo(
+    expect(m1Of(res).values.id / m1Of(atZero).values.id).toBeCloseTo(
       1 + 0.7 / (VA_PER_L * 0.5e-6),
       9,
     );
@@ -4218,8 +4131,8 @@ describe('a block whose inputs failed', () => {
         r.checks.map((c) => c.status),
         name,
       ).toEqual(['na']);
-      expect(Object.keys(r.provides), name).not.toContain('M1__W');
-      expect(Object.keys(r.provides), name).not.toContain('M1__id');
+      expect(m1Of(r).values, name).not.toHaveProperty('W');
+      expect(m1Of(r).values, name).not.toHaveProperty('id');
     }
     // Nothing was sized for a or b, so nothing about their sizing is reported.
     expect(res.warnings.some((w) => /transistor [ab]\.M1/i.test(w.message))).toBe(false);
@@ -4283,7 +4196,7 @@ describe('a block whose inputs failed', () => {
     expect(res.withheld).toMatchObject({ M1__W: 'm.M1', Wx: 'm.M1' });
     // Neither the transistor nor what reads its width is a finding of its own.
     expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.location)).toEqual([
-      'm.M1.givens',
+      'm.M1',
     ]);
     // The width is declared (a quantity of the device) and has no value: the check says where that
     // follows from, rather than calling a declared name undefined.

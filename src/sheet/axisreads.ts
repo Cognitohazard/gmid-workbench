@@ -1,10 +1,10 @@
 // Which typed values a sheet reads as a coordinate of a device's table.
 //
-// A device's givens name the point its table is read at: its length and its bias voltages. When
-// a given is a param by name — directly, or through a block entry that hands a parent's param
+// The line of a transistor names the point its table is read at: its length and its bias voltages. When
+// one of them is a param by name — directly, or through a block entry that hands a parent's param
 // down by name — the value the designer typed IS that coordinate, so whether it lies inside the
 // table can be said before anything is evaluated, and said about the field the designer typed.
-// A given written as any other expression is the engine's to read; it reports a read beyond the
+// One written as any other expression is the engine's to read; it reports a read beyond the
 // table itself (SizingReport.outside), and nothing here guesses at it. Those reports also say which
 // typed values a run found outside their tables (typedOutside).
 
@@ -15,14 +15,9 @@ import { devicesOf } from './devices';
 import { fingerOf, withFingers } from './fingers';
 import { type LinedSheet } from './lines';
 import { meantLength, type MeantLength } from './quantity';
+import type { Level } from './meaning';
 import { treeOf } from './structure';
-import {
-  PATH_SEP,
-  blockPath,
-  engineSolved,
-  type SheetBlockReport,
-  type SheetResult,
-} from './types';
+import { blockPath, engineSolved, outsideIn, type TreeReports } from './types';
 
 /** A given that names a table axis, by the axis it names. */
 const AXIS_OF_GIVEN: Readonly<Record<string, string>> = {
@@ -100,18 +95,14 @@ export interface TypedOutside {
  * the order of the circuit. A voltage that two nodes give and a value that an expression gives have no
  * single entry to correct, so only the finding about the transistor names them.
  */
-export function typedOutside(
-  doc: LinedSheet,
-  res: Pick<SheetResult, 'sizing' | 'blocks'>,
-): TypedOutside[] {
+export function typedOutside(doc: LinedSheet, res: TreeReports): TypedOutside[] {
   const tree = treeOf(doc);
   const found = new Map<string, TypedOutside>();
-  const read = (path: readonly string[], { quantity, asked, ...reach }: OutsideTable): void => {
-    const lv = tree.levels.get(path.map((b) => b + PATH_SEP).join(''));
-    const by = lv && setterOf(tree, lv, quantity).typed;
+  const read = (lv: Level, { quantity, asked, device, ...reach }: OutsideTable): void => {
+    const by = setterOf(tree, lv, quantity).typed;
     if (!by) return;
     const id = `${by.at.path}${by.param} ${quantity}`;
-    const reads = [...(found.get(id)?.reads ?? []), { ...reach, device: path.join('.') }];
+    const reads = [...(found.get(id)?.reads ?? []), { ...reach, device }];
     const lo = Math.max(...reads.map((r) => r.held[0]));
     const hi = Math.min(...reads.map((r) => r.held[1]));
     const held = lo <= hi ? ([lo, hi] as const) : undefined;
@@ -126,11 +117,9 @@ export function typedOutside(
       ...(meant !== undefined ? { meant } : {}),
     });
   };
-  const walk = (at: Pick<SheetBlockReport, 'sizing' | 'blocks'>, path: readonly string[]): void => {
-    for (const o of at.sizing?.outside ?? []) read(path, o);
-    for (const b of at.blocks ?? []) walk(b, [...path, b.name]);
-  };
-  walk(res, []);
+  const outside = outsideIn(res);
+  for (const lv of tree.levels.values())
+    for (const o of outside) if (o.device === blockPath(lv.path)) read(lv, o);
   return [...found.values()];
 }
 

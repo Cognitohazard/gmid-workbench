@@ -5,8 +5,12 @@
 
 import {
   sameCondition,
+  checkSideText,
+  failsBrief,
+  lineText,
   nodeVoltageName,
   isFingerProblem,
+  isJudgedBeside,
   isProof,
   isProofOfKnown,
   namingRangeEnds,
@@ -15,6 +19,7 @@ import {
   devicesIn,
   VERDICT_WORDS,
   PATH_SEP,
+  pathOfItem,
   tellsFinding,
   unresolvedDevice,
   unitsNotCheckedText,
@@ -110,7 +115,7 @@ export function resultNotes(o: {
     o.tables,
   );
   const { saidAtField, unitOf, worstAt } = o.words;
-  const { endNames, sizedDesign } = $derived(o.words);
+  const { endNames, sizedDesign, missed } = $derived(o.words);
   const { openPoints, verdictPlace, outdatedText } = $derived(o.verdict);
   const values = $derived(o.values());
   const rows = $derived(files.rows);
@@ -128,6 +133,8 @@ export function resultNotes(o: {
     const told = [
       ...failed.filter(toldInFull),
       ...(result?.designPoint?.failed ?? []).filter(saidAtField),
+      // The "why" of a requirement that was judged beside a required value tells how far the circuit goes to it.
+      ...(missed.some(({ fails }) => fails?.at) ? items.filter(isJudgedBeside) : []),
     ].flatMap((f) => itemAt(items, f) ?? []);
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a new set for each result
     return new Set(allWarn.filter((w) => told.some((i) => tellsFinding(i, items, w))));
@@ -147,13 +154,12 @@ export function resultNotes(o: {
   const withoutFinger = $derived.by((): readonly string[] =>
     (result?.items ?? []).flatMap((item) => {
       const device = item.status === 'failed' ? unresolvedDevice(item) : undefined;
-      return device && isFingerProblem(device.problem) ? [item.path.join(PATH_SEP)] : [];
+      return device && isFingerProblem(device.problem) ? [pathOfItem(item)] : [];
     }),
   );
   /** Whether a warning says why such a transistor is not sized. The field for the finger width tells that. */
   const isAtFinger = (w: QAWarning): boolean =>
-    w.severity === 'error' &&
-    withoutFinger.some((at) => w.location === at || w.location === `${at}${PATH_SEP}givens`);
+    w.severity === 'error' && withoutFinger.includes(w.location ?? '');
   /** Whether known values alone prove what the verdict says (isProofOfKnown). No search can then succeed, so
    *  what one says to change would not help. */
   const provedByKnown = $derived.by(
@@ -173,12 +179,12 @@ export function resultNotes(o: {
   const isRestated = (w: QAWarning): boolean =>
     w.rule === 'sheet-follow-on' ||
     (w.rule === 'sheet-solve' && provedByKnown) ||
-    (w.rule === 'sheet-givens' && provedForCircuit) ||
+    (w.rule === 'sheet-transistor' && provedForCircuit) ||
     w.rule === 'sheet-find' ||
     (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
     (w.about?.kind === 'entry' && w.about.field === 'vds') ||
-    (w.rule === 'sheet-givens' &&
-      rows.directionNotes.some((n) => n.isReason && `${n.part}.givens` === w.location)) ||
+    (w.rule === 'sheet-transistor' &&
+      rows.directionNotes.some((n) => n.isReason && n.part === w.location)) ||
     (w.rule === 'sheet-param' && toCorrect.some((o) => !o.path.length && o.param === w.location)) ||
     values.tellsFingers(w) ||
     isAtFinger(w) ||
@@ -217,10 +223,10 @@ export function resultNotes(o: {
   // name in them is typeset as its own row is.
   const unitWarnings = $derived(allWarn.filter((w) => w.rule === 'sheet-units'));
   const unitLines = $derived(unitWarnings.map((w) => w.message));
-  // A line or a field of a sheet file shows its own, so the list has those of its blocks.
-  const listedUnitLines = $derived(
-    unitWarnings.filter((w) => w.location?.includes(PATH_SEP)).map((w) => w.message),
-  );
+  // A line of a sheet file shows its own, so the list has those of its transistors and its blocks.
+  const isListed = ({ location = '' }: QAWarning): boolean =>
+    location.includes(PATH_SEP) || cfg.transistors.some(({ name }) => name === location);
+  const listedUnitLines = $derived(unitWarnings.filter(isListed).map((w) => w.message));
   const unitsNote = $derived.by(() => unitsNotCheckedText(result?.unitsNotChecked ?? []));
   // The tables that give no smallest width, so the widths on them are not checked.
   const widthsNote = $derived.by(() =>
@@ -280,7 +286,9 @@ export function resultNotes(o: {
    *  width rather than the sized one, which the line beside the noise line names. */
   const unscaled = $derived(
     result
-      ? devicesIn(result, (s) => s.passthrough ?? []).filter((k, i, all) => all.indexOf(k) === i)
+      ? devicesIn(result, (t) => t.sizing?.passthrough ?? []).filter(
+          (k, i, all) => all.indexOf(k) === i,
+        )
       : [],
   );
   /** The results as text: the values under comment lines carrying what the panel says beside
@@ -304,6 +312,14 @@ export function resultNotes(o: {
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
       ...[...shownWarnings, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
+      // Such a number is none of the design, so it is not in the list below.
+      ...missed.flatMap(({ ref, fails }) =>
+        fails?.at
+          ? [
+              `# not met: ${lineText(failsBrief(fails, ref, (x) => checkSideText(shownSheet, ref.name, x)))}`,
+            ]
+          : [],
+      ),
       // The text has no row beside a note, so the note names its value.
       ...infoNotes.map((w) => `# note: ${isInRow(w) ? `${w.location}: ` : ''}${noteText(w)}`),
       ...(unitsNote ? [`# note: ${unitsNote}`] : []),

@@ -52,7 +52,7 @@ export interface MostShift {
 
 /** A device read between two stored points of an axis of its table. */
 export interface ReadBetween {
-  /** The block path of the device, or `givens` for the sheet's own. */
+  /** The path of the device. */
   readonly device: string;
   readonly axis: string;
   readonly at: number;
@@ -85,7 +85,10 @@ export type TableErrorGap =
   | { readonly why: 'no-result'; readonly axis: string };
 
 /** The coordinate a sized device is read at along each axis of its table. */
-export function readAt(s: SizingReport, axis: string): number | undefined {
+export function readAt(
+  s: Pick<SizingReport, 'L' | 'vgs' | 'bias' | 'channel'>,
+  axis: string,
+): number | undefined {
   if (axis === 'l') return s.L;
   const { vgs, bias } = s.channel ?? s;
   if (axis === 'vgs') return vgs;
@@ -220,10 +223,15 @@ export function movedTogether(axes: readonly AxisShifts[]): readonly AxisShifts[
   return out;
 }
 
+/** A transistor of known length. */
+export interface SizedLength {
+  readonly device: string;
+  readonly table: DeviceTable;
+  readonly L: number;
+}
+
 /** The shifts behind a proof about devices of known length that can be at any voltage of their tables. */
-export const shiftsOfSized = (
-  devices: readonly { readonly device: string; readonly table: DeviceTable; readonly L: number }[],
-): ErrorShifts =>
+export const shiftsOfSized = (devices: readonly SizedLength[]): ErrorShifts =>
   shiftsOf(
     devices.map(({ L, ...of }) => {
       const at = (axis: string): number | undefined => (axis === 'l' ? L : undefined);

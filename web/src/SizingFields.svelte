@@ -277,6 +277,7 @@
           name={choice}
           value={(q === GM_ID ? point.tried : undefined) ?? number}
           typed
+          isTried={q === GM_ID && point.tried !== undefined}
           limitOf={sheet!.limitOf}
         />
       </div>

@@ -371,7 +371,7 @@ describe('the sentences of a proof', () => {
           { error: 0.02 },
           {},
           { gap: { why: 'two-points', axis: 'vsb', table: 'nfet', devices: ['inr'] } },
-          { gap: { why: 'first-step', axis: 'vds', step: 0.05, devices: ['givens'] } },
+          { gap: { why: 'first-step', axis: 'vds', step: 0.05, devices: ['M1'] } },
           { gap: { why: 'no-result', axis: 'l' } },
         ] as const
       ).flatMap((more): ProofReason[] => [
@@ -474,8 +474,8 @@ describe('a proof that rests on another value found first', () => {
   });
 });
 
-describe('a pair of node voltages found by a search inside a search', () => {
-  it('lands on the root, and both items say how they were found', () => {
+describe('two node voltages that depend on each other', () => {
+  it('are found together, and both items say so', () => {
     // V(a) = 0.5 V and V(b) = 0.2 V give 0.29 V² on one side, and 0.44 V² on each side of the other.
     const r = runSheet(
       twoNodes({ 'V(a)^2 + V(b)^2': 0.29, '2*V(b) + V(b)^2': '0.24 + 0.8*V(a)^2' }),
@@ -484,55 +484,69 @@ describe('a pair of node voltages found by a search inside a search', () => {
     expect(r.values['V(a)']).toBeCloseTo(0.5, 6);
     expect(r.values['V(b)']).toBeCloseTo(0.2, 6);
     const items = (r.items ?? []).filter((i) => i.kind === 'search');
-    expect(items).toHaveLength(2);
-    for (const i of items)
-      expect(i).toMatchObject({
-        status: 'ok',
-        attributes: { kind: 'search', nested: { outer: 'V(a)', inner: 'V(b)' } },
-      });
+    expect(items.map((i) => 'attributes' in i && i.attributes)).toMatchObject([
+      { kind: 'search', foundWith: ['V(b)'] },
+      { kind: 'search', foundWith: ['V(a)'] },
+    ]);
     expect(describeItem(items[0]).lines).toEqual([
-      'V(a) and V(b) depend on each other.',
-      'The engine found them by a search inside a search.',
-      'At each value of V(a) that it tried, it searched for V(b).',
+      'V(a) and V(b) depend on each other, so the tool found them together.',
     ]);
   });
+
+  /** V(b) rises from 0.11 V to 0.14 V while V(a) goes from 0 V to 0.9 V. */
+  const coupled = { '2*V(b) + V(b)^2': '0.24 + 0.08*V(a)^2' };
 
   it.each([
     ['a constant above the relation', 'V(a)^2 + 0.1*V(b)^2', 3],
     ['a constant below it', 'V(a)^2 + 0.1*V(b)^2', -1],
     // V(a) moves the relation up and V(b) moves it down, and V(b) rises with V(a).
     ['two members that move it opposite ways', 'V(a)^2 - 0.1*V(b)^2', -3],
-  ])('proves that there is none, with %s', (_, left, right) => {
-    const r = runSheet(twoNodes({ [left]: right, '2*V(b) + V(b)^2': '0.24 + 0.08*V(a)^2' }), table);
-    // The circuit can still have a solution with M3 or M4 outside its region.
-    expect(r.verdict?.verdict).toBe('non-compliant');
+    // M1 needs a V_GS of 0.48 V or more.
+    ['a voltage that a table gives', 'V(ia) + 0.1*V(ib)', 0.3],
+  ])('are proved to have no solution, with %s', (_, left, right) => {
+    const r = runSheet(twoNodes({ [left]: right, ...coupled }), table);
+    expect(r.verdict?.verdict).toBe('no-operating-point');
+    const c = searchCause(r.items, 'V(b)');
+    expect(c).toMatchObject({ kind: 'no-point', data: { direction: { shown: true } } });
+    expect(expectStandard(c)).toEqual([
+      'KCL and the lines of the sheet have no solution for V(a) and V(b) together.',
+      'The tool went through every value of V(a) and V(b) from 0 V to 0.9 V.',
+    ]);
+  });
+
+  it('are not determined where a solution needs a V_DS at which the table does not show its error', () => {
+    // The highest sum is 1.605 V, where M1 has no V_DS left. The table has no current between V_DS = 0 V and 50 mV.
+    const sum = (volts: number) =>
+      runSheet(twoNodes({ 'V(ia) + 0.1*V(ib)': volts, ...coupled }), table);
+    expect(sum(1.6).solve).toEqual({ kind: 'settled' });
+    const r = sum(1.62);
+    expect(r.verdict?.verdict).toBe('undetermined');
     const c = searchCause(r.items, 'V(b)');
     expect(c).toMatchObject({
-      kind: 'no-solution',
-      data: {
-        stage: 'physical',
-        nested: { inner: 'V(a)' },
-        direction: {
-          shown: true,
-          nested: { inner: 'V(a)' },
-          outside: [
-            { device: 'M4', at: [0, 0.28125] },
-            { device: 'M3', at: [0.84375, 0.9] },
-          ],
-        },
-      },
+      kind: 'no-point',
+      data: { direction: { shown: false, reason: { kind: 'table-error' } } },
     });
-    const lines = expectStandard(c);
-    expect(lines).toContain('With V(b) from 0 V to 0.281 V, transistor M4 is outside its region.');
-    expect(lines).toContain(
-      'V(b) and V(a) depend on each other, so each try of V(b) takes a whole search for V(a).',
-    );
+    expect(expectStandard(c).slice(-3)).toEqual([
+      'The error of the tables may still allow a solution.',
+      'Transistor M1 is read below the first stored drain-source voltage of 50 mV.',
+      'The table does not show its error there.',
+    ]);
+  });
+
+  it('are not determined where a transistor can have them outside its table', () => {
+    // With almost no V_DS, M1 needs a V_GS of 2.1 V.
+    const r = runSheet(twoNodes({ 'V(ia) + 0.1*V(ib)': 3, ...coupled }), table);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(expectStandard(searchCause(r.items, 'V(b)'))).toEqual([
+      'Where every transistor is inside its table, V(a) and V(b) have no solution together.',
+      'The gate-source voltage of transistor M1 may have to be above 1.2 V, where its table ends.',
+    ]);
   });
 });
 
-describe('a pair of a node voltage and a value with a typed range', () => {
-  // k is no node voltage, so nothing but the typed range limits it. A pair that has no solution up to
-  // k = 1 has one at k = 1.38, so the smaller range must not read as a proof.
+describe('a node voltage and a value with a typed range', () => {
+  // k is no node voltage, so nothing but the typed range limits it. They have no solution up to k = 1 and one at
+  // k = 1.38, so the smaller range must not read as a proof.
   const pair = (max: number) =>
     runSheet(
       constrained('V(in) + V(out)^2 + k^2', 3.2, {
@@ -542,18 +556,20 @@ describe('a pair of a node voltage and a value with a typed range', () => {
       table,
     );
 
-  it('is not proved to have no solution', () => {
+  it('are not proved to have no solution, and the text names the range that was tried', () => {
     const r = pair(1);
     expect(r.verdict?.verdict).toBe('undetermined');
-    expect(r.items?.find((i) => i.name === 'V(out)')).toMatchObject({
-      cause: {
-        kind: 'no-crossing',
-        data: { direction: { shown: false, reason: { kind: 'inner-range', name: 'k' } } },
-      },
-    });
+    const c = searchCause(r.items, 'V(out)');
+    expect(c.kind).toBe('no-point');
+    expect(expectStandard(c)).toEqual([
+      'KCL and the lines of the sheet have no solution for V(out) and k together.',
+      'The tool went through every value of V(out) from 0 V to 0.9 V.',
+      'The tool went through every value of k from 0 to 1.',
+    ]);
+    expect(fixOf(c) && lineText(fixOf(c)!)).toBe('Widen the range of k.');
   });
 
-  it('is found where the range holds the solution', () => {
+  it('are found where the range holds the solution', () => {
     expect(pair(3).values.k).toBeCloseTo(1.379, 3);
   });
 });

@@ -8,7 +8,7 @@ import { Calculation, valuesAt } from '../calculate';
 import { openCircuit } from '../circuit';
 import { evaluateSheet } from '../eval';
 import { relErr, table } from '../library.fixtures';
-import { amplifier } from './file.fixtures';
+import { amplifier, m1Of } from './file.fixtures';
 import type { FileSheet } from './form';
 import { readSheet } from './read';
 
@@ -77,7 +77,7 @@ describe('the small-signal circuit of a sheet file', () => {
     );
     if ('kind' in circuit) throw new Error(circuit.kind);
     const gains = blocks.map((b) => {
-      const { gm, gds } = b.blocks![0].provides;
+      const { gm, gds } = m1Of(b).values;
       return -gm / (gds + 1 / 2e4);
     });
     expect(gains[1] / gains[0]).not.toBeCloseTo(1, 1);

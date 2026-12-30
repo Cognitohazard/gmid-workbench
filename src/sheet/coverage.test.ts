@@ -190,7 +190,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // compliant on data from another bias with a warning beside it.
     const res = runSheet(linesOfFile(offHull({ value: 1.3 })), dev);
     expect(m1Of(res).sizing?.ok).toBe(false);
-    expect(m1Of(res).sizing?.bias).toBeUndefined();
+    expect(m1Of(res).values).not.toHaveProperty('gm');
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(whyUnmeasured(res)).toMatch(
       /^Transistor M1 asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
@@ -264,7 +264,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
       dev,
     );
     expect(high(len).verdict?.verdict).toBe('compliant');
-    expect(m1Of(high(len)).sizing!.L).toBe(0.5e-6);
+    expect(m1Of(high(len)).values.L).toBe(0.5e-6);
     // A supplied gate voltage of 1.5 V against a sweep that ends at 1.2 V.
     const vgs = end({ L: 0.5e-6, W: 10e-6, vgs: 'X', vds: 0.6, vsb: 0 }, 'V', [0.6, 1.5]);
     expect(vgs.verdict?.verdict).toBe('undetermined');
@@ -285,7 +285,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
     // The most current a 10 µm device carries on the narrow table at vds = 0.6 V.
     const states = { L: 0.5e-6, W: 10e-6, vsb: 0 };
     const atTop = linesOfFile(oneTransistor({ ...states, vgs: 1.2, vds: 0.6 }));
-    const top = m1Of(evaluateSheet(atTop, dev)).sizing!.id;
+    const top = m1Of(evaluateSheet(atTop, dev)).values.id;
     const [min, max] = [0.95 * top, 1.22 * top];
     const doc = linesOfFile(
       oneTransistor(
@@ -396,7 +396,8 @@ describe('why the outcomes of a run are not findings about its point', () => {
   const run = (message?: string): SheetResult => ({
     values: {},
     checks: [],
-    warnings: message === undefined ? [] : [{ rule: 'sheet-givens', severity: 'error', message }],
+    warnings:
+      message === undefined ? [] : [{ rule: 'sheet-transistor', severity: 'error', message }],
   });
 
   it('gives no reason for a run that completed', () => {
@@ -406,11 +407,19 @@ describe('why the outcomes of a run are not findings about its point', () => {
   // A held device asked for a current its fixed width carries only at a gate voltage past the
   // swept range, either end, as the sizing records it (SizingReport.outside).
   const beyond = (asked: number): SheetResult => {
-    const record = { device: 'givens', quantity: 'id', asked, held: [1e-9, 1e-3] as const };
+    const record = { device: 'M1', quantity: 'id', asked, held: [1e-9, 1e-3] as const };
     const message = outsideMessage(record);
     return {
       ...run(message),
-      sizing: { ok: false, W: NaN, L: NaN, vgs: NaN, id: NaN, error: message, outside: [record] },
+      transistors: [
+        {
+          name: 'M1',
+          status: 'failed',
+          values: {},
+          sizing: { ok: false, error: message, outside: [record] },
+          checks: [],
+        },
+      ],
     };
   };
 
@@ -420,10 +429,10 @@ describe('why the outcomes of a run are not findings about its point', () => {
     // is not checked: that needs the table's gate range to cover all the wiring permits, and the
     // current to rise with gate voltage along the slice.
     expect(whyUnmeasured(beyond(0.002))).toMatch(
-      /^The device of this sheet asks for a drain current of 2\u00a0mA\. The table holds drain currents from /,
+      /^Transistor M1 asks for a drain current of 2\u00a0mA\. The table holds drain currents from /,
     );
     expect(whyUnmeasured(beyond(1e-12))).toMatch(
-      /^The device of this sheet asks for a drain current of 1\u00a0pA\. The table holds drain currents from /,
+      /^Transistor M1 asks for a drain current of 1\u00a0pA\. The table holds drain currents from /,
     );
   });
 

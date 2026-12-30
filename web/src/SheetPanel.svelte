@@ -887,7 +887,7 @@
 {#snippet belowEquations()}
   <div class="belowequations" class:old={isUpdating || isUnanswered}>
     <Corners {calculation} files={host} {tables} {words} {verdict} {links} />
-    <RestsOn {calculation} {notes} {links} {netlist} isSized={sizedDesign} />
+    <RestsOn {calculation} {notes} {netlist} isSized={sizedDesign} />
   </div>
 {/snippet}
 <!-- What the headings of a sheet file say about the table errors of their numbers. -->
@@ -1163,6 +1163,7 @@
                 cfg.params.find((p) => p.name === active2),
               ]}
               misses={missedLabel}
+              isNear={choices.isNear}
               onOpen={openLimit}
               {styleVersion}
             />

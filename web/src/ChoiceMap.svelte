@@ -36,6 +36,7 @@
     type MapWords,
   } from './mapwords';
   import { viridisGradient, viridisSpan } from './colormap';
+  import { NEAR_MISS } from './verdict';
 
   let {
     calculation,
@@ -43,6 +44,7 @@
     words,
     params,
     misses,
+    isNear,
     onOpen,
     styleVersion,
   }: {
@@ -53,6 +55,8 @@
     params: readonly [SheetVar | undefined, SheetVar | undefined];
     /** The critical requirement that the design on the sheet misses. */
     misses: string | undefined;
+    /** Whether that design is borderline. */
+    isNear: boolean;
     onOpen: (l: Limit) => ((e: MouseEvent) => void) | undefined;
     styleVersion: number;
   } = $props();
@@ -187,7 +191,7 @@
     {:else}
       <span>{names[0]} <b>{choiceText(p.x, params[0])}</b></span>
       <span>{names[1]} <b>{choiceText(p.y, params[1])}</b></span>
-      {#if outcome}<span class="outcome">{outcome}</span>{/if}
+      {#if outcome}<span class="outcome" class:within={outcome.isNear}>{outcome.text}</span>{/if}
       {#if tapped}<button type="button" class="use" onclick={() => use(p.x, p.y)}>use</button>{/if}
     {/if}
   </div>
@@ -261,8 +265,13 @@
                   <td class="m">{choiceText(r.x, params[0])}</td>
                   <td class="m">{choiceText(r.y, params[1])}</td>
                   <td class="m">{r.area === undefined ? '' : areaText(r.area)}</td>
-                  <td class="m" class:misses={r.misses !== undefined}
-                    >{#if r.misses !== undefined}✗{UNIT_SPACE}{r.misses}{:else if r.room !== undefined}{roomText(
+                  <td
+                    class="m"
+                    class:misses={r.misses !== undefined && !isNear}
+                    class:within={r.misses !== undefined && isNear}
+                    >{#if r.misses !== undefined}{isNear
+                        ? NEAR_MISS
+                        : '✗'}{UNIT_SPACE}{r.misses}{:else if r.room !== undefined}{roomText(
                         r.room,
                       )}{/if}</td
                   >

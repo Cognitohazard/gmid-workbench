@@ -11,7 +11,7 @@ import { readSheet, type FileSheet } from './file';
 import { ota, wired } from './file/circuits.fixtures';
 import { file as atTwoConditions } from './file/sized.fixtures';
 import { table } from './library.fixtures';
-import type { Item } from './states';
+import { pathOfItem, type Item } from './states';
 import type { SheetResult } from './types';
 
 const calculated = (f: object, on: DeviceTable = table): SheetResult =>
@@ -606,7 +606,7 @@ describe('a transistor between two typed voltages', () => {
       elements: [],
     });
     expect(verdictOf(res)).toBe('no-operating-point');
-    const item = res.items!.find((i) => i.path[0] === 'M1' && i.status === 'failed')!;
+    const item = res.items!.find((i) => pathOfItem(i) === 'M1' && i.status === 'failed')!;
     expect(saidOf(item)).toEqual([
       'V(d) = 0.5 V and V(s) = 0.8 V contradict each other, because M1 would need a V_DS of −0.3 V.',
       'Change one of the two, or swap the drain and the source of M1.',
@@ -632,7 +632,7 @@ describe('a transistor between two typed voltages', () => {
         on,
       );
     const said = (r: SheetResult): string[] =>
-      r.items!.filter((i) => i.path[0] === 'M1' && i.status === 'failed').flatMap(saidOf);
+      r.items!.filter((i) => pathOfItem(i) === 'M1' && i.status === 'failed').flatMap(saidOf);
 
     it('is no contradiction where the current runs from the source to the drain', () => {
       expect(verdictOf(res(0.6))).toBe('compliant');

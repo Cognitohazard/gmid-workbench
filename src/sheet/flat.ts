@@ -6,7 +6,10 @@
 import {
   idleParts,
   isSupply,
+  matchesOf,
+  railsIn,
   type Circuit,
+  type Match,
   type Part,
   type PlacedTransistor,
   type Terminal,
@@ -714,4 +717,19 @@ export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
     ports: [...portsOf(sheets[0]), ...open, ...[...levels, ...toFind].map((n) => n.wire)],
     undrawn: [...unwired, ...halfWired, ...others.filter(isBare).map((p) => p.name)],
   };
+}
+
+/** Every two transistors of a circuit that are drawn to match (matchesOf), by their places in its devices.
+ *  `polarityAt` gives the channel type of a device by its place, and `ratio` compares two parts, the devices first
+ *  and then the components. */
+export function matchesIn(
+  flat: FlatCircuit,
+  polarityAt: (device: number) => 'n' | 'p' | undefined,
+  ratio: (a: number, b: number) => number | undefined,
+): Match[] {
+  const { ports, ...circuit } = circuitOfSheet(flat);
+  const parts = circuit.parts.map((p, i): Part =>
+    'g' in p ? { ...p, kind: polarityAt(i) ?? p.kind } : p,
+  );
+  return matchesOf(parts, railsIn({ parts, ports }), ratio);
 }

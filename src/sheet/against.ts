@@ -2,7 +2,7 @@
 // Pure; zero DOM.
 
 import { againstDrawing } from './lines';
-import type { Cause, TurnedDevice } from './states';
+import { partOfItem, type Cause, type ItemRef, type TurnedDevice } from './states';
 import type { SheetTree } from './structure';
 import { PATH_SEP, type AgainstPath } from './types';
 
@@ -19,11 +19,11 @@ export interface TurnedIn extends TurnedDevice {
   readonly by: 'voltages' | 'current' | 'untried';
 }
 
-/** The transistors that a finding about the item at `path` stops at, because their current would flow against their
+/** The transistors that a finding about the item `of` stops at, because their current would flow against their
  *  drawing. */
-export function turnedBy(cause: Cause, path: readonly string[]): readonly TurnedIn[] {
+export function turnedBy(cause: Cause, of: ItemRef): readonly TurnedIn[] {
   const own = (by: TurnedIn['by'], flows?: AgainstPath): readonly TurnedIn[] =>
-    flows ? [{ device: path.join(PATH_SEP), flows, by }] : [];
+    flows ? [{ device: partOfItem(of), flows, by }] : [];
   const untried = (of: TurnedDevice): TurnedIn => ({ ...of, by: 'untried' });
   switch (cause.kind) {
     case 'exchanged':
@@ -41,8 +41,10 @@ export function turnedBy(cause: Cause, path: readonly string[]): readonly Turned
         ? [untried(direction.reason)]
         : [];
     }
+    case 'no-point':
+      return cause.data.untried?.kind === 'turned' ? [untried(cause.data.untried)] : [];
     case 'did-not-settle':
-      return cause.data.why.kind === 'member' ? turnedBy(cause.data.why.failure, path) : [];
+      return cause.data.why.kind === 'member' ? turnedBy(cause.data.why.failure, of) : [];
     case 'not-determined':
       return cause.data.noRoom?.flatMap(({ devices }) => devices.map(untried)) ?? [];
     default:

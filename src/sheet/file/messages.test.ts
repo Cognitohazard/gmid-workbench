@@ -1,6 +1,7 @@
 // What a sheet file says of an entry that gives no number. A message names each value, each transistor
 // and each column as the designer writes it in the file, and it gives the cause and what to change.
 
+import { m1Of } from './file.fixtures';
 import { describe, expect, it } from 'vitest';
 import type { DeviceTable } from '../../types';
 import { lineText, standardProblems, verdictReason } from '../describe';
@@ -258,7 +259,7 @@ describe('a requirement in a block', () => {
     expect(reasonOf(a)).toEqual(['Not calculated, because transistor m.M1 is outside its table.']);
     const own = 'Not calculated, because transistor M1 is outside its table.';
     expect(reasonOf(m)).toEqual([own]);
-    expect(reasonOf(m.blocks![0])).toEqual([own]);
+    expect(reasonOf(m1Of(m))).toEqual([own]);
   });
 });
 
@@ -274,7 +275,7 @@ describe('a table that states no temperature', () => {
 
   it('is told at the transistor that is sized on it, or else at the equation', () => {
     expect(notes([M1])).toEqual([]);
-    expect(run([M1]).blocks![0].sizing!.fallbacks!.map((f) => f.quantity)).toContain('T');
+    expect(run([M1]).transistors![0].sizing!.fallbacks!.map((f) => f.quantity)).toContain('T');
     expect(notes([])).toHaveLength(1);
     expect(notes([{ ...M1, vds: 99 }])).toHaveLength(1);
   });

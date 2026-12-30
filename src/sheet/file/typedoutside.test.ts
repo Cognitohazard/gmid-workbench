@@ -39,7 +39,7 @@ describe('a gm/ID that no voltage reaches', () => {
   ])('is named at %s before any search starts: %s', (name, gm_id) => {
     const { res, failed, typed } = run(name, { gm_id });
     expect(res.verdict!.verdict).toBe('undetermined');
-    expect(failed.map((i) => [i.kind, i.path.join('.')])).toEqual([['device', name]]);
+    expect(failed.map((i) => [i.kind, i.name])).toEqual([['transistor', name]]);
     expect(typed).toMatchObject([
       { path: [], param: `${name}.gm_id`, quantity: 'gm_id', value: gm_id },
     ]);
@@ -74,7 +74,7 @@ describe('a gm/ID that no voltage reaches', () => {
   it('waits for the length of a transistor whose length is to find', () => {
     const length = { name: 'L_in', owner: 'choice', value: 'find', unit: 'm', range: [3e-7, 1e-6] };
     const { failed } = run('M1', { L: 'L_in', gm_id: 40 }, [length]);
-    expect(failed.filter((i) => i.kind === 'device')).toEqual([]);
+    expect(failed.filter((i) => i.kind === 'transistor')).toEqual([]);
   });
 });
 

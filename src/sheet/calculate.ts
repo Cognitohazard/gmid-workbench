@@ -14,6 +14,7 @@ import { flatCircuit, nodesIn } from './flat';
 import { isLine, namesProvided, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
 import { idOf, type NameMeaning } from './meaning';
+import { blockPath } from './types';
 import {
   tarjan,
   type CircuitGraph,
@@ -30,8 +31,17 @@ import {
   sizeTransistor,
   type Sized,
   type Stated,
+  type TransistorInput,
 } from './transistor';
-import { SIZING_QUANTITIES, gateId, isConstantName, joinProvide, type CurrentPath } from './types';
+import {
+  SIZING_QUANTITIES,
+  engineSolved,
+  gateId,
+  isConstantName,
+  joinProvide,
+  type CurrentPath,
+  type SheetVar,
+} from './types';
 import { refusalAt } from './units';
 import { nodeId } from './voltages';
 
@@ -395,9 +405,6 @@ export interface Held {
   /** The gate voltage that a transistor is taken near, by its path (gateId), where several have what its line states.
    *  One of `imposed` counts too. */
   readonly gates?: Readonly<Record<string, number>>;
-  /** One small-signal property of one transistor taken larger: `device` is the level of it, as a
-   *  path prefix. */
-  readonly perturb?: Readonly<{ level: string; key: string; factor: number }>;
   /** Quantities that are not calculated, by their ids: the check before the calculation withholds
    *  them. A transistor is withheld with its width, and its operating point with its gate voltage. */
   readonly withheld?: ReadonlySet<string>;
@@ -413,10 +420,19 @@ export interface Held {
  *  landed. A param that is not found has none. */
 export type Trial = Readonly<Record<string, number>>;
 
+/** Another number for one small-signal property of one transistor, at the same operating point and size.
+ *  `level` is the level of the transistor, as a path prefix. */
+export interface ChangedProperty {
+  readonly level: string;
+  readonly key: string;
+  readonly value: number;
+}
+
 /** One calculation. */
 export interface Pass {
   readonly of: Calculation;
   readonly trial: Trial;
+  readonly property: ChangedProperty | undefined;
   readonly values: readonly (number | undefined)[];
   /** Each transistor as sized, or why it is not, by its level. One that the check before the
    *  calculation withholds is not here. */
@@ -635,21 +651,26 @@ export class Calculation {
   }
 
   /** Every quantity with the searched values at `trial`. Only what depends on a value that differs
-   *  from the ones of `from` is calculated again. `typed` has other numbers in place of typed ones. */
-  run(trial: Trial, from?: Pass, typed: Trial = {}): Pass {
+   *  from the ones of `from` is calculated again. `typed` has other numbers in place of typed ones.
+   *  With `property`, every value that the engine finds stays as it is in `from`. */
+  run(trial: Trial, from?: Pass, typed: Trial = {}, property?: ChangedProperty): Pass {
     const { steps, levels } = this.order;
     const values: (number | undefined)[] = from ? [...from.values] : new Array(levels.length);
     const moved = new Uint8Array(levels.length);
     const sized = new Map(from?.sized);
     const points = new Map(from?.points);
-    const pass = { of: this, trial, values, sized, points };
+    const pass = { of: this, trial, property, values, sized, points };
+    /** Whether a transistor has a changed property, here or in `from`. */
+    const isChanged = (level: string): boolean =>
+      level === property?.level || level === from?.property?.level;
     const put = (cell: number, v: number | undefined): void => {
       if (from && Object.is(values[cell], v)) return;
       values[cell] = v;
       moved[cell] = 1;
     };
     steps.forEach((step, i) => {
-      if (from && step.kind !== 'param' && !this.inputs[i].some((c) => moved[c])) return;
+      const isKept = !isChanged(step.level) && !this.inputs[i].some((c) => moved[c]);
+      if (from && step.kind !== 'param' && isKept) return;
       const level = this.circuit.levels.get(step.level);
       if (!level) return;
       switch (step.kind) {
@@ -663,15 +684,18 @@ export class Calculation {
             ),
           );
         case 'expression': {
+          const isParam = step.id.startsWith('p:');
+          const isFound = (p: SheetVar): boolean => p.name === step.name && engineSolved(p);
+          if (from && property && isParam && level.place.params.some(isFound)) return;
           const v = this.held.withheld?.has(step.id)
             ? undefined
             : finite(valueOf(step.reading, pass));
-          return put(step.cell, step.id.startsWith('p:') ? this.param(step, trial, v) : v);
+          return put(step.cell, isParam ? this.param(step, trial, v) : v);
         }
         case 'statement': {
           const v = finite(valueOf(step.reading, pass));
           put(step.cell, v);
-          if (step.also !== undefined) put(step.also, this.readBack(step, v));
+          if (step.also !== undefined) put(step.also, this.readBack(step, v, property));
           return;
         }
         case 'transistor':
@@ -696,18 +720,54 @@ export class Calculation {
     return finite(imposed ?? given);
   }
 
-  /** What a loop reads of a quantity that a transistor's line states: the stated number. A property
-   *  that the run takes larger moves some of them, by a ratio that only the sizing gives. */
+  /** What a loop reads of a quantity that a transistor's line states: the stated number. A changed
+   *  property moves some of them, by a ratio that only the sizing gives. */
   private readBack(
     { level, name }: { readonly level: string; readonly name: string },
     v: number | undefined,
+    property: ChangedProperty | undefined,
   ): number | undefined {
-    const { perturb } = this.held;
     // A quantity that the sizing does not give back, such as V_DS, is no name to read.
     if (!this.circuit.levels.get(level)?.names?.gives.has(name)) return undefined;
-    if (v === undefined || perturb?.level !== level) return v;
-    if (name === perturb.key) return v * perturb.factor;
-    return movesWith(name, perturb.key) ? undefined : v;
+    if (v === undefined || property?.level !== level) return v;
+    if (name === property.key) return property.value;
+    return movesWith(name, property.key) ? undefined : v;
+  }
+
+  /** What a transistor of the circuit is calculated from, with what its line states in `states`. */
+  private inputOf(
+    { path, table, names, bySimplification }: CircuitLevel,
+    states: TransistorInput['states'],
+    stated: Stated,
+    property?: ChangedProperty,
+  ): TransistorInput {
+    const { unresolved, gates, imposed } = this.held;
+    const near = own(gates, gateId(path)) ?? own(imposed, gateId(path));
+    return {
+      device: blockPath(path),
+      table,
+      states,
+      stated,
+      bySimplification,
+      isUnwired: this.circuit.tree.refused,
+      isIdle: this.idle.has(path),
+      ...(near === undefined ? {} : { near }),
+      ...(names ? { columns: names.columns } : {}),
+      ...(property?.level === path ? { property } : {}),
+      ...(!table && unresolved ? { unresolved } : {}),
+    };
+  }
+
+  /** The transistor of the level `path` as its table gives it where its line states `states` alone. */
+  sizedBy(path: string, states: ReadonlyMap<string, number>): Sized | undefined {
+    const level = this.circuit.levels.get(path);
+    return (
+      level?.line &&
+      sizeTransistor(
+        level.line,
+        this.inputOf(level, states, (k) => states.get(k)),
+      )
+    );
   }
 
   private transistor(
@@ -715,38 +775,26 @@ export class Calculation {
     level: CircuitLevel,
     {
       values,
+      property,
       sized,
       points,
     }: {
       values: (number | undefined)[];
+      property: ChangedProperty | undefined;
       sized: Map<string, Sized>;
       points: Map<string, Sized>;
     },
     put: (cell: number, v: number | undefined) => void,
   ): void {
-    const { line, table, names, bySimplification } = level;
+    const { line } = level;
     if (!line) return;
     const stated: Stated = (k) => {
       const c = step.states.get(k);
       return c === undefined ? undefined : values[c];
     };
-    const { perturb, unresolved, withheld, loops, gates, imposed } = this.held;
-    const near = own(gates, gateId(step.level)) ?? own(imposed, gateId(step.level));
+    const { withheld, loops } = this.held;
     const exchanged = this.held.exchanged?.get(step.level);
-    const input = {
-      table,
-      states: step.states,
-      stated,
-      bySimplification,
-      isUnwired: this.circuit.tree.refused,
-      isIdle: this.idle.has(step.level),
-      ...(near === undefined ? {} : { near }),
-      ...(names ? { columns: names.columns } : {}),
-      ...(perturb?.level === step.level
-        ? { perturb: { key: perturb.key, factor: perturb.factor } }
-        : {}),
-      ...(!table && unresolved ? { unresolved } : {}),
-    };
+    const input = this.inputOf(level, step.states, stated, property);
     const loop = loops?.get(step.level);
     const size =
       step.part === 'point'

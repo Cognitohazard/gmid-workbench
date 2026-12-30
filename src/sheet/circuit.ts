@@ -523,9 +523,9 @@ export function withSearches(asked: Asked): LinedSheet {
       isLine(b) || !b.doc ? b : { ...b, doc: within(b.doc, `${path}${b.name}${PATH_SEP}`) },
     );
     const others = doc.params.filter((p) => !found.some(({ name }) => name === p.name));
-    // Designs with other numbers share the list, and each has its own value of the design point.
-    const own = found.map((p) => {
-      const inDesign = doc.params.find(({ name }) => name === p.name)?.inDesign;
+    // Two sheets with one structure share the searches, and each keeps the value of its own design.
+    const own = found.map((p): SheetVar => {
+      const { inDesign } = doc.params.find(({ name }) => name === p.name) ?? {};
       return inDesign === p.inDesign ? p : { ...p, inDesign };
     });
     return found.length ? { ...below, params: [...others, ...own] } : below;

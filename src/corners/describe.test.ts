@@ -769,7 +769,7 @@ group('the aggregate from real runs', () => {
       const { issue, text, ends } = checkedOver(
         withNumbers(sheet('otas/five-transistor-ota.json'), { 'in.gm_id': 60 }),
       );
-      const device = { kind: 'device', path: ['in'], name: 'givens' };
+      const device = { kind: 'transistor', path: [], name: 'in' };
       expect(issue).toMatchObject({ kind: 'no-design', reason: 'no-design-at-base', on: [device] });
       expect(text[0]).toBe(clause);
       expect(ends).toHaveLength(2);
@@ -805,7 +805,7 @@ group('the aggregate from real runs', () => {
         ...doc,
         operatingAxes: [{ param: namedIn(doc, 'V(out)'), lo: '0.9', hi: '1.6' }],
       });
-      const device = { kind: 'device', path: ['out'], name: 'givens' };
+      const device = { kind: 'transistor', path: [], name: 'out' };
       expect(issue).toMatchObject({ kind: 'no-design', reason: 'no-design-at-base', on: [device] });
       expect(text[0]).toBe(
         'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design point has values the engine could not calculate.',

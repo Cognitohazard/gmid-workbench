@@ -23,7 +23,7 @@ const flatOf = (sheet: LinedSheet): FlatCircuit => flatCircuit(treeOf(sheet).lev
 
 /** Each switch that is off in a result, by its path. */
 const offIn = (res: SheetResult): Map<string, OffSwitch> =>
-  new Map(devicesIn(res, ({ off }, path) => (off ? [[path, off] as const] : [])));
+  new Map(devicesIn(res, ({ sizing }, path) => (sizing?.off ? [[path, sizing.off] as const] : [])));
 
 /**
  * A sheet calculated again where some of its switches are off. A node that only such switches reach holds its
@@ -61,8 +61,8 @@ export function withSwitches<T extends Calculated>(
     }
     const res = calculate(marked);
     // The leakage of the others can hold a switch off. Without it, the switch conducts, so it is no open circuit.
-    const conducting = devicesIn(res.centre, ({ ok, off: isOff }, path) =>
-      ok && !isOff && states.get(path)?.off ? [path] : [],
+    const conducting = devicesIn(res.centre, ({ sizing }, path) =>
+      sizing?.ok && !sizing.off && states.get(path)?.off ? [path] : [],
     );
     for (const name of conducting) states.set(name, { switchIs: 'on' });
     if (conducting.length) continue;

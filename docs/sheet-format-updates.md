@@ -113,9 +113,18 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 **A value that was not found has no number.** A script reads `undefined` for it and for everything that depends on it. A requirement that reads it is `na`. The items of the result say what each one waits for.
 
-**A transistor outside its table is not sized.** `outside` in its sizing report lists each record as `{ device, quantity, asked, held }`. `outsideIn` collects these records from a result.
+**A transistor outside its table is not sized.** `outside` in its `sizing` lists each record as `{ device, quantity, asked, held }`. `outsideIn` collects these records from a result.
 
-**Read the bias of a transistor from its sizing report.** `bias`, `vgs` and `id` of `sizing` replace `terminals` and the type `DevicePoint`.
+**Read a transistor in `transistors`.** A result and the report of each block list their transistors there, and `blocks` has only blocks. [A transistor in the result](sheet-format.md#a-transistor-in-the-result) describes an entry.
+
+| Earlier script | Now |
+|---|---|
+| `blocks`, for a transistor | `transistors` |
+| `provides` and `point` of a transistor | `values`, with `W` and `L` in place of `w` and `l` |
+| `W`, `L`, `Wf`, `vgs`, `id` and `bias` in `sizing`, and `terminals` | `values`, such as `values.W` and `values.vds` |
+| the `verdict` of a transistor | its `status`, and the requirement on its region in `checks` |
+| the items of `kind` `sheet` and `device` for a transistor | one item of `kind` `transistor`, with the name of the transistor |
+| `givens` in the `device` or the `location` of a message | the path of the transistor, such as `M1` or `bias.M3` |
 
 **`solvedValuesIn` takes the result alone,** because a result lists each value that the tool found.
 
@@ -129,9 +138,13 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 **A table of a device can be without its values.** The tables in `conditions` of a device have the type `AnyTable`. A TypeScript script reads a column through `valuesOf`, for example `valuesOf(device.conditions[0])`.
 
-**Give `widthCopies` a list.** It takes the widths of matched transistors and the finger width, and it returns the copies of each one. For one transistor, write `widthCopies([W], Wf)[0]`. The finger width is `Wf` in a sizing report, where an earlier script reads `W0`.
+**Give `widthCopies` a list.** It takes the widths of matched transistors and the finger width, and it returns the copies of each one. For one transistor, write `widthCopies([W], Wf)[0]`. The finger width of a transistor in a result is `values.Wf`, where an earlier script reads `W0`.
 
 **Give `noise_rms` and `integratedNoise` five arguments.** The fifth one is the slope of the flicker noise, for example `M1.ef`.
+
+**Give `sizeDevice` the new number of a property in `property`.** It takes `{ key, value }`, for example `{ key: 'gds', value: 2e-6 }`, in place of `perturb` with a factor. `evaluateSheet` does not take `perturb`. `devicePropertySensitivities` gives how each result moves with each property.
+
+**The tool finds each value that a sheet leaves to it.** `evaluateSheet` does not take `imposed`, and a result, a block and a verdict have no list `imposed`. To set such a value yourself, type it in the sheet or the design, and take out the statement that gives it.
 
 **These functions have other names:**
 

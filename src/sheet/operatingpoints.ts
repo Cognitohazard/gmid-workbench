@@ -9,9 +9,11 @@ import { currentTermOf, nodeRules, type NodeCurrent } from './balances';
 import {
   currentLimits,
   type CurrentLimits,
+  largestIn,
   type LimitsBy,
   type Range,
   type SizedTransistor,
+  waysOf,
 } from './currentspan';
 import {
   partsLeft,
@@ -27,12 +29,10 @@ import {
 import { VOLTAGE_ROUNDING } from './checks';
 import { polarityOf, voltagesJoined, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constantOf, constPoly, rankOf, replaced, scale, type Poly } from './linear';
-import { isSwitch } from './lines';
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './graph';
 import { followersOf, pulledUp } from './sources';
-import type { DeviceTable } from '../types';
 import { nodesOn, GROUND, type DeviceNodes } from './types';
 
 /** The voltage of a node at an operating point, with the narrow range that holds it. */
@@ -189,8 +189,8 @@ export function openVoltages(
     const terms = new TermList(circuit, volts, names, limitsBy);
     const known = sumsWith(needed);
     const own = names.map((x) => known.indexOf(sumOf(x)));
-    const apart = (circuit.ordered ?? [])
-      .map(([high, low]) => add(formOf(high), formOf(low), -1))
+    const apart = (circuit.notBelow ?? [])
+      .map((form) => replaced(form, (w) => (w === '' ? undefined : formOf(w))))
       .filter((form) => [...form.keys()].every((x) => x === '' || needed.has(x)));
     const problem: Problem = {
       values,
@@ -255,7 +255,7 @@ export function openVoltages(
         const { table, W, L } = circuit.sizedOn(device);
         const { name, on } = device;
         const size = { polarity: polarityOf(device), table: table!, W: W!, L };
-        return { device: name, on, ...size, bodyOnSource: on.b === on.s, ...waysOf(device) };
+        return { device: name, on, ...size, bodyOnSource: on.b === on.s, ...waysOf(device.line) };
       });
       return { values, devices, nodes: new Set(of.flatMap(nodesOf)) };
     },
@@ -433,15 +433,6 @@ function sourceRange(
   };
 }
 
-/** The largest voltage of a table, 0 without one. */
-const largestIn = (table: DeviceTable | undefined): number =>
-  Math.max(
-    0,
-    ...(table?.grid.axes ?? []).flatMap(({ name, values }) =>
-      name === 'l' ? [] : Array.from(values, Math.abs),
-    ),
-  );
-
 /** Gives a form as the places of its values in a list of them. */
 const placeIn =
   (names: readonly string[]) =>
@@ -475,13 +466,6 @@ function rangeOf(
 }
 
 // --- the currents -----------------------------------------------------------------------------------
-
-/** What the line of a transistor says about the ways that it can conduct: the line of a switch that can be off
- *  (SizedTransistor.switch), and whether its current may flow both ways. */
-const waysOf = ({ line }: FlatDevice): Pick<SizedTransistor, 'switch' | 'bothWays'> => ({
-  ...(isSwitch(line) && line.switchIs !== 'on' ? { switch: line } : {}),
-  ...(line.bothWays ? { bothWays: true } : {}),
-});
 
 /** The nodes of the transistors in a sum. */
 const nodesOf = ({ devices }: CurrentSum): string[] =>
@@ -787,7 +771,7 @@ class TermList {
       gateOnSource: g === s,
       bodyOnSource: b === s,
       bodyOnDrain: b === d,
-      ...waysOf(device),
+      ...waysOf(device.line),
       limitsBy: this.#limitsBy,
     });
     this.#isKnown &&= limits !== undefined;

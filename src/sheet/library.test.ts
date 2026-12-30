@@ -17,6 +17,7 @@
 // defaults are tuned for realistic PDK data, and the demo device's current density
 // (hence sized W and Pelgrom area) differs from real tables.
 
+import { sizesOf } from './file/file.fixtures';
 import { describe, it, expect } from 'vitest';
 import { createEngine } from '../expr';
 import { BODY_FACTOR, generateDemoDevice, scaleQuantities } from '../demo';
@@ -32,9 +33,8 @@ import {
   outsideIn,
   isHardCheck,
   nameAt,
-  type SizingReport,
-  type SheetBlockReport,
   type SheetResult,
+  pointCheckResults,
 } from './types';
 import {
   atHalfMicron,
@@ -92,26 +92,10 @@ const EVALUATED = LIBRARY.map(({ file, source, doc }) => {
   }
 });
 
-/** Each sized transistor of a result, the blocks' included, by its path. */
-function sizedIn(res: SheetResult): { path: string; sizing: SizingReport }[] {
-  const walk = (blocks: readonly SheetBlockReport[], at: string) =>
-    blocks.flatMap((b): { path: string; sizing: SizingReport }[] => [
-      ...(b.sizing ? [{ path: at + b.name, sizing: b.sizing }] : []),
-      ...walk(b.blocks ?? [], `${at}${b.name}.`),
-    ]);
-  return walk(res.blocks ?? [], '');
-}
-
 function hardNaChecks(res: SheetResult): string[] {
-  const out: string[] = [];
-  for (const r of res.checks) if (isHardCheck(r.kind) && r.status === 'na') out.push(r.id);
-  const walk = (c: SheetBlockReport, path: string): void => {
-    for (const r of c.checks)
-      if (isHardCheck(r.kind) && r.status === 'na') out.push(`${path}.${r.id}`);
-    for (const cc of c.blocks ?? []) walk(cc, `${path}.${cc.name}`);
-  };
-  for (const c of res.blocks ?? []) walk(c, c.name);
-  return out;
+  return [...pointCheckResults(res)]
+    .filter(([, r]) => isHardCheck(r.kind) && r.status === 'na')
+    .map(([path]) => path);
 }
 
 describe('sheet library: generic contract', () => {
@@ -133,7 +117,7 @@ describe('sheet library: generic contract', () => {
         expect(error).toBeUndefined();
         const r = res!;
         expect(r.warnings.filter((w) => w.severity === 'error')).toEqual([]);
-        for (const b of sizedIn(r)) expect(b.sizing.ok, `${b.path}: ${b.sizing.error}`).toBe(true);
+        for (const [path, { ok, error }] of sizesOf(r)) expect(ok, `${path}: ${error}`).toBe(true);
         expect(hardNaChecks(r)).toEqual([]);
       });
     });
@@ -149,16 +133,9 @@ describe('sheet library: generic contract', () => {
     const elsewhere = /it has no \w+ sweep|is (above|below) what the table holds/;
     const off: string[] = [];
     const bodyBiased = new Set<string>();
-    const walk = (
-      file: string,
-      n: { sizing?: SizingReport; blocks?: SheetBlockReport[] },
-    ): void => {
-      if ((n.sizing?.bias?.vsb ?? 0) > 0) bodyBiased.add(file);
-      for (const c of n.blocks ?? []) walk(file, c);
-    };
     for (const { file, res } of EVALUATED) {
       if (!res) continue; // an evaluation that threw already fails its own contract test
-      walk(file, res);
+      if ([...sizesOf(res).values()].some(({ vsb }) => vsb > 0)) bodyBiased.add(file);
       const runs = [
         { at: 'defaults', said: res.warnings.map((w) => w.message), outside: outsideIn(res) },
         ...(res.rangeEnds ?? []).map((e) => ({
@@ -316,7 +293,7 @@ describe('sheet library: vetting lints', () => {
         [...Object.keys(gates), ...more, 'V(tail)', 'out_share'].sort(),
       );
       for (const [node, [device, sign, branch, level]] of Object.entries(gates)) {
-        const vgs = Math.abs(end!.blocks!.find((c) => c.name === device)!.sizing!.vgs);
+        const vgs = Math.abs(block(end!, device).vgs);
         const gate = end!.blocks!.find((c) => c.name === branch)!.provides[level];
         expect(end!.solved[node] + sign * vgs).toBeCloseTo(gate, 5);
         expect(gate).toBeCloseTo(res.values[`${branch}__${level}`], 9);
@@ -360,8 +337,8 @@ describe('sheet library: vetting lints', () => {
       const t = doc.transistors.find((x) => x.name === device)!;
       expect([file, doc.toFind, t.nodes?.g]).toEqual([file, [node], node]);
       const res = runSheet(doc, withBody);
-      const { bias, vgs } = block(res, device);
-      const drop = bias!.vsb! + Math.abs(vgs);
+      const { vsb, vgs } = block(res, device);
+      const drop = vsb + Math.abs(vgs);
       const gate = t.polarity === 'p' ? res.values.VDD - drop : drop;
       expect([file, relErr(res.values[`V(${node})`], gate) < 1e-6]).toEqual([file, true]);
     }
@@ -755,7 +732,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const top = vgsAtGmId(18) + BODY_FACTOR * base;
     expect(res.verdict?.verdict).toBe('compliant');
     expect(relErr(res.values.base__vgs, base)).toBeLessThan(1e-3);
-    expect(block(res, 'casc').bias!.vsb).toBe(res.values.base__vgs);
+    expect(block(res, 'casc').vsb).toBe(res.values.base__vgs);
     expect(relErr(res.values.casc__vgs, top)).toBeLessThan(1e-3);
     expect(res.values.V_c).toBe(res.values.base__vgs + res.values.casc__vgs);
     expect(relErr(res.values.V_c, base + top)).toBeLessThan(1e-3);
@@ -785,7 +762,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const base = vgsAtGmId(18, 0.28e-6);
     const bottom = vgsAtGmId(16, 0.28e-6) + BODY_FACTOR * base;
     expect(res.verdict?.verdict).toBe('compliant');
-    expect(block(res, 'casc').bias!.vsb).toBe(Math.abs(res.values.base__vgs));
+    expect(block(res, 'casc').vsb).toBe(Math.abs(res.values.base__vgs));
     expect(relErr(1.8 - res.values.V_c, base + bottom)).toBeLessThan(1e-3);
     expect(res.values.casc__id).toBe(5e-6);
     expect(res.checks.find((c) => c.id === 'stack-fits')!.status).toBe('pass');
@@ -960,13 +937,13 @@ describe('exemplar goldens: CS amp, current-source load', () => {
   // Defaults: GBW 10 MHz into 2 pF with a 1.25 over-design factor, gm/ID 12,
   // load gm/ID 8, both L = 0.5 µm, V_out = 0.9 V.
   const gm = 2 * Math.PI * 10e6 * 2e-12 * 1.25;
-  const sizingOf = (name: string) => res.blocks?.find((b) => b.name === name)?.sizing;
+  const sizingOf = (name: string) => block(res, name);
 
   it('sizes the input device exactly from the spec', () => {
     expect(sizingOf('in')?.ok).toBe(true);
     expect(relErr(res.values.in__gm, gm)).toBeLessThan(1e-9);
     expect(relErr(res.values.in__id, gm / 12)).toBeLessThan(1e-9);
-    expect(sizingOf('in')?.bias?.vds).toBe(0.9);
+    expect(sizingOf('in')?.vds).toBe(0.9);
     // The load is given the current the input device landed on, not a second copy of its formula,
     // so the branch current is typed once.
     expect(sizingOf('load')?.id).toBe(res.values.in__id);
@@ -1193,13 +1170,13 @@ describe('exemplar goldens: 5T OTA', () => {
     // output-side drain is the output, and the diode-side drain is the load's diode node, read
     // off the load device the run sized.
     const node = res.values['V(tail)'];
-    expect(block(res, 'in').bias?.vsb).toBe(node);
-    expect(block(res, 'inr').bias?.vsb).toBe(node);
-    expect(block(res, 'in').bias?.vds).toBeCloseTo(0.9 - node, 12);
-    expect(block(res, 'inr').bias?.vds).toBeCloseTo(1.8 - block(res, 'ldr').vgs - node, 12);
+    expect(block(res, 'in').vsb).toBe(node);
+    expect(block(res, 'inr').vsb).toBe(node);
+    expect(block(res, 'in').vds).toBeCloseTo(0.9 - node, 12);
+    expect(block(res, 'inr').vds).toBeCloseTo(1.8 - block(res, 'ldr').vgs - node, 12);
     // Where the model puts them: 0.446 V and 0.678 V. 1e-3 of either is under a millivolt.
-    expect(relErr(block(res, 'in').bias!.vds, rest.vdsOut)).toBeLessThan(1e-3);
-    expect(relErr(block(res, 'inr').bias!.vds, rest.vdsDiode)).toBeLessThan(1e-3);
+    expect(relErr(block(res, 'in').vds, rest.vdsOut)).toBeLessThan(1e-3);
+    expect(relErr(block(res, 'inr').vds, rest.vdsDiode)).toBeLessThan(1e-3);
     expect(relErr(node, vTail)).toBeLessThan(1e-3);
   });
 
@@ -1427,7 +1404,7 @@ describe('exemplar goldens: 5T OTA', () => {
     for (const name of declared) {
       const c = regionOf(res, name);
       expect([name, c.kind, c.status]).toEqual([name, 'physical', 'pass']);
-      expect([name, c.lhsValue]).toEqual([name, Math.abs(block(res, name).bias!.vds!)]);
+      expect([name, c.lhsValue]).toEqual([name, Math.abs(block(res, name).vds)]);
     }
     // The tail's is the margin the headroom row reports.
     const tail = regionOf(res, 'tail');

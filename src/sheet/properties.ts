@@ -10,19 +10,19 @@ import { DERIVED_FORMS } from '../derive';
 import { SMALL_SIGNAL_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import type { DeviceResolver } from './circuit';
-import { evaluateSheet } from './eval';
+import { levelPrefix } from './depends';
+import { solveSheet } from './eval';
+import { readingsOf } from './readings';
 import { namedResults } from './sensitivity';
-import type { Settings } from './settings';
+import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { incompleteReason, outsideMessage } from './describe';
 import {
   withFound,
-  devicesIn,
   outsideIn,
   sizedDevices,
-  solutionIn,
+  solvedValuesIn,
   treeCheckResults,
   withoutRange,
-  type SheetResult,
 } from './types';
 import { type LinedSheet } from './lines';
 import { partsOf } from './meaning';
@@ -79,9 +79,9 @@ export interface PropertySensitivities {
 /**
  * How each named result and each requirement's left side moves when one small-signal property of
  * one device is 1 % larger, for every sized device and every such property its table holds: a
- * central difference of two evaluations with the property `PROPERTY_FACTOR` times larger and
- * smaller, every solved value of the design imposed (EvaluateOptions.imposed) so nothing is searched
- * again. Two evaluations per column on top of the base one; an on-demand readout.
+ * central difference of the finished design with the property `PROPERTY_FACTOR` times larger and
+ * smaller. The sheet is solved once. Each of the two calculations holds every solved value, so it
+ * reads again only what depends on the property (Calculation.run).
  */
 export function devicePropertySensitivities(
   doc: LinedSheet,
@@ -99,112 +99,81 @@ export function devicePropertySensitivities(
   const sheet = withFound(doc);
   if (validateSheet(sheet).some((w) => w.severity === 'error'))
     return empty('The sheet does not validate, so it has no formulas to read.');
-  const probeDoc = withoutRange(sheet);
-  const settings = opts.settings;
-  const base = evaluateSheet(probeDoc, table, resolveDevice, { settings, operatingPoint: true });
+  const { settings = DEFAULT_SETTINGS } = opts;
+  const { res: base, solution } = solveSheet(withoutRange(sheet), table, resolveDevice, {
+    settings,
+  });
   const baseOutside = outsideIn(base);
   if (baseOutside.length)
     return empty(
       `At its own values the sheet reads a device beyond its table. ${baseOutside.map(outsideMessage).join(' ')}`,
     );
-  if (!isComplete(base))
+  if (!solution || !isComplete(base))
     return empty(`The sheet does not evaluate at its own values. ${incompleteReason(base.items)}`);
-  const imposed = solutionIn(base);
+  const { pass: known } = solution.report;
+  const here = readingsOf(known, settings);
 
   // Rows. The solved values are held, so they cannot move; a requirement whose two sides no
   // property moves is a requirement on voltages or regions, refused below once the probes show it.
   const refused: { name: string; why: string }[] = [];
   const results: string[] = [];
+  const solved = solvedValuesIn(base);
   for (const { name } of namedResults(sheet)) {
-    if (Object.hasOwn(imposed, name))
+    if (Object.hasOwn(solved, name))
       refused.push({
         name,
         why: `${name} is a solved value, which this view holds; it does not show how it moves.`,
       });
     else results.push(name);
   }
-  const baseChecks = treeCheckResults(base);
-  const checkIds = [...baseChecks.keys()];
 
   const columns: PropertyColumn[] = [];
   const moved = new Set<string>();
-  for (const { device, point } of sizedDevices(base)) {
-    if (!point) continue;
+  for (const { device, values } of sizedDevices(base)) {
+    const level = levelPrefix(device);
     for (const key of SMALL_SIGNAL_KEYS) {
-      if (!(key in point)) {
-        columns.push({
-          device,
-          key,
-          results: [],
-          checks: [],
-          error: `The table of ${device} holds no ${key} column.`,
-          notInTable: true,
-        });
+      const without = (error: string): PropertyColumn => {
+        return { device, key, results: [], checks: [], error };
+      };
+      if (!(key in values)) {
+        const error = `The table of ${device} holds no ${key} column.`;
+        columns.push({ ...without(error), notInTable: true });
         continue;
       }
-      const at = (factor: number): SheetResult =>
-        evaluateSheet(probeDoc, table, resolveDevice, {
-          settings,
-          imposed,
-          perturb: { device, key, factor },
-        });
-      const up = at(PROPERTY_FACTOR);
-      const down = at(1 / PROPERTY_FACTOR);
+      const [up, down] = [PROPERTY_FACTOR, 1 / PROPERTY_FACTOR].map((factor) => {
+        const value = values[key] * factor;
+        const pass = known.of.run(known.trial, known, {}, { level, key, value });
+        const isMoved = pass.sized.get(level)?.quantities?.[key] === value;
+        return { ...readingsOf(pass, settings), isMoved };
+      });
+      // A change that did not reach the device would read as "does not read" everywhere.
+      if (!up.isMoved || !down.isMoved) {
+        const error = `${key} of ${device} could not be moved, so this column is not read.`;
+        columns.push(without(error));
+        continue;
+      }
       const span = PROPERTY_FACTOR - 1 / PROPERTY_FACTOR;
-      if (!isComplete(up) || !isComplete(down)) {
-        columns.push({
-          device,
-          key,
-          results: [],
-          checks: [],
-          error: `The sheet does not evaluate with ${key} of ${device} moved.`,
-        });
-        continue;
-      }
-      // A perturbation that did not reach the device would read as "does not read" everywhere:
-      // the column is taken only where both runs' sizing of this device says it moved this key.
-      const movedIn = (res: SheetResult): boolean =>
-        devicesIn(res, (z, d) => (d === device && z.perturbed?.key === key ? [true] : [])).length >
-        0;
-      if (!movedIn(up) || !movedIn(down)) {
-        columns.push({
-          device,
-          key,
-          results: [],
-          checks: [],
-          error: `${key} of ${device} could not be moved, so this column is not read.`,
-        });
-        continue;
-      }
-      const cell = (v0: number, v1?: number, v2?: number, what = ''): PropertyCell => {
-        if (v1 === undefined || v2 === undefined)
+      const cell = (v0: number, v1 = NaN, v2 = NaN, what = ''): PropertyCell => {
+        if (Number.isNaN(v1) || Number.isNaN(v2))
           return { why: `${what} has no value with ${key} of ${device} moved.` };
         if (v1 === v0 && v2 === v0) return { relPerPct: 0 };
         if (!Number.isFinite(v0) || v0 === 0)
           return { why: `${what} is zero at the design, so it has no relative change.` };
         return { relPerPct: (v2 === v1 ? 0 : (v1 - v2) / v0) / span };
       };
-      const value = (res: SheetResult, name: string): number | undefined =>
-        givesValue(res, name) ? res.values[name] : undefined;
       const col: PropertyColumn = {
         device,
         key,
-        ...(Number.isFinite(point[key]) ? { base: point[key] } : {}),
+        ...(Number.isFinite(values[key]) ? { base: values[key] } : {}),
         results: results.map((name) => {
           if (!givesValue(base, name)) return { name, why: `${name} is withheld at the design.` };
-          return {
-            name,
-            ...cell(base.values[name], value(up, name), value(down, name), name),
-          };
+          return { name, ...cell(here.values[name], up.values[name], down.values[name], name) };
         }),
         checks: [],
       };
-      const upChecks = treeCheckResults(up);
-      const downChecks = treeCheckResults(down);
-      for (const id of checkIds) {
-        const c0 = baseChecks.get(id)!;
-        const c1 = upChecks.get(id);
-        const c2 = downChecks.get(id);
+      for (const [id, c0] of here.checks) {
+        const c1 = up.checks.get(id);
+        const c2 = down.checks.get(id);
         if (c1 && c2 && (c1.lhsValue !== c0.lhsValue || c1.rhsValue !== c0.rhsValue)) moved.add(id);
         if (c1 && c2 && (c2.lhsValue !== c0.lhsValue || c2.rhsValue !== c0.rhsValue)) moved.add(id);
         // The side that moves: the left, as everywhere else, unless only the right one does.
@@ -230,7 +199,7 @@ export function devicePropertySensitivities(
   // A requirement no property moves, on either side, is as a rule one on voltages or regions. A 0
   // there would say the hardware does not care, so the row is refused.
   const checks: string[] = [];
-  for (const id of checkIds) {
+  for (const id of treeCheckResults(base).keys()) {
     if (moved.has(id)) checks.push(id);
     else
       refused.push({
@@ -241,7 +210,7 @@ export function devicePropertySensitivities(
       });
   }
   for (const c of columns) c.checks = c.checks.filter((k) => moved.has(k.id));
-  return { columns, rows: { results, checks }, refused, solvedReads: solvedReads(sheet) };
+  return { columns, rows: { results, checks }, refused, solvedReads: solvedReads(sheet, solved) };
 }
 
 /** The device quantities that read a small-signal property: the properties themselves and every
@@ -264,9 +233,10 @@ const SMALL_SIGNAL_READERS: ReadonlySet<string> = (() => {
  * (`amp.L_x`): a transistor's directly, or through equations and what one sheet gives another. Held
  * in this view, such a value would move with the property in the hardware.
  */
-function solvedReads(doc: LinedSheet): string[] {
+function solvedReads(doc: LinedSheet, solved: Readonly<Record<string, number>>): string[] {
   const { graph } = treeOf(doc);
-  const solves = (x: StructureRelation | undefined): boolean => x?.kind === 'constraint';
+  const solves = (x: StructureRelation | undefined): boolean =>
+    x !== undefined && Object.hasOwn(solved, x.about);
   const reads = (id: string): readonly string[] => {
     const by = relationsOf(graph).get(id);
     return partsOf(id).kind === 'device' || solves(by) ? [] : (by?.reads ?? []);

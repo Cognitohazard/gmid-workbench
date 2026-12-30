@@ -57,11 +57,11 @@ interface SizeOptions {
   readonly L: number;
   /** The gate voltage of the transistor to take where several have both values: the one nearest to it is sized. */
   readonly near?: number;
-  /** One small-signal property of the sized device taken `factor` times larger, with the operating
-   *  point, the width and every other property held: each reported quantity that reads it moves
-   *  with it, and nothing else does (see sizeDevice). For a sensitivity readout of the sheet's
-   *  formulas, never a model of hardware. Absent, the sizing is unchanged. */
-  readonly perturb?: { key: string; factor: number };
+  /** Another number for one small-signal property of the sized device, with the operating point, the
+   *  width and every other property held: each reported quantity that reads it moves with it, and
+   *  nothing else does (see sizeDevice). It shows how the formulas of a sheet read the property, and
+   *  is never a model of hardware. A property that the table has no column for is not changed. */
+  readonly property?: { readonly key: string; readonly value: number };
   /** The drain and the source are at one voltage, so the device carries no current, whatever the table
    *  holds there. It needs its width and its gate voltage. A quantity that only a current gives, such as
    *  gm/ID, is then not in the result. */
@@ -75,7 +75,7 @@ const OPTIONS: ReadonlySet<string> = new Set<keyof SizeOptions>([
   'table',
   'L',
   'near',
-  'perturb',
+  'property',
   'isAtRest',
   'isExchanged',
 ]);
@@ -156,9 +156,6 @@ export interface SizeResult {
   /** The end of the table's vgs sweep that the device is too close to for `dgm` and `d2gm`, which are
    *  NaN there. Present only on a device without one of them. */
   slopeEnd?: SlopeEnd;
-  /** The property SizeQuery.perturb moved, as asked: present only where it was applied, so a
-   *  caller can tell a property the device does not hold from one that moved nothing. */
-  perturbed?: { key: string; factor: number };
 }
 
 /** The two quantities that a query states. Refused in words that a script can act on, where they are not two values that
@@ -522,14 +519,15 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     ...Object.fromEntries(stated.filter(([k]) => !AXIS_KEYS.has(k))),
   });
 
-  // A property taken larger moves every quantity read from it by the ratio of the derived layer
+  // A changed property moves every quantity read from it by the ratio of the derived layer
   // evaluated twice from the same scaled bases, with and without the change. It is applied after
-  // the bound targets are restored, so a restored gm, gm/ID or selector moves by that exact ratio:
-  // perturbing before the restore would let the restored value hide the change, and skipping the
-  // restore would put its inversion residual into the difference.
-  if (q.perturb && has(q.perturb.key)) {
-    const { key, factor } = q.perturb;
-    const movedScope = pointScope({ ...bases, [key]: bases[key] * factor });
+  // the bound targets are restored, so a restored gm, gm/ID or selector moves by that exact ratio.
+  // A change before that would be hidden by the restored value. A restored number differs from its base
+  // by the error of the inversion, so the base takes the ratio of the new number to the reported one.
+  if (q.property && has(q.property.key)) {
+    const { key, value } = q.property;
+    const base = quantities[key] === 0 ? value : (bases[key] * value) / quantities[key];
+    const movedScope = pointScope({ ...bases, [key]: base });
     for (const name of DERIVED_FORMS.keys()) {
       if (!reportsDerived(name, has) || stored(name)) continue;
       const before = scaledScope.resolve(name) as number;
@@ -537,12 +535,11 @@ export function sizeDevice(q: SizeQuery): SizeResult {
       if (before !== 0 && Number.isFinite(before)) quantities[name] *= after / before;
       else quantities[name] = after;
     }
-    quantities[key] *= factor;
+    quantities[key] = value;
   }
   if (isAtRest)
     for (const [key, v] of Object.entries(quantities))
       if (!Number.isFinite(v)) delete quantities[key];
-  const perturbed = q.perturb && has(q.perturb.key) ? { ...q.perturb } : undefined;
   const slopeEnd = [...SLOPES_OF_GM.keys()].some((key) => Number.isNaN(point[key]))
     ? slopeEndAt(q.table.grid, vgs)
     : undefined;
@@ -569,7 +566,6 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     readerNotes: notes,
     outside,
     ...(slopeEnd ? { slopeEnd } : {}),
-    ...(perturbed ? { perturbed } : {}),
   };
 }
 

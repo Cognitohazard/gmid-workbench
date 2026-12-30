@@ -79,7 +79,7 @@ export function expressionSites(sheet: LinedSheet): ExpressionSite[] {
     out.push({ exprs: [min], location: id, what, unit: needed('V'), requirement });
   }
   if (typeof sheet.Wf === 'string')
-    add('givens', 'finger width', needed(namespaceUnit(FINGER)), sheet.Wf);
+    add('', 'finger width', needed(namespaceUnit(FINGER)), sheet.Wf);
   for (const p of entries<SheetVar>(sheet.params)) {
     if (p.expr !== undefined) add(p.name, `value of ${p.name}`, needed(p.unit), p.expr);
     if (p.relation)
@@ -106,7 +106,7 @@ export function expressionSites(sheet: LinedSheet): ExpressionSite[] {
       out.push({ exprs: [v], location: m.name, what, unit, beforeSizing });
     }
     if (!isLine(m)) continue;
-    const location = `${m.name}.givens`;
+    const location = m.name;
     for (const [k, s] of Object.entries(m.states))
       if (typeof s?.expr === 'string') {
         const [what, unit] = [`${k} of ${m.name}`, needed(namespaceUnit(k))];

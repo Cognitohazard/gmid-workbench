@@ -80,9 +80,9 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(check(res, 'zcap')?.status).toBe('na');
     // The block whose override reads it is not evaluated: nothing sized, nothing provided.
     const reads = res.blocks?.find((b) => b.name === 'reads');
-    expect(reads).toMatchObject({ provides: {}, checks: [] });
+    expect(reads).toMatchObject({ provides: {}, checks: [], transistors: [{ values: {} }] });
     expect(reads?.verdict).toBeUndefined();
-    expect(reads?.sizing).toBeUndefined();
+    expect(reads?.transistors?.[0].sizing).toBeUndefined();
     // The failure's own message is unchanged and stays the first error.
     const first = res.warnings.find((w) => w.severity === 'error');
     expect(first?.rule).toBe('sheet-solve');
@@ -98,10 +98,10 @@ describe('a failed top-level search withholds what it did not find', () => {
       expect(res.values[n], n).toBe(ref.values[n]);
       expect(withheldIn(res, n), n).toBe(false);
     }
-    expect(res.sizing).toEqual(ref.sizing);
+    expect(m1Of(res)).toEqual(m1Of(ref));
     expect(check(res, 'upos')).toEqual(check(ref, 'upos'));
     const apart = (r: SheetResult) => r.blocks?.find((b) => b.name === 'apart');
-    expect(apart(res)?.sizing).toEqual(apart(ref)?.sizing);
+    expect(apart(res)?.transistors).toEqual(apart(ref)?.transistors);
     expect(apart(res)?.provides).toEqual(apart(ref)?.provides);
   });
 
@@ -207,7 +207,7 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
-  it('never takes a param named after an inherited member of a plain object as imposed', () => {
+  it('searches for a param that is named after an inherited member of a plain object', () => {
     const doc = linesOfFile({
       formatVersion: 3,
       title: 'a param named constructor',
@@ -215,29 +215,10 @@ describe('a failed top-level search withholds what it did not find', () => {
       required: { 'constructor^3 + constructor': '10' },
       equations: [{ name: 'y', expr: 'constructor*k' }],
     });
-    const res = evaluateSheet(doc, undefined, undefined, { imposed: { k: 1 } });
+    const res = evaluateSheet(doc);
     expect(res.values.constructor).toBeCloseTo(2, 5);
     expect(res.values.y).toBeCloseTo(2, 5);
     expect(res.solve).toEqual({ kind: 'settled' });
-  });
-
-  it('reads an imposed param with no range at its imposed value: nothing is searched, so nothing waits', () => {
-    const doc = linesOfFile({
-      formatVersion: 3,
-      title: 'imposed, no range',
-      params: [{ name: 'X', owner: 'choice', value: 'find' }],
-      required: { X: '2' },
-      equations: [{ name: 'y', expr: 'X*2' }],
-    });
-    const res = evaluateSheet(doc, undefined, undefined, { imposed: { X: 3 } });
-    expect(res.values.X).toBe(3);
-    expect(res.values.y).toBe(6);
-    expect(res.withheld).toBeUndefined();
-    const x = res.items?.find((i) => i.path.length === 0 && i.name === 'X');
-    expect(x?.status === 'failed' ? textOf(x.cause).lines : []).not.toContain(
-      'X has no range to search.',
-    );
-    expect(x?.status).not.toBe('failed');
   });
 
   it('says that nothing determines an unsearched param, where a check reads it directly', () => {
@@ -279,16 +260,15 @@ describe('a failed top-level search withholds what it did not find', () => {
         },
       ),
     );
-    const inSet = (res: SheetResult) =>
+    const foundWith = (res: SheetResult) =>
       Object.fromEntries(
         (res.items ?? []).flatMap((i) =>
           i.kind === 'search' && i.status === 'ok' && i.attributes?.kind === 'search'
-            ? [[i.name, i.attributes.nested]]
+            ? [[i.name, i.attributes.foundWith]]
             : [],
         ),
       );
-    const pair = { outer: 'A', inner: 'B' };
-    expect(inSet(evaluateSheet(doc))).toEqual({ A: pair, B: pair });
+    expect(foundWith(evaluateSheet(doc))).toEqual({ A: ['B'], B: ['A'] });
   });
 
   it("says what follows from a refused param in the refusal's words, not a search's", () => {
@@ -316,12 +296,7 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(waiting(runSheet(doc))).toEqual([
       '3 values and 1 requirement are not calculated, because the statements of the sheet do not determine one design.',
     ]);
-    // One the solve does not refuse says nothing of a refusal: imposed, it takes its value, and with
-    // no range its declaration problem is what the solve reports, in its own words.
-    const imposed = evaluateSheet(doc, undefined, undefined, { imposed: { x: 0.5 } });
-    expect(imposed.warnings.some((w) => /whose relation does not read/.test(w.message))).toBe(
-      false,
-    );
+    // One with no range has a problem of its declaration, which the solve reports in its own words.
     const rangeless = linesOfFile({
       formatVersion: 3,
       title: 'no range',
@@ -514,7 +489,7 @@ describe('a transistor waits on an equation that it reads and that has no number
 
   it('names the equation, and says nothing of how the transistor is written', () => {
     const res = runSheet(lone('extra'), dev);
-    expect(res.items?.find((i) => i.kind === 'device')).toMatchObject({
+    expect(res.items?.find((i) => i.kind === 'transistor')).toMatchObject({
       status: 'withheld',
       on: [{ kind: 'value', name: 'extra', cause: 'cannot-evaluate' }],
     });

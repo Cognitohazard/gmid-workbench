@@ -15,13 +15,20 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import type * as Read from '../read';
 import { Calculation } from './calculate';
 import type * as CurrentSpan from './currentspan';
+import type * as Eval from './eval';
+import { solveSheet } from './eval';
 import { runSheet } from './index';
 import { sheet, table, withNumbers } from './library.fixtures';
+import { devicePropertySensitivities } from './properties';
+import { sheetSensitivities } from './sensitivity';
+import { withoutRange } from './types';
 
 /** How many times its recorded value a count can be. */
 const MOST = { passes: 1.2, reads: 1.2, limits: 1.5 };
 
 const count = vi.hoisted(() => ({ reads: 0, limits: 0 }));
+/** The runs of a whole sheet that Sensitivity asks for. */
+const asked = vi.hoisted(() => ({ runs: 0 }));
 
 vi.mock('../read', async (original) => {
   const real = await original<typeof Read>();
@@ -56,6 +63,15 @@ vi.mock('./currentspan', async (original) => {
   return { ...real, currentLimits } satisfies typeof CurrentSpan;
 });
 
+vi.mock('./eval', async (original) => {
+  const real = await original<typeof Eval>();
+  const solveSheet: typeof real.solveSheet = (...a) => {
+    asked.runs++;
+    return real.solveSheet(...a);
+  };
+  return { ...real, solveSheet } satisfies typeof Eval;
+});
+
 describe('the work of one calculation', () => {
   const passes = vi.spyOn(Calculation.prototype, 'run');
   afterAll(() => passes.mockRestore());
@@ -86,5 +102,43 @@ describe('the work of one calculation', () => {
       return [name, is >= n / 2 && is <= most * n ? n : is];
     });
     expect(Object.fromEntries(near)).toEqual(recorded);
+  });
+
+  it('is one run of the sheet for the numbers of Sensitivity, and a few passes for each choice', () => {
+    const doc = sheet('otas/folded-cascode-ota.json');
+    const workFor = (params: readonly string[]): { passes: number; runs: number } => {
+      passes.mockClear();
+      asked.runs = 0;
+      sheetSensitivities(doc, table, undefined, { params });
+      return { passes: passes.mock.calls.length, runs: asked.runs };
+    };
+    const design = workFor([]);
+    const params = [
+      'I_tail',
+      'K_p',
+      'gm_id_cbn',
+      'gm_id_cbp',
+      'gm_id_casc',
+      'gm_id_cs',
+      'gm_id_tail',
+    ];
+    const all = workFor(params);
+    expect(all.runs).toBe(1);
+    // Two designs for each choice.
+    expect(all.passes - design.passes).toBeLessThan(2 * params.length * 6);
+  });
+
+  it('is one run of the sheet for the device properties, and two passes for each property', () => {
+    const doc = withoutRange(sheet('otas/folded-cascode-ota.json'));
+    passes.mockClear();
+    solveSheet(doc, table, undefined, {});
+    const design = passes.mock.calls.length;
+    passes.mockClear();
+    asked.runs = 0;
+    const { columns } = devicePropertySensitivities(doc, table);
+    expect(asked.runs).toBe(1);
+    const properties = columns.filter((c) => !c.notInTable).length;
+    expect(properties).toBeGreaterThan(50);
+    expect(passes.mock.calls.length).toBe(design + 2 * properties);
   });
 });

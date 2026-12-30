@@ -22,9 +22,9 @@ import { evaluateSheet } from '../eval';
 import { runSheet } from '../index';
 import { treeOf } from '../structure';
 import { withTurns } from '../turnround';
-import type { RangeEndReport, SheetResult, SizingReport } from '../types';
+import type { RangeEndReport, SheetResult } from '../types';
 import { apart, ota, sizesOf, wired } from './circuits.fixtures';
-import { linesOfFile, numbersFrom } from './file.fixtures';
+import { linesOfFile, numbersFrom, transistorAt, SizedPart } from './file.fixtures';
 import { BOTH_WAYS, type FileSheet, type FileTransistor } from './form';
 import { readSheet } from './read';
 
@@ -71,8 +71,7 @@ const circuit = (
     ...{ imposed, transistors, elements: [HOLD] },
     ...over,
   }) as FileSheet;
-const run = (file: FileSheet): SheetResult =>
-  evaluateSheet(linesOfFile(file), n, resolve, { operatingPoint: true });
+const run = (file: FileSheet): SheetResult => evaluateSheet(linesOfFile(file), n, resolve);
 /** The same as a designer reads it, with the ends of the operating ranges. */
 const read = (file: FileSheet): SheetResult =>
   runSheet(linesOfFile(file), n, resolve, { operatingPoint: true });
@@ -83,10 +82,10 @@ const V = (res: Point, node: string): number => res.nodes?.levels[node]?.level ?
 const plain = (lines: readonly Line[]): string[] =>
   lines.map((l) => lineText(l).replaceAll(UNIT_SPACE, ' '));
 const reasonOf = ({ verdict, items }: Point): string[] => plain(verdictReason(verdict!, items));
-const sizeOf = (res: SheetResult, name = 'M1'): SizingReport => sizesOf(res).get(name)!;
+const sizeOf = (res: SheetResult, name = 'M1'): SizedPart => sizesOf(res).get(name)!;
 /** Every number of a transistor. */
 const pointOf = (res: SheetResult, name = 'M1'): Readonly<Record<string, number>> =>
-  res.blocks!.find((b) => b.name === name)!.point!;
+  transistorAt(res, name).values;
 /** The nodes of a transistor with its drain and its source exchanged. */
 const turned = (nodes: string): string => {
   const [d, g, s, b] = nodes.split(' ');
@@ -374,7 +373,7 @@ describe('the mark', () => {
   it('gives no verdict on the voltages while it is refused', () => {
     const file = circuit({ in: 0.4, ck: VDD, ref: 0.5 }, [M1({ region: undefined })]);
     const { lines } = readSheet(file);
-    const res = evaluateSheet(lines!, n, resolve, { operatingPoint: true });
+    const res = evaluateSheet(lines!, n, resolve);
     expect(verdictOf(res)).toBe('undetermined');
     expect(reasonOf(res)).toContain(refused('M1'));
     expect(V(res, 'out')).toBeNaN();
@@ -392,7 +391,7 @@ describe('the mark', () => {
           { name: 'other', expr: '2*M1.foo', unit: '1' },
         ],
       });
-      return reasonOf(evaluateSheet(linesOfFile(file), half, by, { operatingPoint: true }));
+      return reasonOf(evaluateSheet(linesOfFile(file), half, by));
     };
     expect(say('out ck in gnd')).toEqual([]);
     expect(say('in ck out gnd')).toEqual([
@@ -503,7 +502,7 @@ describe('a current that turns round inside an operating range', () => {
       known: [],
       calculate: (marked, value = 0.4) => {
         const res = run(at(marked.length ? {} : unmarked, value));
-        return value > 0.45 && value < 0.55 ? { ...res, blocks: [] } : res;
+        return value > 0.45 && value < 0.55 ? { ...res, transistors: [] } : res;
       },
     });
     const failed = found.filter((i) => i.status === 'failed');

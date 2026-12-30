@@ -13,7 +13,7 @@ import { lineText, runSheet, withParams } from '../sheet';
 import type { SheetResult } from '../sheet';
 import { linesOfFile, oneTransistor } from '../sheet/file/file.fixtures';
 import { readSheet, type FileCheck, type FileParam, type FileSheet } from '../sheet/file';
-import { block, partOf, sheet, table } from '../sheet/library.fixtures';
+import { block, sheet, table, transistorAt } from '../sheet/library.fixtures';
 import { gateArea } from '../sheet/goal';
 import type { LinedSheet } from '../sheet/lines';
 import type { DeviceTable } from '../types';
@@ -69,8 +69,8 @@ const scaledFile = (checks: FileCheck[], params: FileParam[] = [K, GMID]): FileS
 const scaled = (checks: FileCheck[], params?: FileParam[]): LinedSheet =>
   linesOfFile(scaledFile(checks, params));
 /** The gate area of the transistors of a sheet. */
-const areaOf = ({ blocks }: SheetResult): number =>
-  blocks!.reduce((sum, { sizing }) => sum + sizing!.W * sizing!.L, 0);
+const areaOf = ({ transistors }: SheetResult): number =>
+  transistors!.reduce((sum, { values }) => sum + values.W * values.L, 0);
 /** The length at which the gain is `target` at a gm/ID, and the value of `k`. */
 const lengthFor = (target: number, gmid: number): number => (target / gmid - VDS) / VA_PER_L;
 const kFor = (target: number, gmid: number): number => lengthFor(target, gmid) * 1e6;
@@ -606,10 +606,17 @@ describe('the designs of a map', () => {
     expect(seen[0]).toMatchObject({ rows: [], rowsLeft: 10, x: { searched: { lo: 8, hi: 20 } } });
     expect(seen[1].rows.map((r) => r.at)).toEqual([12.5]);
     expect(seen[1].rowsLeft).toBe(9);
-    expect(seen.every((s) => !s.smallest && !s.roomiest)).toBe(true);
-    expect(seen.map((s) => s.rows.length)).toEqual(seen.map((_, i) => i));
-    expect(seen[seen.length - 1].rowsLeft).toBe(0);
-    expect(last.rows.map((r) => r.at)).toEqual(seen[seen.length - 1].rows.map((r) => r.at));
+    const edges = seen.filter((s) => s.smallest);
+    const rows = seen.slice(0, -edges.length);
+    expect(rows.every((s) => !s.smallest && !s.roomiest)).toBe(true);
+    expect(rows.map((s) => s.rows.length)).toEqual(rows.map((_, i) => i));
+    expect(rows[rows.length - 1].rowsLeft).toBe(0);
+    expect(last.rows.map((r) => r.at)).toEqual(rows[rows.length - 1].rows.map((r) => r.at));
+    // What lies beyond the edges comes after all of them.
+    expect(edges.map((s) => s.edgesLeft)).toEqual(edges.map((_, i) => edges.length - i));
+    expect(edges.length).toBe(last.rows.length);
+    expect(edges[0]).toMatchObject({ smallest: last.smallest, roomiest: last.roomiest });
+    expect(last.edgesLeft).toBe(0);
   });
 });
 
@@ -654,7 +661,7 @@ describe('the gate area of a design', () => {
     const doc = sheet('otas/five-transistor-ota.json');
     // The tables hold no length of 1 m, so nothing sizes the load and the transistors that wait for it.
     const res = runSheet(withParams(doc, { L_ld: 1 }), table);
-    expect(partOf(res, 'ld').sizing?.ok).not.toBe(true);
+    expect(transistorAt(res, 'ld').sizing?.ok).not.toBe(true);
     expect(gateArea(doc, res)).toBeUndefined();
   });
 });

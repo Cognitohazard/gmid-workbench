@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { runSheet } from './index';
 import { loadLibrary, table } from './library.fixtures';
-import { addressOf, type CheckResult, type SheetBlockReport, type SheetResult } from './types';
+import { addressOf, type CheckResult, type SheetResult, TreeReports } from './types';
 
 const FILE = new URL('./fixtures/library.pin.json', import.meta.url);
 const WRITE = !!process.env.GMID_PIN_WRITE;
@@ -31,32 +31,40 @@ interface Run {
 
 const num = (x: number): Pinned => (Number.isFinite(x) ? Number(x.toPrecision(8)) : String(x));
 
-/** Every number a run reports, by where it is: values, each check's two sides, each block's
- *  provides and checks, and each range end's solved values, checks and blocks. */
+/** Every number a run reports, by where it is: values, each check's two sides, each
+ *  transistor's values and checks, each block's provides and checks, and the solved values, checks,
+ *  transistors and blocks of each range end. */
 function numbersOf(res: SheetResult): Record<string, Pinned> {
   const out: Record<string, Pinned> = {};
   const level = (
     at: string,
     checks: readonly CheckResult[],
-    blocks: readonly SheetBlockReport[] | undefined,
+    { transistors = [], blocks = [] }: TreeReports,
   ): void => {
     for (const c of checks) {
       out[`${at}${c.id}.status`] = c.status;
       out[`${at}${c.id}.lhs`] = num(c.lhsValue);
       out[`${at}${c.id}.rhs`] = num(c.rhsValue);
     }
-    for (const b of blocks ?? []) {
-      for (const [k, v] of Object.entries(b.provides)) out[`${at}${b.name}.${k}`] = num(v);
-      level(`${at}${b.name}.`, b.checks, b.blocks);
+    const given = (name: string, values: Readonly<Record<string, number>>): void => {
+      for (const [k, v] of Object.entries(values)) out[`${at}${name}.${k}`] = num(v);
+    };
+    for (const t of transistors) {
+      given(t.name, t.values);
+      level(`${at}${t.name}.`, t.checks, {});
+    }
+    for (const b of blocks) {
+      given(b.name, b.provides);
+      level(`${at}${b.name}.`, b.checks, b);
     }
   };
   // A number that has an address in place of a name stands with the part that has it.
   for (const [k, v] of Object.entries(res.values))
     if (typeof v === 'number' && addressOf(k) === k) out[k] = num(v);
-  level('', res.checks, res.blocks);
+  level('', res.checks, res);
   for (const e of res.rangeEnds ?? []) {
     for (const [k, v] of Object.entries(e.solved)) out[`[${e.name}]${k}`] = num(v);
-    level(`[${e.name}]`, e.checks, e.blocks);
+    level(`[${e.name}]`, e.checks, e);
   }
   return out;
 }

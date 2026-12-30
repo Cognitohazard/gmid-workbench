@@ -199,18 +199,18 @@ export const SOURCE_CHECK_ID = 'voltage across ';
  * refuses is returned as written, so that its check reads `na` and never passes.
  */
 export function regionRequirement(
-  givens: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
+  line: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
 ): { region: Region; byDefault: boolean } | undefined {
-  if (!givens || givens.off || givens.region === 'none') return undefined;
-  if (givens.region !== undefined) return { region: givens.region, byDefault: false };
-  return givens.diode === true ? undefined : { region: 'saturation', byDefault: true };
+  if (!line || line.off || line.region === 'none') return undefined;
+  if (line.region !== undefined) return { region: line.region, byDefault: false };
+  return line.diode === true ? undefined : { region: 'saturation', byDefault: true };
 }
 
 /** The id of a check that the engine adds. */
 export type EngineCheckId = typeof REGION_CHECK_ID | typeof MIN_WIDTH_CHECK_ID;
 
 /**
- * The checks the engine adds to a sheet's own beside the authored ones, from its givens: the region
+ * The checks the engine adds beside the authored ones, from the line of a transistor: the region
  * check, where the device has a region requirement, and the check of the smallest width, on every
  * device. The second has a result only where the table gives a smallest width, which no sheet says.
  * Each is a physical check of that sheet, so it gates, sweeps and complies like an authored one, and
@@ -218,22 +218,22 @@ export type EngineCheckId = typeof REGION_CHECK_ID | typeof MIN_WIDTH_CHECK_ID;
  * list the evaluation, the sweep's check collection and validation read.
  */
 export function engineChecks(
-  givens: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
+  line: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
 ): { id: EngineCheckId; kind: CheckKind }[] {
-  if (!givens) return [];
+  if (!line) return [];
   return [
-    ...(regionRequirement(givens) ? [{ id: REGION_CHECK_ID, kind: 'physical' } as const] : []),
+    ...(regionRequirement(line) ? [{ id: REGION_CHECK_ID, kind: 'physical' } as const] : []),
     { id: MIN_WIDTH_CHECK_ID, kind: 'physical' },
   ];
 }
 
-/** Which of the checks that the engine adds to a sheet with these givens has this id, if any. */
+/** Which of the checks that the engine adds for a transistor with this line has this id, if any. */
 export const engineCheck = (
   id: string,
-  givens: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
-): EngineCheckId | undefined => engineChecks(givens).find((c) => c.id === id)?.id;
+  line: Pick<TransistorLine, 'region' | 'diode' | 'off'> | undefined,
+): EngineCheckId | undefined => engineChecks(line).find((c) => c.id === id)?.id;
 
-/** The bias axes the givens may declare — every namespace sweep axis except the inversion
+/** The bias axes a line may declare — every namespace sweep axis except the inversion
  *  sweep (vgs) and the geometry axis (l). Derived from the axis flags so a table axis
  *  added to the namespace is automatically collapsible by a given or its namespace default,
  *  rather than
@@ -673,17 +673,6 @@ export function sameStructure<D extends object>(derived: D, origin: D): void {
 export const structureOrigin = <D extends object>(doc: D): D =>
   (SAME_STRUCTURE.get(doc) as D | undefined) ?? doc;
 
-/** The cause (QAWarning.cause, SheetResult.withheld) a finding carries when it follows from the
- *  sheet's own device, which was not sized because the givens read it beyond its table: the name
- *  findings give that device. One level up the device is its block, so the cause becomes the
- *  block's path (prefixBlockWarning). */
-export const OWN_DEVICE = 'givens';
-
-/** A cause as the parent of block `blockName` names it: the block itself for its own device, the
- *  path below it for anything inside. */
-export const causeInParent = (blockName: string, cause: string): string =>
-  cause === OWN_DEVICE ? blockName : `${blockName}${PATH_SEP}${cause}`;
-
 /** Re-attribute a composed child's warning to its block, so a rolled-up warning points at
  *  the offending one (and a child error still keeps the parent from reading compliant). */
 export function prefixBlockWarning(
@@ -694,8 +683,8 @@ export function prefixBlockWarning(
   return {
     ...w,
     message: blockMessage(blockName, w.message, part),
-    location: `${blockName}${PATH_SEP}${w.location ?? ''}`,
-    ...(w.cause !== undefined ? { cause: causeInParent(blockName, w.cause) } : {}),
+    location: w.location ? `${blockName}${PATH_SEP}${w.location}` : blockName,
+    ...(w.cause !== undefined ? { cause: `${blockName}${PATH_SEP}${w.cause}` } : {}),
   };
 }
 
@@ -837,16 +826,12 @@ export function idSepProblem(name: string): string | undefined {
   return undefined;
 }
 
-/** How a block names itself in a report or a warning: `givens` for the sheet's own device, the
- *  trimmed block path for anything below. One spelling, because a reader is meant to match a
- *  report's block against the warning that names the same one. */
-export const blockPath = (path: string): string =>
-  path === '' ? 'givens' : path.slice(0, -PATH_SEP.length);
+/** How a block or a transistor is named in a report or a warning: by its path. One spelling, because a
+ *  reader is meant to match a report against the warning that names the same one. */
+export const blockPath = (path: string): string => path.slice(0, -PATH_SEP.length);
 
-/** How a finding names a device: the sheet's own, or a child by block path — the words a reader
- *  matches across warnings. */
-export const deviceName = (d: string): string =>
-  d === 'givens' ? "this sheet's own device" : `"${d}"`;
+/** How a finding names a transistor: by its path, the words a reader matches across warnings. */
+export const deviceName = (d: string): string => `"${d}"`;
 
 /** An expression whose units could not be checked, because a value that it reads states no unit that
  *  is known (SheetResult.unitsNotChecked). */
@@ -976,14 +961,6 @@ export interface CalculatedPart {
 export interface SheetBlockReport {
   name: string;
   title: string;
-  /** The child's own sized operating point (W, VGS, ID, bias) or its sizing error — so a
-   *  composed view can show each block's sizing, not just the scalars it exposes upward.
-   *  Absent for a child that has no givens or died before sizing. */
-  sizing?: SizingReport;
-  /** The device's full operating point where it was sized: every table quantity, base and
-   *  derived, at its point, scaled to its width (see operatingPointOf). Present only on a run
-   *  that asks for it (EvaluateOptions.operatingPoint), and only where the block sized. */
-  point?: Record<string, number>;
   provides: Record<string, number>;
   /** Every number of a block of a sheet file, by the names that the sheet of the block reads, as in
    *  SheetResult.values. A corner check takes what stays in the block from here. */
@@ -991,6 +968,8 @@ export interface SheetBlockReport {
   /** How each value of the block was calculated (see SheetResult.calculated). */
   calculated?: readonly CalculatedValue[];
   checks: CheckResult[];
+  /** Present where the sheet of the block has one (SheetResult.transistors). */
+  transistors?: TransistorReport[];
   blocks?: SheetBlockReport[];
   /** The block's own wiring check, where it has one (see SheetResult.nodes). */
   nodes?: NodesReport;
@@ -1002,24 +981,39 @@ export interface SheetBlockReport {
   /** The values the block's own solved params came out at, by name; absent where it solves none
    *  (see solvedValuesIn). */
   solved?: Record<string, number>;
-  /** The block's own solved params imposed at given values instead of solved (see
-   *  SheetResult.imposed). */
-  imposed?: string[];
   /** What the block's own requirements come to (see SheetResult.required). */
   required?: readonly RequiredValue[];
   /** This block's items with their statuses (SheetResult.items), named within the block. */
   items?: Item[];
   /** The verdict of the block at this point, from its own items, which are the run's list under the
-   *  block's path (blockLists). Absent where the block was not calculated: its own sheet item is
+   *  block's path (listedReports). Absent where the block was not calculated: its own sheet item is
    *  withheld. blockOver gives the verdict of the block over all points. */
   verdict?: Verdict;
-  /** How the simplified circuit reads the block's device, on a sheet whose tree declares a
+}
+
+/** One transistor of a sheet or of a block. */
+export interface TransistorReport {
+  name: string;
+  /** That of its item: `ok` where it was calculated, else `failed` or `withheld`. A verdict belongs to a
+   *  sheet, and the check of its region says whether the transistor is in it. */
+  status: Item['status'];
+  /** Each number of the transistor, by the name that an expression reads after the name of the transistor,
+   *  such as `gm`. A transistor without a size has only the numbers that are known. */
+  values: Record<string, number>;
+  /** What the numbers rest on. Absent where nothing about the transistor was read. */
+  sizing?: TransistorSizing;
+  checks: CheckResult[];
+  /** How each value was calculated (see SheetResult.calculated). */
+  calculated?: readonly CalculatedValue[];
+  /** How the simplified circuit reads the transistor, on a sheet whose tree declares a
    *  simplification: the declaration covering it (`read`; null where none does) and whether the
-   *  device is diode-connected as stated, so the declaration leaves it as it is. Present only on a
-   *  run that solved the simplified circuit (SheetResult.simplified), which read each declaration;
-   *  absent on a block with no device of its own. */
+   *  transistor is diode-connected as stated, so the declaration leaves it as it is. Present only on a
+   *  run that solved the simplified circuit (SheetResult.simplified), which read each declaration. */
   simplification?: { read: SimplificationRead | null; diode: boolean };
 }
+
+/** The sizing of a transistor without the numbers that TransistorReport.values has. */
+export type TransistorSizing = Omit<SizingReport, 'W' | 'L' | 'Wf' | 'vgs' | 'id' | 'bias'>;
 
 /** What a sheet whose wiring joins its parent's walk evaluated its own imposed levels and element
  *  values to, in its own scope — the numbers the parent's walk cannot read itself. A level or an
@@ -1095,6 +1089,7 @@ export interface RangeEndReport {
   corner: CornerKey;
   set: Record<string, number>;
   checks: CheckResult[];
+  transistors?: TransistorReport[];
   blocks?: SheetBlockReport[];
   solved: Record<string, number>;
   /** The range each of the sheet's own solved params may be searched in at this end (see
@@ -1112,10 +1107,9 @@ export interface RangeEndReport {
   /** The DC wiring check of this run, on a sheet that states wiring: `not-evaluated` where the
    *  end has no sized design to read it on (see NodesState). */
   nodes?: NodesReport;
-  /** Blocks whose givens named neither a width nor a current, so this run held the base current
+  /** Transistors whose lines name neither a width nor a current, so this run held the base current
    *  by ASSUMPTION — an ideal source, since the sheet never said where the current comes from.
-   *  Paths as warnings spell them (`givens` for the sheet's own device, the block path for a
-   *  child). Reported rather than warned, like SizingReport.assumed: it is a property of what
+   *  Each by its path. Reported rather than warned, like SizingReport.assumed: it is a property of what
    *  the author wrote down, and the fix is to author the current explicitly. */
   assumedSource?: string[];
   /** The run's items with their statuses (SheetResult.items). An end the engine did not calculate
@@ -1344,7 +1338,7 @@ export interface AgainstPath extends CurrentPath {
 export interface SizingReport {
   ok: boolean;
   W: number;
-  /** The length the givens resolved to — what the sizing was ASKED for (a length beyond the
+  /** The length its line resolved to — what the sizing was ASKED for (a length beyond the
    *  lengths the table holds is not sized at all, see `outside`). Reported beside W
    *  because the two together are the transistor: a caller holding a design fixed while its
    *  bias moves needs the geometry, and re-evaluating the authored L expression at the new
@@ -1365,17 +1359,17 @@ export interface SizingReport {
    *  no number there either. */
   off?: OffSwitch;
   /** The operating-point coordinates the table was sliced at before sizing (per bias
-   *  axis, signed) — declared in the givens, or defaulted for body bias. Absent when the
+   *  axis, signed) — declared on its line, or defaulted for body bias. Absent when the
    *  table needed no reduction. Makes the sizing bias visible in reports. */
   bias?: Record<string, number>;
   /** The drain of the drawing is the source of the channel, because the current flows the other way than it is
    *  drawn (TransistorLine.bothWays). These are the voltages of the channel, at which its table is read. `vgs`,
    *  `id` and `bias` are as drawn. */
   channel?: Pick<SizingReport, 'vgs' | 'bias'>;
-  /** Bias axes this block must declare: `vds` where its givens state neither a drain voltage
+  /** Bias axes this block must declare: `vds` where its line states neither a drain voltage
    *  nor a diode connection, on any table (it varies per device and has no default), and `vsb`
    *  where the table does not answer for its default of 0, body-grounded. Present only on a
-   *  sizing that failed at the operating point — a given that did not resolve, or givens that
+   *  sizing that failed at the operating point — a given that did not resolve, or a line that
    *  do not size at all, is reported alone — so the UI can offer an in-place fix. */
   needs?: string[];
   /** A sizing that failed because a quantity is not a positive finite number: which, and its value.
@@ -1403,25 +1397,25 @@ export interface SizingReport {
   /** Where the circuit gives that quantity, and not the line of the transistor: the values without a number
    *  that it follows from, such as a source or the voltage of a node. */
   unread?: readonly string[];
-  /** A device that is not sized because a value its givens read follows from the device itself, and no
+  /** A device that is not sized because a value its line reads follows from the device itself, and no
    *  search closes the loop: the quantities on it, by their paths. */
   loop?: readonly string[];
   /** A device that is not read, because its current flows against the direction that its line draws: the nodes
    *  that it flows between. */
   exchanged?: AgainstPath;
-  /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
+  /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because its line
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see
    *  docs/sheet-format.md for when the default is wrong and why this is not a warning. */
   assumed?: string[];
-  /** What the givens asked of the table beyond the data it holds — a bias (`vds`, `vsb`), the
+  /** What its line asked of the table beyond the data it holds — a bias (`vds`, `vsb`), the
    *  length, a bound gate voltage, a diode connection that settles off the characterized
    *  diagonal, or a target the inverse lookup cannot reach — one record each (see OutsideTable),
-   *  with `device` `givens`. Present only on a sizing that failed for that reason: such a device
-   *  is not sized, everything that reads it is withheld with the device as its cause, and the
-   *  point it belongs to has no answer (see outsideIn). */
+   *  with the path of the transistor as `device`. Present only on a sizing that failed for that
+   *  reason: such a device is not sized, everything that reads it is withheld with the device as its
+   *  cause, and the point it belongs to has no answer (see outsideIn). */
   outside?: OutsideTable[];
-  /** Axes the givens use and the table does not sweep (`vds`, `vsb`, `l`) — present only on a
+  /** Axes its line uses and the table does not sweep (`vds`, `vsb`, `l`) — present only on a
    *  failed sizing, and what marks it as REFUSED: the table cannot answer for this device at
    *  all, which no knob, search range or re-bias changes (see refusedIn). `error` says why. */
   unswept?: string[];
@@ -1458,9 +1452,6 @@ export interface SizingReport {
   partFinger?: string;
   /** Whether a note says that gm/ID hardly sets the width (SizeResult.steep). Present only where it does. */
   isSteep?: true;
-  /** The small-signal property this sizing took larger for a sensitivity reading (see
-   *  EvaluateOptions.perturb): present only where it was applied. */
-  perturbed?: { key: string; factor: number };
   /** The table's pass-through columns (see passthroughKeys) this sizing put in the sheet's scope,
    *  under the names the sheet reads them by: their own, or `table__<column>` where the sheet or
    *  the engine already means something by their own (a `sheet-passthrough` warning names each).
@@ -1480,10 +1471,11 @@ export interface SheetResult {
    *  (EvaluateOptions.calculated). Any other run has only the capacitances of nodes that an expression of
    *  this sheet reads. Absent where there is none. */
   calculated?: readonly CalculatedValue[];
-  sizing?: SizingReport;
   checks: CheckResult[];
   warnings: QAWarning[];
-  /** Present (possibly empty) only when the sheet composes children; absent for a leaf. */
+  /** Each transistor of this sheet, in the order of the file. Absent where the sheet has none. */
+  transistors?: TransistorReport[];
+  /** Each block of this sheet, in the order of the file. Absent where the sheet has none. */
   blocks?: SheetBlockReport[];
   /** Present only when the doc declares an operating range (top-level evaluation only). */
   rangeEnds?: RangeEndReport[];
@@ -1505,7 +1497,7 @@ export interface SheetResult {
    *  each solved param it did not find, and everything that reads one, directly or through other
    *  values: each with the name of the solved param it traces back to (a param the failure names
    *  is its own cause). In a sheet file, a name can trace back to a part that is not supported, by the
-   *  path and the name of the part. Such a name holds no number in `values`; a device whose givens
+   *  path and the name of the part. Such a name holds no number in `values`; a transistor whose line
    *  read one is not sized, a block whose override reads one is not evaluated, and a check that reads
    *  one is `na`. Absent where nothing was. */
   withheld?: Record<string, string>;
@@ -1532,10 +1524,6 @@ export interface SheetResult {
   /** The values that the engine found for this sheet, by name, with the voltage of each node that it
    *  searched for. Absent where it found none (see solvedValuesIn). */
   solved?: Record<string, number>;
-  /** This sheet's own solved params that the evaluation imposed at given values instead of solving
-   *  (see EvaluateOptions.imposed), by name; a block's are on its report. Their relations were not
-   *  checked, so the verdict of such a run does not show that they hold. Absent where none was. */
-  imposed?: string[];
   /** Every item of this evaluation with its status — the sheet first, then its values, its
    *  searches, its device, its equations and checks, and each block's items under its name (see
    *  states.ts). */
@@ -1560,6 +1548,14 @@ export interface SheetResult {
    *  solves something; absent on corner checks, range ends and runs that hold solved values. */
   simplified?: SimplifiedReport;
 }
+
+/** The result of one level of the circuit while a run is reported: that of a sheet, or that of a transistor,
+ *  which has a sizing. */
+export type LevelResult = SheetResult & {
+  readonly sizing?: SizingReport;
+  /** The items of the transistors and the blocks of a sheet, as the sheet names them. */
+  readonly below?: readonly Item[];
+};
 
 /** An entry in `required` of a sheet file at a solution. The design is calculated so that the two sides are
  *  equal, and the difference is what the tolerance of a search leaves. */
@@ -1646,7 +1642,7 @@ export interface SimplificationRead {
  * there. `items` are that solve's search and device items, and each item that proves that this circuit has
  * no design. A proof among them decides the verdict only
  * where a search of the full circuit found nothing and proved nothing (verdictOf). `values` holds each
- * solved param found there, named as EvaluateOptions.imposed names it, and what the full circuit searches
+ * solved param found there, named as solvedValuesIn names it, and what the full circuit searches
  * for and this one gives without a search. `cost` reads each of the top sheet's relations on the full
  * circuit with every solved param held at those values: what the simplification costs.
  */
@@ -1682,8 +1678,8 @@ export interface SimplifiedReport {
   separatedBy?: SimplificationName[];
   /** How the full circuit's own solved params started: from the simplified circuit's values
    *  (`from`), where it found every one, else from the middle of each range (`middle`); whether the
-   *  full circuit then found them all (`settled`), and the most repetitions a group of more than
-   *  two took (absent where there is none). */
+   *  full circuit then found them all (`settled`), and the most repetitions that searches in turn
+   *  took (absent where there are none). */
   start?: {
     from: string[];
     middle: string[];
@@ -1697,9 +1693,8 @@ export interface SimplifiedReport {
      *  beyond its table where that is why. Where any is named, every param started from the
      *  middle of its range. */
     unsized?: { device: string; outside?: OutsideTable }[];
-    /** The params of `from` and `middle` that are members of a group of more than two, searched
-     *  while the others of their group are held. A param searched alone, and a member of a pair
-     *  (a search inside a search), reads no imposed value of its own. */
+    /** The params of `from` and `middle` that depend on one another and that the search for all of them together
+     *  did not find. Each was then searched for in turn while the others were held. */
     grouped: string[];
   };
   /** Each device the cost evaluation could not size, by its path (empty for the sheet's own), with
@@ -1837,12 +1832,14 @@ export interface OtherValue {
   /** What does not hold there: a transistor is outside the region that it must be in, an ideal current source
    *  has less than 0 V across it, a value that follows from this one misses its range, or a critical
    *  requirement fails. The device, the source and the param go by their paths in the circuit. Where all of
-   *  this holds, something has no number there that has one in the design, or the circuit can also be at
-   *  another operating point. */
-  breaks?: Miss | NoNumberAt | { kind: 'several-points' };
+   *  this holds, something has no number there that has one in the design, the circuit leaves the operating
+   *  point by itself, or it can also be at another one. */
+  breaks?: Miss | NoNumberAt | { kind: 'several-points' | 'left' };
   /** The transistors that differ there, where it is another design. Absent where it is another operating point of the
    *  same circuit. */
   devices?: readonly SizedTransistor[];
+  /** One of them has another width there. */
+  hasOtherSizes?: boolean;
 }
 
 /** The other transistors that have the quantities that set one, with the numbers of these. */
@@ -2017,7 +2014,7 @@ export function lastSolveFailure(res: {
  * FAILING is a perfectly good point: the signed margin is exactly the signal those callers want,
  * and refusing the failing side would blind them precisely where a designer needs them. What
  * does not stand is an evaluation that could not be COMPLETED: an error-severity diagnostic (which
- * givens that did not size already raise, and a failed design constraint raises through
+ * a transistor that did not size already raises, and a failed design constraint raises through
  * solveFailed). What happened at a range end is not part of it: that is a question about the
  * design, asked after this one is answered, and its failure is reported in its own `error`, never
  * merged upward.
@@ -2050,67 +2047,69 @@ export function withoutRange<D extends Pick<LinedSheet, 'operatingAxes'>>(
 }
 
 /** Every read beyond a table anywhere in one evaluation's tree (see SizingReport.outside) — or,
- *  for a report that carries them already gathered (RangeEndReport.outside), those — each
- *  with `device` set to the device's path as findings name it — `givens` for the sheet's own
- *  device, `stage1.load` for a child's — in tree order. Empty when every device was read on its
- *  table. */
+ *  for a report that carries them already gathered (RangeEndReport.outside), those — in tree order.
+ *  Empty when every transistor was read on its table. */
 export const outsideIn = (
-  res: TreeSizings & { outside?: readonly OutsideTable[] },
+  res: TreeReports & { outside?: readonly OutsideTable[] },
 ): OutsideTable[] =>
-  res.outside
-    ? [...res.outside]
-    : devicesIn(res, (s, device) => (s.outside ?? []).map((r) => ({ ...r, device })));
+  res.outside ? [...res.outside] : devicesIn(res, ({ sizing }) => [...(sizing?.outside ?? [])]);
 
-/** One evaluation's tree as the walks over its sizings read it. */
-export type TreeSizings = Pick<SheetResult, 'sizing' | 'calculated'> & {
-  blocks?: readonly SheetBlockReport[];
-};
-
-/** What `f` reads of every device sized anywhere in one evaluation's tree, in tree order — each
- *  named as findings name it: `givens` for the sheet's own device, the block path below it. */
-export function devicesIn<T>(
-  res: TreeSizings,
-  f: (sizing: SizingReport, device: string) => T[],
-  path = '',
-): T[] {
-  const out = res.sizing ? f(res.sizing, path || 'givens') : [];
-  for (const c of res.blocks ?? []) out.push(...devicesIn(c, f, childPath(path, c.name)));
-  return out;
+/** One evaluation's tree as the walks over its transistors and blocks read it. */
+export interface TreeReports {
+  readonly transistors?: readonly TransistorReport[];
+  readonly blocks?: readonly SheetBlockReport[];
 }
 
-/** A transistor that a run sized, by path as findings name it. */
+/** What a result, a block or a transistor reports, as a read by a path has it. */
+export interface PartReport {
+  readonly values?: Readonly<Record<string, number>>;
+  readonly calculated?: readonly CalculatedValue[];
+  readonly transistors?: readonly (PartReport & { readonly name: string })[];
+  readonly blocks?: readonly (PartReport & { readonly name: string })[];
+}
+
+/** The report of the block or the transistor at a path (`bias.M3.`), or that of the sheet itself at the empty
+ *  one. */
+export const reportAt = (of: PartReport, path: string): PartReport | undefined =>
+  path
+    .split(PATH_SEP)
+    .slice(0, -1)
+    .reduce<PartReport | undefined>(
+      (at, name) =>
+        at?.transistors?.find((t) => t.name === name) ?? at?.blocks?.find((b) => b.name === name),
+      of,
+    );
+
+/** What `f` reads of every transistor anywhere in one evaluation's tree, each by its path: those of
+ *  the sheet, then those of each block. */
+export function devicesIn<T>(
+  res: TreeReports,
+  f: (transistor: TransistorReport, device: string) => readonly T[],
+  path = '',
+): T[] {
+  return [
+    ...(res.transistors ?? []).flatMap((t) => f(t, childPath(path, t.name))),
+    ...(res.blocks ?? []).flatMap((b) => devicesIn(b, f, childPath(path, b.name))),
+  ];
+}
+
+/** A transistor that a run sized, by its path. */
 export interface SizedTransistor {
   readonly device: string;
   readonly W: number;
   readonly L: number;
-  readonly vgs: number;
-  /** The quantities that its table gave (SheetBlockReport.point). Absent for a block of a run that did not
-   *  keep them (RunOptions.operatingPoint). */
-  readonly point?: Record<string, number>;
+  /** All its numbers (TransistorReport.values). */
+  readonly values: Readonly<Record<string, number>>;
 }
 
 /** Every transistor that the run `base` sized. */
-export function sizedDevices(base: Pick<SheetResult, 'blocks'>): SizedTransistor[] {
-  const out: SizedTransistor[] = [];
-  const walk = (reports: readonly SheetBlockReport[] | undefined, path: string): void => {
-    for (const rep of reports ?? []) {
-      const at = childPath(path, rep.name);
-      const { sizing, point } = rep;
-      if (sizing?.ok)
-        out.push({
-          ...{ device: at, W: sizing.W, L: sizing.L, vgs: sizing.vgs },
-          ...(point ? { point } : {}),
-        });
-      walk(rep.blocks, at);
-    }
-  };
-  walk(base.blocks, '');
-  return out;
-}
+export const sizedDevices = (base: TreeReports): SizedTransistor[] =>
+  devicesIn(base, ({ sizing, values }, device) =>
+    sizing?.ok ? [{ device, W: values.W, L: values.L, values }] : [],
+  );
 
-/** Every solved value of one evaluation's tree, keyed as EvaluateOptions.imposed reads them: the
- *  top sheet's own by name, a block's by its path (`amp.V_x`). Imposing them all keeps that design
- *  while something else moves, with no search. */
+/** Every solved value of one evaluation's tree: the top sheet's own by name, a block's by its path
+ *  (`amp.V_x`). */
 export function solvedValuesIn(
   res: Pick<SheetResult, 'solved' | 'blocks'>,
 ): Record<string, number> {
@@ -2137,34 +2136,18 @@ export const solutionIn = (
 ): Readonly<Record<string, number>> => ({
   ...solvedValuesIn(res),
   ...Object.fromEntries(
-    sizedDevices(res).map(({ device, vgs }) => [gateId(`${device}${PATH_SEP}`), vgs]),
+    sizedDevices(res).map(({ device, values }) => [gateId(`${device}${PATH_SEP}`), values.vgs]),
   ),
 });
 
-/** Every solved param imposed at a given value anywhere in one evaluation's tree (see
- *  SheetResult.imposed), by path as EvaluateOptions.imposed keys it. */
-export function imposedIn(res: Pick<SheetResult, 'imposed' | 'blocks'>): string[] {
-  const out = [...(res.imposed ?? [])];
-  const walk = (blocks: readonly SheetBlockReport[] | undefined, path: string): void => {
-    for (const b of blocks ?? []) {
-      const at = childPath(path, b.name);
-      for (const n of b.imposed ?? []) out.push(childPath(at, n));
-      walk(b.blocks, at);
-    }
-  };
-  walk(res.blocks, '');
-  return out;
-}
-
-/** Every device sized anywhere in one evaluation's tree, with where its thermal-noise figures
+/** Every transistor sized anywhere in one evaluation's tree, with where its thermal-noise figures
  *  come from (SizingReport.noise) and the fallback forms its table forced (SizingReport.fallbacks,
- *  empty when none), named as outsideIn names them (`givens` for the sheet's own device, a block
- *  path below it) and in tree order. A device that did not size is not listed. */
+ *  empty when none), by its path and in tree order. A transistor that did not size is not listed. */
 export const noiseSourcesIn = (
-  res: TreeSizings,
+  res: TreeReports,
 ): { device: string; source: NoiseSource; fallbacks: FallbackNote[] }[] =>
-  devicesIn(res, (s, device) =>
-    s.noise ? [{ device, source: s.noise, fallbacks: s.fallbacks ?? [] }] : [],
+  devicesIn(res, ({ sizing }, device) =>
+    sizing?.noise ? [{ device, source: sizing.noise, fallbacks: sizing.fallbacks ?? [] }] : [],
   );
 
 /** `pre` — what resolving and validating a sheet found — without the findings the evaluation
@@ -2183,14 +2166,26 @@ export function withoutRestated(
 /** Index one evaluation's check outcomes under `prefix`, by the tree-key scheme the sweep's
  *  check collection uses: a child's outcomes carry its block path (`cs.headroom`). */
 export function indexTreeResults(
-  checks: readonly CheckResult[],
-  blocks: readonly SheetBlockReport[] | undefined,
+  { checks, transistors = [], blocks = [] }: TreeChecks,
   prefix: string,
   into: Map<string, CheckResult>,
 ): void {
   for (const rr of checks) into.set(prefix + rr.id, rr);
-  for (const c of blocks ?? [])
-    indexTreeResults(c.checks, c.blocks, `${prefix}${c.name}${PATH_SEP}`, into);
+  for (const below of [...transistors, ...blocks])
+    indexTreeResults(below, `${prefix}${below.name}${PATH_SEP}`, into);
+}
+
+/** One evaluation's tree as the walks over its checks read it. */
+export interface TreeChecks extends TreeReports {
+  readonly checks: readonly CheckResult[];
+}
+
+/** The check outcomes of one point by their tree keys: those of a sheet, of its transistors and of its
+ *  blocks, and nothing from a range end. */
+export function pointCheckResults(res: TreeChecks): Map<string, CheckResult> {
+  const byPath = new Map<string, CheckResult>();
+  indexTreeResults(res, '', byPath);
+  return byPath;
 }
 
 /** Every check outcome of one evaluation keyed by its tree key — block paths below the top sheet,
@@ -2202,16 +2197,12 @@ export function indexTreeResults(
  *  carries an `error`, its checks were evaluated wherever its solve stopped, or with a device read
  *  beyond its table — a point the engine was not asked about — so reading them as outcomes names a
  *  check that was measured on a phantom. */
-export function treeCheckResults(res: {
-  checks: readonly CheckResult[];
-  blocks?: readonly SheetBlockReport[];
-  rangeEnds?: readonly RangeEndReport[];
-}): Map<string, CheckResult> {
-  const byPath = new Map<string, CheckResult>();
-  indexTreeResults(res.checks, res.blocks, '', byPath);
+export function treeCheckResults(
+  res: TreeChecks & { readonly rangeEnds?: readonly RangeEndReport[] },
+): Map<string, CheckResult> {
+  const byPath = pointCheckResults(res);
   for (const e of res.rangeEnds ?? [])
-    if (rangeEndFinished(e))
-      indexTreeResults(e.checks, e.blocks, `${e.name}${RANGE_END_SEP}`, byPath);
+    if (rangeEndFinished(e)) indexTreeResults(e, `${e.name}${RANGE_END_SEP}`, byPath);
   return byPath;
 }
 

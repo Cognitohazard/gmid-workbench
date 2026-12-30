@@ -18,11 +18,10 @@ import {
   waitsText,
 } from '../describe';
 import { evaluateSheet } from '../eval';
-import { runTrial as runSheet } from '../trial.fixtures';
-import { designOf, LIBRARY, linesWithLibrary, table, wholeFile } from '../library.fixtures';
+import { checkedAt, runTrial as runSheet } from '../trial.fixtures';
+import { designOf, LIBRARY, linesWithLibrary, table, wholeFile, block } from '../library.fixtures';
 import { noValueText } from '../items';
-import { isImposed, type Item } from '../states';
-import { verdictOf } from '../verdict';
+import type { Item } from '../states';
 import { treeOf } from '../structure';
 import { validateSheet } from '../validate';
 import type { LinedSheet } from '../lines';
@@ -143,7 +142,7 @@ describe('a sheet that differs from another one in typed values', () => {
 
 describe('a circuit with the choices of its designer and nothing more', () => {
   const res = calculated(ota());
-  const at = (name: string) => res.blocks!.find((b) => b.name === name)!.sizing!;
+  const at = (name: string) => block(res, name);
 
   it('has each size and each node voltage', () => {
     expect(res.verdict?.verdict).toBe('compliant');
@@ -509,32 +508,25 @@ describe('a circuit whose currents follow from one another', () => {
   });
 
   it('names a node whose currents do not balance, before any requirement that fails there', () => {
-    const stage = {
+    const stage: Partial<FileSheet> = {
       ports: ['vdd', 'in', 'vbp'],
       imposed: { vdd: 1.5, in: 0.6, vbp: 0.8 },
       transistors: [
         { ...wired('M1', 'n', 'out in gnd gnd'), L, W: 2e-6 },
         { ...wired('M2', 'p', 'out vbp vdd vdd'), L, W: 1e-6 },
-      ] as FileTransistor[],
+      ],
+      checks: [{ id: 'high', kind: 'critical', lhs: 'V(out)', op: '>=', rhs: 1.5 }],
     };
     const { lines } = readSheet(ota({ params: [], ...stage }));
-    // A value that a script gives to a node voltage takes the node off its balance.
-    const { items } = evaluateSheet(lines!, table, undefined, {
-      settings,
-      rangePoint: 'none',
-      imposed: { 'V(out)': 0.1 },
-    });
-    const solution = items!.filter((i) => !isImposed(i));
-    expect(solution.filter((i) => i.status === 'failed' && i.cause.kind === 'fails')).not.toEqual(
-      [],
-    );
-    const verdict = verdictOf(solution);
-    expect(verdict.verdict).toBe('undetermined');
-    expect(verdictReason(verdict, items).map(lineText)).toEqual([
+    // At any other voltage of the node than the solution, its currents do not balance.
+    const { items, verdict } = checkedAt(lines!, table, undefined, { 'V(out)': 0.1 });
+    expect(items!.find(({ name }) => name === 'high')!.status).toBe('failed');
+    expect(verdict!.verdict).toBe('undetermined');
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([
       'The currents of transistor M1 and transistor M2 do not balance at node out, so these values are ' +
         'not a solution of the circuit.',
     ]);
-    expect(verdictText(verdict).map(lineText)).toEqual([
+    expect(verdictText(verdict!).map(lineText)).toEqual([
       'The verdict is undetermined, because the currents at node out do not balance.',
     ]);
   });
@@ -892,9 +884,10 @@ describe('a gm/ID that the tool finds', () => {
       elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'vb'], value: 1e-5 }],
       required: { 'M5.id': 2e-5 },
     });
-    const { verdict, values, blocks } = calculated(file);
+    const result = calculated(file);
+    const { verdict, values } = result;
     expect(verdict?.verdict).toBe('compliant');
-    const [m5, m6] = ['M5', 'M6'].map((name) => blocks!.find((b) => b.name === name)!.sizing!);
+    const [m5, m6] = ['M5', 'M6'].map((name) => block(result, name));
     expect(m5.id / 2e-5).toBeCloseTo(1, 6);
     expect(values.g).toBe(values.M6__gm_id);
     expect(m6.vgs).toBeCloseTo(m5.vgs, 12);
@@ -911,15 +904,6 @@ describe('a gm/ID that the tool finds', () => {
       'No statement gives g, and the tool does not pick a value from the requirements yet. ' +
         'Give it a value, or a statement that sets it.',
     ]);
-  });
-
-  it('is the value that a script imposes on it', () => {
-    const { lines } = readSheet(loaded(gm_id('g')));
-    const imposed = { g: 9 };
-    const res = evaluateSheet(lines!, table, undefined, { imposed, rangePoint: 'none' });
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.values.g).toBe(9);
-    expect(res.values.M3__gm_id).toBeCloseTo(9, 9);
   });
 });
 
@@ -1616,10 +1600,10 @@ describe('a value without a number, or a name that nothing defines', () => {
       transistors: [{ ...on, gm_id: 'nope' }, M2],
       elements: [...source(1e-5), y],
     });
-    const items = calculated(file).items!.filter((i) => i.kind === 'device' && i.path[0] !== 'a');
+    const items = calculated(file).items!.filter((i) => i.kind === 'transistor' && !i.path.length);
     expect(items).toMatchObject([
-      { path: ['M1'], status: 'failed' },
-      { path: ['M2'], status: 'withheld', on: [{ kind: 'device', path: ['M1'] }] },
+      { name: 'M1', status: 'failed' },
+      { name: 'M2', status: 'withheld', on: [{ kind: 'transistor', name: 'M1' }] },
     ]);
   });
 });
@@ -1909,12 +1893,20 @@ it('names the voltage that was not found where a transistor waits for another on
   );
   const { lines } = readSheet({ ...sheet, params });
   const [low] = evaluateSheet(lines!, table, undefined, { settings }).rangeEnds!;
-  // The search for a drain voltage of the input pair fails, so its tail voltage is not calculated either.
-  for (const name of ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'])
-    expect([name, noValueText(low.items!, name)]).toEqual([
+  // The drain voltage and the tail voltage of the input pair are among the voltages that have no solution together.
+  const waits = Object.fromEntries(
+    ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'].map((name) => [
       name,
-      'Not calculated, because no value was found for V(foldr).',
-    ]);
+      noValueText(low.items!, name),
+    ]),
+  );
+  const noValueFor = (node: string) => `Not calculated, because no value was found for ${node}.`;
+  expect(waits).toEqual({
+    'V(fold)': noValueFor('V(fold)'),
+    'V(tail)': noValueFor('V(tail)'),
+    in__gm: noValueFor('V(fold)'),
+    tail__gm: noValueFor('V(tail)'),
+  });
 });
 
 describe('a column that only the table of a transistor has', () => {

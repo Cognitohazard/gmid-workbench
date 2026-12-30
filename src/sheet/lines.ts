@@ -428,8 +428,7 @@ export const isLine = (x: LinedSheet | Member): x is TransistorLine => 'states' 
 
 const MEMBERS = new WeakMap<LinedSheet, readonly Member[]>();
 
-/** The transistors and the blocks of a sheet in the file's order. The report of each is at the
- *  same index. */
+/** The transistors and the blocks of a sheet in the file's order. */
 export function membersOf(sheet: LinedSheet): readonly Member[] {
   let members = MEMBERS.get(sheet);
   if (!members) {

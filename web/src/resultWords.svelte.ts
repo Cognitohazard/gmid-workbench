@@ -49,6 +49,7 @@ import {
   type Line,
   type Segment,
   type Verdict,
+  isOfPart,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
 import type { Calculation } from './calculationHost.svelte';
@@ -98,10 +99,10 @@ export interface ReasonLine {
 
 export const detailOf = (line: Line): ReasonLine => ({ line, isDetail: true });
 
-/** Whether a reason gives every line of a failed item. An item inside a block is told in full in
- *  the card of that block, except a block that waits on an input from this sheet. */
+/** Whether a reason gives every line of a failed item. An item of a transistor or of a block is told in
+ *  full at the row of that part, except a block that waits on an input from this sheet. */
 export const toldInFull = (f: ItemRef & { cause: Cause; end?: string }): boolean =>
-  f.end === undefined && (!f.path.length || parentSaysWhy(f));
+  f.end === undefined && (!isOfPart(f) || parentSaysWhy(f));
 
 /** A range end's sentence inside its own chip, which already names the end in its readable form
  *  ("CM_dc = 1 V"): the end's bare name ("CM_dc=lo") is left out, and the space it held with it. */
@@ -229,8 +230,8 @@ export function resultWords(o: {
   /** Whether a field says why this item failed: a transistor that reads the value typed there. */
   const saidAtField = (f: ItemRef & { cause: Cause }): boolean => {
     const { cause } = f;
-    if (f.kind !== 'device' || cause.kind !== 'outside-table') return false;
-    const device = f.path.join(PATH_SEP);
+    if (f.kind !== 'transistor' || cause.kind !== 'outside-table') return false;
+    const device = keyOf(f);
     return [...outsideFields.values()].some(
       (o) => o.quantity === cause.data.quantity && o.reads.some((x) => x.device === device),
     );
@@ -281,7 +282,7 @@ export function resultWords(o: {
       }
       // An item the list does not hold still has its clause: the core's own sentence for it.
       if (!item) {
-        lines.push(...verdictText({ ...v, imposed: [], failed: [f] }).map((line) => ({ line })));
+        lines.push(...verdictText({ ...v, failed: [f] }).map((line) => ({ line })));
         continue;
       }
       // A requirement of this sheet that fails leads in one line, in its words and its display
@@ -302,10 +303,10 @@ export function resultWords(o: {
         continue;
       }
       const text = findingLines(describeItem(item, [], { end: f.end }));
-      // An item inside a block is told in full in that block's card. Here it is named once: by
-      // the verdict line where that line names it, else by the first line of its own text, whose
-      // name links to the card.
-      if (f.path.length && !parentSaysWhy(f)) {
+      // An item of a transistor or of a block is told in full at the row of that part. Here it is named
+      // once: by the verdict line where that line names it, else by the first line of its own text, whose
+      // name links to the row.
+      if (isOfPart(f) && !parentSaysWhy(f)) {
         if (!names(f) && text.length) lines.push({ line: text[0] });
         if (item.status === 'failed' && isDefaultRegion(item.cause))
           origins.push(...defaultRegionText(item, item.cause));
@@ -424,15 +425,16 @@ export function resultWords(o: {
         : checkAs(id);
       return errors.check(place, { ...m.at, listed: m.otherPoint.near.point }, check, as);
     }
-    const check = checkAt(m.at, id);
+    const check = m.fails?.at ? undefined : checkAt(m.at, id);
     return check ? errors.check(place, m.at, { ...check, id }, checkAs(id)) : {};
   };
-  /** The critical check that a corner misses. Where it misses several, the core tells which one binds. */
+  /** The critical check that a corner misses. Where it misses several, the core tells which one binds. Without an
+   *  operating point there, it is the worst one beside the required value. */
   const missAt = (r: ConditionRun | undefined, pt: CompliancePoint | undefined) => {
-    const binding = r && pt && pointCheck(r, r.points.indexOf(pt));
-    return (
-      binding &&
-      missedChecks([{ ...r, points: [pt] }]).find((m) => m.critical && keyOf(m.ref) === binding.id)
+    if (!r || !pt) return undefined;
+    const binding = pointCheck(r, r.points.indexOf(pt));
+    return missedChecks([{ ...r, points: [pt] }]).find(
+      (m) => m.critical && (binding ? keyOf(m.ref) === binding.id : m.fails?.at),
     );
   };
   /** The end of a statement about a point of the line: ` at ss, −40 °C` where the sheet is checked at several. */

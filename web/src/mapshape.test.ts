@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { Limit, MapEnd, MapPiece, MapRow, SearchedRange } from '@gmid/mostab-core';
+import type { Limit, MapEnd, MapPiece, MapRow, NearValues, SearchedRange } from '@gmid/mostab-core';
 import {
   besideEdge,
   edgeGroups,
   inClearPart,
   inside,
+  mapFade,
   mapShape,
   nearest,
   nearestEnd,
@@ -183,6 +184,107 @@ describe('the shapes of a map', () => {
   });
 });
 
+describe('the fade beyond the edges of a map', () => {
+  /** A row whose stretch ends at `hi`, with shares that grow by 1 in each `error` beyond it. */
+  const faded = (at: number, hi: number, error: number, sides?: MapPiece['sides']): MapRow => ({
+    ...row(at, piece(end(0), end(hi, by('gain')), sides)),
+    near: [
+      [
+        { at: hi, share: 0 },
+        { at: hi + error, share: 1 },
+        { at: hi + 2 * error, share: 2 },
+      ],
+    ],
+  });
+  const fadeOf = (rows: readonly MapRow[], over: Parameters<typeof mapWith>[1] = {}) =>
+    mapFade(mapWith(rows, over), ACROSS, UP, 100, 100)!;
+  /** The opacity at a place, over all the steps. */
+  const opacity = (fade: ReturnType<typeof fadeOf>, x: number, y: number): number =>
+    1 -
+    fade.steps
+      .filter((s) => inside(s.areas, { x: ACROSS.at(x), y: UP.at(y) }))
+      .reduce((left, s) => left * (1 - s.opacity), 1);
+
+  it('falls in a straight line from the edge to twice the table error', () => {
+    const fade = fadeOf([faded(0, 50, 10), faded(100, 50, 10)]);
+    expect(fade.reach).toBeCloseTo(19.7, 1);
+    const at = [51, 55, 60, 65, 69.9].map((y) => opacity(fade, 50, y));
+    expect(at[0]).toBeGreaterThan(0.75);
+    expect(at[2]).toBeCloseTo(0.85 / 2, 1);
+    expect(at[4]).toBeLessThan(0.05);
+    expect(at).toEqual([...at].sort((a, b) => b - a));
+    expect(opacity(fade, 50, 71)).toBe(0);
+  });
+
+  it('is as wide as the error of each row, and follows the edge between them', () => {
+    const fade = fadeOf([faded(0, 40, 2), faded(100, 60, 10)]);
+    expect(opacity(fade, 1, 47)).toBe(0);
+    expect(opacity(fade, 99, 67)).toBeGreaterThan(0.4);
+    expect(opacity(fade, 50, 52)).toBeGreaterThan(0.5);
+  });
+
+  it('stays beside a curved edge between two rows, also next to a row with a large error', () => {
+    const rows = [faded(0, 78, 1), faded(25, 70, 15), faded(50, 62, 2), faded(100, 40, 2)];
+    const fade = fadeOf(rows);
+    const { clear } = shapeOf(rows);
+    for (let x = 52; x < 100; x += 4) {
+      let edge = 40;
+      while (inside(clear, { x: ACROSS.at(x), y: UP.at(edge) })) edge += 0.1;
+      expect(opacity(fade, x, edge + 0.5)).toBeGreaterThan(0.5);
+      expect(opacity(fade, x, edge + 4.5)).toBe(0);
+    }
+  });
+
+  it('goes on beside the last row where a stretch ends between two rows', () => {
+    const near: NearValues[number] = [
+      { at: 51, share: 0 },
+      { at: 61, share: 1 },
+      { at: 71, share: 2 },
+    ];
+    const side = { ...end(20, by('noise'), 52), near };
+    const plain = row(50, piece(end(10), end(30), [undefined, side]));
+    const fade = fadeOf([row(0, piece(end(10), end(30))), plain, row(52), row(100)]);
+    expect(opacity(fade, 53, 20)).toBeGreaterThan(0.7);
+    expect(opacity(fade, 61, 20)).toBeCloseTo(0.85 / 2, 1);
+    expect(opacity(fade, 72, 20)).toBe(0);
+    expect(opacity(fade, 61, 40)).toBe(0);
+    expect(fade.reach).toBeCloseTo(20.7, 1);
+  });
+
+  it('stands around the best value of a row where nothing passes', () => {
+    const none: MapRow = {
+      ...row(100),
+      near: [
+        [
+          { at: 20, share: 2 },
+          { at: 30, share: 0.5 },
+          { at: 40, share: 2 },
+        ],
+      ],
+    };
+    const fade = fadeOf([faded(0, 30, 10), none]);
+    expect(opacity(fade, 99, 30)).toBeCloseTo(0.85 * 0.75, 1);
+    expect(opacity(fade, 99, 45)).toBe(0);
+    expect(opacity(fadeOf([none, { ...none, at: 0 }]), 50, 30)).toBeCloseTo(0.85 * 0.75, 1);
+  });
+
+  it('is the same with the sides turned', () => {
+    const rows = [faded(0, 40, 2), faded(100, 60, 10)];
+    const [fade, turned] = [fadeOf(rows), fadeOf(rows, { rowsOf: 'y' })];
+    for (const [x, y] of [
+      [10, 43],
+      [50, 52],
+      [90, 66],
+    ])
+      expect(opacity(turned, y, x)).toBeCloseTo(opacity(fade, x, y), 9);
+  });
+
+  it('is none where nothing is close, and on a map of two lengths', () => {
+    expect(fadeOf([row(0, piece(end(0), end(50))), row(100)])).toBeUndefined();
+    expect(fadeOf([faded(0, 50, 10)], { x: [0, 100], y: [0, 50, 100] })).toBeUndefined();
+  });
+});
+
 describe('the marks at the lengths of the tables', () => {
   const pass = [
     row(20, piece(end(30), end(50)), piece(end(70), end(80))),
@@ -201,6 +303,12 @@ describe('the marks at the lengths of the tables', () => {
       [40, 60],
       [40, 80],
     ]);
+  });
+  it('are a spot at each crossing that misses by less than the table error', () => {
+    const near: NearValues = [[{ at: 60, share: 0.5 }]];
+    const rows = pass.map((r) => (r.at === 20 || r.at === 35 ? { ...r, near } : r));
+    const marks = storedMarks(mapWith(rows, { x: [20, 40, 60], y: [30, 60, 80] }), ACROSS, UP)!;
+    expect(marks.near).toEqual([{ at: { x: 20, y: 40 }, strength: 0.75 }]);
   });
   it('are a line along what passes at each length, with one', () => {
     const across = storedMarks(mapWith(pass, { x: [20, 40, 60] }), ACROSS, UP)!;

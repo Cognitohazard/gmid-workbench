@@ -398,8 +398,8 @@ export interface BaseQuantity {
    *  where the source of the channel is the drain of the drawing. */
   readonly otherEnd?: string;
   /**
-   * For a bias sweep axis only: the operating point a sizer may assume when a design sheet's
-   * givens leave this axis undeclared — e.g. vsb = 0 (source at body, the body-grounded case
+   * For a bias sweep axis only: the operating point a sizer may assume when the
+   * lines of a transistor leave this axis undeclared — e.g. vsb = 0 (source at body, the body-grounded case
    * almost every device sits in). An axis without one (vds, set by the circuit node) has no
    * honest default and must be pinned explicitly. The default applies only when the table
    * actually characterizes that point; otherwise sizing fails closed rather than silently
@@ -566,9 +566,8 @@ export interface AxisGap {
  * different bias. Plain data, one shape wherever such a read is found, so a reader decides from
  * these fields and never from a message.
  *
- * `device` is the device's path as findings name it: `givens` for a sheet's own device, the block
- * path below it (`pair`, `amp.load`). The sizer, which does not know the device's name, leaves it
- * empty for its caller to fill.
+ * `device` is the path of the transistor, such as `M1` or `amp.M1`. The sizer, which does not know
+ * it, leaves it empty for its caller to fill.
  */
 export interface OutsideTable extends Partial<TableReach> {
   readonly device: string;

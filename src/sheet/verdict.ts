@@ -17,10 +17,11 @@ import {
   heldIn,
   isInRegions,
   isFoundOutside,
-  isImposed,
   isMeasured,
   isOneOfSeveral,
   isToCompare,
+  isToJudgeBeside,
+  isOpenBeside,
   isWithinTableError,
   rootsFirst,
   setOf,
@@ -41,29 +42,28 @@ export function failedItems(items: readonly Item[]): (ItemRef & { cause: Cause }
 /**
  * The verdict of a design at one point: the design point, a range end or another condition. The first rule that
  * applies decides:
- *  1. The run imposed a value instead of solving for it: undetermined. The verdict names it in `imposed`.
- *  2. The currents at a node do not balance, or a line has a mistake (isOtherDesign): undetermined.
- *  3. It is proved that no voltages and currents fit the values: no operating point.
- *  4. The circuit does not do what was asked, by more than the error of the table: non-compliant. A critical
+ *  1. The currents at a node do not balance, or a line has a mistake (isOtherDesign): undetermined.
+ *  2. It is proved that no voltages and currents fit the values: no operating point.
+ *  3. The circuit does not do what was asked, by more than the error of the table: non-compliant. A critical
  *     requirement fails, a value lies outside the range that the designer typed for it, or it is proved that
  *     the circuit cannot give a value that the sheet requires, or not with each transistor in its region.
- *  5. Every item is ok: compliant.
- *  6. Every failed item misses by less than the error of the table (isWithinTableError), and nothing else is
+ *  4. Every item is ok: compliant.
+ *  5. Every failed item misses by less than the error of the table (isWithinTableError), and nothing else is
  *     withheld than what waits for them: borderline.
- *  7. A search found nothing, or a transistor is outside its table, and a proof about the simplified circuit
- *     that the sheet declares (`simplified`, its items) decides as in rules 3 and 4. The verdict names the
+ *  6. A search found nothing, or a transistor is outside its table, and a proof about the simplified circuit
+ *     that the sheet declares (`simplified`, its items) decides as in rules 2 and 3. The verdict names the
  *     circuit.
- *  8. Otherwise: undetermined, with each other failed item and its cause.
- * Rules 1 and 2 come first, because the point that was evaluated is not a solution of the sheet. Every proof of
- * rule 3 reads the circuit, so a sheet without one never gets that verdict.
- * A part that is not supported fails, so the verdict is undetermined where rules 3 and 4 decide
+ *  7. Otherwise: undetermined, with each other failed item and its cause.
+ * Rule 1 comes first, because the point that was evaluated is not a solution of the sheet. Every proof of
+ * rule 2 reads the circuit, so a sheet without one never gets that verdict.
+ * A part that is not supported fails, so the verdict is undetermined where rules 2 and 3 decide
  * nothing. Those two read only numbers that do not follow from the part.
  * No rule reads an item that decides nothing (decidesNothing): an advisory requirement that fails or
  * gives no number, or an equation that only such requirements read. The verdict lists those
  * requirements in `missed` and `notCalculated`. A miss that another operating point can meet (Status.openBy)
  * leaves the verdict to the other items, and it is never ok.
- * Rule 4 before rule 5 is three-valued logic: one requirement that fails decides, whatever else is
- * not known. The sheet is an item, so a sheet that was not read cannot reach rule 5. Withheld items
+ * Rule 3 before rule 4 is three-valued logic: one requirement that fails decides, whatever else is
+ * not known. The sheet is an item, so a sheet that was not read cannot reach rule 4. Withheld items
  * follow from failed ones, which the list already holds.
  */
 export function verdictOf(items: readonly Item[], simplified: readonly Item[] = []): Verdict {
@@ -96,11 +96,11 @@ function advisoryOf(items: readonly Item[]): Pick<Verdict, 'missed' | 'notCalcul
   };
 }
 
-/** Whether the numbers at a point are those of the design. They are not where a value was imposed, where they belong to
- *  another design (isOtherDesign), or where no voltages and currents fit the values (rules 1 to 3). A number that is
- *  missing at such a point is withheld on its own item, and so is what follows from it. */
-export const isOfDesign = ({ verdict, imposed, failed }: Verdict): boolean =>
-  verdict !== 'no-operating-point' && !imposed && !failed.some((f) => isOtherDesign(f.cause));
+/** Whether the numbers at a point are those of the design. They are not where they belong to another design
+ *  (isOtherDesign), or where no voltages and currents fit the values (rules 1 and 2). A number that is missing at such
+ *  a point is withheld on its own item, and so is what follows from it. */
+export const isOfDesign = ({ verdict, failed }: Verdict): boolean =>
+  verdict !== 'no-operating-point' && !failed.some((f) => isOtherDesign(f.cause));
 
 type Failed = (ItemRef & { cause: Cause })[];
 type VerdictRule = (
@@ -109,12 +109,6 @@ type VerdictRule = (
   /** The failed items of the simplified circuit. */
   simplified: Failed,
 ) => Verdict | undefined;
-
-/** Rule 1. */
-const imposedRule: VerdictRule = (items, failed) => {
-  const held = items.filter(isImposed).map((i) => ({ kind: i.kind, path: i.path, name: i.name }));
-  return held.length ? { verdict: 'undetermined', failed, imposed: held } : undefined;
-};
 
 /** What the structure check finds where a line has a mistake. A value that is left to set is none. */
 const MISTAKES: ReadonlySet<StructureWhy> = new Set(['file', 'unresolved', 'cycle', 'duplicate']);
@@ -131,7 +125,7 @@ const isOtherDesign = (c: Cause): boolean =>
     : c.kind === 'cannot-evaluate' &&
       (c.data.why === 'syntax' || !!c.data.notFinite?.includes(c.data.name));
 
-/** Rule 2. The values are not those of the design, so a requirement that fails on them says nothing about it. */
+/** Rule 1. The values are not those of the design, so a requirement that fails on them says nothing about it. */
 const otherDesignRule: VerdictRule = (_items, failed) => {
   const off = failed.filter((f) => isOtherDesign(f.cause));
   return off.length ? { verdict: 'undetermined', failed: off } : undefined;
@@ -189,13 +183,13 @@ function provedOf(failed: Failed, sheet: Failed): Failed {
 const isOfAsked = ({ cause: c }: { cause: Cause }): boolean =>
   heldIn(c).length > 0 || (c.kind === 'no-solution' && isInRegions(c.data));
 
-/** Rule 3, for the proofs of one circuit. */
+/** Rule 2, for the proofs of one circuit. */
 const noPointBy = (proved: Failed): Verdict | undefined => {
   const none = proved.filter((f) => !isOfAsked(f));
   return none.length ? { verdict: 'no-operating-point', failed: none } : undefined;
 };
 
-/** Rule 3. */
+/** Rule 2. */
 const noPointRule: VerdictRule = (_items, failed) => noPointBy(provedOf(failed, failed));
 
 /** Whether a miss still waits for its comparison with the error of the table. A limit without a value reads no
@@ -203,14 +197,15 @@ const noPointRule: VerdictRule = (_items, failed) => noPointBy(provedOf(failed, 
 const isNotCompared = (c: Cause): boolean =>
   c.kind === 'fails' ? !c.data.tableError : isFoundOutside(c) && !c.data.tableError;
 
-/** Rule 4. */
+/** Rule 3. */
 const missesRule: VerdictRule = (_items, failed) => {
   const ofRequired = new Set(provedOf(failed, failed).filter(isOfAsked));
   const isLimit = (c: Cause): boolean => c.kind === 'outside-range' && !isContradicted(failed);
   const misses = failed.filter(
     (f) =>
       ofRequired.has(f) ||
-      ((isMeasured(f.cause) || isLimit(f.cause)) && !isWithinTableError(f.cause)),
+      ((f.cause.kind === 'fails' || isMeasured(f.cause) || isLimit(f.cause)) &&
+        !isWithinTableError(f.cause)),
   );
   return misses.length
     ? {
@@ -221,7 +216,7 @@ const missesRule: VerdictRule = (_items, failed) => {
     : undefined;
 };
 
-/** Rule 5. */
+/** Rule 4. */
 const okRule: VerdictRule = (items, failed) =>
   failed.length === 0 && items.every((i) => i.status !== 'withheld')
     ? {
@@ -231,7 +226,7 @@ const okRule: VerdictRule = (items, failed) =>
       }
     : undefined;
 
-/** Rule 6. */
+/** Rule 5. */
 const borderlineRule: VerdictRule = (items, failed) => {
   const isAmong = (o: ItemRef): boolean =>
     failed.some(
@@ -240,11 +235,17 @@ const borderlineRule: VerdictRule = (items, failed) => {
   return failed.length &&
     failed.every((f) => isWithinTableError(f.cause)) &&
     items.every((i) => i.status !== 'withheld' || i.on.every((o) => !o.frame && isAmong(o)))
-    ? { verdict: 'borderline', failed }
+    ? {
+        verdict: 'borderline',
+        failed,
+        ...(items.some(isToJudgeBeside) && items.some(isOpenBeside)
+          ? { notCompared: true as const }
+          : {}),
+      }
     : undefined;
 };
 
-/** Rule 7. The full circuit decides where it has a design, and the rules before this one read its proofs. A
+/** Rule 6. The full circuit decides where it has a design, and the rules before this one read its proofs. A
  *  node voltage can follow from the statements without a search, and a transistor outside its table is then
  *  what stops the full circuit. */
 const simplifiedRule: VerdictRule = (_items, failed, simplified) => {
@@ -258,9 +259,8 @@ const simplifiedRule: VerdictRule = (_items, failed, simplified) => {
   return { ...by, circuit: 'simplified' };
 };
 
-/** The rules in the order they apply. Rule 8, undetermined, is what none of them decides. */
+/** The rules in the order they apply. Rule 7, undetermined, is what none of them decides. */
 const VERDICT_RULES: readonly VerdictRule[] = [
-  imposedRule,
   otherDesignRule,
   noPointRule,
   missesRule,

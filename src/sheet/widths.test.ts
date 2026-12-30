@@ -113,8 +113,8 @@ describe('the smallest width of a transistor', () => {
     expect(check.lhsValue).toBeCloseTo(W * nm, 15);
     expect(check.status).toBe(status);
     expect(res.verdict?.verdict).toBe(status === 'fail' ? 'non-compliant' : 'compliant');
-    const { W: width, Wf } = m1Of(res).sizing!;
-    expect(widthCopies([width], Wf!, SMALLEST)).toEqual([copies]);
+    const { W: width, Wf } = m1Of(res).values;
+    expect(widthCopies([width], Wf, SMALLEST)).toEqual([copies]);
   });
 
   it.each<[string, Stated]>([
@@ -185,7 +185,7 @@ describe('a table that gives no smallest width', () => {
   it('gives no check and no verdict of its own, and the result names it', () => {
     const res = on(one(110 * nm));
     expect(widthsOf(res)).toEqual([]);
-    expect(res.blocks![0].checks.map((c) => c.id)).toEqual(['region']);
+    expect(m1Of(res).checks.map((c) => c.id)).toEqual(['region']);
     expect(res.verdict?.verdict).toBe('compliant');
     expect(res.widthsNotChecked).toEqual({ tables: ['nch_x'], all: true });
     expect(widthsNotCheckedText(res.widthsNotChecked!)).toBe(

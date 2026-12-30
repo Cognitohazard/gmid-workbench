@@ -10,6 +10,8 @@ export {
   nextLengths,
   searchedRanges,
   type FeasibleRange,
+  type NearValue,
+  type NearValues,
   type RangeEnd,
 } from './range';
 export { worksOver, type WorksOver } from './worksover';
@@ -27,4 +29,5 @@ export {
   type MapResult,
   type MapRow,
 } from './map';
+export { GONE } from './fade';
 export { joined, readsOn, type Join, type Reads, type Span } from './room';

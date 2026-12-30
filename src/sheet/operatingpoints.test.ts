@@ -14,12 +14,13 @@ import {
 } from './describe';
 import { evaluateSheet, type EvaluateOptions } from './eval';
 import { runSheet } from './index';
-import { blockLists, runVerdict } from './items';
+import { listedReports, runVerdict } from './items';
 import { heldOn, wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
 import { split, type FileElement, type FileSheet } from './file';
 import type { LinedSheet } from './lines';
 import type { Item, Verdict } from './states';
+import { checkedAt } from './trial.fixtures';
 import type { SheetBlockReport } from './types';
 import { pointBeyond, sizedVoltages, type SizedVoltages } from './sizedvoltages';
 import { columnOf } from '../read';
@@ -742,9 +743,9 @@ describe('a circuit without an operating point', () => {
     expect(line).toBeUndefined();
   });
 
-  it('names three voltages at most', () => {
-    const { texts } = run(stack(['gnd', 'x', 'y', 'z']));
-    expect(texts[0]).toContain('for V(x), V(y), V(z) and 1 more together.');
+  it('names four voltages at most', () => {
+    const { texts } = run(stack(['gnd', 'x', 'y', 'z', 'u']));
+    expect(texts[0]).toContain('for V(x), V(y), V(z), V(u) and 1 more together.');
   });
 
   it('gives the voltages of each part that has an operating point', () => {
@@ -1075,11 +1076,12 @@ describe('a circuit without an operating point', () => {
     expect(values['V(b)']).toBeCloseTo(0.9, 6);
     // Within the tolerance of the two voltages, the current of the switch changes by nA. The resistors carry pA,
     // so each node alone is as good as balanced at any voltage of the two.
-    const { warnings, texts } = run(file, { imposed: { 'V(b)': 0.6, 'V(c)': 0.6 + 1e-9 } });
-    expect(warnings.map(({ message }) => message)).toContainEqual(
+    const off = checkedAt(linesOf(file), n, byName, { 'V(b)': 0.6, 'V(c)': 0.6 + 1e-9 });
+    expect(off.warnings.map(({ message }) => message)).toContainEqual(
       expect.stringContaining('the currents at nodes b, c together do not balance'),
     );
-    expect(texts).toEqual([
+    const failed = off.items!.filter((i) => i.status === 'failed');
+    expect(failed.map((item) => textOf(item).lines.join(' '))).toEqual([
       'The currents do not balance at nodes b and c together, so these values are not a solution of ' +
         'the circuit.',
     ]);
@@ -1228,7 +1230,7 @@ describe('a circuit without an operating point', () => {
         : i,
     ) as unknown as Item[];
     for (const held of [false, true]) {
-      const [block] = blockLists(sheet, items, end.blocks, { held, simplified })!;
+      const [block] = listedReports(items, end, { held, simplified }).blocks!;
       const { designPoint } = runVerdict(items, { held, simplified });
       const word = held ? 'undetermined' : 'no-operating-point';
       expect(wordsOf(block, designPoint)).toEqual([word, word]);

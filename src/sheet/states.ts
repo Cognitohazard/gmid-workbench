@@ -4,6 +4,7 @@
 // from these in one place (describe.ts), never written by the code that produces them.
 
 import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
+import { PATH_SEP } from './types';
 import type {
   CheckKind,
   CheckOp,
@@ -18,7 +19,7 @@ import type {
   AgainstPath,
   CurrentPath,
 } from './types';
-import type { ProofDirection, TableErrorReason } from './proof';
+import type { UntriedReason, ProofDirection, TableErrorReason } from './proof';
 import type { NoRoom } from './ranges';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
@@ -27,19 +28,40 @@ import type { ErrorSource, TableError } from './tableshift';
 import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
- *  equation), a device, a search (one solved param), a requirement (a check), or a part of the circuit
+ *  equation), a transistor, a search (one solved param), a requirement (a check), or a part of the circuit
  *  that has no table and no law here. */
-export type ItemKind = 'sheet' | 'value' | 'device' | 'search' | 'requirement' | 'part';
+export type ItemKind = 'sheet' | 'value' | 'transistor' | 'search' | 'requirement' | 'part';
 
 /** Where an item is: the names of the blocks from the top sheet down to the sheet that owns it
  *  (empty for the top sheet's own), and its name there — a param's or an equation's name, a
- *  check's id, a solved param's name, `givens` for a sheet's own device, a part's name, empty for the
- *  sheet. */
+ *  check's id, a solved param's name, the name of a transistor or of a part, empty for the sheet. A check
+ *  of one transistor, such as that of its region, has the transistor at the end of its path. */
 export interface ItemRef {
   readonly kind: ItemKind;
   readonly path: readonly string[];
   readonly name: string;
 }
+
+/** The transistor at a path of names from a sheet, such as `bias.M3`, as the items of the sheet name it. */
+export function transistorRef(device: string): ItemRef {
+  const path = device.split(PATH_SEP);
+  const name = path.pop()!;
+  return { kind: 'transistor', path, name };
+}
+
+/** Whether an item is about a transistor or a block of the sheet, and not about an entry of the sheet
+ *  itself. */
+export const isOfPart = ({ kind, path }: Pick<ItemRef, 'kind' | 'path'>): boolean =>
+  path.length > 0 || kind === 'transistor';
+
+/** The path of names that leads from the sheet to an item of its list, such as `bias.M3` for a transistor. */
+export const pathOfItem = ({ path, name }: Pick<ItemRef, 'path' | 'name'>): string =>
+  [...path, name].filter(Boolean).join(PATH_SEP);
+
+/** The path of names to the transistor or the block that an item is about. An item of the sheet itself has an
+ *  empty one. */
+export const partOfItem = (ref: ItemRef): string =>
+  ref.kind === 'transistor' ? pathOfItem(ref) : ref.path.join(PATH_SEP);
 
 // ── The causes ────────────────────────────────────────────────────────────────────────────────
 //
@@ -171,7 +193,7 @@ export interface NotDeterminedData {
     readonly wires: readonly [number, number];
   };
   /** For findings of the netlist check: each finding, in the order raised, with its problem and
-   *  the wires and devices it is about (devices by block path, `givens` for the sheet's own). */
+   *  the wires and the transistors it is about (by path). */
   readonly netlist?: readonly NetlistAbout[];
   /** For a range end that holds a value the design run did not record: the values. */
   readonly unrecorded?: readonly string[];
@@ -213,20 +235,19 @@ export interface CannotEvaluateData {
    *  beyond its table. */
   readonly by?: ItemRef;
   readonly outside?: OutsideTable;
-  /** For the check of a region requirement: the device it tests, and what gave no number: the
-   *  device, which is not sized, or its drain-source voltage or vdsat. `byDefault` where the sheet
-   *  states no region, so the requirement is the default one, saturation. */
+  /** For the check of a region requirement: what gave no number: the transistor, which is not sized, or
+   *  its drain-source voltage or vdsat. `byDefault` where the sheet states no region, so the requirement
+   *  is the default one, saturation. */
   readonly region?: {
-    readonly device: string;
-    readonly missing: 'device' | 'vds' | 'vdsat';
+    /** For a least headroom: the transistor that it covers, by its path from the sheet that states it. */
+    readonly device?: string;
+    readonly missing: 'transistor' | 'vds' | 'vdsat';
     readonly byDefault?: true;
-    /** The check is a least headroom, which covers this device. */
-    readonly headroom?: true;
   };
   /** For a device refused for want of a vds sweep: the drain voltage was asked for by a declared
    *  simplification, not by the device's own connection. */
   readonly bySimplification?: true;
-  /** For a device whose table does not sweep an axis (`no-sweep`), or whose givens state no value on
+  /** For a device whose table does not sweep an axis (`no-sweep`), or whose line states no value on
    *  one (`no-bias`): the value asked for and what the table holds, on each. */
   readonly gaps?: readonly AxisGap[];
   /** For a device whose given gives no number: the given, and its expression as the sheet writes
@@ -376,10 +397,6 @@ export interface SearchData {
    *  stretch, shown with the table checks it rests on, or not shown with the first reason (see
    *  noSolutionCause). Absent where the engine did not look. */
   readonly direction?: ProofDirection;
-  /** For the outer member of a pair found by a search inside a search: the inner member, which the
-   *  engine searched for at each trial value of this one, and whether the engine also searched the
-   *  pair with the roles swapped (`swapped`), which found nothing either. */
-  readonly nested?: { readonly inner: string; readonly swapped?: true };
   /** The required values that it has to agree with (heldIn). */
   readonly held?: readonly HeldValue[];
   /** For a node voltage of a circuit with fixed sizes: only output resistances hold it (isDrainsOnly). */
@@ -471,25 +488,67 @@ export interface HeldValue {
   readonly by?: string;
   /** The voltage with that input at the lowest and at the highest voltage of the sources. */
   readonly atEnds?: readonly [OpenLoop, OpenLoop];
+  /** The value nearest to it that the circuit gives, where it misses this one by less than the error of the tables.
+   *  The requirements are judged there. Null where they could not be calculated beside it, and absent where that
+   *  was not tried. */
+  readonly nearest?: number | null;
+  /** The inputs that a voltage nearer to it would need beyond the sources. */
+  readonly inputs?: readonly InputEnd[];
+}
+
+/** An input at the lowest or at the highest voltage of the sources. */
+export interface InputEnd {
+  readonly path: readonly string[];
+  readonly name: string;
+  readonly value: number;
+  readonly end: 'min' | 'max';
 }
 
 /** The required values without which the circuit can have an operating point, although it has none with them. The
  *  sheet has known sizes then, so the circuit does not depend on what is required of it. */
-export const heldIn = (c: Cause): readonly HeldValue[] =>
-  c.kind === 'no-crossing' || canHold(c) ? (c.data.held ?? []) : [];
+export const heldIn = (c: Cause): readonly HeldValue[] => (canHold(c) ? (c.data.held ?? []) : []);
 
-/** The causes that can prove that a circuit has no operating point. */
-type ProofCause = Extract<Cause, { kind: 'no-point' | 'no-solution' | 'impossible' | 'fails' }>;
+/** Whether an item says that a design misses the values that it requires by less than the error of the tables, and
+ *  nothing says yet what its other requirements do beside them. */
+export const isToJudgeBeside = (i: Item): i is Extract<Item, { readonly status: 'failed' }> =>
+  i.status === 'failed' &&
+  isWithinTableError(i.cause) &&
+  heldIn(i.cause).some(({ nearest }) => nearest === undefined);
 
-const canHold = (c: Cause): c is ProofCause =>
+/** Whether such an item says how far the circuit goes towards the required value. */
+export const isJudgedBeside = (i: Item): i is Extract<Item, { readonly status: 'failed' }> =>
+  i.status === 'failed' && heldIn(i.cause).some(({ nearest }) => nearest !== undefined);
+
+/** Such an item before its other requirements were judged beside the required value. */
+export function beforeJudged(i: Item): Item {
+  if (!isJudgedBeside(i)) return i;
+  const held = heldIn(i.cause).map(({ nearest: _, inputs: __, ...h }) => h);
+  return { ...i, cause: withHeld(i.cause, held) };
+}
+
+/** Whether a requirement can decide a verdict and does not hold at a point that is no operating point: it has no
+ *  number, or it fails with one that no design has. */
+export const isOpenBeside = (i: Item): boolean =>
+  i.kind === 'requirement' &&
+  (i.status === 'withheld' || i.status === 'failed') &&
+  !decidesNothing(i);
+
+/** The causes that can say that a circuit has no operating point. */
+type NoPointCause = Extract<
+  Cause,
+  { kind: 'no-point' | 'no-solution' | 'no-crossing' | 'impossible' | 'fails' }
+>;
+
+const canHold = (c: Cause): c is NoPointCause =>
   c.kind === 'no-point' ||
   c.kind === 'no-solution' ||
+  c.kind === 'no-crossing' ||
   c.kind === 'impossible' ||
   c.kind === 'fails';
 
-/** A proof with the required values that it rests on (heldIn). */
+/** Such a cause with the required values that it rests on (heldIn). */
 export const withHeld = (c: Cause, held: readonly HeldValue[]): Cause =>
-  canHold(c) ? ({ ...c, data: { ...c.data, held } } as ProofCause) : c;
+  canHold(c) ? ({ ...c, data: { ...c.data, held } } as NoPointCause) : c;
 
 /** Whether a proof leaves out voltages where a transistor would only be outside its region. The circuit can have an
  *  operating point there. The last thousandth of a range is no such part: the transistor has no V_DS there. */
@@ -500,10 +559,7 @@ export const isInRegions = ({
 }: Pick<NoSolutionData, 'searched' | 'range' | 'direction'>): boolean => {
   if (!direction?.shown) return false;
   const [from, to] = range.wiring?.range ?? searched;
-  return (
-    direction.nested?.outside !== undefined ||
-    !!direction.outside?.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from))
-  );
+  return !!direction.outside?.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from));
 };
 /** The part of a range that reads as its end. */
 export const ALMOST_NONE = 1e-3;
@@ -511,10 +567,16 @@ export const ALMOST_NONE = 1e-3;
 /** Node voltages of a circuit with fixed sizes that depend on one another, and for which no values together satisfy
  *  Kirchhoff's current law. Every value in `range` was tried. */
 export interface NoPointData {
-  readonly members: readonly Pick<SearchData, 'path' | 'unknown' | 'needsFeedback'>[];
+  readonly members: readonly (Pick<SearchData, 'path' | 'unknown' | 'needsFeedback'> &
+    Partial<Pick<SearchData, 'searched' | 'unit' | 'range'>>)[];
+  /** The transistors whose width was open too, with the widths that were tried [m]. */
+  readonly widths?: {
+    readonly devices: readonly string[];
+    readonly range: readonly [number, number];
+  };
   /** Whether this holds with the error of the tables too. Absent where it was not compared with it. */
   readonly direction?: NoPointDirection;
-  readonly range: readonly [number, number];
+  readonly range?: readonly [number, number];
   /** The required values that these node voltages have to agree with (heldIn). */
   readonly held?: readonly HeldValue[];
   /** The voltages of the only operating point that lie past the range, and the ideal current source that would have
@@ -530,6 +592,8 @@ export interface NoPointData {
   /** There is none where each transistor is inside its table. This voltage of a transistor lies outside its table
    *  at a place where a solution is not ruled out. */
   readonly outside?: OutsideTable;
+  /** Where a solution can lie all the same, because the tool did not search there. */
+  readonly untried?: UntriedReason;
   /** Another part of the circuit has its voltages. */
   readonly othersFound?: true;
 }
@@ -635,8 +699,22 @@ export interface SearchStep {
  *  may take. */
 export interface LimitData {
   readonly members: readonly SearchData[];
-  readonly limit: 'evaluations' | 'probes';
-  readonly count: number;
+  /** The number of calculations, the number of trial values of one search, or the number of parts of the ranges of
+   *  values that are found together. These can also not be searched for, because a statement can't be read over a range
+   *  (`statement`), or they were found and the sheet has no numbers there (`landing`). */
+  readonly limit: 'evaluations' | 'probes' | 'ranges' | 'statement' | 'landing';
+  readonly count?: number;
+  /** For `statement`: the expression that can't be read over a range, where it is one. */
+  readonly expr?: string;
+  /** For `landing`: the value of each member that was found. */
+  readonly at?: readonly number[];
+  /** For values that are found together: what stops the calculation of the circuit at some values in
+   *  their ranges, with the value of each member there. For `landing`, it is at the values that were found. */
+  readonly stop?: { readonly at: readonly number[]; readonly ref: ItemRef; readonly cause: Cause };
+  /** For values that are found together: the simplifications under which they no longer depend on one another, and
+   *  those that the sheet already declares. */
+  readonly separatedBy?: readonly string[];
+  readonly declared?: readonly string[];
   /** For a member of a set: the set it was searched in, which its message names. `members[0]` is
    *  the member whose search the limit stopped. */
   readonly set?: readonly SearchData[];
@@ -750,6 +828,9 @@ export interface FailsData {
   /** The error of the margin, from the reads of the tables between their stored points (borderline.ts).
    *  Absent where it was not calculated. */
   readonly tableError?: MarginError;
+  /** The design has no operating point with this value, which it requires. The numbers here are those with the
+   *  nearest one that the circuit gives (HeldValue.nearest). They are none of the design. */
+  readonly at?: HeldValue;
   /** The circuit that it is about, where that is not the full circuit (SearchData.circuit). */
   readonly circuit?: 'simplified';
 }
@@ -830,21 +911,21 @@ export const CAUSES: readonly CauseName[] = [
 export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   // A sheet that is not read at all, or one entry whose field is malformed on a sheet that is
   // still read and evaluated (the entry named by the finding).
-  'not-read': ['sheet', 'value', 'device', 'search', 'requirement'],
+  'not-read': ['sheet', 'value', 'transistor', 'search', 'requirement'],
   // The part says which it is by its name. Its currents are not known, so the balance of each of its
   // nodes states nothing, and what only that balance gives is withheld on the part.
   'not-supported': ['part'],
   // On the sheet, or on a value the sheet marks as assumed that the design rests on; on the
-  // device or the selector a finding of the netlist check names; and on a solved param whose own
+  // transistor or the selector a finding of the netlist check names; and on a solved param whose own
   // relation does not read it, which validation and the solve both refuse on its item.
-  'not-determined': ['sheet', 'value', 'device', 'search'],
-  'outside-table': ['device'],
+  'not-determined': ['sheet', 'value', 'transistor', 'search'],
+  'outside-table': ['transistor'],
   // The current of the transistor flows against its line.
-  exchanged: ['device'],
+  exchanged: ['transistor'],
   // At an end of an operating range, on each item that has no result because a current turns round on the way.
-  'turns-round': ['device', 'search'],
+  'turns-round': ['transistor', 'search'],
   // A block's sheet that is not evaluated because a value its parent sets gives no number.
-  'cannot-evaluate': ['sheet', 'value', 'device', 'requirement', 'search'],
+  'cannot-evaluate': ['sheet', 'value', 'transistor', 'requirement', 'search'],
   'no-solution': ['search'],
   'no-crossing': ['search'],
   'none-in-range': ['search'],
@@ -855,7 +936,7 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   limit: ['search'],
   'outside-range': ['value', 'search'],
   // On a transistor, that the typed values contradict each other. On a value, the voltage of a node.
-  impossible: ['value', 'device'],
+  impossible: ['value', 'transistor'],
   // On a value, that a typed value does not hold at another operating point of the circuit (ListedPoint.toCompare).
   fails: ['requirement', 'value'],
 };
@@ -873,7 +954,7 @@ export interface Fallback {
   readonly form: string;
 }
 
-/** What an item that is ok carries. A value or a device: the quantities computed by a fallback. A
+/** What an item that is ok carries. A value or a transistor: the quantities computed by a fallback. A
  *  search: where it landed, the range and where it came from, whether the root lay in the range
  *  searched first, and whether it was found by repeated searches and verified. A requirement: its
  *  sides, its margin, whether the margin is narrow, and whether it sits exactly on its limit. The sheet:
@@ -884,25 +965,15 @@ export type Attributes =
       /** Another operating point is not compared with the error of the tables yet (ListedPoint.toCompare). */
       readonly toCompare?: true;
     }
-  | { readonly kind: 'value' | 'device'; readonly fallbacks?: readonly Fallback[] }
-  | {
-      /** A value to find that the run imposed at a given one instead of finding it. The point evaluated is
-       *  not a solution of the sheet. */
-      readonly kind: 'imposed';
-      readonly value: number;
-      readonly unit?: string;
-    }
+  | { readonly kind: 'value' | 'transistor'; readonly fallbacks?: readonly Fallback[] }
   | {
       readonly kind: 'search';
       readonly value: number;
       readonly range: SolveRange;
       readonly inFirstRange: boolean;
-      /** Found in a set of several solved params that read each other, settled by repetition;
-       *  false where it was found by one search of its own. */
-      readonly settledInSet: boolean;
-      /** Found as one of a pair of solved params that read each other, by a search inside a
-       *  search: at each trial value of `outer`, the engine searched for `inner`. */
-      readonly nested?: { readonly outer: string; readonly inner: string };
+      /** The other values that it depends on and that were found together with it. Absent where it was found
+       *  by a search of its own. */
+      readonly foundWith?: readonly string[];
     }
   | {
       readonly kind: 'requirement';
@@ -1167,9 +1238,6 @@ export interface Verdict extends Compared {
   /** The circuit that `failed` is about, where it is not the full circuit. The simplified circuit has no
    *  operating point, and the engine found none for the full circuit and proved nothing about it. */
   readonly circuit?: 'simplified';
-  /** The solved params the run imposed instead of solving, where any was: the reason the verdict is
-   *  undetermined. */
-  readonly imposed?: readonly ItemRef[];
   /** The advisory requirements that fail, with their numbers, where any does. They decide nothing,
    *  so a compliant design can carry them. */
   readonly missed?: readonly MissedRequirement[];
@@ -1217,8 +1285,9 @@ export interface SampleStop {
 }
 
 /** Whether a miss has the numbers of its design: a requirement that fails, or a choice that was found outside
- *  its range. */
-export const isMeasured = (c: Cause): boolean => c.kind === 'fails' || isFoundOutside(c);
+ *  its range. A requirement can also fail beside a value that the design does not have. */
+export const isMeasured = (c: Cause): boolean =>
+  c.kind === 'fails' ? !c.data.at : isFoundOutside(c);
 
 /** Why a sample whose verdict is `v` has no numbers to measure; null where it has them. The items decide, and
  *  not the word: a non-compliant sheet can have a range end without an operating point, or a choice that no
@@ -1287,7 +1356,7 @@ export const isOneOfSeveral = (c: Cause): boolean =>
 /** The kinds of item that hold a number another item reads. A requirement holds none: what it
  *  could not say is the verdict's business, and a reader of its margin reads its own status. Nor does
  *  a part that is not supported: each quantity that follows from it is withheld on its own item. */
-const HOLDS_NUMBER: ReadonlySet<ItemKind> = new Set(['value', 'device', 'search', 'sheet']);
+const HOLDS_NUMBER: ReadonlySet<ItemKind> = new Set(['value', 'transistor', 'search', 'sheet']);
 
 /** Whether an item's number is there: it is ok, or failed with a cause that leaves its number in
  *  place (keepsNumber). A value that reads a name no entry declares has none. */
@@ -1309,11 +1378,12 @@ export const incompleteOn = (items: readonly Item[]): Item[] =>
 
 /** Whether a requirement's own margin may be read: it holds, or it fails on the numbers it has. A
  *  requirement that gives no number, is not read or is withheld has no margin to show, and a miss that another
- *  operating point can meet is not the margin of the design. The one rule every reader of a requirement's margin
+ *  operating point can meet, or one beside a value that the design misses, is not the margin of the design. The one rule every reader of a requirement's margin
  *  applies, beside the point's verdict. */
 export const marginReadable = (i: Item): boolean =>
   i.kind === 'requirement' &&
-  (i.status === 'ok' || (i.status === 'failed' && !i.openBy && i.cause.kind === 'fails'));
+  (i.status === 'ok' ||
+    (i.status === 'failed' && !i.openBy && i.cause.kind === 'fails' && !i.cause.data.at));
 
 /** Whether every number of a run is there, from its items (incompleteOn). It answers completeness,
  *  not what the design is: a run where a hard requirement fails and a search also fails reads
@@ -1327,19 +1397,12 @@ export const isComplete = (res: { items?: readonly Item[] }): boolean =>
 export const isToCompare = (i: Item): i is Item & { readonly status: 'ok' } =>
   i.status === 'ok' && i.attributes?.kind === 'sheet' && !!i.attributes.toCompare;
 
-/** Whether an item is a value to find that the run imposed at a given one instead of finding it. */
-export const isImposed = (
-  i: Item,
-): i is Item & { readonly attributes: Extract<Attributes, { kind: 'imposed' }> } =>
-  i.status === 'ok' && i.attributes?.kind === 'imposed';
+const HARDWARE: ReadonlySet<ItemKind> = new Set(['transistor', 'search', 'sheet']);
 
-const HARDWARE: ReadonlySet<ItemKind> = new Set(['device', 'search', 'sheet']);
-
-/** Whether a run has a design: every device, search and sheet item is ok, at every depth of the
- *  list. A search imposed at a given value instead of solved counts as ok (isImposed), and so does a
- *  value outside the range of its choice (isFoundOutside). Values and requirements do not enter: a value
- *  that gives no number or a requirement that fails leaves the hardware in place, so the range ends and
- *  checked conditions still run on it. Nor does a part that is not supported: where it keeps a transistor
+/** Whether a run has a design: every transistor, search and sheet item is ok, at every depth of the
+ *  list. A value outside the range of its choice counts as ok (isFoundOutside). Values and requirements do not
+ *  enter: a value that gives no number or a requirement that fails leaves the hardware in place, so the range
+ *  ends and checked conditions still run on it. Nor does a part that is not supported: where it keeps a transistor
  *  from its size, that transistor is not ok. */
 export const hasDesign = (items: readonly Item[]): boolean =>
   items.every(

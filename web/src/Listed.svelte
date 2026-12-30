@@ -13,12 +13,15 @@
     listOf,
     labelOf,
     isOnPointing = false,
+    onOpen,
     children,
   }: {
     listOf: ListOf;
     /** What the list is, for a screen reader. */
     labelOf: (key: string) => string;
     isOnPointing?: boolean;
+    /** Hears the key of the list that is open, for a list that is calculated when it opens. */
+    onOpen?: (key: string | undefined) => void;
     children: Snippet;
   } = $props();
 
@@ -75,6 +78,7 @@
     at?.setAttribute('aria-expanded', 'true');
     return () => at?.setAttribute('aria-expanded', 'false');
   });
+  $effect(() => onOpen?.(open?.key));
   $effect(() => () => clearTimeout(next));
 </script>
 

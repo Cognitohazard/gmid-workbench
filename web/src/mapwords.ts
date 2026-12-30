@@ -36,10 +36,10 @@ import {
   type FindWords,
   type Limit,
   type SheetVar,
-  trialVerdict,
 } from '@gmid/mostab-core';
 import { resultText, takesNoPrefix } from './labels';
 import { ticksOf, type PlotAxis } from './mapshape';
+import { lookOf } from './verdict';
 
 export interface MapWords extends FindWords {
   /** The checks of the design on the sheet, by their tree key. */
@@ -247,29 +247,33 @@ export function spokenMap(
 }
 
 /** The design at a place in a few words: its tightest requirement with the margin, its gate area, and
- *  the result that colours the map. A design without a verdict says that. */
+ *  the result that colours the map. A design without a verdict says that. A mark stands before a design that misses
+ *  a requirement, and `isNear` says that the error of the table is larger than each miss. */
 export function placeText(
   runs: readonly ConditionRun[],
   w: MapWords,
   colour?: { readonly name: string; readonly unit?: string },
-): string {
+): { readonly text: string; readonly isNear: boolean } {
   const asked = runs.filter((r) => w.keys.some((k) => sameCondition(k, r.key)));
   const { tightest, verdict } = aggregateConditionRuns(asked);
   const result = (runs.find((r) => r.design === 'sized') ?? runs[0])?.result;
   const area = result && gateArea(w.doc, result);
+  const is = verdict?.verdict ?? 'undetermined';
+  const mark = is === 'compliant' ? '' : `${lookOf(is).glyph}${UNIT_SPACE}`;
   const said =
-    tightest && verdict && trialVerdict(verdict.verdict) !== 'undetermined'
-      ? `${lineText(limitName({ id: tightest.id, at: tightest }, w))} ${checkMarginText(tightest)}`
+    tightest && is !== 'undetermined'
+      ? `${mark}${lineText(limitName({ id: tightest.id, at: tightest }, w))} ${checkMarginText(tightest)}`
       : VERDICT_WORDS.undetermined;
   const shown = colour && colour.name !== GATE_AREA ? colour : undefined;
   const value = shown && sampleValue(result, shown.name);
-  return [
+  const parts = [
     said,
     ...(area === undefined ? [] : [areaText(area)]),
     ...(shown
       ? [`${resultText(shown.name)} ${value == null ? WITHHELD_NAME : colourText(value, shown, w)}`]
       : []),
-  ].join(' · ');
+  ];
+  return { text: parts.join(' · '), isNear: is === 'borderline' };
 }
 
 /** The other requirements that a design misses, after the one of the edge. */

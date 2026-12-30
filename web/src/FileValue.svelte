@@ -6,6 +6,7 @@
   import { hasList, markOf, noValueWords, type ShownValue } from './filerows';
   import { htmlPlain } from './labels';
   import Listed from './Listed.svelte';
+  import { moveInRow } from './rowkeys';
   import { waitingList, type SumList } from './sumlist';
 
   let {
@@ -40,18 +41,6 @@
         : waitingList(what, words));
     return onOpen ? { ...own, link: { html: 'type a value', open: onOpen } } : own;
   }
-
-  function onKey(e: KeyboardEvent): void {
-    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    const from = e.currentTarget as HTMLElement;
-    if (step === undefined) return;
-    const row = from.closest('[data-row], [data-op-point]');
-    const all = [...(row?.querySelectorAll<HTMLElement>('[data-number]') ?? [])];
-    const to = all[all.indexOf(from) + step];
-    if (!to) return;
-    e.preventDefault();
-    to.focus();
-  }
 </script>
 
 {#snippet shown()}{#if number}<span class="number" class:in-text={isInText}
@@ -69,7 +58,7 @@
       aria-label="{name} {words}"
       aria-expanded="false"
       tabindex={isNext ? -1 : undefined}
-      onkeydown={onKey}>{@render shown()}</button
+      onkeydown={(e) => moveInRow(e, '[data-row], [data-op-point]')}>{@render shown()}</button
     ></Listed
   >
 {:else}{@render shown()}{/if}<ErrorMark mark={markOf(value)} about={name} />

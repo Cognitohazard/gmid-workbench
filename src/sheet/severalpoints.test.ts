@@ -23,7 +23,7 @@ import { linesOfFile } from './file/file.fixtures';
 import { runSheet } from './index';
 import { table } from './library.fixtures';
 import { pointsText, type PointsText } from './pointstext';
-import { typedTexts } from './quantity';
+import { compareMisses, typedTexts } from './quantity';
 import { withoutLengthNotes } from './trial.fixtures';
 import type { ListedPoint, SheetResult } from './types';
 
@@ -385,7 +385,9 @@ describe('a circuit with several operating points', () => {
     it('says that the circuit leaves the one where the tool found them', () => {
       const leaves = (file: Partial<FileSheet>) =>
         runSheet(linesOf(file), n, byName).leavesPoint ?? false;
-      const balanced = { checks: [required('V(a)', '<=', 0.6)] };
+      const balanced = {
+        checks: [required('V(a)', '<=', 0.6), required('V(a)', '>=', 0.4, 'c2')],
+      };
       expect(leaves(free(balanced, { gm_id: 14 }))).toBe(true);
       expect(leaves(free({ required: { 'V(a)': 0.3 } }))).toBe(false);
     });
@@ -394,7 +396,8 @@ describe('a circuit with several operating points', () => {
       const res = run(follows());
       expect(res.designPoint!.verdict).toBe('undetermined');
       expect(passes(res)).toBe(3);
-      expect(res.values['V(a)']).toBeCloseTo(res.operatingPoints!.points[2].nodes!.a, 6);
+      // The circuit leaves the balanced state by itself, so the numbers are those of another one.
+      expect(Math.abs(res.values['V(a)'] - res.values['V(b)'])).toBeGreaterThan(1);
       expect(res.operatingPoints!.shown).toBeUndefined();
       expect(textsOf(pointsText(res.operatingPoints!).sentences)).toEqual([
         'KCL holds at each of them.',
@@ -479,8 +482,7 @@ describe('a circuit with several operating points', () => {
       expect(passes(res)).toBe(1);
     });
 
-    it('names the only one that passes, where no search ends there', () => {
-      // At the mirrored point, the smaller voltage doesn't change with the voltage that the search moves.
+    it('finds the one that passes also where a typed value is the same at two of them', () => {
       const res = run({
         ...free({ required: { 'min(V(a), V(b))': 0.2 } }, { W: 'w' }),
         params: [
@@ -492,17 +494,9 @@ describe('a circuit with several operating points', () => {
         ],
         checks: [required('V(b)', '<=', 0.5)],
       });
-      const [open] = res.designPoint!.failed;
-      const { body, fix } = textOf(open.cause, open);
-      expect(textsOf(body)).toEqual([
-        'The circuit has 3 operating points, and only one passes, at V(a) = 1.2 V.',
-      ]);
-      expect(fix).toBeUndefined();
-      expect(textsOf(pointsText(res.operatingPoints!).sentences)).toEqual([
-        'KCL holds at each of them.',
-        'The sheet shows the one at which the tool found the sizes.',
-        'Only the one at V(a) = 1.2 V passes.',
-      ]);
+      expect(res.designPoint!.verdict).toBe('compliant');
+      expect(res.values['V(b)']).toBeCloseTo(0.2, 6);
+      expect(res.values['V(a)']).toBeCloseTo(1.2, 3);
     });
 
     it('gives two tied transistors the same width where one of them is almost off', () => {
@@ -978,6 +972,19 @@ describe('a circuit with several operating points', () => {
     expect(at(latch('saturation'))).toBe(true);
     expect(at(side('V(a)', '>=', 1))).toBeUndefined();
     expect(at(side('V(a)', '<=', 0.1))).toBeUndefined();
+  });
+});
+
+describe('two designs compared by their misses', () => {
+  it('takes the largest miss first, and the next one where that is the same', () => {
+    expect(compareMisses([0.1, 0.3], [0.31])).toBeLessThan(0);
+    expect(compareMisses([0.1, 0.3], [0.3, 0.05])).toBeGreaterThan(0);
+    expect(compareMisses([0.3], [0.3, 0.05])).toBeLessThan(0);
+  });
+
+  it('gives no order to misses that differ by less than a search leaves open', () => {
+    expect(compareMisses([0.3, 0.1], [0.1, 0.3 + 1e-8])).toBe(0);
+    expect(compareMisses([], [])).toBe(0);
   });
 });
 

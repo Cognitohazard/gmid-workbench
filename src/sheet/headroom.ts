@@ -10,12 +10,10 @@ import { inSaturation, leastHeadroomsIn, type LinedSheet } from './lines';
 import {
   PATH_SEP,
   REGION_CHECK_ID,
-  treeCheckResults,
   type CheckResult,
-  type SheetBlockReport,
   type RangeEndReport,
+  pointCheckResults,
 } from './types';
-import type { Item } from './states';
 import { ownChecks, type RunChecks } from './readable';
 
 /** The headroom of one transistor at one point, with the two voltages it comes from [V]. */
@@ -70,9 +68,7 @@ export function headroomOver<P>(points: readonly HeadroomPoint<P>[]): DeviceHead
   const ids = new Set(
     points.flatMap(({ run }) =>
       run
-        ? [...treeCheckResults({ checks: run.checks, blocks: run.blocks })]
-            .filter(([, c]) => c.region === 'saturation')
-            .map(([id]) => id)
+        ? [...pointCheckResults(run)].filter(([, c]) => c.region === 'saturation').map(([id]) => id)
         : [],
     ),
   );
@@ -100,12 +96,9 @@ export function headroomOver<P>(points: readonly HeadroomPoint<P>[]): DeviceHead
  * design point and each end of the operating range. An end that the engine did not calculate has no
  * headroom, and its own report says why.
  */
-export const headroomOf = (res: {
-  readonly checks: readonly CheckResult[];
-  readonly blocks?: readonly SheetBlockReport[];
-  readonly items?: readonly Item[];
-  readonly rangeEnds?: readonly RangeEndReport[];
-}): DeviceHeadroom<ResultPoint>[] =>
+export const headroomOf = (
+  res: RunChecks & { readonly rangeEnds?: readonly RangeEndReport[] },
+): DeviceHeadroom<ResultPoint>[] =>
   headroomOver<ResultPoint>([
     { run: res, at: {}, isDesignPoint: true },
     ...(res.rangeEnds ?? []).map((e) => ({
@@ -132,7 +125,7 @@ export interface AskedHeadroom {
  * which ones these are, so one that was not sized is here too, without a headroom.
  */
 export function askedHeadrooms(sheet: LinedSheet, run: RunChecks): AskedHeadroom[] {
-  const checks = treeCheckResults({ checks: run.checks, blocks: run.blocks });
+  const checks = pointCheckResults(run);
   const readable = ownChecks(run);
   const asked = leastHeadroomsIn(sheet).flatMap((least) => {
     const limit = checks.get(least.key)?.rhsValue;

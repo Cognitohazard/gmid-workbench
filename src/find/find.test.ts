@@ -35,6 +35,7 @@ import {
   allowedRows,
   feasibleText,
   foundLines,
+  nearText,
   noLengthClause,
   ordinal,
   setByText,
@@ -49,6 +50,7 @@ import {
   searchLength,
   searchedRanges,
   withFindResult,
+  type FeasibleRange,
   type FindResult,
   type LengthFound,
 } from './index';
@@ -166,7 +168,7 @@ describe('the length it finds', () => {
           amp(1, [], { value: v }, { m1: { id: '2u' } }),
           valuesOf(device.conditions[0]),
         ),
-      ).sizing!.W;
+      ).values.W;
     const [dev] = groupDevices([demo({ minWidth: width(612 * nm) })]);
     const l = find(doc, dev).length!;
     expect(um(l.value)).toBe(0.7);
@@ -836,6 +838,164 @@ describe('a search where every stored length misses, and one by less than the ta
   });
 });
 
+describe('the values outside a feasible range that miss by about the table error', () => {
+  // The voltages lie between stored ones, so the current that is read has an error.
+  const [dev] = groupDevices([
+    generateDemoDevice({
+      lengths: LENGTHS,
+      vds: { min: 0, max: 1.8, step: 0.2 },
+      vsb: { min: 0, max: 0.9, step: 0.3 },
+    }),
+  ]);
+  const sheet = (checks: FileCheck[], L = 500 * nm, V = 0.6) =>
+    linesOfFile(
+      oneTransistor(
+        { W: '5u', L: 'L_x', vgs: 0.6, vds: 'V_D', vsb: 0.4, region: 'none' },
+        {
+          params: [
+            { name: 'L_x', label: 'L of x', owner: 'choice', value: L, unit: 'm' },
+            { name: 'V_D', owner: 'choice', value: V, unit: 'V', range: { min: 0.5, max: 1.5 } },
+          ],
+          checks,
+        },
+      ),
+    );
+  /** The verdict of a design, and the margin of its current as a part of the table error. */
+  const at = (checks: FileCheck[], L: number, V: number) => {
+    const [{ result }] = runConditions(sheet(checks, L, V), dev, [TT], () => undefined);
+    const [c] = result!.items!.flatMap((i) =>
+      i.status === 'failed' && i.cause.kind === 'fails' ? [i.cause.data] : [],
+    );
+    return {
+      verdict: result!.verdict!.verdict,
+      share: c?.tableError && Math.abs(c.lhs - c.rhs) / c.tableError.error,
+      lhs: result!.checks[0].lhsValue,
+      error: c?.tableError?.error,
+    };
+  };
+  const least = (rhs: number) => [check('current', 'M1.id', '>=', String(rhs))];
+  const rangeOf = (name: string, checks: FileCheck[], L?: number, V?: number) => {
+    const doc = sheet(checks, L, V);
+    const range = feasibleRange(name, doc, dev, [TT], () => undefined);
+    const p = doc.params.find((q) => q.name === name);
+    return { ...range, text: nearText(range, p).replace(/\u00a0/g, ' ') };
+  };
+  /** The current in the middle of the range of the voltage. */
+  const middle = at(least(0), 500 * nm, 0.9).lhs;
+
+  it('go from the limit to twice the error, and the last one that is named reads borderline', () => {
+    const { ends, near, text } = rangeOf('V_D', least(middle), undefined, 1.2);
+    expect(ends![0].by?.id).toBe('current');
+    expect(near).toHaveLength(1);
+    const shares = near![0].map((s) => s.share);
+    expect(shares).toEqual([...shares].sort((a, b) => b - a));
+    expect(near![0].at(-1)).toMatchObject({ at: ends![0].at });
+    expect(shares.at(-1)).toBeLessThan(0.01);
+    // Each share is what the design with that value has.
+    for (const { at: v, share } of near![0].slice(0, -1))
+      expect(at(least(middle), 500 * nm, v).share ?? 0).toBeCloseTo(share, 9);
+    const last = near![0].find((s) => s.share < 1)!;
+    expect(at(least(middle), 500 * nm, last.at).verdict).toBe('borderline');
+    expect(text === '' || text.startsWith('from ')).toBe(true);
+  });
+
+  it('are the stored lengths that read borderline, each alone', () => {
+    // The current falls with the length, and at 700 nm it misses by half its error.
+    const { lhs } = at(least(0), 700 * nm, 0.6);
+    const { error } = at(least(2 * lhs), 700 * nm, 0.6);
+    const near = rangeOf('L_x', least(lhs + 0.5 * error!));
+    expect(near.ends!.map((e) => um(e.at))).toEqual([0.15, 0.5]);
+    expect(near.near!.map((s) => s.map((v) => um(v.at)))).toEqual([[0.7]]);
+    expect(near.near![0][0].share).toBeCloseTo(0.5, 2);
+    expect(near.text).toBe('700 nm');
+    expect(rangeOf('L_x', least(lhs + 1.5 * error!)).near).toBeUndefined();
+  });
+
+  it('are named where nothing passes', () => {
+    const { lhs } = at(least(0), 150 * nm, 0.6);
+    const { error } = at(least(2 * lhs), 150 * nm, 0.6);
+    const near = rangeOf('L_x', least(lhs + 0.5 * error!), 150 * nm);
+    expect(near.none?.why).toBe('never');
+    expect(near.text).toBe('150 nm');
+    const highest = at(least(0), 500 * nm, 1.5).lhs;
+    const by = at(least(2 * highest), 500 * nm, 1.5).error!;
+    const voltage = rangeOf('V_D', least(highest + 0.3 * by));
+    expect(voltage.none?.why).toBe('never');
+    expect(voltage.near![0].at(-1)).toMatchObject({ at: 1.5 });
+    expect(voltage.near![0].at(-1)!.share).toBeCloseTo(0.3, 6);
+    expect(voltage.text).toMatch(/ to 1\.5 V$|^1\.5 V$/);
+  });
+
+  it('are not named where nothing passes and the nearest one misses by more than the error', () => {
+    const highest = at(least(0), 500 * nm, 1.5).lhs;
+    const by = at(least(2 * highest), 500 * nm, 1.5).error!;
+    const { none, near, text } = rangeOf('V_D', least(highest + 1.5 * by));
+    expect(none?.why).toBe('never');
+    expect(near![0].at(-1)).toMatchObject({ at: 1.5 });
+    expect(near![0].at(-1)!.share).toBeCloseTo(1.5, 6);
+    expect(near![0][0].share).toBeGreaterThan(1.8);
+    expect(text).toBe('');
+  });
+
+  it('are named where the error of the table at the first length is a small part of the one there', () => {
+    // At the longest length, this value and its error are about 1,000 times those at the shortest one.
+    const steep = (rhs: number) => [check('steep', '(10u/M1.id)^3', '>=', String(rhs))];
+    const [short, long] = [150 * nm, LENGTHS[LENGTHS.length - 1]].map((L) => {
+      const { lhs } = at(steep(0), L, 0.6);
+      return { lhs, error: at(steep(2 * lhs), L, 0.6).error! };
+    });
+    expect(long.error).toBeGreaterThan(100 * short.error);
+    const near = rangeOf('L_x', steep(long.lhs + 0.5 * long.error));
+    expect(near.none?.why).toBe('never');
+    expect(near.text).toBe('2 µm');
+  });
+
+  it('are none where the choice moves no miss that is close', () => {
+    expect(
+      rangeOf('V_D', [...least(0), check('gate', 'M1.vgs', '>=', '0.7')]).near,
+    ).toBeUndefined();
+  });
+});
+
+describe('the words for those values', () => {
+  const V: SheetVar = { name: 'V', value: 1, unit: 'V' };
+  const searched = { lo: 0, hi: 1, scale: 'linear' } as FeasibleRange['searched'];
+  const ends = (lo: number, hi: number): FeasibleRange['ends'] => [{ at: lo }, { at: hi }];
+  const text = (r: Omit<FeasibleRange, 'name' | 'searched'>) =>
+    nearText({ name: 'V', searched, ...r }, V).replace(/\u00a0/g, ' ');
+  const down = [
+    { at: 0.2, share: 2 },
+    { at: 0.3, share: 0.9 },
+    { at: 0.4, share: 0 },
+  ];
+  const up = [
+    { at: 0.6, share: 0 },
+    { at: 0.65, share: 0.98 },
+    { at: 0.7, share: 1.9 },
+  ];
+
+  it('give the last one that is borderline on each side', () => {
+    expect(text({ ends: ends(0.4, 0.6), near: [down] })).toBe('from 300 mV');
+    expect(text({ ends: ends(0.4, 0.6), near: [up] })).toBe('up to 650 mV');
+    expect(text({ ends: ends(0.4, 0.6), near: [down, up] })).toBe('from 300 mV and up to 650 mV');
+    expect(text({ ends: ends(0.4, 0.6) })).toBe('');
+  });
+
+  it('leave out a side that reaches less than a hundredth of the bar', () => {
+    const thin = [
+      { at: 0.392, share: 0.99 },
+      { at: 0.4, share: 0 },
+    ];
+    expect(text({ ends: ends(0.4, 0.6), near: [thin, up] })).toBe('up to 650 mV');
+  });
+
+  it('give all of them where nothing passes', () => {
+    expect(text({ near: [down] })).toBe('300 to 400 mV');
+    expect(text({ near: [[{ at: 0.5, share: 0.4 }]] })).toBe('500 mV');
+    expect(text({ near: [[{ at: 0.5, share: 1.4 }]] })).toBe('');
+  });
+});
+
 describe('the feasible range of a choice', () => {
   const range = (doc: LinedSheet, name: string, dev = device) => {
     const { ends, ...r } = feasibleRange(name, doc, dev, [TT], () => undefined);
@@ -968,7 +1128,7 @@ describe('the feasible range of a choice', () => {
       typed(1, [], [{ name: 'gmid', owner: 'choice', value, unit: '1/V' }], {
         m1: { L: '0.35u', gm_id: 'gmid', id: '2u' },
       });
-    const narrow = m1Of(evaluateSheet(doc(12), valuesOf(device.conditions[0]))).sizing!.W;
+    const narrow = m1Of(evaluateSheet(doc(12), valuesOf(device.conditions[0]))).values.W;
     const [dev] = groupDevices([demo({ minWidth: narrow * 0.9998 })]);
     const { searched, ends } = range(doc(16), 'gmid', dev);
     expect(ends).toEqual([{ at: 12, by: 'M1.min-width' }, { at: searched!.hi }]);

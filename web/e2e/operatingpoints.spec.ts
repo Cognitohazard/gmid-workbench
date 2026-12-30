@@ -158,8 +158,12 @@ const free = (gmId?: number, more: object = {}, width = 'M1.W') => ({
 test('the line names the other operating points of the sizes that the tool found', async ({
   page,
 }) => {
-  // Another width gives the same gm/ID at a higher V(a) and costs less, so a requirement leaves it out.
-  const checks = [{ id: 'c1', kind: 'critical', lhs: 'V(a)', op: '<=', rhs: 0.6 }];
+  // Two other widths give the same gm/ID, at a higher and at a lower V(a). The circuit can stay there, so only
+  // requirements choose the balanced point.
+  const checks = [
+    { id: 'c1', kind: 'critical', lhs: 'V(a)', op: '<=', rhs: 0.6 },
+    { id: 'c2', kind: 'critical', lhs: 'V(a)', op: '>=', rhs: 0.4 },
+  ];
   const { line, panel, row } = await open(page, free(14, { checks }), [tableOf()]);
   await expect(line).toContainText('Compliant at tt');
   await expect(line.locator('[data-leaves-point]')).toHaveText(LEAVES);

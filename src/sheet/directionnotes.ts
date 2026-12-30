@@ -5,7 +5,15 @@ import { turnedBy, type TurnedIn } from './against';
 import { againstText, bodyText, needsOtherBody, t, turnText, type Line } from './describe';
 import { flatCircuit } from './flat';
 import { againstDrawing, canTurnRound, conductsOneWay, type LinedSheet } from './lines';
-import type { Cause, Item, NoSolutionRead, SearchData, UnevaluableAt } from './states';
+import {
+  partOfItem,
+  type Cause,
+  type Item,
+  type ItemRef,
+  type NoSolutionRead,
+  type SearchData,
+  type UnevaluableAt,
+} from './states';
 import { treeOf } from './structure';
 import type { NetlistAbout, OutsideTable } from '../types';
 import {
@@ -77,7 +85,7 @@ export function directionNotes(
       .flatMap(({ failed }) => failed)
       .flatMap(({ ref, cause }) =>
         cause.kind === 'outside-table'
-          ? onBody([...path, ...ref.path].join(PATH_SEP), cause.data)
+          ? onBody([...path, partOfItem(ref)].join(PATH_SEP), cause.data)
           : [],
       );
   /** Where every current arrives at a node, or leaves it, one of them can flow in the other direction. */
@@ -92,7 +100,8 @@ export function directionNotes(
       : [];
 
   /** What the body of a marked transistor needs. */
-  const bodiesIn = (cause: Cause, path: readonly string[]): DirectionNote[] => {
+  const bodiesIn = (cause: Cause, of: ItemRef): DirectionNote[] => {
+    const { path } = of;
     switch (cause.kind) {
       case 'no-solution':
       case 'no-crossing':
@@ -102,7 +111,7 @@ export function directionNotes(
         );
       case 'did-not-settle': {
         const { why } = cause.data;
-        if (why.kind === 'member') return bodiesIn(why.failure, path);
+        if (why.kind === 'member') return bodiesIn(why.failure, of);
         return why.kind === 'unevaluable' ? atPoints(why.at, path) : [];
       }
       case 'no-point': {
@@ -110,7 +119,7 @@ export function directionNotes(
         return outside ? onBody(outside.device, outside) : [];
       }
       case 'outside-table':
-        return onBody(path.join(PATH_SEP), cause.data, true).map((note) => ({
+        return onBody(partOfItem(of), cause.data, true).map((note) => ({
           ...note,
           isReason: true,
         }));
@@ -122,7 +131,7 @@ export function directionNotes(
         return [];
     }
   };
-  const notesIn = (cause: Cause, path: readonly string[]): DirectionNote[] => {
+  const notesIn = (cause: Cause, of: ItemRef): DirectionNote[] => {
     if (cause.kind === 'turns-round')
       return cause.data.flatMap((turn) =>
         noteOf(turn.device, ['mark'], (flows) =>
@@ -131,13 +140,13 @@ export function directionNotes(
       );
     const structure = (cause.kind === 'not-determined' && cause.data.structure) || [];
     return [
-      ...turnedBy(cause, path).flatMap(against),
-      ...bodiesIn(cause, path),
+      ...turnedBy(cause, of).flatMap(against),
+      ...bodiesIn(cause, of),
       ...structure.flatMap(({ netlist = {} }) => atOneWay(netlist)),
     ];
   };
   const notesOf = (of: readonly Item[]): DirectionNote[] =>
-    of.flatMap((i) => (i.status === 'failed' ? notesIn(i.cause, i.path) : []));
+    of.flatMap((i) => (i.status === 'failed' ? notesIn(i.cause, i) : []));
   const atDesign = notesOf(items);
   const all = atDesign.length
     ? atDesign

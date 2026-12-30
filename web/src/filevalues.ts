@@ -16,7 +16,11 @@ import {
   fingerText,
   formatDisplay,
   headroomOfRuns,
+  besideText,
   heldIn,
+  isWithinTableError,
+  lineText,
+  nearestLines,
   isProof,
   leastHeadroomsOf,
   millivoltText,
@@ -39,6 +43,7 @@ import {
   type ConditionKey,
   type ConditionRun,
   type DeviceHeadroom,
+  type FailsData,
   type Headroom,
   type QAWarning,
   type Item,
@@ -47,7 +52,8 @@ import {
   type SheetElement,
   type SheetResult,
   type TableError,
-  type TreeSizings,
+  type TransistorReport,
+  type TreeReports,
   UNIT_SPACE,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
@@ -348,11 +354,13 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     at.rangeEnd === undefined && sameCondition(at.key, key);
   const whereOf = (at: ErrorPoint): string => escapeHtml(pointName(at));
 
-  /** The report of a block or of a transistor, by its path. */
-  const reportAt = (path: readonly string[]) =>
+  /** The report of a block by its path, and that of the sheet itself without one. */
+  const blockAt = (path: readonly string[]) =>
     path.reduce<
-      Pick<SheetBlockReport, 'blocks' | 'values' | 'sizing' | 'point' | 'wiringValues'> | undefined
+      Pick<SheetBlockReport, 'transistors' | 'blocks' | 'values' | 'wiringValues'> | undefined
     >((at, name) => at?.blocks?.find((b) => b.name === name), result);
+  const transistorAt = (path: readonly string[]): TransistorReport | undefined =>
+    blockAt(path.slice(0, -1))?.transistors?.find((t) => t.name === path[path.length - 1]);
 
   /** What the design must reach exactly, by its joined name. */
   const mustReach = new Set(
@@ -400,13 +408,13 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 
   function marksAll(table: string): boolean {
     const isOf = (c: CalculatedValue): boolean => hasLesserForm(c, table);
-    const inBlocks = ({ blocks = [] }: TreeSizings): boolean =>
-      blocks.some((b) => b.calculated?.some(isOf) || inBlocks(b));
+    const inParts = ({ transistors = [], blocks = [] }: TreeReports): boolean =>
+      [...transistors, ...blocks].some((r) => r.calculated?.some(isOf)) || blocks.some(inParts);
     const read = [
       ...rows.equations.flatMap(({ equation }) => equation?.expr ?? []),
       ...rows.requirements.map(({ of }) => of),
     ].flatMap((expr) => rows.reader.capacitancesIn(expr));
-    return !inBlocks(result) && !result.calculated?.some((c) => isOf(c) && !read.includes(c.name));
+    return !inParts(result) && !result.calculated?.some((c) => isOf(c) && !read.includes(c.name));
   }
 
   // How a number was calculated
@@ -525,7 +533,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   function componentFor(component: string, kind: SheetElement['kind']): ShownValue | undefined {
     const path = component.split('.');
     const name = path.pop()!;
-    const v = reportAt(path)?.wiringValues?.elements[name];
+    const v = blockAt(path)?.wiringValues?.elements[name];
     return v === undefined
       ? undefined
       : { html: escapeHtml(formatDisplay(v, ELEMENT_UNITS[kind], undefined, false, true)) };
@@ -638,7 +646,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   function fingersFor(transistor: string): FingerCount | undefined {
     const [count, width] = ['nf', 'Wf'].map((q) => numberOf(`${transistor}.${q}`));
     if (count === undefined || width === undefined) return undefined;
-    const table = reportAt(transistor.split('.'))?.sizing?.partFinger;
+    const table = transistorAt(transistor.split(PATH_SEP))?.sizing?.partFinger;
     return {
       text: `${countText(count)} × ${fingerText(width)}`,
       ...(table === undefined ? {} : { warning: partFingerText([transistor], table, width) }),
@@ -660,7 +668,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (warning.rule !== FINGER_RULE) return false;
     if (warning.symbol !== undefined) return rows.groups.some(isAbout(warning));
     // The transistors inside a block have no row.
-    const narrow = devicesIn(result, ({ partFinger }, name) => (partFinger ? [name] : []));
+    const narrow = devicesIn(result, ({ sizing }, name) => (sizing?.partFinger ? [name] : []));
     return narrow.every((name) => !name.includes(PATH_SEP));
   }
 
@@ -690,7 +698,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (node === GROUND) return 0;
     const path = node.split(PATH_SEP);
     const name = nodeVoltageName(path.pop()!);
-    const v = reportAt(path)?.values?.[name];
+    const v = blockAt(path)?.values?.[name];
     if (Number.isFinite(v)) return v;
     if (!path.length && result.withheld?.[name] !== undefined) return undefined;
     // A supply that no value of the sheet reads has its voltage only in the check of the wiring.
@@ -707,24 +715,22 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const path = source.split(PATH_SEP);
     const name = path.pop()!;
     const v = path.length
-      ? reportAt(path)?.wiringValues?.elements[name]
+      ? blockAt(path)?.wiringValues?.elements[name]
       : evaluated(counted.lines.elements?.find((e) => e.name === name)?.value);
     return v === undefined ? undefined : Math.abs(v);
   }
 
   function saturationOf(transistor: string): Saturation | undefined {
-    const report = reportAt(transistor.split(PATH_SEP));
-    if (report?.sizing?.off) return { isOff: true };
+    const { sizing, values = {} } = transistorAt(transistor.split(PATH_SEP)) ?? {};
+    if (sizing?.off) return { isOff: true };
     const check = checks.get(`${transistor}${PATH_SEP}${REGION_CHECK_ID}`);
     const is = check?.region;
     const margin = is === 'saturation' ? headrooms.get(transistor)?.here?.headroom : check?.margin;
     const shortOfHtml = headroomFor(transistor)?.shortOfHtml;
-    // The design at another condition has the numbers of the check only.
-    const point = report?.point;
-    const vdsat = point ? point.vdsat : is && check.rhsValue;
-    if (!point && !Number.isFinite(vdsat)) return undefined;
+    const { vdsat = is && check.rhsValue } = values;
+    if (!sizing?.ok && !Number.isFinite(vdsat)) return undefined;
     return {
-      ...(report?.sizing?.channel ? { isAgainst: true } : {}),
+      ...(sizing?.channel ? { isAgainst: true } : {}),
       ...(Number.isFinite(vdsat) ? { vdsat } : {}),
       ...(is && {
         region: {
@@ -746,7 +752,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (!on.length && cause && cause !== joined && joined.split('__')[0] !== cause)
       return { waitsFor: [escapeHtml(cause)] };
     const part = name.split(PATH_SEP).slice(0, -1);
-    if (reportAt(part)?.sizing?.off?.isOpen)
+    if (transistorAt(part)?.sizing?.off?.isOpen)
       return {
         why: `${VERDICT_WORDS['not-calculated']}, because ${part.join(PATH_SEP)} is off and this point is outside its table`,
       };
@@ -808,27 +814,70 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
+  /** A requirement that fails at a point without a design, as it was calculated beside a value that the design just
+   *  misses. */
+  function failsBeside(id: string, at: ErrorPoint): FailsData | undefined {
+    const items = resultAt(runs, at)?.items ?? [];
+    const item = items.find((i) => i.kind === 'requirement' && !i.path.length && i.name === id);
+    const data = item?.status === 'failed' && item.cause.kind === 'fails' && item.cause.data;
+    return data && data.at ? data : undefined;
+  }
+  const besidePoint = (row: RequirementRow, data: FailsData, at: ErrorPoint): RequirementPoint => ({
+    value: data.lhs,
+    valueHtml:
+      data.transistor === undefined
+        ? valueText(row, data.lhs, at.key)
+        : escapeHtml(millivoltText(data.lhs)),
+    marginHtml: escapeHtml(checkMarginText(data)),
+    status: 'fail',
+    besideHtml: escapeHtml(lineText(besideText(data.at!))),
+  });
+
+  /** The other point where it fails most in that way. */
+  function besideElsewhere(row: RequirementRow, id: string): RequirementResult['worst'] {
+    const all = runs.flatMap(({ key: at, points }) =>
+      points.flatMap(({ rangeEnd }) => {
+        const point = { key: at, ...(rangeEnd === undefined ? {} : { rangeEnd }) };
+        const data = isHere(point) ? undefined : failsBeside(id, point);
+        return data ? [{ point, data }] : [];
+      }),
+    );
+    if (!all.length) return undefined;
+    const { point, data } = all.reduce((x, y) => (y.data.margin < x.data.margin ? y : x));
+    const own = besidePoint(row, data, point);
+    return { ...own, whereHtml: `${whereOf(point)}, ${own.besideHtml}` };
+  }
+
   /** What stands for a value that the file requires, where the items of a point prove that the circuit can't give
-   *  it there. */
+   *  it there, or where it misses it by less than the error of the tables. */
   function missedAt(items: readonly Item[] = [], of: string): MissedValue | undefined {
     const isOf = ({ path, name }: Pick<ItemRef, 'path' | 'name'>): boolean =>
       !path.length && sheetFile.withJoinedNames(name) === sheetFile.withJoinedNames(of);
-    return items.some(
-      (i) => i.status === 'failed' && isProof(i.cause) && heldIn(i.cause).some(isOf),
-    )
-      ? { why: 'the circuit cannot give it', isMissed: true }
-      : undefined;
+    const causes = items.flatMap((i) =>
+      i.status === 'failed' && heldIn(i.cause).some(isOf) ? [i.cause] : [],
+    );
+    if (causes.some(isProof)) return { why: 'the circuit cannot give it', isMissed: true };
+    const near = causes.find(isWithinTableError);
+    if (!near) return undefined;
+    const lines = nearestLines(heldIn(near).find(isOf)!).map(lineText);
+    const why = lines.join(' ').replace(/\.$/, '');
+    return {
+      why: why || 'KCL has no solution with it, but the table error allows one',
+      ...{ isMissed: true, isNear: true },
+    };
   }
 
-  /** The same for the first point that misses a value which the design has at its own point. */
+  /** The same for the first point that misses a value which the design has at its own point. One that misses it
+   *  clearly comes first. */
   function missedElsewhere(of: string, own: ShownValue): MissedValue | undefined {
-    for (const { key: at, result: run } of runs)
-      for (const end of [undefined, ...(run?.rangeEnds ?? [])]) {
+    const all = runs.flatMap(({ key: at, result: run }) =>
+      [undefined, ...(run?.rangeEnds ?? [])].flatMap((end): MissedValue[] => {
         const missed = missedAt((end ?? run)?.items, of);
         const whereHtml = whereOf({ key: at, rangeEnd: end?.name });
-        if (missed) return { ...missed, elsewhere: { whereHtml, own } };
-      }
-    return undefined;
+        return missed ? [{ ...missed, elsewhere: { whereHtml, own } }] : [];
+      }),
+    );
+    return all.find(({ isNear }) => !isNear) ?? all[0];
   }
 
   /** What the design reaches where the file states what it must be. */
@@ -864,15 +913,21 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       return { html, list: howFor(row.of, html) };
     }
     if (!check) return waitsOf(row.of);
+    const beside = failsBeside(check.id, { key });
+    if (beside) return { atDesign: besidePoint(row, beside, { key }), withoutHtml: [] };
     if (check.status === 'na') {
       const item = items.find((i) => i.kind === 'requirement' && !i.path.length && i.name === id);
       const on = item?.status === 'withheld' ? item.on.flatMap((o) => o.blockers ?? []) : [];
       return missing(on, () => check.detail);
     }
     const atDesign = pointOf(row, check, { key });
-    const withoutHtml = withoutNumber(check.id).map(whereOf);
+    const withoutHtml = withoutNumber(check.id)
+      .filter((at) => !failsBeside(check.id, at))
+      .map(whereOf);
     const tight = worstElsewhere(check.id);
     const there = tight && checkAt(runs, tight, check.id);
+    const judged = there?.status === 'fail' ? undefined : besideElsewhere(row, check.id);
+    if (judged) return { atDesign, worst: judged, withoutHtml };
     if (!there) return { atDesign, withoutHtml };
     return {
       atDesign,
@@ -947,13 +1002,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 }
 
 /** The path of each switch that is off in a result. */
-const switchesOff = (
-  { blocks = [] }: Pick<SheetBlockReport, 'blocks'>,
-  above: readonly string[] = [],
-): (readonly string[])[] =>
-  blocks.flatMap((block) => {
-    const path = [...above, block.name];
-    return [...(block.sizing?.off ? [path] : []), ...switchesOff(block, path)];
-  });
+const switchesOff = (result: TreeReports): (readonly string[])[] =>
+  devicesIn(result, ({ sizing }, path) => (sizing?.off ? [path.split(PATH_SEP)] : []));
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;

@@ -3,6 +3,7 @@
   // has the word in place of the margin. A typed value that another operating point misses has no margin,
   // because it can be off to both sides.
   import {
+    besideText,
     checkLabelOf,
     checkMarginText,
     checkSideText,
@@ -47,6 +48,8 @@
   const otherPoint = $derived<Line>(
     miss.otherPoint ? [{ kind: 'text', text: ' ' }, ...nearPointText(miss.otherPoint)] : [],
   );
+  /** The value in place of a required one with which the miss was calculated. */
+  const beside = $derived(miss.fails?.at && besideText(miss.fails.at));
 </script>
 
 <CheckName {id} text={isWithoutLoad ? miss.ref.path.join(PATH_SEP) : label} {words} {links} />
@@ -63,4 +66,7 @@
   ]}{/if}<ItemLine
   line={otherPoint}
   {links}
-/>{#if at}{`${otherPoint.length ? ',' : ''} at ${at}`}{/if}{#if !miss.critical}, advisory{/if}
+/>{#if at}{`${otherPoint.length ? ',' : ''} at ${at}`}{/if}{#if beside}{at ? ', ' : ' at '}<ItemLine
+    line={beside}
+    {links}
+  />{/if}{#if !miss.critical}, advisory{/if}

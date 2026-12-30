@@ -19,7 +19,7 @@ import type { SolveOptions } from './solvecontext';
 import type { Settings } from './settings';
 import { atRangeEnd, sizedDesign, type HoldOptions } from './sized';
 import { hasDesign } from './states';
-import { childPath, OWN_DEVICE, sameStructure, withoutRange, type SheetResult } from './types';
+import { childPath, sameStructure, withoutRange, type SheetResult } from './types';
 
 /** Which table a device is given: the one it is bound to, by its block path. */
 export type Tables = (device: string, table: DeviceTable) => DeviceTable;
@@ -30,9 +30,9 @@ export interface HeldDesign {
   /** The sheet as it was sized, before its hardware was held. */
   readonly written: LinedSheet;
   /** The sheet with its hardware held, without its operating range. Each device is bound by its own
-   *  block path. The sizes are not held where the design is open (openDesign). */
+   *  block path. */
   readonly sheet: LinedSheet;
-  /** The table of each device, by block path. */
+  /** The table of each transistor, by its path. That of the sheet itself is at the empty path. */
   readonly tables: ReadonlyMap<string, DeviceTable>;
   /** The run that sized the design. */
   readonly sized: SheetResult;
@@ -56,19 +56,11 @@ export function holdDesign(
   return { written: doc, ...withTables(held.doc, primary, resolve), sized, complete, settings };
 }
 
-/** The same design with its sheet as it was written, so its sizes follow from the typed values again. */
-export const openDesign = (
-  doc: LinedSheet,
-  sized: SheetResult,
-  primary: DeviceTable | undefined,
-  resolve: DeviceResolver,
-  settings: Settings | undefined,
-): HeldDesign => ({
-  written: doc,
-  ...withTables(doc, primary, resolve),
-  sized,
+/** A held design with its sheet as it was written, on the same tables. */
+export const asWritten = (design: HeldDesign): HeldDesign => ({
+  ...design,
+  sheet: boundByPath(withoutRange(design.written)),
   complete: true,
-  settings,
 });
 
 /** A sheet without its operating range and with the table of each of its devices. */
@@ -81,17 +73,18 @@ function withTables(
   const tables = new Map<string, DeviceTable>();
   for (const [device, { table }] of devicesOf(bound, { table: primary }, resolve))
     if (table) tables.set(device, table);
-  // Each device is bound by its own path, so that one device can be given another table alone.
-  const own = (d: LinedSheet, path: string): LinedSheet =>
-    mapMembers(d, (b) => {
-      const at = childPath(path, b.name);
-      return isLine(b) ? { ...b, device: at } : { ...b, doc: b.doc && own(b.doc, at) };
-    });
-  const sheet = own(bound, '');
+  const sheet = boundByPath(bound);
   // The tables of its devices and the ends of its operating range change nothing about what depends on what.
   if (sheet !== doc) sameStructure(sheet, doc);
   return { sheet, tables };
 }
+
+/** A sheet with each device bound by its own path, so that one device can be given another table alone. */
+const boundByPath = (doc: LinedSheet, path = ''): LinedSheet =>
+  mapMembers(doc, (b) => {
+    const at = childPath(path, b.name);
+    return isLine(b) ? { ...b, device: at } : { ...b, doc: b.doc && boundByPath(b.doc, at) };
+  });
 
 /** One evaluation of the held design with the params in `set` at those values, each device on the
  *  table that `tables` gives it. Undefined where a value it holds was not recorded. */
@@ -116,7 +109,7 @@ function askedAt(
   };
   return {
     doc: atRangeEnd(design.sheet, set),
-    table: give(OWN_DEVICE),
+    table: give(''),
     resolveDevice: Object.assign(give, { wasSized: true as const }),
   };
 }
@@ -132,7 +125,6 @@ export function evaluatePartly(
   const { doc, table, resolveDevice } = askedAt(design, set, tables);
   return evaluateSheet(doc, table, resolveDevice, {
     cornerCheck: true,
-    operatingPoint: true,
     ...beside,
     settings: design.settings,
   });
@@ -142,7 +134,7 @@ export function evaluatePartly(
 export const circuitOf = ({ sheet, tables }: HeldDesign): Circuit =>
   openCircuit({
     doc: sheet,
-    table: tables.get(OWN_DEVICE),
+    table: tables.get(''),
     resolveDevice: Object.assign((device: string) => tables.get(device), {
       wasSized: true as const,
     }),
