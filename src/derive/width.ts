@@ -95,8 +95,11 @@ export function quantitiesIn(q: string): readonly string[] {
   return definition ? namesOf(definition.expr).filter(isQuantity) : [];
 }
 
-/** The stored quantities that are positive: the magnitudes, and the two noise powers. */
-const POSITIVE: ReadonlySet<string> = new Set([...MAGNITUDE_KEYS, 'W', 'w', 'sth', 'sfl']);
+/** The stored quantities that are positive: the magnitudes, the two noise powers and the noise coefficient. */
+const POSITIVE: ReadonlySet<string> = new Set([
+  ...MAGNITUDE_KEYS,
+  ...['W', 'w', 'sth', 'sfl', 'gamma'],
+]);
 
 /** Whether a quantity is positive at each point of a table. The slope of gm, a capacitance between two terminals or a
  *  charge can be negative, and can change its sign along the gate voltage. */
