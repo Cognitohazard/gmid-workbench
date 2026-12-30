@@ -492,8 +492,11 @@ function pointsRead(doc: LinedSheet, kept: readonly string[]): LinedSheet {
 }
 
 /** The quantities that a transistor has at one gate voltage only. Several gate voltages can give one of the others,
- *  such as a gm. */
+ *  such as a gds. */
 const AT_ONE_GATE: ReadonlySet<string> = new Set(['gm_id', 'vgs', 'id_w']);
+
+/** Those that a transistor has at one gate voltage for its current, because they give its gm/ID. */
+const AT_ONE_GATE_BY_CURRENT: ReadonlySet<string> = new Set([...AT_ONE_GATE, 'gm', 'vstar']);
 
 /**
  * A sheet where a transistor with a typed width is placed by this width and its current, if the circuit gives that
@@ -502,7 +505,8 @@ const AT_ONE_GATE: ReadonlySet<string> = new Set(['gm_id', 'vgs', 'id_w']);
  * current the circuit does not give stays as it is, and so does one that would need another search.
  *
  * The circuit has to meet both quantities of a line such as a gm with a gds, if the drain, source or body voltage is
- * open. Several gate voltages can have both at each trial of this voltage, so the gate voltage is found with it.
+ * open. Several gate voltages can have both at each trial of this voltage, so the gate voltage is found with it. The
+ * same holds for one such quantity beside a current.
  */
 function withCurrentsRead(doc: LinedSheet): LinedSheet {
   const known = CURRENTS_READ.get(doc);
@@ -522,13 +526,14 @@ function withCurrentsRead(doc: LinedSheet): LinedSheet {
 
 /** The transistors of a tree that withCurrentsRead changes, by their paths. */
 function pathsByCurrent(doc: LinedSheet): string[] {
-  const linesWith = (count: number): { readonly path: string }[] =>
-    [...treeOf(doc).levels.values()].filter(
-      ({ line }) => line && atSeveralGates(line).length === count,
-    );
+  const lines = [...treeOf(doc).levels.values()].flatMap(({ path, line }) =>
+    line && atSeveralGates(line).length
+      ? [{ path, line, hasWidth: lineSizedFrom(line).includes('W') }]
+      : [],
+  );
   const chosen: string[] = [];
   let searches: number | undefined;
-  for (const { path } of linesWith(1)) {
+  for (const { path } of lines.filter(({ hasWidth }) => hasWidth)) {
     searches ??= treeOf(doc).graph.searched.flat().length;
     const { graph } = treeOf(metByCircuit(doc, [...chosen, path]));
     const found = graph.searched.flat().length;
@@ -536,10 +541,11 @@ function pathsByCurrent(doc: LinedSheet): string[] {
     const isWhole = !graph.cycles.length && graph.sets.flatMap((s) => s.params).length === found;
     if (isGiven(graph, path) && isWhole && found <= searches) chosen.push(path);
   }
-  for (const { path } of linesWith(2)) {
+  for (const { path, line } of lines.filter(({ hasWidth }) => !hasWidth)) {
     const volts = [`d:${path}vds`, `d:${path}vsb`];
     const isOpen = searchedBehind(treeOf(metByCircuit(doc, chosen)).graph, volts).length > 0;
-    if (isOpen && isGiven(treeOf(metByCircuit(doc, [...chosen, path])).graph, path))
+    if (!isOpen) continue;
+    if (line.states.id || isGiven(treeOf(metByCircuit(doc, [...chosen, path])).graph, path))
       chosen.push(path);
   }
   return chosen;
@@ -549,14 +555,14 @@ function pathsByCurrent(doc: LinedSheet): string[] {
 const isGiven = ({ relations }: CircuitGraph, path: string): boolean =>
   relations.some(({ kind, determines }) => kind === 'given' && determines === `d:${path}id`);
 
-/** The quantities beside a width that set a transistor, where several gate voltages can give them: one with a typed width,
+/** The quantities that set a transistor beside its width or its current, where several gate voltages can give them: one,
  *  or two that give the width too. */
 function atSeveralGates(line: TransistorLine): string[] {
   const set = lineSizedFrom(line);
-  const all = set.filter((q) => q !== 'W');
-  const isOther = (q: string): boolean =>
-    !AT_ONE_GATE.has(q) && q !== 'id' && line.states[q]?.at === undefined;
-  return set.length === 2 && all.every(isOther) ? all : [];
+  const met = set.filter((q) => q !== 'W' && q !== 'id');
+  const isByCurrent = met.length === 1 && !set.includes('W');
+  const atOne = isByCurrent ? AT_ONE_GATE_BY_CURRENT : AT_ONE_GATE;
+  return met.every((q) => !atOne.has(q) && line.states[q]?.at === undefined) ? met : [];
 }
 
 /** A sheet where the circuit has to meet what the lines of the transistors at `paths` state (atSeveralGates). */
