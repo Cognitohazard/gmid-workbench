@@ -8,6 +8,7 @@ import type { DeviceTable } from '../../types';
 import { lineText, nearProofLine, noPointLine, runSheet, verdictReason } from '..';
 import { limitText } from '../hinttext';
 import { rangeMissOf } from '../tableerror';
+import { shifted, shiftsOf } from '../tableshift';
 import type { InputVoltage, SheetResult } from '../types';
 import { wired } from './circuits.fixtures';
 import { linesOfFile } from './file.fixtures';
@@ -458,6 +459,49 @@ describe('an input that misses its limit by less than the error of the table', (
     const vdd = inputOf(far, 'V(in)')!.volts! - 1e-3;
     const ways: Sizes[] = [{ gm_id: 9 }, { gm }, { W }];
     expectOneError(ways.map((sizes) => pair(vdd, sizes)));
+  });
+
+  it.each<[string, string, Sizes, Sizes | undefined]>([
+    ['a gm/ID', 'V_1', { W: 1e-5, gm_id: 20 }, undefined],
+    ['a gm', 'V_1', { W: 1e-5, gm: 5e-4 }, undefined],
+    ['a gm/ID of the transistor above it', 'V_1', { W: 4e-6 }, { W: 6e-6, gm_id: 20 }],
+    ['a gm/ID and a required source voltage', 'V_2', { W: 4e-6 }, { W: 6e-6, gm_id: 20 }],
+  ])('has the change that the tables give, for a typed width and %s', (_, input, first, second) => {
+    const stage = (range: { max: number } | undefined, on = device) => {
+      const names = second ? ['V_1', 'V_2'] : ['V_1'];
+      const sheet = {
+        ...{ formatVersion: 3, title: 'typed widths', supplies: [] },
+        params: names.map((name) => ({
+          ...{ name, owner: 'choice', value: 'find', unit: 'V' },
+          ...(range && name === input ? { range } : {}),
+        })),
+        imposed: { d: 0.9, a1: 'V_1', ...(second ? { a2: 'V_2' } : {}) },
+        ...(second ? { required: { 'V(x)': 0.2 } } : {}),
+        transistors: second
+          ? [placed('M1', 'x a1 gnd gnd', first), placed('M2', 'd a2 x gnd', second)]
+          : [placed('M1', 'd a1 gnd gnd', first)],
+      } as FileSheet;
+      return runConditions(linesOfFile(sheet), on, on.keys, () => on)[0].result!;
+    };
+    const far = stage(undefined);
+    const volts = far.values[input];
+    // The same sheet with each shift of the table. The errors along two axes add up.
+    const [table] = device.conditions as readonly DeviceTable[];
+    const spans = (second ? ['M1', 'M2'] : ['M1']).map((M) => {
+      const read = (axis: string) => far.values[`${M}__${axis === 'l' ? 'L' : axis}`];
+      return { device: M, table, closest: read, other: read };
+    });
+    const changes = new Map<string, number>();
+    for (const { axis, verdict } of shiftsOf(spans, false).axes)
+      for (const by of verdict) {
+        const on = groupDevices([shifted(table, { axis, by })])[0];
+        const change = Math.abs(stage(undefined, on).values[input] - volts);
+        changes.set(axis, Math.max(change, changes.get(axis) ?? 0));
+      }
+    const change = [...changes.values()].reduce((sum, x) => sum + x);
+    const near = stage({ max: volts - 1e-3 });
+    expect(verdictOf(near)).toBe('borderline');
+    expect(errorOf(near)).toBeCloseTo(change, 4);
   });
 
   it('is undetermined, where a transistor without nodes gives the voltage', () => {
