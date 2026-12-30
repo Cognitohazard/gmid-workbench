@@ -10,9 +10,11 @@ import { headroomLabel, leastHeadroomFor } from './lines';
 import {
   apartText,
   checkMarginText,
+  differenceText,
   meantLength,
   millivoltText,
   quantityText,
+  typedTexts,
   withSharedUnit,
   withinTexts,
 } from './quantity';
@@ -405,6 +407,8 @@ export interface FindingText {
   readonly bodyLines: readonly string[];
   /** What the tool tried, where the text gives the reason without it. A reader shows it apart. */
   readonly tried?: readonly Line[];
+  /** The finding as values, where it has a value and a limit. */
+  readonly brief?: Brief;
 }
 
 /** The lines of a finding's text that advise a change. A finding that names its fix gives its text
@@ -1681,7 +1685,7 @@ const nearPointClause = ({ misses }: NearPoint): Line =>
 
 /** Where the other point is: its first voltage that tells the two apart. */
 export const nearPointText = ({ near, members }: WithNearPoint): Line =>
-  t`at another operating point, ${unknownName(members[0])} = ${quantityText(near.at, 'V')}`;
+  t`another operating point, ${unknownName(members[0])} = ${quantityText(near.at, 'V')}`;
 
 /** Why the voltages of a circuit are not known, where it has several operating points or can have several, or why
  *  the tables leave one of them open. */
@@ -3128,7 +3132,7 @@ function meantLine(d: OutsideTableData, path: readonly string[]): Line | undefin
 }
 
 /** What a check requires, by its operator; an operator no entry lists is quoted as written. */
-export const requires = (op: string): Line =>
+const requires = (op: string): Line =>
   op in REQUIRES ? t`${REQUIRES[op as CheckOp]}` : t`a value related by ${ex(op)} to`;
 
 const REQUIRES: Record<CheckOp, string> = {
@@ -3178,17 +3182,51 @@ export function typedName({ path, name }: ItemRef): Line {
 const failsClause = (d: FailsData): string =>
   isBorderline(d) ? 'misses by less than the error of the table' : 'fails';
 
-/**
- * A check in one line, as a verdict's lead reads it: the check, its value against its
- * limit, and the margin — "offset 16.17 mV against at most 10 mV, margin −62 %". `side` writes a
- * value of the check's sides (a reader passes its display unit); the check is a named segment the
- * reader shows by its label. The full statement (failsText) stays the item's own text.
- */
-export function failsBrief(d: FailsData, ref: ItemRef, side: (v: number) => string): Line {
-  const margin = Math.abs(d.rhs) > 0 ? t`, margin ${checkMarginText(d)}` : t``;
-  const at = d.at ? t` at ${besideText(d.at)}` : [];
-  return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}${at}`;
+/** A finding as values, for a reader that shows it in one line: what has the value, the value, its limit and the
+ *  difference of the two. */
+export interface Brief {
+  readonly name: Line;
+  /** The value, or in a few words that there is none, such as `carries no current`. */
+  readonly value: string;
+  readonly limit?: string;
+  /** Absent for a typed value, which can be off to both sides, and against a limit of zero, of which no
+   *  percentage can be taken. */
+  readonly difference?: string | undefined;
+  /** Where the value was read, such as `V(tail) = 0 V`. */
+  readonly at?: Line;
 }
+
+/** The values of a finding that has a value and a limit, and undefined for any other one. `side` writes the value
+ *  and the limit of a requirement, because a reader can have a display unit for it. */
+export function briefOf(
+  c: Finding,
+  ref: ItemRef,
+  side?: (v: number, of: 'value' | 'limit') => string,
+): Brief | undefined {
+  if (c.kind !== 'fails') return undefined;
+  const d = c.data;
+  if (d.needsLoadAt !== undefined) return { name: idleName(ref), value: 'carries no current' };
+  if (isTypedMiss(ref)) {
+    const { value, typed } = typedTexts(d);
+    return { name: typedName(ref), value, limit: `typed ${typed}` };
+  }
+  const written = side ?? ((v: number): string => quantityText(v, d.unit));
+  return {
+    name: itemName(ref),
+    value: written(d.lhs, 'value'),
+    limit: written(d.rhs, 'limit'),
+    difference: differenceText(d),
+    ...(d.at ? { at: besideText(d.at) } : {}),
+  };
+}
+
+/** Such values as one line of text: "GBW 8.484 MHz / 100 MHz −92 %". No line break parts the numbers. */
+export const briefLine = ({ name, value, limit, difference, at }: Brief): Line => {
+  const against = [limit && `/${UNIT_SPACE}${limit}`, limit && difference]
+    .map((part) => (part ? `${UNIT_SPACE}${part}` : ''))
+    .join('');
+  return t`${name} ${value}${against}${at ? t` at ${at}` : []}`;
+};
 
 /** Why a device whose sheet states no region has a region check at all. */
 const defaultRegionLine = (part: Line): Line =>
@@ -3429,7 +3467,11 @@ export function textOf(f: Finding, ref?: ItemRef): FindingText {
   const name = isWithinTableError(f)
     ? VERDICT_WORDS.borderline
     : CAUSE_NAMES[isProved ? 'no-solution' : f.kind];
-  return finding(name, linesOf(f, ref).map(upperFirst), fix && upperFirst(fix), triedLines(f));
+  const brief = ref && briefOf(f, ref);
+  return {
+    ...finding(name, linesOf(f, ref).map(upperFirst), fix && upperFirst(fix), triedLines(f)),
+    ...(brief ? { brief } : {}),
+  };
 }
 
 function linesOf(c: Cause, ref?: ItemRef): Line[] {

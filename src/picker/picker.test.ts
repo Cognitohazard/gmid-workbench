@@ -438,7 +438,7 @@ describe('the search', () => {
     // to be labelled as read at the point where the search stands.
     expect(c.cause).toBe(
       "The search stopped at its limit of 20 evaluations. With the sheet's own choices, gain fails: " +
-        'it is 31.71\u00a0dB, and at least 46.02\u00a0dB is required. Raise its limit in the solver settings.',
+        '31.71\u00a0dB\u00a0/\u00a046.02\u00a0dB\u00a0\u221281\u00a0%. Raise its limit in the solver settings.',
     );
   });
 
@@ -513,7 +513,7 @@ describe('the search', () => {
     expect(withClock.budgetExhausted).toBe(true);
     expect(withClock.limit).toBe('time');
     expect(withClock.cause).toMatch(
-      /^The search stopped at its time limit of 60\u00a0ms\. .*, offset fails: it is /,
+      /^The search stopped at its time limit of 60\u00a0ms\. .*, offset fails: [\d.]+\u00a0mV\u00a0\/\u00a010\u00a0mV\u00a0/,
     );
     // Not "cannot close": the same sheet and the same spec close when the clock is not the
     // thing bounding the search.
@@ -559,7 +559,7 @@ describe('the search', () => {
     expect(c.budgetExhausted).toBe(false);
     expect(c.limit).toBeUndefined();
     expect(c.cause).toMatch(
-      /^The search stopped at its limit of 8 rounds\. There, gain fails: it is .* is required\. Open the sheet to continue from this point\.$/,
+      /^The search stopped at its limit of 8 rounds\. There, gain fails: .*\u00a0\/\u00a0.*\u00a0%\. Open the sheet to continue from this point\.$/,
     );
     // The search got the gain within a few percent of closing without reaching it — a
     // statement about this search, and about nothing else.
@@ -612,7 +612,7 @@ describe('the search', () => {
       place: 'CM_hi\u00a0=\u00a08',
     });
     expect(failing.cause).toBe(
-      'At CM_hi\u00a0=\u00a08, cap fails: it is 9, and at most 8 is required.',
+      'At CM_hi\u00a0=\u00a08, cap fails: 9\u00a0/\u00a08\u00a0\u221213\u00a0%.',
     );
   });
 
@@ -664,8 +664,7 @@ describe('the search', () => {
       expect(c.knobs).toEqual({});
       expect(c.sheetVerdict).toBe('non-compliant');
       expect(c.cause).toBe(
-        'At share\u00a0=\u00a00.8, gbw-spec fails: it is 8\u00a0MHz, and at least 9\u00a0MHz is ' +
-          'required.',
+        'At share\u00a0=\u00a00.8, gbw-spec fails: 8\u00a0MHz\u00a0/\u00a09\u00a0MHz\u00a0\u221211\u00a0%.',
       );
       expect(c.budgetExhausted).toBe(false);
     });
@@ -688,7 +687,7 @@ describe('the search', () => {
         ],
       });
       const cause =
-        'At share\u00a0=\u00a00.8, tail fails: it is 0.152, and at least 0.155 is required.';
+        'At share\u00a0=\u00a00.8, tail fails: 0.152\u00a0/\u00a00.155\u00a0\u22122\u00a0%.';
       // It is the only miss, so the first larger current ends the step.
       const alone = at(tail, 5e6);
       expect(alone).toMatchObject({ verdict: 'did-not-close', budgetExhausted: false, cause });
@@ -713,7 +712,7 @@ describe('the search', () => {
       expect(c).toMatchObject({ verdict: 'did-not-close', limit: 'evaluations' });
       expect(c.cause).toBe(
         'The search stopped at its limit of 3 evaluations. At share\u00a0=\u00a00.8, ' +
-          'gbw-spec fails: it is 8\u00a0MHz, and at least 9\u00a0MHz is required. Raise its limit in the ' +
+          'gbw-spec fails: 8\u00a0MHz\u00a0/\u00a09\u00a0MHz\u00a0\u221211\u00a0%. Raise its limit in the ' +
           'solver settings.',
       );
     });
@@ -902,19 +901,18 @@ describe('the search', () => {
     expect(c.verdict).toBe('could-not-be-searched');
     expect(c.cause).toBe(
       "The sheet has no design choice with a range to search. With the sheet's own choices, " +
-        'impossible fails: it is 1\u00a0V, and at most 20\u00a0mV is required. Give a choice a range.',
+        'impossible fails: 1\u00a0V\u00a0/\u00a020\u00a0mV\u00a0\u22124900\u00a0%. Give a choice a range.',
     );
   });
 
-  // A miss smaller than the digits shown would read as two equal numbers.
-  it('adds the margin where both sides of a failing requirement print the same', () => {
+  // Two equal numbers would hide a miss that is smaller than the digits shown.
+  it('gives the margin where both sides of a failing requirement print the same', () => {
     const doc = valuesOnly({
       params: [{ name: 'A', owner: 'spec', value: 0.99998 }],
       checks: [{ id: 'c1', kind: 'critical', lhs: 'A', op: '>=', rhs: 1 }],
     });
     const c = pickTopology({}, { path: 'synthetic/near', doc }, table, undefined, {});
-    expect(c.cause).toContain('c1 fails: it is 1, and at least 1 is required. The margin is ');
-    expect(c.cause).toMatch(/The margin is \u22120\.002\u00a0%\./);
+    expect(c.cause).toContain('c1 fails: 1\u00a0/\u00a01\u00a0\u22120.002\u00a0%. ');
   });
 
   // A cell has room for one cause and one fix. A supply too low for the sheets gives the longest
@@ -924,12 +922,12 @@ describe('the search', () => {
     const single = at('otas/five-transistor-ota.json');
     expect(single.bindingCheck?.id).toBe('bias.voltage across iref');
     expect(single.cause).toMatch(
-      / voltage across iref of bias fails: it is \u2212110\.1\u00a0mV, and at least 0\u00a0V is required\. /,
+      / voltage across iref of bias fails: \u2212110\.1\u00a0mV\u00a0\/\u00a00\u00a0V\u00a0\u2212110\u00a0mV\. /,
     );
     const stack = at('multistage/fd-telescopic-ota.json');
     expect(stack.bindingCheck?.id).toBe('cbn.voltage across icb');
     expect(stack.cause).toMatch(
-      / voltage across icb of cbn fails: it is \u2212695\.1\u00a0mV, and at least 0\u00a0V is required\. /,
+      / voltage across icb of cbn fails: \u2212695\.1\u00a0mV\u00a0\/\u00a00\u00a0V\u00a0\u2212695\u00a0mV\. /,
     );
     for (const c of [single, stack, at('otas/folded-cascode-ota.json')]) {
       expect(c.cause!.length).toBeLessThan(280);
