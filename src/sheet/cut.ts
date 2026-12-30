@@ -148,6 +148,10 @@ const OPEN = 1e-6;
  *  over zero there. A sum that runs through zero is much closer to it in such a range. */
 const JUMP = 0.01;
 
+/** The part of a narrow range to which the place of a jump is cut. No slope is known across a jump, so each range there
+ *  has to be halved by itself, and a finer cut takes very many readings. */
+const AT_JUMP = 1 / 16;
+
 /** Fewer boxes than this are one place, where a solution is open. */
 const FEW = 64;
 
@@ -188,19 +192,22 @@ export function solutionsOf(problem: Problem, options: CutOptions): Solutions {
     // Groups are further apart than this, so a solution belongs to one of them.
     const place: Place = { boxes: group, around, margin: narrow / 2 };
     const byError = group.map((box) => cutter.at(box)).sort((a, b) => a.error - b.error);
-    /** Whether fewer than `count` parts of the group are left when it is cut further. */
-    const leavesFewer = (count: number): boolean => {
+    /** How many parts of the group are left when it is cut further, up to FEW. This many can be left too where not all
+     *  of it was tried. */
+    const leftIn = (): number => {
+      const width = byError[0].error > JUMP ? Math.max(finest, narrow * AT_JUMP) : finest;
       let left = 0;
       for (const { box } of byError) {
-        const finer = cutter.search(box, finest, { reads: most, left: count - left });
+        const finer = cutter.search(box, width, { reads: most, left: FEW - left });
         left += finer.left.length;
-        if (left >= count || !finer.isAll) return false;
+        if (!finer.isAll) return FEW;
       }
-      return true;
+      return left;
     };
     const inGroup = cutter.solutionsAlong(place, byError[0].values, finest);
     // There can be many others beside them where a sum has wide limits there, or where the sums hardly change.
-    if (inGroup.found.length && (inGroup.isSharp || leavesFewer(FEW))) {
+    const left = inGroup.found.length && inGroup.isSharp ? 0 : leftIn();
+    if (inGroup.found.length && left < FEW) {
       // Several solutions have the same ranges around them, so each one then gets a range of its own.
       const isOne = inGroup.found.length === 1;
       for (const { values, error } of inGroup.found)
@@ -210,8 +217,8 @@ export function solutionsOf(problem: Problem, options: CutOptions): Solutions {
     }
     // The sums can seem to be zero in a narrow range where there is no solution. What is still left of it is
     // neither shown to be one nor shown to be none.
-    else if (!leavesFewer(1)) {
-      const jumps = !inGroup.found.length && leavesFewer(FEW);
+    else if (left) {
+      const jumps = !inGroup.found.length && left < FEW;
       isAll = false;
       isJump ||= jumps;
       isAllButJumps &&= jumps && byError[0].error > JUMP;

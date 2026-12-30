@@ -12,6 +12,7 @@ import {
   conditionsOf,
   CUT,
   LEFT,
+  PROOF,
   type Conditions,
   type Known,
   type NoConditions,
@@ -291,7 +292,8 @@ function statedIn(circuit: Circuit): StatedCircuit {
     const by = conditionsAt(entries, nodes, limitsBy);
     if ('why' in by || (limitsBy === 'with-error' && !by.devices.every(showsError)))
       return undefined;
-    return isSomeLeft(by.withNotBelow([...overSources(new Set(nodes)), ...notBelow]), LEFT);
+    const options = limitsBy === 'with-error' ? PROOF : LEFT;
+    return isSomeLeft(by.withNotBelow([...overSources(new Set(nodes)), ...notBelow]), options);
   };
   const isOpenAt: StatedCircuit['isOpenAt'] = (nodes) => {
     if (!range?.open.size) return false;
@@ -414,7 +416,7 @@ function statedIn(circuit: Circuit): StatedCircuit {
         proof: { hasOutside: true, hasError: false },
       });
       if ('why' in by) return [];
-      const { found, isAll } = solutionsOf(by.problem, CUT);
+      const { found, isAll } = solutionsOf(by.problem, { ...CUT, most: LEFT.most });
       const [point, other] = isAll ? found : [];
       return point && !other ? [{ input: v, output: by.valueAt(output, point.values)! }] : [];
     };

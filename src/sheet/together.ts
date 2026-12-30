@@ -7,7 +7,7 @@ import { reachOf } from '../lookup';
 import type { OutsideTable } from '../types';
 import { turnedAt } from './against';
 import { asStated, type Circuit } from './circuit';
-import { conditionsOf, countedAs, CUT, WIDTHS, type NoConditions } from './conditions';
+import { conditionsOf, countedAs, CUT, PROOF, SOME, WIDTHS, type NoConditions } from './conditions';
 import { firstVdsOf, largestIn } from './currentspan';
 import { partsLeft, solutionsOf, type Box, type CutOptions } from './cut';
 import { boundsIn } from './directions';
@@ -186,12 +186,7 @@ export function valuesTogether(
   return out;
 }
 
-/** The width to which the ranges are cut for a proof. The error of a table moves a voltage by about as much. */
-const PROOF: Pick<CutOptions, 'narrow' | 'most'> = { narrow: 1e-3, most: 400_000 };
-
-/** The most places that a proof reads. The first ones can be on the end of a table. */
-const SOME = 8;
-/** The same where one place of another kind among them counts. */
+/** The most places that a proof reads where one place of another kind among them counts. */
 const MANY = 64;
 
 /**

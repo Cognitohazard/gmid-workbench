@@ -148,6 +148,11 @@ const CURRENTS: Range = [1e-40, 1e6];
 export const CUT: CutOptions = { narrow: 20e-6, finest: 1e-8, most: 400_000 };
 /** The same where it is only asked whether some place is left. */
 export const LEFT = { narrow: CUT.narrow, most: 100_000 };
+/** The same for a proof that takes in the error of the tables. This error moves a voltage by about 1 mV. */
+export const PROOF = { narrow: 1e-3, most: 400_000 };
+/** The most places that are read where it is only asked whether some place is left. The first ones can be on the end of
+ *  a table. */
+export const SOME = 8;
 
 /** A coefficient below this part of the largest one of its row is what rounding leaves of zero. */
 const ROUNDING = 1e-9;

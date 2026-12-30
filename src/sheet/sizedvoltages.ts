@@ -15,6 +15,7 @@ import {
   CUT,
   isVoltageIn,
   LEFT,
+  SOME,
   type ConditionDevice,
   type Conditions,
   type Known,
@@ -49,9 +50,6 @@ type Carries = NonNullable<Known['carries']>;
 
 /** The limits of the currents on the tables as they are. */
 type TableLimits = Exclude<LimitsBy, 'with-error'>;
-
-/** The most places that are read where it is only asked whether some place is left. The first ones can be on the end of a table. */
-const SOME = 8;
 
 /** The operating points of a sheet with the searched voltages that they give. */
 export interface SizedVoltages {
