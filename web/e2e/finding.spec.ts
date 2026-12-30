@@ -5,19 +5,19 @@ import { copyResults, loadDemo, loadSheetFile, onDesign, openList } from './help
 // same values at the transistor, and the list behind "why".
 
 /** A source follower on an ideal current source. */
-const follower = (vdd: number) => ({
+const follower = (vdd: number, input = 0.3) => ({
   formatVersion: 3,
   title: 'A source follower',
   ports: ['vdd', 'in'],
-  imposed: { vdd, in: 0.3 },
+  imposed: { vdd, in: input },
   transistors: [{ name: 'M1', type: 'n', d: 'vdd', g: 'in', s: 's', b: 'gnd', L: 5e-7, gm_id: 12 }],
   elements: [{ name: 'ib', kind: 'I', between: ['s', 'gnd'], value: 2e-5 }],
 });
 
-async function opened(page: Page, vdd: number) {
+async function opened(page: Page, vdd: number, input?: number) {
   await page.goto('/');
   await loadDemo(page);
-  await loadSheetFile(page, follower(vdd));
+  await loadSheetFile(page, follower(vdd, input));
   return onDesign(page);
 }
 
@@ -113,10 +113,87 @@ test('a search that a table ends has no hint about the circuit, and the bar show
 }) => {
   // The table ends at a V_DS of 1.2 V.
   const { line, panel } = await opened(page, 1.8);
-  await expect(line).toContainText('Undetermined at tt · no value found for V(s)');
-  await expect(line).not.toContainText(/raise/i);
+  await expect(line.locator('[data-finding-values]')).toHaveText(
+    /^\?\sVGS of M1\s−300\smV\s\/\s\d+\smV\s−\d+\smV\sat\sV\(s\) = 600\smV$/,
+  );
+  await expect(line.locator('[data-finding-hint]')).toHaveCount(0);
   const bar = panel.locator('[data-searched-bar]');
   await expect(bar.locator('[data-beyond]')).toHaveCount(0);
   await expect(bar.getByRole('img')).toHaveAccessibleName(/^The tool found no V\(s\)/);
   await expect(bar.locator('[data-span="open"]')).not.toHaveCount(0);
+});
+
+test('a transistor that a search takes outside its table names the end of the table, and leads to the files', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // V(s) is about 210 mV, and the table ends at a V_DS of 1.2 V.
+  const { line, panel, row } = await opened(page, 1.6, 0.9);
+  await expect(line).toContainText('Undetermined at tt');
+  const past = String.raw`over 1\.2\sV, the end of its table`;
+  await expect(line.locator('[data-finding-values]')).toHaveText(
+    new RegExp(`^\\?\\sVDS of M1\\s${past}$`),
+  );
+  const hint = line.locator('[data-finding-hint]');
+  await expect(hint).toHaveText(/^load a table to VDS = 1\.6\sV$/);
+  // The bar shows the part that the table does not hold. The row has no bar, so its mark names that part.
+  await expect(panel.locator('[data-searched-bar] [data-span="open"]')).not.toHaveCount(0);
+  await expect(row('transistors.0').locator('[data-finding-row]')).toHaveText(
+    new RegExp(`VDS\\s${past}, with\\sV\\(s\\) below 0\\.4\\sV$`),
+  );
+  await expect(panel.locator('.banner')).toHaveCount(0);
+
+  await copyResults(panel);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+    /# reason: V_DS of M1 over 1\.2 V, the end of its table, with V\(s\) below 0\.4 V · load a table to V_DS = 1\.6 V/,
+  );
+
+  await hint.getByRole('button', { name: 'load a table' }).click();
+  await expect(page.getByRole('menu', { name: 'Load tables' })).toBeVisible();
+});
+
+test('a corner that takes a transistor outside its table has its name in the mark, beside the numbers of the design point', async ({
+  page,
+}) => {
+  const { line, row, type } = await opened(page, 1.1, 0.9);
+  await expect(line).toContainText('Compliant at tt');
+  await row('imposed.vdd').getByRole('button', { name: '+ range' }).click();
+  await type('Highest V(vdd)', '1.6');
+  await expect(line).toContainText('Undetermined at V(vdd) = 1.6 V');
+  await expect(row('transistors.0').locator('[data-finding-row]')).toHaveText(
+    /VDS\sover 1\.2\sV, the end of its table, with\sV\(s\) below 0\.4\sV, at\sV\(vdd\)\s=\s1\.6\sV$/,
+  );
+});
+
+test('each transistor outside its table has a mark at its row, except where its field tells it', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const at = (name: string, d: string, more: object = {}) => ({
+    ...{ name, type: 'n', d, g: `g${name}`, s: 'gnd', b: 'gnd' },
+    ...{ L: 5e-7, gm_id: 12, id: 2e-5, ...more },
+  });
+  const names = ['M1', 'M2', 'M3'];
+  await loadSheetFile(page, {
+    formatVersion: 3,
+    title: 'Three transistors at typed voltages',
+    ports: ['a', 'b', ...names.map((x) => `g${x}`)],
+    imposed: { a: 1.6, b: 2, ...Object.fromEntries(names.map((x) => [`g${x}`, 'find'])) },
+    transistors: [at('M1', 'a'), at('M2', 'b'), at('M3', 'b', { gm_id: 40 })],
+  });
+  const { line, panel, row, type } = await onDesign(page);
+  await expect(line).toContainText('1 to correct: gm/ID of M3');
+  const marks = panel.locator('[data-finding-row]');
+  await expect(marks).toHaveText([
+    /VDS\s1\.6\sV\s\/\s1\.2\sV, the end of its table$/,
+    /VDS\s2\sV\s\/\s1\.2\sV, the end of its table$/,
+  ]);
+  await expect(row('transistors.2').locator('[data-finding-row]')).toHaveCount(0);
+  await expect(panel.locator('.banner')).toHaveCount(0);
+
+  await type('gm/ID of M3', '12');
+  await expect(line.locator('[data-finding-values]')).toHaveText(/VDS of M1\s1\.6\sV/);
+  await expect(marks).toHaveCount(3);
 });

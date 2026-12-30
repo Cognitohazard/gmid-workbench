@@ -579,7 +579,7 @@ describe('common-source stages with resistor loads and typed widths', () => {
     expect(two.values['V(o1)']).toBeCloseTo(one.values['V(o1)'], 9);
     expect(two.values['V(o2)']).toBeUndefined();
     expect(two.warnings.find((w) => w.severity === 'error')!.message).toMatch(
-      /^Transistor M2 asks for a gate-source voltage of 1.22\sV. The table holds/,
+      /^V_GS of M2 1\.22\sV\s\/\s1\.2\sV, the end of its table\./,
     );
   });
 

@@ -22,7 +22,7 @@ import {
   describe as describeItem,
   briefLine,
   capitalized,
-  leadFinding,
+  findingsOf,
   briefOf,
   MIN_WIDTH_CHECK_ID,
   REGION_CHECK_ID,
@@ -301,11 +301,12 @@ export function resultWords(o: {
         if (isDefaultRegion(item.cause)) origins.push(...defaultRegionText(item, item.cause));
         continue;
       }
-      const text = findingLines(describeItem(item, [], { end: f.end }));
-      // An item of a transistor or of a block is told in full at the row of that part. Here it is named
-      // once: by the verdict line where that line names it, else by the first line of its own text, whose
+      const found = describeItem(item, [], { end: f.end });
+      const text = findingLines(found);
+      // An item of a transistor or of a block without values is told in full at the row of that part. Here it is
+      // named once: by the verdict line where that line names it, else by the first line of its own text, whose
       // name links to the row.
-      if (isOfPart(f) && !parentSaysWhy(f)) {
+      if (isOfPart(f) && !parentSaysWhy(f) && !found.brief) {
         if (!names(f) && text.length) lines.push({ line: text[0] });
         if (item.status === 'failed' && isDefaultRegion(item.cause))
           origins.push(...defaultRegionText(item, item.cause));
@@ -381,7 +382,7 @@ export function resultWords(o: {
   /** The reason in one line, for a place beside other values: the values of the finding where it has them. */
   const shortReason = (r: ConditionRun, pt: CompliancePoint): Line | undefined => {
     const [first] = ownLines(r, pt);
-    const brief = first && pt.verdict && leadFinding(pt.verdict)?.text.brief;
+    const brief = first && pt.verdict && findingsOf(pt.verdict)[0]?.text.brief;
     return brief ? briefLine(brief) : first;
   };
   /** The core's text for a point of a run. */

@@ -17,6 +17,7 @@
     checkMarginText,
     paramLabelOf,
     lineText,
+    LOAD_TABLE,
   } from '@gmid/mostab-core';
   import type { Calculation } from './calculationHost.svelte';
   import CheckName from './CheckName.svelte';
@@ -24,7 +25,7 @@
   import ErrorReason from './ErrorReason.svelte';
   import { describeBinding } from './families';
   import type { FileHost } from './fileHost.svelte';
-  import { clauseOf } from './finding';
+  import { aroundLoad, clauseOf } from './finding';
   import FindingWhy from './FindingWhy.svelte';
   import { MARKS } from './filerows';
   import { CONTROL_HELP, NOT_YET } from './help';
@@ -168,15 +169,28 @@
     >{/if}
 {/snippet}
 
-<!-- The finding that the verdict rests on: its values, what to change, and the list behind it. -->
+<!-- The finding that the verdict rests on: its values, what to change, and the list behind it. The bar shows the part
+     of the range that the finding is about. -->
 {#snippet foundValues(isMarked = true)}{#if finding?.text.brief}{@const [look, glyph] =
-      finding.mark}
+      finding.mark}{@const { with: part, ...brief } = finding.text.brief}
     <span class="lv" data-finding-values
       >{#if isMarked}<span class="g {look}" aria-hidden="true">{glyph}</span>{/if}
-      <BriefValues brief={finding.text.brief} isProved={look === 'fail'} {words} {links} /></span
+      <BriefValues
+        brief={finding.text.searched || !part ? brief : { ...brief, with: part }}
+        isProved={look === 'fail'}
+        {words}
+        {links}
+      /></span
     >{/if}{/snippet}
-{#snippet foundHint()}{#if finding?.text.fix && !nearHint}<span class="lv" data-finding-hint
-      ><ItemLine line={clauseOf(finding.text.fix)} {links} /></span
+{#snippet foundHint()}{#if finding?.text.fix && !nearHint}{@const hint = clauseOf(
+      finding.text.fix,
+    )}{@const around = aroundLoad(hint)}<span class="lv" data-finding-hint
+      >{#if around}<ItemLine line={around[0]} {links} /><button
+          type="button"
+          class="lact"
+          onclick={onLoad}
+          data-load-further>{LOAD_TABLE}</button
+        ><ItemLine line={around[1]} {links} />{:else}<ItemLine line={hint} {links} />{/if}</span
     >{/if}{/snippet}
 {#snippet foundWhy()}{#if finding?.text.why}<span class="lv" data-finding-why
       ><FindingWhy why={finding.text.why} {links} /></span

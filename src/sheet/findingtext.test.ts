@@ -17,6 +17,7 @@ import {
   fixOf,
   lineText,
   standardProblems,
+  textOf,
   verdictReason,
   verdictText,
 } from './describe';
@@ -29,7 +30,7 @@ import {
   rangeText,
   residualText,
 } from './quantity';
-import { incompleteOn, type Item, pathOfItem } from './states';
+import { incompleteOn, type Item, pathOfItem, type SearchData } from './states';
 import { stands, type SheetResult } from './types';
 
 /** How an advice line opens: the verbs the finding texts advise a change with. */
@@ -211,8 +212,23 @@ describe('the fix a finding names', () => {
     expect(seen.size).toBeGreaterThan(0);
   });
 
+  it('has each line of its text in the line of values or in the list behind it', () => {
+    let count = 0;
+    for (const { what, res } of runs())
+      for (const { where, items } of lists(res))
+        for (const item of items) {
+          const { brief, why, bodyLines } = describeItem(item, [], { list: items, design: res });
+          if (!why) continue;
+          count++;
+          const shown = [...(brief ? [briefLine(brief)] : []), why.sentence, ...(why.notes ?? [])];
+          const texts = shown.map((l) => lineText(l).replace(/\.$/, ''));
+          for (const l of bodyLines)
+            expect(texts, `${what}, ${where}: ${item.name}`).toContain(l.replace(/\.$/, ''));
+        }
+    expect(count).toBeGreaterThan(0);
+  });
+
   it('gives the text without its advice where it names the fix, so the fix reads once', () => {
-    let advised = 0;
     for (const { what, res } of runs())
       for (const { where, items } of lists(res))
         for (const item of items) {
@@ -227,14 +243,20 @@ describe('the fix a finding names', () => {
           // Nor any line that advises a change, which would read beside the fix a second time.
           for (const l of f.bodyLines)
             expect(l, `${what}, ${where}: ${item.name}`).not.toMatch(ADVISES);
-          if (f.bodyLines.length < f.lines.length) advised++;
           // A reader's lines end on the fix, which they give once.
           const shown = findingLines(f).map(lineText);
           expect(shown[shown.length - 1]).toBe(f.fixText);
           expect(shown.filter((l) => l === f.fixText)).toHaveLength(1);
         }
-    // The switch has a finding whose text carries its own advice.
-    expect(advised).toBeGreaterThan(0);
+    // A search that reached its limit has a text that carries its own advice.
+    const member = { path: [], unknown: 'V(x)' } as unknown as SearchData;
+    const limited = textOf({
+      kind: 'limit',
+      data: { members: [member], limit: 'evaluations', count: 2000 },
+    });
+    expect(limited.lines).toHaveLength(2);
+    expect(limited.bodyLines).toEqual(limited.lines.slice(0, 1));
+    expect(limited.fixText).toBe(limited.lines[1]);
   });
 });
 
@@ -269,9 +291,9 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
   const failed = (kind: string, name: string) => (i: Item) =>
     i.status === 'failed' && i.cause.kind === kind && i.name === name;
 
-  it('a given the table does not reach: change the given, or load a table that reaches it', () => {
+  it('a voltage that the table does not reach: load a table that reaches it', () => {
     expect(fixOfItem(run('stages/sampling-switch.json'), failed('outside-table', 'sw'))).toBe(
-      'Change the voltage of node out or of node in, or load a table of transistor sw that holds a drain-source voltage of 50\u00a0mV.',
+      'Load a table to V_DS = 50\u00a0mV.',
     );
   });
 
@@ -279,7 +301,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     // The tail transistor is outside its table too, at the low end. The input voltage does not read it.
     expect(
       fixOfItem(run('multistage/fd-telescopic-ota.json'), failed('no-crossing', 'V(tail)')),
-    ).toBe('Load a table of transistor in that holds drain-source voltages below 0.3\u00a0V.');
+    ).toBe('Load a table to V_DS = 0\u00a0V.');
   });
 
   it('a set whose members read each other: the simplification that finds them apart', () => {
@@ -366,7 +388,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
       (i) => i.status === 'withheld' && i.on.some((r) => r.name === 'V(tail)'),
     );
     expect(describeItem(withheld, [], { list: items }).fixText).toBe(
-      'Load a table of transistor in that holds drain-source voltages below 0.3\u00a0V.',
+      'Load a table to V_DS = 0\u00a0V.',
     );
     // Without the list it reads, a withheld item names no fix rather than a guess.
     expect(describeItem(withheld).fix).toBeUndefined();
@@ -416,7 +438,7 @@ describe('a check that reads a value the run did not find', () => {
   it('does not call a declared name undefined, and says so of a name nothing declares', () => {
     const messages = res.warnings.map((w) => w.message);
     // The search says that it was not found, and nothing that reads it is a finding of its own.
-    expect(messages.filter((m) => m.startsWith('The tool found no V(tail) '))).toHaveLength(1);
+    expect(messages.filter((m) => m.includes('The tool found no V(tail) '))).toHaveLength(1);
     expect(messages.some((m) => m.includes('Av') || m.includes('gm_pair'))).toBe(false);
     expect(messages.some((m) => /not define/.test(m))).toBe(false);
     const typo = runSheet(bogus, table);
@@ -481,7 +503,7 @@ describe('the verdict over a block that cannot be read', () => {
     };
     const unread = run('M1.gds/M1.gm*x');
     expect(unread.x.status).toBe('failed');
-    expect(unread.text).toContain('transistor M1');
+    expect(unread.text).toMatch(/V_DS of M1 .*, the end of its table/);
     expect(unread.text).not.toMatch(/p-channel|M2/);
     const read = run('M1.gds/M1.gm*x + 0*M2.gm');
     expect(read.x).toMatchObject({

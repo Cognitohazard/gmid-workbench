@@ -370,8 +370,13 @@
     const row = rowOfItem(ref);
     return row === undefined ? undefined : () => void goToField(row);
   };
-  /** The transistor that the finding of the verdict line is about. */
-  const foundRow = $derived(verdict.finding?.text.brief?.row);
+  /** The findings about one transistor, each for the row of that transistor. */
+  const foundRows = $derived(
+    verdict.findings.flatMap((found, k) => {
+      const row = found.text.brief?.row;
+      return row ? [{ device: row.device, k }] : [];
+    }),
+  );
   /** What the names in a line of an item text are here, and where they lead. */
   const links: ItemLinks = { labelOf, openItem, openCheck: (id) => openCheck(id) };
   /** Brings a field of a sheet file into view and puts the cursor in it. A mistake without a field
@@ -838,8 +843,8 @@
   />
 {/snippet}
 
-{#snippet foundValues(isOwn: boolean)}
-  {@const { mark, text, where } = verdict.finding!}
+{#snippet foundValues(k: number, isOwn: boolean)}
+  {@const { mark, text, where } = verdict.findings[k]}
   {@const { row, ...brief } = text.brief!}
   {@const [look, glyph, says] = mark}
   <span class="g {look}" role="img" aria-label={says}>{glyph}</span>
@@ -848,7 +853,7 @@
     isProved={look === 'fail'}
     {words}
     {links}
-  />{brief.at && where ? `,${where}` : where}
+  />{where && (brief.at || brief.with || brief.limitIs) ? `,${where}` : where}
 {/snippet}
 
 {#snippet errorsHere()}{@render errorLine('here')}{/snippet}
@@ -1108,7 +1113,7 @@
           searched={searchedNote}
           {hintHtmlOf}
           {hints}
-          finding={foundRow && { device: foundRow.device, values: foundValues }}
+          findings={{ rows: foundRows, values: foundValues }}
           onFeedback={openFeedback}
           isWaiting={waiting}
         />

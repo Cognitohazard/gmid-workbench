@@ -528,7 +528,9 @@ describe('a switch that is off', () => {
     const file = circuit({ in: 0.1, ck: 0.6 }, [sw('M1', 'n', 'out ck in gnd')]);
     const res = run(file, { n: late, p: late });
     expect(transistorAt(res, 'M1').sizing?.off).toBeUndefined();
-    expect(reasonOf(res)[0]).toBe('Transistor M1 is outside its table.');
+    expect(reasonOf(res)[0].replaceAll('\u00a0', ' ')).toBe(
+      'V_GS of M1 500 mV / 600 mV, the start of its table.',
+    );
   });
 
   it('is no part of the circuit beside a switch that conducts', () => {

@@ -10,8 +10,10 @@ import { UNIT_SPACE } from '../../units';
 import { Calculation } from '../calculate';
 import type { DeviceResolver } from '../circuit';
 import {
+  briefLine,
   describe as textOf,
   findingLines,
+  findingsOf,
   lineText,
   standardProblems,
   verdictReason,
@@ -416,16 +418,16 @@ describe('the mark', () => {
     const known = at({ out: 0.45, ref: 0.6 });
     expect(known).toEqual(
       expect.arrayContaining([
-        'With its current from node out to node in, transistor M1 needs a source-body voltage of −50 mV.',
-        'Its table starts at 0 V.',
-        'Connect the body of transistor M1 to another node, or load a table of it that reaches −50 mV.',
+        'V_SB of M1 −50 mV / 0 V, the start of its table.',
+        'The current flows from node out to node in.',
+        'Connect the body of M1 to another node, or load a table to V_SB = −50 mV.',
       ]),
     );
     const searched = at({ ref: 0.6 });
     expect(searched).toEqual(
       expect.arrayContaining([
-        'Above 0.4 V, V_SB of transistor M1 is below 0 V, and its table starts there.',
-        'Connect the body of transistor M1 to another node, or load a table of it that goes below 0 V.',
+        'V_SB of M1 below 0 V, the start of its table, with V(out) above 0.4 V.',
+        'Connect the body of M1 to another node, or load a table that goes below V_SB = 0 V.',
       ]),
     );
     for (const line of [...known, ...searched]) expect(standardProblems(line)).toEqual([]);
@@ -620,7 +622,7 @@ describe('the note at a transistor', () => {
     ]);
     const [first, second, fix] = reasonOf(read(file(plainly))).slice(-3);
     expect(first).toMatch(
-      /^V_DS of transistor M1 is −[\d.]+ m?V, so its current flows from node out to node x\.$/,
+      /^V_DS of M1 is −[\d.]+ m?V, so the current flows from node out to node x\.$/,
     );
     expect([second, fix]).toEqual([
       'The sheet draws it the other way.',
@@ -629,7 +631,7 @@ describe('the note at a transistor', () => {
     // One that has to be saturated is no switch, so a voltage is wrong and not its drawing.
     const saturated = file({ ...plainly, region: undefined });
     expect(notesOf(saturated)).toEqual([]);
-    expect(reasonOf(read(saturated)).join(' ')).toContain('Change the voltage of node x');
+    expect(reasonOf(read(saturated)).join(' ')).toContain('Change V(x) or V(out).');
     const marked = read(file({}));
     expect(verdictOf(marked)).toBe('compliant');
     expect(sizeOf(marked).id).toBeLessThan(0);
@@ -712,18 +714,25 @@ describe('the note at a transistor', () => {
     expect(notesOf(file)).toEqual([['M1 out in', says, 'mark']]);
   });
 
-  it('says what a marked transistor needs with its body on one end', () => {
-    const says = (needs: string, reaches: string) =>
-      `With its current from out to in, M1 needs a V_SB ${needs}. Its table starts at 0 V. ` +
-      `Connect the body to another node, or load a table that ${reaches}.`;
+  it('leaves a marked transistor with its body on one end to the mark at its row', () => {
     const switches = [sw('M1', 'n', 'in ck out out')];
-    expect(notesOf(circuit({ in: 0.45, ck: VDD, out: 0.5 }, switches))).toEqual([
-      ['M1 out in', says('of −50 mV', 'reaches −50 mV')],
-    ]);
     const elements = [HOLD, part('R', 'R1', 'out', 'ref', 1e4)];
-    expect(notesOf(circuit(IN, switches, { elements }))).toEqual([
-      ['M1 out in', says('below 0 V', 'goes below 0 V')],
-    ]);
+    const typed = circuit({ in: 0.45, ck: VDD, out: 0.5 }, switches);
+    for (const [file, line] of [
+      [typed, 'V_SB −50 mV / 0 V, the start of its table'],
+      [
+        circuit(IN, switches, { elements }),
+        'V_SB below 0 V, the start of its table, with V(out) above 0.45 V',
+      ],
+    ] as const) {
+      const [{ text }] = findingsOf(read(file).verdict!);
+      const { row, ...brief } = text.brief!;
+      expect(row?.device).toBe('M1');
+      expect(lineText(briefLine({ ...brief, name: row!.name })).replaceAll('\u00a0', ' ')).toBe(
+        line,
+      );
+      expect(notesOf(file)).toEqual([]);
+    }
   });
 
   it('has the reason that a transistor has no size, or only says what was not tried', () => {
@@ -736,7 +745,6 @@ describe('the note at a transistor', () => {
       circuit({ in: 0.45, ck: VDD, ...levels }, [sw('M1', 'n', nodes, over)]);
     const known = { out: 0.5 };
     expect(reasons(at(known, plainly))).toEqual([['M1', true]]);
-    expect(reasons(at(known, {}, 'in ck out out'))).toEqual([['M1', true]]);
     const typed = { ...plainly, W: undefined, id: -1e-5, region: 'none' };
     expect(reasons(at(known, typed))).toEqual([['M1', true]]);
     const meeting = ['in ck out gnd', 'ref ck out gnd'].map((x, i) =>

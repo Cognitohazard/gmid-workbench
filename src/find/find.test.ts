@@ -1196,7 +1196,7 @@ describe('the feasible range of a choice', () => {
     expect(ends?.map((e) => e.at)).toEqual([0.2001, 1]);
     const why = ends!.map((e) => e.by?.reason?.map(lineText).join(' '));
     expect(why[0]).toContain('Transistor M1 cannot be sized, because its drain current is 0 A.');
-    expect(why[1]).toMatch(/drain-source voltage of 1\.0/);
+    expect(why[1]).toMatch(/^V_DS of M1 1\.0\d*\sV\s\/\s1\sV, the end of its table\./);
   });
 
   it('is found where it is one value wide and no tried value is in it', () => {

@@ -1,10 +1,11 @@
 <script lang="ts" module>
   import type { Snippet } from 'svelte';
 
-  /** The finding that the verdict rests on, where it is about a transistor. */
-  export interface TransistorFinding {
-    readonly device: string;
-    readonly values: Snippet<[isOwn: boolean]>;
+  /** The findings that the verdict rests on and that are about one transistor. `values` shows the one with the number
+   *  `k`. */
+  export interface TransistorFindings {
+    readonly rows: readonly { readonly device: string; readonly k: number }[];
+    readonly values: Snippet<[k: number, isOwn: boolean]>;
   }
 </script>
 
@@ -19,21 +20,25 @@
   let {
     part,
     values,
-    finding,
+    findings,
   }: {
     /** The transistor or the block of the row. */
     part: string;
     values: Pick<FileValues, 'offIn' | 'missesOf'>;
-    /** It has its mark at the row of its transistor, or of the block around it, which then names the transistor. */
-    finding?: TransistorFinding;
+    /** Each has its mark at the row of its transistor, or of the block around it, which then names the transistor. */
+    findings: TransistorFindings;
   } = $props();
+
+  const own = $derived(
+    findings.rows.filter(({ device }) => device === part || device.startsWith(part + PATH_SEP)),
+  );
 </script>
 
-{#if finding && (finding.device === part || finding.device.startsWith(part + PATH_SEP))}
-  <p class="miss" data-finding-row={finding.device}>
-    {@render finding.values(finding.device === part)}
+{#each own as { device, k } (k)}
+  <p class="miss" data-finding-row={device}>
+    {@render findings.values(k, device === part)}
   </p>
-{/if}
+{/each}
 {#each values.offIn(part) as says (says)}
   <p class="off" data-switch-off>{says}</p>
 {/each}

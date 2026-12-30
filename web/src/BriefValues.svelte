@@ -54,7 +54,8 @@
       >{` ±\u00a0${brief.error}`}</span
     >{/if}</span
 >{#if brief.limitIs}, {brief.limitIs}{/if}{#if brief.at}&#32;at
-  <span class="place"><ItemLine line={brief.at} {links} /></span>{/if}{#if isAdvisory}, advisory{/if}
+  <span class="place"><ItemLine line={brief.at} {links} /></span>{/if}{#if brief.with}, with
+  <span class="place"><ItemLine line={brief.with} {links} /></span>{/if}{#if isAdvisory}, advisory{/if}
 
 <style>
   /* A value stays beside its limit, and a voltage beside its node. */

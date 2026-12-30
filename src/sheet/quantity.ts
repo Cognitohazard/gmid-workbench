@@ -44,6 +44,17 @@ export const numberText = (v: number, unit: string | undefined, digits = 4): str
       : formatQuantity(v, spellUnit(unit), digits),
   );
 
+/** Two numbers that a reader compares, with the digits that keep them apart, and with at least `digits`. */
+export function apartTexts(
+  a: number,
+  b: number,
+  digits: number,
+  write: (v: number, digits: number) => string,
+): [string, string] {
+  while (a !== b && digits < 15 && write(a, digits) === write(b, digits)) digits++;
+  return [write(a, digits), write(b, digits)];
+}
+
 /** `x` with one more digit where three read it the same as `from`: an end the search stepped in
  *  from by less than the rounding. Four at most, which the message standard allows. */
 export const apartText = (x: number, from: number, unit?: string): string => {
@@ -216,10 +227,11 @@ export function typedTexts({ lhs, rhs, unit }: { lhs: number; rhs: number; unit?
   value: string;
   typed: string;
 } {
-  let digits = 4;
-  const typed = numberText(rhs, unit, digits);
-  while (digits < 15 && numberText(lhs, unit, digits) === typed) digits++;
-  return { value: numberText(lhs, unit, digits), typed };
+  const typed = numberText(rhs, unit);
+  const [value] = apartTexts(lhs, rhs, 4, (v, digits) =>
+    v === rhs ? typed : numberText(v, unit, digits),
+  );
+  return { value, typed };
 }
 
 /** The two as a reader sees them, `+0.4 %` and `1.1 %`, or `+4 mV` and `6 mV` for the headroom of a
