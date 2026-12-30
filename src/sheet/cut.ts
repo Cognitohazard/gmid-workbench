@@ -244,7 +244,9 @@ export function partsLeft(
   { narrow, most }: Pick<CutOptions, 'narrow' | 'most'>,
   count: number,
 ): { readonly parts: readonly Box[]; readonly isAll: boolean } {
-  const cutter = new Cutter(problem);
+  // Many narrow ranges of one stage can be left here, and the next stage would be tried in each of them. So all values
+  // that can be found are one stage, and what nothing sets comes after them.
+  const cutter = new Cutter({ ...problem, stages: [problem.stages?.flat() ?? []] });
   const { left, isAll } = cutter.search(cutter.whole(), narrow, { reads: most, left: count });
   return { parts: left, isAll };
 }
