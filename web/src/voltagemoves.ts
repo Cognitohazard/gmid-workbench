@@ -5,11 +5,11 @@ import { PATH_SEP, REGION_CHECK_ID, UNIT_SPACE, type SheetSensitivity } from '@g
 export interface Move {
   /** The name of the choice in the sheet. */
   readonly param: string;
-  /** What it adds to the headroom where it rises by 1 %, or where a length rises to `next` [V]. */
+  /** What it adds to the headroom where it rises by 1 %, or where a length goes to `next` [V]. */
   readonly volts: number;
   /** Whether that is for 1 % less, because the choice is at the high end of its range. */
   readonly falls?: true;
-  /** For a length, the next one that its tables store [m]. */
+  /** For a length, the next longer one that its tables store, or the next shorter one where none is longer [m]. */
   readonly next?: number;
 }
 
@@ -36,20 +36,14 @@ export function movesOf(
 ): Move[] {
   const id = `${transistor}${PATH_SEP}${REGION_CHECK_ID}`;
   return rows
-    .flatMap(({ param, more, checks }): Move[] => {
+    .flatMap(({ param, more, less, checks }): Move[] => {
       const change = checks.find((c) => c.id === id);
-      if (!change) return [];
-      const falls = !isLength(param) && more?.to === 'range';
-      const volts = change[falls ? 'less' : 'more'].delta;
+      const falls = typeof more?.to === 'string';
+      const volts = change?.[falls ? 'less' : 'more'].delta ?? NaN;
       if (!Number.isFinite(volts) || !Number(digits(volts))) return [];
-      const next = isLength(param) ? more?.to : undefined;
-      return [
-        {
-          ...{ param, volts },
-          ...(falls ? { falls } : {}),
-          ...(typeof next === 'number' ? { next } : {}),
-        },
-      ];
+      const next = (falls ? less : more)?.to;
+      if (isLength(param) && typeof next === 'number') return [{ param, volts, next }];
+      return [{ param, volts, ...(falls ? { falls } : {}) }];
     })
     .sort(
       (a, b) =>

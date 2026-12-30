@@ -11,10 +11,11 @@ const isLength = (param: string): boolean => param.startsWith('L_');
 const row = (
   param: string,
   moves: Record<string, readonly [more: number, less: number]>,
-  to: SheetSensitivity['more'] = { to: 1.01 },
+  more: SheetSensitivity['more'] = { to: 1.01 },
+  less: SheetSensitivity['less'] = { to: 0.99 },
 ): SheetSensitivity =>
   ({
-    ...{ param, more: to },
+    ...{ param, more, less },
     checks: Object.entries(moves).map(([id, [more, less]]) => ({
       ...{ id, more: { delta: more }, less: { delta: less } },
     })),
@@ -42,17 +43,18 @@ describe('the choices that move a headroom', () => {
     expect(movesOf(rows, 'M5', isLength)).toEqual([{ param: 'V_cm', volts: -8e-3, falls: true }]);
   });
 
-  it('are followed by the lengths, with their change at the next length of the table', () => {
+  it('are followed by the lengths, at the next longer one, or at the next shorter one where none is longer', () => {
     const rows = [
       row('L_a', { 'M5.region': [0.002, -0.004] }, { to: 1.4e-6 }),
       row('L_b', { 'M5.region': [-0.03, 0.02] }, { to: 2e-6 }),
-      row('L_c', { 'M5.region': [NaN, 0.01] }, { to: 'table' }),
+      row('L_c', { 'M5.region': [NaN, 0.01] }, { to: 'table' }, { to: 1e-6 }),
       row('L_d', { 'M5.region': [1e-6, -1e-6] }, { to: 2e-6 }),
       row('gm_id', { 'M5.region': [-0.002, 0.002] }),
     ];
     expect(movesOf(rows, 'M5', isLength)).toEqual([
       { param: 'gm_id', volts: -0.002 },
       { param: 'L_b', volts: -0.03, next: 2e-6 },
+      { param: 'L_c', volts: 0.01, next: 1e-6 },
       { param: 'L_a', volts: 0.002, next: 1.4e-6 },
     ]);
   });

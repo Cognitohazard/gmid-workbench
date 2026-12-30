@@ -1332,9 +1332,10 @@ point than it needs. A point where the headroom of a transistor is not known is 
 `not calculated at 0.95 V`. The verdict line under the title takes its headroom from the same function.
 
 **A click on a transistor shows what moves its headroom.** Each choice stands there as its own field, with the
-change under `if it rises 1 %`. The lengths follow under `if L rises to the next length`, and each one names
+change under `if it rises 1 %`. The lengths follow under `if L goes to the next length`, and each one names
 that length, as in `at 1.4 µm +2.31 mV`. A choice at the high end of its range can't rise, so it has the change for 1 %
-less, as in `1 % less −8.00 mV`. In both groups the largest change comes first. Three choices of each
+less, as in `1 % less −8.00 mV`. In the same way, a length that has no longer one has the change at the next shorter
+one. In both groups the largest change comes first. Three choices of each
 group show, and `more` shows the others. A choice that moves nothing is left out. The changes are calculated
 after the click. After an edit, the old ones stay in grey until the new ones are there. They are hatched where
 nothing can be calculated. A number typed there is the same edit as in the row, with the same undo. A link to

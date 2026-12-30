@@ -325,7 +325,7 @@
       {#if i === 0 || (next !== undefined && shownMoves[i - 1].next === undefined)}
         <div class="move head">
           <span>{i === 0 ? 'choice' : ''}</span><span class="rise"
-            >{next === undefined ? 'if it rises 1\u00a0%' : 'if L rises to the next length'}</span
+            >{next === undefined ? 'if it rises 1\u00a0%' : 'if L goes to the next length'}</span
           >
         </div>
       {/if}

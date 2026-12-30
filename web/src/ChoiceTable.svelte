@@ -301,7 +301,9 @@
                             text={change.text}
                             asked={{ param: name, side, of: { check: c.id } }}
                             label={spokenChange(c.name, change, label, {
-                              ...{ side, kind, step: step.text },
+                              side,
+                              kind,
+                              step: step.text,
                             })}
                             line="{name} {side}"
                             column={c.id}
@@ -602,6 +604,12 @@
       font: var(--t-row);
       font-size: var(--head);
       color: var(--muted);
+    }
+    /* The line of the changes is empty beside them, so they take its width too. */
+    .line.words {
+      width: auto;
+      margin-right: calc(-3.25rem - var(--s-2));
+      text-align: right;
     }
     .track {
       grid-area: bar;
