@@ -88,8 +88,6 @@ export type Problem =
   | { readonly kind: 'steps'; readonly quantity: string }
   /** No value of the open voltage was found that gives the typed values together. */
   | { readonly kind: 'not-found'; readonly axis: string }
-  /** The calculation finds no drain or body voltage from a gm/ID and a gate voltage. */
-  | { readonly kind: 'alike'; readonly axis: string }
   /** Only one length or voltage is found at a time. */
   | { readonly kind: 'several-open'; readonly axes: readonly string[] }
   | { readonly kind: 'refused'; readonly text: string };
@@ -183,7 +181,6 @@ export function fiveValues(table: DeviceTable, { values, limits }: Typed, last: 
       const by = sizes.find((q) => !pair.includes(q)) ?? pair[0];
       const isLength = axis === LENGTH_AXIS;
       const found = isLength ? lengths : voltagesOf(table, { ...values, ...width }, at, axis);
-      if (found === 'alike') return { ...none, problem: { kind: 'alike', axis } };
       const fits = found
         .flatMap((x) => reached({ ...at, [axis]: x }))
         .filter((fit) => hasAll(fit, values, sizes));
@@ -303,7 +300,7 @@ function voltagesOf(
   values: Readonly<Record<string, number>>,
   at: Place,
   axis: string,
-): number[] | 'alike' {
+): number[] {
   const isP = table.meta.polarity?.device === 'p';
   const held = (a: string): readonly number[] =>
     Array.from(table.grid.axes.find((x) => x.name === a)?.values ?? [0]);
@@ -339,7 +336,6 @@ function voltagesOf(
   } as sheetFile.FileSheet);
   const { lines } = sheetFile.readSheet(sheet, design);
   if (!lines) return [];
-  if (sheetFile.countStatements(lines).tooMany.length) return 'alike';
   const { values: result, ranges } = evaluateSheet(lines, table);
   const others = ranges?.find((r) => r.param === X)?.others ?? [];
   return [result[X], ...others.filter((o) => !o.breaks).map((o) => o.value)]

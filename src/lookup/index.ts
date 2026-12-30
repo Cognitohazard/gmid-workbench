@@ -29,6 +29,7 @@ export {
   isFold,
   operatingPointAxis,
   pastTurnNote,
+  reachOf,
   turnBetween,
   type Between,
   type Stated,

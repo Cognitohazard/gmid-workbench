@@ -421,11 +421,11 @@ test('size: an open drain voltage follows from the five typed values', async ({ 
   expect(parseFloat(vds) / 600).toBeCloseTo(1, 1);
   await expect(toSet(page)).toHaveCount(0);
 
-  // A gm/ID and a gate voltage do not give it.
+  // The gm/ID of this table does not change with V_DS, so a gate voltage beside it gives none.
   await typeSizing(page, { gm_gds: '' });
   await typeSizing(page, { vgs: '0.6' });
   await expect(sizingFields(page).locator('[data-outside]')).toHaveText(
-    'gm/ID and VGS do not set VDS here. Type another quantity in the place of one of them.',
+    /^No VDS from .* to .* was found that gives these values together\.$/,
   );
 });
 

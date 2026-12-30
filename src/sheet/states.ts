@@ -601,6 +601,8 @@ export interface NoPointData {
   readonly outside?: OutsideTable;
   /** Where a solution can lie all the same, because the tool did not search there. */
   readonly untried?: UntriedReason;
+  /** The table of a transistor does not reach this value beside another one that the circuit has to meet too. */
+  readonly unreached?: OutsideTableData;
   /** Another part of the circuit has its voltages. */
   readonly othersFound?: true;
 }

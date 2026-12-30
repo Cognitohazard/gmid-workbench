@@ -3,7 +3,14 @@
 // the width. The other value then depends on the gate voltage alone, and each point at which its curve passes the
 // value is one transistor. Pure; zero DOM.
 
-import { type Axis, type DeviceTable, type Grid, LookupError, LookupRangeError } from '../types';
+import {
+  type Axis,
+  type DeviceTable,
+  type Grid,
+  LookupError,
+  LookupRangeError,
+  type OutsideTable,
+} from '../types';
 import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import {
   DERIVED_FORMS,
@@ -154,10 +161,15 @@ function lengthSlice(table: DeviceTable, L: number): LengthSlice {
   return made;
 }
 
-/** The curve `make` gives over the gate voltages of a slice, less the points beside one without a value. */
+/** The curve `make` gives over the gate voltages of a slice, less the points beside one without a value. Over the drain
+ *  and body voltages too, it is not one curve, and keeps each point. */
 function curveOf(slice: LengthSlice, name: string, make: () => Float64Array): Float64Array {
   let curve = slice.curves.get(name);
-  if (!curve) slice.curves.set(name, (curve = dropBesideGaps(slice.grid, make())));
+  if (!curve) {
+    const isOne = slice.grid.axes.every((a) => a.name === 'vgs' || a.values.length === 1);
+    curve = isOne ? dropBesideGaps(slice.grid, make()) : make();
+    slice.curves.set(name, curve);
+  }
   return curve;
 }
 
@@ -346,6 +358,22 @@ export function gateVoltages(table: DeviceTable, L: number, stated: readonly Sta
     found.sort((p, q) => size.get(p)! - size.get(q)!);
   }
   return found.map((at) => valueAt(vgs, at));
+}
+
+/** What a table reaches of one of two stated quantities at length `L`, beside the other one, over all its voltages. */
+export function reachOf(
+  table: DeviceTable,
+  L: number,
+  stated: readonly Stated[],
+): Omit<OutsideTable, 'device'> {
+  const slice = { L, grid: sliceGrid(table.grid, { l: L }), curves: new Map() };
+  const { a, b, valueB, power, scale, curve } = ratioCurve(table, slice, stated);
+  const gmId = quantityCurve(table, slice, 'gm_id');
+  const [lo, hi] = endsOf(curve);
+  return {
+    ...{ quantity: b, asked: valueB, held: [curve[lo] * scale, curve[hi] * scale] },
+    ...{ L, gmId: [gmId[lo], gmId[hi]], ...(power ? { beside: a } : {}) },
+  };
 }
 
 /** How far a stated quantity goes past its value between two transistors that both have it. */

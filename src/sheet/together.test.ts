@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { withColumns } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
+import { compileExpr, evalColumn } from '../derive';
 import { numbersOf } from '../grid/column';
 import { lineText, verdictReason } from './describe';
 import { evaluateSheet } from './eval';
@@ -14,6 +15,13 @@ import type { SheetResult } from './types';
 
 const run = (sheet: Partial<FileSheet>): SheetResult =>
   evaluateSheet(linesOfFile({ formatVersion: 3, title: 't', ...sheet }), table);
+
+/** A device of one length, with fewer voltages. */
+const narrow = generateEkvDevice({
+  lengths: [5e-7],
+  vds: { min: 0, max: 1.8, step: 0.05 },
+  vsb: { min: 0, max: 0.9, step: 0.3 },
+});
 
 const ohms = (name: string, a: string, b: string, value: number | string) => ({
   name,
@@ -363,23 +371,42 @@ describe('a gm and a gds that set the width and the gate voltage', () => {
     expect(verdict?.verdict).toBe('compliant');
     expect(values.M1__gm).toBeCloseTo(2e-4, 10);
     expect(values.M1__gds).toBeCloseTo(3e-6, 12);
-    // A table with steps of 2 mV gives 2.8318.
-    expect(values.W1 * 1e6).toBeCloseTo(2.8317, 3);
+    expect(values.W1 * 1e6).toBeCloseTo(2.834, 3);
   });
 
   it('need no range for the width, because they set it', () => {
     const { values, verdict, warnings } = stage(3e-6, { ...width('W1'), range: undefined });
     expect(verdict?.verdict).toBe('compliant');
     expect(warnings).toEqual([]);
-    expect(values['V(out)']).toBeCloseTo(1.27352, 5);
-    expect(values.W1 * 1e6).toBeCloseTo(2.8317, 3);
+    expect(values['V(out)']).toBeCloseTo(1.27358, 5);
+    expect(values.W1 * 1e6).toBeCloseTo(2.834, 3);
+  });
+
+  it('are found where several gate voltages have both at one drain voltage', () => {
+    // The gds has a hump that moves with the drain voltage, so the gate is found together with the drain.
+    const gds = compileExpr('gds*(1 + 0.8*exp(-((vgs - 0.55 - 0.15*vds)/0.05)^2))');
+    const humped = withColumns(narrow, { gds: evalColumn(narrow.grid, gds) });
+    const { values, verdict } = evaluateSheet(
+      linesOfFile({
+        formatVersion: 3,
+        title: 't',
+        imposed: { vdd: 1.8, in: 'find' },
+        transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, region: 'none' }],
+        elements: [ohms('RL', 'vdd', 'out', 3e4)],
+        required: { 'M1.gm': 5.15957e-4, 'M1.gds': 2.21858e-5 },
+      }),
+      humped,
+    );
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values['V(in)']).toBeCloseTo(0.6, 4);
+    expect(values['V(out)']).toBeCloseTo(0.3, 4);
   });
 
   it('say what the table has where no transistor has both', () => {
     const { verdict, warnings } = stage(1e-6);
     expect(verdict?.verdict).toBe('undetermined');
     expect(warnings.map(({ message }) => message.replace(/\s/g, ' ')).join()).toContain(
-      'gds of transistor M1 is 1 µS, and its table starts at 2.07 µS.',
+      'gds of transistor M1 is 1 µS. At L = 500 nm and this gm the table has at least 1.68 µS',
     );
   });
 });

@@ -544,11 +544,6 @@ export function createSizing(o: {
         const html = `No ${qLabel(q)} from ${ends.join(' to ')} was found that gives these values together.`;
         return { outside: { key: q, html } };
       }
-      case 'alike': {
-        const q = problem.axis;
-        const html = `${qLabel(GM_ID)} and ${qLabel(SWEEP_AXIS)} do not set ${qLabel(q)} here. Type another quantity in the place of one of them.`;
-        return { outside: { key: q, html } };
-      }
       case 'several-open': {
         const names = problem.axes.map(qLabel).join(' and ');
         const html = `Only one of ${names} is found at a time. Release another value, and type one of them.`;

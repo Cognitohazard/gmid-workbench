@@ -114,6 +114,9 @@ export interface TransistorLine {
   /** Each statement, by the quantity it is about: `L`, `vds`, `vsb`, and at most two that set the
    *  transistor (sizedFrom). */
   readonly states: Readonly<Record<string, Statement | undefined>>;
+  /** The two quantities that the file states here and that the circuit has to meet in their place, because several gate
+   *  voltages can give both (withPointsRead). */
+  readonly met?: readonly string[];
 }
 
 /** What was found of a switch that is off. It leaks what its table gives, but it doesn't hold a node. */

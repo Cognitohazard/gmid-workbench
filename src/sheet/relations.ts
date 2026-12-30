@@ -208,6 +208,8 @@ export class Relations {
   readonly empty = new Map<string, StatementPlace>();
   /** The nodes whose voltage the tool finds. */
   readonly toFind = new Map<string, StatementPlace>();
+  /** The value that a source has as its voltage, by the node that it holds. */
+  private readonly heldBy = new Map<string, string>();
   /** The nodes of second copies of blocks where no statement can stand, because a second copy has none of
    *  its own. One that is fed from outside has the voltage of the same node of the first copy. */
   readonly ofCopies = new Set<string>();
@@ -491,7 +493,10 @@ export class Relations {
       }
       this.statements.push({ id, ...this.is(nodeId(wire), String(expr), path), at });
       this.checkNames(id, at, [expr], path);
-      this.isPoint(String(expr), path);
+      const named = this.valueNamed(String(expr), path);
+      if (named === undefined) continue;
+      this.points.add(named);
+      this.heldBy.set(wire, named);
     }
     for (const e of flat.elements) this.component(e);
     for (const { part, between } of voltagesJoined(flat)) {
@@ -810,13 +815,22 @@ export class Relations {
       this.known.push({ id: `s:${id(q)}`, reads: [id(q)] });
   }
 
+  /** Whether the sheet asks for this voltage of a transistor at a source: one of its two nodes is on `find`. */
+  private isAsked(lv: Level, voltage: string): boolean {
+    const on = this.placed.get(lv);
+    const isOpen = (w: string): boolean =>
+      this.toFind.has(w) || this.open.some(({ id }) => id === this.heldBy.get(w));
+    return !!on && [voltage === 'vsb' ? on.b : on.d, on.s].some(isOpen);
+  }
+
   /**
    * The table gives each quantity at the length and the voltages. What grows with the width comes as a ratio to the
    * I_D, which is an unknown of its own such as `d:M1.gds/id`, and that of gm is the gm/ID. The definitions of the
    * namespace join these. So two of gm, I_D and gm/ID give the third one at any drain voltage, and a gm/ID with an f_T
    * says nothing of the size. A transistor without a current has the ratio to its width instead.
    *
-   * A gm/ID gives a V_GS or a length, and no voltage of the drain or the body, because it hardly changes with these.
+   * A gm/ID gives a V_GS or a length. It gives a voltage of the drain or the body only where the sheet asks for this
+   * voltage at a source. Elsewhere, a second gm/ID at one V_GS would set a drain voltage in place of a missing current.
    */
   private table(lv: Level, all: ReadonlySet<string>): void {
     const of = (q: string): string => `d:${lv.path}${q}`;
@@ -832,7 +846,11 @@ export class Relations {
       if (seen.has(q)) return;
       seen.add(q);
       if (q === FINGERS) return law([of(q), of('W')]);
-      if (q === 'gm_id') return law([of(q)], point.slice(0, 2));
+      if (q === 'gm_id')
+        return law(
+          [of(q)],
+          point.filter((_, i) => i < 2 || this.isAsked(lv, VOLTAGES[i - 1])),
+        );
       const parts = quantitiesIn(q);
       parts.forEach(add);
       // The definition of a resistance or of a noise power reads what the transistor has at its size.

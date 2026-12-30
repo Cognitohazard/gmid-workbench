@@ -3,6 +3,7 @@
 // all of them (cut.ts). Pure; zero DOM.
 
 import { nodeOfName } from '../expr';
+import { reachOf } from '../lookup';
 import type { OutsideTable } from '../types';
 import { turnedAt } from './against';
 import { asStated, type Circuit } from './circuit';
@@ -232,7 +233,7 @@ export function noneTogether(
   later: readonly string[],
   ranges?: SearchRanges,
   { most = PROOF.most }: Partial<Pick<CutOptions, 'most'>> = {},
-): Pick<NoPointData, 'direction' | 'outside' | 'untried' | 'widths'> {
+): Pick<NoPointData, 'direction' | 'outside' | 'untried' | 'widths' | 'unreached'> {
   const proof = { ...PROOF, most };
   const { circuit } = ctx.run;
   const { members, waits } = groupOf(ctx, names, later);
@@ -302,6 +303,8 @@ export function noneTogether(
       return parts.length ? true : undefined;
     },
   });
+  const unreached = unreachedIn(circuit, devices, bounds.of);
+  if (unreached && !direction?.shown) return { unreached };
   if (outside) return { outside };
   if (untried) return { untried };
   const widths = conditions.names.flatMap((id) => {
@@ -309,6 +312,30 @@ export function noneTogether(
     return kind === 'device' && name === 'W' ? [blockPath(path)] : [];
   });
   return { direction, ...(widths.length ? { widths: { devices: widths, range: WIDTHS } } : {}) };
+}
+
+/** The quantity of a transistor that its table does not reach beside another one at any voltage, where the circuit has to
+ *  meet both (TransistorLine.met). `of` is between which values each quantity is. */
+function unreachedIn(
+  { levels }: Circuit,
+  devices: readonly NamedDevice[],
+  of: (id: string) => Range,
+): NoPointData['unreached'] {
+  for (const { path, device, table } of devices) {
+    const { met } = levels.get(path)?.line ?? {};
+    const [L, ...values] = ['L', ...(met ?? [])].map((q) => {
+      const [least, most] = of(`d:${path}${q}`);
+      return least === most ? least : NaN;
+    });
+    if (!met || ![L, ...values].every(Number.isFinite)) continue;
+    const reach = reachOf(
+      table,
+      L,
+      met.map((q, i) => [q, values[i]]),
+    );
+    if (reach.asked < reach.held[0] || reach.asked > reach.held[1]) return { device, ...reach };
+  }
+  return undefined;
 }
 
 /** Whether each of some unknowns is so close to an end of its range that a proof still holds it for one inside. */

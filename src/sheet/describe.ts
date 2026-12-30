@@ -1555,13 +1555,19 @@ const heldText = (of: readonly HeldValue[], is: 'at' | '=' = 'at'): Line =>
 /** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
  *  than the names of all of them. */
 function noPointText(d: NoPointData): Line[] {
-  const { members, direction, range, held = [], past, outside, othersFound, widths, untried } = d;
+  const { members, direction, range, held = [], past, outside, othersFound, widths } = d;
+  const { untried, unreached } = d;
   const names = shortened(members.map(unknownName));
   if (!range) {
     if (outside)
       return [
         t`Where every transistor is inside its table, ${andLines(names)} have no solution together.`,
         outsideLine(outside),
+      ];
+    if (unreached)
+      return [
+        t`KCL and the lines of the sheet have no solution for ${andLines(names)} together.`,
+        ...outsideTableText(unreached),
       ];
     // Only a typed range was tried, so the error of the tables decides nothing.
     const isTyped = members.some(isInTypedRange);

@@ -262,8 +262,9 @@ const RANK: ReadonlyMap<string, number> = new Map(SIZING_QUANTITIES.map((q, i) =
  *  is a quantity that the width does not change. The circuit has to meet each other one. */
 export function sizedFrom(stated: Iterable<string>): string[] {
   const known = new Set(stated);
-  // One gate voltage gives this current over this width. A voltage that is searched can then meet each other one.
-  if (known.has('W') && known.has('id')) return ['W', 'id'];
+  // One gate voltage gives this current over this width. A voltage that is searched can then meet each other one. A gm/ID
+  // hardly changes with a drain voltage, so it stays exact and the width moves.
+  if (known.has('W') && known.has('id') && !known.has('gm_id')) return ['W', 'id'];
   const all = [...known].filter((q) => RANK.has(q)).sort((a, b) => RANK.get(a)! - RANK.get(b)!);
   const free = all.find(widthInvariant);
   const scaled = all.filter((q) => !widthInvariant(q));

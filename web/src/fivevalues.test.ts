@@ -74,6 +74,15 @@ describe('a length or a voltage that another value gives', () => {
     expect(fit!.at.l).toBe(1e-6);
   });
 
+  it('finds a body voltage from a gm/ID and a gate voltage', () => {
+    const drawn = of({ ...AT, vsb: 0.35, gm_id: 15, id: 1e-5 }).fit!;
+    const typed = { ...without(AT, 'vsb'), gm_id: 15, vgs: drawn.result.vgs, id: 1e-5 };
+    const { fit, found } = of(typed);
+    expect(found).toEqual({ axis: 'vsb', by: 'vgs' });
+    expect(fit!.at.vsb).toBeCloseTo(0.35, 4);
+    expect(fit!.result.W / drawn.result.W).toBeCloseTo(1, 4);
+  });
+
   it('says why there is none', () => {
     const typed = { vds: 0.7, vsb: 0, gm_id: 15, id: 1e-5 };
     expect(of(typed, { gm_gds: { min: 1e6 } }).problem).toEqual({
@@ -85,8 +94,9 @@ describe('a length or a voltage that another value gives', () => {
     const between = of({ ...typed, gm_gds: (a + b) / 2 });
     expect(between.problem).toEqual({ kind: 'steps', quantity: 'gm_gds' });
     expect([between.fit, between.found]).toEqual([undefined, undefined]);
+    // The gm/ID of this table does not change with V_DS.
     expect(of({ ...without(AT, 'vds'), gm_id: 15, vgs: 0.6, id: 1e-5 }).problem).toEqual({
-      kind: 'alike',
+      kind: 'not-found',
       axis: 'vds',
     });
     expect(of({ vsb: 0, gm_id: 15, id: 1e-5, gm_gds: 50, ft: 1e9 }).problem).toEqual({

@@ -121,7 +121,7 @@ const ROUNDING = 1e-9;
 const FOUND_TO = 1e-5;
 
 /** The quantities of a transistor that are positive while it conducts. */
-const POSITIVE: ReadonlySet<string> = new Set(['id', 'W', 'gm', 'gds', 'gm_id', 'id_w']);
+const POSITIVE: ReadonlySet<string> = new Set(['id', 'W', 'gm', 'gds', 'gm_id', 'id_w', 'gm_gds']);
 
 /** A product of powers, as a line of logarithms: `k` and `of` times each logarithm. */
 interface Logs {
@@ -180,7 +180,10 @@ const tablesIn = ({ quantities, idle }: Relations): Relation[] =>
   [...quantities].flatMap(([lv, all]) => {
     const of = (q: string): string => `d:${lv.path}${q}`;
     const isIdle = idle.has(lv);
-    return [...all].flatMap((q): Relation[] => {
+    const read = new Set([...all].flatMap((q) => (q === 'gm_gds' ? [q, 'gm', 'gds'] : [q])));
+    return [...read].flatMap((q): Relation[] => {
+      if (q === 'gm_gds')
+        return [{ id: `t:${of(q)}`, reads: [q, 'gm', 'gds'].map(of), gives: [of(q)] }];
       if (q !== 'id' && COORDINATES.includes(q)) return [];
       const grows = widthInvariant(q) ? [] : ['W'];
       const gives = q === 'gm' && !isIdle ? ['gm', 'gm_id', 'id'] : [q, ...grows];
@@ -619,7 +622,7 @@ class Writer {
     };
     const products = new Map<Row, Logs>();
     const productIn = ({ r, form }: Row): Logs | undefined => {
-      const table = /^t:(d:(.*?))(gm|id_w|vstar)$/.exec(r.id);
+      const table = /^t:(d:(.*?))(gm|id_w|vstar|gm_gds)$/.exec(r.id);
       const id = (q: string) => `${table![1]}${q}`;
       const of = (...powers: [string, number][]): Logs => this.#ratioOf(powers);
       const [, level, read] = /^t:d:(.*?)(id|gm_id)$/.exec(r.id) ?? [];
@@ -644,6 +647,7 @@ class Writer {
         return { ...all, k: all.k - (v.value[0] + v.value[1]) / 2 };
       }
       if (table?.[3] === 'gm') return of([id('gm'), 1], [id('gm_id'), -1], [id('id'), -1]);
+      if (table?.[3] === 'gm_gds') return of([id('gm_gds'), 1], [id('gds'), 1], [id('gm'), -1]);
       if (table?.[3] === 'id_w') return of([id('id_w'), 1], [id('W'), 1], [id('id'), -1]);
       if (table?.[3] === 'vstar' && this.#placing(table[2])?.quantity !== 'vstar') {
         const all = of([id('vstar'), 1], [id('gm_id'), 1]);
