@@ -545,6 +545,8 @@ export function tableSpans(t: Transistor): TableSpans {
     const [lo, hi] = vgs.value;
     return { value: strongFirst(whole) ? [-Infinity, hi] : [lo, Infinity], slope: ANY };
   })();
+  // The folded table holds the current of another V_DS where its own V_DS ends.
+  if (whole !== table.grid) checkReach(device, table.grid, 'vds', vgs.value);
   const sides = [...bias, sideOf(device, grid, 'vgs', vgs)];
   /** A column over the stretch. */
   const overStretch = (name: string, column: Float64Array): Span => {
