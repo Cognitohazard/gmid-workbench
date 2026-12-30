@@ -124,7 +124,7 @@
     /** What small errors move far, by the name of the value. */
     hints?: ReadonlyMap<string, RowHint>;
     /** The findings that the verdict rests on and that are about one transistor. */
-    findings: TransistorFindings;
+    findings?: TransistorFindings;
     /** Opens the field that states the loop around a node. */
     onFeedback: (node: string) => void;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey

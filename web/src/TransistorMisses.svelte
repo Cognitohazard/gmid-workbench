@@ -26,17 +26,18 @@
     part: string;
     values: Pick<FileValues, 'offIn' | 'missesOf'>;
     /** Each has its mark at the row of its transistor, or of the block around it, which then names the transistor. */
-    findings: TransistorFindings;
+    findings?: TransistorFindings;
   } = $props();
 
   const own = $derived(
-    findings.rows.filter(({ device }) => device === part || device.startsWith(part + PATH_SEP)),
+    findings?.rows.filter(({ device }) => device === part || device.startsWith(part + PATH_SEP)) ??
+      [],
   );
 </script>
 
 {#each own as { device, k } (k)}
   <p class="miss" data-finding-row={device}>
-    {@render findings.values(k, device === part)}
+    {@render findings?.values(k, device === part)}
   </p>
 {/each}
 {#each values.offIn(part) as says (says)}
