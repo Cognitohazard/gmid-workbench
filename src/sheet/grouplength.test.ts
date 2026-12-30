@@ -112,6 +112,9 @@ describe('a length that follows from a quantity of its transistor', () => {
     (q, by) => isFound(follower({ [by]: known[`M1__${by}`] }, { [`M1.${q}`]: known[`M1__${q}`] })),
   );
 
+  it('is found from a gm beside a current for each metre of width', () =>
+    isFound(follower({ id_w: known.M1__id / known.M1__W }, { 'M1.gm': known.M1__gm })));
+
   it('is found from its threshold voltage, which is the same at each gate voltage', () =>
     isFound(follower({}, { 'V(s)': known['V(s)'], 'M1.vth': known.M1__vth })));
 

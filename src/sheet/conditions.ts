@@ -174,6 +174,12 @@ function readIn({ top }: Circuit): Read {
   return read;
 }
 
+/** The quantities that follow from two others by a product, each with all three. */
+const PRODUCTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['gm', ['gm', 'gm_id', 'id']],
+  ['id_w', ['id_w', 'W', 'id']],
+]);
+
 /** What the table of each transistor gives, as a column or a definition of it says it: each quantity at the voltages, and
  *  at the width where it grows with this. The count has ratios to the current in their place (Relations.table). */
 const tablesIn = ({ quantities, idle }: Relations): Relation[] =>
@@ -183,8 +189,9 @@ const tablesIn = ({ quantities, idle }: Relations): Relation[] =>
     return [...all].flatMap((q): Relation[] => {
       if (q !== 'id' && COORDINATES.includes(q)) return [];
       const grows = widthInvariant(q) ? [] : ['W'];
-      const gives = q === 'gm' && !isIdle ? ['gm', 'gm_id', 'id'] : [q, ...grows];
-      const isProduct = q === FINGERS || (!isIdle && q === 'gm') || (isIdle && q === 'id');
+      const product = isIdle ? undefined : PRODUCTS.get(q);
+      const gives = product ?? [q, ...grows];
+      const isProduct = q === FINGERS || !!product || (isIdle && q === 'id');
       const point = q === 'gm_id' ? ['L', 'vgs'] : ['L', ...VOLTAGES];
       const reads = [...(isIdle && q === 'id' ? ['id'] : gives), ...(isProduct ? [] : point)];
       return [{ id: `t:${of(q)}`, reads: reads.map(of), gives: gives.map(of) }];
