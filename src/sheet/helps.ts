@@ -12,7 +12,8 @@ import { isLine, type SizedFrom } from './lines';
 import type { Level } from './meaning';
 import { valueIn } from './readings';
 import { vgsBy, widthBy } from './sources';
-import type { FlowAt, Helps, Law } from './states';
+import type { FlowAt, Helps } from './proof';
+import type { Law } from './states';
 import { PATH_SEP, sizedFrom } from './types';
 import { nodeId } from './voltages';
 

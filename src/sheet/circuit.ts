@@ -566,10 +566,11 @@ function metInstead(doc: LinedSheet): MetByCircuit {
 }
 
 /** Whether an open gate voltage of a transistor follows from its line: where nothing else is open, and where the line
- *  states a gm, which grows with the gate voltage up to its peak. */
+ *  states a gm at a known length, which grows with the gate voltage up to its peak. */
 function isGateFromLine(graph: CircuitGraph, path: string, met: readonly string[]): boolean {
   const isOpen = (q: string): boolean => searchedBehind(graph, [`d:${path}${q}`]).length > 0;
-  return isOpen('vgs') && (met.join() === 'gm' || !['L', 'vds', 'vsb'].some(isOpen));
+  const isSet = (met.join() === 'gm' || !['vds', 'vsb'].some(isOpen)) && !isOpen('L');
+  return isOpen('vgs') && isSet;
 }
 
 /** Whether the circuit gives the current of the transistor at `path`. */
