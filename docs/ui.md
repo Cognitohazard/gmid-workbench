@@ -1792,7 +1792,7 @@ charts of its table stand at the right. Each part scrolls by itself. The values 
 - `Operating point` holds gm/ID, L and one field for each bias of the table. None of them depends on the width.
 - `Size` holds I_D and W.
 - `At this point` holds V_GS, V_dsat where the table stores it, gm, f_T, gm/g_ds and I_D/W. `+ quantity` adds a row for
-  any other quantity of the table, such as r_o or C_gg.
+  any other quantity of the table, such as r_o or C_gg. Its list is as wide as the column.
 - `Noise and matching` is folded. The closed line gives the thermal noise. The coefficients in it can
   be typed before the transistor has a size.
 
@@ -1806,6 +1806,11 @@ are left to type. A table without V_SB needs four values. These rules hold:
   gm`. At least one value has to depend on the width.
 - The tool finds one of L, V_DS and V_SB at a time. If more are open, the line says so, because a search in two of them
   takes more than 10 s.
+- A gm/ID with a V_GS finds an open V_DS or V_SB. The other transistors with the same values stand under W, as for any
+  other found value.
+- Under a found V_DS or V_SB, or a W, that the typed values fix only weakly, a grey line says how far 1 % of one of them
+  moves it. It is [the line of a sheet](#the-design-tab-of-a-sheet-with-a-circuit), with the same list and the same press
+  on a name. Where other transistors with the same values are named, the size has no warning that several widths fit.
 - `>= 60` or `<= 60` in a field sets a limit in place of a value. The field then shows the calculated number, with `at
   least 60` under it. With an open L, a limit takes the shortest stored length that meets it.
 - The tool finds only a length that the table stores, because only these lengths were simulated. If none of them has a

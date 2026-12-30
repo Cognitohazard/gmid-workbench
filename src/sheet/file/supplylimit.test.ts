@@ -716,8 +716,8 @@ describe('an input that follows from another value to find', () => {
   });
 });
 
-describe('an input that a gm and a gds set', () => {
-  /** A stage whose gm and gds set its width, and its input follows. The supply `vref` limits the input, and not the output. */
+describe('an input that is found together with other values', () => {
+  /** A stage whose gm and gds set its width and its input. The supply `vref` limits the input, and not the output. */
   const stage = (vref: number): FileSheet => ({
     formatVersion: 3,
     title: 'stage',
@@ -747,7 +747,9 @@ describe('an input that a gm and a gds set', () => {
     [0.4, 'non-compliant'],
   ])('is judged by a supply of %s V too', (supply, verdict) => {
     const res = runSheet(linesOfFile(stage(supply)), real);
-    expect(inputOf(res, 'V(in)')?.volts).toBeCloseTo(0.45035, 4);
+    const attributes = expect.objectContaining({ foundWith: ['V(in)'] }) as unknown;
+    expect(res.items).toContainEqual(expect.objectContaining({ name: 'V(out)', attributes }));
+    expect(inputOf(res, 'V(in)')?.volts).toBeCloseTo(0.45035, 5);
     expect(verdictOf(res)).toBe(verdict);
   });
 

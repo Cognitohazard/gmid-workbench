@@ -343,11 +343,13 @@ Five values fix a transistor on its table: the length, V_DS, V_SB and two more. 
 - `id` with `W` gives the current density, and the table gives the gate voltage.
 - `id` with `ro` gives the gate voltage at which the table has this output resistance, and then the width.
 
-In a circuit, the current often follows from a node, so you state one quantity or none. At least one of the two must depend on the width, because `gm_id` with `ft` says nothing of the size. A quantity that follows from others counts once: `gm`, `id` and `gm_id` are two statements.
+In a circuit, the current often follows from a node, so you state one quantity or none. At least one of the two must depend on the width, because `gm_id` with `ft` says nothing of the size. A quantity that follows from others counts once: `gm`, `id` and `gm_id` are two statements, and so are `gm`, `gds` and `gm_gds`.
+
+If no transistor of the table has both values, the result says how far the table goes. For example, `gds of transistor M1 is 1 µS. At L = 500 nm and this gm the table has at least 1.68 µS, at gm/ID 29.7.`
 
 These statements can stand anywhere in the circuit, because its connections pass them on. A transistor of a mirror needs no operating point, since it has the gate voltage and the source of its partner. `M1.gm` in [`required`](#statements-that-must-hold-required) means the same as `gm` on the line of `M1`.
 
-A transistor can state more than two quantities, if something else is left to find. The tool then finds, for example, the drain voltage at which all of them hold.
+A transistor can state more than two quantities, if something else is left to find. The tool then finds, for example, the drain voltage at which all of them hold. A gm/ID hardly changes with V_DS and V_SB. It therefore gives one of them only where a source has the value `find` and sets the voltage of the drain, the body or the source.
 
 If the sheet and the design state more than the circuit can take, the result names the statements of which one is too many. [The check before the calculation](#the-check-before-the-calculation) shows how to count them.
 
