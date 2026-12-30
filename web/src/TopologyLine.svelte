@@ -1,6 +1,7 @@
 <script lang="ts">
   // The line under the tabs on the side of the topology: its verdict and where it holds, then the design that it
   // rests on or why no other values are known. After it stand the ranges that lack an end.
+  import type { Snippet } from 'svelte';
   import type { Calculation } from './calculationHost.svelte';
   import { NOT_YET } from './help';
   import OpenItems from './OpenItems.svelte';
@@ -14,12 +15,15 @@
     verdict,
     topology,
     onGo,
+    warnings,
   }: {
     calculation: Calculation;
     verdict: VerdictWords;
     topology: TopologyHost;
     /** Opens a field, on this side where it stands here too. */
     onGo: (to: string) => void;
+    /** How many warnings there are, at the end of the line. */
+    warnings: Snippet;
   } = $props();
 
   const { firstRun, waiting, isUnanswered } = $derived(calculation);
@@ -40,7 +44,7 @@
         items={endless}
         kind="without an end"
         {onGo}
-      />{/if}
+      />{/if}{#if !waiting}{@render warnings()}{/if}
   {/if}
 </p>
 

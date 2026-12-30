@@ -601,7 +601,7 @@ function metByCircuit(doc: LinedSheet, met: MetByCircuit, path = ''): LinedSheet
     if (!own) return b;
     for (const q of own) required[joinProvide(b.name, q)] = b.states[q]!.expr;
     const states = Object.fromEntries(Object.entries(b.states).filter(([q]) => !own.includes(q)));
-    return { ...b, states, ...(own.length > 1 && { met: own }) };
+    return { ...b, states, met: own };
   });
   return Object.keys(required).length
     ? { ...out, required: { ...out.required, ...required } }

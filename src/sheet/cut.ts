@@ -9,7 +9,8 @@
 // Where the ranges stop shrinking, the widest one is halved, and each half goes on by itself. No value is
 // ever guessed. Pure; zero DOM.
 
-import { SLOPE_OVER, slopesAt, stepped } from './step';
+import { Matrix } from '../smallsignal/matrix';
+import { slopesOf, stepped } from './step';
 
 /** The limits of a term. The smallest is above the largest where the term has no value, and no sum with it is
  *  zero there. */
@@ -22,8 +23,8 @@ export interface Limits {
 export interface OpenValue {
   readonly low: number;
   readonly high: number;
-  /** The values of a lower group become narrow first. The group decides the order alone and never what is
-   *  shown. */
+  /** The values of a lower group become narrow first, among those of one stage (Problem.stages). The group decides the
+   *  order alone and never what is shown. */
   readonly group: number;
 }
 
@@ -36,7 +37,7 @@ export interface Term {
   /** Gives the term as a straight line: its limits in the middle of the ranges, and then the least and the greatest
    *  slope along each value that it reads, one pair after another. The term can go on past the place where it has no
    *  value, as long as the slopes take that in. False where the slopes are not known over these ranges. */
-  readonly line?: (low: Float64Array, high: Float64Array, out: Float64Array) => boolean;
+  readonly line: (low: Float64Array, high: Float64Array, out: Float64Array) => boolean;
   /** For a term that rises or falls with one value alone: the range of that value over which the term lies between two
    *  limits. */
   readonly inverse?: (low: number, high: number, out: Limits) => void;
@@ -58,6 +59,9 @@ export interface Problem {
   readonly sums: readonly Sum[];
   /** For each value, the place of a sum that sets it, or -1 where none does. No two values have the same one. */
   readonly setBy: readonly number[];
+  /** The places of the values in the order in which they can be found. The sums that set the values of one stage read
+   *  only these values and those of the stages before it. The values that are in none are found together at the end. */
+  readonly stages?: readonly (readonly number[])[];
 }
 
 /** A range for each value. */
@@ -130,6 +134,9 @@ const SOLVED = 1e-12;
  *  a value moves a hundred times more than a sum does. */
 const PLACED = 1e-12;
 
+/** The small step that shows the slope of a term at one point, where its line is not known. */
+const STEP = 1e-7;
+
 /** How far around a solution its terms are read, so that rounding hides none of them. */
 const AROUND = 1e-9;
 
@@ -140,6 +147,10 @@ const OPEN = 1e-6;
 /** A sum that is further from zero than this part of its largest term, in a narrow range that can't be removed, jumps
  *  over zero there. A sum that runs through zero is much closer to it in such a range. */
 const JUMP = 0.01;
+
+/** The part of a narrow range to which the place of a jump is cut. No slope is known across a jump, so each range there
+ *  has to be halved by itself, and a finer cut takes very many readings. */
+const AT_JUMP = 1 / 16;
 
 /** Fewer boxes than this are one place, where a solution is open. */
 const FEW = 64;
@@ -160,11 +171,18 @@ export function solutionsOf(problem: Problem, options: CutOptions): Solutions {
   let isJump = false;
   let isAllButJumps = isAll;
   const found: Solution[] = [];
+  const isFound = (values: Float64Array): boolean =>
+    found.some((other) => farthest(other.values, values) <= finest);
   for (const box of all.left) {
     if (!box.isOne) continue;
-    const { values, error } = cutter.solutionIn(box);
-    if (found.some((other) => farthest(other.values, values) <= narrow)) continue;
-    found.push({ values, error, around: box });
+    const { values, error, isOpen } = cutter.solutionIn(box);
+    // The ranges don't close on one place where a sum has wide limits there. It can be zero anywhere in them.
+    if (isOpen && farthest(box.low, box.high) > narrow) {
+      isAll = isAllButJumps = false;
+      continue;
+    }
+    // A solution at the border of two ranges is in both.
+    if (!isFound(values)) found.push({ values, error, around: box });
   }
   const isPlaced = ({ low, high }: Box): boolean =>
     found.some(({ around }) =>
@@ -176,30 +194,38 @@ export function solutionsOf(problem: Problem, options: CutOptions): Solutions {
     // Groups are further apart than this, so a solution belongs to one of them.
     const place: Place = { boxes: group, around, margin: narrow / 2 };
     const byError = group.map((box) => cutter.at(box)).sort((a, b) => a.error - b.error);
-    /** Whether fewer than `count` parts of the group are left when it is cut further. */
-    const leavesFewer = (count: number): boolean => {
+    /** How many parts of the group are left when it is cut further, up to FEW. This many can be left too where not all
+     *  of it was tried. */
+    const leftIn = (): number => {
+      const width = byError[0].error > JUMP ? Math.max(finest, narrow * AT_JUMP) : finest;
       let left = 0;
       for (const { box } of byError) {
-        const finer = cutter.search(box, finest, { reads: most, left: count - left });
+        const finer = cutter.search(box, width, { reads: most, left: FEW - left });
         left += finer.left.length;
-        if (left >= count || !finer.isAll) return false;
+        if (!finer.isAll) return FEW;
       }
-      return true;
+      return left;
     };
     const inGroup = cutter.solutionsAlong(place, byError[0].values, finest);
+    // The steps can lead to a solution beside the group that was found before. It says nothing of the group.
+    const own = inGroup.found.filter(({ values }) => !isFound(values));
+    const isOwn = own.length === inGroup.found.length;
     // There can be many others beside them where a sum has wide limits there, or where the sums hardly change.
-    if (inGroup.found.length && (inGroup.isSharp || leavesFewer(FEW))) {
+    const left = own.length && inGroup.isSharp ? 0 : leftIn();
+    if (own.length && left < FEW) {
       // Several solutions have the same ranges around them, so each one then gets a range of its own.
-      const isOne = inGroup.found.length === 1;
-      for (const { values, error } of inGroup.found)
-        found.push({ values, error, around: isOne ? around : beside(values, narrow / 2) });
-      isAll &&= inGroup.isAll;
-      isAllButJumps &&= inGroup.isAll;
+      for (const { values, error } of own)
+        found.push({
+          ...{ values, error },
+          around: isOwn && own.length === 1 ? around : beside(values, narrow / 2),
+        });
+      isAll &&= isOwn && inGroup.isAll;
+      isAllButJumps &&= isOwn && inGroup.isAll;
     }
     // The sums can seem to be zero in a narrow range where there is no solution. What is still left of it is
     // neither shown to be one nor shown to be none.
-    else if (!leavesFewer(1)) {
-      const jumps = !inGroup.found.length && leavesFewer(FEW);
+    else if (left) {
+      const jumps = !inGroup.found.length && left < FEW;
       isAll = false;
       isJump ||= jumps;
       isAllButJumps &&= jumps && byError[0].error > JUMP;
@@ -225,7 +251,9 @@ export function partsLeft(
   { narrow, most }: Pick<CutOptions, 'narrow' | 'most'>,
   count: number,
 ): { readonly parts: readonly Box[]; readonly isAll: boolean } {
-  const cutter = new Cutter(problem);
+  // Many narrow ranges of one stage can be left here, and the next stage would be tried in each of them. So all values
+  // that can be found are one stage, and what nothing sets comes after them.
+  const cutter = new Cutter({ ...problem, stages: [problem.stages?.flat() ?? []] });
   const { left, isAll } = cutter.search(cutter.whole(), narrow, { reads: most, left: count });
   return { parts: left, isAll };
 }
@@ -240,13 +268,20 @@ interface Line {
   readonly size: number;
 }
 
-/** The sums as straight lines, with the line of each of their terms (Term.line). */
+/** What some sums miss at one point, with the size of their terms and their slopes there. */
+interface LinesAt {
+  readonly misses: readonly number[];
+  readonly sizes: readonly number[];
+  readonly slopes: readonly Float64Array[];
+}
+
+/** Each sum whose slopes are known as a straight line, with the line of each of their terms (Term.line). */
 interface Lines {
-  readonly sums: readonly Line[];
+  readonly of: ReadonlyMap<Sum, Line>;
   readonly terms: ReadonlyMap<number, Float64Array>;
 }
 
-/** A solution where the steps along the slopes led to. It is open where a sum has wide limits at it. */
+/** Some values, for example a solution. They are open where a sum has wide limits at them. */
 interface Placed extends Pick<Solution, 'values' | 'error'> {
   readonly isOpen: boolean;
 }
@@ -266,6 +301,25 @@ interface SolutionsAlong {
   readonly isSharp: boolean;
 }
 
+/** Some values that are found together, after those of the stages before it. */
+interface Stage {
+  readonly values: readonly number[];
+  /** The sums that read one of its values and none of a later stage. */
+  readonly sums: readonly Sum[];
+  /** The values that a sum sets, each with this sum. The others can be anything in their ranges. */
+  readonly setBy: ReadonlyMap<number, Sum>;
+  /** The places of the terms of its sums. */
+  readonly terms: readonly number[];
+}
+
+/** Some ranges in the middle of a search. */
+interface Staged extends Pick<Box, 'low' | 'high'> {
+  /** The stages before this one are done. */
+  readonly stage: number;
+  /** In how many of them the ranges hold exactly one solution. */
+  readonly ones: number;
+}
+
 /** Where a search stops before it has tried everything. */
 interface Stop {
   /** The reads of the limits of a term, with those of the searches before. */
@@ -279,34 +333,40 @@ class Cutter {
   /** How often the limits of a term were read. */
   reads = 0;
   readonly #problem: Problem;
-  /** The terms that read each value, and the sums that hold one of them. */
-  readonly #termsOf: readonly (readonly number[])[];
+  readonly #stages: readonly Stage[];
+  /** The sums of the stage of each value that read it, and the terms of these sums that read it. */
   readonly #sumsOf: readonly (readonly Sum[])[];
+  readonly #termsOf: readonly (readonly number[])[];
   /** The values that share a sum with each value. */
   readonly #beside: readonly (readonly number[])[];
   /** The limits of each term over the present ranges, and over a part of one of them. */
   readonly #low: Float64Array;
   readonly #high: Float64Array;
+  /** The terms whose slopes the last lines didn't know (#linesIn). */
+  #flat: number[] = [];
   readonly #partLow: Float64Array;
   readonly #partHigh: Float64Array;
   readonly #isPart: Uint8Array;
   /** The values whose ranges are cut by trying a part of them. A term gives each of the others alone. */
   readonly #isTried: Uint8Array;
-  /** Whether each term gives its slopes, and each value has a sum that sets it. */
-  readonly #hasSlopes: boolean;
   /** For each value, how much the spread of the slopes along it kept the last solve from closing the ranges. */
   #split?: Float64Array;
   readonly #out: Limits = { low: 0, high: 0 };
 
   constructor(problem: Problem) {
     this.#problem = problem;
-    const { values, terms, sums } = problem;
-    this.#termsOf = values.map((_, x) =>
-      terms.flatMap(({ reads }, t) => (reads.includes(x) ? [t] : [])),
+    const { values, terms } = problem;
+    this.#stages = stagesOf(problem);
+    const isRead = (x: number, t: number): boolean => terms[t].reads.includes(x);
+    const stageOf = values.map((_, x) => this.#stages.find((stage) => stage.values.includes(x))!);
+    this.#sumsOf = stageOf.map((stage, x) =>
+      stage.sums.filter((sum) => sum.terms.some(({ term }) => isRead(x, term))),
     );
-    this.#sumsOf = this.#termsOf.map((of) =>
-      sums.filter((sum) => sum.terms.some(({ term }) => of.includes(term))),
-    );
+    this.#termsOf = this.#sumsOf.map((of, x) => [
+      ...new Set(
+        of.flatMap((sum) => sum.terms.map(({ term }) => term)).filter((t) => isRead(x, t)),
+      ),
+    ]);
     this.#beside = this.#sumsOf.map((of) => [
       ...new Set(of.flatMap((sum) => sum.terms.flatMap(({ term }) => terms[term].reads))),
     ]);
@@ -317,7 +377,6 @@ class Cutter {
     this.#isTried = Uint8Array.from(this.#termsOf, (of) =>
       Number(!of.length || of.some((t) => !terms[t].inverse)),
     );
-    this.#hasSlopes = terms.every(({ line }) => line) && !problem.setBy.includes(-1);
   }
 
   /** The ranges that the values start with. */
@@ -329,28 +388,30 @@ class Cutter {
     };
   }
 
-  /** The middle of a box, and by how much its sums are not zero there. */
-  at(box: Box): { readonly box: Box; readonly values: Float64Array; readonly error: number } {
-    const values = box.low.map((x, i) => (x + box.high[i]) / 2);
-    return { box, values, error: this.#errorIn(this.#readAt(values)) };
+  /** The middle of a box. */
+  at(box: Box): Placed & { readonly box: Box } {
+    return { box, ...this.#placed(box.low.map((x, i) => (x + box.high[i]) / 2)) };
+  }
+
+  /** Some values, with by how much the sums are not zero at them. */
+  #placed(values: Float64Array): Placed {
+    const terms = this.#readAt(values);
+    const isWide = this.#problem.sums.some((sum) => isOpen(sum, terms));
+    return { values, error: this.#errorIn(terms), isOpen: isWide };
   }
 
   /** The only solution in some ranges. They are as wide as the rounding of a solve as a rule, so one step along the
    *  slopes of the sums from their middle comes closer to it. More steps follow where the ranges are still wide. */
-  solutionIn(box: Box): Pick<Solution, 'values' | 'error'> {
-    const { values: middle, error } = this.at(box);
-    const lines = this.#linesIn(middle, middle, new Float64Array(middle.length));
-    const own = lines && this.#problem.setBy.map((s) => lines.sums[s]);
-    const weights =
-      own && inverseOf(own.map(({ least, most }) => least.map((a, x) => (a + most[x]) / 2)));
-    if (!weights) return { values: middle, error };
-    const values = middle.map(
-      (v, x) =>
-        v - own.reduce((off, { miss }, j) => off + (weights[x][j] * (miss.low + miss.high)) / 2, 0),
-    );
+  solutionIn(box: Box): Placed {
+    const inMiddle = this.at(box);
+    const { values: middle, error } = inMiddle;
+    const lines = this.#linesAt(middle);
+    const step = lines && slopesOf(lines.slopes)?.movesFor(lines.misses);
+    if (!step) return inMiddle;
+    const values = middle.map((v, x) => v + step[x]);
     const isInside = values.every((v, x) => v >= box.low[x] - AROUND && v <= box.high[x] + AROUND);
-    const to = this.#errorIn(this.#readAt(values));
-    const at = isInside && to <= error ? { values, error: to } : { values: middle, error };
+    const stepped = this.#placed(values);
+    const at = isInside && stepped.error <= error ? stepped : inMiddle;
     if (at.error <= SOLVED) return at;
     return this.stepsFrom(at.values, { boxes: [box], around: box, margin: AROUND }).solution ?? at;
   }
@@ -418,11 +479,18 @@ class Cutter {
       const terms = this.#readAt(Float64Array.from(values));
       return setBy.map((sum) => middleOf(sums[sum], terms));
     };
-    const tolerance = (): number => PLACED;
-    const from = Array.from(start);
-    const isReadAbove = from.map((_, x) => this.#isRead(start, x, SLOPE_OVER * PLACED));
-    const slopes = slopesAt(from, misses, (_, x) => (isReadAbove[x] ? PLACED : -PLACED));
+    const lines = this.#linesAt(start);
+    const slopes = lines && slopesOf(lines.slopes);
     if (!slopes) return { sign: 0 };
+    const from = Array.from(start);
+    // A very small current beside large ones is known no better than their rounding, so the voltage that sets it moves
+    // by more than PLACED for what rounding leaves of the sums.
+    const rounding = from.map(() => PLACED);
+    lines.sizes.forEach((size, sum) => {
+      const moves = slopes.movesFor(from.map((_, i) => (i === sum ? ROUNDING * size : 0)));
+      moves.forEach((by, i) => (rounding[i] += Math.abs(by)));
+    });
+    const tolerance = (_: number, i: number): number => rounding[i];
     const sign = slopes.isNegative ? -1 : 1;
     const far = Math.max(...around.low.map((x, i) => around.high[i] - x)) + margin;
     // The sums only have to be zero together. No value belongs to one of them.
@@ -434,9 +502,27 @@ class Cutter {
     // The sums that set no value have to be zero there too.
     const values = Float64Array.from(at);
     if (!this.search(beside(values, PLACED), Infinity, {}).left.length) return { sign };
-    const terms = this.#readAt(values);
-    const isWide = sums.some((sum) => isOpen(sum, terms));
-    return { sign, solution: { values, error: this.#errorIn(terms), isOpen: isWide } };
+    return { sign, solution: this.#placed(values) };
+  }
+
+  /** The sums that set the values at one point. Undefined where a value has no such sum, or where a slope is not
+   *  known. */
+  #linesAt(at: Float64Array): LinesAt | undefined {
+    const { terms, sums, setBy } = this.#problem;
+    terms.forEach((_, t) => this.#read(t, at, at, this.#low, this.#high));
+    const lines = this.#linesIn(
+      setBy.flatMap((s) => sums[s] ?? []),
+      at,
+      at,
+      new Float64Array(at.length),
+    );
+    const own = setBy.flatMap((s) => lines.of.get(sums[s]) ?? []);
+    if (own.length < at.length) return undefined;
+    return {
+      misses: own.map(({ miss }) => middle(miss)),
+      sizes: own.map(({ size }) => size),
+      slopes: own.map(({ least, most }) => least.map((a, x) => (a + most[x]) / 2)),
+    };
   }
 
   /** Whether the sums still have a number where one value moves by `by`. They have none past an end of a table. An
@@ -445,7 +531,9 @@ class Cutter {
     const moved = values.slice();
     moved[x] += by;
     const terms = this.#readAt(moved);
-    return !this.#sumsOf[x].some((sum) => isOpen(sum, terms));
+    const isReading = ({ term }: Terms[number]): boolean =>
+      this.#problem.terms[term].reads.includes(x);
+    return !this.#problem.sums.some((sum) => sum.terms.some(isReading) && isOpen(sum, terms));
   }
 
   /** The start of some steps, with each value past an end of a table at the end of its range where the table has a
@@ -474,74 +562,102 @@ class Cutter {
     return error === 0 ? 0 : error / Math.max(...sums.map((sum) => largestOf(sum, terms)));
   }
 
-  /** Cuts a box until each range in what is left is at most `width` wide, or until it has to stop. */
+  /** Cuts a box until each range in what is left is at most `width` wide, or until it has to stop. The values of one
+   *  stage are found before the next stage starts, so its ranges are cut once for each solution before it. */
   search(
     box: Box,
     width: number,
     { reads = Infinity, left: enough = Infinity }: Stop,
   ): { readonly left: readonly Box[]; readonly isAll: boolean } {
     const left: Box[] = [];
-    const open = [box];
+    const open: Staged[] = [{ low: box.low, high: box.high, stage: 0, ones: 0 }];
     while (open.length && this.reads < reads && left.length < enough) {
-      const { low, high } = open.pop()!;
+      const { low, high, stage: at, ones } = open.pop()!;
+      const stage = this.#stages[at];
       const [lo, hi] = [low.slice(), high.slice()];
-      if (!this.#shrink(lo, hi, width)) continue;
-      const solved = this.#solve(lo, hi, width);
+      if (!this.#shrink(stage, lo, hi, width)) continue;
+      const solved = this.#solve(stage, lo, hi, width);
       if (solved === 'none') continue;
-      if (solved === 'one') {
-        left.push({ low: lo, high: hi, isOne: true });
+      // Without the lines of the sums, only the ends of narrow ranges are left to cut.
+      const isNarrow = this.#widest(stage, lo, hi, STRAIGHT) === undefined;
+      const isWithout = solved === 'open' && isNarrow && stage.setBy.size > 0 && !this.#split;
+      if (isWithout && !this.#cut(stage, lo, hi, width)) continue;
+      // Where the values of this stage stay open, a later stage can still show that there is no solution.
+      const isStuck = solved === 'open' && isNarrow;
+      if (isStuck && !this.#stages.slice(at + 1).every((next) => this.#shrink(next, lo, hi, width)))
         continue;
+      let one: Pick<Box, 'low' | 'high'> | undefined;
+      if (solved === 'one') one = { low: lo, high: hi };
+      else {
+        const widest =
+          this.#mostSpread(stage, lo, hi, width) ??
+          (stage.setBy.size ? this.#widest(stage, lo, hi, STRAIGHT) : undefined) ??
+          this.#widest(stage, lo, hi, width);
+        if (widest !== undefined) {
+          const middle = (lo[widest] + hi[widest]) / 2;
+          const [upper, lower] = [lo.slice(), hi.slice()];
+          upper[widest] = middle;
+          lower[widest] = middle;
+          open.push(
+            { low: upper, high: hi, stage: at, ones },
+            { low: lo, high: lower, stage: at, ones },
+          );
+          continue;
+        }
+        one = this.#oneBeside(stage, lo, hi, width);
       }
-      const widest =
-        this.#mostSpread(lo, hi, width) ??
-        (this.#hasSlopes ? this.#widest(lo, hi, STRAIGHT) : undefined) ??
-        this.#widest(lo, hi, width);
-      if (widest === undefined) {
-        left.push(this.#oneBeside(lo, hi, width) ?? { low: lo, high: hi });
-        continue;
-      }
-      const middle = (lo[widest] + hi[widest]) / 2;
-      const [upper, lower] = [lo.slice(), hi.slice()];
-      upper[widest] = middle;
-      lower[widest] = middle;
-      open.push({ low: upper, high: hi }, { low: lo, high: lower });
+      const next = { ...(one ?? { low: lo, high: hi }), stage: at + 1, ones: ones + (one ? 1 : 0) };
+      if (next.stage < this.#stages.length) open.push(next);
+      else left.push(this.#ended(next));
     }
     return { left, isAll: !open.length };
   }
 
-  /** The value whose range has to be halved so that the solve of all sums closes the ranges. */
-  #mostSpread(lo: Float64Array, hi: Float64Array, width: number): number | undefined {
+  /** The ranges after the last stage. The ones of some stages alone are as narrow as rounding lets them be, so they get
+   *  room to be cut again with the others. */
+  #ended({ low, high, ones }: Staged): Box {
+    if (ones === this.#stages.length) return { low, high, isOne: true };
+    if (!ones) return { low, high };
+    return { low: low.map((x) => x - AROUND), high: high.map((x) => x + AROUND) };
+  }
+
+  /** The value of a stage whose range has to be halved so that the solve of its sums closes the ranges. */
+  #mostSpread(stage: Stage, lo: Float64Array, hi: Float64Array, width: number): number | undefined {
     const spread = this.#split;
+    if (!spread) return undefined;
     let most: number | undefined;
-    spread?.forEach((s, x) => {
-      if (hi[x] - lo[x] > width && (most === undefined || s > spread[most])) most = x;
-    });
+    for (const x of stage.values)
+      if (hi[x] - lo[x] > width && (most === undefined || spread[x] > spread[most])) most = x;
     return most;
   }
 
-  /** The widest range of the first group that has one wider than `width`. */
-  #widest(lo: Float64Array, hi: Float64Array, width: number): number | undefined {
+  /** The widest range of the first group of a stage that has one wider than `width`. */
+  #widest(stage: Stage, lo: Float64Array, hi: Float64Array, width: number): number | undefined {
     const { values } = this.#problem;
     let widest: number | undefined;
-    values.forEach(({ group }, x) => {
-      if (hi[x] - lo[x] <= width) return;
+    for (const x of stage.values) {
+      const { group } = values[x];
+      if (hi[x] - lo[x] <= width) continue;
       if (widest === undefined || group < values[widest].group) widest = x;
       else if (group === values[widest].group && hi[x] - lo[x] > hi[widest] - lo[widest])
         widest = x;
-    });
+    }
     return widest;
   }
 
-  /** Cuts the ends of the ranges until they stop shrinking. False where no solution is left. */
-  #shrink(lo: Float64Array, hi: Float64Array, width: number): boolean {
-    const { values, terms, sums } = this.#problem;
-    terms.forEach((_, t) => this.#read(t, lo, hi, this.#low, this.#high));
-    if (!sums.every((sum) => this.#canBeZero(sum))) return false;
-    if (!this.#invert(sums, lo, hi)) return false;
+  /** Cuts the ends of the ranges of a stage until they stop shrinking. False where no solution is left. */
+  #shrink(stage: Stage, lo: Float64Array, hi: Float64Array, width: number): boolean {
+    if (!this.#canHoldIn(stage, lo, hi)) return false;
+    if (!this.#invert(stage, stage.sums, lo, hi)) return false;
     // In narrow ranges, all sums are solved together (#solve).
-    const isNarrow = values.every((_, x) => !this.#isTried[x] || hi[x] - lo[x] <= STRAIGHT);
-    if (this.#hasSlopes && isNarrow) return true;
-    const waiting = new Set([...values.keys()].filter((x) => this.#isTried[x]));
+    const isNarrow = stage.values.every((x) => !this.#isTried[x] || hi[x] - lo[x] <= STRAIGHT);
+    return (stage.setBy.size > 0 && isNarrow) || this.#cut(stage, lo, hi, width);
+  }
+
+  /** Cuts the ends of the ranges of a stage one after another, after its terms were read. False where no solution is
+   *  left. */
+  #cut(stage: Stage, lo: Float64Array, hi: Float64Array, width: number): boolean {
+    const waiting = new Set(stage.values.filter((x) => this.#isTried[x]));
     for (const x of waiting) {
       waiting.delete(x);
       // A narrow range has nothing left to cut, and a wide one waits for it no longer.
@@ -553,15 +669,21 @@ class Cutter {
       for (const t of this.#termsOf[x]) this.#read(t, lo, hi, this.#low, this.#high);
       if (!this.#sumsOf[x].every((sum) => this.#canBeZero(sum))) return false;
       if (!(now <= (1 - LITTLE) * before)) continue;
-      if (!this.#invert(this.#sumsOf[x], lo, hi)) return false;
+      if (!this.#invert(stage, this.#sumsOf[x], lo, hi)) return false;
       for (const y of this.#beside[x]) if (this.#isTried[y]) waiting.add(y);
     }
     return true;
   }
 
-  /** Cuts the range of each value that a term gives alone. The other terms of its sum say between which limits this
-   *  term lies. False where no solution is left. */
-  #invert(sums: readonly Sum[], lo: Float64Array, hi: Float64Array): boolean {
+  /** Reads the terms of a stage over some ranges. False where one of its sums can't be zero there. */
+  #canHoldIn({ sums, terms }: Stage, lo: Float64Array, hi: Float64Array): boolean {
+    for (const t of terms) this.#read(t, lo, hi, this.#low, this.#high);
+    return sums.every((sum) => this.#canBeZero(sum));
+  }
+
+  /** Cuts the range of each value of a stage that a term gives alone. The other terms of its sum say between which
+   *  limits this term lies. False where no solution is left. */
+  #invert(stage: Stage, sums: readonly Sum[], lo: Float64Array, hi: Float64Array): boolean {
     const { terms } = this.#problem;
     const waiting = new Set(sums);
     let most = 50 * this.#problem.sums.length;
@@ -570,7 +692,7 @@ class Cutter {
       if (!sum.terms.some(({ term }) => terms[term].inverse) || !most--) continue;
       for (const { term, times } of sum.terms) {
         const { inverse, reads } = terms[term];
-        if (!inverse) continue;
+        if (!inverse || !stage.values.includes(reads[0])) continue;
         let [low, high] = [0, 0];
         for (const other of sum.terms) {
           if (other.term === term) continue;
@@ -603,89 +725,105 @@ class Cutter {
   }
 
   /**
-   * Solves all sums together while the ranges are narrow. Each sum is a straight line there, with a range for each of
-   * its slopes, so weighted sums of them give a new range for each value. The weights are those that solve the middle
-   * slopes. They need not be exact, because the result holds for any weights.
+   * Solves all sums of a stage together while its ranges are narrow. Each sum is a straight line there, with a range for
+   * each of its slopes, so weighted sums of them give a new range for each value. The weights are those that solve the
+   * middle slopes. They need not be exact, because the result holds for any weights.
    *
    * `one` says that the ranges hold exactly one solution, because the new range of each value lies inside the old one.
    * The ranges then close on it.
    */
-  #solve(lo: Float64Array, hi: Float64Array, width: number): 'none' | 'one' | 'open' {
+  #solve(stage: Stage, lo: Float64Array, hi: Float64Array, width: number): 'none' | 'one' | 'open' {
     this.#split = undefined;
-    if (!this.#hasSlopes) return 'open';
+    if (!stage.setBy.size) return 'open';
     const isWide = (x: number): boolean => this.#isTried[x] === 1 && hi[x] - lo[x] > STRAIGHT;
-    if (lo.some((_, x) => isWide(x))) return 'open';
+    if (stage.values.some(isWide)) return 'open';
     let isOne = false;
     for (let k = 0; k < ROUNDS; k++) {
       const [low, high] = [lo.slice(), hi.slice()];
-      const step = this.#together(lo, hi);
+      const step = this.#together(stage, lo, hi);
       if (step === 'none') {
         if (!isOne) return 'none';
         // The ranges are as narrow as rounding lets them be.
         lo.set(low);
         hi.set(high);
-        return this.#ifHeld(lo, hi);
+        return this.#ifHeld(stage, lo, hi);
       }
-      if (step === 'open') return isOne ? this.#ifHeld(lo, hi) : 'open';
+      if (step === 'open') return isOne ? this.#ifHeld(stage, lo, hi) : 'open';
       isOne ||= step === 'inside';
       const isLess = low.some((x, i) => {
         const w = high[i] - x;
         return hi[i] - lo[i] < (1 - LITTLE) * w && w > (isOne ? PLACED : width);
       });
-      if (!isLess) return isOne ? this.#ifHeld(lo, hi) : 'open';
+      if (!isLess) return isOne ? this.#ifHeld(stage, lo, hi) : 'open';
       if (isOne) continue;
-      this.#problem.terms.forEach((_, t) => this.#read(t, lo, hi, this.#low, this.#high));
-      if (!this.#problem.sums.every((sum) => this.#canBeZero(sum))) return 'none';
-      if (!this.#invert(this.#problem.sums, lo, hi)) return 'none';
+      if (!this.#canHoldIn(stage, lo, hi)) return 'none';
+      if (!this.#invert(stage, stage.sums, lo, hi)) return 'none';
     }
-    return isOne ? this.#ifHeld(lo, hi) : 'open';
+    return isOne ? this.#ifHeld(stage, lo, hi) : 'open';
   }
 
   /** `one` if the terms have values at the only solution of their lines, which can go on past these values. */
-  #ifHeld(lo: Float64Array, hi: Float64Array): 'one' | 'none' {
+  #ifHeld(stage: Stage, lo: Float64Array, hi: Float64Array): 'one' | 'none' {
     const [low, high] = [lo.map((x) => x - AROUND), hi.map((x) => x + AROUND)];
-    this.#problem.terms.forEach((_, t) => this.#read(t, low, high, this.#low, this.#high));
-    return this.#problem.sums.every((sum) => this.#canBeZero(sum)) ? 'one' : 'none';
+    return this.#canHoldIn(stage, low, high) ? 'one' : 'none';
   }
 
   /** The solution in a narrow range or right beside it, if a slightly wider range is shown to hold exactly one. */
-  #oneBeside(lo: Float64Array, hi: Float64Array, width: number): Box | undefined {
-    if (!this.#hasSlopes) return undefined;
-    const low = lo.map((x) => x - width);
-    const high = hi.map((x) => x + width);
-    return this.#solve(low, high, width) === 'one' ? { low, high, isOne: true } : undefined;
+  #oneBeside(
+    stage: Stage,
+    lo: Float64Array,
+    hi: Float64Array,
+    width: number,
+  ): Pick<Box, 'low' | 'high'> | undefined {
+    if (stage.setBy.size < stage.values.length) return undefined;
+    const [low, high] = [lo.slice(), hi.slice()];
+    for (const x of stage.values) {
+      low[x] -= width;
+      high[x] += width;
+    }
+    if (!this.#canHoldIn(stage, low, high)) return undefined;
+    return this.#solve(stage, low, high, width) === 'one' ? { low, high } : undefined;
   }
 
   /** One step of #solve. `open` where the slopes are not known, or where no weights solve them. */
-  #together(lo: Float64Array, hi: Float64Array): 'none' | 'inside' | 'cut' | 'open' {
-    const { terms, setBy } = this.#problem;
-    const n = setBy.length;
+  #together(stage: Stage, lo: Float64Array, hi: Float64Array): 'none' | 'inside' | 'cut' | 'open' {
+    const { terms } = this.#problem;
+    const n = lo.length;
     const middle = lo.map((x, i) => (x + hi[i]) / 2);
     const half = lo.map((x, i) => (hi[i] - x) / 2);
     this.#split = undefined;
-    const lines = this.#linesIn(lo, hi, half);
-    if (!lines) return 'open';
+    // The terms that had no slope the last time have mostly none here either.
+    const before = this.#flat.filter((t) => !this.#lineOf(t, lo, hi));
+    if (before.length && this.#isFlatIn(stage, before)) return 'open';
+    const lines = this.#linesIn(stage.sums, lo, hi, half);
+    const [set, own] = [
+      [...stage.setBy.keys()],
+      [...stage.setBy.values()].map((s) => lines.of.get(s)),
+    ];
+    if (!own.every((line) => line !== undefined) || this.#isFlatIn(stage, this.#flat))
+      return 'open';
     // A sum that sets no value can still show that there is no solution.
-    for (const { least, most, miss } of lines.sums) {
+    for (const { least, most, miss } of lines.of.values()) {
       let rest = 0;
       for (let x = 0; x < n; x++) rest += Math.max(-least[x], most[x]) * half[x];
       if (miss.low > rest * (1 + EDGE) || miss.high < -rest * (1 + EDGE)) return 'none';
     }
-    const own = setBy.map((s) => lines.sums[s]);
-    const weights = inverseOf(own.map(({ least, most }) => least.map((a, x) => (a + most[x]) / 2)));
+    const weights = inverseOf(
+      own.map(({ least, most }) => Float64Array.from(set, (x) => (least[x] + most[x]) / 2)),
+    );
     if (!weights) return 'open';
     const spread = new Float64Array(n);
-    let isInside = true;
+    let isInside = set.length === stage.values.length;
     const [low, high] = [new Float64Array(n), new Float64Array(n)];
     /** How often each term counts in one weighted sum. */
     const times = new Float64Array(terms.length);
-    for (let i = 0; i < n; i++) {
-      const by = weights[i];
+    for (const [row, i] of set.entries()) {
+      const by = weights[row];
       let [down, up, size] = [0, 0, 0];
       low.fill(0);
       high.fill(0);
       times.fill(0);
-      for (let j = 0; j < n; j++) {
+      for (let j = 0; j < by.length; j++) {
         const w = by[j];
         if (!w) continue;
         for (const { term, times: k } of own[j].of) times[term] += w * k;
@@ -733,32 +871,44 @@ class Cutter {
     return isInside ? 'inside' : 'cut';
   }
 
+  /** Whether one of the sums that set the values has a term whose slope is not known, out of the terms `of`. Several
+   *  solutions can then lie together, so no line closes the ranges on one. */
+  #isFlatIn(stage: Stage, of: readonly number[]): boolean {
+    const moves = of.filter((t) => this.#low[t] !== this.#high[t]);
+    return [...stage.setBy.values()].some((sum) =>
+      sum.terms.some(({ term }) => moves.includes(term)),
+    );
+  }
+
   /** Each sum as a straight line in narrow ranges: its value in the middle, with the least and the greatest slope along
-   *  each value. Undefined where a slope is not known. */
-  #linesIn(lo: Float64Array, hi: Float64Array, half: Float64Array): Lines | undefined {
-    const { terms, sums } = this.#problem;
+   *  each value, where the slopes are known. */
+  #linesIn(sums: readonly Sum[], lo: Float64Array, hi: Float64Array, half: Float64Array): Lines {
+    const { terms } = this.#problem;
     const n = half.length;
     const own = new Map<number, Float64Array>();
-    const unknown = new Set<number>();
-    const ownLine = (t: number): Float64Array | undefined => {
-      if (unknown.has(t)) return undefined;
+    const isPoint = half.every((x) => x === 0);
+    this.#flat = [];
+    const ownLine = (t: number): Float64Array => {
       const known = own.get(t);
       if (known) return known;
-      const out = new Float64Array(2 * terms[t].reads.length + 2);
-      this.reads++;
-      if (terms[t].line!(lo, hi, out)) {
-        own.set(t, out);
-        return out;
+      let out = this.#lineOf(t, lo, hi);
+      if (!out) {
+        // It is a flat line between its limits. At one point, a small step along each value says how it moves.
+        const { reads } = terms[t];
+        out = new Float64Array(2 * reads.length + 2);
+        [out[0], out[1]] = [this.#low[t], this.#high[t]];
+        for (const [i, x] of reads.entries())
+          if (isPoint) out[2 * i + 2] = out[2 * i + 3] = this.#slopeAt(t, lo, x);
+        this.#flat.push(t);
       }
-      unknown.add(t);
-      return undefined;
+      own.set(t, out);
+      return out;
     };
     const lineOf = (of: Terms): (Line & { readonly rest: number }) | undefined => {
       const [least, most] = [new Float64Array(n), new Float64Array(n)];
       let size = 0;
       for (const { term, times } of of) {
         const line = ownLine(term);
-        if (!line) return undefined;
         size += Math.abs(times) * Math.max(Math.abs(line[0]), Math.abs(line[1]));
         terms[term].reads.forEach((x, i) => {
           const [a, b] = [times * line[2 * i + 2], times * line[2 * i + 3]];
@@ -778,15 +928,34 @@ class Cutter {
       }
       return { of, least, most, miss, size, rest: all ? rest / all : 0 };
     };
-    const out: Line[] = [];
-    for (const { terms: of, other } of sums) {
+    const out = new Map<Sum, Line>();
+    for (const sum of sums) {
+      const { terms: of, other } = sum;
       const line = lineOf(of);
       const instead = other && !(line && line.rest < BENT) ? lineOf(other) : undefined;
       const best = instead && !(line && line.rest <= instead.rest) ? instead : line;
-      if (!best) return undefined;
-      out.push(best);
+      if (best) out.set(sum, best);
     }
-    return { sums: out, terms: own };
+    return { of: out, terms: own };
+  }
+
+  /** How a term moves with the value `x` around a point. */
+  #slopeAt(t: number, at: Float64Array, x: number): number {
+    const [low, high] = [-STEP, STEP].map((by) => {
+      const moved = at.slice();
+      moved[x] += by;
+      this.#read(t, moved, moved, this.#partLow, this.#partHigh);
+      return (this.#partLow[t] + this.#partHigh[t]) / 2;
+    });
+    const slope = (high - low) / (2 * STEP);
+    return Number.isFinite(slope) ? slope : 0;
+  }
+
+  /** A term as a straight line. Undefined where its slopes are not known. */
+  #lineOf(t: number, lo: Float64Array, hi: Float64Array): Float64Array | undefined {
+    const out = new Float64Array(2 * this.#problem.terms[t].reads.length + 2);
+    this.reads++;
+    return this.#problem.terms[t].line(lo, hi, out) ? out : undefined;
   }
 
   #read(
@@ -885,6 +1054,28 @@ class Cutter {
   }
 }
 
+function stagesOf({ values, terms, sums, setBy, stages = [] }: Problem): readonly Stage[] {
+  const known = new Set(stages.flat());
+  const last = [...values.keys()].filter((x) => !known.has(x));
+  const order = [
+    ...stages.filter((of) => of.length),
+    ...(last.length || !known.size ? [last] : []),
+  ];
+  const at = new Map(order.flatMap((of, k) => of.map((x) => [x, k])));
+  const stageOf = sums.map((sum) =>
+    Math.max(0, ...sum.terms.flatMap(({ term }) => terms[term].reads.map((x) => at.get(x)!))),
+  );
+  return order.map((of, k): Stage => {
+    const own = sums.filter((_, s) => stageOf[s] === k);
+    return {
+      values: of,
+      sums: own,
+      setBy: new Map(of.flatMap((x) => (setBy[x] < 0 ? [] : [[x, sums[setBy[x]]] as const]))),
+      terms: [...new Set(own.flatMap((sum) => sum.terms.map(({ term }) => term)))],
+    };
+  });
+}
+
 /** The ranges that go as far as `by` to both sides of some values. */
 const beside = (values: Float64Array, by: number): Box => ({
   low: values.map((x) => x - by),
@@ -939,47 +1130,38 @@ const highestOf = (boxes: readonly Box[]): Float64Array =>
   boxes[0].high.map((_, i) => Math.max(...boxes.map((b) => b.high[i])));
 
 /** The boxes in groups. Two boxes that touch, or that leave less than `gap` between them, are in one group. */
-function neighbours(boxes: readonly Box[], gap: number): Box[][] {
-  const isBeside = (a: Box, b: Box): boolean =>
-    a.low.every((x, i) => x <= b.high[i] + gap && b.low[i] <= a.high[i] + gap);
+function neighbours(boxes: readonly Box[], gap: number): readonly Box[][] {
+  const isBeside = (a: Box, b: Box): boolean => {
+    for (let i = 0; i < a.low.length; i++)
+      if (a.low[i] > b.high[i] + gap || b.low[i] > a.high[i] + gap) return false;
+    return true;
+  };
   const groups: Box[][] = [];
-  for (const box of boxes) {
-    const [on, off] = [true, false].map((is) =>
-      groups.filter((group) => group.some((b) => isBeside(b, box)) === is),
-    );
-    // The next box is most often beside this one, so this one comes first.
-    groups.splice(0, groups.length, ...off, [box, ...on.flat()]);
+  let left = boxes;
+  while (left.length) {
+    const group = [left[0]];
+    left = left.slice(1);
+    // The group grows while its boxes take the ones beside them.
+    for (const box of group) {
+      const others: Box[] = [];
+      for (const other of left) (isBeside(box, other) ? group : others).push(other);
+      left = others;
+    }
+    groups.push(group);
   }
   return groups;
 }
 
 /** The inverse of a square matrix, given by its rows. Undefined where the rows hardly tell its values apart. */
 function inverseOf(rows: readonly Float64Array[]): readonly Float64Array[] | undefined {
-  const n = rows.length;
-  // Each row and then each column is brought to the size of 1, so that a pivot shows how far apart the rows are.
-  const byRow = rows.map((row) => 1 / Math.max(...row.map(Math.abs)));
-  const a = rows.map((row, i) => row.map((x) => x * byRow[i]));
-  const out = rows.map((_, i) =>
-    Float64Array.from({ length: n }, (_, j) => (i === j ? byRow[i] : 0)),
-  );
-  for (let c = 0; c < n; c++) {
-    let p = c;
-    for (let i = c + 1; i < n; i++) if (Math.abs(a[i][c]) > Math.abs(a[p][c])) p = i;
-    if (!(Math.abs(a[p][c]) > 1e-12)) return undefined;
-    [a[c], a[p], out[c], out[p]] = [a[p], a[c], out[p], out[c]];
-    const k = 1 / a[c][c];
-    for (let j = 0; j < n; j++) {
-      a[c][j] *= k;
-      out[c][j] *= k;
-    }
-    for (let i = 0; i < n; i++) {
-      const f = a[i][c];
-      if (i === c || !f) continue;
-      for (let j = 0; j < n; j++) {
-        a[i][j] -= f * a[c][j];
-        out[i][j] -= f * out[c][j];
-      }
-    }
-  }
-  return out;
+  const matrix = new Matrix(rows.length);
+  rows.forEach((row, i) => row.forEach((x, j) => matrix.add(i, j, x, 0)));
+  if (matrix.factor() !== undefined) return undefined;
+  const columns = rows.map((_, j) => {
+    const x = matrix.vector();
+    x.re[j] = 1;
+    matrix.solve(x);
+    return x.re;
+  });
+  return rows.map((_, i) => Float64Array.from(columns, (column) => column[i]));
 }

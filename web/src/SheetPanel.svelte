@@ -19,6 +19,7 @@
     namingRangeEnds,
     namedResults,
     PATH_SEP,
+    pathOfItem,
     checkLabelOf,
     paramLabelOf,
     lineText,
@@ -61,7 +62,6 @@
   } from './designs';
   import Details from './Details.svelte';
   import EarlierCorners from './EarlierCorners.svelte';
-  import { typeset } from './errortext';
   import { deviceOfModel, devicePdk, modelFactsOf, type Bench } from './families';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
@@ -70,9 +70,11 @@
   import { nodeRowId } from './filefields';
   import { movesHtml, rowHints } from './hints';
   import InViewer from './InViewer.svelte';
+  import { markOfWarning, nameInRow, type RowMark } from './finding';
+  import FindingWhy from './FindingWhy.svelte';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import KeepAndCompare from './KeepAndCompare.svelte';
-  import { escapeHtml, htmlPlain, markNames, mathText } from './labels';
+  import { escapeHtml, htmlPlain, mathText } from './labels';
   import type { LimitWords } from './LimitName.svelte';
   import Listed from './Listed.svelte';
   import MapControls from './MapControls.svelte';
@@ -100,6 +102,7 @@
   import Topology from './Topology.svelte';
   import { topologyHost } from './topologyHost.svelte';
   import TopologyLine from './TopologyLine.svelte';
+  import WarningCount from './WarningCount.svelte';
   import { sideOf } from './topologyrows';
   import VerdictLine from './VerdictLine.svelte';
   import { NEAR_MISS } from './verdict';
@@ -226,7 +229,7 @@
     values: () => values,
     report: () => report,
   });
-  const { errorState, shownWarnings, listedUnitLines, unitNames, wiring } = $derived(notes);
+  const { errorState, wiring } = $derived(notes);
 
   // ── The two sides: the design with its numbers, and what the circuit can do with other ones.
   const topology = topologyHost({
@@ -364,19 +367,34 @@
   const rowOfItem = ({ kind, path, name }: ItemRef): string | undefined =>
     kind === 'requirement'
       ? values.rowOf([...path, name].join(PATH_SEP))
-      : rows.rowOf(path[0] ?? name);
+      : (rows.rowOf(path[0] ?? name) ??
+        rows.equations.find((equation) => !path.length && equation.name === name)?.id);
   /** Opens the row or the card that a name in a text is about, where the panel has one. */
   const openItem = (ref: ItemRef): (() => void) | undefined => {
     const row = rowOfItem(ref);
     return row === undefined ? undefined : () => void goToField(row);
   };
-  /** The findings about one transistor, each for the row of that transistor. */
-  const foundRows = $derived(
-    verdict.findings.flatMap((found, k) => {
-      const row = found.text.brief?.row;
-      return row ? [{ device: row.device, k }] : [];
+  /** What stands under each row: a finding that the verdict rests on, or a warning. */
+  const rowMarks = $derived.by((): { row: string; about: string; mark: RowMark }[] => [
+    ...verdict.findings.flatMap(({ mark, text, where }) => {
+      const { device } = text.brief?.row ?? {};
+      const row = device && rows.rowOf(device.split(PATH_SEP)[0]);
+      return row ? [{ row, about: device, mark: { look: mark, text, where } }] : [];
     }),
-  );
+    ...notes.marks.flatMap((warning) =>
+      warning.items.flatMap((ref) => {
+        const row = rowOfItem(ref);
+        // The line of an expression shows its units itself.
+        const isSaid = warning.warning.rule === 'sheet-units' && rows.unitNotes.has(row ?? '');
+        const mark: RowMark = {
+          look: markOfWarning(warning),
+          text: warning.text,
+          isWarning: true,
+        };
+        return row && !isSaid ? [{ row, about: pathOfItem(ref), mark }] : [];
+      }),
+    ),
+  ]);
   /** What the names in a line of an item text are here, and where they lead. */
   const links: ItemLinks = { labelOf, openItem, openCheck: (id) => openCheck(id) };
   /** Brings a field of a sheet file into view and puts the cursor in it. A mistake without a field
@@ -821,6 +839,10 @@
   {/if}
 {/snippet}
 
+<!-- How many warnings the result has. The two sides have them, because the verdict of the topology rests on the design
+     too. -->
+{#snippet warnings()}<WarningCount marks={notes.marks} names={notes.unitNames} {links} />{/snippet}
+
 {#snippet verdictLine()}
   <VerdictLine
     {calculation}
@@ -840,20 +862,22 @@
     onSimulate={openSpice}
     onLoad={bench.openLoad}
     onBind={bindBlocks}
+    {warnings}
   />
 {/snippet}
 
-{#snippet foundValues(k: number, isOwn: boolean)}
-  {@const { mark, text, where } = verdict.findings[k]}
-  {@const { row, ...brief } = text.brief!}
-  {@const [look, glyph, says] = mark}
+{#snippet rowMark({ look: [look, glyph, says], text, where, isWarning }: RowMark)}
+  {@const { brief, body, why } = text}
   <span class="g {look}" role="img" aria-label={says}>{glyph}</span>
-  <BriefValues
-    brief={isOwn ? { ...brief, name: row!.name } : brief}
-    isProved={look === 'fail'}
-    {words}
-    {links}
-  />{where && (brief.at || brief.with || brief.limitIs) ? `,${where}` : where}
+  {#if brief}<BriefValues
+      brief={{ ...brief, name: nameInRow(brief) }}
+      isProved={look === 'fail'}
+      {words}
+      {links}
+    />{where && (brief.at || brief.with || brief.limitIs) ? `,${where}` : where}{:else}<ItemLine
+      line={body[0]}
+      {links}
+    />{/if}{#if isWarning && why}&nbsp;· <FindingWhy {why} {links} />{/if}
 {/snippet}
 
 {#snippet errorsHere()}{@render errorLine('here')}{/snippet}
@@ -993,6 +1017,7 @@
         {calculation}
         {verdict}
         {topology}
+        {warnings}
         onGo={(to) => void (topology.has(to) ? goToField(to, 'topology') : clickField(to))}
       />
     {/if}
@@ -1016,19 +1041,6 @@
       <span class="g fail" aria-hidden="true">✗</span>
       <div class="swarnlist">
         {#each stoppedLines as l (l)}<p>{l}</p>{/each}
-      </div>
-    </div>
-  {/if}
-  <!-- What went wrong around the sheet: unresolved references, a block bound to a device of the
-       other polarity, a wiring finding. Each line says what the verdict is read against. -->
-  {#if shownWarnings.length || listedUnitLines.length}
-    <div class="banner warn swarns" data-warnings>
-      <span class="g near" aria-hidden="true">!</span>
-      <div class="swarnlist">
-        {#each shownWarnings as w}<p class="pwarn" title={w}>{@html typeset(w)}</p>{/each}
-        {#each listedUnitLines as w}<p class="pwarn" title={w} data-units>
-            {@html markNames(w, unitNames, [])}
-          </p>{/each}
       </div>
     </div>
   {/if}
@@ -1113,7 +1125,7 @@
           searched={searchedNote}
           {hintHtmlOf}
           {hints}
-          findings={{ rows: foundRows, values: foundValues }}
+          marks={{ rows: rowMarks, show: rowMark }}
           onFeedback={openFeedback}
           isWaiting={waiting}
         />
@@ -1454,9 +1466,4 @@
     background: var(--accent-tint);
   }
   /* ---------- Errors, warnings and notes */
-  .pwarn {
-    margin: 0;
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
 </style>

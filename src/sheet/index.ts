@@ -126,10 +126,11 @@ export { widthsNotCheckedText, widthsOf, type DeviceWidth } from './widths';
 export { NO_ANSWER_NOTE } from './wiring';
 export { KCL_TOL_REL, composedWiringProblems, unwiredDevices, wiringRefusal } from './nodes';
 export * from './states';
-export * from './outsidetable';
+export type { NodeAt, OutsideTableData, SetOutside } from './outsidetable';
 export * from './verdict';
 export * from './describe';
 export { directionNotes, type DirectionNote } from './directionnotes';
+export { warningMarks, type WarningMark } from './warningmarks';
 export * from './pointstext';
 export * from './hinttext';
 export {

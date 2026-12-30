@@ -1345,20 +1345,21 @@ group('the texts of the data an item now carries', () => {
         data: { why, name: gaps.map((g) => g.axis).join(', '), reason: '', gaps },
       });
     const says = (i: Item, lines: string[], fix: string): void => {
-      check(i, ['Transistor M1 cannot be sized.', ...lines]);
+      check(i, lines);
       expect(lineText(describe(i).fix!)).toBe(fix);
     };
     says(
       lacks([{ axis: 'vsb', asked: 0.3, held: [0, 0], noColumn: true }]),
       [
+        'V_SB of M1 0.3\u00a0V\u00a0/\u00a00\u00a0V, the only one in its table.',
         'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
-        'The sheet asks for a source-body voltage of 0.3\u00a0V.',
       ],
-      'Load a table that holds a source-body voltage of 0.3\u00a0V.',
+      'Load a table to V_SB = 0.3\u00a0V.',
     );
     says(
       lacks([{ axis: 'vds', diode: true, held: [0.6, 0.6] }]),
       [
+        'Transistor M1 cannot be sized.',
         'The table holds only one drain-source voltage, 0.6\u00a0V.',
         'A diode connection reads it at a drain voltage equal to its gate voltage.',
       ],
@@ -1367,6 +1368,7 @@ group('the texts of the data an item now carries', () => {
     says(
       lacks([{ axis: 'vds' }], 'no-bias'),
       [
+        'Transistor M1 cannot be sized.',
         'The sheet states no drain-source voltage.',
         'The engine sizes a transistor at one drain-source voltage.',
       ],
@@ -1375,6 +1377,7 @@ group('the texts of the data an item now carries', () => {
     says(
       lacks([{ axis: 'vsb', held: [0.2, 0.9] }], 'no-bias'),
       [
+        'Transistor M1 cannot be sized.',
         'The sheet states no source-body voltage.',
         'The table holds source-body voltages from 0.2\u00a0V to 0.9\u00a0V.',
       ],

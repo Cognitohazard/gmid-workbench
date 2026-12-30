@@ -38,9 +38,13 @@ export type SumColumn = 'name' | 'words' | 'sum' | 'number';
 
 /** Words that lead somewhere, with what follows them on the line. */
 export interface SumLink {
+  /** The words of the same sentence before them. The words after them then stand as they are written. */
+  readonly beforeHtml?: string;
   readonly html: string;
   readonly open: (e: MouseEvent) => void;
   readonly restHtml?: string;
+  /** The next name of the same words, which leads somewhere else. */
+  readonly next?: string | SumLink;
 }
 
 /** A name with words about it in grey, as the head of a list has them. */

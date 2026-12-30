@@ -6,6 +6,7 @@
 import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import { PATH_SEP } from './types';
 import type {
+  CalculatedPart,
   CheckKind,
   CheckOp,
   PointsStanding,
@@ -610,7 +611,7 @@ export interface NoPointData {
    *  at a place where a solution is not ruled out. */
   readonly outside?: OutsideTable;
   /** Where a solution can lie all the same, because the tool did not search there. */
-  readonly untried?: UntriedReason;
+  readonly notSearched?: UntriedReason;
   /** The table of a transistor does not reach this value beside another one that the circuit has to meet too. */
   readonly unreached?: OutsideTableData;
   /** Another part of the circuit has its voltages. */
@@ -775,8 +776,9 @@ export interface OutsideRangeData {
   readonly searched?: readonly [number, number];
   /** The line or the law of the circuit that gives the value. */
   readonly law?: Law;
-  /** The sum of voltages that gives a voltage, such as `M2.vgs + V(x)`. */
+  /** The sum of voltages that gives a voltage, such as `M2.vgs + V(x)`, and the values in it. */
   readonly equation?: string;
+  readonly parts?: readonly Pick<CalculatedPart, 'name' | 'value' | 'unit'>[];
   /** What the value must be at least, past the high end, or at most, past the low end, where no value was found.
    *  The typed values and Kirchhoff's current law alone show it (boundsOf). */
   readonly proved?: number;

@@ -314,9 +314,7 @@ describe('the results of two designs', () => {
       transistors: [{ ...m1, W: 1.5e-6 }, m2],
     });
     expect([outside.verdict, missedIn(outside)]).toEqual(['non-compliant', []]);
-    expect(whyNot(outside)?.text).toMatch(
-      /needs gm_id_in = 12\s\S+, but its range ends at 8\s\S+\.$/,
-    );
+    expect(whyNot(outside)?.text).toMatch(/^gm_id_in 12\s\/\s8, the end of its range\.$/);
 
     // A miss within the error of the table at one point is not the reason of a point without an answer.
     const several = open.runs.flatMap((run) => [

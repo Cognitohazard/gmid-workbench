@@ -75,7 +75,7 @@ test('smallest width: the line under the title gives the narrowest transistor, a
     /^\s*smallest width of out, the same at every corner\s*$/,
   );
   await expect(sp.locator('[data-verdict-sentence] .slead')).toHaveText(
-    /^\s*Non-compliant at 2 of 2 conditions\s+✗\s*smallest width of out\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%\s*$/,
+    /^\s*Non-compliant at 2 of 2 conditions\s+✗\s*smallest width of out\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%\s*! 1 warning\s*$/,
   );
   await sheetTab(sp, 'details');
   await expect(sp.locator('[data-widths-note]')).toHaveCount(0);

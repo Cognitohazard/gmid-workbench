@@ -3,8 +3,14 @@
 
 import { nodeOfName } from '../expr';
 import { sheetOf } from './meaning';
-import type { PointVoltage } from './operatingpoints';
 import type { Range } from './span';
+
+/** The voltage of a node at an operating point, with the narrow range that holds it. */
+export interface PointVoltage {
+  readonly at: number;
+  readonly low: number;
+  readonly high: number;
+}
 
 /** The most operating points that a sheet is calculated at. Five latches in one circuit have 243 of them. */
 export const MOST_POINTS = 32;
@@ -15,6 +21,15 @@ export type PointVoltages = ReadonlyMap<string, PointVoltage>;
 /** Where a run can start to land on one solution of several: a part of its range for each param that it names, by
  *  its path in the tree. */
 export type StartIn = ReadonlyMap<string, Range>;
+
+/** Some points by the value of the first param, in the order of the names, at which two of them differ. */
+export function inOrder(points: readonly PointVoltages[]): PointVoltages[] {
+  const names = [...(points[0]?.keys() ?? [])].sort();
+  return [...points].sort((a, b) => {
+    const name = names.find((x) => a.get(x)!.at !== b.get(x)!.at);
+    return name === undefined ? 0 : a.get(name)!.at - b.get(name)!.at;
+  });
+}
 
 /** The start that lands on one operating point. */
 export const startAt = (point: PointVoltages): StartIn =>

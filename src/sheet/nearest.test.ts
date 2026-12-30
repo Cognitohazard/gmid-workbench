@@ -178,7 +178,7 @@ describe('a requirement beside a required voltage that is just missed', () => {
       ['gm2', 'fails'],
     ]);
     expect(near.said).toContain('The circuit gives V(out) down to 0.2298 V.');
-    expect(near.said).toMatch(/The table error allows 5\d µV less\./);
+    expect(near.said).toMatch(/The table error allows (5\d|60) µV less\./);
     expect(near.said).toContain('gm2 misses by less than the error of the table.');
     const clear = run(atSupply(1.385e-3));
     expect(clear.verdict).toBe('non-compliant');

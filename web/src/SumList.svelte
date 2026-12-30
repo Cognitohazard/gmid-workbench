@@ -98,9 +98,13 @@
 )}{#if typeof cell === 'string'}{@html cell}{:else if 'wordsHtml' in cell}{@render named(
       cell.html,
       cell.wordsHtml,
-    )}{:else}<button type="button" class="link" onclick={(e) => go(e, cell)}
-      >{@html cell.html}</button
-    >{#if cell.restHtml}&nbsp;{@html cell.restHtml}{/if}{/if}{/snippet}
+    )}{:else}{@const { beforeHtml, restHtml } = cell}{#if beforeHtml}{@html beforeHtml}{/if}<button
+      type="button"
+      class="link"
+      onclick={(e) => go(e, cell)}>{@html cell.html}</button
+    >{#if restHtml}{#if beforeHtml === undefined}&nbsp;{/if}{@html restHtml}{/if}{#if cell.next}{@render words(
+        cell.next,
+      )}{/if}{/if}{/snippet}
 
 <!-- What the list stands in can open on a click, and a click on the list is not for it. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->

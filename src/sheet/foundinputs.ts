@@ -67,7 +67,18 @@ export function inputsMissed(
       const { open, searched, isNear } =
         (!isEmpty && openInLimit?.(path + name, wires[i], limit)) || {};
       const beyond = searched && !(min && max) ? { searched } : {};
-      const data = { value: volts, unit: 'V', end, limit: at, ...by, law, equation, ...beyond };
+      const parts = sumOf(pass, nodeId(wires[i]))?.parts;
+      const data = {
+        value: volts,
+        unit: 'V',
+        end,
+        limit: at,
+        ...by,
+        law,
+        equation,
+        parts,
+        ...beyond,
+      };
       const openBy =
         open?.kind === 'several-points'
           ? {

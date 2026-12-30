@@ -59,7 +59,9 @@ describe('a gm that a transistor has to give', () => {
     expect(at(1e-4)).toEqual(['compliant']);
     expect(at(1e-5)).toEqual([
       'non-compliant',
-      'M1.gm = 240\u00a0µS needs I1 = 20\u00a0µA, but its range ends at 10\u00a0µA.',
+      'I1 20\u00a0µA\u00a0/\u00a010\u00a0µA, the end of its range.',
+      'M1.gm = 240\u00a0µS needs I1 = 20\u00a0µA.',
+      'Widen its range.',
     ]);
   });
 
@@ -99,7 +101,9 @@ describe('a gm that a transistor has to give', () => {
     const { verdict, items } = run(amplifier({ params, checks: [], required: { 'M1.gm': GM } }));
     expect([verdict!.verdict, ...verdictReason(verdict!, items!).map(lineText)]).toEqual([
       'non-compliant',
-      'M1.gm = 240\u00a0µS needs gm_id_in = 12\u00a0S/A, but its range ends at 10\u00a0S/A.',
+      'gm_id_in 12\u00a0/\u00a010, the end of its range.',
+      'M1.gm = 240\u00a0µS needs gm_id_in = 12.',
+      'Widen its range.',
     ]);
   });
 

@@ -510,7 +510,9 @@ describe('a value that puts another one outside its typed range', () => {
     expect(res.verdict?.verdict).toBe('non-compliant');
     expect(res.values['V(out)']).toBeCloseTo(0.7, 6);
     expect(reason(res)).toEqual([
-      'V_b = M1.vgs + V(out) = 1.41\u00a0V, but its range starts at 1.6\u00a0V.',
+      'V_b 1.41\u00a0V\u00a0/\u00a01.6\u00a0V, the start of its range.',
+      'The other values of the design give V_b = 1.41\u00a0V.',
+      'Widen its range.',
     ]);
   });
 

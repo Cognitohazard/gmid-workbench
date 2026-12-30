@@ -455,30 +455,24 @@ describe('what a run says of the fingers', () => {
 
   it('warns of a transistor that is narrower than one finger', () => {
     const narrow = run(twoWidths, tables).map((r) =>
-      r.result!.warnings.flatMap((w) => (w.message.includes('narrower') ? [plain(w.message)] : [])),
+      r.result!.warnings.flatMap((w) => (w.about?.kind === 'narrow' ? [plain(w.message)] : [])),
     );
     // Said of the sized design, and not again where it is checked.
     expect(narrow).toEqual([
-      [
-        'M1 and M2 are narrower than one finger of the table nch, 4 µm. The table describes ' +
-          'wider transistors. Give them a narrower finger, or load a table for one.',
-      ],
+      ['M1', 'M2'].map(
+        (name) =>
+          `W of ${name} 1.24 µm / 4 µm, one finger of its table. ` +
+          'Type a narrower finger, or load a table for one.',
+      ),
     ]);
   });
 
-  it('names three narrow transistors at most', () => {
+  it('warns of each narrow transistor, those in a block too', () => {
     const doc = librarySheet('otas/five-transistor-ota.json');
     const { own, deviceOf } = bench([...tablesOf('n', 40), ...tablesOf('p', 40)]);
     const [r] = runConditions(doc, own, [TT], deviceOf, TT);
-    const narrow = r
-      .result!.warnings.map((w) => plain(w.message))
-      .filter((m) => /narrower/.test(m));
-    expect(narrow).toEqual([
-      'bias.ref, tail, in and 1 more are narrower than one finger of the table nch, 40 µm. The table ' +
-        'describes wider transistors. Give them a narrower finger, or load a table for one.',
-      'ldr and ld are narrower than one finger of the table pch, 40 µm. The table describes wider ' +
-        'transistors. Give them a narrower finger, or load a table for one.',
-    ]);
+    const narrow = r.result!.warnings.filter((w) => w.about?.kind === 'narrow');
+    expect(narrow.map((w) => w.location)).toEqual(['bias.ref', 'tail', 'in', 'ldr', 'inr', 'ld']);
   });
 });
 

@@ -220,8 +220,8 @@ export interface SolveContext extends Standing {
   readonly fromSizes: Map<string, Range>;
   /** Every operating point that the known sizes give, where there are several (Solution.points). */
   points?: readonly PointVoltages[];
-  /** The sets of values that solve a group of params which depend on one another, by the first of these params, with
-   *  the one that the solve landed on (findGroup). */
+  /** The sets of values that solve some params which depend on one another, by one of these params, with the one that
+   *  the solve landed on (findGroup, findFromSizes). */
   readonly several: Map<string, FoundOfGroup>;
   /** The regions that are missed at the operating point that was asked for (Solution.missedRegions). */
   missedRegions?: readonly RegionMiss[];

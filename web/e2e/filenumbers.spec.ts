@@ -181,7 +181,7 @@ test('while a length is searched, the numbers have no verdict, and the search ca
 test('an equation that adds volts and amperes keeps its number and the verdict', async ({
   page,
 }) => {
-  const { line, design, row, panel } = await open(page, whole());
+  const { line, design, row } = await open(page, whole());
   await expect(line).toContainText('Compliant at tt');
   const empty = design.getByRole('region', { name: 'Equations' }).getByRole('combobox').last();
   await empty.fill('a1 = V(out) + M1.id');
@@ -190,8 +190,10 @@ test('an equation that adds volts and amperes keeps its number and the verdict',
   await expect(row('equations.3').locator('[data-unit-note]')).toHaveText('V plus A.');
   await expect(line).toContainText('Compliant at tt');
   await expect(line).not.toContainText('to correct');
-  // The row says it, so no banner repeats it.
-  await expect(panel.locator('[data-units]')).toHaveCount(0);
+  // The row says it, and the line under the title counts it, beside two transistors with a narrow finger.
+  await expect(line.locator('[data-warnings]')).toHaveText('! 3 warnings');
+  await line.locator('[data-warnings]').click();
+  await expect(openList(page)).toContainText('a1');
 });
 
 test('a line that is refused keeps its message when the numbers come', async ({ page }) => {
@@ -503,14 +505,13 @@ test('the capacitance of a node opens the list of its parts, the largest first',
 });
 
 test('a value that rests on a lesser form has its mark wherever it shows', async ({ page }) => {
-  const { line, row, panel } = await open(page, withPole(5e9), without('CDG'));
+  const { line, row } = await open(page, withPole(5e9), without('CDG'));
   await expect(line).toContainText(/p_mir ≈ 3\.207\sGHz \/ 5\sGHz/);
   await expect(row('checks.2')).toContainText(/≈ 3\.207\sGHz/);
-  // The mark tells it, so the warning stands with the notes.
-  await expect(panel.locator('[data-warnings]')).toHaveCount(0);
-  await sheetTab(panel, 'details');
-  await panel.locator('[data-range-notes] summary').click();
-  await expect(panel.locator('[data-range-notes]')).toContainText('cdg is read as cgd');
+  // The mark tells it, so it is no warning beside the one about a narrow transistor.
+  await line.locator('[data-warnings]').click();
+  await expect(openList(page)).toContainText('one finger of its table');
+  await expect(openList(page)).not.toContainText(/c_?gd/i);
 });
 
 test('a capacitance without a number opens no list, and the value says which column lacks', async ({
@@ -584,7 +585,7 @@ test('a range that a typed current contradicts is named with both statements', a
   const range = { min: 1e-6, max: 1e-5 };
   const { line, row } = await open(page, withTail({ value: 'find', range }));
   await expect(line).toHaveText(
-    /^\s*Non-compliant at tt: ID of M1 = 20\sµA needs ID of M5 = 40\sµA, but its range ends at 10\sµA\./,
+    /^\s*Non-compliant at tt ✗\s*ID of M5\s*40\sµA\s\/\s10\sµA, the end of its range\s*widen its range/,
   );
   await expect(row('transistors.4').locator('.value.id .number')).toHaveText(/^40\sµA$/);
 });
@@ -615,7 +616,7 @@ test('a value found outside its range keeps its number, and the line gives both'
   const sheet = whole({ params, required: { 'V(tail)': 0.44 } });
   const { line, design } = await open(page, sheet);
   await expect(line).toHaveText(
-    /^\s*Non-compliant at tt: V\(tail\) = 0\.44\sV needs V\(vinp\) = 1\.\d+\sV, but its range starts at 1\.2\sV\./,
+    /^\s*Non-compliant at tt ✗\s*V\(vinp\)\s*1\.\d+\sV\s\/\s1\.2\sV, the start of its range/,
   );
   await expect(design.locator('[data-field="imposed.vinp"]')).toHaveValue(/^1\.\d+$/);
 });

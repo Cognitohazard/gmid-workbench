@@ -77,7 +77,7 @@ test('a design that meets every target makes the topology feasible, also after a
   const sp = inPanel(page).panel;
   await expect(verdict(sp)).toHaveAttribute('data-verdict', 'feasible');
   await sideTab(sp, 'topology').click();
-  await expect(line(sp)).toHaveText('Feasible at tt · this design meets every target');
+  await expect(line(sp)).toContainText('Feasible at tt · this design meets every target');
 
   // A gm/ID that misses the gain is another design of the same question.
   await sideTab(sp, 'design').click();
@@ -85,7 +85,7 @@ test('a design that meets every target makes the topology feasible, also after a
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await sideTab(sp, 'topology').click();
   await expect(line(sp)).toHaveText(
-    /^Feasible at tt · an earlier design with [\d.]+\sµA and [\d.]+\sµm² meets every target$/,
+    /^Feasible at tt · an earlier design with [\d.]+\sµA and [\d.]+\sµm² meets every target\s*! 4 warnings$/,
   );
 
   // It counts as long as its own numbers are in the ranges.
@@ -107,7 +107,7 @@ test('a choice outside its range does not make the topology feasible', async ({ 
   await sideTab(sp, 'topology').click();
   await type(sp, 'Lowest gm/ID of M1', '14');
   await expect(line(sp)).toHaveText(
-    /^Undetermined at tt · this design meets every target, but gm\/ID of M1 is outside its range$/,
+    /^Undetermined at tt · this design meets every target, but gm\/ID of M1 is outside its range\s*! 3 warnings$/,
   );
   await expect(sideTab(sp, 'design')).toContainText('compliant');
   // Without its tick, the number stays where it is, and it has no range.
@@ -164,7 +164,7 @@ test('a target that is missed is named, although another corner has no number fo
   const sp = inPanel(page).panel;
   await expect(sideTab(sp, 'design')).toContainText(/complies at 0 of 3 corners · 1 undetermined/);
   await sideTab(sp, 'topology').click();
-  await expect(line(sp)).toHaveText(
+  await expect(line(sp)).toContainText(
     'Undetermined at tt · this design misses Av, and other values were not tried',
   );
 });
@@ -175,7 +175,7 @@ test('a sheet without a critical requirement says so', async ({ page }) => {
   await open(page, { ...file, checks });
   const sp = inPanel(page).panel;
   await sideTab(sp, 'topology').click();
-  await expect(line(sp)).toHaveText('Feasible at tt · the sheet has no target');
+  await expect(line(sp)).toContainText('Feasible at tt · the sheet has no target');
   await expect(sp.locator('[data-target]')).toHaveCount(0);
   await expect(sp).toContainText('No critical requirement');
 });

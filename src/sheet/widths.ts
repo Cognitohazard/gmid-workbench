@@ -4,10 +4,13 @@
 // sheet, and names the tables that give no smallest width. It also names the transistors that are
 // narrower than one finger of their table.
 
-import { partFingerText } from '../finger';
-import type { QAWarning } from '../types';
+import { fingerText } from '../finger';
+import type { NarrowTransistor, QAWarning } from '../types';
 import { andList } from '../units';
+import { briefLine, finding, lineText, nm, sym, t, type FindingText } from './describe';
 import { transistorsIn, type LinedSheet } from './lines';
+import { quantityText } from './quantity';
+import { transistorRef } from './states';
 import {
   PATH_SEP,
   devicesIn,
@@ -73,24 +76,41 @@ export function widthsNotCheckedText({ tables, all }: WidthsNotChecked): string 
     : `${tables[0]} gives no smallest width, so its widths are not checked.`;
 }
 
-/** One warning for each table that some transistors are narrower than one finger of, which names a few of
- *  them. A sheet of a format without a key for a finger width is only asked for a table. */
+/** The width of a transistor beside one finger of its table: "W of M1 597 nm / 1 µm, one finger of its table". */
+export function narrowText(
+  device: string,
+  narrow: Pick<NarrowTransistor, 'W' | 'finger'>,
+): FindingText {
+  const [value, limit] = [quantityText(narrow.W, 'm'), fingerText(narrow.finger)];
+  const name = t`${sym('W')} of ${nm(device, transistorRef(device))}`;
+  const row = { device, name: [sym('W')] };
+  const sentence = t`A table of ${limit} fingers describes wider transistors.`;
+  const fix = t`Type a narrower finger, or load a table for one.`;
+  return {
+    ...finding('', [sentence], fix),
+    brief: { name, value, limit, limitIs: 'one finger of its table', row },
+    why: {
+      notes: [fix],
+      name,
+      words: 'less than one finger',
+      sentence,
+      rows: [
+        { name: [sym('W')], value },
+        { name: t`finger`, words: t`of its table`, value: limit },
+      ],
+    },
+  };
+}
+
+/** One warning for each transistor that is narrower than one finger of its table. */
 export function partFingerWarnings(sheet: LinedSheet, res: TreeReports): QAWarning[] {
-  const found = new Map<string, { table: string; finger: number; on: string[] }>();
   const transistors = new Map(devicesIn(res, (t, device) => [[device, t] as const]));
-  for (const { device } of transistorsIn(sheet)) {
-    const { sizing, values } = transistors.get(device) ?? {};
-    const [table, finger] = [sizing?.partFinger, values?.Wf];
-    if (table === undefined || finger === undefined) continue;
-    const id = `${table} ${finger}`;
-    const known = found.get(id) ?? { table, finger, on: [] };
-    found.set(id, known);
-    known.on.push(device);
-  }
-  return [...found.values()].map(({ table, finger, on }) => ({
-    rule: 'sheet-finger-width',
-    severity: 'warning',
-    message: partFingerText(on, table, finger),
-    location: on[0],
-  }));
+  return transistorsIn(sheet).flatMap(({ device }): QAWarning[] => {
+    const { sizing, values: { W, Wf: finger } = {} } = transistors.get(device) ?? {};
+    if (sizing?.partFinger === undefined || W === undefined || finger === undefined) return [];
+    const about = { kind: 'narrow', W, finger } as const;
+    const { brief, fixText } = narrowText(device, about);
+    const message = `${lineText(briefLine(brief!))}. ${fixText}`;
+    return [{ rule: 'sheet-finger-width', severity: 'warning', message, location: device, about }];
+  });
 }

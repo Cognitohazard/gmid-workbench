@@ -204,7 +204,7 @@ describe('a range that is typed for an input', () => {
     expect(verdictOf(run(named({ max: 1.5 })))).toBe('compliant');
     expect(reason(run(named({ min: 0.2 })))).toMatch(/but the supply vdd is 0\.9 V\.$/);
     expect(reason(run(named({ max: 0.95 })))).toBe(
-      'V_cas = M2.vgs + V(x) = 0.98 V, but its range ends at 0.95 V.',
+      'V_cas 0.98 V / 0.95 V, the end of its range. The other values of the design give V_cas = 0.98 V. Widen its range.',
     );
     expect(verdictOf(run(named({ max: 0.95 }, { supplies: [] })))).toBe('non-compliant');
   });
@@ -232,8 +232,8 @@ describe('a range that is typed for an input', () => {
     expect(verdictOf(run(open({}), design()))).toBe('compliant');
     expect(verdictOf(run(open({ supplies }), design()))).toBe('non-compliant');
     expect(verdictOf(run(open({ supplies }), design({ max: 1.5 })))).toBe('compliant');
-    expect(reason(run(open({ supplies }), design({ max: 0.95 })))).toBe(
-      'V(cas) = M2.vgs + V(x) = 0.98 V, but its range ends at 0.95 V.',
+    expect(reason(run(open({ supplies }), design({ max: 0.95 })))).toMatch(
+      /^V\(cas\) 0\.98 V \/ 0\.95 V, the end of its range\./,
     );
   });
 
@@ -295,8 +295,8 @@ describe('a range that is typed for an input', () => {
         expect(res.inputs?.find(({ node }) => node === 'cas')?.limit.max).toEqual({ volts: 1.5 });
       }
       for (const of of found({ max: 0.95 }))
-        expect(reason(run(...of)).replace('V_cas', 'V(cas)')).toBe(
-          'V(cas) = M2.vgs + V(x) = 0.98 V, but its range ends at 0.95 V.',
+        expect(reason(run(...of))).toMatch(
+          /^(V_cas|V\(cas\)) 0\.98 V \/ 0\.95 V, the end of its range\./,
         );
     });
 
@@ -590,7 +590,7 @@ describe('an input that a requirement sets', () => {
     );
     expect(verdictOf(res)).toBe('non-compliant');
     expect(reason(res)).toMatch(
-      /^gm_all = 130 µS needs V_in = .* but its range starts at 0\.9 V\.$/,
+      /^V_in .* \/ 0\.9 V, the start of its range\. gm_all = 130 µS needs V_in = /,
     );
   });
 
@@ -602,8 +602,14 @@ describe('an input that a requirement sets', () => {
     const none = stated({ min: 0.6 }, 'V(in) - 0.5', 0.9);
     expect(verdictOf(none)).toBe('non-compliant');
     expect(reason(none)).toBe(
-      'K = 0 V needs V_in = 0.5 V, but its range starts at 0.6 V. The tool searched from 0.6 V, where its range starts, to 2.7 V, where the tables end.',
+      'V_in 0.5 V / 0.6 V, the start of its range. K = 0 V needs V_in = 0.5 V. Widen its range.',
     );
+    const missed = none.items!.flatMap((i) => (i.status === 'failed' ? [i] : []))[0];
+    expect(textOf(missed.cause, missed).why!.rows).toContainEqual({
+      name: expect.anything(),
+      words: expect.anything(),
+      value: '0.6\u00a0V to 2.7\u00a0V',
+    });
     const empty = stated({ min: 0.6 }, 'V(in)^2 + 1', 0.9);
     expect(line(empty)).toMatch(/^no V_in above 0\.6 V gives K/);
     const failed = empty.items!.flatMap((i) => (i.status === 'failed' ? [i] : []));

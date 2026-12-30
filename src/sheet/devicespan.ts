@@ -14,6 +14,7 @@ import { add, scale, type Poly } from './linear';
 import type { TransistorLine } from './lines';
 import {
   hull,
+  magnitude,
   minus,
   pointSpan,
   product,
@@ -23,7 +24,7 @@ import {
   type Range,
   type Tilted,
 } from './span';
-import { lengthTable, sloping, type LengthTable, type Volts3 } from './tablelines';
+import { lengthTable, sloping, type LengthTable, type Sloping, type Volts3 } from './tablelines';
 
 /** How a proof reads the tables. The limits of every column then hold over whole ranges. */
 export interface ProofReading {
@@ -205,30 +206,37 @@ function eitherWay(
   const polarity = line.polarity ?? 'n';
   // A switch counts as off by the current that it has at its own width.
   const W = known !== undefined && known > 0 ? known : 1;
-  // Its gate is no longer on its drain with the drain and the source exchanged.
-  const [asDrawn, turned] = [isDiode, false].map((diode) =>
-    currentLimits({
-      ...{ polarity, table, W, L, limitsBy, isDiode: diode },
-      ...{ gateOnSource: false, bodyOnSource: false, bodyOnDrain: false },
-      ...waysOf(line),
-    }),
-  );
-  if (!asDrawn || !turned) return stop(`no current for ${path}`);
+  const currentIn = currentLimits({
+    ...{ polarity, table, W, L, limitsBy, isDiode },
+    ...{ gateOnSource: false, bodyOnSource: false, bodyOnDrain: false },
+    ...waysOf(line),
+  });
+  if (!currentIn) return stop(`no current for ${path}`);
   const [vds, vsb, vgs] = volts;
   const sized = (lo: number, hi: number, by: 1 | -1): Limits =>
     by > 0 ? { low: lo, high: hi } : { low: -hi, high: -lo };
   const way = polarity === 'p' ? -1 : 1;
+  const zero: Limits = { low: 0, high: 0 };
   return {
-    // The source is at 0 V here.
+    // The end that the current leaves at is at 0 V here.
     current: (v, isTurned, out) => {
       const [d, g] = [sized(v[0], v[1], way), sized(v[4], v[5], way)];
       const b = sized(v[2], v[3], way > 0 ? -1 : 1);
-      (isTurned ? turned : asDrawn)(d, g, { low: 0, high: 0 }, b, out);
+      if (isTurned) {
+        currentIn(zero, g, d, b, out);
+        [out.low, out.high] = [-out.high, -out.low];
+      } else currentIn(d, g, zero, b, out);
       out.low /= W;
       out.high /= W;
     },
     volts: [scale(vds, -1), add(vsb, vds), add(vgs, vds, -1)],
   };
+}
+
+/** Puts the limits of a current in order. Rounding can put the smallest above the largest where the two are the same. A
+ *  transistor without a current has none that are finite. */
+function inOrder(out: Limits): void {
+  if (out.low > out.high && Number.isFinite(out.low)) [out.low, out.high] = [out.high, out.low];
 }
 
 /** What gives the values of the sheet over ranges (conditions.ts). */
@@ -288,68 +296,171 @@ export class DeviceSpans {
     );
   }
 
+  /** The limits of the current of a transistor for each metre of width while its voltages lie in the ranges `v`. For one
+   *  that can conduct both ways, `turned` are the ranges with the drain and the source exchanged. The smallest is above
+   *  the largest one where the transistor has no current. */
+  current(dev: Device, v: Volts3, turned: Volts3 | undefined, out: Limits): void {
+    if (!dev.either) {
+      if (this.proof && !this.#heldIn(dev, v)) [out.low, out.high] = [Infinity, -Infinity];
+      else dev.current(v, out);
+      out.low /= dev.W0;
+      out.high /= dev.W0;
+      inOrder(out);
+      return;
+    }
+    let [low, high] = [Infinity, -Infinity];
+    // One of the two ways can be outside the table while the other one is inside it.
+    if (v[1] >= 0) {
+      if (v[0] < 0) v[0] = 0;
+      dev.either.current(v, false, out);
+      inOrder(out);
+      if (out.low <= out.high) [low, high] = [out.low, out.high];
+    }
+    if (turned && turned[1] >= 0) {
+      if (turned[0] < 0) turned[0] = 0;
+      dev.either.current(turned, true, out);
+      inOrder(out);
+      if (out.low <= out.high) [low, high] = [Math.min(low, -out.high), Math.max(high, -out.low)];
+    }
+    [out.low, out.high] = [low, high];
+  }
+
+  /** The current of a transistor for each metre of width, or its logarithm, while its voltages lie in the ranges `v`: its
+   *  limits, and then those of its slopes along the voltages. A voltage past an end of the table counts as that end. The
+   *  error of a proof is the one over `around`. Where the transistor can be outside its table there, its slopes are not
+   *  known, but its current stays between two limits. So its line is a flat one between them. False where nothing is
+   *  known. */
+  line(
+    dev: Device,
+    v: Volts3,
+    around: Volts3,
+    { isLog, hasSlopes }: { readonly isLog: boolean; readonly hasSlopes: boolean },
+    out: Sloping,
+  ): boolean {
+    const isBelow = dev.either && around[4] < dev.at.axes[2].ends.low;
+    if (isBelow || this.#isPast(dev, around)) return false;
+    let isKnown = dev.at.clamped('id', v, out, isLog, hasSlopes) || !hasSlopes;
+    const error = this.#errorOver(dev, 'id', around);
+    isKnown &&= error !== undefined && (!isLog || out[0] > 0);
+    const by = error ?? 0;
+    const jump = this.proof && !dev.either ? this.#jumpOf(dev, around) : 0;
+    if (isLog) {
+      isKnown &&= !jump;
+      out[0] = Math.log(out[0] / dev.W0) - by;
+      out[1] = Math.log(out[1] / dev.W0) + by;
+      return isKnown;
+    }
+    const [least, most] = [Math.exp(-by) / dev.W0, Math.exp(by) / dev.W0];
+    for (let i = 0; i < 8; i += 2) {
+      out[i] *= out[i] < 0 ? most : least;
+      out[i + 1] *= out[i + 1] < 0 ? least : most;
+    }
+    out[0] -= jump;
+    return isKnown;
+  }
+
+  /** The current of a transistor for each metre of width. */
+  density(dev: Device, r: Reading): Tilted {
+    return dev.either ? this.#signedCurrent(dev, r) : this.#oneWay(dev, r, false);
+  }
+
   /** The logarithm of the current of a transistor for each metre of width. */
   lnCurrent(dev: Device, r: Reading): Tilted {
+    return this.#oneWay(dev, r, true);
+  }
+
+  #oneWay(dev: Device, r: Reading, isLog: boolean): Tilted {
     const v = this.volts(dev, r);
-    const ln = (x: number): number => Math.log(x / dev.W0);
-    if (this.proof) this.#heldIn(dev, v);
     if (!r.isClamped) {
       const wide: Limits = { low: 0, high: 0 };
-      dev.current(v, wide);
+      this.current(dev, v, undefined, wide);
       if (!(wide.low <= wide.high)) throw new NoValue();
-      return { value: [ln(wide.low), ln(wide.high)], slope: [] };
+      const { low, high } = wide;
+      return { value: isLog ? [Math.log(low), Math.log(high)] : [low, high], slope: [] };
     }
+    if (this.proof && !this.#heldIn(dev, v)) throw new NoValue();
     const out = sloping();
-    const isKnown = dev.at.clamped('id', v, out, true) && out[0] > 0;
-    const error = this.#errorOf(dev, 'id', r);
-    const value: Range = [ln(out[0]) - error, ln(out[1]) + error];
-    return this.#along(dev, value, isKnown ? out : undefined, r);
+    const around = r.around ? this.volts(dev, r.around) : v;
+    const isKnown = this.line(dev, v, around, { isLog, hasSlopes: true }, out);
+    return this.#along(dev, [out[0], out[1]], isKnown ? out : undefined, r);
   }
 
   /** Takes the part of the voltages of a transistor that counts in a proof. Its current is above zero, and so is its
-   *  V_DS. */
-  #heldIn(dev: Device, v: Volts3): void {
-    if (v[1] < 0) throw new NoValue();
+   *  V_DS. False where no part does. */
+  #heldIn(dev: Device, v: Volts3): boolean {
+    if (v[1] < 0) return false;
     if (v[0] < 0) v[0] = 0;
-    if (this.proof!.hasOutside || dev.at.reach(v) === 'inside') return;
-    if (dev.at.reach(v) === 'outside') throw new NoValue();
+    if (this.proof!.hasOutside || dev.at.reach(v) === 'inside') return true;
+    if (dev.at.reach(v) === 'outside') return false;
     v.set(dev.at.toInside(v));
+    return true;
+  }
+
+  /** Whether a transistor can be outside its table, where a proof takes in more than what the table has at its end. */
+  #isPast(dev: Device, v: Volts3): boolean {
+    if (!this.proof?.hasOutside) return false;
+    return dev.at.reach(v[0] < 0 ? v.map((x, i) => (i ? x : 0)) : v) !== 'inside';
   }
 
   /** By how much the logarithm of a column can be off in a proof. The slopes say nothing where that is not known. */
   #errorOf(dev: Device, name: string, r: Reading): number {
     if (!this.proof?.hasError) return 0;
-    const v = this.volts(dev, r.around ?? r);
-    if (v[0] < 0) v[0] = 0;
-    const error = dev.at.errorOver(name, v);
+    const error = this.#errorOver(dev, name, this.volts(dev, r.around ?? r));
     if (error === undefined) r.lacksSlope = true;
     return error ?? 0;
+  }
+  #errorOver(dev: Device, name: string, v: Volts3): number | undefined {
+    if (!this.proof?.hasError) return 0;
+    if (v[0] < 0) {
+      v = v.slice();
+      v[0] = 0;
+    }
+    return dev.at.errorOver(name, v);
   }
 
   /** The current for each metre of width of a transistor that can conduct both ways. */
   #signedCurrent(dev: Device, r: Reading): Tilted {
-    const at: Limits = { low: Infinity, high: -Infinity };
-    // Below its table, its current is not that of the table. It stays between two limits, so its line is a flat one.
-    const all = r.around ?? r;
-    const isFlat = r.isClamped && this.#isBelowTable(dev, all);
-    const over = isFlat ? all : r;
-    const one: Limits = { low: 0, high: 0 };
-    for (const { of, isTurned } of this.#waysOf(dev, over)) {
-      const v = this.volts(of, over);
-      if (v[0] < 0) v[0] = 0;
-      dev.either!.current(v, isTurned, one);
-      // One of the two ways can be outside the table while the other one is inside it.
-      if (!(one.low <= one.high)) continue;
-      at.low = Math.min(at.low, isTurned ? -one.high : one.low);
-      at.high = Math.max(at.high, isTurned ? -one.low : one.high);
+    if (!r.isClamped) {
+      const at: Limits = { low: 0, high: 0 };
+      const turned = this.volts({ volts: dev.either!.volts }, r);
+      this.current(dev, this.volts(dev, r), turned, at);
+      if (!(at.low <= at.high)) throw new NoValue();
+      return { value: [at.low, at.high], slope: [] };
     }
-    if (!(at.low <= at.high)) throw new NoValue();
-    if (!r.isClamped || isFlat) return { value: [at.low, at.high], slope: [] };
     const both = this.#bothWays(dev, r, (of, isTurned) => {
       const one = this.column(of, 'id', r);
       return isTurned ? minus(one) : one;
     });
-    return product(both, pointSpan(1 / dev.W0) as Tilted);
+    const around = r.around ?? r;
+    const jump =
+      this.#jumpOf(dev, this.volts(dev, around), this.volts({ volts: dev.either!.volts }, around)) *
+      dev.W0;
+    const [low, high] = both.value;
+    const held = jump ? { ...both, value: [low - jump, high + jump] as Range } : both;
+    return product(held, pointSpan(1 / dev.W0) as Tilted);
+  }
+
+  /** By how much the current of a transistor can jump at a V_DS of 0 V, for each metre of width. A table can hold a
+   *  current there, although none flows without a V_DS. The slopes say nothing of this jump. For a transistor that can
+   *  conduct both ways, `turned` are the ranges with the drain and the source exchanged. */
+  #jumpOf(dev: Device, volts: Volts3, turned?: Volts3): number {
+    if (volts[0] > 0 || volts[1] < 0) return 0;
+    const v = volts.slice();
+    v[0] = v[1] = 0;
+    // A gate on the drain is at 0 V there too.
+    if (dev.at !== dev.at.whole) v[4] = v[5] = 0;
+    if (turned) {
+      turned[0] = turned[1] = 0;
+      // The drain and the source are at one voltage there, so the two ways have the same V_SB and V_GS.
+      for (const i of [2, 4]) {
+        v[i] = turned[i] = Math.max(v[i], turned[i]);
+        v[i + 1] = turned[i + 1] = Math.min(v[i + 1], turned[i + 1]);
+        if (!(v[i] <= v[i + 1])) return 0;
+      }
+    }
+    const at: Limits = { low: 0, high: 0 };
+    this.current(dev, v, turned, at);
+    return at.low <= at.high ? at.high - at.low : 0;
   }
 
   /** The ways that a transistor can conduct over some ranges: as drawn, and with the drain and the source exchanged. */
@@ -360,14 +471,14 @@ export class DeviceSpans {
     const [least, most] = this.volts(dev, r);
     return [
       ...(most >= 0 ? [{ of: own, isTurned: false }] : []),
-      ...(least < 0 ? [{ of: { ...turned, volts: either!.volts }, isTurned: true }] : []),
+      ...(least <= 0 ? [{ of: { ...turned, volts: either!.volts }, isTurned: true }] : []),
     ];
   }
 
   /** Whether the V_GS of a transistor is below its table somewhere in the ranges. */
   #isBelowTable(dev: Device, r: Reading): boolean {
-    const [lowest] = dev.at.axes[2].values;
-    return this.#waysOf(dev, r).some(({ of }) => this.volts(of, r)[4] < lowest);
+    const { low } = dev.at.axes[2].ends;
+    return this.#waysOf(dev, r).some(({ of }) => this.volts(of, r)[4] < low);
   }
 
   /** What a transistor has over all of its voltages, where its current can flow both ways. The operating point is the
@@ -400,7 +511,10 @@ export class DeviceSpans {
     const out = sloping();
     if (this.proof && !r.isClamped) return this.#columnWithError(dev, name, v, out);
     if (!r.isClamped) dev.at.limits(name, v, out);
-    const isSloped = r.isClamped && dev.at.clamped(name, v, out);
+    const isSloped =
+      r.isClamped &&
+      dev.at.clamped(name, v, out) &&
+      !this.#isPast(dev, r.around ? this.volts(dev, r.around) : v);
     if (!(out[0] <= out[1])) throw new NoValue();
     const error = this.#errorOf(dev, name, r);
     const by: Range = [Math.exp(-error), Math.exp(error)];
@@ -413,7 +527,7 @@ export class DeviceSpans {
   /** The limits of a column for a proof. */
   #columnWithError(dev: Device, name: string, v: Volts3, out: Float64Array): Tilted {
     const { at } = dev;
-    this.#heldIn(dev, v);
+    if (!this.#heldIn(dev, v)) throw new NoValue();
     const { hasError } = this.proof!;
     const error = hasError || at.reach(v) !== 'inside' ? at.errorOver(name, v) : 0;
     if (error === undefined) {
@@ -445,6 +559,10 @@ export class DeviceSpans {
       if (VOLTAGES.has(q)) at = this.values.value(`d:${dev.path}${q}`, r);
       else if (q === 'gm_id') at = this.column(dev, dev.by?.quantity === q ? 'gm/id' : 'gm:id', r);
       else if (q === 'id_w' && dev.either) at = this.#signedCurrent(dev, r);
+      // The sheet calculates gm from the gm/ID that places the operating point. What is derived from gm has the one of
+      // the table.
+      else if (name === 'gm' && q === name && dev.by?.quantity === 'gm_id')
+        at = product(read('gm_id'), magnitude(read('id')));
       else if (q === 'id')
         at = product(
           dev.either ? this.#signedCurrent(dev, r) : exp(this.lnCurrent(dev, r)),

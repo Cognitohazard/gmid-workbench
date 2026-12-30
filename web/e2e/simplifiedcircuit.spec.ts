@@ -285,7 +285,7 @@ test('voltages that are not found together say why in the verdict line, and ther
 }) => {
   const { sp, reason, why } = await unsettled(page);
   await expect(reason.locator('.slead')).toHaveText(
-    /^Undetermined at tt · no value found for V\(tail\) · V\(foldr\) · V\(fold\)\s*$/,
+    /^Undetermined at tt · no value found for V\(tail\) · V\(foldr\) · V\(fold\)\s*! 3 warnings\s*$/,
   );
   // What stopped the search is the detail, behind "why".
   await expect(why).toContainText(

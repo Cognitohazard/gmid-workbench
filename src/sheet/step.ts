@@ -68,16 +68,22 @@ export function slopesAt(
 ): Slopes | undefined {
   const here = misses(values);
   if (!here) return undefined;
-  const matrix = new Matrix(values.length);
-  const own: number[] = [];
+  const rows = values.map((): number[] => []);
   for (const [i, value] of values.entries()) {
     const by = SLOPE_OVER * tolerance(value, i);
     const moved = misses(values.map((x, j) => (j === i ? x + by : x)));
     const slopes = moved?.map((miss, row) => (miss - here[row]) / by);
     if (!slopes?.every(Number.isFinite)) return undefined;
-    slopes.forEach((slope, row) => matrix.add(row, i, slope, 0));
-    own.push(slopes[i]);
+    slopes.forEach((slope, row) => rows[row].push(slope));
   }
+  return slopesOf(rows);
+}
+
+/** The slopes of some relations, from how much each one changes with each value. Undefined where they give no single
+ *  answer. */
+export function slopesOf(rows: readonly ArrayLike<number>[]): Slopes | undefined {
+  const matrix = new Matrix(rows.length);
+  rows.forEach((row, i) => rows.forEach((_, j) => matrix.add(i, j, row[j], 0)));
   if (matrix.factor() !== undefined) return undefined;
   const movesFor = (missed: readonly number[]): readonly number[] => {
     const x = matrix.vector();
@@ -85,7 +91,7 @@ export function slopesAt(
     matrix.solve(x);
     return [...x.re];
   };
-  return { own, movesFor, isNegative: matrix.isNegative() };
+  return { own: rows.map((row, i) => row[i]), movesFor, isNegative: matrix.isNegative() };
 }
 
 /**

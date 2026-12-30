@@ -349,9 +349,6 @@ export interface DrivenCircuit {
   readonly flat: FlatCircuit;
   /** The nodes at the voltage of a source. */
   readonly held: ReadonlySet<string>;
-  /** The nodes whose currents are not known to balance, so they give no balance, and each voltage source
-   *  whose voltage is not known to stay, by the term of its current. */
-  readonly loose?: ReadonlySet<string>;
   /** Each further statement about the circuit, as a form that is zero. It is a straight line in node
    *  voltages and in currents, each current by its term (currentTermOf). For example, `out - 0.9` puts
    *  the node `out` at 0.9 V with no source. */
@@ -381,7 +378,7 @@ export interface BalanceChanges {
  * voltage must be stated. `slopesOf` names the slopes that the table of a transistor has.
  */
 export function balanceChanges(
-  { flat, held, loose, lines, currentOf }: DrivenCircuit,
+  { flat, held, lines, currentOf }: DrivenCircuit,
   slopesOf: (device: FlatDevice) => ReadonlySet<SlopeName>,
 ): BalanceChanges {
   const known = (w: string): boolean => w === GROUND || held.has(w);
@@ -443,7 +440,7 @@ export function balanceChanges(
     for (const c of list) currents.set(currentTermOf(c), c);
     if (known(w)) continue;
     unknowns.add(w);
-    if (rule === 'fed' || rule === 'idle' || rule === 'part' || loose?.has(w)) continue;
+    if (rule === 'fed' || rule === 'idle' || rule === 'part') continue;
     rows.set(w, new Map());
     for (const c of list) flow(w, c, -c.into);
   }
@@ -457,8 +454,7 @@ export function balanceChanges(
   };
   for (const { element, sheet, from, to } of flat.elements) {
     const name = childPath(sheet.inst, element.name);
-    if (element.kind === 'V' && !loose?.has(`i(${name})`))
-      line(`v(${name})`, add(atomPoly(from), atomPoly(to), -1));
+    if (element.kind === 'V') line(`v(${name})`, add(atomPoly(from), atomPoly(to), -1));
   }
   for (const [i, { between }] of voltagesJoined(flat).entries())
     line(`same(${i})`, add(atomPoly(between[0]), atomPoly(between[1]), -1));

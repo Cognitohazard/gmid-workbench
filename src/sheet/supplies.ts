@@ -8,18 +8,12 @@ import { asStated, type Circuit } from './circuit';
 import { flatCircuit, type FlatCircuit } from './flat';
 import { isLine, type FoundInput, type LinedSheet, type NamePlace } from './lines';
 import { partsOf } from './meaning';
-import { Relations, type Said } from './relations';
+import { relationsIn, type Relations, type Said } from './relations';
 import { GROUND, structureOrigin, type InputVoltage, type LimitEnd } from './types';
 import { nodeId } from './voltages';
 
-const RELATIONS = new WeakMap<LinedSheet, Relations>();
-
-function relationsIn(sheet: LinedSheet): Relations {
-  const origin = structureOrigin(asStated(sheet));
-  let known = RELATIONS.get(origin);
-  if (!known) RELATIONS.set(origin, (known = new Relations(origin)));
-  return known;
-}
+/** The relations of the sheet that a sheet has its structure from. The numbers in them can be others. */
+const structureOf = (sheet: LinedSheet): Relations => relationsIn(structureOrigin(asStated(sheet)));
 
 const INPUTS = new WeakMap<Relations, readonly FoundInput[]>();
 const TYPED = new WeakMap<Relations, readonly string[]>();
@@ -28,7 +22,7 @@ const TYPED = new WeakMap<Relations, readonly string[]>();
  *  from, because its gates stay at the numbers that were found there. */
 export function foundInputs(sheet: LinedSheet): readonly FoundInput[] {
   if (sheet.sized) return sheet.sized.inputs;
-  const all = relationsIn(sheet);
+  const all = structureOf(sheet);
   let known = INPUTS.get(all);
   if (!known) INPUTS.set(all, (known = inputsIn(all)));
   return known;
@@ -85,7 +79,7 @@ const voltagesRequired = ({ statements }: Relations): (readonly [string, Said])[
 /** The nodes whose voltages the designer types, with ground: on a source, as a requirement, or across a voltage source
  *  from such a node. */
 export function typedNodes(sheet: LinedSheet): readonly string[] {
-  const all = relationsIn(sheet);
+  const all = structureOf(sheet);
   let known = TYPED.get(all);
   if (!known) TYPED.set(all, (known = typedIn(all)));
   return known;

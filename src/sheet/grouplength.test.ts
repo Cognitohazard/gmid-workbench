@@ -1,6 +1,6 @@
 // A length that depends on the voltages of the circuit, found together with them.
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signedMirrorDemo, withColumns } from '../demo';
 import { compileExpr, evalColumn } from '../derive';
 import type { FileParam, FileSheet } from './file';
@@ -8,7 +8,23 @@ import { linesOfFile } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { evaluateSheet } from './eval';
 import { table } from './library.fixtures';
+import type * as Together from './together';
 import type { SheetResult } from './types';
+
+/** How often the other values are searched for at one length, and whether each such search reads as given up. */
+const tried = vi.hoisted(() => ({ lengths: 0, isGivenUp: false }));
+vi.mock('./together', async (original) => {
+  const real = await original<typeof Together>();
+  const valuesTogether: typeof real.valuesTogether = (...a) => {
+    tried.lengths++;
+    const found = real.valuesTogether(...a);
+    return tried.isGivenUp && 'points' in found
+      ? { ...found, isAll: false, isAllButJumps: false }
+      : found;
+  };
+  return { ...real, valuesTogether } satisfies typeof Together;
+});
+beforeEach(() => void Object.assign(tried, { lengths: 0, isGivenUp: false }));
 
 const tables: Record<string, typeof table> = { n: table, p: signedMirrorDemo(table) };
 const devices = Object.assign((name: string) => tables[name], {
@@ -52,6 +68,25 @@ const latch = {
   elements: [ohms('RA', 'vdd', 'a', 2e3), ohms('RB', 'vdd', 'b', 2e3), ohms('RS', 's', 'gnd', 5e3)],
 };
 
+/** A stage with a resistor at its drain, whose length and resistor are to be found or have the numbers in `typed`. */
+const amplifier = (
+  states: object,
+  required: object,
+  range?: { min: number; max: number },
+  typed: Record<string, number> = {},
+): SheetResult => {
+  const params = [
+    { name: 'L1', unit: 'm', range },
+    { name: 'R1', unit: 'Ω', range: { min: 1e3, max: 4e5 } },
+  ].map((p) => ({ ...p, owner: 'choice', value: typed[p.name] ?? 'find' }));
+  const circuit = {
+    imposed: { vdd: 1.8, in: 'find' },
+    transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), ...size, ...states }],
+    elements: [{ ...ohms('RD', 'vdd', 'out', 0), value: 'R1' }],
+  };
+  return sheet({ ...circuit, params, required }, 'V(out)', 0);
+};
+
 describe('a length that depends on the voltages of the circuit', () => {
   it('is found with them', () => {
     const r = sheet(stage, 'M1.gm/M1.gds', 30);
@@ -68,6 +103,62 @@ describe('a length that depends on the voltages of the circuit', () => {
     expect(r.values.got).toBeCloseTo(0.15, 6);
     expect(r.values.L1).toBeGreaterThan(5e-7);
     expect(r.values.L1).toBeLessThan(7e-7);
+  });
+
+  // Two of the three operating points end between 0.6 and 0.7 µm, where the sum is 3.3 V and not 2 V.
+  it.each([
+    ['any length', undefined, 70],
+    ['0.5 to 1 µm', { min: 5e-7, max: 1e-6 }, 100],
+  ])('is not looked for on and on where no design comes near, from %s', (_, range, most) => {
+    const params = [{ name: 'L1', owner: 'choice', unit: 'm', value: 'find', range }];
+    const r = sheet({ ...latch, params }, 'V(a) + V(b)', 2);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(tried.lengths).toBeLessThan(most);
+  });
+
+  it('is found beside a length where two of three operating points end', () => {
+    // With different widths, only two of them meet there. The third one is on the other side of the target.
+    const [M1, M2] = latch.transistors;
+    const circuit = { ...latch, transistors: [M1, { ...M2, W: 2.1e-6 }] };
+    const r = sheet(circuit, 'V(a) - V(b)', 0.05);
+    expect(r.verdict?.verdict).toBe('compliant');
+    expect(r.values.got).toBeCloseTo(0.05, 9);
+    expect(tried.lengths).toBeLessThan(30);
+  });
+
+  // The table has four lengths, and three of them are in the range. Two lines are required. The gm/ID and the gm
+  // give the current, so the transistor is no switch that can be off, and the sheet is calculated once.
+  it.each([
+    ['both lines at each length', { id: 2e-5 }, undefined, false, 4 + 4],
+    ['these and the one of a stated gm', { gm: 2.6e-4 }, undefined, false, 4 + 4 + 4],
+    [
+      'both lines in the range, and then outside',
+      { id: 2e-5 },
+      { min: 3e-7, max: 1e-6 },
+      false,
+      3 + 3 + 4 + 4,
+    ],
+    [
+      'one line where a search gives up, and the other at one length',
+      { id: 2e-5 },
+      undefined,
+      true,
+      4 + 1,
+    ],
+  ])('is looked for with %s', (_, states, range, isGivenUp, lengths) => {
+    tried.isGivenUp = isGivenUp;
+    const r = amplifier({ gm_id: 13, ...states }, { 'M1.gmb': 8e-5, 'M1.vth': 0.4 }, range);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(tried.lengths).toBe(lengths);
+  });
+
+  it('is named where it lies outside its typed range and only a second line shows it', () => {
+    const set = { gm_id: 13, id: 2e-5 };
+    const { M1__vth, M1__gds } = amplifier(set, {}, undefined, { L1: 4e-7, R1: 3e4 }).values;
+    const required = { 'M1.vth': M1__vth, 'M1.gds': M1__gds };
+    const r = amplifier(set, required, { min: 5e-7, max: 1e-6 });
+    expect(r.verdict?.verdict).toBe('non-compliant');
+    expect(r.values.L1).toBeCloseTo(4e-7, 12);
   });
 
   it('is not known where no length that was tried meets the line', () => {

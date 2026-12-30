@@ -8,7 +8,7 @@ import { andList, fewNames } from '../units';
 import { standingOf } from './chosen';
 import { withSwitchStates, type Circuit } from './circuit';
 import { flatCircuit, switchesInDoubt, type FlatCircuit } from './flat';
-import { isSwitch, type LinedSheet, type OffSwitch, type SwitchState } from './lines';
+import { isConducting, isSwitch, type LinedSheet, type OffSwitch, type SwitchState } from './lines';
 import { quantityText } from './quantity';
 import { treeOf } from './structure';
 import { devicesIn, solutionIn, type SheetResult } from './types';
@@ -31,7 +31,8 @@ const offIn = (res: SheetResult): Map<string, OffSwitch> =>
  * calculation leaves this voltage to set. A switch whose gate is below its table is an open circuit there.
  *
  * A switch that is off can have a voltage of either sign across it. So where the first calculation leaves something
- * without a number, another one looks for the switches that are off, and no switch limits a voltage in it.
+ * without a number, another one looks for the switches that are off, and no switch limits a voltage in it. It is left
+ * out where each switch states quantities that it has only with a current (isConducting).
  *
  * With `circuitOf`, the result has a warning where the current of an open switch counts (leakageWarnings).
  */
@@ -42,8 +43,10 @@ export function withSwitches<T extends Calculated>(
 ): T {
   const first = calculate(sheet);
   let off = offIn(first.centre);
-  const names = flatOf(sheet).devices.flatMap((d) => (isSwitch(d.line) ? [d.name] : []));
-  if (names.length && standingOf(first.centre.items ?? []).open.size) {
+  const switches = flatOf(sheet).devices.filter(({ line }) => isSwitch(line));
+  const names = switches.map(({ name }) => name);
+  const canBeOff = switches.some(({ line }) => !isConducting(line));
+  if (canBeOff && standingOf(first.centre.items ?? []).open.size) {
     const unknown = new Map(names.map((name) => [name, { switchIs: 'unknown' }] as const));
     const found = offIn(calculate(withSwitchStates(sheet, unknown)).centre);
     if (found.size) off = found;
@@ -157,5 +160,6 @@ function leakageWarning(switches: readonly Leaking[], node: string, by: number):
   return {
     ...{ rule: 'sheet-leakage', severity: 'warning', message, symbol },
     location: switches[0].name,
+    transistors: switches.map((x) => x.name),
   };
 }

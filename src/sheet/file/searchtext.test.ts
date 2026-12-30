@@ -135,7 +135,7 @@ describe('the reason for a value that is not found', () => {
       ),
     );
     expect(lines.slice(0, 2)).toEqual([
-      expect.stringMatching(/^KCL at node out off by a factor of \S+ at V\(out\) = 1\.5 V\.$/),
+      expect.stringMatching(/^KCL at node out is off by a factor of \S+ at V\(out\) = 1\.5 V\.$/),
       'The tool found no V(out) that meets KCL at node out.',
     ]);
   });
@@ -164,7 +164,7 @@ describe('the reason for a value that is not found', () => {
         } as Partial<FileSheet>),
       );
     expect(reasonOf(above({ 'V(o)': 0.9 }))).toEqual([
-      'KCL at node out off by a factor of 21.2 at I_d = 1 µA.',
+      'KCL at node out is off by a factor of 21.2 at I_d = 1 µA.',
       'The tool found no I_d that meets KCL at node out.',
     ]);
     expect(reasonOf(above({ 'a.M1.id*1.5': 2e-5 })).slice(0, 2)).toEqual([

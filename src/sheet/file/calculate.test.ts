@@ -6,6 +6,7 @@ import { signedMirrorDemo, withColumns } from '../../demo';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
 import {
+  findingsOf,
   findingMessage,
   lineText,
   placeLine,
@@ -928,23 +929,29 @@ describe('a value that is found outside the range of its choice', () => {
     const { res, says } = tail({ min: 1e-6, max: 1e-5 });
     expect(says).toEqual([
       'non-compliant',
-      'M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA.',
+      'I_tail 40 µA / 10 µA, the end of its range. M1.id = 20 µA needs I_tail = 40 µA. Widen its range.',
     ]);
     expect(res.values.I_tail / 4e-5).toBeCloseTo(1, 5);
     expect(res.warnings.filter((w) => w.severity !== 'info')).toEqual([]);
   });
 
   it('is non-compliant where only the two currents together are past the range', () => {
-    const needs = 'M1.id = 20 µA needs I_tail = 40 µA, but its range';
-    expect(tail({ max: 3e-5 }).says).toEqual(['non-compliant', `${needs} ends at 30 µA.`]);
-    expect(tail({ min: 5e-5 }).says).toEqual(['non-compliant', `${needs} starts at 50 µA.`]);
+    const needs = 'M1.id = 20 µA needs I_tail = 40 µA. Widen its range.';
+    expect(tail({ max: 3e-5 }).says).toEqual([
+      'non-compliant',
+      `I_tail 40 µA / 30 µA, the end of its range. ${needs}`,
+    ]);
+    expect(tail({ min: 5e-5 }).says).toEqual([
+      'non-compliant',
+      `I_tail 40 µA / 50 µA, the start of its range. ${needs}`,
+    ]);
   });
 
   it('names the current that is typed in the transistor', () => {
     const transistors = ota().transistors!.map((t) => (t.name === 'M1' ? { ...t, id: 2e-5 } : t));
     expect(tail({ min: 1e-6, max: 1e-5 }, { transistors }).says).toEqual([
       'non-compliant',
-      'M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA.',
+      'I_tail 40 µA / 10 µA, the end of its range. M1.id = 20 µA needs I_tail = 40 µA. Widen its range.',
     ]);
   });
 
@@ -966,16 +973,23 @@ describe('a value that is found outside the range of its choice', () => {
     const { res, says } = fromGm('M1.gm', '30*I_ref');
     expect(says).toEqual([
       'non-compliant',
-      'M1.gm = 30*I_ref needs I_tail = 40 µA, but its range ends at 10 µA.',
+      'I_tail 40 µA / 10 µA, the end of its range. M1.gm = 30*I_ref needs I_tail = 40 µA. Widen its range.',
     ]);
     expect(res.values.I_tail / 4e-5).toBeCloseTo(1, 5);
+  });
+
+  it('has the equation that gives it in its list, and none where one side is only a number', () => {
+    const equationIn = ({ res }: ReturnType<typeof said>) =>
+      findingsOf(res.verdict!, res.items)[0].text.why?.equation;
+    expect(equationIn(fromGm('M1.gm', '30*I_ref'))).toEqual(['M1.gm', '30*I_ref']);
+    expect(equationIn(tail({ min: 1e-6, max: 1e-5 }))).toBeUndefined();
   });
 
   it('is known from twice a gm with a typed gm/ID, where no value is found', () => {
     const { res, says } = fromGm('2*M1.gm', '60*I_ref');
     expect(says).toEqual([
       'non-compliant',
-      '2*M1.gm = 60*I_ref needs I_tail of at least 20 µA, but its range ends at 10 µA.',
+      'I_tail at least 20 µA / 10 µA, the end of its range. 2*M1.gm = 60*I_ref needs I_tail of at least 20 µA.',
     ]);
     expect(res.values.I_tail).toBeUndefined();
   });
@@ -1003,7 +1017,7 @@ describe('a value that is found outside the range of its choice', () => {
     const [verdict, reason] = tail({ min: 1e-6, max: 1e-5 }, both).says;
     expect(verdict).toBe('undetermined');
     expect(reason).toMatch(
-      /is one too many.*I_tail must be at least 40 µA, but its range ends at 10 µA\./,
+      /is one too many.*I_tail at least 40 µA \/ 10 µA, the end of its range\. The other values of the design give I_tail of at least 40 µA\./,
     );
   });
 
@@ -1021,7 +1035,7 @@ describe('a value that is found outside the range of its choice', () => {
       said({ name: 'V_b', unit: 'V', range }, { imposed: { ...ota().imposed!, vb: 'V_b' } }).says;
     const [verdict, reason] = gate({ min: 0.05, max: 0.15 });
     expect(verdict).toBe('non-compliant');
-    expect(reason).toMatch(/^V_b = M5\.vgs = 0\.5\d+ V, but its range ends at 0\.15 V\.$/);
+    expect(reason).toMatch(/^V_b 0\.5\d+ V \/ 0\.15 V, the end of its range\./);
     expect(gate({ min: 0.05, max: 1.5 })).toEqual(['compliant', '']);
   });
 
@@ -1039,7 +1053,7 @@ describe('a value that is found outside the range of its choice', () => {
         blocks: [{ name: 'a', ref: 'ota', ports, params }],
         sheets: [{ name: 'ota', sheet: { ...block, params: [choice], ...inside } }],
       } as unknown as FileSheet);
-    const message = 'block "a": I_tail = 40\u00a0µA, but its range ends at 10\u00a0µA.';
+    const message = 'block "a": I_tail 40\u00a0µA\u00a0/\u00a010\u00a0µA, the end of its range.';
     const typed = around({}, { I_tail: 4e-5 });
     expect(typed.verdict?.verdict).toBe('compliant');
     expect(typed.warnings).toContainEqual(
@@ -1048,7 +1062,9 @@ describe('a value that is found outside the range of its choice', () => {
     const found = around(inM1, {});
     expect(found.verdict?.verdict).toBe('non-compliant');
     expect(verdictReason(found.verdict!, found.items).map(lineText)).toEqual([
-      'M1.id = 20\u00a0µA needs I_tail = 40\u00a0µA in block a, but its range ends at 10\u00a0µA.',
+      'I_tail in block a 40\u00a0µA\u00a0/\u00a010\u00a0µA, the end of its range.',
+      'M1.id = 20\u00a0µA needs I_tail in block a = 40\u00a0µA.',
+      'Widen its range.',
     ]);
   });
 });

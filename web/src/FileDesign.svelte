@@ -10,7 +10,7 @@
     type DeviceLookup,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
+  import type { RowMark } from './finding';
   import { placesOf } from './canvas';
   import Canvas from './Canvas.svelte';
   import ComponentRows from './ComponentRows.svelte';
@@ -54,7 +54,7 @@
   import OtherTransistor from './OtherTransistor.svelte';
   import OutsideRows from './OutsideRows.svelte';
   import { insertName, isLineOpen } from './typedline';
-  import TransistorMisses, { type TransistorFindings } from './TransistorMisses.svelte';
+  import TransistorMisses from './TransistorMisses.svelte';
   import UndoButton from './UndoButton.svelte';
   import Voltages, { type Effects } from './Voltages.svelte';
 
@@ -79,7 +79,7 @@
     searched,
     hintHtmlOf,
     hints,
-    findings,
+    marks,
     onFeedback,
     isWaiting = false,
   }: {
@@ -123,8 +123,15 @@
     hintHtmlOf?: (param: string) => string | undefined;
     /** What small errors move far, by the name of the value. */
     hints?: ReadonlyMap<string, RowHint>;
-    /** The findings that the verdict rests on and that are about one transistor. */
-    findings?: TransistorFindings;
+    /** The findings and the warnings, each with the id of its row and the name of what it is about. */
+    marks?: {
+      readonly rows: readonly {
+        readonly row: string;
+        readonly about: string;
+        readonly mark: RowMark;
+      }[];
+      readonly show: Snippet<[RowMark]>;
+    };
     /** Opens the field that states the loop around a node. */
     onFeedback: (node: string) => void;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey
@@ -145,12 +152,6 @@
 
   /** Whether a field shows the unit of its value. A gm/ID reads as a plain number. */
   const hasUnit = ({ unit }: FieldView): boolean => unit !== '1/V' && unit !== 'S/A';
-
-  /** The marks ! at finger widths whose reason is open, each by the transistor or the group that has it. */
-  const openMarks = new SvelteSet<string>();
-  const toggleMark = (id: string): void =>
-    void (openMarks.has(id) ? openMarks.delete(id) : openMarks.add(id));
-  const markOfGroup = (group: FileRows['groups'][number]): string => `group.${group.rows[0].name}`;
 
   /** What the row of a transistor shows of the design. */
   const SHOWN = ['W', 'id', 'vgs', 'vds'] as const;
@@ -440,23 +441,6 @@
   >{/snippet}
 {#snippet underSheetFinger({ id }: FieldView)}{@render below(id)}{@render whenOpen(id)}{/snippet}
 
-<!-- A mark at a finger width that is allowed and that the table does not describe. A click opens the reason
-     under the row. -->
-{#snippet fingerMark(id: string, about: string)}<button
-    type="button"
-    class="terr near"
-    aria-expanded={openMarks.has(id)}
-    aria-label="warning about {about}"
-    data-finger-mark={id}
-    onclick={() => toggleMark(id)}>!</button
-  >{/snippet}
-{#snippet fingerReason(
-  id: string,
-  says: readonly string[],
-)}{#if says.length && openMarks.has(id)}<div class="below terrwhy" data-finger-reason>
-      {#each says as text (text)}<p>{text}</p>{/each}
-    </div>{/if}{/snippet}
-
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
   {@const fingers = values.fingersFor(row.name)}
@@ -549,13 +533,7 @@
           value={valueFor(`${row.name}.${q}`)}
           isNext={q !== first}
         />
-        {#if q === 'W' && fingers}<span class="count" data-fingers
-            >{fingers.text}
-            {#if fingers.warning}{@render fingerMark(
-                row.name,
-                `the fingers of ${row.name}`,
-              )}{/if}</span
-          >{/if}</span
+        {#if q === 'W' && fingers}<span class="count" data-fingers>{fingers}</span>{/if}</span
       >
     {/each}
     {#if row.finger?.field}{@render below(row.finger.field.id)}{/if}
@@ -584,9 +562,8 @@
       ),
     )}
     {@render below(id)}
-    <TransistorMisses part={row.name} {values} {findings} />
+    <TransistorMisses part={row.name} {values} />
     {@render hint(`${row.name}.W`)}
-    {#if fingers?.warning}{@render fingerReason(row.name, [fingers.warning])}{/if}
     {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
     {#if editing === id}
       <div class="below">
@@ -627,7 +604,12 @@
         {rows.unitNotes.get(id)}
       </p>{/if}{#if rows.heldNotes.has(id)}<p class="below hint" data-held-note>
         {rows.heldNotes.get(id)}
-      </p>{/if}{#each rows.directionNotes.filter(({ row }) => row === id) as note (note.part)}{@render noteOf(
+      </p>{/if}{#each marks?.rows.filter(({ row }) => row === id) ?? [] as { about, mark }, k (k)}<p
+        class="below miss"
+        data-finding-row={about}
+      >
+        {@render marks?.show(mark)}
+      </p>{/each}{#each rows.directionNotes.filter(({ row }) => row === id) as note (note.part)}{@render noteOf(
         id,
         note.message,
       )}{/each}{@const note = rows.lengthNotes.get(id)}{#if note}{@render noteOf(
@@ -853,15 +835,10 @@
         </div>
       {/if}
       {#each rows.groups as group (group.rows[0].index)}
-        {@const apart = values.fingersApart(group)}
         <div class="group">
           {#if group.kind}
             <p class="kind">
               {group.kind}
-              {#if apart.length}{@render fingerMark(
-                  markOfGroup(group),
-                  `the finger widths of this ${group.kind}`,
-                )}{/if}
               <button
                 type="button"
                 class="link"
@@ -869,7 +846,6 @@
                 onclick={() => untie(followers(group))}>untie</button
               >
             </p>
-            {@render fingerReason(markOfGroup(group), apart)}
           {/if}
           {#each group.rows as row (row.index)}{@render transistor(row)}{/each}
         </div>
@@ -948,7 +924,7 @@
               >{row.outside?.word ??
                 (row.loop ? `feedback to ${row.loop}` : from ? `${from}, no current` : '')}</span
             >
-            {#if row.field}{@render under(row.field)}{/if}
+            {#if row.field}{@render under(row.field)}{:else}{@render below(id)}{/if}
             {@render foundHint(nodeVoltageName(row.name))}
             {@render hint(nodeVoltageName(row.name))}
             {#if editing === id}
@@ -1012,7 +988,7 @@
               {/each}
             </span>
             {@render below(id)}
-            <TransistorMisses part={row.name} {values} {findings} />
+            <TransistorMisses part={row.name} {values} />
             {#if editing === id}
               <div class="below">
                 <PartForm

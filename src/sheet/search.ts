@@ -135,6 +135,7 @@ import {
   type OpenSheet,
   type PartsRead,
   type PointsFound,
+  type FoundOfGroup,
   type Probe,
   type Run,
   type SearchedEnds,
@@ -761,25 +762,26 @@ function openInLimit(
   // A gate of a sized design stays at its voltage.
   const behind = searchedBehind(graph, [nodeId(wire)]);
   if (!behind.length) return {};
+  const u = ctx.unknowns.get(id);
+  const searched = u?.range.wiring ? { searched: u.range.wiring.range } : {};
   const inside = ctx.insideLimit.get(id);
   if (inside) {
     const cause = withOthersTried(ctx, steps, inside);
-    if (cause.kind === 'no-solution') return { searched: cause.data.range.wiring?.range };
+    if (cause.kind === 'no-solution') return searched;
     if (isWithinTableError(cause)) return { open: cause };
   } else {
     const isBehind = (name: string): boolean => name === id || behind.includes(name);
     const place = steps.reduce((last, of, i) => (of.some(isBehind) ? i : last), -1);
     const names = steps[place] ?? [];
-    const u = ctx.unknowns.get(id);
     const isGroup = ctx.several.get(names[0])?.isOutside;
-    if (!isGroup && areTried(ctx, steps, behind)) return {};
+    if (!isGroup && areTried(ctx, steps, behind)) return searched;
     if (!names.length) return { open };
     const ranges = acceptedWith(ctx, names);
     // A voltage that follows from the values found together is asked for beside them.
     const also = u ? {} : { also: new Map([[nodeId(wire), limit]]) };
     const later = steps.slice(place + 1).flat();
     const none = noneTogether(ctx, names, later, { ...ranges, ...also });
-    if (none.direction?.shown) return { searched: u?.range.wiring?.range };
+    if (none.direction?.shown) return searched;
     const members = names.map((name) => searchDataOf(ctx, ctx.unknowns.get(name)!, []));
     const cause: Cause = { kind: 'no-point', data: { members, ...none } };
     if (isWithinTableError(cause)) return u ? { open: cause } : { open, isNear: true };
@@ -1035,10 +1037,10 @@ function ifKept(
   const { direction, ...data } = cause.data;
   if (!direction || (!direction.shown && !direction.reason.gap)) return cause;
   // A proof about the limit of an input says nothing of the voltages outside.
-  const [untried] = members.flatMap((u) =>
+  const [notSearched] = members.flatMap((u) =>
     u.range.wiring?.limit ? [] : (freeNodeOf(ctx, u) ?? []),
   );
-  return untried ? { ...cause, data: { ...data, untried } } : cause;
+  return notSearched ? { ...cause, data: { ...data, notSearched } } : cause;
 }
 
 /** The current of each source that no searched value moves. A source whose current the error of the tables can
@@ -1130,6 +1132,10 @@ function countedParts(ctx: SolveContext, name: string): PartsRead | undefined {
   return rec.u.range.wiring?.limit && freeNodeOf(ctx, rec.u) ? undefined : read;
 }
 
+/** The solutions of the values that were found together with `name`, where there can be several. */
+const groupOf = ({ several }: SolveContext, name: string): FoundOfGroup | undefined =>
+  [...several.values()].find(({ landed }) => landed.has(name));
+
 /** Whether every solution of each of the values `names` that a design can have is tried. A value has one alone, or the
  *  sheet is calculated at each of the others too (otherParts). */
 function areTried(ctx: SolveContext, steps: Steps, names: readonly string[]): boolean {
@@ -1140,7 +1146,7 @@ function areTried(ctx: SolveContext, steps: Steps, names: readonly string[]): bo
   const others = otherParts(ctx, steps);
   return several.every((name) => {
     const of = steps.find((step) => step.includes(name)) ?? [];
-    const group = ctx.several.get(of[0]);
+    const group = groupOf(ctx, name);
     if (group) return group.isAll && areTried(ctx, steps, readBefore(ctx, of));
     const { why, parts } = acceptedParts(ctx, name) ?? {};
     const tried = 1 + others.filter((start) => start.has(name)).length;
@@ -3115,8 +3121,12 @@ function otherGates(ctx: SolveContext, { sized }: Pass, after?: string): StartIn
 function otherParts(solved: SolveContext, steps: Steps, after?: string): StartIn[] {
   const from = after === undefined ? 0 : steps.findIndex((names) => names.includes(after)) + 1;
   return steps.slice(from).flatMap((names, i): StartIn[] => {
-    const group = solved.several.get(names[0]);
-    if (group) return group.points.filter((point) => point !== group.landed).map(startAt);
+    const groups = names.flatMap((name) => solved.several.get(name) ?? []);
+    if (groups.length)
+      return groups.flatMap(({ points, landed }) =>
+        points.filter((p) => p !== landed).map(startAt),
+      );
+    if (names.some((name) => groupOf(solved, name))) return [];
     // What later searches found follows from this value, so it is not known here. The solution keeps what its own
     // searches read.
     const later = new Set(steps.slice(from + i).flat());
