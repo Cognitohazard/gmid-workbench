@@ -128,7 +128,7 @@ describe('the work of one calculation', () => {
     expect(all.passes - design.passes).toBeLessThan(2 * params.length * 6);
   });
 
-  it('is one run of the sheet for the device properties, and two passes for each property', () => {
+  it('is one run of the sheet for the device properties, and one pass for each property', () => {
     const doc = withoutRange(sheet('otas/folded-cascode-ota.json'));
     passes.mockClear();
     solveSheet(doc, table, undefined, {});
@@ -139,6 +139,6 @@ describe('the work of one calculation', () => {
     expect(asked.runs).toBe(1);
     const properties = columns.filter((c) => !c.notInTable).length;
     expect(properties).toBeGreaterThan(50);
-    expect(passes.mock.calls.length).toBe(design + 2 * properties);
+    expect(passes.mock.calls.length).toBe(design + properties);
   });
 });

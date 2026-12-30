@@ -161,20 +161,16 @@ describe('a sweep across the edge of the table', () => {
 });
 
 describe('a sensitivity at the edge of the table', () => {
-  it('never reports a slope from a probe read beyond the table', () => {
-    // At VD = 1.2 V the device sits on the table's last vds node: a central probe 1 % up asks for
-    // 1.212 V. That probe is not used; the knob is differenced on the side that stays on the table,
-    // and the entry says why.
+  it('gives no number from a side that reads beyond the table', () => {
+    // At VD = 1.2 V the device is at the largest V_DS of the table, and 1 % more is 1.212 V.
     const [row] = sheetSensitivities(device(1.2), dev, undefined, { params: ['VD'] });
-    expect(row.outside?.map((r) => r.quantity)).toEqual(['vds']);
-    expect(row.error).toMatch(
-      /^The evaluation at VD = 1\.212\u00a0V reads a device beyond its table, so it is not used\. .* The slope is taken on the other side instead\.$/,
+    expect(row.more!.outside?.map((r) => r.quantity)).toEqual(['vds']);
+    expect(row.more!.why).toMatch(
+      /^The evaluation at VD = 1\.212\u00a0V reads a device beyond its table, so it is not used\./,
     );
     const gain = row.checks.find((c) => c.id === 'gain-spec')!;
-    expect(Number.isFinite(gain.dMarginPerUnit)).toBe(true);
-    expect(gain.dMarginPerUnit).not.toBe(0);
-    expect(gain.deltaPlus).toBeNaN();
-    expect(Number.isFinite(gain.deltaMinus)).toBe(true);
+    expect(gain.more).toEqual({ delta: NaN, why: row.more!.why });
+    expect(Math.abs(gain.less.delta)).toBeGreaterThan(0);
   });
 
   it('gives no numbers at all where every probe and the design itself are beyond the table', () => {

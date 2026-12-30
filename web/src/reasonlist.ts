@@ -13,6 +13,7 @@ import {
   type ReasonCause,
   type ReasonPart,
   type SheetReason,
+  type Side,
 } from '@gmid/mostab-core';
 import {
   changesOf,
@@ -33,12 +34,13 @@ export const askedBy = (key: string): ReasonAsked => JSON.parse(key) as ReasonAs
 /** What the tab says of a change: the choice and the result in its words, with the change as the table has it. */
 export interface ReasonWords {
   readonly choice: string;
-  /** The length that the choice rises to, where it is one. */
+  readonly side: Side;
+  /** The two lengths of the step, where the choice is one. */
   readonly lengths?: readonly [from: number, to: number];
   readonly resultHtml: string;
   /** The same inside a sentence: "the gain". */
   readonly inTextHtml: string;
-  /** The point that the change is at, where it is not the design point. */
+  /** The point that the change is at, where the head names it. */
   readonly place?: string;
   /** The change in percent. */
   readonly percent: number;
@@ -46,7 +48,9 @@ export interface ReasonWords {
 
 /** The list of a change. `reason` is undefined while it is calculated, and null where there is none. */
 export function reasonList(reason: SheetReason | null | undefined, w: ReasonWords): SumList {
-  const step = w.lengths ? w.lengths.map(lengthText).join(' to ') : `1${UNIT_SPACE}% higher`;
+  const step = w.lengths
+    ? w.lengths.map(lengthText).join(' to ')
+    : `1${UNIT_SPACE}% ${w.side === 'more' ? 'higher' : 'lower'}`;
   const head = {
     nameHtml: w.resultHtml,
     wordsHtml: escapeHtml([w.choice, step, ...(w.place ? [`at ${w.place}`] : [])].join(', ')),

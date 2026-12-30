@@ -8,14 +8,14 @@ import {
   nameIn,
   sweepable,
   type LinedSheet,
-  type NextLength,
   type RunOptions,
   type SheetVar,
+  type SideValues,
 } from '../sheet';
 import { findableLengths } from './inputs';
 import {
+  lengthsBeside,
   middle,
-  nextLengthOf,
   placeFor,
   searchedIn,
   type SearchedRange,
@@ -96,22 +96,22 @@ export function searchedRanges(...asked: SheetAsked): Map<string, SearchedRange 
   );
 }
 
-/** What follows the present value of each choice of `doc` that is the length of a transistor, by name: the next
- *  length that the tables store at the condition `key`, for sheetSensitivities. Every table of the transistors
- *  that have this length stores it, and a length that follows from it can lie between two stored ones. It
- *  evaluates nothing. */
+/** What each choice of `doc` that is the length of a transistor goes to on its two sides, by name: the next longer
+ *  and the next shorter length that the tables store at the condition `key`, for sheetSensitivities. Every table of
+ *  the transistors that have this length stores it, and a length that follows from it can lie between two stored
+ *  ones. It evaluates nothing. */
 export function nextLengths(
   doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
-): Map<string, NextLength> {
+): Map<string, SideValues> {
   const probe = pointProbe(doc, primaryDevice, [key], deviceOf);
   const lengths = findableLengths(probe.doc);
   return new Map(
     choiceKnobs(probe.doc).flatMap((p) => {
-      const next = lengths.has(p.name) ? nextLengthOf(probe, p) : undefined;
-      return next === undefined ? [] : [[p.name, next] as const];
+      const beside = lengths.has(p.name) ? lengthsBeside(probe, p) : undefined;
+      return beside ? [[p.name, beside] as const] : [];
     }),
   );
 }

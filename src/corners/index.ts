@@ -1181,7 +1181,7 @@ export function withTableErrors(
 }
 
 /** The table of a sheet at a condition, and what gives each of its devices one there. */
-const projectedAt = (
+export const projectedAt = (
   sheet: LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,

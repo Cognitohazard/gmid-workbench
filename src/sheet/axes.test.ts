@@ -235,18 +235,20 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     }
   });
 
-  it('a ranking probe on a corner check asks the design point and that one corner only', () => {
+  it('reads a requirement at the one corner that is asked for, with the corner of the design', () => {
     const doc = mk(undefined, { x_floor: 0.8 });
     const only = evaluateSheet(doc, dev, undefined, { rangePoint: 'V=lo,S=hi' });
     expect(only.rangeEnds?.map((e) => e.name)).toEqual(['V=lo,S=hi']);
     const [row] = sheetSensitivities(doc, dev, undefined, {
       params: ['x_floor'],
-      check: 'V=lo,S=hi@node-floor',
+      points: new Map([['node-floor', { rangeEnd: 'V=lo,S=hi' }]]),
     });
     expect(row.error).toBeUndefined();
-    const ids = row.checks.map((c) => c.id);
-    expect(ids).toContain('V=lo,S=hi@node-floor');
-    // No other corner was asked.
-    expect(ids.filter((id) => id.includes('@'))).toEqual(['V=lo,S=hi@node-floor']);
+    const corner = only.rangeEnds![0].checks.find((c) => c.id === 'node-floor')!;
+    const [here, there] = [row.checks, row.pointChecks].map(
+      (all) => all.find((c) => c.id === 'node-floor')!.baseMargin,
+    );
+    expect(there).toBeCloseTo(corner.rawMargin!, 6);
+    expect(here).not.toBeCloseTo(there, 3);
   });
 });

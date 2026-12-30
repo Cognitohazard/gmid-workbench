@@ -120,18 +120,19 @@ const ANSWERS: Record<JobKind, () => void> = {
     expect(sweep?.complete).toEqual([true, true, true]);
   },
   sens: () => {
-    const moved = ask<'sens'>({ kind: 'sens', doc, at, settings });
+    const moved = ask<'sens'>({ kind: 'sens', doc, at, points: [], settings });
     expect(moved?.map((s) => s.param)).toEqual(['I1', 'gm_id_in', 'L_in']);
   },
   reason: () => {
-    const asked = { param: 'L_in', of: { result: 'A0' } } as const;
-    const reason = ask<'reason'>({ kind: 'reason', doc, at, asked, settings });
-    // The next length in the table, as in the job `sens`.
-    const row = ask<'sens'>({ kind: 'sens', doc, at, settings })?.find((s) => s.param === 'L_in');
+    const asked = { param: 'L_in', side: 'less', of: { result: 'A0' } } as const;
+    const job = { doc, at, points: [], settings };
+    const reason = ask<'reason'>({ kind: 'reason', asked, ...job });
+    // The next shorter length in the table, as in the job `sens`.
+    const row = ask<'sens'>({ kind: 'sens', ...job })?.find((s) => s.param === 'L_in');
     const { value, change } = reason!.result;
-    expect(row?.next).toBeCloseTo(reason!.choice.value + reason!.choice.change, 15);
+    expect(row?.less?.to).toBeCloseTo(reason!.choice.value + reason!.choice.change, 15);
     expect((100 * change) / value).toBeCloseTo(
-      row!.results.find((r) => r.name === 'A0')!.changePct!,
+      row!.results.find((r) => r.name === 'A0')!.less.changePct!,
       9,
     );
     expect(reason!.parts[0].of[0].name).toBe('M1.gds');
@@ -139,7 +140,7 @@ const ANSWERS: Record<JobKind, () => void> = {
   props: () => {
     const props = ask<'props'>({ kind: 'props', doc, at, settings });
     const gm = props?.columns.find((c) => c.device === 'M1' && c.key === 'gm');
-    expect(gm?.results.find((r) => r.name === 'A0')?.relPerPct).toBeCloseTo(1, 6);
+    expect(gm?.results.find((r) => r.name === 'A0')?.changePct).toBeCloseTo(1, 6);
   },
   errors: () => {
     const [error] = ask<'errors'>({ kind: 'errors', ...one, points: 'centre' }, runs);
