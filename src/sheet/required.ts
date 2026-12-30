@@ -10,6 +10,7 @@ import { blockFor } from './solvecontext';
 import type { CircuitNode } from './relations';
 import { openByError } from './sizedvoltages';
 import {
+  fewest,
   statedCircuit,
   type ProofLimits,
   type RequiredEntry,
@@ -228,14 +229,10 @@ export const levelOf = ({ path }: ItemRef): string => path.map((name) => name + 
 const isSame = (a: readonly string[], b: readonly string[]): boolean =>
   a.join(PATH_SEP) === b.join(PATH_SEP);
 
-/** The fewest of some entries that a circuit can't give together. One that it can't give alone says more than
- *  all of them. */
+/** The fewest of some entries that a circuit can't give together. */
 const fewestOf = (
   { canHaveOne }: StatedCircuit,
   entries: readonly RequiredEntry[],
   limitsBy?: ProofLimits,
 ): readonly RequiredEntry[] =>
-  entries.reduce((left, entry) => {
-    const others = left.filter((x) => x !== entry);
-    return others.length && canHaveOne(others, undefined, limitsBy) === false ? others : left;
-  }, entries);
+  fewest(entries, (left) => !!left.length && canHaveOne(left, undefined, limitsBy) === false);

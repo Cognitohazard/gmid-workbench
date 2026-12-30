@@ -78,17 +78,18 @@ describe('the work of one calculation', () => {
 
   it.each<[string, Record<string, number>, typeof count & { passes: number }]>([
     // One search, with an operating range whose two ends are calculated at fixed sizes.
-    ['otas/five-transistor-ota', {}, { passes: 267, reads: 2671, limits: 6560 }],
+    ['otas/five-transistor-ota', {}, { passes: 266, reads: 2696, limits: 6084 }],
     // More node voltages that depend on one another.
-    ['otas/folded-cascode-ota', {}, { passes: 255, reads: 4434, limits: 15837 }],
-    ['otas/current-mirror-ota', {}, { passes: 120, reads: 1445, limits: 9787 }],
+    ['otas/folded-cascode-ota', {}, { passes: 259, reads: 4545, limits: 11819 }],
+    ['otas/current-mirror-ota', {}, { passes: 121, reads: 1504, limits: 7463 }],
     // No operating range, so only the other operating points of the found sizes are calculated at fixed sizes. Most
     // of the passes look for other values of its five node voltages.
     ['multistage/fd-telescopic-ota', {}, { passes: 88, reads: 808, limits: 1030 }],
     // Little voltage is left for the tail, so the search leaves out many parts of its ranges.
-    ['otas/folded-cascode-ota', { CM_dc: 0.6 }, { passes: 189, reads: 4016, limits: 7176 }],
-    // No operating point, so the engine proves that there is none.
-    ['otas/five-transistor-ota', { CM_dc: 0.5 }, { passes: 90, reads: 2509, limits: 12 }],
+    ['otas/folded-cascode-ota', { CM_dc: 0.6 }, { passes: 193, reads: 4150, limits: 3605 }],
+    // No operating point, so the engine proves that there is none. Most of the passes compare the miss with the error
+    // of the tables at each voltage that the proof reads.
+    ['otas/five-transistor-ota', { CM_dc: 0.5 }, { passes: 390, reads: 5654, limits: 12 }],
   ])('stays near its recorded counts: %s %o', (path, typed, recorded) => {
     const doc = withNumbers(sheet(`${path}.json`), typed);
     passes.mockClear();
@@ -128,7 +129,7 @@ describe('the work of one calculation', () => {
     expect(all.passes - design.passes).toBeLessThan(2 * params.length * 6);
   });
 
-  it('is one run of the sheet for the device properties, and two passes for each property', () => {
+  it('is one run of the sheet for the device properties, and one pass for each property', () => {
     const doc = withoutRange(sheet('otas/folded-cascode-ota.json'));
     passes.mockClear();
     solveSheet(doc, table, undefined, {});
@@ -139,6 +140,6 @@ describe('the work of one calculation', () => {
     expect(asked.runs).toBe(1);
     const properties = columns.filter((c) => !c.notInTable).length;
     expect(properties).toBeGreaterThan(50);
-    expect(passes.mock.calls.length).toBe(design + 2 * properties);
+    expect(passes.mock.calls.length).toBe(design + properties);
   });
 });

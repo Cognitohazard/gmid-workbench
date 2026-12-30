@@ -16,8 +16,10 @@ import {
   sweepAtCondition,
   tableAt,
   valuesOf,
+  worstPointByCheck,
   type CharacterizedDevice,
 } from './index';
+import { checkPoints } from './checkpoints';
 import {
   ALL_CORNERS,
   baseOf,
@@ -109,20 +111,17 @@ describe('the corner selection', () => {
       'V=hi',
     ]);
 
-    // The sensitivity view reads the same cut sheet: a corner check it ranks is one of the two.
-    const [row] = sheetSensitivities(
-      run.doc,
-      valuesOf(tableAt(device, device.nominal!, undefined)),
-      undefined,
-      {
-        params: ['x_floor'],
-        check: 'V=lo@node-floor',
-      },
-    );
+    // The sensitivity view reads each requirement at its worst corner of that run.
+    const worst = worstPointByCheck(runs).get('node-floor')!;
+    expect(`${label(worst.key)} ${worst.rangeEnd}`).toBe('ss@125 V=lo');
+    const points = checkPoints([worst], run.doc, device, () => undefined, run.base!);
+    const [row] = sheetSensitivities(run.doc, valuesOf(tableAt(device, TT, undefined)), undefined, {
+      ...{ params: ['x_floor'], points },
+    });
     expect(row.error).toBeUndefined();
-    expect(row.checks.map((c) => c.id).filter((id) => id.includes('@'))).toEqual([
-      'V=lo@node-floor',
-    ]);
+    const { baseMargin, more } = row.pointChecks.find((c) => c.id === 'node-floor')!;
+    expect(baseMargin).toBeCloseTo(1 - 0.5, 6);
+    expect(more.delta).toBeCloseTo(-0.005, 9);
   });
 
   it('a condition no table holds is listed as absent, and the others run', () => {

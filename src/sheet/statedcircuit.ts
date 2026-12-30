@@ -22,11 +22,12 @@ import { lackingAxis, type LimitsBy } from './currentspan';
 import { isSomeLeft, solutionsOf } from './cut';
 import { VOLTAGES } from './devicespan';
 import { decomposeGraph } from './graph';
-import { add, atomPoly, constantOf, constPoly, type Poly } from './linear';
+import { add, atomPoly, constantOf, constPoly, scale, type Poly } from './linear';
 import type { LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import { currentId, graphOf, relationsIn, type CircuitNode, type Relation } from './relations';
 import { sourceNodes, sourceRange } from './sources';
+import { inputLimits } from './supplies';
 import type { InputEnd, OpenLoop } from './states';
 import { GROUND, nodesOn, PATH_SEP, withDots } from './types';
 import { unitOfRelation } from './units';
@@ -90,7 +91,7 @@ export interface StatedCircuit {
    *  voltage to hold lies between the two, because they then don't show why the input can't give it. */
   readonly atEnds: (entry: RequiredEntry) => readonly [OpenLoop, OpenLoop] | undefined;
   /** The value nearest to a required voltage with which the circuit can have an operating point, with `others` of
-   *  the entries, on the tables as they are and with each input between the sources. It is found to a tenth of its
+   *  the entries, on the tables as they are and with each input inside its limit. It is found to a tenth of its
    *  distance. Undefined where the entry is not about voltages alone, where a value as near lies on the other side,
    *  and where that is not known. */
   readonly nearest: (
@@ -104,7 +105,7 @@ export interface NearestValue {
   readonly value: number;
   /** How far inside of it the required voltage can lie at most, on tables that are off by their error. */
   readonly inside: number;
-  /** The inputs that a nearer voltage would need beyond the sources. */
+  /** The ends of the limits of inputs that keep a nearer voltage out. */
   readonly inputs: readonly InputEnd[];
 }
 
@@ -122,6 +123,17 @@ export interface PartsWithout {
   /** The transistors at these nodes, by their paths. */
   readonly devices: ReadonlyMap<string, SizedLength>;
 }
+
+/** The fewest of some statements without which a proof does not hold. One that is enough alone says more than all of
+ *  them. */
+export const fewest = <T>(
+  all: readonly T[],
+  isProof: (left: readonly T[]) => boolean,
+): readonly T[] =>
+  all.reduce((left, one) => {
+    const others = left.filter((x) => x !== one);
+    return isProof(others) ? others : left;
+  }, all);
 
 const STATED = new WeakMap<Circuit, StatedCircuit>();
 
@@ -310,18 +322,19 @@ function statedIn(circuit: Circuit): StatedCircuit {
     ];
     return sizes.some((id) => open.has(id));
   };
-  // A search takes an input between the sources, so a design has it there. No current keeps it there.
-  const inSources = wires
-    .filter((w) => w !== GROUND && !rules.has(w))
-    .flatMap((w) => [
-      { w, value: low, end: 'min' as const, line: add(voltOf(w), constPoly(low), -1) },
-      { w, value: high, end: 'max' as const, line: add(constPoly(high), voltOf(w), -1) },
-    ]);
-  type InSources = (typeof inSources)[number];
-  const inputEnd = ({ w, value, end }: InSources): InputEnd => {
-    const { sheet, name } = all.nodes.get(w)!;
-    return { path: sheet.split(PATH_SEP).slice(0, -1), name: nodeVoltageName(name), value, end };
-  };
+  // No current keeps an input inside its limit, so each end of the limit is a statement of its own.
+  const limits = inputLimits(circuit, voltageOf).flatMap(({ input, limit: { min, max } }) => {
+    const { sheet, name, wire } = input;
+    const at = { path: sheet.split(PATH_SEP).slice(0, -1), name: nodeVoltageName(name) };
+    const ends = [
+      ...(min ? [{ value: min.volts, end: 'min' as const, sign: 1 }] : []),
+      ...(max ? [{ value: max.volts, end: 'max' as const, sign: -1 }] : []),
+    ];
+    return ends.map(({ sign, ...end }) => {
+      const input: InputEnd = { ...at, ...end };
+      return { input, line: scale(add(voltOf(wire), constPoly(end.value), -1), sign) };
+    });
+  });
   const nearest: StatedCircuit['nearest'] = ({ value, line }, others) => {
     const isVoltage = (id: string): boolean =>
       partsOf(id).kind === 'node' || VOLTAGES.has(partsOf(id).name);
@@ -331,7 +344,7 @@ function statedIn(circuit: Circuit): StatedCircuit {
     const isEmpty = (
       from: number,
       to: number,
-      kept = inSources,
+      kept: readonly { readonly line: Poly }[] = limits,
       limitsBy: ProofLimits = 'table',
     ): boolean => {
       const inRange = [
@@ -352,13 +365,7 @@ function statedIn(circuit: Circuit): StatedCircuit {
       if (isEmpty(-middle, middle)) none = middle;
       else some = middle;
     }
-    // The fewest inputs that have to pass the sources for a nearer value.
-    let past = isEmpty(-none, none, []) ? [] : inSources;
-    for (const one of past) {
-      const rest = past.filter((other) => other !== one);
-      const kept = inSources.filter((other) => !rest.includes(other));
-      if (!isEmpty(-none, none, kept)) past = rest;
-    }
+    const ends = fewest(limits, (kept) => isEmpty(-none, none, kept));
     // One side alone can turn out empty just at its end, so the range is widened a little more then.
     let sides: number[] = [];
     for (let i = 0, by = some - none; i < 5 && !sides.length; i++, none = some, some += by, by *= 2)
@@ -369,8 +376,8 @@ function statedIn(circuit: Circuit): StatedCircuit {
     let [inside, beyond] = [0, NEAREST.first];
     const isBeyond = (at: number): boolean =>
       by > 0
-        ? isEmpty(-Infinity, -at, inSources, 'with-error')
-        : isEmpty(at, Infinity, inSources, 'with-error');
+        ? isEmpty(-Infinity, -at, limits, 'with-error')
+        : isEmpty(at, Infinity, limits, 'with-error');
     for (; !isBeyond(beyond); beyond *= 2) {
       if (beyond > high - low) return undefined;
       inside = beyond;
@@ -380,7 +387,7 @@ function statedIn(circuit: Circuit): StatedCircuit {
       if (isBeyond(middle)) beyond = middle;
       else inside = middle;
     }
-    return { value: value + by, inside: beyond, inputs: past.map(inputEnd) };
+    return { value: value + by, inside: beyond, inputs: ends.map(({ input }) => input) };
   };
   const answers = new Map<string, boolean | undefined>();
   /** The output of a feedback loop at the two ends of its input (atEnds). */

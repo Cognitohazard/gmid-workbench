@@ -18,7 +18,6 @@
     treeCheckResults,
     namingRangeEnds,
     namedResults,
-    RANGE_END_SEP,
     PATH_SEP,
     checkLabelOf,
     paramLabelOf,
@@ -61,7 +60,6 @@
   } from './designs';
   import Details from './Details.svelte';
   import EarlierCorners from './EarlierCorners.svelte';
-  import type { ErrorPoint } from './errorHost.svelte';
   import { typeset } from './errortext';
   import { deviceOfModel, devicePdk, modelFactsOf, type Bench } from './families';
   import FileDesign from './FileDesign.svelte';
@@ -88,7 +86,7 @@
   import RestsOn from './RestsOn.svelte';
   import { ERROR_UNKNOWN, resultNotes } from './resultNotes.svelte';
   import { itemKey, keyOf, resultWords } from './resultWords.svelte';
-  import Sensitivity, { type FirstCheck } from './Sensitivity.svelte';
+  import Sensitivity from './Sensitivity.svelte';
   import SheetHead, { type OpenSheets } from './SheetHead.svelte';
   import { sheetTables } from './sheetTables.svelte';
   import type { SheetViewer } from './sheetviewer.svelte';
@@ -212,7 +210,7 @@
     values: () => values,
   });
   const { labelOf, sizedWords, unitOf } = words;
-  const { endName, pointLines, headroomAt, checkIdText } = words;
+  const { endName, pointLines, ownLines, headroomAt, checkIdText } = words;
   const { findWords, endNames, sizedDesign, missed } = $derived(words);
 
   const verdict = verdictWords({ bench: () => bench, files: host, calculation, tables, words });
@@ -443,18 +441,11 @@
   );
 
   // ── The Sensitivity tab: how the design moves with each choice, and how far each choice can go.
-  /** The check that the line under the title names first, and where it is read: what the design misses at the
-   *  operating point that the sheet shows, or its tightest requirement there. */
-  const firstCheck = $derived.by((): FirstCheck | undefined => {
-    const [miss] = missed;
-    const first = (id: string, { rangeEnd }: ErrorPoint): FirstCheck => ({
-      id,
-      rangeEnd,
-      key: rangeEnd === undefined ? id : `${rangeEnd}${RANGE_END_SEP}${id}`,
-    });
-    if (miss?.fails && !miss.otherPoint) return first(keyOf(miss.ref), miss.at);
-    return verdict.tightest && first(verdict.tightest.id, verdict.tightest);
-  });
+  /** The check that the line under the title names first: what the design misses at the operating point that the
+   *  sheet shows, or its tightest requirement there. */
+  const firstCheck = $derived(
+    missed[0]?.fails && !missed[0].otherPoint ? keyOf(missed[0].ref) : verdict.tightest?.id,
+  );
   const sweepEnds = $derived(sheetFile.sweepEnds(pair.design));
   /** The sheet with the ends that its file keeps for a sweep, on each value that has no range of its own. */
   const withSweepEnds = (doc: LinedSheet): LinedSheet => ({
@@ -467,7 +458,7 @@
   const choices = choiceHost({
     calculation,
     withSweepEnds,
-    check: () => firstCheck?.key,
+    check: () => firstCheck,
     open: () => isShown('sensitivity'),
     needsRows: () =>
       isShown('design') && host.canvas.view === 'voltages' && host.canvas.transistor !== undefined,
@@ -984,14 +975,16 @@
     {/if}
   </div>
   <!-- A condition refused before the engine ran has no items to read: its refusal is said in the
-       words the run gives for it. A run that started and did not complete shows what it
-       calculated before it stopped, said as such. -->
+       words the run gives for it. -->
   {#if refRun && refRun.state === 'not-evaluated' && !refRun.result && closedIn(refRun, bench.isClosed).length < refRun.issues.length}
-    <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
-      {#each pointLines(refRun, refRun.points[0]) as l, k (k)}
-        <p class="sissue"><ItemLine line={l} {links} /></p>
-      {/each}
-    </div>
+    {@const refusal = ownLines(refRun, refRun.points[0])}
+    {#if refusal.length}
+      <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
+        {#each refusal as l, k (k)}
+          <p class="sissue"><ItemLine line={l} {links} /></p>
+        {/each}
+      </div>
+    {/if}
   {/if}
   <!-- A calculation that stopped is an action that failed, not a problem of the sheet: it has a
        banner of its own, before the sheet's warnings. -->
@@ -1186,7 +1179,7 @@
           doc={cfg}
           host={choices}
           {firstCheck}
-          words={findWords}
+          {words}
           limitOf={limitWords}
           endOf={rangeEndOf}
           whyText={(why) => namingRangeEnds(why, endNames)}

@@ -306,8 +306,8 @@ describe('the list of a node', () => {
       [
         "V(x) |  | 1.179 V",
         "VDD - M3__vgs",
-        "VDD | 1.8 V",
-        "VGS of M3 | 621.1 mV",
+        "VDD | typed | 1.8 V",
+        "VGS of M3 | table at gm/ID 10, L 1 µm, VSB 0 V | 621.1 mV",
       ]
     `);
   });

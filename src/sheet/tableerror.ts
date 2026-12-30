@@ -6,6 +6,7 @@
 // sees it. Every other number takes the error of a mark, because the wider one is far too
 // large for some of them. Pure; zero DOM.
 
+import { nodeVoltageName } from '../expr';
 import { isAlwaysNegative } from '../smallsignal/leaves';
 import type { Shift } from '../read';
 import type { DeviceTable } from '../types';
@@ -16,10 +17,12 @@ import type { HeldNodes, MovedNode } from './loose';
 import { nearestDesigns, type DesignBeside } from './nearest';
 import { levelOf } from './required';
 import { blockFor } from './solvecontext';
+import type { InputMoves } from './limithint';
 import type { WeakValue } from './weak';
 import { withOwnLength } from './proofmargin';
 import { statedBy } from './setters';
-import { numberAt } from './sized';
+import { numberAt, withInputsMoving } from './sized';
+import { foundAs } from './supplies';
 import {
   decidesNothing,
   hasNumber,
@@ -94,6 +97,8 @@ export interface PointTableErrors {
   readonly held?: HeldNodes;
   /** The nodes and the widths that the typed values fix only weakly. Only at the design point too. */
   readonly weak?: readonly WeakValue[];
+  /** The inputs that miss their limits, with what moves them towards it. Only at the design point too. */
+  readonly inputs?: readonly InputMoves[];
   /** The required voltages that have moved here, because only output resistances hold them. */
   readonly moved?: readonly MovedNode[];
   /** The place of the operating point in its list, where it is not the one that the sheet shows. */
@@ -239,14 +244,22 @@ export interface PointRun extends Pick<
 }
 
 /** The solved values that a run found, and the paths of those that it searched for and did not find. The run that
- *  found the sizes calculates some of the voltages that the design searches for, and it lists them with its operating
- *  point. */
-const besideOf = (run: Pick<SheetResult, 'solved' | 'blocks' | 'items' | 'operatingPoints'>) => ({
-  near: { ...pointOf(run.operatingPoints), ...solvedValuesIn(run) },
+ *  found the sizes calculates some of the voltages that the design searches for. It has them among those of the nodes,
+ *  and it lists them with its operating point. */
+const besideOf = (
+  run: Pick<SheetResult, 'solved' | 'blocks' | 'items' | 'operatingPoints' | 'nodes'>,
+) => ({
+  near: { ...voltagesOf(run.nodes), ...pointOf(run.operatingPoints), ...solvedValuesIn(run) },
   notFound: (run.items ?? []).flatMap((i) =>
     i.kind === 'search' && !hasNumber(i) ? [checkKey(i)] : [],
   ),
 });
+
+/** The voltages of the nodes that a run has at its top, each by its name in an expression. */
+const voltagesOf = (nodes: SheetResult['nodes']): Record<string, number> =>
+  Object.fromEntries(
+    Object.entries(nodes?.levels ?? {}).map(([w, { level }]) => [nodeVoltageName(w), level]),
+  );
 
 /** The voltages of the operating point at which a run has its numbers, where it lists several. */
 const pointOf = (
@@ -279,12 +292,16 @@ function solvedAt(
 /**
  * The table errors of a held design at one point. The items of the point say which requirements fail there, and
  * which values are outside their range. Where there is one, a run with a search that failed has the errors of the
- * numbers that it gives.
+ * numbers that it gives. With `ofMisses`, only the errors of what misses count, and other values can have none.
  */
-export function errorsAt(design: HeldDesign, point: PointRun): PointTableErrors {
+export function errorsAt(
+  design: HeldDesign,
+  point: PointRun,
+  { ofMisses = false } = {},
+): PointTableErrors {
   const { items = [] } = point;
   const isBeside = items.some(isToJudgeBeside);
-  const answer = errorsOf(design, point);
+  const answer = errorsOf(design, point, ofMisses);
   // A design that just misses a required value has no operating point, so nothing of it was calculated a second time.
   const own = isBeside && answer === NO_ANSWER ? { ...answer, gaps: [] } : answer;
   const others = (point.operatingPoints?.points ?? []).flatMap(({ toCompare }, listed) =>
@@ -362,8 +379,15 @@ const typedAt = ({ items = [] }: PointRun, { checks }: PointNumbers): readonly I
   items.filter((i) => i.kind === 'value' && failsOf(i) && !checks.has(checkKey(i)));
 
 /** The errors at one operating point (errorsAt). */
-function errorsOf(design: HeldDesign, point: PointRun): PointTableErrors {
+function errorsOf(design: HeldDesign, point: PointRun, ofMisses = false): PointTableErrors {
   const { items = [] } = point;
+  const leaves = (): Pick<PointTableErrors, 'leavesPoint'> =>
+    point.leavesPoint && isLeft(design, point) ? { leavesPoint: true } : {};
+  const inputs = inputErrors(design, point);
+  const deciding = items.filter((i) => !decidesNothing(i) && (failsOf(i) ?? rangeMissOf(i)));
+  const isOfInputs = inputs && deciding.every((i) => inputs.keys.has(checkKey(i)));
+  if (ofMisses && isOfInputs && inputs.errors !== NO_ANSWER)
+    return { ...inputs.errors, ...leaves() };
   const compared = comparedIn(design, items);
   const { stored, solve } = solvedAt(design, point);
   const own = numbersIn(stored, []);
@@ -436,25 +460,50 @@ function errorsOf(design: HeldDesign, point: PointRun): PointTableErrors {
   const errors: PointTableErrors = {
     values: ofValues,
     checks: Object.fromEntries([...checks].map(checkError)),
-    ranges: Object.fromEntries([...compared.ranges].flatMap(rangeError)),
+    ranges: {
+      ...Object.fromEntries([...compared.ranges].flatMap(rangeError)),
+      ...inputs?.errors.ranges,
+    },
     reads,
     gaps: [...(isJudged ? gaps.verdict : gaps.marks), ...lost.values()],
   };
-  const misses = items.flatMap((i) => {
+  const misses = deciding.map((i) => {
     const [fails, range] = [failsOf(i), rangeMissOf(i)];
-    if (decidesNothing(i) || !(fails ?? range)) return [];
     const by = fails ? fails.margin : range!.value - range!.limit;
     const of = fails ? errors.checks[checkKey(i)]?.margin : errors.ranges[checkKey(i)];
-    return [{ by, of }];
+    return { by, of };
   });
   const isOpen = misses.every(({ by, of }) => Math.abs(by) < (of?.error ?? 0));
-  const leaves = point.leavesPoint && isLeft(design, point);
   const source = isOpen ? sourceOfError(design, misses[0]?.of, errors) : undefined;
   return {
     ...errors,
     ...(source ? { source } : {}),
-    ...(leaves ? { leavesPoint: true } : {}),
+    ...leaves(),
   };
+}
+
+/** The errors where the inputs move, and the keys of the items of the inputs that are found outside their limits. The sized
+ *  design keeps the voltages of these gates, and what gave them these voltages moves with the tables instead. So the gates
+ *  move here, and those statements hold. */
+function inputErrors(
+  design: HeldDesign,
+  { leavesPoint: _, ...point }: PointRun,
+): { readonly errors: PointTableErrors; readonly keys: ReadonlySet<string> } | undefined {
+  const missed = (point.items ?? []).filter(rangeMissOf);
+  const sheet = missed.length ? withInputsMoving(design.sheet) : undefined;
+  if (!sheet) return undefined;
+  const missedAt = new Set(missed.map(checkKey));
+  const keys = new Set<string>();
+  const solved = { ...point.solved };
+  for (const input of sheet.sized!.inputs) {
+    const at = foundAs(input);
+    const key = at.sheet + at.name;
+    if (missedAt.has(key)) keys.add(key);
+    // The held design has this voltage as a number. Here it is found again.
+    const now = point.nodes?.levels[input.wire]?.level;
+    if (now !== undefined) solved[key] = now;
+  }
+  return { errors: errorsOf({ ...design, sheet }, { ...point, solved, items: missed }), keys };
 }
 
 /** Whether a held design leaves its operating point with every error that the tables allow. The error of a

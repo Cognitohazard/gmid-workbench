@@ -84,6 +84,7 @@ import type {
   OutsideRangeData,
   OutsideTableData,
   OutsideValue,
+  PastLimit,
   NoSolutionData,
   NoSolutionRead,
   SampleStop,
@@ -102,6 +103,7 @@ import {
   ALMOST_NONE,
   heldIn,
   isFingerProblem,
+  isInLimit,
   isInRegions,
   isWithinTableError,
   isMeasured,
@@ -233,8 +235,8 @@ export const outsideMessage = (r: OutsideTable): string =>
  *  sheet writes. */
 export interface Segment {
   /** `value`: a value as the sheet writes it (a number, a word, a reference), set apart from the
-   *  words of the sentence. */
-  readonly kind: 'text' | 'name' | 'expr' | 'value';
+   *  words of the sentence. `equation`: an expression of the calculation, which a screen can typeset. */
+  readonly kind: 'text' | 'name' | 'expr' | 'value' | 'equation';
   readonly text: string;
   /** For a name that names an item of the result: that item, so a reader can link to it. */
   readonly ref?: ItemRef;
@@ -377,10 +379,8 @@ export const VERDICT_WORDS: Readonly<
   'not-calculated': 'not calculated',
 };
 
-/** What an item that is withheld reads (the word of a verdict not calculated, VERDICT_WORDS), and
- *  what a checked point or range end that was not run reads. */
+/** What an item that is withheld reads (the word of a verdict not calculated, VERDICT_WORDS). */
 export const WITHHELD_NAME = VERDICT_WORDS['not-calculated'];
-export const NOT_ASKED_NAME = 'not run';
 
 /** A finding as this module reads it: a kind and its data. The causes are the first family; a
  *  later family joins this union and the table in textOf, and nothing else changes. */
@@ -614,7 +614,7 @@ export const upperFirst = (l: Line): Line =>
 
 /** A line with its first letter a capital, whatever the word. A name that opens it stays as it is
  *  written. */
-const capitalized = (l: Line): Line => {
+export const capitalized = (l: Line): Line => {
   const [first, ...rest] = l;
   return first?.kind === 'text'
     ? [{ kind: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) }, ...rest]
@@ -653,7 +653,9 @@ function noRootLines(d: NoSolutionData, p?: Extract<ProofDirection, { shown: tru
   const U = unknownName(d);
   const none = isInRegions(d)
     ? t`no solution has every transistor in its region`
-    : t`no solution exists`;
+    : isInLimit(d)
+      ? t`no solution lies in its limit`
+      : t`no solution exists`;
   const outside = p?.outside ?? [];
   const [from, to] = d.range.wiring?.range ?? d.searched;
   const left = outside.reduce((rest, { at }) => rest - (at[1] - at[0]), to - from);
@@ -871,37 +873,65 @@ function missText(b: NonNullable<OtherValue['breaks']>): Line {
   }
 }
 
-/** That a choice is found outside the values that the designer accepts for it, with the end of its range
- *  that it misses, and with the line or the law that gives it. It is one sentence, because the line of the
- *  verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at 10 µA." */
+/** The most characters of a sum of voltages that a sentence gives. */
+const MOST_IN_SENTENCE = 40;
+
+/** That a choice or an input is found outside its limit, with the line or the law that gives it. It is one sentence,
+ *  because the line of the verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at
+ *  10 µA." A voltage that is a sum has the sum in place of a line, because the line says only what the search met:
+ *  "V(cas) = M2.vgs + V(x) = 1.3 V, but the supply vdd is 1.2 V." */
 function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
-  const { value, unit, end, limit, law, proved = NaN, tableError } = d;
+  const { value, unit, end, limit, law, equation, proved = NaN, tableError, searched } = d;
   const name = ref?.name ?? '';
   const isLow = end === 'min';
   // A line that only sets another quantity to the choice says nothing about its value.
   const isCopy = law?.kind === 'line' && [law.left, law.right].includes(name);
-  const by =
-    law?.kind !== 'currents'
-      ? law && !isCopy && lawLine(law)
-      : law.node !== undefined
-        ? kclLine(law.node)
-        : t`KCL for ${currentsOf(law)}`;
+  const by = law && !isCopy && equation === undefined && setterLine(law);
   const number = apartText(value ?? proved, limit, unit);
   const size = t`${isLow ? 'at most' : 'at least'} ${number}`;
+  const isShort = equation !== undefined && equation.length <= MOST_IN_SENTENCE;
+  const sum = isShort ? t`${{ ...ex(equation), kind: 'equation' as const }} = ` : [];
   const is =
     value !== undefined
-      ? t`${nm(name, ref)} = ${number}`
+      ? t`${nm(name, ref)} = ${sum}${number}`
       : t`${nm(name, ref)} ${by ? 'of' : 'must be'} ${size}`;
   const inside = ref?.path.length ? t` in block ${blockSegment(ref.path)}` : t``;
-  // The designer typed this end, so a digit of it that is left out would read as another number.
-  const range = t`its range ${isLow ? 'starts' : 'ends'} at ${quantityText(limit, unit, 4)}`;
   const isNear = isWithinTableError({ kind: 'outside-range', data: d });
   const margin = -Math.abs((value ?? proved) - limit);
   return [
-    t`${by ? t`${by} needs ` : t``}${is}${inside}, but ${range}.`,
+    t`${by ? t`${by} needs ` : t``}${is}${inside}, ${limitClause(d)}.`,
+    ...(searched
+      ? [t`The tool ${openLimitLine(searched, { [end]: limit }, t`its range`, unit)}`]
+      : []),
     ...(tableError && isNear ? [withinLine({ margin, limit, unit, tableError })] : []),
   ];
 }
+
+/** What gives a value, as the subject of a sentence: "V(out) = 0.4 V" or "KCL at node out". */
+const setterLine = (law: Law): Line =>
+  law.kind !== 'currents'
+    ? lawLine(law)
+    : law.node !== undefined
+      ? kclLine(law.node)
+      : t`KCL for ${currentsOf(law)}`;
+
+/** The limit that a value misses, as the end of a sentence. */
+function limitClause({ supply, end, limit, unit }: OutsideRangeData): Line {
+  const isLow = end === 'min';
+  if (supply === GROUND) return t`which is ${isLow ? 'below' : 'above'} ground`;
+  // The designer typed this number, so a digit of it that is left out would read as another one.
+  const at = quantityText(limit, unit, 4);
+  return supply === undefined
+    ? t`but its range ${isLow ? 'starts' : 'ends'} at ${at}`
+    : t`but the supply ${nm(supply)} is ${at}`;
+}
+
+/** The same without the number: "above the supply vdd". */
+const pastLimit = ({ supply, end }: OutsideRangeData): Line | undefined => {
+  if (supply === undefined) return undefined;
+  const side = end === 'min' ? 'below' : 'above';
+  return supply === GROUND ? t`${side} ground` : t`${side} the supply ${nm(supply)}`;
+};
 
 /** What a value is that the circuit cannot take. */
 const impossibleText = (d: ImpossibleData, ref?: ItemRef): Line[] =>
@@ -1117,12 +1147,27 @@ function pastTableEnd(d: OutsideTableData, ref: ItemRef | undefined, at?: string
     : t`${what} ${isBelow ? 'below' : 'above'} ${end}, and its table ${ends} there`;
 }
 
+/** The range that an input was searched in, where the designer states one end of its limit. `its` is that range. */
+function openLimitLine(
+  span: readonly [number, number],
+  { min, max }: PastLimit['limit'],
+  its: Line,
+  unit?: string,
+): Line {
+  const [low, high] = span.map((v) => quantityText(v, unit));
+  const at = (end: number | undefined, does: string): Line =>
+    end === undefined ? t`where the tables end` : t`where ${its} ${does}`;
+  return t`searched from ${low}, ${at(min, 'starts')}, to ${high}, ${at(max, 'ends')}.`;
+}
+
 /** The range that a value of a sheet file was searched in, and why the search stopped before an end of it. */
 function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
   const { span } = rangeGiven(d);
   const wire = d.range.wires?.[0];
-  const what =
-    d.stage === 'physical' && wire
+  const { limit } = d.range.wiring ?? {};
+  const what = limit
+    ? t`the limit of ${unknownName(d)}`
+    : d.stage === 'physical' && wire
       ? t`all that node ${nm(wire)} can take`
       : d.stage === 'table'
         ? heldInTable(d)
@@ -1134,7 +1179,9 @@ function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
       : []),
     d.between && d.stage !== 'physical'
       ? t`The tool read ${String(d.between.length + 2)} values ${spanText(span[0], span[1], d.unit)}, ${what}.`
-      : t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
+      : limit && (limit.min === undefined || limit.max === undefined)
+        ? t`It ${openLimitLine(span, limit, t`the range of ${unknownName(d)}`, d.unit)}`
+        : t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
     ...d.ends.flatMap((e, k): Line[] => {
       if (!farStep(d, k as 0 | 1)) return [];
       const at = apartText(e.x, span[k], d.unit);
@@ -1238,13 +1285,15 @@ const givenLines = (d: SearchData): Line[] =>
 
 /** That the tables do not decide a miss, because their own error can be as large, and which transistors
  *  are read between two stored lengths. */
-function tableErrorLines({ relation }: SearchData, r: TableErrorReason): Line[] {
-  const { miss = 0, error, gap, lengths } = r;
+function tableErrorLines(d: SearchData, r: TableErrorReason): Line[] {
+  const { relation } = d;
+  const { miss = 0, at, error, gap, lengths } = r;
   const by = offByText(relation, miss);
+  const where = at === undefined ? undefined : t`${unknownName(d)} = ${quantityText(at, d.unit)}`;
   return [
     gap?.why === 'no-result'
       ? t`It misses by ${by}, but the tool found no value for the error of the tables there.`
-      : missLine(by, error === undefined ? undefined : offByText(relation, error)),
+      : missLine(by, error === undefined ? undefined : offByText(relation, error), where),
     ...noErrorLines(gap),
     ...betweenLengthsLines(lengths),
   ];
@@ -1263,11 +1312,14 @@ export const betweenLengthsLines = (
     return t`${parts} ${devices.length > 1 ? 'have' : 'has'} an L of ${l}, between the stored ${a} and ${b}.`;
   });
 
-/** How far something misses, beside the error of the tables there. */
-const missLine = (by: string, error: string | undefined): Line =>
-  error === undefined
-    ? t`It misses by ${by}, and the error of the tables there can be as large.`
-    : t`It misses by ${by}, and the error of the tables there is up to ${error}.`;
+/** How far something misses, beside the error of the tables there. `where` names the place, where the sentence before
+ *  it is about another one. */
+function missLine(by: string, error: string | undefined, where?: Line): Line {
+  const misses = where ? t`At ${where}, it misses by ${by}` : t`It misses by ${by}`;
+  return error === undefined
+    ? t`${misses}, and the error of the tables there can be as large.`
+    : t`${misses}, and the error of the tables there is up to ${error}.`;
+}
 
 /** How far a relation misses. A relation that is a ratio has it on the logarithm of that ratio. */
 function offByText(relation: SearchData['relation'], by: number): string {
@@ -1392,9 +1444,10 @@ const ALLOWS_ONE = t`, but the table error allows one`;
 export function nearProofLine(v: Verdict, where?: string): Line {
   if (where !== undefined) return t`no operating point found at ${where}${ALLOWS_ONE}`;
   const none = v.failed.find((f) => !isMeasured(f.cause));
-  return (
-    noPointLine(v) ?? t`no ${none ? nm(none.name, pointerTo(none)) : 'design'} found${ALLOWS_ONE}`
-  );
+  const wiring = none?.cause.kind === 'no-crossing' ? none.cause.data.range.wiring : undefined;
+  const inLimit = wiring?.limit ? t` ${limitRange(wiring.limit)}` : [];
+  const what = none ? nm(none.name, pointerTo(none)) : 'design';
+  return noPointLine(v) ?? t`no ${what} found${inLimit}${ALLOWS_ONE}`;
 }
 
 /** That no operating point was found, that no input gives the voltage that a circuit has to hold, that the current
@@ -1407,7 +1460,13 @@ export function noPointLine(v: Verdict): Line | undefined {
   if (turns.length && causes.every((c) => c.kind === 'turns-round'))
     return t`the ${turnRound(turns)}`;
   const several = causes.find((c) => c.kind === 'several-points');
+  if (several?.data.pastLimit)
+    return t`no ${unknownName(several.data.members[0])} found ${limitRange(several.data.pastLimit.limit)}`;
   if (several) return several.data.near ? undefined : severalPointsClause(several.data);
+  const [only, ...more] = causes;
+  // The proof is about one input, whose limit says more than the rest.
+  if (only?.kind === 'no-solution' && isInLimit(only.data) && !more.length)
+    return noneInLimit(only.data);
   const point = causes.find((c) => c.kind === 'no-point' || heldIn(c).length);
   const isOfPoint = ({ kind, cause: c }: Verdict['failed'][number]): boolean =>
     c.kind === 'no-point' || (kind === 'search' && c.kind !== 'outside-range');
@@ -1422,6 +1481,22 @@ export function noPointLine(v: Verdict): Line | undefined {
     return t`no operating point ${isShown ? '' : 'found '}with ${heldText(held, '=')}${but}`;
   const by = unknownName({ path: one.path, unknown: one.by });
   return t`no ${by} ${isShown ? 'gives' : 'found for'} ${heldText([one], '=')}${but}`;
+}
+
+/** The voltages in the limit of an input: "between 0 V and 1.2 V", or "above 1 V" where only one end is stated. */
+const limitRange = ({ min, max }: PastLimit['limit']): Line => {
+  const [low, high] = [min, max].map((v) => v !== undefined && quantityText(v, 'V', 4));
+  if (low && high) return t`between ${low} and ${high}`;
+  return low ? t`above ${low}` : t`below ${high || ''}`;
+};
+
+/** That no voltage inside the limit of an input meets what the circuit asks: "no V(cas) between 0 V and 1.2 V gives
+ *  V(x) = 0.3 V". */
+function noneInLimit(d: NoSolutionData): Line {
+  const { law } = d.relation;
+  const none = t`no ${unknownName(d)} ${limitRange(d.range.wiring!.limit!)}`;
+  if (law.kind === 'line') return t`${none} gives ${lawLine(law)}`;
+  return t`${none} meets ${law.kind === 'currents' ? setterLine(law) : lawLine(law, d.unknown)}`;
 }
 
 /** Some values with their numbers, for example "V(out) at 0.4 V" or "M5.id = 100 µA". Without a number, it is the
@@ -1621,7 +1696,13 @@ export const nearPointText = ({ near, members }: WithNearPoint): Line =>
 /** Why the voltages of a circuit are not known, where it has several operating points or can have several, or why
  *  the tables leave one of them open. */
 const severalPointsText = (d: SeveralPointsData): Line[] => {
-  const { onlyAt, members, near } = d;
+  const { onlyAt, members, near, pastLimit: past } = d;
+  if (past) {
+    const at = t`At ${unknownName(members[0])} = ${apartText(past.volts, (past.limit.max ?? past.limit.min)!, 'V')}`;
+    return past.law?.kind === 'line'
+      ? [t`${at}, the circuit gives ${lawLine(past.law)}.`]
+      : [t`${at}, the circuit has a solution.`];
+  }
   if (near)
     return [
       t`At another operating point, with ${unknownName(members[0])} = ${quantityText(near.at, 'V')}, ${nearPointClause(near)}.`,
@@ -2567,22 +2648,6 @@ function netlistFix(n: NetlistAbout, at: readonly string[] = []): Line | undefin
 
 /** What may set the voltage that a sheet imposes on a node. */
 const LEVEL_FIX = t`Write the node voltage as a number, or from values that you type.`;
-
-/** One reason a level cannot hold a wire, as the clause after "because". */
-function refusalClause(r: LevelRefusal): Line {
-  switch (r.reason) {
-    case 'cycle':
-      return t`${andLines(r.via.map((v) => [nm(v)]))} read each other`;
-    case 'device':
-      return t`it reads a quantity of ${partName(r.device)}`;
-    case 'node':
-      return t`it reads ${nm(nodeVoltageName(r.node))}`;
-    case 'capacitance':
-      return t`it reads ${nm(nodeCapacitanceName(r.node))}`;
-    case 'equation':
-      return t`it reads equation ${nm(r.name)}`;
-  }
-}
 
 /** The lines of one reason a level cannot hold a wire. */
 function refusalLines(r: LevelRefusal): Line[] {
@@ -3939,9 +4004,9 @@ export function withheldClause(r: WithheldOn): Line {
 /** What a text about another point reads of the run of the design point: its items and its verdict. */
 export type DesignRun = Readonly<Pick<SheetResult, 'items' | 'designPoint'>>;
 
-/** The item of the design point's list a pointer names. */
-export const pointedAt = (r: ItemRef, design: readonly Item[] = []): Item | undefined =>
-  design.find(
+/** The item of a list that a pointer names. */
+export const pointedAt = (r: ItemRef, list: readonly Item[] = []): Item | undefined =>
+  list.find(
     (i) =>
       i.kind === r.kind &&
       i.name === r.name &&
@@ -3962,25 +4027,8 @@ export const noDesignClause = (design?: DesignRun): Line => {
   return t`the design point has values the engine could not calculate`;
 };
 
-/** Why a range end is not calculated, from the design point's items its pointers name: the design
- *  point has no design (noDesignClause) where one of them failed for a cause other than
- *  not-determined; else its statements do not determine one design. Undefined where neither is what the
- *  items say. */
-export function designReason(on: readonly WithheldOn[], design: DesignRun): Line | undefined {
-  const items = on.flatMap((r) => {
-    const i = r.frame === 'design' ? pointedAt(r, design.items) : undefined;
-    return i ? [i] : [];
-  });
-  const determined = (i: Item): boolean =>
-    i.status === 'failed' && i.cause.kind === 'not-determined';
-  if (items.some((i) => i.status === 'failed' && !determined(i))) return noDesignClause(design);
-  return items.some(determined)
-    ? t`the statements of the sheet do not determine one design`
-    : undefined;
-}
-
-/** A line as a clause after a name or "At the design point,": its first word in lower case where it opens
- *  with plain text; a name keeps its case. */
+/** A line as a clause after a name: its first word in lower case where it opens with plain text; a name keeps
+ *  its case. */
 export const lowerFirst = (l: Line): Line => {
   const [first, ...rest] = l;
   if (first?.kind !== 'text' || !first.text) return l;
@@ -3990,101 +4038,11 @@ export const lowerFirst = (l: Line): Line => {
   ];
 };
 
-/** The one line a range end that is not calculated gives for a failed item of the design point it waits on:
- *  that item's first specific sentence, after "At the design point, ". A finding that the statements do not
- *  determine one design gives the sentence after its heading; any other cause, the clause that names what
- *  failed. The details stay on the design point. */
-export function designLine(i: Item): Line {
-  const ref = { kind: i.kind, path: i.path, name: i.name };
-  if (i.status === 'failed' && i.cause.kind === 'not-determined') {
-    // A level that cannot hold a wire: the level and wire, with its reason, or how many it has.
-    const [first] = i.cause.data.netlist ?? [];
-    if (first?.problem === 'level-refused' && first.refused?.length) {
-      const head = t`the sheet cannot impose ${ex(first.level ?? '')} on node ${nm(first.wires?.[0] ?? '')}`;
-      return first.refused.length > 1
-        ? t`At the design point, ${head}, for ${String(first.refused.length)} reasons.`
-        : t`At the design point, ${head}, because ${refusalClause(first.refused[0])}.`;
-    }
-    const specific = i.cause.data.why !== 'not-found' && describe(i).segments[1];
-    if (specific) return t`At the design point, ${lowerFirst(specific)}`;
-  }
-  const on = i.status === 'failed' ? pointerTo(i) : { ...ref, cause: 'cannot-evaluate' as const };
-  return t`At the design point, ${withheldClause(on)}.`;
-}
-
 /** Whether a pointer in the list of a block names an item outside it, by its name in the list around it. */
 const isNamedOutside = (r: WithheldOn): boolean => r.frame === 'parent' || r.frame === 'run';
 
-/** The lines of a range end the engine does not calculate. With the design point's list: the reason,
- *  then one line for each failed item its pointers name. Without it: one line, with no reason, as
- *  what the pointer names cannot be told from the pointer alone. */
-function notCalculatedText(
-  on: readonly WithheldOn[],
-  end: string | undefined,
-  design: DesignRun | undefined,
-): Line[] {
-  const who = end === undefined ? t`This range end` : t`Range end ${nm(end)}`;
-  const reason = design ? designReason(on, design) : undefined;
-  const head = reason
-    ? t`${who} is not calculated, because ${reason}.`
-    : t`${who} is not calculated.`;
-  if (!design) return [head];
-  const clauses = on.flatMap((r): Line[] => {
-    const own = pointedAt(r, design.items);
-    return own?.status === 'failed' ? [designLine(own)] : [];
-  });
-  return distinctLines([head, ...clauses]);
-}
-
-/** What each kind of item is called where a sentence counts several. */
-const COUNTED: Readonly<Record<Item['kind'], readonly [one: string, many: string]>> = {
-  value: ['value', 'values'],
-  search: ['value', 'values'],
-  requirement: ['requirement', 'requirements'],
-  transistor: ['transistor', 'transistors'],
-  sheet: ['block', 'blocks'],
-  part: ['part', 'parts'],
-};
-
-/** For each reason that items wait: how many wait for it, by what they are ("9 values and 2
- *  requirements are not calculated, because …"). An item that waits on several failed items counts
- *  under the first. A block that waits counts as one, with all in it that waits for the same
- *  reason. */
-export function waitingLines(items: readonly Item[]): Line[] {
-  // A block waits on its parent in the parent's words; counted here, it waits on the same item
-  // as everything else that does, where the pointer says which.
-  // What each one waits for in the count is the text of its own item.
-  const reasonOf = ([{ blockers: _, ...on }]: readonly WithheldOn[]): Line =>
-    withheldClause(on.cause ? { ...on, frame: undefined } : on);
-  const pathOf = (i: Item): string => i.path.map((n) => n + PATH_SEP).join('');
-  const blocks = items.flatMap((i): [Item, string, string][] =>
-    i.kind === 'sheet' && i.path.length && i.status === 'withheld' && i.on[0]
-      ? [[i, pathOf(i), lineText(reasonOf(i.on))]]
-      : [],
-  );
-  const byReason = new Map<string, { reason: Line; counts: Map<string, number> }>();
-  for (const i of items) {
-    if (i.status !== 'withheld' || !i.on[0]) continue;
-    const reason = reasonOf(i.on);
-    const key = lineText(reason);
-    if (blocks.some(([b, path, why]) => b !== i && why === key && pathOf(i).startsWith(path)))
-      continue;
-    const g = byReason.get(key) ?? { reason, counts: new Map<string, number>() };
-    const word = COUNTED[i.kind][1];
-    g.counts.set(word, (g.counts.get(word) ?? 0) + 1);
-    byReason.set(key, g);
-  }
-  return [...byReason.values()].map(({ reason, counts }) => {
-    const total = [...counts.values()].reduce((a, b) => a + b, 0);
-    const what = Object.values(COUNTED)
-      .filter(([, many], k, all) => counts.has(many) && all.findIndex((w) => w[1] === many) === k)
-      .map(([one, many]) => t`${String(counts.get(many))} ${counts.get(many) === 1 ? one : many}`);
-    return t`${andLines(what)} ${total === 1 ? 'is' : 'are'} not calculated, because ${reason}.`;
-  });
-}
-
 /** What describe is told of a range end that is not calculated: the end's name, and the run of the
- *  design point, whose items its pointers name. */
+ *  design point, whose verdict it names. */
 export interface DescribeOptions {
   readonly end?: string;
   readonly design?: DesignRun;
@@ -4093,23 +4051,21 @@ export interface DescribeOptions {
   readonly list?: readonly Item[];
 }
 
-/** The fix of the first failed item that `on` points at and whose data name one: in the design
- *  point's list for a pointer to it, in `list` for any other. A pointer to the parent sheet names
- *  none, and neither does one to an item outside the block: the list around it holds that item. */
+/** The fix of the first failed item that `on` points at in `list` and whose data name one. A pointer
+ *  to the parent sheet names none, and neither does one to an item outside the block: the list
+ *  around it holds that item. */
 function rootFix(
   on: readonly WithheldOn[],
   list: readonly Item[] | undefined,
-  design: readonly Item[] | undefined,
-  rooted: (r: Item) => Item = (r) => r,
+  rooted: (r: Item) => Item,
 ): Line | undefined {
   for (const r of on) {
     const [first] = findingsOn(r.blockers ?? []);
     if (first) return upperFirst(structureFix(first));
     if (isNamedOutside(r)) continue;
-    const among = r.frame === 'design' ? design : list;
-    const root = among && pointedAt(r, among);
+    const root = pointedAt(r, list);
     // An item of the list read in a block is named by its path from the top, as describe names it.
-    const named = root && r.frame !== 'design' ? rooted(root) : root;
+    const named = root && rooted(root);
     const fix = named?.status === 'failed' ? fixOf(named.cause, named) : undefined;
     if (fix) return upperFirst(fix);
   }
@@ -4128,19 +4084,13 @@ export function describe(
     return item.attributes?.kind === 'search' && item.attributes.foundWith
       ? foundTogetherText(item, item.attributes.foundWith)
       : finding('', []);
-  // A range end the engine does not calculate: the design point gives no design, and its items say
-  // why.
-  if (
-    item.status === 'withheld' &&
-    item.kind === 'sheet' &&
-    !item.path.length &&
-    item.on.some((r) => r.frame === 'design')
-  )
-    return finding(
-      WITHHELD_NAME,
-      notCalculatedText(item.on, end, design),
-      rootFix(item.on, list, design?.items),
-    );
+  // A range end that waits for the design point, which gives the reason in full.
+  if (item.status === 'withheld' && item.on.some((r) => r.frame === 'design')) {
+    const who = end === undefined ? t`This range end` : t`Range end ${nm(end)}`;
+    return finding(WITHHELD_NAME, [
+      t`${who} is not calculated, because ${noDesignClause(design)}.`,
+    ]);
+  }
   // An item read in a block's own list is named by its path from the top, as the parent's list
   // names it: the block's own sheet item as the block, its device as the part.
   const rooted = <R extends ItemRef>(r: R): R =>
@@ -4162,7 +4112,7 @@ export function describe(
               ),
         )
         .filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k),
-      rootFix(item.on, list, design?.items, rooted),
+      rootFix(item.on, list, rooted),
     );
   const text = textOf(item.cause, rooted(item));
   return isOfSimplified(item.cause) ? ofSimplified(text) : text;
@@ -4270,7 +4220,13 @@ const ownClause = (f: FailedAt): Line =>
       ? rangeMissingClause(f.cause.data, f.path)
       : isOfSimplified(f.cause)
         ? t`${lowerFirst([{ kind: 'text', text: WITH_IGNORED }])}, ${withheldClause(pointerTo(f))}`
-        : (balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
+        : (balanceClause(f.cause) ?? supplyClause(f) ?? withheldClause(pointerTo(f)));
+
+/** That an input is past a supply: "V(cas) is above the supply vdd". */
+function supplyClause(f: FailedAt): Line | undefined {
+  const past = f.cause.kind === 'outside-range' && pastLimit(f.cause.data);
+  return past ? t`${itemName(f)} is ${past}` : undefined;
+}
 
 /** What misses by less than the error of the table: a requirement, a value with a range, the voltage of a
  *  node, or a value that no search found. */
@@ -4279,8 +4235,10 @@ export function withinErrorClause(f: FailedAt): Line {
   switch (f.cause.kind) {
     case 'fails':
       return t`${missName(f)} ${failsClause(f.cause.data)}`;
-    case 'outside-range':
-      return t`${itemName(f)} misses its range ${by}`;
+    case 'outside-range': {
+      const past = supplyClause(f);
+      return past ? t`${past} ${by}` : t`${itemName(f)} misses its range ${by}`;
+    }
     case 'impossible':
       return t`${itemName(f)} misses what the circuit can take ${by}`;
     case 'several-points':
@@ -4560,18 +4518,6 @@ export function deviceProblemText(
       ];
   }
 }
-
-/** What a checked point or range end that was not run is shown: its own word, and why. */
-export const notAskedText = (
-  what: 'range end' | 'checked point',
-  name: string,
-  design?: DesignRun,
-): FindingText =>
-  finding(NOT_ASKED_NAME, [
-    what === 'range end'
-      ? t`The engine did not run range end ${nm(name)}, because ${noDesignClause(design)}.`
-      : t`The engine did not run the condition ${nm(name)}, because ${noDesignClause(design)}.`,
-  ]);
 
 /** Why a run is not complete (incompleteOn): the finding of each failed item whose number it does
  *  not have, in the list's order; a withheld item follows from one of them. The list of a range end

@@ -1248,12 +1248,40 @@ export interface SourceRead {
   readonly proved?: { readonly source?: ErrorSource };
 }
 
+/** The end of all typed voltages that a voltage lies beyond, in a sheet that doesn't say whether it has a supply. So
+ *  nothing limits it, and only the designer can say whether the circuit outside can give it. */
+export type BeyondTyped = 'min' | 'max';
+
+/** An input of a circuit whose voltage the tool finds, with the voltages that it can take (supplies.ts). */
+export interface InputVoltage {
+  /** Its name in the values of the sheet: the choice that is this voltage, or else the voltage of the node. */
+  readonly name: string;
+  readonly node: string;
+  /** Absent where none is found. */
+  readonly volts?: number;
+  /** The ends of its limit, each with the node that gives it. The designer typed an end without a node, and nothing
+   *  states an end that is absent. */
+  readonly limit: { readonly min?: LimitEnd; readonly max?: LimitEnd };
+  /** The end of the limit that the voltage misses. */
+  readonly missed?: 'min' | 'max';
+  readonly beyondTyped?: BeyondTyped;
+  /** The sum of voltages that gives it, such as `M2.vgs + V(x)`. Absent where something else sets it. */
+  readonly equation?: string;
+}
+
+/** An end of the voltages that an input can take. */
+export interface LimitEnd {
+  readonly volts: number;
+  readonly supply?: string;
+}
+
 /** A node with its voltage and the range that it can take. An end is absent where nothing limits it. */
 export interface NodeInRange {
   readonly node: string;
   readonly volts: number;
   readonly least?: number;
   readonly most?: number;
+  readonly beyondTyped?: BeyondTyped;
 }
 
 /** The voltage of a node as the V_GS of transistors in series, from a node that has it in another way. */
@@ -1464,6 +1492,8 @@ export interface SheetResult {
   /** The range each of this sheet's own solved params was searched in, in document order (see
    *  SolveRange). Absent where the sheet solves nothing, or the solve did not start. */
   ranges?: SolveRange[];
+  /** The inputs whose voltages the tool finds, each with its limit. Absent where there is none. */
+  inputs?: readonly InputVoltage[];
   /** What this sheet could not compute because a composed block's outputs were withheld, or its
    *  own device did not size for that reason: each name, with the path of the block it traces back
    *  to. At the top of a tree, a solve of the sheet's own that failed adds
@@ -1778,9 +1808,17 @@ export interface SolveRange {
    *  that is no wire's level, whose range can only be its author's. */
   wires?: string[];
   /** The wiring's range, where one was read: its ends, and the wire that sets each — the highest
-   *  of the wires below the param's wire and the lowest of those above it. `isPassed` says that a voltage source can
-   *  take the param's wire past an end. */
-  wiring?: { range: [number, number]; below: string; above: string; isPassed?: true };
+   *  of the wires below the param's wire and the lowest of those above it. A wire is empty where the designer typed
+   *  the end. `isPassed` says that a voltage source can take the param's wire past an end. With a `limit`, the wire is
+   *  an input, and the range holds the voltages that it can have there (supplies.ts). Where nothing states an end of
+   *  the limit, the range goes on as far as the tables. */
+  wiring?: {
+    range: [number, number];
+    below: string;
+    above: string;
+    isPassed?: true;
+    limit?: { min?: number; max?: number };
+  };
   /** Why no wiring range was read, where none was. */
   why?: string;
   /** Where the param landed, where that is outside the author's range: a root the wiring's range
@@ -2152,93 +2190,79 @@ export function treeCheckResults(
   return byPath;
 }
 
-/**
- * What follows the present value of a length in the tables: the next length that they store [m]. Without
- * one, it says what ends there. `table` means that a table of the length has no longer one, and `range` that the
- * range which the designer accepts ends before the next one. `apart` means that each table has a longer one, and
- * no such length is in all of them.
- */
-export type NextLength = number | 'table' | 'range' | 'apart';
+/** The two sides of a choice: 1 % more and 1 % less of it, or its next longer and its next shorter length. */
+export const SIDES = ['more', 'less'] as const;
+export type Side = (typeof SIDES)[number];
+
+/** Why a choice has no value on a side: it is beyond the range that the designer typed (`range`), a table has no
+ *  length there (`table`), or the tables of the transistors that share the length have none in common there
+ *  (`apart`). */
+export type NoStep = 'range' | 'table' | 'apart';
+
+/** What a choice goes to on each side: a value in SI units, or why there is none. */
+export type SideValues = Readonly<Record<Side, number | NoStep>>;
+
+/** What a result or a requirement does on one side of a choice. */
+export interface SideChange {
+  /** How far the result moves, or the margin of the requirement (CheckResult.rawMargin), in SI units. NaN where the
+   *  design on this side does not give it. */
+  delta: number;
+  /** How far the result moves in percent of its value, or the left side of the requirement. It is not the margin,
+   *  because a margin near zero has no relative form. */
+  changePct?: number;
+  /** Why there is no percent, as a sentence. Absent where the choice has no value on this side (NoStep). */
+  why?: string;
+}
 
 /**
- * One check's response to one parameter's perturbation — the missing half of a margin. A margin
- * says how much room a constraint has; this says which knob moves it, and how fast, so
- * a requirement that fails comes with somewhere to turn.
- *
- * Margins are DIFFERENCED raw (see CheckResult.rawMargin), in SI units of the check's own two
- * sides. `deltaPlus`/`deltaMinus` are the change over one step in each direction — the ranking
- * quantity, since they compare knobs at a common fractional move — and `dMarginPerUnit` is the
- * slope in margin per unit of the parameter. Any of the three is NaN where it could not be
- * formed: a probe that did not stand, a direction a bound blocked, or an equality check, whose
- * margin has a cusp at agreement and therefore no central derivative.
+ * How one requirement moves with one choice, on each side of it. A margin says how much room a requirement has, and
+ * this says which choice moves it and how far.
  */
-export interface SheetSensitivityCheck {
+export interface SheetSensitivityCheck extends Record<Side, SideChange> {
+  /** Its key in treeCheckResults, without the end of an operating range. */
   id: string;
   kind: CheckKind;
   baseStatus: CheckStatus;
   baseMargin: number;
-  dMarginPerUnit: number;
-  deltaPlus: number;
-  deltaMinus: number;
-  /** How far the check's LEFT SIDE moves, in percent, for a 1 % move of the knob: a pure number,
-   *  1 meaning 1 % for 1 %. Not the margin's: a margin near zero has no relative form. Absent where
-   *  the left side is zero or not finite at the base, the knob is zero, or no slope was taken. */
-  relPerPct?: number;
-  /** How far the check's left side moves in percent where the parameter goes to its next length
-   *  (SheetSensitivity.next). */
-  changePct?: number;
-  /** Why neither of the two is there, as a sentence. */
-  why?: string;
 }
 
-/**
- * How one named result of the sheet moves with one knob: an equation, a solved param, or a
- * composed block's provided value as the parent reads it (`amp__gain`). Each figure is a difference
- * of two full evaluations, taken the same way as the checks' (see SheetSensitivity), so it is as
- * right as the sheet is. `relPerPct` is the relative change of the result for a 1 % change of the
- * knob — 1 means 1 % for 1 % — and is absent, with the reason in `why`, where the result is zero or
- * not finite at the base, the knob is zero, the result is withheld, or a probe did not give it.
- * `changePct` stands in its place where the knob goes to its next length: the whole change in percent.
- */
-export interface SheetSensitivityResult {
+/** How one named result of the sheet moves with one choice, on each side of it: an equation, a value that the tool
+ *  finds, or a value of a block as the sheet reads it (`amp__gain`). */
+export interface SheetSensitivityResult extends Record<Side, SideChange> {
   name: string;
   unit?: string;
   base: number;
-  dPerUnit: number;
-  deltaPlus: number;
-  deltaMinus: number;
-  relPerPct?: number;
-  changePct?: number;
+}
+
+/** One side of a choice. */
+export interface SensitivitySide {
+  /** The value that the choice has there, or why it has none. */
+  to: number | NoStep;
+  /** Why the design there gives no numbers, as a sentence. */
   why?: string;
+  /** What that design reads beyond a table (OutsideTable). Its numbers would come from another bias, so none is
+   *  used. */
+  outside?: OutsideTable[];
 }
 
 /**
- * One parameter's sensitivity entry: the point it was taken at, the step used, and one record
- * per check in the whole composition. `error` explains what could not be probed — a parameter the
- * engine solves rather than the author setting, a zero value with no range to scale a step from,
- * a step that does not fit inside the bounds, or a perturbed evaluation that did not stand. The
- * first three leave `checks` empty; the last is per-DIRECTION, so an entry can carry both an error
- * and the records the surviving side still supports. Never a fabricated slope: whatever the
- * failed side would have contributed reads NaN.
+ * How a design moves with one choice, on each side of it. Each number is the difference of two calculated designs and
+ * not a slope. The two sides are apart, because a result can move by another amount on each of them, or in the same
+ * direction on both.
  */
-export interface SheetSensitivity {
+export interface SheetSensitivity extends Partial<Record<Side, SensitivitySide>> {
   param: string;
   value: number;
-  step: number;
+  /** The requirements at the design point. */
   checks: SheetSensitivityCheck[];
-  /** How each named result moves with this knob (see SheetSensitivityResult), in the order the
-   *  sheet writes them: its equations, its solved params, then each block's provided values. Empty
-   *  where `checks` is. */
+  /** Those of SensitivityOptions.points, each at its point. */
+  pointChecks: SheetSensitivityCheck[];
+  /** In the order in which the sheet writes them: its equations, the values that the tool finds, then those of its
+   *  parts. */
   results: SheetSensitivityResult[];
-  /** For a length that the caller gives its next one (SensitivityOptions.nextLengths): that length, with the
-   *  changes from one run there and no slope. Where no length follows, `checks` and `results` are empty and
-   *  there is no `error`. */
-  next?: NextLength;
+  /** Why the choice is not moved, for example because the design has no numbers. The two sides are then absent, and
+   *  the lists are empty. */
   error?: string;
-  /** What a probe of this knob read beyond a table (see OutsideTable): that probe is not used —
-   *  its numbers would come from another bias — and `error` says so. Absent where every probe read
-   *  its devices on their tables. */
-  outside?: OutsideTable[];
 }
 
 /**

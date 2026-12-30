@@ -27,7 +27,6 @@ import {
   type NoSolutionRead,
   type DesignVerdict,
   type Verdict,
-  type WithheldOn,
 } from './states';
 import { topologyVerdict, verdictOf, verdictOver, type PointChecked } from './verdict';
 import {
@@ -37,7 +36,6 @@ import {
   fixOf,
   incompleteMessage,
   incompleteText,
-  notAskedText,
   notSupportedLine,
   rowReason,
   withheldClause,
@@ -49,7 +47,7 @@ import {
   type DesignRun,
 } from './describe';
 import { runVerdict } from './items';
-import type { AxisGap, LevelRefusal } from '../types';
+import type { AxisGap } from '../types';
 import type { NoNumber } from './nonumber';
 import { linesOfFile, sought } from './file/file.fixtures';
 
@@ -904,8 +902,6 @@ group('the texts a reader sees, by the message standard', () => {
           );
     }
     for (const c of CAUSES) texts.push(withheldClause({ ...ref('search', 'V_tail'), cause: c }));
-    texts.push(...notAskedText('range end', 'cm-lo').segments);
-    texts.push(...notAskedText('checked point', 'ss at 125 °C').segments);
     for (const l of texts) {
       const line = lineText(l);
       expect({ line, problems: standardProblems(l) }).toEqual({ line, problems: [] });
@@ -942,13 +938,6 @@ group('the texts a reader sees, by the message standard', () => {
         }),
       ).lines,
     ).toEqual(['The check fails.', 'x is −1.55, and the check requires at least 0.']);
-  });
-
-  it('says what a checked point that was not run reads', () => {
-    expect(notAskedText('range end', 'cm-lo')).toMatchObject({
-      name: 'not run',
-      lines: ['The engine did not run range end cm-lo, because the design point has no design.'],
-    });
   });
 });
 
@@ -1722,146 +1711,36 @@ group('findings of the netlist check that say the same thing', () => {
 });
 
 group('a range end that is not calculated', () => {
-  const end = (on: WithheldOn[]): Item => ({
+  const end: Item = {
     kind: 'sheet',
     path: [],
     name: '',
     status: 'withheld',
-    on,
-  });
-  const check = (
-    item: Item,
-    name: string | undefined,
-    design: Item[] | undefined,
-    want: string[],
-  ) => {
-    const said = describe(item, [], { end: name, design: design && runOf(design) });
-    expect(said.lines).toEqual(want);
-    for (const l of said.segments) expect(standardProblems(l)).toEqual([]);
+    on: [{ kind: 'search', path: [], name: 'V_tail', frame: 'design', cause: 'cannot-evaluate' }],
   };
-  const searchFailed = failed('search', 'V_tail', {
-    kind: 'cannot-evaluate',
-    data: { why: 'not-finite', name: 'V_tail', reason: '' },
-  });
-  it('carries the reason a node voltage cannot be imposed, or how many there are', () => {
-    const level = (refused: LevelRefusal[]): Item => ({
-      kind: 'sheet',
-      path: [],
-      name: '',
-      status: 'failed',
-      cause: {
-        kind: 'not-determined',
-        data: {
-          why: 'netlist',
-          names: ['out'],
-          message: '',
-          netlist: [{ problem: 'level-refused', wires: ['out'], level: 'L', refused }],
-        },
-      },
-    });
-    const on: WithheldOn[] = [
-      { kind: 'sheet', path: [], name: '', frame: 'design', cause: 'not-determined' },
-    ];
-    const head =
-      'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.';
-    const cases: [LevelRefusal[], string][] = [
-      [[{ reason: 'cycle', via: ['qa', 'qb'] }], 'because qa and qb read each other'],
-      [[{ reason: 'device', device: 'in' }], 'because it reads a quantity of transistor in'],
-      [[{ reason: 'equation', name: 'gain' }], 'because it reads equation gain'],
-      [
-        [
-          { reason: 'cycle', via: ['qa', 'qb'] },
-          { reason: 'equation', name: 'gain' },
-          { reason: 'device', device: 'in' },
-        ],
-        'for 3 reasons',
-      ],
-    ];
-    for (const [refused, why] of cases)
-      check(
-        end(on),
-        'cm-lo',
-        [level(refused)],
-        [head, `At the design point, the sheet cannot impose L on node out, ${why}.`],
-      );
-  });
-  // A gate of part in that is on no node, on the sheet that has it.
-  const wiring: Item = {
-    kind: 'sheet',
-    path: [],
-    name: '',
-    status: 'failed',
-    cause: {
-      kind: 'not-determined',
-      data: {
-        why: 'netlist',
-        names: ['in'],
-        message: '',
-        netlist: [
-          {
-            problem: 'no-terminal',
-            devices: ['in'],
-            terminal: 'g',
-          },
-        ],
-      },
-    },
-  };
+  const design = runOf([
+    failed('search', 'V_tail', {
+      kind: 'cannot-evaluate',
+      data: { why: 'not-finite', name: 'V_tail', reason: '' },
+    }),
+  ]);
 
-  it('names the end, says why from the design point’s items, and gives one line for each', () => {
-    check(
-      end([{ kind: 'sheet', path: [], name: '', frame: 'design', cause: 'not-determined' }]),
-      'cm-lo',
-      [wiring],
-      [
-        'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.',
-        'At the design point, the wiring of transistor in names no node for the gate.',
-      ],
-    );
-  });
-
-  it('says the design point has no design where an item it waits on failed', () => {
-    const said = describe(
-      end([
-        { kind: 'search', path: [], name: 'V_tail', frame: 'design', cause: 'cannot-evaluate' },
-      ]),
-      [],
-      { end: 'cm-lo', design: runOf([searchFailed]) },
-    ).lines;
-    expect(said).toEqual([
+  it('names the verdict of the design point, which gives the reason', () => {
+    const said = describe(end, [], { end: 'cm-lo', design });
+    expect(said.lines).toEqual([
       'Range end cm-lo is not calculated, because the design point is undetermined.',
-      'At the design point, the engine could not calculate V_tail.',
     ]);
-  });
-
-  it('names what the engine did for a search that found no solution', () => {
-    const noCrossing = failed('search', 'V_tail', {
-      kind: 'no-crossing',
-      data: {
-        ...search({ unknown: 'V_tail' }),
-        ...read([0, 1, 2], [1, 3, 2]),
-        notProof: 'not-monotonic',
-        endsRead: false,
-      },
-    });
-    check(
-      end([{ kind: 'search', path: [], name: 'V_tail', frame: 'design', cause: 'no-crossing' }]),
-      'cm-lo',
-      [noCrossing],
-      [
-        'Range end cm-lo is not calculated, because the design point is undetermined.',
-        'At the design point, no value was found for V_tail.',
-      ],
+    expect(said.fix).toBeUndefined();
+    for (const l of said.segments) expect(standardProblems(l)).toEqual([]);
+    expect(incompleteMessage([end], { end: 'cm-lo', design })).toBe(
+      ['not calculated', ...said.lines].join('\n'),
     );
   });
 
-  it('gives one line and no reason, where the design point’s list is not given', () => {
-    check(
-      end([{ kind: 'sheet', path: ['in'], name: '', frame: 'design', cause: 'not-determined' }]),
-      'cm-lo',
-      undefined,
-      ['Range end cm-lo is not calculated.'],
-    );
+  it('says that the design point has no design where its run is not given', () => {
+    expect(describe(end, [], { end: 'cm-lo' }).lines).toEqual([
+      'Range end cm-lo is not calculated, because the design point has no design.',
+    ]);
   });
 });
 
@@ -1891,36 +1770,6 @@ group('why a run is not complete, as one string', () => {
         },
       ]),
     ).toBe('The evaluation did not complete.');
-  });
-});
-
-group('why a range end that is not calculated is not complete', () => {
-  it('is that end’s own text', () => {
-    const design = [
-      failed('search', 'V_tail', {
-        kind: 'cannot-evaluate',
-        data: { why: 'not-finite', name: 'V_tail', reason: '' },
-      }),
-    ];
-    const items: Item[] = [
-      {
-        kind: 'sheet',
-        path: [],
-        name: '',
-        status: 'withheld',
-        on: [
-          { kind: 'search', path: [], name: 'V_tail', frame: 'design', cause: 'cannot-evaluate' },
-        ],
-      },
-    ];
-    expect(
-      incompleteMessage(items, { end: 'cm-lo', design: runOf(design) })
-        .split('\n')
-        .slice(1),
-    ).toEqual([
-      'Range end cm-lo is not calculated, because the design point is undetermined.',
-      'At the design point, the engine could not calculate V_tail.',
-    ]);
   });
 });
 

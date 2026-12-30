@@ -9,6 +9,7 @@ import { missedRegion } from './checks';
 import type { FlatElement } from './flat';
 import type { Circuit } from './circuit';
 import { heldBy, isOfCircuit } from './required';
+import type { Range } from './span';
 import { statedCircuit } from './statedcircuit';
 import { noSolutionCause, type HeldValue, type NoPointDirection, type SearchData } from './states';
 import { isLine } from './lines';
@@ -27,7 +28,7 @@ import type { NoConditions } from './conditions';
 import { lengthAmong, valuesAtLengths, type FoundAtLengths } from './grouplength';
 import {
   noneTogether,
-  typedWith,
+  acceptedWith,
   valuesTogether,
   type FoundTogether,
   type SearchRanges,
@@ -254,17 +255,18 @@ export function findGroup(
     length
       ? valuesAtLengths(ctx, length, names, later, ranges)
       : valuesTogether(ctx, names, later, ranges);
-  const calculated = typedWith(ctx, names);
+  const accepted = acceptedWith(ctx, names);
   const isTyped =
-    calculated.size > 0 ||
-    members.some(({ lo, hi, range: { range } }) => lo > range[0] || hi < range[1]);
-  let found = foundIn({ of: ({ lo, hi }) => [lo, hi], calculated });
+    !!accepted.calculated?.size || members.some((u) => u.lo > mostOf(u)[0] || u.hi < mostOf(u)[1]);
+  let found = foundIn(accepted);
   const isInMore =
     isTyped && !('why' in found) && (found.isAll || !!length) && !found.points.length;
-  if (isInMore) found = foundIn({ of: ({ range }) => range.range });
+  // Another length between two of those that were tried can still have values inside.
+  const isOutside = isInMore && !length;
+  if (isInMore) found = foundIn({ of: mostOf });
   /** The params as they were searched for last. */
   const searchedFor = (of: readonly SearchData[]): readonly SearchData[] =>
-    isInMore ? of.map((m) => ({ ...m, searched: m.range.range })) : of;
+    isInMore ? of.map((m, i) => ({ ...m, searched: mostOf(members[i]) })) : of;
   if ('why' in found) {
     const { expr } = found;
     const said = { limit: 'statement', ...(expr !== undefined ? { expr } : {}) } as const;
@@ -280,12 +282,14 @@ export function findGroup(
   const isOnly =
     isAll &&
     points.length === 1 &&
-    members.every(({ range }) => !range.author && range.from === 'wiring');
+    members.every(
+      ({ range, beyond }) => !range.author && range.from === 'wiring' && (!beyond || isInMore),
+    );
   const landed = [...(wanted ? [wanted] : []), ...points].find((point) =>
     landTogether(ctx, point, isOnly),
   );
   if (landed) {
-    ctx.several.set(names[0], { landed, points, isAll });
+    ctx.several.set(names[0], { landed, points, isAll, ...(isOutside ? { isOutside } : {}) });
     return undefined;
   }
   if (points.length || (!isAll && !tried?.length)) {
@@ -320,13 +324,24 @@ export function findGroup(
         ),
     };
   }
+  const inputs = members.filter(({ beyond }) => beyond);
+  // The limits of the inputs say more than all that the tables hold.
+  const isOfLimits = inputs.length > 0 && inputs.every(({ range }) => range.wiring?.limit);
   // A table that is shifted already takes in its error.
-  const shown = ctx.run.repeats ? {} : noneTogether(ctx, names, later);
+  const shown = ctx.run.repeats
+    ? {}
+    : noneTogether(ctx, names, later, isOfLimits ? accepted : undefined);
   return {
     isOpen: false,
-    causeOf: (of) => ({ kind: 'no-point', data: { members: searchedFor(of), ...shown } }),
+    causeOf: (of) => ({
+      kind: 'no-point',
+      data: { members: isOfLimits ? of : searchedFor(of), ...shown },
+    }),
   };
 }
+
+/** All values that a param can have. */
+const mostOf = ({ beyond, range }: Unknown): Range => beyond ?? range.range;
 
 /** Lands params on values that were found together. False where the relation of one of them does not hold there. A
  *  relation that reads a param which is still to be found says nothing yet. `isOnly` says that no other values solve

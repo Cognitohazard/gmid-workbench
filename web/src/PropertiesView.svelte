@@ -50,7 +50,7 @@
   /** The columns some row moves with, or has no number for; the others, where every row stays
    *  exactly where it was, are named in one sentence per device. */
   const read = $derived(
-    held.filter((c) => [...c.results, ...c.checks].some((r) => r.relPerPct !== 0)),
+    held.filter((c) => [...c.results, ...c.checks].some((r) => r.changePct !== 0)),
   );
   /** Column groups by device, in tree order. */
   const groups = $derived.by(() => {
@@ -106,17 +106,17 @@
 
   function cell(
     c: PropertyColumn,
-    row: { relPerPct?: number; why?: string } | undefined,
+    row: { changePct?: number; why?: string } | undefined,
     what: string,
   ): { text: string; why: string; zero: boolean } {
     const of = `${showNames ? c.key : qPlain(c.key)} of ${c.device}`;
-    if (row?.relPerPct === 0)
+    if (row?.changePct === 0)
       return { text: '·', why: `${what} does not move with ${of}.`, zero: true };
-    if (row?.relPerPct !== undefined)
+    if (row?.changePct !== undefined)
       return {
-        text: signed(row.relPerPct),
-        why: `${what} moves ${signed(row.relPerPct)}\u00a0% for 1\u00a0% of ${of}.`,
-        zero: isRatioZero(row.relPerPct),
+        text: signed(row.changePct),
+        why: `${what} moves ${signed(row.changePct)}\u00a0% for 1\u00a0% more ${of}.`,
+        zero: isRatioZero(row.changePct),
       };
     return { text: '', why: row?.why ?? `${what} has no value with ${of} moved.`, zero: false };
   }

@@ -12,17 +12,20 @@
 //
 // Call once during component init (it registers $effect).
 
-import type {
-  FeasibleRange,
-  LinedSheet,
-  PropertySensitivities,
-  ReasonAsked,
-  SearchedRange,
-  SheetReason,
-  SheetSensitivity,
+import {
+  worstPointByCheck,
+  type CheckWorstPoint,
+  type FeasibleRange,
+  type LinedSheet,
+  type PropertySensitivities,
+  type ReasonAsked,
+  type SearchedRange,
+  type SheetReason,
+  type SheetSensitivity,
 } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
 import type { CalculationHost } from './calculationHost.svelte';
+import { columnsOf } from './changes';
 import type { ErrorQuestion } from './errorHost.svelte';
 import { rangeQueue, type RangeQueue } from './rangeQueue.svelte';
 
@@ -30,7 +33,7 @@ export interface ChoiceHostOpts {
   readonly calculation: CalculationHost;
   /** The sheet with the ends that a sweep has, on each value that has no range of its own. */
   readonly withSweepEnds: (doc: LinedSheet) => LinedSheet;
-  /** The check to read first, by its key in a sensitivity (SheetSensitivityCheck.id). */
+  /** The check that has the first column, by its key in a sensitivity (SheetSensitivityCheck.id). */
   readonly check: () => string | undefined;
   /** Whether the tab is open. */
   readonly open: () => boolean;
@@ -46,6 +49,9 @@ export interface ChoiceHostOpts {
 export interface ChoiceHost extends RangeQueue<FeasibleRange> {
   /** How each choice moves the checks and the results. Undefined until it is known for this sheet. */
   readonly rows: readonly SheetSensitivity[] | undefined;
+  /** Where a requirement of a column is worst in the finished design, by its key. `rows` has its changes there.
+   *  Undefined where it has a margin nowhere. */
+  readonly worstOf: (id: string) => CheckWorstPoint | undefined;
   /** Whether `rows` are of the sheet before its last change. */
   readonly outdated: boolean;
   /** Ask why one of these changes is what it is, or withdraw the question. */
@@ -72,7 +78,8 @@ interface About<T> {
 export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
   const { evaluator, background, failed, answered } = o.calculation;
   const question = $derived(o.calculation.decidedRun);
-  let changes = $state.raw<About<readonly SheetSensitivity[]>>();
+  type Points = readonly CheckWorstPoint[];
+  let changes = $state.raw<About<{ rows: readonly SheetSensitivity[]; points: Points }>>();
   let places = $state.raw<About<ReadonlyMap<string, SearchedRange | undefined>>>();
   let view = $state.raw<About<PropertySensitivities>>();
   let asked = $state.raw<ReasonAsked>();
@@ -103,13 +110,32 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     return <T>(value: T): About<T> => ({ to, sheet, value });
   };
 
+  /** The worst points of the finished design. They stay the same object until one of them changes, because the table
+   *  errors arrive one after the other, and the changes are not calculated again for each. */
+  let last: { readonly key: string; readonly points: Points } | undefined;
+  const points = $derived.by((): Points => {
+    if (!question) return [];
+    const worst = worstPointByCheck(o.calculation.runs);
+    const found = columnsOf(question.job.doc, o.check()).flatMap((id) => worst.get(id) ?? []);
+    const key = JSON.stringify(
+      found.map(({ id, key, rangeEnd, status }) => [id, key, rangeEnd, status]),
+    );
+    if (last?.key !== key) last = { key, points: found };
+    return last.points;
+  });
+  /** What the worker needs of a point. */
+  const placeOf = ({ id, key, rangeEnd }: CheckWorstPoint) => ({
+    ...{ id, key },
+    ...(rangeEnd === undefined ? {} : { rangeEnd }),
+  });
+
   const withdraw = (kind: 'sens' | 'reason' | 'searched' | 'props'): void => {
     evaluator.cancel(kind);
     answered(kind);
   };
   $effect(() => {
     const to = o.open() || o.needsRows?.() ? question : undefined;
-    const check = o.check();
+    const at = points;
     if (!to) return withdraw('sens');
     const { bench, primary, job } = to;
     const about = answerTo(to);
@@ -119,13 +145,13 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
         doc: job.doc,
         // Where the design is sized.
         at: job.base ?? job.keys[0],
-        ...(check === undefined ? {} : { check }),
+        points: at.map(placeOf),
         settings: job.settings,
       },
       { bench, primary },
       (rows) => {
         answered('sens');
-        changes = about(rows ?? []);
+        changes = about({ rows: rows ?? [], points: at });
       },
       (e) => failed('sens', e),
     );
@@ -133,6 +159,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
   $effect(() => {
     const to = o.open() ? question : undefined;
     const number = asked;
+    const at = points;
     if (!to || !number) return withdraw('reason');
     const { bench, primary, job } = to;
     const about = answerTo(to);
@@ -143,6 +170,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
       {
         ...{ kind: 'reason', doc: job.doc, at: job.base ?? job.keys[0] },
         ...{ asked: number, settings: job.settings },
+        points: at.filter(({ id }) => 'check' in number.of && id === number.of.check).map(placeOf),
       },
       { bench, primary },
       (is) => {
@@ -190,8 +218,9 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
       return ranges.ready;
     },
     get rows() {
-      return ofSheet(changes);
+      return ofSheet(changes)?.rows;
     },
+    worstOf: (id) => (ofSheet(changes)?.points ?? points).find((at) => at.id === id),
     get outdated() {
       return now(changes) === undefined;
     },

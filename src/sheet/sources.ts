@@ -1,13 +1,12 @@
 // The one limit of an ideal current source: it needs at least 0 V across it, in the direction of its
 // current. So it keeps a node on one side of another one, as a transistor does. Pure; zero DOM.
 
-import { isSupply } from '@gmid/circuit-drawing';
 import { freeNodes, nodeRules, type DirectionOf, type FreeFrom } from './balances';
 import { VOLTAGE_ROUNDING } from './checks';
 import type { Circuit } from './circuit';
 import { componentId } from './currents';
 import { largestIn, type Range } from './currentspan';
-import { sizedAt, transistorsOf, voltagesJoined, type FlatCircuit, type FlatElement } from './flat';
+import { sizedAt, voltagesJoined, type FlatCircuit, type FlatElement } from './flat';
 import { reach } from './graph';
 import { constantOf, constPoly, normalize, parseExpr } from './linear';
 import { isLine } from './lines';
@@ -27,7 +26,8 @@ export const differenceText = (high: string, low: string): string =>
  * The nodes that the limit of a source compares, at the current that it has. Undefined where that current is
  * zero or not known. A source of the test bench with one end at ground or at a typed voltage stands for a
  * part outside the circuit, such as a load, so its other node only has to stay between the lowest and the
- * highest supply. In a sheet without a supply above ground, nothing limits a node that such a source pulls up.
+ * highest supply. Nothing limits that node in a sheet that names no supply, and nothing limits one that such a
+ * source pulls up in a sheet that says that it has none.
  */
 export function sourceNodes(
   flat: FlatCircuit,
@@ -39,31 +39,29 @@ export function sourceNodes(
   const [high, low] = inDirection(source, current);
   const load = loadOn(flat, source, current, voltageOf);
   if (!load) return [high, low];
-  if (load.node === high) return [high, load.lowest];
-  return load.highest === undefined ? undefined : [load.highest, low];
+  const limit = limitOf(load);
+  if (limit === undefined) return undefined;
+  return load.way === 'down' ? [high, limit] : [limit, low];
 }
 
-/** Whether a current source can pull a node up without a limit, because it stands for a part outside a circuit that
- *  has no supply (sourceNodes). A source whose current is not known can have either sign. */
-const canPullUp = (
-  flat: FlatCircuit,
-  source: FlatElement,
-  current: number | undefined,
-  voltageOf: (wire: string) => number | undefined,
-): boolean =>
-  (current === undefined ? [1, -1] : [current]).some(
-    (amps) => amps !== 0 && !sourceNodes(flat, source, amps, voltageOf),
-  );
-
-/** The two nodes of each source that can pull a node up without a limit (canPullUp). */
-export const pulledUp = (
+/** The two nodes of each source that can pull a node up, or down, without a limit, because it stands for a part
+ *  outside a circuit whose supplies are not known (sourceNodes). A source whose current is not known can have
+ *  either sign. */
+export const pulledPast = (
+  way: 'up' | 'down',
   flat: FlatCircuit,
   currentOf: (source: FlatElement) => number | undefined,
   voltageOf: (wire: string) => number | undefined,
 ): string[] =>
-  flat.elements.flatMap((e) =>
-    e.element.kind === 'I' && canPullUp(flat, e, currentOf(e), voltageOf) ? [e.from, e.to] : [],
-  );
+  flat.elements.flatMap((e) => {
+    if (e.element.kind !== 'I') return [];
+    const current = currentOf(e);
+    const isPast = (current === undefined ? [1, -1] : [current]).some((amps) => {
+      const load = amps ? loadOn(flat, e, amps, voltageOf) : undefined;
+      return load?.way === way && limitOf(load) === undefined;
+    });
+    return isPast ? [e.from, e.to] : [];
+  });
 
 /** Some nodes, with each node that currents join to one of them. No current moves a node that a source holds, so
  *  none follows another one across it. */
@@ -87,27 +85,40 @@ export function followersOf(
 const inDirection = ({ from, to }: FlatElement, current: number): SourceNodes =>
   current > 0 ? [from, to] : [to, from];
 
-/** For a source that stands for a part outside the circuit (sourceNodes), the node of the circuit that it is
- *  on, and the lowest and the highest supply, between which this node has to stay. */
+/** The node of the circuit that a source outside it loads, and which way the source pulls it. */
+export interface LoadedNode {
+  readonly node: string;
+  readonly way: 'up' | 'down';
+  /** The lowest and the highest supply, between which the node has to stay. Undefined where the sheet doesn't say
+   *  which it is. */
+  readonly lowest?: string;
+  readonly highest?: string;
+}
+
+/** The supply that a loaded node can't pass. */
+const limitOf = ({ way, lowest, highest }: LoadedNode): string | undefined =>
+  way === 'down' ? lowest : highest;
+
+/** What a source that stands for a part outside the circuit loads (sourceNodes). */
 export function loadOn(
   flat: FlatCircuit,
   source: FlatElement,
   current: number,
   voltageOf: (wire: string) => number | undefined,
-): { readonly node: string; readonly lowest: string; readonly highest?: string } | undefined {
+): LoadedNode | undefined {
   const { element, sheet } = source;
   if (!sheet.doc.testbench?.includes(element.name)) return undefined;
   const [high, low] = inDirection(source, current);
-  const typed = flat.levels.map(({ wire }) => wire);
-  const end = [low, high].find((w) => w === GROUND || typed.includes(w));
+  const isTyped = (w: string): boolean =>
+    w === GROUND || flat.levels.some(({ wire }) => wire === w);
+  const end = [low, high].find(isTyped);
   if (end === undefined) return undefined;
-  const transistors = transistorsOf(flat);
+  const loaded = { node: end === low ? high : low, way: end === low ? 'down' : 'up' } as const;
+  if (!flat.supplies) return loaded;
   const at = (w: string): number => voltageOf(w) ?? 0;
-  const supplies = [GROUND, ...typed.filter((w) => w === end || isSupply(w, transistors))];
-  supplies.sort((a, b) => at(a) - at(b));
+  const supplies = [GROUND, end, ...flat.supplies].sort((a, b) => at(a) - at(b));
   const [lowest, highest] = [supplies[0], supplies.at(-1) as string];
-  const node = end === low ? high : low;
-  return { node, lowest, ...(at(highest) > 0 ? { highest } : {}) };
+  return { ...loaded, lowest, ...(at(highest) > 0 ? { highest } : {}) };
 }
 
 /** What the line of a transistor can state so that a larger value of it gives a smaller V_GS. */
@@ -174,8 +185,9 @@ export interface SourceRange extends Range {
  * of a voltage source is not known.
  *
  * A source without a value can take a node outside the range, and so can a part whose currents are not known, because
- * it can be a source too. A current source of the test bench can do so where the sheet has no supply. The other nodes
- * that currents join to such a node can follow it. The range then ends the largest voltage of a table higher.
+ * it can be a source too. A current source of the test bench can do so where the sheet doesn't name its supplies. The
+ * other nodes that currents join to such a node can follow it. The range ends the largest voltage of a table higher
+ * where one of them can lie above it.
  */
 export function sourceRange(
   circuit: Circuit,
@@ -199,8 +211,9 @@ export function sourceRange(
     ...[...nodeRules(flat, currentOf)].flatMap(([w, { rule }]) =>
       (rule === 'fed' || sources.includes(w)) && !known.has(w) ? [w] : [],
     ),
-    ...pulledUp(flat, currentOf, voltageOf),
+    ...pulledPast('up', flat, currentOf, voltageOf),
   ];
+  const below = pulledPast('down', flat, currentOf, voltageOf);
   // Two nodes that a voltage source or a part without a current joins follow from each other.
   const joins = voltagesJoined(flat).map(({ between: [from, to] }) => ({ from, to, volts: 0 }));
   for (const e of flat.elements) {
@@ -232,7 +245,7 @@ export function sourceRange(
     high: Math.max(...volts) + beyond + (above.length ? past : 0),
     open: followersOf(
       flat,
-      [...above, ...flat.unsupported.flatMap(({ currentAt }) => currentAt)],
+      [...above, ...below, ...flat.unsupported.flatMap(({ currentAt }) => currentAt)],
       (w) => known.has(w),
     ),
     past,

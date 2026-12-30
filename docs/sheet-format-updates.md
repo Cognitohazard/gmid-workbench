@@ -29,12 +29,13 @@ If a part of an earlier sheet is damaged and the verdict can depend on that part
 
 ## Decide what the conversion leaves open
 
-Look at these four cases after a conversion:
+Look at these five cases after a conversion:
 
 - **Two or more lengths that the tool finds.** The tool can find one length. The result asks you to type each other one.
 - **An end of the operating range that moved several values together.** The tool does not check such an end, and the report names it. Give each value its own `operatingRange`. The tool then checks every combination of the ends.
 - **A block from the library.** The file holds a copy of its sheet. A later change of the library does not reach that copy.
 - **A current, a ratio or a resistance that the tool finds.** It needs a `range`. The report names each one that has none.
+- **The supply.** An earlier sheet does not say which node is its supply. Without the name, the tool sets no limit to an input voltage that it finds. Name the node in [`supplies`](sheet-format.md#the-supplies-supplies), for example `"supplies": ["vdd"]`.
 
 A typed voltage or current that disagreed with the circuit also changes a result. The current format takes the voltages from the nodes and the currents from Kirchhoff's current law. The report gives both statements.
 
@@ -145,6 +146,8 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 **Give `sizeDevice` the new number of a property in `property`.** It takes `{ key, value }`, for example `{ key: 'gds', value: 2e-6 }`, in place of `perturb` with a factor. `evaluateSheet` does not take `perturb`. `devicePropertySensitivities` gives how each result moves with each property.
 
 **The tool finds each value that a sheet leaves to it.** `evaluateSheet` does not take `imposed`, and a result, a block and a verdict have no list `imposed`. To set such a value yourself, type it in the sheet or the design, and take out the statement that gives it.
+
+**A change with a choice has two sides.** Each result and each requirement of `sheetSensitivities` has `more` and `less`, each with `delta` and `changePct`. Read `more.changePct` where an earlier script reads `relPerPct` or `changePct`, and `more.delta` where it reads `deltaPlus`. `dMarginPerUnit` and `next` are not there, and `more.to` gives the next length. `nextLengths` gives both neighbours of each length, and `sheetReason` takes the `side`. A device property is only made larger, and its change is in `changePct`.
 
 **These functions have other names:**
 

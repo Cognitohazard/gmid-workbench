@@ -153,6 +153,8 @@ export interface OutsideRow {
   readonly tieTo?: string;
   readonly between: string;
   readonly field: FieldView;
+  /** Whether the tool finds the voltage, and the supplies limit it. */
+  readonly isInput: boolean;
   /** The name that the calculation has for its number. Absent where the row holds no number of its own. */
   readonly param?: string;
   /** Where the sheet has the range that the design must work over. Absent where it can have none. */
@@ -571,6 +573,7 @@ export function fileRows(
     [...allMissing, ...(isFingerLeft ? [SHEET_FINGER] : [])],
     reader.unitOf,
     new Set(withoutPrefix),
+    places,
   );
   const isShown = (path: Path): boolean =>
     at(file, path) !== undefined ||
@@ -909,6 +912,7 @@ function outsideRows(
 ): OutsideRow[] {
   const words = sheetFile.outsideWords(file, lines);
   const untied = sheetFile.untiedInputs(file, lines);
+  const inputs = sheetFile.inputNodes(lines);
   /** `nodes` are those that a voltage holds. A component has a name and its two ends. */
   const row = (
     path: Path,
@@ -949,6 +953,7 @@ function outsideRows(
       tieTo: nodes?.map((node) => untied.get(node)).find((node) => node !== undefined),
       between: nodes ? toGround(nodes) : between(ends!),
       field,
+      isInput: field.state === 'find' && !!nodes?.some((node) => inputs.includes(node)),
       param: isNumber ? name : undefined,
       rangePath,
       range: isRange

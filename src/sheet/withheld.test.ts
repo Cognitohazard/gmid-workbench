@@ -15,10 +15,6 @@ import type { SheetResult } from './types';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
 
-/** The lines that say how much waits on each failed item. */
-const waiting = (r: SheetResult): string[] =>
-  r.warnings.filter((w) => w.rule === 'sheet-follow-on').map((w) => w.message);
-
 /** A child that sizes a device on the current it is given and provides its width. */
 const child: FileSheet = {
   formatVersion: 3,
@@ -293,9 +289,6 @@ describe('a failed top-level search withholds what it did not find', () => {
         'k is one too many, because the circuit already gives it. Remove k. No statement gives x, and the tool does not pick a value from the requirements yet. Give it a value, or a statement that sets it.',
       ]);
     }
-    expect(waiting(runSheet(doc))).toEqual([
-      '3 values and 1 requirement are not calculated, because the statements of the sheet do not determine one design.',
-    ]);
     // One with no range has a problem of its declaration, which the solve reports in its own words.
     const rangeless = linesOfFile({
       formatVersion: 3,
@@ -329,17 +322,12 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(said?.fix && lineText(said.fix)).toBe(
       'Give x a range, with its minimum below its maximum.',
     );
-    expect(waiting(runSheet(rangeless))).toEqual([
-      '2 values and 1 requirement are not calculated, because the statements do not determine x.',
-    ]);
   });
 
-  it('says what waits on the failed search in one line, under its cause', () => {
+  it('gives the failed search alone as a finding, and none for what waits on it', () => {
     const res = runSheet(sheet('find'), dev);
-    expect(waiting(res)).toEqual([
-      '3 values, 1 requirement and 1 block are not calculated, because no value was found ' +
-        'for x.',
-    ]);
+    expect(res.items?.some((i) => i.status === 'withheld')).toBe(true);
+    expect(res.warnings.filter((w) => w.severity !== 'info').map((w) => w.location)).toEqual(['x']);
   });
 });
 
@@ -494,7 +482,6 @@ describe('a transistor waits on an equation that it reads and that has no number
       on: [{ kind: 'value', name: 'extra', cause: 'cannot-evaluate' }],
     });
     expect(listed(res)).toEqual([
-      '1 transistor is not calculated, because extra gives no number.',
       'extra gives no number. extra reads extra, which gives no number.',
     ]);
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -503,7 +490,6 @@ describe('a transistor waits on an equation that it reads and that has no number
   it('reads an equation named like a function in the same way', () => {
     const max = lone('max');
     expect(listed(runSheet(max, dev))).toEqual([
-      '1 transistor is not calculated, because max gives no number.',
       'max gives no number. max reads max, which gives no number.',
     ]);
   });

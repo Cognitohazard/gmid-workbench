@@ -23,7 +23,6 @@
     checkMarginText,
     paramLabelOf,
     lineText,
-    lowerFirst,
     type RangeEndReport,
     type QAWarning,
     type ConditionKey,
@@ -52,7 +51,6 @@
   import MissValues from './MissValues.svelte';
   import {
     marksIn,
-    unnamedEnd,
     SAME_WIDTH,
     keyOf,
     type ResultWords,
@@ -94,9 +92,9 @@
   const { waiting, shownSheet, rrCut, runs, refRun, refKey, result } = $derived(calculation);
   const { multi, holding, agg } = $derived(calculation);
   const { missingDevices, missingTypes } = $derived(tables);
-  const { ofWidth, endName, pointLines, pointText, checkIdText, markLine, withinAt } =
+  const { ofWidth, endName, ownLines, pointText, checkIdText, markLine, withinAt } =
     $derived(words);
-  const { missMarks, missAt, rangeEndLines, saidAtField, sizedWords, unitOf } = $derived(words);
+  const { missMarks, missAt, saidAtField, sizedWords, unitOf } = $derived(words);
   const { unfound, endNames } = $derived(words);
   const { reasonLines } = $derived(verdict);
   /** The lines of the sheet, as it is written. */
@@ -128,7 +126,7 @@
   /** The one reason that every point of a condition gives where the engine ran none of them. */
   const sharedReason = (r: ConditionRun): Line | undefined => {
     if (r.result) return undefined;
-    const whys = r.points.map((pt) => pointLines(r, pt)[0]);
+    const whys = r.points.map((pt) => ownLines(r, pt)[0]);
     const [first] = whys;
     return first && whys.every((l) => l && lineText(l) === lineText(first)) ? first : undefined;
   };
@@ -196,7 +194,7 @@
     if (unread(r)) {
       const beside = besideIn(r, r.points[0]);
       if (beside) return [{ text: beside }];
-      const why = noPointIn(r) ?? pointLines(r, r.points[0])[0];
+      const why = noPointIn(r) ?? ownLines(r, r.points[0])[0];
       return why ? [{ text: lineText(why) }] : [];
     }
     const { centre, end } = rowPoints(r);
@@ -268,10 +266,10 @@
   const runDetail = (r: ConditionRun): readonly Line[] => {
     if (unread(r)) {
       const isShort = noPointIn(r) || besideIn(r, r.points[0]);
-      return pointLines(r, r.points[0]).slice(isShort ? 0 : 1);
+      return ownLines(r, r.points[0]).slice(isShort ? 0 : 1);
     }
     const { end } = rowPoints(r);
-    return end && !end.at ? pointLines(r, end.pt) : [];
+    return end && !end.at ? ownLines(r, end.pt) : [];
   };
   /** The head of the corner table's range column: the operating axes it reads. */
   const cornerAxesWords = $derived(sheetAxes.map(addressOf).join(', '));
@@ -289,11 +287,14 @@
   /** The verdict a corner chip reads. */
   const cornerVerdict = (pt: CompliancePoint | undefined): ShownVerdict =>
     waiting ? 'not-calculated' : shownAs(pt?.verdict);
-  const endMiss = (e: RangeEndReport): MissedCheck | undefined =>
-    missAt(
-      refRun,
-      refRun?.points.find((pt) => pt.rangeEnd === e.name),
-    );
+  /** The point of a range end at the condition on the screen. */
+  const pointOf = (e: RangeEndReport): CompliancePoint | undefined =>
+    refRun?.points.find((pt) => pt.rangeEnd === e.name);
+  const endMiss = (e: RangeEndReport): MissedCheck | undefined => missAt(refRun, pointOf(e));
+  const endLines = (e: RangeEndReport): readonly Line[] => {
+    const pt = pointOf(e);
+    return pt ? ownLines(refRun!, pt) : [];
+  };
   /** What a corner chip with no reasons under it takes from the table error: the digits of its margin. */
   const cornerMarks = (m: MissedCheck): CheckMarks => ({ within: withinAt(m.at, keyOf(m.ref)) });
 
@@ -494,7 +495,7 @@
   {@const dline =
     !dpt || waiting || unfound || passes(dpt)
       ? undefined
-      : (reasonLines[0]?.line ?? (pointSaidAtField ? undefined : pointLines(refRun!, dpt)[0]))}
+      : (reasonLines[0]?.line ?? (pointSaidAtField ? undefined : ownLines(refRun!, dpt)[0]))}
   {@const dmiss = missAt(refRun, dpt)}
   <div class="sedges">
     <span class="glabel" title={CONTROL_HELP.operatingRange}
@@ -517,7 +518,7 @@
         >{:else if dline}<i>· <ItemLine line={dline} {links} /></i>{/if}
     </span>
     {#each result.rangeEnds as e (e.name)}
-      {@const lines = waiting ? [] : rangeEndLines(e)}
+      {@const lines = waiting ? [] : endLines(e)}
       {@const solved = rangeEndSolved(e)}
       {@const v = waiting ? undefined : e.verdict?.verdict}
       {@const miss = waiting ? undefined : endMiss(e)}
@@ -530,11 +531,8 @@
         data-corner={e.corner && e.name}
         data-verdict={word ?? 'not-calculated'}
       >
-        <!-- An end not calculated says so once, in its sentence; its tag keeps the mark. -->
         <span class="vbadge {look.cls}"
-          ><VerdictGlyph verdict={word} />{v || !lines.length
-            ? ` ${wordOf(word ?? 'not-calculated')}`
-            : ''}</span
+          ><VerdictGlyph verdict={word} /> {wordOf(word ?? 'not-calculated')}</span
         >
         ·
         {@render advisoryFails(e.verdict)}
@@ -543,12 +541,7 @@
               >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
             >{/each}{:else if miss}<i
             >· {@render cornerMiss(miss, missMarks(miss, `end:${e.name}`), false)}</i
-          >{:else if lines.length}<i
-            >· <ItemLine
-              line={v ? endLine(e, lines[0]) : unnamedEnd(lowerFirst(lines[0]), e.name)}
-              {links}
-            /></i
-          >{/if}
+          >{:else if lines.length}<i>· <ItemLine line={endLine(e, lines[0])} {links} /></i>{/if}
       </span>
     {/each}
   </div>
@@ -560,7 +553,7 @@
       {@const marks = missMarks(endMiss(e)!, `end:${e.name}`)}
       <ErrorReason mark={marks.lhs} /><ErrorReason mark={marks.rhs} />
     {:else if v}
-      {#each rangeEndLines(e).slice(0, 1) as l, i (i)}
+      {#each endLines(e).slice(0, 1) as l, i (i)}
         {#each marksIn(endLine(e, l)) as mark, k (k)}<ErrorReason {mark} />{/each}
       {/each}
     {/if}
@@ -577,7 +570,7 @@
           >{/if}
         {#each r.points as pt (pt.rangeEnd ?? '')}
           {@const w = cornerVerdict(pt)}
-          {@const [why] = waiting ? [] : pointLines(r, pt)}
+          {@const [why] = waiting ? [] : ownLines(r, pt)}
           {@const miss = missAt(r, pt)}
           {@const lk = lookOf(w)}
           <span

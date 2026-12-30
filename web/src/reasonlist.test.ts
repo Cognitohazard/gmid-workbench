@@ -45,7 +45,7 @@ const byLength: SheetReason = {
 };
 const small: SheetReason = { ...byLength, inShort: { kind: 'share', part: byLength.parts[0] } };
 const gain: ReasonWords = {
-  ...{ choice: 'L of ld', lengths: [7e-7, 1e-6], percent: 7.625 },
+  ...{ choice: 'L of ld', side: 'more', lengths: [7e-7, 1e-6], percent: 7.625 },
   ...{ resultHtml: 'gain', inTextHtml: 'the gain' },
 };
 
@@ -77,7 +77,7 @@ const byGmId: SheetReason = {
   inShort: { kind: 'against', more: gm, less: gds },
 };
 const ofPair: ReasonWords = {
-  ...{ choice: 'gm/ID of in', percent: 0.156 },
+  ...{ choice: 'gm/ID of in', side: 'more', percent: 0.156 },
   ...{ resultHtml: 'gain', inTextHtml: 'the gain' },
 };
 

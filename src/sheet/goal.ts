@@ -1,8 +1,7 @@
 // What a sheet has to make small, where several designs meet every target. By default it is the supply current
 // times the gate area. Pure; zero DOM.
 
-import { isSupply } from '@gmid/circuit-drawing';
-import { flatCircuit, transistorsOf } from './flat';
+import { flatCircuit, supplyTest } from './flat';
 import { transistorsIn, type LinedSheet } from './lines';
 import { treeOf } from './structure';
 import { GROUND, sizedDevices, type SheetResult } from './types';
@@ -27,8 +26,7 @@ const residualAt = ({ nodes }: SheetResult, node: string): number | undefined =>
  *  supply that only takes current back, as ground does, adds nothing. Undefined where the sheet has no
  *  supply, or where the currents at one of them are not known. */
 export function supplyCurrent(doc: LinedSheet, result: SheetResult): number | undefined {
-  const flat = flatCircuit(treeOf(doc).levels.values());
-  const transistors = transistorsOf(flat);
+  const isSupply = supplyTest(flatCircuit(treeOf(doc).levels.values()));
   const sources = (doc.elements ?? []).filter(
     ({ kind, between }) => kind === 'V' && between[1] === GROUND,
   );
@@ -36,7 +34,7 @@ export function supplyCurrent(doc: LinedSheet, result: SheetResult): number | un
   const held = [...Object.keys(levels), ...toFind, ...sources.map(({ between }) => between[0])];
   // What the parts take from a node is what its source delivers.
   const delivered = [...new Set(held)]
-    .filter((node) => node !== GROUND && isSupply(node, transistors))
+    .filter((node) => node !== GROUND && isSupply(node))
     .map((node) => residualAt(result, node));
   if (!delivered.length || delivered.includes(undefined)) return undefined;
   return delivered.reduce<number>((sum, into) => sum + Math.max(0, -into!), 0);

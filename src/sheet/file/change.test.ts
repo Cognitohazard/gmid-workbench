@@ -292,6 +292,22 @@ describe('typing a value', () => {
     });
   });
 
+  it('keeps a supply with its node, under a new name and until nothing is left of the node', () => {
+    const p = made(
+      typeValue(pair({ transistors: [M1], elements: [RL] }), ['imposed', 'vdd'], '1.8'),
+    );
+    const named = made(setKey(p, ['supplies'], ['vdd']));
+    expect(made(rename(named, 'node', 'vdd', 'vcc')).sheet).toMatchObject({
+      supplies: ['vcc'],
+      imposed: { vcc: null },
+    });
+    const noLoad = made(remove(named, ['elements', 0]));
+    expect(noLoad.sheet.supplies).toEqual(['vdd']);
+    expect(made(remove(noLoad, ['imposed', 'vdd'])).sheet).not.toHaveProperty('supplies');
+    const none = made(setKey(p, ['supplies'], []));
+    expect(made(remove(none, ['elements', 0])).sheet.supplies).toEqual([]);
+  });
+
   it('refuses the mark where the number is not a choice of the designer', () => {
     const given = "This value is given, so the tool can't find it. Type a number.";
     const only = 'find stands only as the value of a choice or as the voltage of a node.';

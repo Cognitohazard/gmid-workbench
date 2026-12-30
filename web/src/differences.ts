@@ -93,6 +93,7 @@ const KIND_OF_PART: Readonly<Record<Part, DifferenceKind>> = {
   checks: 'requirement',
   sheets: 'block',
   ports: 'connection',
+  supplies: 'outside',
   imposed: 'outside',
   required: 'requirement',
   feedback: 'equation',
@@ -118,6 +119,7 @@ const KEY_WORDS: Readonly<Record<string, string>> = {
   ports: 'port',
   provides: 'result for other sheets',
   ref: 'sheet',
+  supplies: 'supply',
   testbench: 'test bench',
   tolPct: 'tolerance, %',
 };
@@ -265,6 +267,7 @@ function textOf(value: unknown): string {
   if (value === true) return 'yes';
   if (value === false) return 'no';
   if (value === null) return 'open';
+  if (Array.isArray(value) && !value.length) return 'none';
   if (typeof value !== 'object') return String(value);
   if (Array.isArray(value)) return value.map(textOf).join(', ');
   return Object.entries(value)
@@ -636,7 +639,7 @@ class Rows {
   /** The rows of a difference as the file has it, for what no field shows. */
   asWritten({ part, name, one, other, keys }: Difference): DifferenceRow[] {
     const kind = KIND_OF_PART[part];
-    const isEntry = !['', 'ports', 'provides'].includes(name && part);
+    const isEntry = !['', 'ports', 'supplies', 'provides'].includes(name && part);
     const nameHtml =
       part === 'checks'
         ? requirementHtml((one ?? other) as sheetFile.FileCheck)

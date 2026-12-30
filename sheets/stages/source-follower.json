@@ -44,6 +44,7 @@
     },
     { "name": "L", "label": "length", "owner": "choice", "unit": "m" }
   ],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "in": "V_in" },
   "transistors": [
     { "name": "in", "label": "Follower device", "type": "n", "d": "vdd", "g": "in", "s": "out", "b": "out", "L": "L", "gm_id": "gm_id" }

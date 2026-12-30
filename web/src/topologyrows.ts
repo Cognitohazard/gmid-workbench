@@ -16,6 +16,7 @@ import {
 import { escapeHtml, qLabel } from './labels';
 import { areaText } from './mapwords';
 import type { ShownVerdict } from './verdict';
+import { limitNames, voltagesOf } from './outsidevoltages';
 import { andWords } from './words';
 
 export interface ChoiceRow {
@@ -25,8 +26,8 @@ export interface ChoiceRow {
   readonly label?: string;
   /** The unit beside its fields. A gm/ID has none, as in the Design tab. */
   readonly unit: string;
-  /** What ends its values where its range has no end. Absent where only the range does. */
-  readonly endedBy?: 'table' | 'supply';
+  /** What ends its values below and above where its range has no end. Absent where only the range does. */
+  readonly endedBy?: readonly [low: string, high: string];
   /** What is wrong with its range, for its two ends. */
   readonly fault?: Message;
   /** The field of its number. It is the one that `This design` has. */
@@ -38,7 +39,8 @@ export interface ChoiceRow {
 
 /** The choices of a sheet, each with its fields: those of the transistors in the order of their rows, the length
  *  before the gm/ID, and then the others. */
-export function choiceRowsOf({ pair, lines, count }: CountedFile): ChoiceRow[] {
+export function choiceRowsOf(counted: CountedFile): ChoiceRow[] {
+  const { pair, lines, count } = counted;
   const fields = new Fields(pair);
   const labels = new Map(lines.params.map(({ name, label }) => [name, label]));
   const order = [...lines.transistors, ...lines.blocks].map(({ name }) => name);
@@ -58,6 +60,10 @@ export function choiceRowsOf({ pair, lines, count }: CountedFile): ChoiceRow[] {
       ),
   );
   const choices = sheetFile.choicesOf(pair, lines, count);
+  const supplies = limitNames(
+    counted,
+    voltagesOf(counted, () => undefined),
+  ) ?? ['supply', 'supply'];
   return choices
     .sort((a, b) => placeOf(a) - placeOf(b))
     .map((choice): ChoiceRow => {
@@ -79,7 +85,7 @@ export function choiceRowsOf({ pair, lines, count }: CountedFile): ChoiceRow[] {
         nameHtml,
         label: labels.get(name),
         unit: of?.quantity === 'gm_id' ? '' : value.unit,
-        ...(isEndless ? {} : { endedBy: value.units.unit === 'V' ? 'supply' : 'table' }),
+        ...(isEndless ? {} : { endedBy: value.units.unit === 'V' ? supplies : ['table', 'table'] }),
         fault: faults.get(idOf(entry)),
         value,
         min: end('min', 'Lowest'),

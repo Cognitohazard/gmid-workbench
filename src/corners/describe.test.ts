@@ -30,6 +30,7 @@ import {
   issueFindings,
   pointReason,
   pointText,
+  waitsForPoint,
   tightestText,
   worstAtText,
   type Said,
@@ -572,6 +573,12 @@ group('why a point has no verdict that passes', () => {
       expect(said).toEqual(['The design point is undetermined.']);
     // At the condition where the design is sized, a range end waits on the design point.
     expect(reasons(runs[0], doc, runs[0])[1]).toEqual(['The design point is undetermined.']);
+    // So a view that shows the design point leaves the reason out at all the others.
+    const waits = runs.map((run) => run.points.map((_, index) => waitsForPoint(run, index)));
+    expect(waits).toEqual([
+      [false, true, true],
+      [true, true, true],
+    ]);
   });
 
   it('counts a corner as undetermined where an equation reads a name that nothing defines', () => {

@@ -174,7 +174,6 @@ import {
   type SizedHardware,
 } from '../sheet/sized';
 import { holdDesign, type HeldDesign } from '../sheet/held';
-import type { Solution } from '../sheet/search';
 import { unwalkedReport } from '../sheet/wiring';
 import {
   evaluateSheet,
@@ -1182,7 +1181,7 @@ export function withTableErrors(
 }
 
 /** The table of a sheet at a condition, and what gives each of its devices one there. */
-const projectedAt = (
+export const projectedAt = (
   sheet: LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
@@ -1205,21 +1204,23 @@ export const designAt = (
 ): HeldDesign =>
   holdDesign(sheet, sized, ...projectedAt(sheet, primaryDevice, key, deviceOf), settings, options);
 
-/** The solution that the run `sized` found of a resolved sheet, at the condition that it was sized at. A result has
- *  no solution, so the sheet is calculated once more, beside the values that the run found. */
-export function solutionAt(
+/** Calculates a resolved sheet again at the condition that the run `sized` sized it at, beside the values that the run
+ *  found, with other numbers for typed values. Without them, it gives the solution of that run, which a result does not
+ *  hold. */
+export function solvedAgain(
   sheet: LinedSheet,
   sized: SheetResult,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
   settings: Settings | undefined,
-): Solution | undefined {
+): (typed?: Readonly<Record<string, number>>) => ReturnType<typeof solveSheet> {
   const [table, resolve] = projectedAt(sheet, primaryDevice, key, deviceOf);
   const doc = withoutRange(sheet);
   // The ends of the operating range change nothing about what depends on what.
   sameStructure(doc, sheet);
-  return solveSheet(doc, table, resolve, { settings, near: solvedValuesIn(sized) }).solution;
+  const near = solvedValuesIn(sized);
+  return (typed = {}) => solveSheet(withParams(doc, typed), table, resolve, { settings, near });
 }
 
 /** runConditions on a sheet already prepared — the one place a design is sized at one condition

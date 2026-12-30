@@ -30,7 +30,7 @@ export interface NearestDesigns {
   /** The design further inside. The first one is off by the miss, or by as much as the required value can lie inside on
    *  tables that are off by their error, whichever is more. The others lie closer (distances). */
   readonly further: readonly DesignBeside[];
-  /** The inputs that a voltage nearer to the required one would need beyond the sources. */
+  /** The ends of the limits of inputs that keep a voltage nearer to the required one out. */
   readonly inputs: readonly InputEnd[];
 }
 

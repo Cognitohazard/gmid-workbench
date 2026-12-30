@@ -177,7 +177,27 @@ export function setElement(
   return sheetFile.setKey(pair, [...path, 'between', Number(key)], nodeOf(text));
 }
 
+/** Whether a node that has a typed voltage supplies the circuit. */
+export const supplyField = (
+  { supplies = [] }: FileSheet,
+  [node]: readonly string[],
+): PartField => ({
+  key: 'supply',
+  label: 'supply',
+  value: supplies.includes(node) ? 'yes' : 'no',
+  options: [
+    ['yes', 'yes'],
+    ['no', 'no'],
+  ],
+});
+
+function setSupply(pair: Pair, node: string, isSupply: boolean): Change {
+  const others = (pair.sheet.supplies ?? []).filter((n) => n !== node);
+  return sheetFile.setKey(pair, ['supplies'], isSupply ? [...others, node] : others);
+}
+
 export function setOutside(pair: Pair, row: OutsideRow, key: string, text: string): Change {
+  if (key === 'supply') return setSupply(pair, row.nodes![0], text === 'yes');
   if (key !== 'word') return setElement(pair, row.path.slice(0, 2), row.part!, key, text);
   return sheetFile.typeWord(pair, row.path, text);
 }

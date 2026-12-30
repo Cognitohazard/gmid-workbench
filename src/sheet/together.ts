@@ -100,6 +100,12 @@ export interface SearchRanges {
   readonly calculated?: ReadonlyMap<string, Range>;
 }
 
+/** The values that the designer accepts for the params `names` and for what is calculated from them. */
+export const acceptedWith = (ctx: SolveContext, names: readonly string[]): SearchRanges => ({
+  of: ({ lo, hi }) => [lo, hi],
+  calculated: typedWith(ctx, names),
+});
+
 /** The typed ranges of the params that are calculated from the params `names`, by the unknown of the count. */
 export function typedWith(ctx: SolveContext, names: readonly string[]): ReadonlyMap<string, Range> {
   const { levels, tree } = ctx.run.circuit;
@@ -191,16 +197,20 @@ const MANY = 64;
  *
  * Everything that a table gave is open again here, with its error. So the voltages that were found before are among
  * the values to find. The direction of a current counts only where the typed values show it. Empty where a param is no
- * node voltage, because only its typed range was tried.
+ * node voltage, because only its typed range was tried. With `ranges`, it is the same about these ranges. `most` limits
+ * the readings of each of its searches.
  */
 export function noneTogether(
   ctx: SolveContext,
   names: readonly string[],
   later: readonly string[],
+  ranges?: SearchRanges,
+  { most = PROOF.most }: Partial<Pick<CutOptions, 'most'>> = {},
 ): Pick<NoPointData, 'direction' | 'outside' | 'notSearched' | 'widths'> {
+  const proof = { ...PROOF, most };
   const { circuit } = ctx.run;
   const { members, waits } = groupOf(ctx, names, later);
-  if ([...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
+  if (!ranges && [...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
   const { isSized, isOpenAt, range } = statedCircuit(circuit);
   const past = pastSources(circuit);
   const bounds = boundsIn(circuit);
@@ -212,7 +222,11 @@ export function noneTogether(
     conditionsOf(circuit, [...members.keys()], {
       numberOf,
       isOut: (id) => waits.has(id),
-      rangeOf: (id) => (members.has(id) ? range : undefined),
+      rangeOf: (id) => {
+        const u = members.get(id);
+        if (ranges) return u ? ranges.of(u) : ranges.calculated?.get(id);
+        return u && (u.beyond ?? range);
+      },
       nodeRange: (isGate) => (isGate ? [range[0] - past, range[1] + past] : range),
       currentIn: bounds.of,
       proof: { hasOutside, hasError },
@@ -230,13 +244,13 @@ export function noneTogether(
     isSized,
     gap: () => gap,
     allows: () => {
-      const all = partsLeft(conditions.problem, PROOF, SOME);
+      const all = partsLeft(conditions.problem, proof, SOME);
       if (!all.parts.length) return all.isAll ? false : undefined;
       // The search showed that the tables as they are hold nothing where each transistor is inside its table and conducts
       // as it is drawn. They can already hold a solution elsewhere.
       const asTheyAre = problemWith(true, false);
       if ('why' in asTheyAre) return undefined;
-      const now = partsLeft(asTheyAre.problem, PROOF, MANY);
+      const now = partsLeft(asTheyAre.problem, proof, MANY);
       const places = now.parts.map(middleOf);
       outside = outsideAt(devices, places);
       const turned = againstAt(devices, places, PROOF.narrow);
@@ -244,7 +258,7 @@ export function noneTogether(
       if (outside || notSearched) return undefined;
       const inside = problemWith(false);
       if ('why' in inside) return undefined;
-      const { parts, isAll } = partsLeft(inside.problem, PROOF, SOME);
+      const { parts, isAll } = partsLeft(inside.problem, proof, SOME);
       if (!parts.length && isAll) outside = outsideAt(devices, all.parts.map(middleOf));
       gap = belowFirstStep(devices, parts);
       return parts.length ? true : undefined;

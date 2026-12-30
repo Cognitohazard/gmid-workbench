@@ -37,6 +37,7 @@
     }
   ],
   "ports": ["in"],
+  "supplies": [],
   "imposed": { "out": "V_ds", "in": "find" },
   "transistors": [
     {

@@ -103,21 +103,22 @@ describe('of two values that meet the same target', () => {
     expect(trial.values).toEqual(run(file).values);
   });
 
-  it('keeps the value of the design in each step of a slope', () => {
+  it('keeps the value of the design in each step of a choice', () => {
     const R = { name: 'R', owner: 'choice', value: 5e4, unit: 'Ω' };
     const file = loaded();
-    const slopeOf = (max: number): number => {
+    const changesFor = (max: number): number[] => {
       const sheet = linesOfFile({
         ...file,
         params: [...(file.params ?? []), R],
         elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 'R' }],
         checks: [limit('V(out)', '<=', max)],
       } as FileSheet);
-      const [slope] = sheetSensitivities(sheet, table, undefined, { params: ['R'] });
-      return slope.checks[0].dMarginPerUnit;
+      const [{ checks }] = sheetSensitivities(sheet, table, undefined, { params: ['R'] });
+      return [checks[0].more.delta, checks[0].less.delta];
     };
     // At the higher current, V(out) is 0.4417 V, and it rises where the resistor is smaller.
-    expect(slopeOf(0.442)).toBeCloseTo(slopeOf(1), 9);
+    const [near, far] = [changesFor(0.442), changesFor(1)];
+    for (const [i, x] of near.entries()) expect(x).toBeCloseTo(far[i], 6);
   });
 });
 
@@ -149,6 +150,7 @@ describe('a value that the circuit cannot have', () => {
     return run({
       ...file,
       ports: ['in', 'high'],
+      supplies: ['high'],
       imposed: { ...file.imposed, high: 1 },
       elements: [...file.elements!, { ...source, ...over }],
     } as FileSheet);
@@ -508,7 +510,7 @@ describe('a value that puts another one outside its typed range', () => {
     expect(res.verdict?.verdict).toBe('non-compliant');
     expect(res.values['V(out)']).toBeCloseTo(0.7, 6);
     expect(reason(res)).toEqual([
-      '(V(out) - 0.4)*(V(out) - 0.7) = 0\u00a0V² needs V_b = 1.41\u00a0V, but its range starts at 1.6\u00a0V.',
+      'V_b = M1.vgs + V(out) = 1.41\u00a0V, but its range starts at 1.6\u00a0V.',
     ]);
   });
 

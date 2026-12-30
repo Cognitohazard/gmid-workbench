@@ -51,6 +51,7 @@
     }
   ],
   "ports": ["in"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD" },
   "required": { "V(out)": "V_out" },
   "feedback": { "out": "in" },

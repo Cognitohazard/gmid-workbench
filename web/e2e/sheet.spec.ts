@@ -548,7 +548,9 @@ test('operating range: each end has a chip with its verdict, and an end without 
 
 test('operating range: an end is not calculated while the design has no answer to hold', async ({
   page,
+  context,
 }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await loadDemoPair(page);
   await addSheet(page, '5T OTA');
@@ -564,12 +566,15 @@ test('operating range: an end is not calculated while the design has no answer t
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'undetermined');
   for (const i of [0, 1]) {
     await expect(chips.nth(i)).toHaveAttribute('data-verdict', 'not-calculated');
-    await expect(chips.nth(i)).toContainText('range end is not calculated');
-    await expect(chips.nth(i)).not.toContainText('✗');
+    await expect(chips.nth(i)).toHaveText(/^\s*— not calculated\s+·\s+CM_dc\s=\s[\d.]+\sV\s*$/);
   }
   await expect(sp.locator('[data-compliance]')).toHaveText(
     '0 of 3 corners decided · 1 undetermined · 2 not calculated',
   );
+  // The screen has a hatch where a number is missing. The copied results name what has none.
+  await copyResults(sp);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toMatch(/^# not calculated: .*V\(tail\), .*ldr\.W, ldr\.id, inr/m);
 
   // The ends are calculated again once the design has an answer.
   await typeValue(sp, 'V(vinp)', '1.1');
@@ -1092,7 +1097,7 @@ test('design sheet: the results by choice and by device property open in lists, 
   await expect(filled).toHaveText(/^(?:[+\u2212]\d+\.\d\d|0\.00)$/);
   await expect(filled).toHaveAttribute(
     'title',
-    /moves (?:[+\u2212]\d+\.\d\d|0\.00)\u00a0% for 1\u00a0% of .+\.$/,
+    /^.+ (?:[+\u2212]\d+\.\d\d|0\.00)\u00a0% for 1\u00a0% more of .+$/,
   );
 
   await sp.locator('[data-device-properties] > summary').click();
@@ -1142,14 +1147,14 @@ test('design sheet: the results by choice have two decimals and readable names, 
   const decisions = sp.locator('[data-decisions-view]');
   const row = (name: string) =>
     decisions.locator('tr', { has: page.locator(`th[data-result="${name}"]`) });
-  await expect(row('y').locator('td')).toHaveText('+1.00');
-  await expect(row('gm_in').locator('td')).toHaveText('\u22122.00');
-  await expect(row('gm_in').locator('td')).toHaveAttribute(
+  await expect(row('y').locator('td')).toHaveText(['+1.00', '\u22121.00']);
+  await expect(row('gm_in').locator('td')).toHaveText(['\u22122.00', '+2.00']);
+  await expect(row('gm_in').locator('td').last()).toHaveAttribute(
     'title',
-    /^gm,in moves \u22122\.00\u00a0% /,
+    'gm,in +2.00\u00a0% for 1\u00a0% less of the choice',
   );
-  await expect(row('flat').locator('td')).toHaveText('0.00');
-  await expect(row('flat').locator('td')).toHaveClass(/\bzero\b/);
+  await expect(row('flat').locator('td')).toHaveText(['0.00', '0.00']);
+  await expect(row('flat').locator('td').first()).toHaveClass(/\bzero\b/);
 
   await expect(decisions.locator('th[data-result="gm_in"] sub')).toHaveText('m,in');
   await expect(decisions.locator('th[data-knob="x"]')).toHaveText('the choice');
@@ -1159,18 +1164,18 @@ test('design sheet: the results by choice have two decimals and readable names, 
   await decisions.locator('[data-show-names]').click();
 
   // The reason opens on a click and from the keyboard, and its button says what it is about.
-  const empty = row('z').locator('[data-empty-cell]');
+  const empty = row('z').locator('[data-empty-cell]').first();
   const reason = empty.locator('details p');
   await expect(empty.locator('summary')).toHaveAttribute(
     'aria-label',
-    'why is z empty for the choice',
+    'why is z empty for +1\u00a0% of the choice',
   );
   await expect(reason).toBeHidden();
   await empty.getByText('why').click();
   await expect(reason).toContainText(/^z is zero at the design/);
   await empty.locator('summary').press('Enter');
   await expect(reason).toBeHidden();
-  const change = sp.locator('tr[data-choice="x"] [data-change="z-max"]');
+  const change = sp.locator('tr[data-choice="x"] [data-change="z-max"] [data-side="more"]');
   await expect(change.locator('details p')).toBeHidden();
   await change.locator('summary').press('Enter');
   await expect(change.locator('details p')).not.toBeEmpty();

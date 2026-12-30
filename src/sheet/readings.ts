@@ -19,18 +19,20 @@ import { componentId } from './currents';
 import { levelPrefix } from './depends';
 import { flatCircuit, nodeWithoutLoad, type FlatElement } from './flat';
 import { namesAt } from './laws';
-import { coveredBy, isLine, leastHeadroomsOf, type LinedSheet } from './lines';
+import { coveredBy, isLine, leastHeadroomsOf, type FoundInput, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import { endMissed } from './ranges';
 import { evalScalar, NO_WARN, sheetScope } from './scalar';
 import type { Settings } from './settings';
 import { differenceText, loadOn, sourceNodes, type SourceNodes } from './sources';
+import { foundAs, inputLimits, typedNodes, type VoltageLimit } from './supplies';
 import type { Sized } from './transistor';
 import {
   childPath,
   GROUND,
   isOfSource,
   type CheckResult,
+  type InputVoltage,
   type SheetVar,
   type SourceCheck,
 } from './types';
@@ -74,6 +76,51 @@ export const acceptedMissed = (
   { range, unit }: Pick<SheetVar, 'range' | 'unit'>,
   x: number,
 ): 'min' | 'max' | undefined => range && endMissed(range, x, roundingIn(pass, unit));
+
+/** An input of a circuit with the limit that counts for it at a calculation. */
+export interface InputAt extends Pick<InputVoltage, 'volts' | 'missed' | 'beyondTyped'> {
+  readonly input: FoundInput;
+  readonly limit: VoltageLimit;
+}
+
+const INPUTS = new WeakMap<Pass, readonly InputAt[]>();
+
+/** The inputs whose voltages the tool finds, once for each value. */
+export function inputsAt(pass: Pass): readonly InputAt[] {
+  let known = INPUTS.get(pass);
+  if (known) return known;
+  const limits = inputLimits(pass.of.circuit, (w) => voltageIn(pass, w));
+  const found = new Map(
+    limits.map((of) => {
+      const { sheet, name } = foundAs(of.input);
+      return [sheet + name, of] as const;
+    }),
+  );
+  known = [...found.values()].map(({ input, limit }): InputAt => {
+    const volts = voltageIn(pass, input.wire);
+    if (volts === undefined) return { input, limit };
+    const range = { min: limit.min?.volts, max: limit.max?.volts };
+    const missed = endMissed(range, volts, VOLTAGE_ROUNDING);
+    const beyondTyped = pastTyped(pass, volts);
+    return {
+      ...{ input, volts, limit },
+      ...(missed ? { missed } : {}),
+      ...(beyondTyped && !limit[beyondTyped] ? { beyondTyped } : {}),
+    };
+  });
+  INPUTS.set(pass, known);
+  return known;
+}
+
+/** The end of the typed voltages that another voltage lies beyond, where the sheet does not say whether it has a
+ *  supply. A sized design says nothing of it, because the design that it comes from does. */
+function pastTyped(pass: Pass, volts: number): 'min' | 'max' | undefined {
+  const { top, tree } = pass.of.circuit;
+  if (isLine(top.at) || top.at.sized || flatCircuit(tree.levels.values()).supplies)
+    return undefined;
+  const typed = typedNodes(top.at).flatMap((w) => voltageIn(pass, w) ?? []);
+  return endMissed({ min: Math.min(...typed), max: Math.max(...typed) }, volts, VOLTAGE_ROUNDING);
+}
 
 /** The choices of a level that the sheet leaves open, with the values that the designer accepts for them. The
  *  structure says what the file leaves open, also where a line gives the value. */
@@ -174,11 +221,13 @@ function sourceCheckAt(
   const [upper, lower] = nodes.map(voltageOf);
   const isKnown = current !== undefined && upper !== undefined && lower !== undefined;
   const load = loadOn(flat, source, current ?? 1, voltageOf);
+  const volts = load && voltageOf(load.node);
+  const beyondTyped = volts === undefined ? undefined : pastTyped(pass, volts);
   const range = load && {
-    node: node(load.node),
-    volts: voltageOf(load.node) ?? NaN,
-    least: voltageOf(load.lowest),
+    ...{ node: node(load.node), volts: volts ?? NaN },
+    least: load.lowest === undefined ? undefined : voltageOf(load.lowest),
     most: load.highest === undefined ? undefined : voltageOf(load.highest),
+    ...(beyondTyped ? { beyondTyped } : {}),
   };
   return sourceCheck(check, differenceText(high, low), isKnown ? upper - lower : undefined, () => ({
     ...(current !== undefined && current < 0 ? { current } : {}),
@@ -199,7 +248,11 @@ export interface Readings {
 export function readingsOf(pass: Pass, { nearMiss }: Pick<Settings, 'nearMiss'>): Readings {
   const { levels, top } = pass.of.circuit;
   const values = { ...valuesAt(pass, top.path) };
-  // At another condition the sizes stay, and the accepted values say nothing there.
+  for (const { input, missed } of inputsAt(pass)) {
+    const { sheet, name } = foundAs(input);
+    if (missed && sheet === top.path) delete values[name];
+  }
+  // At another condition the sizes stay, and the accepted values of the other choices say nothing there.
   if (!isLine(top.at) && !top.at.sized)
     for (const choice of openChoices(pass, top))
       if (acceptedMissed(pass, choice, values[choice.name])) delete values[choice.name];

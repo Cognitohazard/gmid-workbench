@@ -143,6 +143,7 @@
       "note": "length of the bias reference and of the tail device, which mirror at one length: longer shrinks the mirror's drain-voltage error"
     }
   ],
+  "supplies": ["vdd"],
   "imposed": { "vinp": "CM_dc", "vinn": "CM_dc", "outn": "V_out_dc", "outp": "V_out_dc", "vdd": "VDD" },
   "blocks": [
     {
