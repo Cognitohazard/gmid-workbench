@@ -125,6 +125,41 @@ describe('voltages that known sizes give two solutions', () => {
       /V meets M2\.gmb too\. Add a requirement on V\(x\) to take it\./,
     );
   });
+
+  it('say which state of a latch is meant by a typed value, as a requirement does with the width typed', () => {
+    // The two halves of the latch have known sizes, and M3 only reads its output.
+    const beside = (of: object, checks: FileSheet['checks'] = []) =>
+      evaluateSheet(
+        linesOfFile({
+          ...{ formatVersion: 3, title: 't', imposed: { vdd: 1.8 }, checks },
+          transistors: [
+            { ...wired('M1', 'n', 'a b gnd gnd'), L: 5e-7, W: 5e-6, region: 'none' },
+            { ...wired('M2', 'n', 'b a gnd gnd'), L: 5e-7, W: 5e-6, region: 'none' },
+            { ...wired('M3', 'n', 'c a gnd gnd'), L: 5e-7, region: 'none', ...of },
+          ],
+          elements: [
+            ohms('Ra', 'vdd', 'a', 5e4),
+            ohms('Rb', 'vdd', 'b', 5e4),
+            ohms('RC', 'vdd', 'c', 2e4),
+          ],
+        }),
+        device,
+      );
+    const found = beside({ id: 2e-5 });
+    const W = found.values.M3__W;
+    const required = beside({ W }, [
+      { id: 'least', kind: 'critical', lhs: 'M3.id', op: '>=', rhs: 1.99e-5 },
+      { id: 'most', kind: 'critical', lhs: 'M3.id', op: '<=', rhs: 2.01e-5 },
+    ]);
+    for (const r of [found, required]) {
+      expect(r.verdict?.verdict).toBe('compliant');
+      expect(r.operatingPoints?.points).toHaveLength(3);
+      expect(r.operatingPoints?.points.filter(({ misses }) => !misses?.length)).toHaveLength(1);
+    }
+    expect(required.values['V(a)']).toBeCloseTo(found.values['V(a)'], 6);
+    // Nothing in this sheet says which of the three states is meant.
+    expect(beside({ W }).verdict?.verdict).toBe('undetermined');
+  });
 });
 
 describe('a gm that no width can give', () => {
