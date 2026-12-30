@@ -89,6 +89,7 @@ export {
   type OutsideWord,
   type OutsideWords,
 } from './outside';
+export { inputNodes, likelySupplies, supplyRange, typedPastSupplies } from './supply';
 export type { ConversionReport, Removed, ToSet } from './convert';
 export type { Library, VersionMark } from './library';
 export { openSheet, type Examples, type OpenedSheet } from './open';

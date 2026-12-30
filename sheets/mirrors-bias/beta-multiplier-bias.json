@@ -38,6 +38,7 @@
       "note": "How much more current the left leg carries than the resistor leg, as a fraction of the resistor-leg current. The output device of the mirror feeds the diode device, so the two currents are equal. This is KCL at the gate node. The error is zero for an ideal mirror. Channel-length modulation makes it positive here, because the output device sees a larger V_DS than the diode device of the mirror."
     }
   ],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD" },
   "required": { "m1.id": "mpd.id*(1 + mir_err)" },
   "transistors": [

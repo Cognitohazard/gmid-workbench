@@ -53,6 +53,7 @@
     }
   ],
   "ports": ["in"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "in": "find" },
   "transistors": [
     {

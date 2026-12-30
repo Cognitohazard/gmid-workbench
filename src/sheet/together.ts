@@ -105,6 +105,12 @@ export interface SearchRanges {
   readonly calculated?: ReadonlyMap<string, Range>;
 }
 
+/** The values that the designer accepts for the params `names` and for what is calculated from them. */
+export const acceptedWith = (ctx: SolveContext, names: readonly string[]): SearchRanges => ({
+  of: ({ lo, hi }) => [lo, hi],
+  calculated: typedWith(ctx, names),
+});
+
 /** The typed ranges of the params that are calculated from the params `names`, by the unknown of the count. */
 export function typedWith(ctx: SolveContext, names: readonly string[]): ReadonlyMap<string, Range> {
   const { levels, tree } = ctx.run.circuit;
@@ -214,16 +220,17 @@ const MANY = 64;
  *
  * Everything that a table gave is open again here, with its error. So the voltages that were found before are among
  * the values to find. The direction of a current counts only where the typed values show it. Empty where a param is no
- * node voltage, because only its typed range was tried.
+ * node voltage, because only its typed range was tried. With `ranges`, it is the same about these ranges.
  */
 export function noneTogether(
   ctx: SolveContext,
   names: readonly string[],
   later: readonly string[],
+  ranges?: SearchRanges,
 ): Pick<NoPointData, 'direction' | 'outside' | 'untried' | 'widths'> {
   const { circuit } = ctx.run;
   const { members, waits } = groupOf(ctx, names, later);
-  if ([...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
+  if (!ranges && [...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
   const { isSized, isOpenAt, range } = statedCircuit(circuit);
   const past = pastSources(circuit);
   const bounds = boundsIn(circuit);
@@ -234,7 +241,11 @@ export function noneTogether(
         return least === most ? least : undefined;
       },
       isOut: (id) => waits.has(id),
-      rangeOf: (id) => (members.has(id) ? range : undefined),
+      rangeOf: (id) => {
+        const u = members.get(id);
+        if (ranges) return u ? ranges.of(u) : ranges.calculated?.get(id);
+        return u && (u.beyond ?? range);
+      },
       nodeRange: (isGate) => (isGate ? [range[0] - past, range[1] + past] : range),
       currentIn: bounds.of,
       proof: { hasOutside, hasError },

@@ -23,6 +23,7 @@
     { "name": "gm_id_r", "label": "gm/ID of r", "owner": "choice", "unit": "1/V", "note": "reference-device inversion" }
   ],
   "ports": ["vsup"],
+  "supplies": ["vsup"],
   "imposed": { "vsup": "VDD", "out": null },
   "blocks": [
     {

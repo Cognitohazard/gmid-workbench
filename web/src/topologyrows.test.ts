@@ -82,8 +82,8 @@ describe('the side of the topology', () => {
   it('says what ends a range with an empty end, and gives a gm/ID no unit', () => {
     const rows = choicesOf(ota);
     const at = (name: string) => rows.find(({ nameHtml }) => htmlPlain(nameHtml) === name)!;
-    expect(at('L of in, inr')).toMatchObject({ endedBy: 'table', unit: 'm' });
-    expect(at('gm/ID of in')).toMatchObject({ endedBy: 'table', unit: '' });
+    expect(at('L of in, inr')).toMatchObject({ endedBy: ['table', 'table'], unit: 'm' });
+    expect(at('gm/ID of in')).toMatchObject({ endedBy: ['table', 'table'], unit: '' });
     expect(at('Itail').endedBy).toBeUndefined();
   });
 

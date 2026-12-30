@@ -546,8 +546,10 @@ export function itemsOf(at: At, res: LevelResult, place: SheetPlace): Item[] {
     );
   }
   for (const name of calculated.keys()) list(name);
-  // The voltage of a node that the circuit cannot take. No entry declares it.
-  out.push(...written.filter((i) => i.kind === 'value' && isMissed(i) && !out.includes(i)));
+  // The voltage of a node that the circuit cannot take, or that lies outside the limit of an input. No entry declares
+  // it.
+  const isOwn = (i: Item): boolean => i.kind === 'value' && !i.path.length && !out.includes(i);
+  out.push(...written.filter((i) => isOwn(i) && isMissed(i)));
   // In the order of the file: the sheet, its params and its equations, and then its parts that are not
   // supported.
   const names = [...params, ...equations].map((x) => x.name);

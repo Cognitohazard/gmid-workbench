@@ -133,6 +133,7 @@
     }
   ],
   "ports": ["vinp", "vinn", "vcas"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "vinp": "CM_dc", "vcas": "find" },
   "required": { "V(out)": "V_out2", "ld1.id": "tail.id*(1 - out_share)", "V(mir) - V(xd)": "V_casc" },
   "feedback": { "out": "vinn" },

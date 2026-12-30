@@ -219,6 +219,8 @@ export interface FileSheet {
   params?: FileParam[];
   /** The nodes that a sheet may join when it uses this one as a block. */
   ports?: string[];
+  /** The nodes that supply the circuit. An empty list says that it has no supply. */
+  supplies?: string[];
   /** The voltage of each node that a source holds, or `find`. A null is a number that the design gives. */
   imposed?: Record<string, Expression | null>;
   /** What the design must reach, exactly: the two sides are equal. `V(out)` is the voltage of a node. A
@@ -742,6 +744,7 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
     },
   },
   ports: { list: NODE },
+  supplies: { list: NODE },
   imposed: { names: orNull(orFind(EXPRESSION)), by: NODE },
   required: { names: orNull(EXPRESSION), by: EXPRESSION },
   feedback: { names: NODE, by: NODE },

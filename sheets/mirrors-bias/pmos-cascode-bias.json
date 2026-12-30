@@ -13,6 +13,7 @@
     }
   ],
   "ports": ["vdd", "vc"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD" },
   "transistors": [
     {

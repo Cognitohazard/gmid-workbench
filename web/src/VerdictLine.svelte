@@ -100,6 +100,7 @@
     $derived(verdict);
   const { isStopped, noPoint, noValueFor, verdictParts, tightest, leastHeadroom } =
     $derived(verdict);
+  const { limitHint } = $derived(verdict);
   const { waitingText, outdatedText, isUpdating } = $derived(verdict);
 
   /** The node that only output resistances hold, where the missing loop is the reason for the verdict. No voltage was
@@ -361,6 +362,9 @@
             >{FEEDBACK_LINK}</button
           >.
         </p>
+      {/if}
+      {#if limitHint}
+        <p class="shint" data-limit-hint><ItemLine line={limitHint} {links} /></p>
       {/if}
       {#if mayGiveOne}
         <p class="shint" data-may-give-one>

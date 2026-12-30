@@ -1248,12 +1248,40 @@ export interface SourceRead {
   readonly proved?: { readonly source?: ErrorSource };
 }
 
+/** The end of all typed voltages that a voltage lies beyond, in a sheet that doesn't say whether it has a supply. So
+ *  nothing limits it, and only the designer can say whether the circuit outside can give it. */
+export type BeyondTyped = 'min' | 'max';
+
+/** An input of a circuit whose voltage the tool finds, with the voltages that it can take (supplies.ts). */
+export interface InputVoltage {
+  /** Its name in the values of the sheet: the choice that is this voltage, or else the voltage of the node. */
+  readonly name: string;
+  readonly node: string;
+  /** Absent where none is found. */
+  readonly volts?: number;
+  /** The ends of its limit, each with the node that gives it. The designer typed an end without a node, and nothing
+   *  states an end that is absent. */
+  readonly limit: { readonly min?: LimitEnd; readonly max?: LimitEnd };
+  /** The end of the limit that the voltage misses. */
+  readonly missed?: 'min' | 'max';
+  readonly beyondTyped?: BeyondTyped;
+  /** The sum of voltages that gives it, such as `M2.vgs + V(x)`. Absent where something else sets it. */
+  readonly equation?: string;
+}
+
+/** An end of the voltages that an input can take. */
+export interface LimitEnd {
+  readonly volts: number;
+  readonly supply?: string;
+}
+
 /** A node with its voltage and the range that it can take. An end is absent where nothing limits it. */
 export interface NodeInRange {
   readonly node: string;
   readonly volts: number;
   readonly least?: number;
   readonly most?: number;
+  readonly beyondTyped?: BeyondTyped;
 }
 
 /** The voltage of a node as the V_GS of transistors in series, from a node that has it in another way. */
@@ -1464,6 +1492,8 @@ export interface SheetResult {
   /** The range each of this sheet's own solved params was searched in, in document order (see
    *  SolveRange). Absent where the sheet solves nothing, or the solve did not start. */
   ranges?: SolveRange[];
+  /** The inputs whose voltages the tool finds, each with its limit. Absent where there is none. */
+  inputs?: readonly InputVoltage[];
   /** What this sheet could not compute because a composed block's outputs were withheld, or its
    *  own device did not size for that reason: each name, with the path of the block it traces back
    *  to. At the top of a tree, a solve of the sheet's own that failed adds
@@ -1778,9 +1808,17 @@ export interface SolveRange {
    *  that is no wire's level, whose range can only be its author's. */
   wires?: string[];
   /** The wiring's range, where one was read: its ends, and the wire that sets each — the highest
-   *  of the wires below the param's wire and the lowest of those above it. `isPassed` says that a voltage source can
-   *  take the param's wire past an end. */
-  wiring?: { range: [number, number]; below: string; above: string; isPassed?: true };
+   *  of the wires below the param's wire and the lowest of those above it. A wire is empty where the designer typed
+   *  the end. `isPassed` says that a voltage source can take the param's wire past an end. With a `limit`, the wire is
+   *  an input, and the range holds the voltages that it can have there (supplies.ts). Where nothing states an end of
+   *  the limit, the range goes on as far as the tables. */
+  wiring?: {
+    range: [number, number];
+    below: string;
+    above: string;
+    isPassed?: true;
+    limit?: { min?: number; max?: number };
+  };
   /** Why no wiring range was read, where none was. */
   why?: string;
   /** Where the param landed, where that is outside the author's range: a root the wiring's range

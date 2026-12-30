@@ -1021,9 +1021,7 @@ describe('a value that is found outside the range of its choice', () => {
       said({ name: 'V_b', unit: 'V', range }, { imposed: { ...ota().imposed!, vb: 'V_b' } }).says;
     const [verdict, reason] = gate({ min: 0.05, max: 0.15 });
     expect(verdict).toBe('non-compliant');
-    expect(reason).toMatch(
-      /^V\(vb\) = V_GS of transistor M5 needs V_b = 0\.5\d+ V, but its range ends at 0\.15 V\.$/,
-    );
+    expect(reason).toMatch(/^V_b = M5\.vgs = 0\.5\d+ V, but its range ends at 0\.15 V\.$/);
     expect(gate({ min: 0.05, max: 1.5 })).toEqual(['compliant', '']);
   });
 

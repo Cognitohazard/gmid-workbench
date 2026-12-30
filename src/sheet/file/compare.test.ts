@@ -56,6 +56,11 @@ describe('two sheets with the same version', () => {
     expect(between(sheet, turned(sheet))).toEqual([]);
   });
 
+  it('is another sheet with a list of supplies, also with an empty one', () => {
+    expect(against({ supplies: ['vdd'] })).toEqual(['supplies/vdd']);
+    expect(against({ supplies: [] })).toEqual(['supplies']);
+  });
+
   it('is the same sheet without what an empty list, an empty object or a false mark says', () => {
     expect(
       against({

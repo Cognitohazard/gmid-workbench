@@ -93,6 +93,7 @@ import {
   withParam,
   withPart,
   withoutUnread,
+  withSuppliesFitted,
   type Pair,
 } from './pair';
 import { withFingersKept } from './keptfingers';
@@ -206,7 +207,8 @@ function lostInBlock(before: FileSheet, after: FileSheet): string | undefined {
 function accepted(before: Pair, after: Pair, path: EntryPath): Change {
   if (path[0] === 'sheets' && path.length > 3)
     return { refused: 'Change the sheet of a block by itself, and then put it into this one.' };
-  const pair = { ...after, design: fitted(after.design, before.sheet, after.sheet) };
+  const sheet = withSuppliesFitted(before.sheet, after.sheet);
+  const pair = { sheet, design: fitted(after.design, before.sheet, sheet) };
   const [known, found] = [before, pair].map((p) => readSheet(p.sheet, p.design).findings);
   const messages = new Set(known.map((f) => f.message));
   const address = fieldAt(after.sheet, path) && addressAt(after.sheet, path);
@@ -216,9 +218,7 @@ function accepted(before: Pair, after: Pair, path: EntryPath): Change {
     (f) => !messages.has(f.message) && (found.length > known.length || isHere(f)),
   );
   const refused =
-    nameProblem(before.sheet, after.sheet) ??
-    wrong?.message ??
-    lostInBlock(before.sheet, after.sheet);
+    nameProblem(before.sheet, sheet) ?? wrong?.message ?? lostInBlock(before.sheet, sheet);
   return refused === undefined ? { pair, path } : { refused };
 }
 

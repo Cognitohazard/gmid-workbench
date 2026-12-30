@@ -97,6 +97,7 @@
       "note": "preamp settling/overdrive-recovery time budget"
     }
   ],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "vinp": "CM_dc", "vinn": "CM_dc" },
   "transistors": [
     {

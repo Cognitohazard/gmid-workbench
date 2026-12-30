@@ -52,6 +52,7 @@
     { "name": "L", "label": "length", "owner": "choice", "unit": "m" }
   ],
   "ports": ["vg"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "in": null, "vg": "find" },
   "transistors": [
     {
