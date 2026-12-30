@@ -9,7 +9,7 @@ import { lawBehind, namesAt } from './laws';
 import { inputsAt, type InputAt } from './readings';
 import type { Cause, ItemRef } from './states';
 import { foundAs } from './supplies';
-import type { InputVoltage, LimitEnd } from './types';
+import type { InputVoltage, LimitEnd, Limits } from './types';
 import { nodeId } from './voltages';
 
 /** A choice that misses its range, or a value that the circuit cannot take, as the item that it is and with the
@@ -27,6 +27,8 @@ export interface InLimit {
   readonly open?: Cause;
   /** The range that was searched. It goes on as far as the tables where nothing states an end of the limit. */
   readonly searched?: readonly [number, number];
+  /** The error of the tables alone allows a voltage inside. */
+  readonly isNear?: true;
 }
 
 /** The inputs that a sheet names, each with the end of its limit as the sheet names the supply there. */
@@ -49,7 +51,7 @@ export function inputsOf(pass: Pass, { path }: CircuitLevel): InputVoltage[] {
 export function inputsMissed(
   pass: Pass,
   level: CircuitLevel,
-  openInLimit?: (id: string, wire: string) => InLimit,
+  openInLimit?: (id: string, wire: string, limit: Limits) => InLimit,
 ): MissedValue[] {
   const { path, place } = level;
   const wires = named(pass, path).map(({ input }) => input.wire);
@@ -59,15 +61,19 @@ export function inputsMissed(
       const p = place.params.find((one) => one.name === name);
       const { volts: at, ...by } = { min, max }[end]!;
       const law = lawBehind(pass.of.circuit, path, name);
+      const limit = { ...(min && { min: min.volts }), ...(max && { max: max.volts }) };
       // A typed minimum above the supply leaves no voltage inside.
       const isEmpty = min && max && min.volts > max.volts;
-      const { open, searched } = (!isEmpty && openInLimit?.(path + name, wires[i])) || {};
+      const { open, searched, isNear } =
+        (!isEmpty && openInLimit?.(path + name, wires[i], limit)) || {};
       const beyond = searched && !(min && max) ? { searched } : {};
       const data = { value: volts, unit: 'V', end, limit: at, ...by, law, equation, ...beyond };
-      const limit = { ...(min && { min: min.volts }), ...(max && { max: max.volts }) };
       const openBy =
         open?.kind === 'several-points'
-          ? { ...open, data: { ...open.data, pastLimit: { volts, limit, law } } }
+          ? {
+              ...open,
+              data: { ...open.data, pastLimit: { volts, limit, law, ...(isNear && { isNear }) } },
+            }
           : open;
       return [
         {

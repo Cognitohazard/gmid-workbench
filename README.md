@@ -44,7 +44,7 @@ Open `web/dist/index.html` in a browser. The file also works on another machine,
 - Generate them from the sky130 or gf180mcu open PDK with `tools/gen_gmid.py` (see [Tables from an open PDK](#tables-from-an-open-pdk)).
 - Write an exporter for your own simulator from [docs/mostab-format.md](docs/mostab-format.md).
 
-**Then open a view.** The app has three views. **Viewer** sizes one transistor from two quantities that you type, and plots its table with the transistor on each chart. It also shows a transistor of an open sheet at the voltages of the design, and there you can move the transistor along its curve. **Sheets** opens a circuit from your own SPICE netlist, from the library or from a file. A library sheet has the circuit, the equations and the requirements, and no numbers. Type your own, or press **Use the example's numbers**. The Export menu saves your design together with its sheet, or the sheet alone for someone else's design. **Picker** searches the library for a topology that meets a given specification.
+**Then open a view.** The app has three views. **Viewer** works out one transistor from any five values that you type, and plots its table with the transistor on each chart. It also shows a transistor of an open sheet at the voltages of the design, and there you can move the transistor along its curve. **Sheets** opens a circuit from your own SPICE netlist, from the library or from a file. A library sheet has the circuit, the equations and the requirements, and no numbers. Type your own, or press **Use the example's numbers**. The Export menu saves your design together with its sheet, or the sheet alone for someone else's design. **Picker** searches the library for a topology that meets a given specification.
 
 ## Loading data
 
@@ -205,19 +205,21 @@ console.log(sweep.x.filter((_, i) => sweep.verdicts[i] === 'compliant'));
 **Read a table at a point.** `lookup` returns the quantities, the coordinate that it read on each axis, and a list of the axes that it clamped. The point must name each swept axis by the table's own lower-case name (`l`, `vgs`, `vds`, `vsb`), and `table.grid.axes` lists them. A key that names no axis, or a swept axis that is missing, gives a `LookupError`. A coordinate outside the table is read at the nearest edge, and the result reports it.
 
 ```js
-import { fixTable, lookup, lookupByGmId } from './dist/index.js';
+import { fixTable, lookup, sizeDevice } from './dist/index.js';
 
 const r = lookup(table, { l: 0.5e-6, vgs: 0.7, vds: 0.9, vsb: 0 });
 console.log(r.values.gm_id, r.values.ft); // the quantities, by name
 console.log(r.at); // the coordinate that each axis was read at
 console.log(r.clamped, r.warnings); // [] and [] unless a coordinate was off the table
 
-// The vgs that gives gm/ID = 12 at L = 0.5 µm. Fix the other axes first, so that only vgs and l
-// stay swept.
+// The transistor with gm/ID = 12 and 20 µA at L = 0.5 µm. Fix the other axes first, so that only vgs
+// and l stay swept.
 const atBias = fixTable(table, { vds: 0.9, vsb: 0 });
-const op = lookupByGmId(atBias, 12, 0.5e-6);
-console.log(op.values.vgs, op.clamped);
+const m1 = sizeDevice({ table: atBias, L: 0.5e-6, gm_id: 12, id: 20e-6 });
+console.log(m1.W, m1.vgs, m1.gm);
 ```
+
+`sizeDevice` takes a length and any two quantities of the table, such as `ro` with `id`. If several transistors have both, it gives the one with the smallest current times width. `others` then lists the gate voltage of each other one, and `near` takes the one at that voltage.
 
 **Run a sheet of the library.** The folder `sheets/` has each sheet of the library, and beside it the design with the numbers of its example, such as `five-transistor-ota.example.json`. `sheetFile.openSheet` opens a sheet, a design, or a file that holds both, as the app does. It also converts a sheet of an earlier format, and `report` then says what it changed. Its second argument is the library. There it finds the sheet that the design names, and the sheet of each block.
 

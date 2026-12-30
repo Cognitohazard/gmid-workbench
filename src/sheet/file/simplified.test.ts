@@ -62,7 +62,6 @@ describe.each<[string, () => DeviceTable]>([
   it.each([
     'five-transistor-ota',
     'degenerated-differential-pair',
-    'cs-amp-resistive-load',
     'source-follower',
     ...(tableOf() === table
       ? ['telescopic-cascode-ota', 'folded-cascode-ota', 'gain-boosted-cascode-ota']

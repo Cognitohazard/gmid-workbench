@@ -387,6 +387,12 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
       const on = level && placed.get(level);
       return on ? ENDS[name as keyof typeof ENDS].map((end) => on[end]) : [];
     });
+  /** Whether a statement is about a transistor whose width the sheet states too. It then says nothing about the width. */
+  const isBesideWidth = ({ sheet: path, list, name, key = '' }: StatementPlace): boolean =>
+    list === 'transistors' &&
+    !isSizeKey(key) &&
+    !isVoltage(key) &&
+    Object.hasOwn(tree.levels.get(`${path}${name}${PATH_SEP}`)?.line?.states ?? {}, 'W');
   /** The statement that gave each input its voltage. A gm/ID or a gm gave the width with it. The width stays, so the drain
    *  current of the design point stands in for it. */
   type Gives = Plan['givesInputs'][number] & {
@@ -398,7 +404,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
     const { sheet: path, name } = foundAs(input);
     const id = input.choice && !input.isRequired ? `p:${path}${name}` : nodeId(input.wire);
     const by = all.statements.find(({ at }) => at && sets.get(statementKey(at)) === id);
-    if (!by?.at) return [];
+    if (!by?.at || isBesideWidth(by.at)) return [];
     const { sheet: from, list, name: line = '', key = '' } = by.at;
     const isOfSize = list === 'transistors' && key !== 'id' && !isVoltage(key);
     if (isOfSize) {
@@ -537,7 +543,14 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
   }
 
   // --- what gives the inputs their voltages ---
-  // What gave an input its voltage is the first. Where a size gave it, a required voltage at that transistor is, because it
+  // A gm/ID, a gm or a current beside a stated width is the first, because it holds on every table.
+  const besideWidths = all.statements.flatMap(({ at, said = [] }) => {
+    if (!at || !isBesideWidth(at)) return [];
+    const [gm, id, own] = ['gm', 'id', at.key!].map((key) => joinProvide(at.name!, key));
+    const left = at.key === 'gm_id' ? `${gm}/${id}` : own;
+    return [{ sheet: at.sheet, left, right: said[0]?.expr }];
+  });
+  // Then what gave an input its voltage. Where a size gave it, a required voltage at that transistor comes first, because it
   // holds however the sheet states the size. Another one can belong to a transistor with a smaller error.
   const near = new Set(gaveInputs.flatMap(({ wires = [] }) => wires));
   const voltages = all.statements.flatMap(({ at, reads, said = [] }) => {
@@ -555,7 +568,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
   const [first, then] = [true, false].map((x) =>
     voltages.flatMap(({ isNear, sides }) => (isNear === x ? [sides] : [])),
   );
-  plan.givesInputs.push(...others, ...first, ...then, ...currents);
+  plan.givesInputs.push(...besideWidths, ...others, ...first, ...then, ...currents);
   for (const path of plan.currents) {
     const wire = placed.get(tree.levels.get(path)!)!.g;
     if (plan.inputs.some((input) => input.wire === wire)) plan.onInputs.push({ path, wire });

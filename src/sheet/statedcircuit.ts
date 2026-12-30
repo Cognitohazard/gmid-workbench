@@ -25,20 +25,28 @@ import { decomposeGraph } from './graph';
 import { add, atomPoly, constantOf, constPoly, scale, type Poly } from './linear';
 import type { LinedSheet } from './lines';
 import { partsOf } from './meaning';
-import { currentId, graphOf, relationsIn, type CircuitNode, type Relation } from './relations';
+import {
+  currentId,
+  graphOf,
+  isRequired,
+  relationsIn,
+  type CircuitNode,
+  type Relation,
+  type StatementPlace,
+} from './relations';
 import { sourceNodes, sourceRange } from './sources';
 import { inputLimits } from './supplies';
 import type { InputEnd, OpenLoop } from './states';
-import { GROUND, nodesOn, PATH_SEP, withDots } from './types';
+import { GROUND, joinProvide, nodesOn, PATH_SEP, withDots } from './types';
 import { unitOfRelation } from './units';
 import { shiftsAnywhere, type SizedLength } from './tableshift';
 import { nodeId } from './voltages';
 
-/** An entry in `required` of a sheet. */
+/** What a sheet requires of the circuit (isRequired). */
 export interface RequiredEntry {
   /** The path of the sheet. */
   readonly path: string;
-  /** Its left side, as the file writes it. */
+  /** Its left side, as the file writes it, such as `M1.id`. */
   readonly name: string;
   /** The number that its right side comes to, where it has one before anything is found. */
   readonly value: number | undefined;
@@ -187,22 +195,24 @@ function statedIn(circuit: Circuit): StatedCircuit {
         : new Map()
       : undefined;
   };
-  const isRequired = ({ at }: Relation): boolean => at?.list === 'required';
   const isAboutCircuit = all.statements.every((r) => isRequired(r) || lineOf(r));
   const relationOf = new Map<RequiredEntry, string>();
+  const nameOf = ({ name, key }: StatementPlace): string =>
+    key === undefined ? name : joinProvide(name, key);
   const required = all.statements.filter(isRequired).map((relation): RequiredEntry => {
     const { sheet: path, name } = relation.at!;
+    const left = nameOf(relation.at!);
     const level = tree.levels.get(path)!;
     const doc = level.at as LinedSheet;
-    const right = relation.said?.[1];
+    const right = relation.said?.at(-1);
     const value = right && constantOf(said(right));
     const isName = right && value === undefined && Object.hasOwn(right.binds, right.expr.trim());
     const node = nodeOfName(name);
     const input = node === undefined ? undefined : doc.feedback?.[node];
     const entry: RequiredEntry = {
-      ...{ path, name: withDots(name), line: lineOf(relation) },
+      ...{ path, name: withDots(left), line: lineOf(relation) },
       value,
-      unit: right && unitOfRelation(doc, name, right.expr),
+      unit: right && unitOfRelation(doc, left, right.expr),
       equals: isName ? withDots(right.expr.trim()) : undefined,
       nodes: relation.reads.flatMap((id) => nodesAt(id) ?? []),
       ...(input === undefined

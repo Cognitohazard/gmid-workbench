@@ -104,7 +104,7 @@ test('a table without cgg says what it costs, at import, in the picker, the char
   // The fields of a transistor show no value for fT, and why, never "undefined".
   await typeSizing(page, { gm_id: '15', id: '100u' });
   const fields = sizingFields(page);
-  await expect(fields.locator('[data-bind="ft"] input')).toHaveAttribute(
+  await expect(fields.locator('[data-value="ft"] input')).toHaveAttribute(
     'title',
     'no cgg column: this table gives no value for it',
   );

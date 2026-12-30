@@ -123,10 +123,9 @@ export function twinOf(grid: Grid): Grid {
 
 /**
  * One monotone curve oriented for inversion: the finite (x, y) pairs ordered by
- * ascending X, plus the X range and a monotonicity flag. The shared substrate for
- * 1-D inverse lookup — the sizer (lookup.lookupByGmId, gm/ID → vgs) and the cursor
- * (series.invertX, an X-expression → its sweep coordinate) both build one of these
- * and read it back with interp1, so their endpoint/ULP handling is identical.
+ * ascending X, plus the X range and a monotonicity flag. The cursor of a chart
+ * (series.invertX, an X-expression → its sweep coordinate) and a curve over another
+ * quantity both build one of these and read it back with interp1.
  */
 export interface Oriented {
   readonly nx: number[]; // finite X values, ascending

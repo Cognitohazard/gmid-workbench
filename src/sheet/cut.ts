@@ -384,8 +384,8 @@ class Cutter {
     return { values, error: this.#errorIn(terms), isOpen: isWide };
   }
 
-  /** The only solution in some ranges. They are as wide as the rounding of a solve can be at most, so one step along the
-   *  slopes of the sums from their middle comes closer to it. */
+  /** The only solution in some ranges. They are as wide as the rounding of a solve as a rule, so one step along the
+   *  slopes of the sums from their middle comes closer to it. More steps follow where the ranges are still wide. */
   solutionIn(box: Box): Placed {
     const inMiddle = this.at(box);
     const { values: middle, error } = inMiddle;
@@ -394,8 +394,10 @@ class Cutter {
     if (!step) return inMiddle;
     const values = middle.map((v, x) => v + step[x]);
     const isInside = values.every((v, x) => v >= box.low[x] - AROUND && v <= box.high[x] + AROUND);
-    const at = this.#placed(values);
-    return isInside && at.error <= error ? at : inMiddle;
+    const stepped = this.#placed(values);
+    const at = isInside && stepped.error <= error ? stepped : inMiddle;
+    if (at.error <= SOLVED) return at;
+    return this.stepsFrom(at.values, { boxes: [box], around: box, margin: AROUND }).solution ?? at;
   }
 
   /**

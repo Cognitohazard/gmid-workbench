@@ -7,7 +7,7 @@ import { designOf, fileOf, LIBRARY, withSheets } from '../library.fixtures';
 import { hold, typeValue, type Change } from './change';
 import { choicesOf, type Choice } from './choices';
 import { amplifier, example } from './file.fixtures';
-import type { FileDesign, FileSheet } from './form';
+import type { DesignValue, FileDesign, FileSheet } from './form';
 import { emptyPair, type Pair } from './pair';
 import { readSheet } from './read';
 import { split } from './split';
@@ -140,7 +140,7 @@ describe('a number that is cleared', () => {
       }
   });
 
-  it('goes with its range where something else gives the quantity', () => {
+  it('leaves its range as a limit where something else gives the quantity', () => {
     const leftIn = ({ sheet, design }: Pair) =>
       countStatements(readSheet(sheet, design).lines!).left;
     const M2 = { 'M2.gm_id': { value: 9, range: { min: 5, max: 20 } }, 'M2.W': 5e-6 };
@@ -150,9 +150,10 @@ describe('a number that is cleared', () => {
       [byWidth, 'M2.gm_id'],
       [byFingers, 'in.gm_id'],
     ] as const) {
-      expect(pair.design.values![address]).toHaveProperty('range');
+      const { value: _, ...others } = pair.design.values![address] as DesignValue;
+      expect(others.range).toBeDefined();
       const cleared = made(typeAt(pair, address, ''));
-      expect(cleared.design.values).not.toHaveProperty([address]);
+      expect(cleared.design.values![address]).toEqual(others);
       expect(leftIn(cleared)).toEqual([]);
     }
   });

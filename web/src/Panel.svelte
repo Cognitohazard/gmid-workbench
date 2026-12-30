@@ -462,6 +462,14 @@
     return { x: x.value, y: y.value, label };
   });
 
+  /** The other transistors that have the typed values. */
+  const otherPoints = $derived(
+    (sizing?.readOthers ?? []).flatMap((read) => {
+      const [x, y] = [read(cfg.xExpr), read(cfg.yExpr)];
+      return x && y ? [{ x: x.value, y: y.value }] : [];
+    }),
+  );
+
   /** The gm/ID along x on the curve of the transistor, where its feasible range is known. */
   const ownGmId = $derived.by(() => {
     if (!reach || !built.ov || !primary) return undefined;
@@ -657,6 +665,7 @@
         yLog: panelYLog,
         ...(yRange ? { yRange } : {}),
         ...(point ? { point } : {}),
+        ...(otherPoints.length ? { otherPoints } : {}),
         ...(stretch ? { stretch } : {}),
         ...(overLengths ? { span: overLengths } : {}),
         xPlain: data.xPlain,

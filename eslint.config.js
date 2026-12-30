@@ -11,6 +11,7 @@ import svelte from 'eslint-plugin-svelte';
  */
 const READS_NAMES = {
   'src/expr/index.ts': 'finds the names',
+  'src/derive/width.ts': 'reads the definition of a derived quantity',
   'src/sheet/meaning.ts':
     'gives each name its meaning, and makes the graph of what depends on what',
   'src/sheet/calculate.ts': 'evaluates an expression, with the value of each name from the graph',
@@ -28,6 +29,7 @@ const READS_NAMES = {
   'src/derive/availability.ts': 'reads the definition of a derived quantity',
   'src/derive/readernotes.ts': 'reads the definition of a derived quantity',
   'src/lookup/index.ts': 'reads the definition of a derived quantity',
+  'src/lookup/points.ts': 'reads the definition of a derived quantity',
   'src/qa/index.ts': 'reads the definition of a derived quantity',
   'src/series/index.ts': 'reads the definition of a derived quantity',
   'src/netlist/readers.ts': 'reads the definition of a derived quantity',

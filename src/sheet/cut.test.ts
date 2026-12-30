@@ -192,6 +192,59 @@ describe('the solutions of sums that have to be zero', () => {
     for (const value of found[0].values) expect(value).toBeCloseTo(0.5, 5);
   });
 
+  it('are exact where the slopes of the sums leave wide ranges around the only one', () => {
+    /** A term of one value whose slope is known at that value, and to `least` and `most` over a range. */
+    const sloped = (
+      place: number,
+      f: (a: number) => number,
+      slope: (a: number) => number,
+      [least, most]: readonly [number, number],
+    ): Term => ({
+      reads: [place],
+      limits: (low, high, out) => {
+        const [half, at] = [(high[place] - low[place]) / 2, f((low[place] + high[place]) / 2)];
+        const by = Math.max(-least, most) * half;
+        [out.low, out.high] = [at - by, at + by];
+      },
+      line: (low, high, out) => {
+        const at = (low[place] + high[place]) / 2;
+        const isPoint = low[place] === high[place];
+        out.set([f(at), f(at), ...(isPoint ? [slope(at), slope(at)] : [least, most])]);
+        return true;
+      },
+    });
+    const itself = [0, 1].map((place) =>
+      sloped(
+        place,
+        (a) => a,
+        () => 1,
+        [1, 1],
+      ),
+    );
+    const bowed = [0, 1].map((place) =>
+      sloped(
+        place,
+        (a) => 2 * a * a,
+        (a) => 4 * a,
+        [-0.95, 0.95],
+      ),
+    );
+    const sum: Term = { ...fixed(0.047872), line: (_low, _high, out) => !!out.fill(0.047872) };
+    const { found, isAll } = solved(
+      [0, 0.09],
+      2,
+      [0, 1].map((place) => [
+        [1, itself[place]],
+        [1, bowed[1 - place]],
+        [-1, sum],
+      ]),
+    );
+    expect(isAll).toBe(true);
+    expect(found).toHaveLength(1);
+    expect(found[0].around.high[0] - found[0].around.low[0]).toBeGreaterThan(0.05);
+    for (const value of found[0].values) expect(value).toBeCloseTo(0.044, 11);
+  });
+
   it('are all found where several lie close together in one place', () => {
     // The two sums together leave (y - 1)³ = (y - 1) * squared.
     const at = (squared: number): Solutions => {

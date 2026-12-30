@@ -94,10 +94,11 @@
   /** Where the charts are held: at the length and the bias of the fields, and, along another axis than
    *  vgs, at the gate voltage of the sized transistor. */
   const bias = $derived.by(() => {
-    const at: Record<string, number> = { ...(point.bias ?? sharedBias) };
+    const at: Record<string, number> = { ...(point.bias ?? sharedBias), ...sizing.fixed };
     if (Number.isFinite(sizing.L)) at[LENGTH_AXIS] = sizing.L;
     // A chart along vgs doesn't read the point, so it stays as it is while the point moves.
-    if (sweep !== SWEEP_AXIS && sizing.result) at[SWEEP_AXIS] = sizing.result.vgs;
+    const vgs = sizing.valueOf(SWEEP_AXIS);
+    if (sweep !== SWEEP_AXIS && vgs !== undefined) at[SWEEP_AXIS] = vgs;
     delete at[sweep];
     return at;
   });
@@ -194,9 +195,9 @@
 <div class="viewer" class:bare={!readable}>
   {#if readable}<div class="col"><SizingFields {sizing} {point} /></div>{/if}
   <div class="right">
-    {#if !viewed && sweep !== SWEEP_AXIS && !sizing.result && SWEEP_AXIS in sharedBias}
-      <!-- Charts along another axis hold one gate voltage. That of the sized transistor, where there is
-           one, stands with the fields. -->
+    {#if !viewed && sweep !== SWEEP_AXIS && sizing.valueOf(SWEEP_AXIS) === undefined && SWEEP_AXIS in sharedBias}
+      <!-- Charts along another axis hold one gate voltage. That of the transistor, where the typed values
+           give one, stands with the fields. -->
       <label class="fld gate" title={CONTROL_HELP.bias}
         ><span class="k">{@html qLabel(SWEEP_AXIS)} <span class="u">V</span></span>
         <input

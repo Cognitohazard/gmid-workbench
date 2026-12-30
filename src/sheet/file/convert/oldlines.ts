@@ -4,7 +4,6 @@
 // circuit and the statements of an earlier sheet, and the calculation reads the lines of a file. Pure;
 // zero DOM.
 
-import { BINDABLE, bindProblem } from '../../../device';
 import { namesOf } from '../../../expr';
 import { PER_WIDTH_KEYS } from '../../../namespace';
 import type { LinedBlock, LinedSheet, Statement, TransistorLine } from '../../lines';
@@ -14,9 +13,11 @@ import {
   type SheetVar,
   DEVICE_NAMES,
   META_PUBLISHED,
+  SIZING_QUANTITIES,
   isConstantName,
   joinProvide,
   parses,
+  sizedFrom,
   type DeviceNodes,
   type SheetCheck,
 } from '../../types';
@@ -109,7 +110,10 @@ function isOneTransistor(parent: OldSheet, block: OldBlock): block is OldBlock &
   const values = new Set(doc.params.map((p) => p.name));
   if (values.size !== doc.params.length) return false;
   if (!Object.keys(passed).every((name) => values.has(name))) return false;
-  if (bindProblem(BINDABLE.filter((key) => givens[key] !== undefined))) return false;
+  const stated = Object.keys(givens).filter(
+    (k) => SIZING_QUANTITIES.includes(k) && givens[k] !== undefined,
+  );
+  if (stated.length !== 2 || sizedFrom(stated).length !== 2) return false;
   return Object.entries(givens).every(([key, said]) => {
     if (!isGivenExpression(key)) return true;
     if (typeof said !== 'string' || !parses(said)) return false;

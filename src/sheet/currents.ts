@@ -8,8 +8,8 @@ import type { FlatCircuit, FlatElement } from './flat';
 import type { LineLaw } from './laws';
 import { add, constantOf, factorsOf, rankOf, type Poly } from './linear';
 import { ONE, Sums, negative, productOf, times, type Product, type Sloped } from './products';
-import type { EqualStatement } from './plan';
 import type { Level } from './meaning';
+import type { EqualStatement } from './plan';
 import { childPath } from './types';
 
 /** The unknown that stands for the current of a component. A positive one flows from its first node to
@@ -28,8 +28,8 @@ export interface CurrentStatement {
   /** The transistor, as a message names it. */
   readonly label: string;
   readonly expr: { readonly src: string; readonly at: Level };
-  /** The requirement on the gm that says it, which gives the gm/ID where the current is known already. */
-  readonly gm?: EqualStatement;
+  /** What a gm and a gm/ID that give the current say without a division, so that it can give the gm/ID. */
+  readonly product?: EqualStatement;
 }
 
 /** Kirchhoff's current law, one row for each node whose currents balance: the sum of its currents, with

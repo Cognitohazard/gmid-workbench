@@ -116,7 +116,7 @@ function towardEnd(s: Reader, p: Probe, q: Probe): Probe[] {
 }
 
 /** How far a relation is from its target at a point. */
-const missOf = ({ g = 0 }: Probe): number => Math.abs(g);
+export const missOf = ({ g = 0 }: Probe): number => Math.abs(g);
 
 /** A point where a relation is past its target, although it is not at three points next to each other. It is looked
  *  for only where the relation comes the closest to the target at the middle one, `q`. */

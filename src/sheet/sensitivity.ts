@@ -19,7 +19,7 @@ import {
   sweepable,
   treeCheckResults,
   withoutRange,
-  solvedValuesIn,
+  solutionIn,
   withParams,
 } from './types';
 import type {
@@ -271,7 +271,7 @@ export function openChoices(
   const readAt = (p: SheetVar, to: number): Read | NoDesign => {
     const typed = { [p.name]: to };
     // A search can have several solutions, and a step must not go from one to another.
-    const run = solvedWith(typed, solvedValuesIn(base));
+    const run = solvedWith(typed, solutionIn(base));
     const outside = outsideIn(run.res);
     const place = `${p.name} = ${quantityText(to, p.unit, 4)}`;
     if (outside.length)

@@ -101,7 +101,7 @@ export {
   withVerdict,
   type EvaluateOptions,
 } from './eval';
-export { MARGIN_PCT_CAP, typedTexts } from './quantity';
+export { MARGIN_PCT_CAP } from './quantity';
 export { MARGIN_SNAP_REL } from '../constants';
 export type { BindingNamer, DeviceResolver } from './circuit';
 export { namedBindings, type NamedBinding } from './devices';
@@ -142,7 +142,7 @@ export {
 } from './lengths';
 export type { HeldNodes, LooseNode, MovedNode } from './loose';
 export type { InputMove, InputMoves } from './limithint';
-export type { TypedMove, WeakValue } from './weak';
+export { TYPED_ERROR, weakFrom, type MoveBy, type TypedMove, type WeakValue } from './weak';
 export { CURRENT_ERROR, type Move, type NodeMoves } from '../smallsignal/moves';
 export {
   namedResults,
@@ -162,7 +162,7 @@ export type {
   ReasonPart,
   SheetReason,
 } from './reasons';
-export { gateArea, supplyCurrent } from './goal';
+export { costOf, gateArea, supplyCurrent } from './goal';
 export * from './properties';
 export * from './spice';
 export { SIMULATORS, spiceNumber, type Simulator } from './simulators';
@@ -730,4 +730,4 @@ export {
   type StructureSet,
   type StructureUnknown,
 } from './graph';
-export { widthInvariant, type UnknownKind } from './meaning';
+export type { UnknownKind } from './meaning';

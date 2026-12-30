@@ -6,7 +6,7 @@ import { countStatements, type StatementCount } from '../../count';
 import { versionOf } from '../compare';
 import { convertSheet, OWN_NAMES, type ConvertOptions } from './convert';
 import { numbersFrom } from '../file.fixtures';
-import { FIND, type FileSheet, type FileSized } from '../form';
+import { FIND, type FileParam, type FileSheet, type FileSized } from '../form';
 import { copyOf } from '../library';
 import { OLDER_LIBRARY as LIBRARY } from './older.fixtures';
 import { readSheet } from '../read';
@@ -74,7 +74,8 @@ describe('the sheets of the library', () => {
       const { left } = countStatements(readSheet(file).lines!);
       const without = [
         ...params.flatMap((p) => {
-          const { value, ...empty } = p;
+          // A range alone is a limit where a requirement gives the value.
+          const { value, range: _, ...empty } = p as FileParam & { range?: unknown };
           const list = params.map((x) => (x === p ? empty : x));
           return value === FIND ? [[p.name, { ...file, params: list }] as const] : [];
         }),

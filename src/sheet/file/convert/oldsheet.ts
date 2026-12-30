@@ -1,7 +1,6 @@
 // A sheet in an earlier format: the keys that such a file can have, and what each one says. Only the
 // converter reads them. Pure; zero DOM.
 
-import { BINDABLE } from '../../../device';
 import {
   BIAS_AXES,
   TERMINALS,
@@ -59,7 +58,10 @@ export interface OldGivens extends Partial<Record<string, unknown>> {
 }
 
 /** The keys of the givens that have an expression, a word or a flag. */
-export const GIVEN_EXPRESSIONS: ReadonlySet<string> = new Set<string>([...BINDABLE, ...BIAS_AXES]);
+export const GIVEN_EXPRESSIONS: ReadonlySet<string> = new Set([
+  ...['gm_id', 'ft', 'gm_gds', 'av0', 'vstar', 'vgs', 'gm', 'id', 'W'],
+  ...BIAS_AXES,
+]);
 export const GIVEN_WORDS: ReadonlySet<string> = new Set(['region']);
 export const GIVEN_FLAGS: ReadonlySet<string> = new Set(['diode']);
 export const isGivenExpression = (key: string): boolean =>

@@ -8,10 +8,9 @@
 // Pure; zero DOM.
 
 import { createEngine } from '../../expr';
-import { FINGERS, namespaceUnit } from '../../namespace';
 import { lineText, placeLine } from '../describe';
 import { FINGER } from '../lines';
-import { BIAS_AXES, GIVENS_KEYS, GROUND, PATH_SEP, TERMINALS, nameAt } from '../types';
+import { BIAS_AXES, GROUND, PATH_SEP, TERMINALS, nameAt } from '../types';
 import { at, entryOf, listOf, nodesOf, sheetOf } from './entries';
 import { QUANTITIES, type FileSheet, type FileTransistor } from './form';
 import { inParent } from './inparent';
@@ -59,10 +58,9 @@ export const placedRefusal = (name: string, first: string): Refused => ({
 export const hasNodes = (t: Partial<FileTransistor>): boolean =>
   TERMINALS.some((k) => t[k] !== undefined);
 
-/** Whether the line of a transistor can state a quantity. A node gives V_DS and V_SB where there is one. */
-const canState = (t: Partial<FileTransistor>, quantity: string): boolean =>
-  ['L', FINGERS, FINGER].includes(quantity) ||
-  (GIVENS_KEYS.has(quantity) && !(BIAS_AXES.includes(quantity) && hasNodes(t)));
+/** Whether the voltage of a transistor follows from its nodes, so that its line can't state it. */
+export const isOfNodes = (t: Partial<FileTransistor>, quantity: string): boolean =>
+  BIAS_AXES.includes(quantity) && hasNodes(t);
 
 /** The address of the limit of a requirement, which can't be that of a value. A design has the limit in
  *  `requirements`, under the id, and not at this address. */
@@ -103,9 +101,8 @@ export function targetIn(sheet: FileSheet, address: string, isBlock = false): Ta
     if (list === 'blocks') return { block: i, rest };
     if (list === 'elements' && rest === 'value' && entry.kind !== 'unsupported')
       return { path: [...part, rest] };
-    if (list === 'transistors' && canState(entry, rest)) return { path: [...part, rest] };
-    if (list === 'transistors' && namespaceUnit(rest) !== undefined)
-      return { path: ['required', address] };
+    if (list === 'transistors' && (rest === FINGER || QUANTITIES.includes(rest)))
+      return { path: isOfNodes(entry, rest) ? ['required', address] : [...part, rest] };
   }
   const check = isLimit(address)
     ? entryOf(sheet, 'requirement', address.slice(0, -LIMIT.length))

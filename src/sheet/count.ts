@@ -36,11 +36,13 @@ import {
   type Undefined,
 } from './relations';
 import { flatCircuit, openSwitchesAt, wireAt, type FlatUnknown } from './flat';
+import { independentOf } from '../derive';
 import { oneTerminalNodes } from './nodes';
+import { withPointsRead } from './circuit';
 import { decomposeGraph, reach } from './graph';
 import { partsOf, type Level, type SheetNames, type TableNames } from './meaning';
 import { SheetTree } from './structure';
-import { PATH_SEP, isMadeName } from './types';
+import { PATH_SEP, SIZING_QUANTITIES, isMadeName, isNeeded } from './types';
 import { nodeId } from './voltages';
 
 export type { StatementPlace } from './relations';
@@ -122,6 +124,51 @@ export interface CountOptions {
 export const countStatements = (sheet: LinedSheet, options?: CountOptions): StatementCount =>
   countOf(sheet, options).count;
 
+/** The values that follow from the typed numbers alone. */
+function knownIn({ fixed, algebra, absent }: Relations): ReadonlySet<string> {
+  const known = new Set(fixed.keys());
+  for (let size = -1; size < known.size;) {
+    size = known.size;
+    for (const { id, reads } of algebra)
+      if (!absent.has(id) && reads.every((x) => x === id || known.has(x))) known.add(id);
+  }
+  return known;
+}
+
+/** Each quantity of a transistor that follows from other ones of it by a definition, with these. A transistor with a gm
+ *  and a gds has their ratio too, so a stated gm/gds sets nothing more on it. */
+function definedTwice(all: Relations, statements: readonly Relation[]): Relation[][] {
+  const known = knownIn(all);
+  const stated = new Map<string, Map<string, Relation>>();
+  for (const r of statements) {
+    const { kind, path, name } = partsOf(statedBy(r) ?? '');
+    if (kind !== 'device' || !SIZING_QUANTITIES.includes(name)) continue;
+    if (!r.reads.every((id) => id === statedBy(r) || known.has(id))) continue;
+    stated.set(path, (stated.get(path) ?? new Map()).set(name, r));
+  }
+  return [...stated.values()].flatMap((of) => {
+    const own = independentOf([...of.keys()], AXES);
+    const follows = (q: string, from: readonly string[]): boolean =>
+      !independentOf([...from, q], AXES).includes(q);
+    return [...of].flatMap(([q, r]) => {
+      if (own.includes(q)) return [];
+      const behind = own.filter(
+        (x) =>
+          !follows(
+            q,
+            own.filter((other) => other !== x),
+          ),
+      );
+      return [[r, ...behind.map((x) => of.get(x)!)]];
+    });
+  });
+}
+const AXES = ['l', 'vds', 'vsb'];
+
+/** The unknown that a statement is about. */
+const statedBy = ({ at, said, reads }: Relation): string | undefined =>
+  at?.list === 'required' ? said?.[0].binds[said[0].expr.trim()] : reads[0];
+
 /** The count, and what waits for each thing in it that the designer still has to do. */
 function countOf(
   sheet: LinedSheet,
@@ -131,7 +178,9 @@ function countOf(
   const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
   // A statement that only repeats the laws of the circuit sets nothing, so it goes before any other.
   const isRead = ({ id }: Relation): boolean => !all.unread.has(id);
-  const conflicts = repeatsOf(all).filter((conflict) => conflict.every(isRead));
+  const conflicts = [...repeatsOf(all), ...definedTwice(all, statements)].filter((conflict) =>
+    conflict.every(isRead),
+  );
   // Kirchhoff's current law gives the voltage of each of these nodes, so there is nothing to find.
   for (const [w, at] of all.toFind) {
     const balance = all.laws.find((r) => r.node === w);
@@ -184,18 +233,20 @@ function countOf(
   const { unknowns } = graphOf([...all.laws, ...all.algebra, ...all.statements, ...finds]);
   const openWith = (known: readonly Relation[]): readonly string[] =>
     decomposeGraph({ unknowns, relations: known }).under;
-  const toSet = leftToSet(all, stated, places, settled);
   // The capacitance of a component carries no direct current, so no relation reads it.
   const unreadEmpty = all.open.flatMap(({ id, p }) =>
     p.open === 'empty' && !unknowns.includes(id) ? [id] : [],
   );
+  const toSet = leftToSet(all, stated, places, settled, unreadEmpty);
   // The calculation searches for some of the values to find. A sheet that is not complete has no list of them
   // yet, so the statements that are there tell which ones need a search.
   const isComplete = !(toSet.length || conflicts.length || unread.length || all.unsupported.length);
-  const whole = new SheetTree(sheet, { columns });
+  let whole: SheetTree | undefined;
   const isSearched = (id: string): boolean => {
     if (isComplete)
-      return whole.graph.searched.flat().includes(partsOf(id).path + partsOf(id).name);
+      return (whole ??= new SheetTree(withPointsRead(sheet), { columns })).graph.searched
+        .flat()
+        .includes(partsOf(id).path + partsOf(id).name);
     if (without.has(settledBy(id))) return false;
     const loop = reach([id], (u) => settledBy(u)?.reads);
     return !followsIn(loop, id, relations, all.points);
@@ -619,6 +670,7 @@ function leftToSet(
   stated: readonly Relation[],
   places: readonly Relation[],
   settled: Settled,
+  unread: readonly string[],
 ): LeftToSet[] {
   const [missing, spare] = [false, true].map((isSpare) =>
     places.filter((r) => settled.isOver(r) === isSpare),
@@ -653,6 +705,7 @@ function leftToSet(
           at,
           instead: missing.filter((r) => swaps[i].includes(r)).map((r) => r.at!),
         };
+      if (unread.includes(id)) return { at, instead: [] };
       const [giver] = giversOf(id, all, settled);
       return { at, instead: [], givenBy: giver ? [giver.r.at!] : [] };
     }),
@@ -787,14 +840,27 @@ interface Giver {
 
 const bestFirst = (a: Giver, b: Giver): number => a.rank - b.rank || a.far - b.far;
 
-/** The statements that can give a value, the best one first: what the design must reach, and then what a
- *  transistor states about itself. A length and a tie to another transistor come later, and a voltage
- *  that a feedback loop holds comes last. */
+/** Whether a statement takes its number from a value, as a field that has only the name of the value does. A quantity
+ *  of a transistor that follows from the value and another one, such as an I_D that is a share of a current, is what
+ *  the design must reach. */
+const takes = ({ at, reads, said = [] }: Relation, id: string): boolean => {
+  if (at!.list === 'required' || !reads.includes(id)) return false;
+  const { expr, binds } = said.at(-1)!;
+  return (
+    at!.list !== 'transistors' || at!.key === 'L' || at!.key === 'W' || binds[expr.trim()] === id
+  );
+};
+
+/** The statements that can give a value, the best one first. What the design must reach comes first, also as a gm or
+ *  another quantity of a transistor that grows with its width. The other quantities of a transistor come next, then a
+ *  length and a tie to another transistor, and last a voltage that a feedback loop holds. */
 function giversOf(id: string, all: Relations, { settledBy, wayFrom }: Settled): Giver[] {
   const rankFor = (r: Relation): number => {
     const { list, key } = r.at!;
     if (list === 'required') return isHeld(r.at!, all) ? 3 : 0;
-    return list === 'transistors' && key !== 'L' && !isTie(r) ? 1 : 2;
+    if (r.reads.includes(id)) return 0;
+    if (list !== 'transistors' || key === 'L' || isTie(r)) return 2;
+    return isNeeded(key!) ? 0 : 1;
   };
   const by = settledBy(id);
   const out: Giver[] = [];
@@ -803,10 +869,7 @@ function giversOf(id: string, all: Relations, { settledBy, wayFrom }: Settled): 
   for (let far = 1; left.length && ends.size; far++) {
     const next = left.filter(({ reads }) => reads.some((u) => ends.has(u)));
     left = left.filter((r) => !next.includes(r));
-    // A transistor that has the value in one of its fields takes it from there.
-    const giving = next.filter(
-      (r) => all.statements.includes(r) && (r.at!.list === 'required' || !r.reads.includes(id)),
-    );
+    const giving = next.filter((r) => all.statements.includes(r) && !takes(r, id));
     out.push(...giving.map((r) => ({ r, rank: rankFor(r), far })));
     ends = new Set(next.flatMap(({ reads }) => reads));
   }

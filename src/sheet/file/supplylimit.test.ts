@@ -8,6 +8,7 @@ import type { DeviceTable } from '../../types';
 import { lineText, nearProofLine, noPointLine, runSheet, verdictReason } from '..';
 import { limitText } from '../hinttext';
 import { rangeMissOf } from '../tableerror';
+import { shifted, shiftsOf } from '../tableshift';
 import type { InputVoltage, SheetResult } from '../types';
 import { wired } from './circuits.fixtures';
 import { linesOfFile } from './file.fixtures';
@@ -460,6 +461,49 @@ describe('an input that misses its limit by less than the error of the table', (
     expectOneError(ways.map((sizes) => pair(vdd, sizes)));
   });
 
+  it.each<[string, string, Sizes, Sizes | undefined]>([
+    ['a gm/ID', 'V_1', { W: 1e-5, gm_id: 20 }, undefined],
+    ['a gm', 'V_1', { W: 1e-5, gm: 5e-4 }, undefined],
+    ['a gm/ID of the transistor above it', 'V_1', { W: 4e-6 }, { W: 6e-6, gm_id: 20 }],
+    ['a gm/ID and a required source voltage', 'V_2', { W: 4e-6 }, { W: 6e-6, gm_id: 20 }],
+  ])('has the change that the tables give, for a typed width and %s', (_, input, first, second) => {
+    const stage = (range: { max: number } | undefined, on = device) => {
+      const names = second ? ['V_1', 'V_2'] : ['V_1'];
+      const sheet = {
+        ...{ formatVersion: 3, title: 'typed widths', supplies: [] },
+        params: names.map((name) => ({
+          ...{ name, owner: 'choice', value: 'find', unit: 'V' },
+          ...(range && name === input ? { range } : {}),
+        })),
+        imposed: { d: 0.9, a1: 'V_1', ...(second ? { a2: 'V_2' } : {}) },
+        ...(second ? { required: { 'V(x)': 0.2 } } : {}),
+        transistors: second
+          ? [placed('M1', 'x a1 gnd gnd', first), placed('M2', 'd a2 x gnd', second)]
+          : [placed('M1', 'd a1 gnd gnd', first)],
+      } as FileSheet;
+      return runConditions(linesOfFile(sheet), on, on.keys, () => on)[0].result!;
+    };
+    const far = stage(undefined);
+    const volts = far.values[input];
+    // The same sheet with each shift of the table. The errors along two axes add up.
+    const [table] = device.conditions as readonly DeviceTable[];
+    const spans = (second ? ['M1', 'M2'] : ['M1']).map((M) => {
+      const read = (axis: string) => far.values[`${M}__${axis === 'l' ? 'L' : axis}`];
+      return { device: M, table, closest: read, other: read };
+    });
+    const changes = new Map<string, number>();
+    for (const { axis, verdict } of shiftsOf(spans, false).axes)
+      for (const by of verdict) {
+        const on = groupDevices([shifted(table, { axis, by })])[0];
+        const change = Math.abs(stage(undefined, on).values[input] - volts);
+        changes.set(axis, Math.max(change, changes.get(axis) ?? 0));
+      }
+    const change = [...changes.values()].reduce((sum, x) => sum + x);
+    const near = stage({ max: volts - 1e-3 });
+    expect(verdictOf(near)).toBe('borderline');
+    expect(errorOf(near)).toBeCloseTo(change, 4);
+  });
+
   it('is undetermined, where a transistor without nodes gives the voltage', () => {
     const M0 = { name: 'M0', type: 'n', L: 5e-7, region: 'none' } as const;
     const stage = (max: number) =>
@@ -481,10 +525,14 @@ describe('an input that misses its limit by less than the error of the table', (
 });
 
 describe('an input that a requirement sets', () => {
+  const pushPull = [{ name: 'gm_all', expr: 'M1.gm + M1.gmb' }];
+
   it('is searched above the supply too, and the line names the requirement', () => {
-    const res = run(one({ 'M1.gm': 2e-3 }, 0.6));
+    const res = run(one({ gm_all: 2.6e-3 }, 0.62, { equations: pushPull }));
     expect(verdictOf(res)).toBe('non-compliant');
-    expect(reason(res)).toBe('M1.gm = 2 mS needs V(in) = 0.616 V, but the supply vdd is 0.6 V.');
+    expect(reason(res)).toBe(
+      'gm_all = 2.6 mS needs V(in) = 0.629 V, but the supply vdd is 0.62 V.',
+    );
     expect(inputOf(res, 'V(in)')).not.toHaveProperty('equation');
   });
 
@@ -534,14 +582,15 @@ describe('an input that a requirement sets', () => {
 
   it('is missed where a typed minimum lies above the supply, because no voltage meets both', () => {
     const res = run(
-      one({ 'M1.gm': 1e-4 }, 0.8, {
+      one({ gm_all: 1.3e-4 }, 0.8, {
+        equations: pushPull,
         params: [{ name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range: { min: 0.9 } }],
         imposed: { vdd: 0.8, in: 'V_in' },
       }),
     );
     expect(verdictOf(res)).toBe('non-compliant');
     expect(reason(res)).toMatch(
-      /^M1\.gm = 100 µS needs V_in = .* but its range starts at 0\.9 V\.$/,
+      /^gm_all = 130 µS needs V_in = .* but its range starts at 0\.9 V\.$/,
     );
   });
 
@@ -700,13 +749,14 @@ describe('an input that follows from another value to find', () => {
     expect(reason(res)).toBe('V(in) = M1.vgs = 0.643 V, but the supply vdd is 0.5 V.');
   });
 
-  it('is not known where the error of the table can bring a second solution into that range', () => {
+  it('is borderline where the error of the table can bring a second solution into that range', () => {
     // The other width is 47.8 µm on this table, and 46 µm on a finer one.
     const device = rough('dev');
     const lines = linesOfFile(wide(4.7e-5, 4.4617e9));
     const res = runConditions(lines, device, device.keys, () => device)[0].result!;
     expect(inputOf(res, 'V(in)')?.missed).toBe('max');
-    expect(verdictOf(res)).toBe('undetermined');
+    expect(verdictOf(res)).toBe('borderline');
+    expect(line(res)).toBe('no V(in) found between 0 V and 0.5 V, but the table error allows one');
   });
 });
 
@@ -792,8 +842,11 @@ describe('an input that is found together with other values', () => {
         ...unnamed,
         imposed: { vdd: 0.6, in: 'find' },
         elements: [{ name: 'RL', kind: 'R', between: ['vdd', 'out'], value: 1e3 }],
-        equations: [{ name: 'P', expr: 'M1.gds*1e6 + ((V(in) - 0.9)/0.02)^2' }],
-        required: { 'M1.gm': 2e-4, P },
+        equations: [
+          { name: 'P', expr: 'M1.gds*1e6 + ((V(in) - 0.9)/0.02)^2' },
+          { name: 'Q', expr: '2*M1.gm' },
+        ],
+        required: { Q: 4e-4, P },
         ...(supplies ? { supplies } : {}),
       };
       return verdictOf(runSheet(linesOfFile(file), real));

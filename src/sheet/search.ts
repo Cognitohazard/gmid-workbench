@@ -16,6 +16,7 @@ import {
   blockPath,
   childPath,
   failedParams,
+  gateId,
   SIMPLIFICATION_NAMES,
   firstSimplification,
   type StartRefusal,
@@ -24,9 +25,11 @@ import {
   type OtherSolutions,
   type PointsStanding,
   type RegionMiss,
+  type Limits,
   type SheetVar,
   type SourceRead,
   structureOrigin,
+  type TurnBetween,
 } from './types';
 import { circuitGraph } from './structure';
 import { partsOf, sheetOf } from './meaning';
@@ -116,7 +119,7 @@ import {
   type FoundRange,
   type NoRoom,
 } from './ranges';
-import { crossedParts, crosses, EQUAL_PARTS, equalPoints, FINEST } from './equalpoints';
+import { crossedParts, crosses, EQUAL_PARTS, equalPoints, FINEST, missOf } from './equalpoints';
 import { startAt, type PointVoltages, type StartIn } from './severalpoints';
 import type { Settings } from './settings';
 import { andList } from '../units';
@@ -612,7 +615,7 @@ function weakestBetween(
     const parts = points.map(partAt);
     const i = parts.indexOf(Math.max(...parts));
     if (parts[i] < 1 && parts[i] * BESIDE > 1)
-      closeIn(partAt, points[Math.max(i - 1, 0)], points[Math.min(i + 1, points.length - 1)]);
+      closeIn(partAt, points[Math.max(i - 1, 0)], points[Math.min(i + 1, points.length - 1)], 7, 1);
   }
   if (!weakest) return undefined;
   const { margin, at } = weakest;
@@ -627,12 +630,19 @@ function weakestBetween(
 /** The part of a stretch that is left where it is divided by the golden ratio. */
 const GOLDEN = (Math.sqrt(5) - 1) / 2;
 
-/** Reads `read` at points that close in on its highest value from `lo` to `hi`, until it reaches 1. The last ones are
- *  about a fiftieth of that stretch apart, where a smooth curve is within a thousandth of its highest value. */
-function closeIn(read: (x: number) => number, lo: number, hi: number): void {
+/** Reads `read` at points that close in on its highest value from `lo` to `hi`, in `steps` steps at most, until it
+ *  reaches `enough`. Gives the higher one of the last two. After 7 steps they are about a fiftieth of that stretch apart,
+ *  where a smooth curve is within a thousandth of its highest value. After 10 steps it is less than a hundredth. */
+function closeIn(
+  read: (x: number) => number,
+  lo: number,
+  hi: number,
+  steps: number,
+  enough: number,
+): { readonly x: number; readonly y: number } {
   const at = (x: number): { x: number; y: number } => ({ x, y: read(x) });
   let [low, high] = [at(hi - GOLDEN * (hi - lo)), at(lo + GOLDEN * (hi - lo))];
-  for (let i = 0; i < 7 && Math.max(low.y, high.y) < 1; i++)
+  for (let i = 0; i < steps && Math.max(low.y, high.y) < enough; i++)
     if (low.y >= high.y) {
       [hi, high] = [high.x, low];
       low = at(hi - GOLDEN * (hi - lo));
@@ -640,6 +650,7 @@ function closeIn(read: (x: number) => number, lo: number, hi: number): void {
       [lo, low] = [low.x, high];
       high = at(lo + GOLDEN * (hi - lo));
     }
+  return low.y >= high.y ? low : high;
 }
 
 /** One search on a shifted table, with the values before it found there. */
@@ -717,7 +728,13 @@ function missOnShifted(
  * search of the limit shows that it cannot, with the error of the tables too. An input that was not searched follows from
  * other values, so it has another voltage only where one of those has another solution.
  */
-function openInLimit(ctx: SolveContext, steps: Steps, id: string, wire: string): InLimit {
+function openInLimit(
+  ctx: SolveContext,
+  steps: Steps,
+  id: string,
+  wire: string,
+  limit: Limits,
+): InLimit {
   const untried = { names: [id] };
   const open = severalValues([id], { points: 1, untried, hasNumbers: true })[0].cause;
   const { levels, graph } = ctx.run.circuit;
@@ -730,28 +747,29 @@ function openInLimit(ctx: SolveContext, steps: Steps, id: string, wire: string):
   // A gate of a sized design stays at its voltage.
   const behind = searchedBehind(graph, [nodeId(wire)]);
   if (!behind.length) return {};
-  const range = ctx.unknowns.get(id)?.range.wiring?.range;
-  const searched = range ? { searched: range } : {};
+  const u = ctx.unknowns.get(id);
+  const searched = u?.range.wiring ? { searched: u.range.wiring.range } : {};
   const inside = ctx.insideLimit.get(id);
   if (inside) {
     const cause = withOthersTried(ctx, steps, inside);
     if (cause.kind === 'no-solution') return searched;
     if (isWithinTableError(cause)) return { open: cause };
   } else {
-    const place = steps.findIndex((names) => names.includes(id));
-    if (place >= 0 && ctx.several.get(steps[place][0])?.isOutside) {
-      const names = steps[place];
-      const none = noneTogether(
-        ctx,
-        names,
-        steps.slice(place + 1).flat(),
-        acceptedWith(ctx, names),
-      );
-      if (none.direction?.shown) return searched;
-      const members = names.map((name) => searchDataOf(ctx, ctx.unknowns.get(name)!, []));
-      const cause: Cause = { kind: 'no-point', data: { members, ...none } };
-      if (isWithinTableError(cause)) return { open: cause };
-    } else if (areTried(ctx, steps, behind)) return searched;
+    const isBehind = (name: string): boolean => name === id || behind.includes(name);
+    const place = steps.reduce((last, of, i) => (of.some(isBehind) ? i : last), -1);
+    const names = steps[place] ?? [];
+    const isGroup = ctx.several.get(names[0])?.isOutside;
+    if (!isGroup && areTried(ctx, steps, behind)) return searched;
+    if (!names.length) return { open };
+    const ranges = acceptedWith(ctx, names);
+    // A voltage that follows from the values found together is asked for beside them.
+    const also = u ? {} : { also: new Map([[nodeId(wire), limit]]) };
+    const later = steps.slice(place + 1).flat();
+    const none = noneTogether(ctx, names, later, { ...ranges, ...also });
+    if (none.direction?.shown) return searched;
+    const members = names.map((name) => searchDataOf(ctx, ctx.unknowns.get(name)!, []));
+    const cause: Cause = { kind: 'no-point', data: { members, ...none } };
+    if (isWithinTableError(cause)) return u ? { open: cause } : { open, isNear: true };
   }
   return { open };
 }
@@ -2723,12 +2741,18 @@ export interface Solution {
   /** The value that a search found, by the path of its param. */
   valueOf(param: string): number | undefined;
   /** Each part of a range in which a search could have landed on another value, with every other search where
-   *  it landed: of the searches that come after that of `after`, or of all. It reads the ends of the equal
+   *  it landed: of the searches that come after that of `after`, or of all. The gate voltages of other transistors
+   *  that have what a line states come before these (gateId). It reads the ends of the equal
    *  parts of each range (equalPoints). Of two values that are found together, it changes the outer one. A
    *  search that another one repeats, or that finds its value in a larger group, has none. */
   otherParts(after?: string): readonly StartIn[];
+  /** Whether another transistor has what a line states. */
+  readonly hasOtherGates: boolean;
   /** The same solution, with the other values of its searches. */
   withOthers(others: OtherSolutions): Solution;
+  /** What lies between the value that a search found, or the gate voltage of a transistor (gateId), and `other`, with
+   *  the gm/ID of `devices` there. Undefined where the relation holds or has no number on the way. */
+  between(param: string, other: number, devices: readonly string[]): TurnBetween | undefined;
   /** The range read for each solved param, by path (rangesOfTree). */
   readonly ranges: ReadonlyMap<string, FoundRange>;
   /** Each solved param that has a value, with its range where some typed values have the numbers `typed`. A design
@@ -2960,11 +2984,24 @@ export function solveTree(run: Run): Solution {
       marginOfDirection: (...of) => marginOfDirection(on, ...of),
       openInLimit: (...of) => openInLimit(on, steps, ...of),
     });
+    const gates = new Map(
+      [...at.sized].map(
+        ([
+          level,
+          {
+            report: { ok, vgs },
+          },
+        ]) => [gateId(level), ok ? vgs : undefined],
+      ),
+    );
     return {
       report,
-      valueOf: (param) => solvedAt(at, { id: param }),
-      otherParts: (after) => otherParts(on, steps, after),
+      valueOf: (param) => solvedAt(at, { id: param }) ?? gates.get(param),
+      otherParts: (after) => [...otherGates(ctx, at, after), ...otherParts(on, steps, after)],
+      hasOtherGates: otherGates(ctx, at).length > 0,
       withOthers: (others) => solutionOf({ ...on, others }, at),
+      between: (param, other, devices) =>
+        betweenIn({ ...on, at: { ...on.at } }, at, param, other, devices),
       ranges: ctx.ranges,
       foundAt: (typed) => {
         const { circuit, imposed = {} } = run;
@@ -3000,6 +3037,22 @@ export function solveTree(run: Run): Solution {
   return solutionOf(ctx);
 }
 
+/** The gate voltages of the other transistors that have what a line states, in the order in which the transistors are
+ *  calculated: of those after that of `after`, or of all. A transistor that has no size, because a search failed, has
+ *  those of a trial, because the search can find a value with another one of them. */
+function otherGates(ctx: SolveContext, { sized }: Pass, after?: string): StartIn[] {
+  const all = [...sized].map(([level, { report, others }]) => ({
+    id: gateId(level),
+    gates: (report.ok ? others : ctx.last.others?.get(level))?.gates ?? [],
+  }));
+  const from = all.findIndex(({ id }) => id === after);
+  // The searches come after the transistors.
+  if (after !== undefined && from < 0) return [];
+  return all
+    .slice(from + 1)
+    .flatMap(({ id, gates }) => gates.map((v) => new Map([[id, [v, v] as const]])));
+}
+
 /** Where the searches of a solved circuit could have landed on other values (Solution.otherParts). A voltage that
  *  follows from known sizes has no other one, because its search tried every value (findFromSizes). */
 function otherParts(solved: SolveContext, steps: Steps, after?: string): StartIn[] {
@@ -3029,6 +3082,48 @@ function otherParts(solved: SolveContext, steps: Steps, after?: string): StartIn
       .filter(([lo, hi]) => x < lo || x > hi)
       .map((at) => new Map([[u.id, at]]));
   });
+}
+
+/** The point where the relation of `s` is the furthest from its target between two of its solutions. There is none where
+ *  another solution lies between them. */
+function furthestBetween(s: Searcher, a: number, b: number): Probe | undefined {
+  let first: Probe | undefined;
+  const missAt = (x: number): number => {
+    const p = s.probe(x);
+    first ??= p;
+    return p?.g && first && !crosses(first, p) ? missOf(p) : Infinity;
+  };
+  const { x, y } = closeIn(missAt, Math.min(a, b), Math.max(a, b), 10, Infinity);
+  return y < Infinity ? s.probe(x) : undefined;
+}
+
+/** What lies between two solutions of a circuit that differ in `param` (Solution.between). */
+function betweenIn(
+  ctx: SolveContext,
+  { sized }: Pass,
+  param: string,
+  other: number,
+  devices: readonly string[],
+): TurnBetween | undefined {
+  for (const [level, { report, others }] of sized) {
+    if (gateId(level) !== param) continue;
+    const turn = others?.between([report.vgs, other]);
+    return turn && { ...turn, gmId: { [level.slice(0, -PATH_SEP.length)]: turn.gmId } };
+  }
+  const u = ctx.unknowns.get(param);
+  const turn = u && furthestBetween(searcher(ctx, u, []), ctx.at[param], other);
+  if (turn?.lhs === undefined || turn.rhs === undefined) return undefined;
+  const at = turn.pass.sized;
+  return {
+    value: turn.lhs,
+    isHigher: turn.lhs > turn.rhs,
+    gmId: Object.fromEntries(
+      devices.flatMap((d) => {
+        const gmId = at.get(d + PATH_SEP)?.quantities?.gm_id;
+        return gmId === undefined ? [] : [[d, gmId]];
+      }),
+    ),
+  };
 }
 
 /** Every solved param of a circuit, also those whose relation gives them. */

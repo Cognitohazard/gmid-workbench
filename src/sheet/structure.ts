@@ -18,10 +18,23 @@
 // order is the sheet's. Pure; zero DOM.
 
 import { nodeCapacitanceName, nodeOfName, nodeVoltageName } from '../expr';
-import { BINDABLE, EXTENSIVE, OP_SELECTORS } from '../device';
+import { widthInvariant } from '../derive';
 import { FINGERS } from '../namespace';
-import { GROUND, structureOrigin, type SheetVar, type StructureAssumption } from './types';
-import { flowsEitherWay, isOpenLine, type LinedSheet, type TransistorLine } from './lines';
+import {
+  GROUND,
+  isNeeded,
+  structureOrigin,
+  type SheetVar,
+  type StructureAssumption,
+} from './types';
+import {
+  flowsEitherWay,
+  isOpenLine,
+  lineSizedFrom,
+  statedCurrent,
+  type LinedSheet,
+  type TransistorLine,
+} from './lines';
 import { capacitanceOn } from '../smallsignal/terms';
 import type { NodePart } from './capacitance';
 import { componentId, currentLaws, type CurrentStatement, type SizedLine } from './currents';
@@ -33,6 +46,7 @@ import {
   prefixAt,
   sizedAt,
   type FlatCircuit,
+  type FlatDevice,
   type FlatElement,
 } from './flat';
 import { formsOf, signsOf, typedOf } from './forms';
@@ -73,7 +87,6 @@ import {
 } from './voltages';
 import {
   type UnknownKind,
-  widthInvariant,
   type Level,
   SIZED_META,
   COORDINATES,
@@ -120,9 +133,6 @@ export interface StructureOptions extends TableNames {
   /** The resistors of 0 Ω of each level (Level.wires). */
   wires?: (path: string) => ReadonlySet<string> | undefined;
 }
-
-const SELECTORS: ReadonlySet<string> = new Set(OP_SELECTORS);
-const EXTENSIVES: ReadonlySet<string> = new Set(EXTENSIVE);
 
 class Builder {
   readonly unknowns = new Map<string, StructureUnknown>();
@@ -324,9 +334,7 @@ function stated(b: Builder, lv: Level, from: TransistorLine, wired?: Wired): Siz
     b.relation(`g:${P}${k}`, 'given', P, `${P}${k}`, b.device(lv, k), how);
   for (const q of COORDINATES) b.device(lv, q);
 
-  const bound = (BINDABLE as readonly string[]).filter(
-    (k) => states[k] !== undefined && !(k === 'id' && wired?.isByVoltages),
-  );
+  const bound = lineSizedFrom(line).filter((k) => !(k === 'id' && wired?.isByVoltages));
   say('L', given('L'));
   // What gives the current of a transistor on the netlist is chosen with the node voltages (nodes).
   for (const k of bound) if (k !== 'id' || !wired) say(k, given(k));
@@ -344,10 +352,9 @@ function stated(b: Builder, lv: Level, from: TransistorLine, wired?: Wired): Siz
   };
 }
 
-/** Whether a needed gm sets the current or the gm/ID of a transistor: nothing states its width, or the gm that
- *  gives its current already. */
-export const isSetByGm = ({ states, placed }: TransistorLine): boolean =>
-  !states.W && !states.gm && placed === undefined;
+/** Whether two quantities set a transistor, and `q` is neither of them. */
+const isSetWithout = (q: string, bound: readonly string[]): boolean =>
+  bound.length === 2 && !bound.includes(q);
 
 /** The level whose names the line of a transistor uses for a quantity. */
 const levelOfGiven = (b: Builder, lv: Level, { states }: TransistorLine, k: string): Level =>
@@ -362,7 +369,7 @@ const typedIn = (b: Builder, lv: Level, line: TransistorLine, k: string): Bound 
  *  width and its current. */
 function placingOf(line: TransistorLine): SizedLine['placed'] {
   const { states } = line;
-  if (states.W === undefined || OP_SELECTORS.some((k) => states[k] !== undefined)) return 'point';
+  if (states.W === undefined || lineSizedFrom(line).some(widthInvariant)) return 'point';
   return isOpenLine(line) ? 'open' : states.id !== undefined ? 'size' : 'point';
 }
 
@@ -382,13 +389,8 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
   const say = (q: string, reads: readonly string[]): void =>
     void out.push(relationOf(`t:${P}${q}`, 'table', P, `${P}${q}`, d(q), reads));
   const typed = new Set(bound);
-  const selector = bound.find((k) => SELECTORS.has(k));
-  const placers =
-    placed === 'size'
-      ? ['id_w']
-      : selector !== undefined
-        ? [selector]
-        : bound.filter((k) => EXTENSIVES.has(k));
+  const selector = bound.find(widthInvariant);
+  const placers = placed === 'size' ? ['id_w'] : selector !== undefined ? [selector] : bound;
   // A diode-connected device is read on the table's vds = vgs diagonal, folded before sizing:
   // its quantities read the gate voltage and the body bias, and the diode relation sets the
   // drain from the gate. Reading the drain too would draw a loop the fold does not have. Under
@@ -408,7 +410,7 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
   if (byCircuit && selector === undefined && isByGm)
     say('vgs', [...bias, ...[...placers, 'id'].map(d)]);
   const extensive =
-    bound.find((k) => k !== 'W' && EXTENSIVES.has(k)) ?? (byCircuit ? 'id' : undefined);
+    bound.find((k) => k !== 'W' && !widthInvariant(k)) ?? (byCircuit ? 'id' : undefined);
   if (!typed.has('W') || placed === 'open')
     say('W', [d('vgs'), ...bias, ...(extensive === undefined ? [] : [d(extensive)])]);
   // Every other quantity read, and the current whether or not something reads it: the point
@@ -555,7 +557,8 @@ function netlistOf(b: Builder, relations: Relations): Netlist {
       line.bothWays && line.states.W && held.has(on.g) ? [at] : [],
     ),
   );
-  for (const { at, line, name } of flat.devices) {
+  for (const device of flat.devices) {
+    const { at, line, name } = device;
     const [id, W, density] = ['id', 'W', 'id_w'].map((q) => {
       ids.set(`${prefixAt(at)}${q}`, `d:${at.path}${q}`);
       return `d:${at.path}${q}`;
@@ -563,14 +566,14 @@ function netlistOf(b: Builder, relations: Relations): Netlist {
     if (!signs.has(at) || b.opts.refused) continue;
     const isByVoltages = byVoltages.has(at);
     const isOpen = isOpenLine(line) || isByVoltages;
-    const [current, width] = [line.states.id?.expr, line.states.W?.expr];
-    const [idAt, widthAt] = [levelOfGiven(b, at, line, 'id'), levelOfGiven(b, at, line, 'W')];
-    if (current !== undefined)
-      currents.push({
-        id,
-        label: name,
-        expr: { src: current, at: idAt },
-      });
+    const [current, width] = [statedCurrent(line), line.states.W?.expr];
+    const widthAt = levelOfGiven(b, at, line, 'W');
+    if (current) {
+      const idAt = b.levelAt(current.at ?? at.path) ?? at;
+      const product = ratioOf(b, sym, device, idAt);
+      const expr = { src: current.expr, at: idAt };
+      currents.push({ id, label: name, expr, ...(product && { product }) });
+    }
     const form =
       width === undefined
         ? {}
@@ -585,7 +588,7 @@ function netlistOf(b: Builder, relations: Relations): Netlist {
       placed: isByVoltages ? 'point' : placingOf(line),
       isAsked: isOpen,
       isEitherWay: flowsEitherWay(line),
-      isScaled: isOpen && BINDABLE.some((k) => k !== 'id' && EXTENSIVES.has(k) && line.states[k]),
+      isScaled: isOpen && lineSizedFrom(line).some((k) => k !== 'id' && !widthInvariant(k)),
       ...form,
     });
   }
@@ -621,6 +624,27 @@ function netlistOf(b: Builder, relations: Relations): Netlist {
   return withOneHalf({ ...all, ...openOf(b, relations, all, flat) }, flat);
 }
 
+/** What the gm and the gm/ID of a transistor say of its current, as a product. Where Kirchhoff's current law gives the
+ *  current, this gives a gm/ID to find. */
+function ratioOf(
+  b: Builder,
+  sym: Netlist['sym'],
+  { at, line: { states } }: FlatDevice,
+  lv: Level,
+): EqualStatement | undefined {
+  const { id: typed, gm, gm_id } = states;
+  const own = `${prefixAt(at)}id`;
+  const form = !typed && gm_id && mul(atomPoly(own), sym.srcIn(gm_id.expr, lv, false));
+  if (!form || !gm) return undefined;
+  const point = b.bound(lv, gm_id.expr, false);
+  const binds = { ...point.binds, [own]: `d:${at.path}id` };
+  return {
+    sides: [{ ...point, expr: `(${point.expr})*${own}`, binds }, b.bound(lv, gm.expr, false)],
+    form: add(form, sym.srcIn(gm.expr, lv, false), -1),
+    law: quantityLaw(`d:${at.path}gm`, gm.expr, lv.path),
+  };
+}
+
 /** What a sheet leaves to the choice, with what it requires as statements beside the others. */
 function openOf(
   b: Builder,
@@ -639,13 +663,9 @@ function openOf(
     const label = place.name;
     const voltage = voltageIn(form, ids);
     const said_ = voltage && saidOf(voltage, [left, right], ids);
-    const current = [x, y].findIndex((s, i) =>
-      /^d:.*id$/.test([left, right][i].binds[s.expr.trim()]),
-    );
-    const [gm] = [x, y].flatMap((s, i) => {
-      const id = [left, right][i].binds[s.expr.trim()];
-      const of = flat.devices.find(({ at }) => `d:${at.path}gm` === id);
-      return of && isSetByGm(of.line) ? [{ ...of, name: s.expr.trim(), is: [y, x][i] }] : [];
+    const current = [x, y].findIndex((s, i) => {
+      const { kind, name } = partsOf([left, right][i].binds[s.expr.trim()] ?? '');
+      return kind === 'device' && name === 'id';
     });
     if (voltage && said_) {
       const { a, b: low, form } = voltage;
@@ -669,28 +689,6 @@ function openOf(
         id: own.binds[own.expr.trim()],
         label,
         expr: { src, at },
-      });
-    } else if (gm) {
-      // A gm gives the current at a known gm/ID, or the gm/ID at a known current.
-      const { at, line, name, is } = gm;
-      const src = `(${is.expr})/(${name}_id)`;
-      b.bound(is.lv, src, true);
-      const said = line.states.gm_id?.expr;
-      const point =
-        said === undefined
-          ? sym.srcIn(`${name}_id`, is.lv)
-          : sym.srcIn(said, levelOfGiven(b, at, line, 'gm_id'), false);
-      const product = mul(atomPoly(`${prefixAt(at)}id`), point);
-      const law = lineLaw(left.expr, right.expr, x.at);
-      required.currents.push({
-        id: `d:${at.path}id`,
-        label,
-        expr: { src, at: is.lv },
-        gm: {
-          sides: [left, right],
-          form: product ? add(product, sym.srcIn(is.expr, is.lv), -1) : form,
-          law,
-        },
       });
     } else equal.push({ sides: [left, right], form, law: lineLaw(left.expr, right.expr, x.at) });
   }
@@ -749,7 +747,9 @@ function placesIn(
       of: [componentId(e), nodeId(e.from), nodeId(e.to)],
     })),
     ...statements.flatMap(({ id, reads, form, at }) => {
-      const says = `${at?.list} ${at?.key ?? ''}`;
+      // A quantity that the design has to reach is one wherever it stands.
+      const isNeed = at?.list === 'transistors' && isNeeded(at.key ?? '');
+      const says = isNeed ? 'required ' : `${at?.list} ${at?.key ?? ''}`;
       const terms = form ? [...form].flatMap(([key, c]) => factorsOf(key).map((f) => [f, c])) : [];
       const all = (terms.length ? terms : reads.map((x) => [x, ''])) as [string, unknown][];
       return all.flatMap(([x, c]) =>
@@ -838,12 +838,18 @@ function nodes(
       ? [[id, typedIn(b, lv, line, 'id')]]
       : [];
   });
+  // Two other quantities set these transistors on their tables. Each current is then a value of its own, which the
+  // table has to give too.
+  const isSet = new Set(
+    sizings.flatMap(({ lv, bound }) => (isSetWithout('id', bound) ? [`d:${lv.path}id`] : [])),
+  );
   for (const [id, how] of [...plan.currents, ...waiting]) {
     const { kind, path, name } = partsOf(id);
     if (kind === 'component') component(id, boundOf(how));
     else {
       b.device(b.levelAt(path)!, name);
-      b.relation(`g:${path}${name}`, 'given', path, `${path}${name}`, id, boundOf(how));
+      const as = isSet.has(id) ? 'value' : 'given';
+      b.relation(`g:${path}${name}`, as, path, `${path}${name}`, id, boundOf(how));
     }
   }
   for (const [id, how] of plan.shares) {

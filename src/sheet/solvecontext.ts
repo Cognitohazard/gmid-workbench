@@ -33,11 +33,13 @@ import type { Range, Span } from './span';
 import type { Part } from './stretches';
 import type { FoundRange } from './ranges';
 import type { PointVoltages, StartIn } from './severalpoints';
+import type { Sized } from './transistor';
 import type { FoundTogether } from './together';
 
 /** What a caller asks of the solve of a sheet. */
 export interface SolveOptions {
-  /** Where the run starts: the part of its range that the search of a param reads, by the param's path. Voltages
+  /** Where the run starts: the part of its range that the search of a param reads, by the param's path. For a
+   *  transistor, it is the gate voltage that it is taken near (gateId). Voltages
    *  that follow from known sizes are found together, and their ranges say which operating point is meant. A run
    *  that is given one looks for no other solution (chosenSolution). */
   parts?: StartIn;
@@ -195,7 +197,11 @@ export interface SolveContext extends Standing {
   readonly sheets: ReadonlyMap<string, OpenSheet>;
   calc: Calculation;
   /** The last calculation, which the next one starts from. Shared by the copies of one solve. */
-  readonly last: { pass?: Pass };
+  readonly last: {
+    pass?: Pass;
+    /** What the first calculation that had several transistors for a line gave of the others, by its level. */
+    others?: Map<string, NonNullable<Sized['others']>>;
+  };
   /** The evaluations left: one for each calculation of the circuit. */
   readonly budget: { left: number };
   /** Every param of the tree that is searched. */
@@ -260,15 +266,18 @@ export interface SolveContext extends Standing {
 /** The circuit of a run ready to be calculated: what the run holds, what the structure gate withholds
  *  and the params not found. */
 export function calculationOf(
-  { asked, circuit, gates, imposed }: Run,
+  { asked, circuit, gates, imposed, options }: Run,
   unfound: Iterable<string>,
 ): Calculation {
+  const { near, parts } = options;
+  const middles = [...(parts ?? [])].map(([id, [low, high]]) => [id, (low + high) / 2] as const);
   const unresolved = asked.resolveDevice?.ownDevice;
   return new Calculation(circuit, {
     withheld: new Set([...gates.withheld.keys(), ...[...unfound].map((id) => `p:${id}`)]),
     loops: gates.loops,
     exchanged: gates.exchanged,
     ...(imposed ? { imposed } : {}),
+    gates: { ...near, ...Object.fromEntries(middles) },
     ...(unresolved ? { unresolved } : {}),
   });
 }
@@ -279,7 +288,13 @@ export function evaluate(ctx: SolveContext, at: Readonly<Record<string, number>>
   ctx.budget.left--;
   const trial: Record<string, number> = {};
   for (const [id, x] of Object.entries(at)) if (!ctx.unfound.has(id)) trial[id] = x;
-  return (ctx.last.pass = ctx.calc.run(trial, ctx.last.pass));
+  const pass = (ctx.last.pass = ctx.calc.run(trial, ctx.last.pass));
+  for (const [level, { others }] of pass.sized) {
+    if (!others) continue;
+    const seen = (ctx.last.others ??= new Map());
+    if (!seen.has(level)) seen.set(level, others);
+  }
+  return pass;
 }
 
 /** `lhs - rhs` of an unknown's relation in a calculation; undefined when either side gives no finite

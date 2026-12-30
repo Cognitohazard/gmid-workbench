@@ -208,7 +208,7 @@ test('a typed value within the table error at another point leaves the verdict b
   await design.getByRole('button', { name: /^all conditions/ }).click();
   const rows = design.locator('[data-corner-row]');
   await expect(rows.first()).toContainText(
-    /gm\/ID of M6 11\.99 \/ typed 12 at another of 3 operating points/,
+    /gm\/ID of M6 11\.99\s\/\styped 12 at another of 3 operating points/,
   );
 });
 

@@ -170,6 +170,30 @@ describe('a statement that is one too many', () => {
     expect(conflict.slice(0, 2).sort()).toEqual(['transistors/ldr/W', 'transistors/ldr/gm_id']);
   });
 
+  it('is a quantity that follows from two others by its definition, also from names and equations', () => {
+    const value = (name: string, by: object): object => ({ name, owner: 'choice', ...by });
+    const one = (states: object, required = {}): object => ({
+      formatVersion: 3,
+      title: 'one transistor',
+      params: [
+        ...[value('L_1', { unit: 'm', value: FIND }), value('g_o', { unit: 'S', value: 2e-6 })],
+        value('gain', { unit: 'V/V', value: 100 }),
+      ],
+      equations: [{ name: 'g_m', expr: 'gain*g_o', unit: 'S' }],
+      transistors: [{ ...wired('M1', 'n', 'd g gnd gnd'), L: 'L_1', ...states }],
+      imposed: { d: 0.9, g: FIND },
+      required,
+    });
+    const said = (file: object): string[][] => countOf(file).tooMany.map((x) => x.sort());
+    const all = ['gds', 'gm', 'gm_gds'].map((q) => `transistors/M1/${q}`);
+    expect(said(one({ gm: 2e-4, gds: 2e-6, gm_gds: 100 }))).toEqual([all]);
+    expect(said(one({ gm: 'g_m', gds: 'g_o', gm_gds: 'gain' }))).toEqual([all]);
+    expect(said(one({ gm: 2e-4, gds: 2e-6 }, { 'M1.gm_gds': 100 }))).toEqual([all]);
+    // The gm/ID has no part in it.
+    expect(said(one({ gm: 2e-4, gds: 2e-6, gm_gds: 100, gm_id: 10 }))).toContainEqual(all);
+    expect(countOf(one({ gm: 2e-4, id: 2e-5, gm_gds: 60 }))).toEqual(RIGHT);
+  });
+
   it('is a typed current first, and the statement that changed last before any other', () => {
     const file = withKeys(ota, 'transistors', 'in', { id: 1e-5 });
     expect(countOf(file).tooMany.map(([first]) => first)).toEqual(['transistors/in/id']);
@@ -179,7 +203,7 @@ describe('a statement that is one too many', () => {
 
   it('is a required gm before the voltage that the feedback loop holds', () => {
     const file = { ...ota, required: { ...ota.required, 'in.gm': 1e-3 } } as FileSheet;
-    expect(countOf(file).tooMany.map(([first]) => first)).toEqual(['required/in.gm']);
+    expect(countOf(file).tooMany.map(([first]) => first)).toEqual(['transistors/in/gm']);
   });
 
   it('is a size before the mean of two outputs that one loop holds', () => {
@@ -539,7 +563,8 @@ describe('a small circuit with a typed current', () => {
     expect(countOf({ ...file, required: { 'V(s)': 0.6 } })).toEqual(RIGHT);
     for (const left of ['V(g1) - V(s)', 'm1.vgs', 'm1.vds', 'm1.vsb']) {
       const required = { [left]: 0.6 };
-      const given = { 'imposed/s': [`required/${left}`] };
+      const by = left === 'm1.vgs' ? 'transistors/m1/vgs' : `required/${left}`;
+      const given = { 'imposed/s': [by] };
       expect(countOf({ ...file, required }), left).toEqual({ ...RIGHT, given });
       const imposed = { ...file.imposed, s: FIND };
       expect(countOf({ ...file, imposed, required }), left).toEqual(RIGHT);
@@ -612,10 +637,10 @@ describe('a value that the tool finds', () => {
   };
   const range = { min: 1e-6, max: 1e-4 };
 
-  it('is set by a requirement first, and then by what a transistor states', () => {
+  it('is set by a gm that the design must reach first, and then by what a transistor states', () => {
     const file = withKeys(ota, 'params', 'I_tail', { value: FIND, range });
     const required = { ...file.required, 'in.gm': 1e-3 };
-    expect(foundIn({ ...file, required })).toEqual({ 'params/I_tail/value': 'required/in.gm' });
+    expect(foundIn({ ...file, required })).toEqual({ 'params/I_tail/value': 'transistors/in/gm' });
     const gate = circuit({}, [['m1', 'vdd', 'g1', 'gnd', POINT]]) as unknown as FileSheet;
     expect(foundIn(gate)).toEqual({ 'imposed/g1': 'transistors/m1/gm_id' });
   });

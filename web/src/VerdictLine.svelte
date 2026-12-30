@@ -29,7 +29,7 @@
   import { FEEDBACK_LINK } from './hints';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import { escapeHtml } from './labels';
-  import MissValues from './MissValues.svelte';
+  import BriefValues from './BriefValues.svelte';
   import OpenItems from './OpenItems.svelte';
   import OperatingPoints from './OperatingPoints.svelte';
   import { marksIn, itemKey, keyOf, type ResultWords } from './resultWords.svelte';
@@ -89,7 +89,7 @@
   const { openItems, isClosed, isUnanswered } = $derived(calculation);
   const { sheetVerdict, isComparing, badgeVerdict, shownVerdict } = $derived(calculation);
   const { missingDevices, missingTypes, unchosenTypes, toCorrect } = $derived(tables);
-  const { lineAt, atPoint, worstAt, withinAt, ofWidth } = $derived(words);
+  const { lineAt, atPoint, worstAt, withinAt, ofWidth, briefOfMiss } = $derived(words);
   const { missed } = $derived(words);
   /** Where the line gives a miss of another operating point, with the voltage that names it. */
   const otherAt = $derived(verdict.byValues && missed[0]?.otherPoint ? lineAt(missed[0].at) : null);
@@ -170,10 +170,11 @@
     {@const [first, second] = missed}
     <span class="lv" data-missed={keyOf(first.ref)}
       >{#if first.fails}{@render missGlyph(lineMarks(first))}{/if}
-      <MissValues
-        miss={first}
+      <BriefValues
+        brief={briefOfMiss(first, ofWidth(keyOf(first.ref)) ? undefined : lineAt(first.at))}
+        check={keyOf(first.ref)}
         marks={lineMarks(first)}
-        at={ofWidth(keyOf(first.ref)) ? undefined : lineAt(first.at)}
+        isAdvisory={!first.critical}
         {words}
         {links}
       /></span
