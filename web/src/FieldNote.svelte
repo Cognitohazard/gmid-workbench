@@ -57,6 +57,7 @@
   .note {
     font: var(--t-note);
     color: var(--muted);
+    white-space: normal;
   }
   button {
     padding: 0;

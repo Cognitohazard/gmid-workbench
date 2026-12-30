@@ -1380,9 +1380,6 @@
     margin-right: var(--s-3);
     white-space: nowrap;
   }
-  .param :global([data-note]) {
-    white-space: normal;
-  }
   .fieldcell {
     display: inline-flex;
     flex-direction: column;
