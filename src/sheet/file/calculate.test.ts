@@ -288,7 +288,7 @@ describe('the length of a transistor that follows from another one', () => {
       title: 'three',
       ports: ['vdd'],
       imposed: { vdd: 1.5 },
-      transistors: [diode('M3', 'z', 'M2.L'), diode('M2', 'y', '1.5*M1.L'), diode('M1', 'x', L)],
+      transistors: [diode('M3', 'z', 'M2.L'), diode('M2', 'y', '2*M1.L'), diode('M1', 'x', L)],
       elements: ['x', 'y', 'z'].map((node) => ({
         ...{ name: `I_${node}`, kind: 'I', between: ['vdd', node], value: 1e-5 },
       })),
@@ -304,17 +304,17 @@ describe('the length of a transistor that follows from another one', () => {
 
   it('is tied through a second transistor, with a factor', () => {
     const { l2, l3 } = three(4e-7);
-    expect(l2).toBeCloseTo(6e-7, 15);
+    expect(l2).toBeCloseTo(8e-7, 15);
     expect(l3).toBe(l2);
   });
 
   it('is found from a required gain, and from a required length', () => {
     const find: FileParam[] = [{ name: 'l', owner: 'choice', value: 'find', unit: 'm' }];
-    const { gain, l1 } = three(4e-7);
+    const { gain } = three(1e-6);
     const byGain = three('l', { params: find, required: { 'M1.gm/M1.gds': gain } });
-    expect(byGain.l1 / l1).toBeCloseTo(1, 6);
-    const byLength = three('l', { params: find, required: { 'M3.L': 6e-7 } });
-    expect(byLength.l1 / l1).toBeCloseTo(1, 6);
+    expect(byGain.l1).toBe(1e-6);
+    const byLength = three('l', { params: find, required: { 'M3.L': 2e-6 } });
+    expect(byLength.l1).toBe(1e-6);
   });
 });
 

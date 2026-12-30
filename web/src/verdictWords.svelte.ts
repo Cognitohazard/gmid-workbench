@@ -27,6 +27,7 @@ import {
   nearestLines,
   findingsOf,
   findingLines,
+  missedTarget,
   judgedLines,
   chooseHint,
   unknownName,
@@ -35,6 +36,7 @@ import {
   type CompliancePoint,
   type ItemRef,
   type Line,
+  type Verdict,
 } from '@gmid/mostab-core';
 import type { Calculation } from './calculationHost.svelte';
 import { closedIn, decidesVerdict } from './designresults';
@@ -159,8 +161,11 @@ export function verdictWords(o: {
       ];
     }
     const { items, rangeEnds } = homeRun?.result ?? {};
+    const untold = untoldAtField(tables.promptedVerdict(shownVerdict));
+    // The line names the field of such a number, and the message there gives the reason.
+    const isTold = (f: Verdict['failed'][number]): boolean => !!openItems && !!missedTarget(f);
     const reasons = reasonOf(
-      untoldAtField(tables.promptedVerdict(shownVerdict)),
+      untold && { ...untold, failed: untold.failed.filter((f) => !isTold(f)) },
       items,
       rangeEnds,
       byValues ? saidByLine : undefined,

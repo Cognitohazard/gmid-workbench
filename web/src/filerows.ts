@@ -14,6 +14,7 @@ import {
   structureMessage,
   type CurrentPath,
   type DirectionNote,
+  type ExactTarget,
   type FingerAsked,
   type LengthBetween,
   type Mistake,
@@ -43,7 +44,15 @@ import {
   isFingerOpen,
   type FingerView,
 } from './fingerrows';
-import { escapeHtml, htmlPlain, nodeName, qLabel, quantityWords, voltageHtml } from './labels';
+import {
+  escapeHtml,
+  htmlPlain,
+  nodeName,
+  qLabel,
+  quantityWords,
+  stepsHtml,
+  voltageHtml,
+} from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import {
   authorNotesOf,
@@ -456,6 +465,8 @@ export interface Known {
   readonly columnsOf?: sheetFile.ColumnsOf;
   /** The typed values that the calculation found outside a table. */
   readonly outside?: readonly TypedOutside[];
+  /** The typed numbers that no stored length gives exactly. */
+  readonly unmet?: readonly ExactTarget[];
   /** The lengths that a table doesn't store. */
   readonly lengths?: LengthsRead;
   /** The nodes that only switches which are off reach. */
@@ -549,6 +560,7 @@ export function fileRows(
     outside: outsideTable = [],
     lengths,
     held = [],
+    unmet = [],
     directions = [],
     fingers = [],
   }: Known = {},
@@ -696,6 +708,7 @@ export function fileRows(
     count,
     (view) => (limits.includes(view.id) ? undefined : reader.mistakeAt(view.path)),
     outsideTable,
+    unmet,
     fingers,
   );
   const expressions = [
@@ -1207,6 +1220,7 @@ function corrections(
   { tooMany, unread }: StatementCount,
   mistakeAt: (view: FieldView) => Mistake | undefined,
   outside: readonly TypedOutside[],
+  unmet: readonly ExactTarget[],
   fingers: readonly FingerAsked[],
 ): Pick<FileRows, 'toCorrect' | 'messages'> {
   const messages = new Map<string, Message>();
@@ -1319,6 +1333,22 @@ function corrections(
             },
           ]
         : [],
+    });
+  }
+  for (const { name, value, text } of unmet) {
+    const path = sheetFile.fieldPath(pair.sheet, name);
+    const view = path && fields.at(path);
+    if (!view || at(file, path) !== value) continue;
+    // The row of a transistor has its name already.
+    const isOwn = path[0] === 'transistors';
+    add(itemFor(file, view), {
+      html: isOwn ? stepsHtml(String(path[2]), text) : stepsHtml(name, text, limitedHtml),
+      fixes: [
+        {
+          html: `require at least ${escapeHtml(text)}`,
+          change: () => sheetFile.requireAtLeast(pair, name),
+        },
+      ],
     });
   }
   return { toCorrect, messages };

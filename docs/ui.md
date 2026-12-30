@@ -1074,6 +1074,15 @@ transistor keeps a quantity that the sheet gives already, with the same reason.
 A range is also to correct when it can't be right. The message is `The lowest value is above the
 highest.`, or it names a design point that is not in the range, as in `1.8 V is outside this range.`
 
+**A number that no stored length gives exactly is to correct.** An example is a gm/gds of 60 while L is open. The
+message under the row and its button are those of the sizing tool in the Viewer, `A found L comes in steps, so gm/gds
+can't be exactly 60.` and `require at least 60` (`stepsText`). These rules hold:
+
+- The button takes the number out of its field and adds it under `Requirements` as a critical limit. The search then
+  finds [the shortest length](#a-length-found-from-the-requirements) that meets it. One `Undo` takes both back.
+- The line under the title names the field and has no `why`, because the message gives the reason.
+- A target that is a name and not a number has no button. The line under the title then gives the reason.
+
 **A length that the table doesn't store gives a note and no mistake.** The numbers there are estimates
 between two stored lengths, so the designer should know it. The note stands under the row in the warning
 colour, for example `300 nm is not in the table, so its values are estimated.` (`lengthnote.ts`). It

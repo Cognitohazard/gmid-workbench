@@ -89,20 +89,23 @@ const amplifier = (
 
 describe('a length that depends on the voltages of the circuit', () => {
   it('is found with them', () => {
-    const r = sheet(stage, 'M1.gm/M1.gds', 30);
+    const typed = sheet(stage, 'M1.gm/M1.gds', 0, 1e-6);
+    const r = sheet(stage, 'M1.gm/M1.gds', typed.values.got);
     expect(r.verdict?.verdict).toBe('compliant');
-    const typed = sheet(stage, 'M1.gm/M1.gds', 30, r.values.L1);
-    expect(typed.values.got).toBeCloseTo(30, 6);
+    expect(r.values.L1).toBe(1e-6);
     expect(r.values['V(s)']).toBeCloseTo(typed.nodes!.levels.s.level!, 9);
   });
 
   it('is found where only one of several operating points meets the line', () => {
     // At 0.5 µm, the two drains are 0, 0.27 or -0.27 V apart, and at 2 µm only 0 V is left.
-    const r = sheet(latch, 'V(a) - V(b)', 0.15);
+    const apart = 'V(a) - V(b)';
+    const checks = [{ id: 'c', kind: 'critical', lhs: 'got', op: '>=', rhs: 0.1 }];
+    const { got } = sheet({ ...latch, checks }, apart, 0, 5e-7).values;
+    expect(got).toBeGreaterThan(0.1);
+    const r = sheet(latch, apart, got);
     expect(r.verdict?.verdict).toBe('compliant');
-    expect(r.values.got).toBeCloseTo(0.15, 6);
-    expect(r.values.L1).toBeGreaterThan(5e-7);
-    expect(r.values.L1).toBeLessThan(7e-7);
+    expect(r.values.got).toBeCloseTo(got, 6);
+    expect(r.values.L1).toBe(5e-7);
   });
 
   // Two of the three operating points end between 0.6 and 0.7 µm, where the sum is 3.3 V and not 2 V.
@@ -116,17 +119,20 @@ describe('a length that depends on the voltages of the circuit', () => {
     expect(tried.lengths).toBeLessThan(most);
   });
 
-  it('is found beside a length where two of three operating points end', () => {
-    // With different widths, only two of them meet there. The third one is on the other side of the target.
-    const [M1, M2] = latch.transistors;
-    const circuit = { ...latch, transistors: [M1, { ...M2, W: 2.1e-6 }] };
-    const r = sheet(circuit, 'V(a) - V(b)', 0.05);
-    expect(r.verdict?.verdict).toBe('compliant');
-    expect(r.values.got).toBeCloseTo(0.05, 9);
-    expect(tried.lengths).toBeLessThan(30);
+  it('is not found where the line holds only between two stored lengths, and the reason says so', () => {
+    const [low, high] = [5e-7, 1e-6].map((l) => sheet(stage, 'M1.gm/M1.gds', 0, l).values.got);
+    expect(low).toBeLessThan(50);
+    expect(high).toBeGreaterThan(50);
+    const r = sheet(stage, 'M1.gm/M1.gds', 50);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.values.L1).toBeUndefined();
+    expect(r.solve).toMatchObject({
+      ...{ kind: 'no-solution', unknown: 'L1', because: 'between-lengths', range: [5e-7, 1e-6] },
+      message: "A found L comes in steps, so got can't be exactly 50. Require at least 50.",
+    });
   });
 
-  // The table has four lengths, and three of them are in the range. Two lines are required. The gm/ID and the gm
+  // The table has four lengths, and two of them are in the range. Two lines are required. The gm/ID and the gm
   // give the current, so the transistor is no switch that can be off, and the sheet is calculated once.
   it.each([
     ['both lines at each length', { id: 2e-5 }, undefined, false, 4 + 4],
@@ -136,7 +142,7 @@ describe('a length that depends on the voltages of the circuit', () => {
       { id: 2e-5 },
       { min: 3e-7, max: 1e-6 },
       false,
-      3 + 3 + 4 + 4,
+      2 + 2 + 4 + 4,
     ],
     [
       'one line where a search gives up, and the other at one length',
@@ -154,11 +160,11 @@ describe('a length that depends on the voltages of the circuit', () => {
 
   it('is named where it lies outside its typed range and only a second line shows it', () => {
     const set = { gm_id: 13, id: 2e-5 };
-    const { M1__vth, M1__gds } = amplifier(set, {}, undefined, { L1: 4e-7, R1: 3e4 }).values;
+    const { M1__vth, M1__gds } = amplifier(set, {}, undefined, { L1: 5e-7, R1: 3e4 }).values;
     const required = { 'M1.vth': M1__vth, 'M1.gds': M1__gds };
-    const r = amplifier(set, required, { min: 5e-7, max: 1e-6 });
+    const r = amplifier(set, required, { min: 1e-6, max: 2e-6 });
     expect(r.verdict?.verdict).toBe('non-compliant');
-    expect(r.values.L1).toBeCloseTo(4e-7, 12);
+    expect(r.values.L1).toBe(5e-7);
   });
 
   it('is not known where no length that was tried meets the line', () => {
@@ -194,7 +200,7 @@ describe('a length that follows from a quantity of its transistor', () => {
   const known = follower({ gm_id: 12 }).values;
   const isFound = ({ values, verdict }: SheetResult): void => {
     expect(verdict?.verdict).toBe('compliant');
-    expect(values.L1 / 5e-7).toBeCloseTo(1, 3);
+    expect(values.L1).toBe(5e-7);
     expect(values['V(s)']).toBeCloseTo(known['V(s)'], 3);
   };
 
@@ -223,31 +229,32 @@ describe('a length that follows from a quantity of its transistor', () => {
   it('is found from its threshold voltage, which is the same at each gate voltage', () =>
     isFound(follower({}, { 'V(s)': known['V(s)'], 'M1.vth': known.M1__vth })));
 
-  it('is found between two stored lengths too where a stored one meets the line already', () => {
-    // The threshold voltage is the highest at 1 µm, so 0.5 µm and a longer one have the same.
+  it('is found at each stored length that meets the line', () => {
+    // The threshold voltage is the highest at 0.75 µm, so it is the same at 0.5 and at 1 µm.
     const peaked = withColumns(table, {
-      vth: evalColumn(table.grid, compileExpr('vth - 4e10*(l - 1e-6)^2')),
+      vth: evalColumn(table.grid, compileExpr('vth - 4e10*(l - 0.75e-6)^2')),
     });
     const W = 5e-6;
     const { M1__vth: vth } = follower({ W }, undefined, peaked).values;
     const { values, verdict, warnings } = follower({ W }, { 'M1.vth': vth }, peaked);
     expect(verdict?.verdict).toBe('compliant');
-    expect(values.L1).toBeCloseTo(5e-7, 12);
+    expect(values.L1).toBe(5e-7);
     const said = warnings.map(({ message }) => message.replaceAll('\u00a0', ' '));
-    expect(said).toContainEqual(expect.stringMatching(/^1\.\d+ µm meets .* too\./));
+    expect(said).toContainEqual(expect.stringMatching(/^1 µm meets .* too\./));
   });
 
-  it('is found from a gm/gds beside a gm and a current, as exactly as from a gm/ID', () => {
-    const stage = (states: object) => ({
+  it('is found from a gm/gds beside a gm and a current, as from a gm/ID', () => {
+    const stage = (states: object, required?: object) => ({
       imposed: { vdd: 1.8, in: 'find', out: 0.9 },
       transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), ...size, id: 2e-5, ...states }],
-      required: { 'M1.gm_gds': 40 },
+      ...(required ? { required } : {}),
     });
-    const [one, two] = [{ gm_id: 12 }, { gm: 2.4e-4 }].map((states) =>
-      sheet(stage(states), '1', 1),
-    );
-    expect(two.verdict?.verdict).toBe('compliant');
-    expect(two.values.L1 / one.values.L1).toBeCloseTo(1, 9);
+    const { got } = sheet(stage({ gm_id: 12 }), 'M1.gm_gds', 0, 1e-6).values;
+    for (const states of [{ gm_id: 12 }, { gm: 2.4e-4 }]) {
+      const r = sheet(stage(states, { 'M1.gm_gds': got }), '1', 1);
+      expect(r.verdict?.verdict).toBe('compliant');
+      expect(r.values.L1).toBe(1e-6);
+    }
   });
 
   // Two drain voltages fit at some lengths, and none fits at others.
@@ -262,7 +269,7 @@ describe('a length that follows from a quantity of its transistor', () => {
           formatVersion: 3,
           title: 't',
           params: [
-            { name: 'L1', owner: 'choice', unit: 'm', value: 'gm_id' in states ? 3e-7 : 'find' },
+            { name: 'L1', owner: 'choice', unit: 'm', value: 'gm_id' in states ? 5e-7 : 'find' },
           ],
           imposed: { vdd: 1.8, bias: 1, in: 'find' },
           transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), ...size, ...states }, load],
@@ -278,6 +285,6 @@ describe('a length that follows from a quantity of its transistor', () => {
       Object.fromEntries(from.map((q) => [q, has[q.replace('.', '__')]])),
     );
     expect(verdict?.verdict).toBe('compliant');
-    expect(values.L1 / 3e-7).toBeCloseTo(1, 2);
+    expect(values.L1).toBe(5e-7);
   });
 });

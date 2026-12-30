@@ -902,6 +902,20 @@ export function setNumbers(
   return changed(pair, next, path);
 }
 
+/** Requires at least the number of a quantity or of an equation, such as `M1.gm_gds`, in the place of the number
+ *  itself. */
+export function requireAtLeast(pair: Pair, name: string): Change {
+  const path = fieldPath(pair.sheet, name);
+  const value = path && statedAt(pair, path).held.value;
+  if (typeof value !== 'number') return GONE;
+  const left = typeValue(pair, path!, '');
+  const made = 'pair' in left ? typeRequirement(left.pair, `${name} >= ${value}`) : left;
+  if (!('pair' in made)) return made;
+  // A typed limit is in the unit of its result, and this number is in SI units.
+  const { address, held } = statedAt(made.pair, [...made.path, 'rhs']);
+  return changed(pair, inDesign(made.pair, address, { ...held, value }), made.path);
+}
+
 /** Says what the value in a field is, such as "supply". The sheet then has a name for the value. A field
  *  with an expression stays as it is. */
 export function typeWord(pair: Pair, path: EntryPath, word: string): Change {

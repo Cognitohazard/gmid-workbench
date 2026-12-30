@@ -7,6 +7,7 @@ import {
   namesOnTable,
   runConditions,
   sheetFile,
+  targetsBetweenLengths,
   typedOutside,
   type ConditionKey,
   type DeviceTable,
@@ -107,7 +108,7 @@ const paired = (sheet: FileSheet | sheetFile.Pair): sheetFile.Pair =>
 /** A sheet as it is opened, before the calculation. One with numbers in it gets a design that holds them. */
 export function opened(
   sheet: FileSheet | sheetFile.Pair,
-  known: Pick<Known, 'outside' | 'held' | 'directions'> = {},
+  known: Pick<Known, 'outside' | 'unmet' | 'held' | 'directions'> = {},
 ) {
   const counted = countedOf(paired(sheet));
   return { counted, rows: fileRows(counted, {}, { columnsOf: () => columns, ...known }) };
@@ -122,6 +123,7 @@ export function shown(file: FileSheet | sheetFile.Pair, ...tables: readonly Devi
   const { counted, rows } = opened(file, {
     outside: typedOutside(lines, result),
     held: heldNodes(result),
+    unmet: targetsBetweenLengths(result),
     directions: directionNotes(lines, result),
   });
   const values = fileValues({

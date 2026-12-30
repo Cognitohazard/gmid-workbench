@@ -140,20 +140,22 @@ const failedIn = (file: object, t: DeviceTable = table): string[] => {
 };
 
 describe('a sheet for one transistor without nodes', () => {
-  const alone = (required: object) =>
+  const alone = (required: object, L: number | 'find' = 'find') =>
     sheet({
-      params: [{ name: 'L', owner: 'choice', value: 'find' }],
+      params: [{ name: 'L', owner: 'choice', value: L }],
       transistors: [{ ...M1, L: 'L' }],
       equations: [{ name: 'a0', expr: 'M1.gm/M1.gds' }],
       required,
     });
 
-  it.each([[{ a0: 40 }], [{ 'M1.gm/M1.gds': 40 }]])('finds a value: %j', (required) => {
-    const res = runSheet(linesOf(alone(required)), table, undefined, { settings });
+  it.each([['a0'], ['M1.gm/M1.gds']])('finds a value from %s', (name) => {
+    const run = (file: object) => runSheet(linesOf(file), table, undefined, { settings });
+    const { a0 } = run(alone({}, 1e-6)).values;
+    const res = run(alone({ [name]: a0 }));
     expect(res.verdict!.verdict).toBe('compliant');
-    expect(res.values.a0).toBeCloseTo(40, 6);
-    // The length that it finds lies between two stored ones.
-    expect(res.warnings).toMatchObject([{ rule: 'sheet-length-between', location: 'L' }]);
+    expect(res.values.L).toBe(1e-6);
+    expect(res.values.a0).toBeCloseTo(a0, 9);
+    expect(res.warnings).toEqual([]);
   });
 
   it('has no node whose voltage it can require', () => {
