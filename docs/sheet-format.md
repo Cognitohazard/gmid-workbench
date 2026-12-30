@@ -946,6 +946,8 @@ If no solution is left in your typed ranges, the tool searches the full ranges. 
 
 A solution can also need a transistor outside its table. The tool then counts it as possible, with a gm/ID of at most *q*/*kT*, which is 38.7 per volt at 27 °C. If a gm/ID in the table is larger than that, the tool sets no limit. If only such a transistor leaves a solution, the verdict is undetermined. The reason names the voltage that the table does not hold.
 
+Two more things can leave a solution where the tool did not search. If only gates are at a node, no current keeps it between the supplies, so its voltage can lie past them. A transistor can also [conduct against its drawing](#a-transistor-that-conducts-both-ways-bidirectional). The verdict is then undetermined, and the reason names the node or the transistor.
+
 **A length among these values.** The tool finds the others together at the stored lengths, and then at lengths between two of them until the equation of the length holds. It finds each length at which the equation changes sign between two of the lengths that it tried. If it finds none, the verdict is undetermined, because a solution can lie between two lengths.
 
 In three cases, the search can stop without an answer. The verdict is then undetermined, and this never proves that the design has no operating point.
