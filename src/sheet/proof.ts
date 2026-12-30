@@ -115,3 +115,14 @@ export interface FlowAt {
   /** The current [A], positive into the node. */
   readonly into: number;
 }
+
+/** The currents at a node that has no voltage, at the end of its range where they come closest to balance. */
+export interface ClosestBalance {
+  readonly node: string;
+  readonly volts: number;
+  readonly flows: readonly FlowAt[];
+  /** What makes the miss smaller. */
+  readonly helps?: readonly Helps[];
+  /** How much closer to balance the error of the tables can take the currents there [A]. */
+  readonly error?: number;
+}

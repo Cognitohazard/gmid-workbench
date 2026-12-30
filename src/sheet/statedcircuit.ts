@@ -5,7 +5,7 @@
 // search (cut.ts) leaves no range, this is a proof. Pure; zero DOM.
 
 import { nodeOfName, nodeVoltageName } from '../expr';
-import { nodeRules } from './balances';
+import { nodeRules, type NodeCurrent } from './balances';
 import { typedBounds } from './bounds';
 import { asStated, isSimplified, type Circuit } from './circuit';
 import { conditionsOf, CUT, LEFT, PROOF, type Conditions, type NoConditions } from './conditions';
@@ -28,11 +28,14 @@ import {
   type Relation,
   type StatementPlace,
 } from './relations';
+import { helpsBalance, partOf } from './helps';
 import { sourceNodes, sourceRange } from './sources';
-import { inputLimits } from './supplies';
-import type { InputEnd, OpenLoop } from './states';
+import { inputLimits, type InputEnd } from './supplies';
+import type { ClosestBalance } from './proof';
+import type { OpenLoop } from './states';
 import { GROUND, joinProvide, nodesOn, PATH_SEP, withDots } from './types';
 import { unitOfRelation } from './units';
+import type { Range } from './span';
 import { shiftsAnywhere, type SizedLength } from './tableshift';
 import { nodeId } from './voltages';
 
@@ -83,11 +86,12 @@ export interface StatedCircuit {
     among?: ReadonlySet<string>,
     limitsBy?: ProofLimits,
   ) => boolean | undefined;
-  /** Each part of the circuit that has no operating point with these of the entries. */
+  /** The parts of the circuit that have no operating point with these of the entries. Without an entry, a node that has
+   *  none by itself is a part of its own, and nothing that follows from it is told. */
   readonly partsWithout: (
     entries: readonly RequiredEntry[],
     limitsBy?: ProofLimits,
-  ) => PartsWithout;
+  ) => readonly PartWithout[];
   /** The output of a feedback loop without the loop, with the input at the lowest and at the highest voltage of
    *  the sources. Undefined where the circuit does not have exactly one operating point at each, and where the
    *  voltage to hold lies between the two, because they then don't show why the input can't give it. */
@@ -118,12 +122,17 @@ export type ProofLimits = Exclude<LimitsBy, 'in-table'>;
  *  one is, which shows in the third digit of the voltage [V]. */
 const NEAREST = { first: 1e-3, least: 1e-6, exact: 5e-4 };
 
-/** The parts of a circuit that have no operating point. */
-export interface PartsWithout {
-  /** Their nodes, as far as currents set the voltage of them. */
+/** A table gives a current where its two limits differ by less than this part of it, which rounding leaves. */
+const GIVEN_TO = 1e-9;
+
+/** A part of a circuit that has no operating point. */
+export interface PartWithout {
+  /** Its nodes, as far as currents set the voltage of them. */
   readonly nodes: readonly CircuitNode[];
   /** The transistors at these nodes, by their paths. */
   readonly devices: ReadonlyMap<string, SizedLength>;
+  /** The currents at the node, where it is one by itself. */
+  readonly closest?: ClosestBalance;
 }
 
 /** The fewest of some statements without which a proof does not hold. One that is enough alone says more than all of
@@ -307,13 +316,14 @@ function statedIn(circuit: Circuit): StatedCircuit {
       return L > 0 && W !== undefined ? [] : [[name, [on.d, on.s].filter(isSet)] as const];
     }),
   );
-  const isValued = (e: FlatElement): boolean => {
-    if (e.element.kind === 'I') return currentOf(e) !== undefined;
+  /** The value of a component, where it is a number. */
+  const valueOf = (e: FlatElement): number | undefined => {
+    if (e.element.kind === 'I') return currentOf(e);
     const expr = String(e.element.value);
     const { binds } = tree.reads(expr, e.sheet.statedAt.path);
-    return constantOf(said({ expr, binds })) !== undefined;
+    return constantOf(said({ expr, binds }));
   };
-  const isSized = !unsized.size && flat.elements.every(isValued);
+  const isSized = !unsized.size && flat.elements.every((e) => valueOf(e) !== undefined);
   const isSizedByRequired: StatedCircuit['isSizedByRequired'] = (entries) => {
     if (isSized || !entries.length) return false;
     const isLeftOut = ({ id }: Relation): boolean => entries.some((e) => relationOf.get(e) === id);
@@ -394,6 +404,63 @@ function statedIn(circuit: Circuit): StatedCircuit {
     }
     return { value: value + by, inside: beyond, inputs: ends.map(({ input }) => input) };
   };
+  const conditionsOn = (wire: string) => conditionsAt([], [wire], 'table');
+  /** The values that have to be found for the currents at a node, without the required values. */
+  const valuesAt = (wire: string): readonly string[] => {
+    const by = conditionsOn(wire);
+    return 'why' in by ? [] : by.names;
+  };
+  /** The limits of a current at a node, with the one value to find of these conditions at `volts`. */
+  const currentAt = (by: Conditions, volts: number, c: NodeCurrent): Range => {
+    const at = Float64Array.of(volts);
+    if ('device' in c) {
+      const { path } = c.device.at;
+      const [low, high] = by.devices.find((d) => d.path === path)?.densityAt(at) ?? [NaN, NaN];
+      const { W = NaN } = sizeOf(c.device);
+      return [W * low, W * high];
+    }
+    const { element, from, to } = c.element;
+    const value = valueOf(c.element) ?? NaN;
+    const [a, b] = [from, to].map((w) => (w === GROUND ? 0 : (by.valueAt(nodeId(w), at) ?? NaN)));
+    const current = { I: value, R: (a - b) / value, V: NaN, C: 0 }[element.kind];
+    return [current, current];
+  };
+  /** The currents into a node with its voltage at `volts`, and the limits of their sum. */
+  const flowsInto = (wire: string, by: Conditions, volts: number) => {
+    const flows = rules.get(wire)!.currents.map((c) => {
+      const [a, b] = currentAt(by, volts, c).map((x) => c.into * x);
+      return { part: partOf(c), into: a, least: Math.min(a, b), most: Math.max(a, b) };
+    });
+    const least = flows.reduce((sum, f) => sum + f.least, 0);
+    const most = flows.reduce((sum, f) => sum + f.most, 0);
+    return { volts, flows, sum: [least, most] as const };
+  };
+  /** The currents at a node of which the voltage is the only one of these values. Undefined where the tables do not
+   *  give them at the end of its range that is the closest one. */
+  const closestAt = (wire: string): ClosestBalance | undefined => {
+    const by = conditionsOn(wire);
+    if ('why' in by || by.names.length !== 1 || by.names[0] !== nodeId(wire)) return undefined;
+    const { low, high } = by.problem.values[0];
+    const [first, last] = [low, high].map((volts) => flowsInto(wire, by, volts));
+    const missOf = ({ sum: [least, most] }: typeof first): Range => [
+      Math.max(least, -most),
+      Math.max(most, -least),
+    ];
+    const isCloser = missOf(first)[1] <= missOf(last)[0];
+    if (!isCloser && !(missOf(last)[1] <= missOf(first)[0])) return undefined;
+    const { volts, flows: all, sum } = isCloser ? first : last;
+    if (all.some((f) => f.most - f.least > GIVEN_TO * Math.abs(f.most))) return undefined;
+    const flows = all.map(({ part, into }) => ({ part, into }));
+    const helps = helpsBalance(circuit, wire, flows, nodeId(wire));
+    const shifted = conditionsAt([], [wire], 'with-error');
+    const [least, most] = 'why' in shifted ? [NaN, NaN] : flowsInto(wire, shifted, volts).sum;
+    const error = sum[0] > 0 ? sum[0] - least : most - sum[0];
+    return {
+      ...{ node: withDots(wire), volts, flows },
+      ...(helps.length ? { helps } : {}),
+      ...(Number.isFinite(error) ? { error } : {}),
+    };
+  };
   const answers = new Map<string, boolean | undefined>();
   /** The output of a feedback loop at the two ends of its input (atEnds). */
   const outputsOf = (entry: RequiredEntry) => {
@@ -443,16 +510,29 @@ function statedIn(circuit: Circuit): StatedCircuit {
     isOpenAt,
     canHaveOne,
     partsWithout: (entries, limitsBy) => {
+      const partOf = (without: readonly string[]): PartWithout => {
+        const devices = flat.devices.flatMap((device) => {
+          const [{ name, at, on }, { L }] = [device, sizeOf(device)];
+          const { table } = levels.get(at.path) ?? {};
+          const isAmong = [on.d, on.g, on.s].some((w) => without.includes(w));
+          return isAmong && table ? [[at.path, { device: name, table, L }] as const] : [];
+        });
+        return { nodes: without.map((w) => all.nodes.get(w)!), devices: new Map(devices) };
+      };
       const without = [...rules.keys()].filter(
         (w) => isSet(w) && canHaveOne(entries, new Set([w]), limitsBy) === false,
       );
-      const devices = flat.devices.flatMap((device) => {
-        const [{ name, at, on }, { L }] = [device, sizeOf(device)];
-        const { table } = levels.get(at.path) ?? {};
-        const isAmong = [on.d, on.g, on.s].some((w) => without.includes(w));
-        return isAmong && table ? [[at.path, { device: name, table, L }] as const] : [];
+      const alone = (entries.length ? [] : without).flatMap((w) => {
+        const closest = closestAt(w);
+        return closest ? [{ w, closest }] : [];
       });
-      return { nodes: without.map((w) => all.nodes.get(w)!), devices: new Map(devices) };
+      const isTold = (x: string): boolean =>
+        alone.some(({ w }) => w === x || valuesAt(x).includes(nodeId(w)));
+      const others = without.filter((x) => !isTold(x));
+      return [
+        ...alone.map(({ w, closest }) => ({ ...partOf([w]), closest })),
+        ...(others.length || !alone.length ? [partOf(others)] : []),
+      ];
     },
     atEnds: (entry) => {
       if (!ends.has(entry)) ends.set(entry, outputsOf(entry));

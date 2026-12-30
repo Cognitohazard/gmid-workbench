@@ -132,6 +132,8 @@ import { incompleteOn } from './states';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type {
+  ClosestBalance,
+  FlowAt,
   Helps,
   UntriedReason,
   ProofDirection,
@@ -1576,7 +1578,7 @@ function lawBrief(
   };
 }
 
-/** The current that enters a node beside the one that leaves it, with the side that has too little first. */
+/** That currents do not balance, with the numbers where they are known. */
 function balanceBrief(
   law: CurrentLaw,
   { lhs, rhs }: Pick<SearchEnd, 'lhs' | 'rhs'>,
@@ -1588,16 +1590,30 @@ function balanceBrief(
     const by = rhs === 0 ? `off by ${quantityText(Math.abs(lhs), 'A')}` : balanceText(lhs / rhs);
     return { name: node === undefined ? currentsOf(law) : kclLine(node), value: `${verb} ${by}` };
   }
+  return flowsBrief(node, flows);
+}
+
+/** The current that enters a node beside the one that leaves it, with the side that has too little first. `error` is
+ *  how far the difference can be off. */
+function flowsBrief(
+  node: string,
+  flows: readonly FlowAt[],
+  error = 0,
+): Pick<Brief, 'name' | 'value' | 'limit' | 'difference' | 'error'> {
   const [enters, leaves] = [1, -1].map((way) =>
     flows.reduce((sum, f) => sum + Math.max(0, way * f.into), 0),
   );
   const [less, more] = [Math.min(enters, leaves), Math.max(enters, leaves)];
   const [value, limit] = pairText(less, more, 'A');
+  const margin = less - more;
+  const within =
+    error > -margin ? withinTexts({ margin, limit: more, unit: 'A', error: { error } }) : undefined;
   return {
     name: t`current ${less === enters ? 'into' : 'out of'} node ${nm(node)}`,
     value,
     limit,
-    difference: shareText(less, more),
+    difference: within?.margin ?? shareText(less, more),
+    ...(within ? { error: within.error } : {}),
   };
 }
 
@@ -1666,12 +1682,7 @@ function equationOf(law: Law, d: SearchData): Why['equation'] {
 function lawRows(d: SearchData & NoSolutionRead, law: Law): WhyRow[] {
   const p = closestPoint(law, d);
   const at = t`at ${atText(d, p)}`;
-  if (law.kind === 'currents')
-    return (d.flows ?? []).map(({ part, into }) => ({
-      name: t`current of ${nm(part)}`,
-      words: t`${into < 0 ? 'out of' : 'into'} node ${nm(law.node ?? '')} ${at}`,
-      value: numberText(Math.abs(into), 'A'),
-    }));
+  if (law.kind === 'currents') return flowRows(law.node ?? '', d.flows ?? [], at);
   if (law.kind === 'line')
     return lineSides(law).flatMap((name, k) =>
       Number.isFinite(Number(k ? law.right : law.left))
@@ -1690,6 +1701,14 @@ function lawRows(d: SearchData & NoSolutionRead, law: Law): WhyRow[] {
     { name: own, words: other ? at : t`that it needs`, value: numberText(needs, 'V') },
   ];
 }
+
+/** The current of each part at a node. */
+const flowRows = (node: string, flows: readonly FlowAt[], at: Line): WhyRow[] =>
+  flows.map(({ part, into }) => ({
+    name: t`current of ${nm(part)}`,
+    words: t`${into < 0 ? 'out of' : 'into'} node ${nm(node)} ${at}`,
+    value: numberText(Math.abs(into), 'A'),
+  }));
 
 /** The range that a value was searched in. */
 function rangeRow(d: SearchData): WhyRow {
@@ -1746,6 +1765,17 @@ function searchBar(c: NotFoundCause): SearchBar | undefined {
     ...(beyond ? { beyond } : {}),
   };
 }
+
+/** The same for the voltage of one node by itself. */
+const nodeBar = ({ members: [node], range, closest }: NoPointData): SearchBar | undefined =>
+  closest && range
+    ? {
+        name: unknownName(node),
+        ends: [quantityText(range[0], 'V'), quantityText(range[1], 'V')],
+        range,
+        open: [],
+      }
+    : undefined;
 
 /** For a member of a set that failed where the others were held: that they read each other. */
 const setLines = (d: SearchData, ref?: ItemRef): Line[] =>
@@ -2005,13 +2035,21 @@ const heldText = (of: readonly HeldValue[], is: 'at' | '=' = 'at'): Line =>
 function noPointText(d: NoPointData): Line[] {
   const near = nearestOf(d);
   if (near.length) return near;
-  const { outside } = d;
-  return [
-    ...(outside ? [t`${briefLine(pastEndBrief(outside))}.`] : []),
-    noPointSentence(d),
-    ...noPointNotes(d),
-  ];
+  const { outside, closest } = d;
+  const brief = outside ? pastEndBrief(outside) : closest && closestBrief(closest, isNear(d));
+  return [...(brief ? [t`${briefLine(brief)}.`] : []), noPointSentence(d), ...noPointNotes(d)];
 }
+
+/** Whether only the error of the tables can give these voltages a solution. */
+const isNear = (d: NoPointData): boolean => isWithinTableError({ kind: 'no-point', data: d });
+
+/** The currents at a node that has no voltage. */
+const closestBrief = ({ node, volts, flows, error }: ClosestBalance, isNear: boolean): Brief => ({
+  ...flowsBrief(node, flows, isNear ? error : undefined),
+  at: voltsAt(node, volts),
+});
+const voltsAt = (node: string, volts: number): Line =>
+  t`${nm(voltageOf(node))} = ${numberText(volts, 'V', 3)}`;
 
 /** How far the circuit goes to the one value that the sheet requires of these voltages. */
 function nearestOf({ held = [], direction }: NoPointData): Line[] {
@@ -2022,7 +2060,8 @@ function nearestOf({ held = [], direction }: NoPointData): Line[] {
 
 /** What follows the sentence: a solution outside the range or the tables, and what the error of the tables allows. */
 function noPointNotes(d: NoPointData): Line[] {
-  const { direction, range, held = [], past, outside, notSearched, unreached } = d;
+  const { direction, range, held = [], past, outside, notSearched, unreached, closest } = d;
+  const error = closest && closestBrief(closest, isNear(d)).error;
   // Only a typed range was tried, so the error of the tables decides nothing.
   const isTyped = !range && d.members.some(isInTypedRange);
   return [
@@ -2037,7 +2076,7 @@ function noPointNotes(d: NoPointData): Line[] {
         ? untriedLines(notSearched)
         : outside || direction?.shown || isTyped
           ? []
-          : allowedLines(direction?.reason)),
+          : allowedLines(direction?.reason, error)),
     ...notCalculatedLines(held),
   ];
 }
@@ -2056,15 +2095,19 @@ function noPointSentence({ members, held = [], outside, range }: NoPointData): L
 
 /** The ranges that such a search went through. */
 function noPointWhy(d: NoPointData): Why {
-  const { members, range, widths, othersFound } = d;
+  const { members, range, widths, othersFound, closest } = d;
   const [low, high] = range ?? [NaN, NaN];
   const near = nearestOf(d);
   const notes = near.length ? near : noPointNotes(d);
   return {
-    name: members.length === 1 ? unknownName(members[0]) : t`node voltages`,
-    words: 'no values fit',
+    ...(members.length === 1
+      ? { name: unknownName(members[0]), words: 'no value fits' }
+      : { name: t`node voltages`, words: 'no values fit' }),
     sentence: noPointSentence(d),
     rows: [
+      ...(closest
+        ? flowRows(closest.node, closest.flows, t`at ${voltsAt(closest.node, closest.volts)}`)
+        : []),
       ...members.map(({ searched: [from, to] = [low, high], unit = 'V', ...m }) => ({
         name: t`${unknownName(m)} searched`,
         value: toText(from, to, unit),
@@ -2219,11 +2262,16 @@ function atEndsLine({ path, name, by, atEnds }: NonNullable<NoPointData['held']>
   return t`${output} is ${high}, and ${low}.`;
 }
 
-/** That the error of the tables allows a solution, or why it was not compared. */
-function allowedLines(reason: TableErrorReason | undefined): Line[] {
+/** That the error of the tables, which is up to `error`, allows a solution, or why it was not compared. */
+function allowedLines(reason: TableErrorReason | undefined, error?: string): Line[] {
   const { gap, lengths = [] } = reason ?? {};
   if (reason && !gap)
-    return [t`The error of the tables allows a solution.`, ...betweenLengthsLines(lengths)];
+    return [
+      error === undefined
+        ? t`The error of the tables allows a solution.`
+        : t`The error of the tables there is up to ${error}, which allows a solution.`,
+      ...betweenLengthsLines(lengths),
+    ];
   const why = noErrorLines(gap);
   return [
     t`The error of the tables may still allow a solution.`,
@@ -3983,8 +4031,9 @@ export function briefOf(
     return of ? stopOutside(of.member, of.at) : gap && gapBrief(gap, ref);
   }
   if (c.kind === 'no-point') {
-    const { outside, unreached } = c.data;
-    return outside ? pastEndBrief(outside) : unreached && outsideBrief(unreached);
+    const { outside, unreached, closest } = c.data;
+    if (outside) return pastEndBrief(outside);
+    return unreached ? outsideBrief(unreached) : closest && closestBrief(closest, isNear(c.data));
   }
   if (c.kind === 'impossible' && c.data.why === 'wiring') return beyondBrief(c.data, ref);
   if (c.kind !== 'fails') return undefined;
@@ -4312,7 +4361,7 @@ export function textOf(f: Finding, ref?: ItemRef): FindingText {
     : CAUSE_NAMES[isProved ? 'no-solution' : f.kind];
   const brief = ref && briefOf(f, ref);
   const why = whyOf(f, ref);
-  const searched = isNotFound(f) ? searchBar(f) : undefined;
+  const searched = isNotFound(f) ? searchBar(f) : f.kind === 'no-point' && nodeBar(f.data);
   const because = becauseOf(f);
   return {
     ...finding(name, linesOf(f, ref).map(upperFirst), fix && upperFirst(fix)),
@@ -4431,9 +4480,11 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
     case 'no-point': {
-      const { direction, outside } = c.data;
+      const { direction, outside, closest } = c.data;
       if (outside) return furtherTableFix(outside);
-      return direction?.shown === false ? hintOf(direction.reason.source) : undefined;
+      return direction?.shown === false
+        ? hintOf(direction.reason.source)
+        : changeFix(closest?.helps);
     }
     case 'several-points':
       return choosesText(c.data, unknownName(c.data.members[0]));
