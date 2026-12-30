@@ -616,6 +616,19 @@ export interface NoPointData {
   readonly unreached?: OutsideTableData;
   /** Another part of the circuit has its voltages. */
   readonly othersFound?: true;
+  /** The currents at the only node of `members`. */
+  readonly closest?: ClosestBalance;
+}
+
+/** The currents at a node that has no voltage, at the end of its range where they come closest to balance. */
+export interface ClosestBalance {
+  readonly node: string;
+  readonly volts: number;
+  readonly flows: readonly FlowAt[];
+  /** What makes the miss smaller. */
+  readonly helps?: readonly Helps[];
+  /** How much closer to balance the error of the tables can take the currents there [A]. */
+  readonly error?: number;
 }
 
 /** Node voltages that are not the same at every operating point of a circuit with fixed sizes, where nothing says

@@ -4,7 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../../demo';
 import type { DeviceTable } from '../../types';
-import { evaluateSheet, textOf } from '..';
+import { evaluateSheet, lineText, textOf } from '..';
+import { briefLine, findingsOf, type Line } from '../describe';
 import { table } from '../library.fixtures';
 import { ota, wired } from './circuits.fixtures';
 import { linesOfFile, sought } from './file.fixtures';
@@ -173,6 +174,101 @@ describe('the hint after a search without a solution', () => {
     const below = { ...wired('M2', 'n', 's vb gnd gnd'), L: 5e-7, gm_id: 10 };
     const miss = missOf({ ...file, transistors: [...file.transistors, below] }, 'V(s)');
     expect(miss).toMatchObject({ kind: 'no-solution', fixText: hint });
+  });
+});
+
+describe('the line about a node without a voltage', () => {
+  const m = (name: string, type: 'n' | 'p', nodes: string, W: number | string) => ({
+    ...wired(name, type, nodes),
+    ...{ L: 5e-7, W },
+  });
+  /** Diodes under a supply of 1 V, each with a typed W and a current of 1 mA. */
+  const diodes = (transistors: object[], elements: object[] = source('vdd', 'r', 1e-3)) => ({
+    formatVersion: 3,
+    title: 'a diode that is too narrow',
+    ports: ['vdd', 'out'],
+    imposed: { vdd: 1, out: 0.5 },
+    transistors,
+    elements,
+  });
+  const textIn = (l: Line): string => lineText(l).replaceAll('\u00a0', ' ');
+  const found = (file: object) => {
+    const file3 = linesOfFile(file as FileSheet);
+    const { verdict, items = [] } = evaluateSheet(file3, table, undefined, { rangePoint: 'none' });
+    return { verdict: verdict!.verdict, findings: findingsOf(verdict!, items) };
+  };
+  const run = (file: object) => {
+    const { verdict, findings } = found(file);
+    const said = findings.map(({ name, text: { brief, fixText } }) =>
+      [name, brief && textIn(briefLine(brief)), fixText].join(' | '),
+    );
+    return { verdict, said };
+  };
+  const n1 = (W: number | string) => m('M1', 'n', 'r r gnd gnd', W);
+  const copy = m('M2', 'n', 'out r gnd gnd', 2e-6);
+
+  it.each<[string, (W: number) => object, string]>([
+    [
+      'an n-channel diode',
+      (W) => diodes([n1(W)]),
+      'V(r) | current out of node r 204 µA / 1 mA −80 % at V(r) = 1 V | Raise W of M1.',
+    ],
+    [
+      'a p-channel diode',
+      (W) => diodes([m('M1', 'p', 'r r vdd vdd', W)], source('r', 'gnd', 1e-3)),
+      'V(r) | current into node r 204 µA / 1 mA −80 % at V(r) = 0 V | Raise W of M1.',
+    ],
+    [
+      'the diode of a mirror',
+      (W) => diodes([n1(W), copy]),
+      'V(r) | current out of node r 204 µA / 1 mA −80 % at V(r) = 1 V | Raise W of M1.',
+    ],
+    [
+      'a diode that sets the voltage of another node',
+      (W) => diodes([n1(W), m('M2', 'n', 'x r gnd gnd', W), m('M3', 'p', 'x x vdd vdd', 1e-4)]),
+      'V(r) | current out of node r 204 µA / 1 mA −80 % at V(r) = 1 V | Raise W of M1.',
+    ],
+  ])('gives the currents of %s and names its W, which removes the miss', (_, of, line) => {
+    expect(run(of(1e-6))).toEqual({ verdict: 'no-operating-point', said: [line] });
+    expect(run(of(4e-5))).toEqual({ verdict: 'compliant', said: [] });
+  });
+
+  it('is told once for each node that has none by itself', () => {
+    const second = { name: 'i2', kind: 'I', between: ['vdd', 'q'], value: 2e-3 };
+    const two = [n1(1e-6), m('M2', 'n', 'q q gnd gnd', 1e-6)];
+    expect(run(diodes(two, [...source('vdd', 'r', 1e-3), second])).said).toEqual([
+      'V(r) | current out of node r 204 µA / 1 mA −80 % at V(r) = 1 V | Raise W of M1.',
+      'V(q) | current out of node q 204 µA / 2 mA −90 % at V(q) = 1 V | Raise W of M2.',
+    ]);
+  });
+
+  it('gives the error of the table beside a smaller miss', () => {
+    // The length lies between two stored ones, and the supply is where the table ends.
+    const at = (W: number) => ({
+      ...diodes([{ ...n1(W), L: 7e-7 }]),
+      imposed: { vdd: 1.2, out: 0.5 },
+    });
+    expect(run(at(1e-6))).toEqual({
+      verdict: 'no-operating-point',
+      said: ['V(r) | current out of node r 249 µA / 1 mA −75 % at V(r) = 1.2 V | Raise W of M1.'],
+    });
+    const line = 'V(r) | current out of node r 871 µA / 1 mA −13 % ± 57 % at V(r) = 1.2 V';
+    expect(run(at(3.5e-6))).toEqual({
+      verdict: 'borderline',
+      said: [`${line} | Simulate the design to find out.`],
+    });
+    expect(found(at(3.5e-6)).findings[0].text.why!.notes!.map(textIn)).toEqual([
+      'The error of the tables there is up to 57 %, which allows a solution.',
+      'Transistor M1 has an L of 700 nm, between the stored 500 nm and 1 µm.',
+    ]);
+  });
+
+  it('names no W that moves the current of the source too', () => {
+    const file = diodes([n1('I_ref / 1000')], [{ ...source('vdd', 'r', 0)[0], value: 'I_ref' }]);
+    const params = [{ name: 'I_ref', owner: 'choice', value: 1e-3, unit: 'A' }];
+    expect(run({ ...file, params }).said).toEqual([
+      'V(r) | current out of node r 204 µA / 1 mA −80 % at V(r) = 1 V | ',
+    ]);
   });
 });
 

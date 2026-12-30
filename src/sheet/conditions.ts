@@ -87,6 +87,8 @@ export interface ConditionDevice {
   readonly L: number;
   /** The voltages V_DS, V_SB and V_GS at a solution, as sizes. */
   readonly voltsAt: (at: Float64Array) => readonly [vds: number, vsb: number, vgs: number];
+  /** The limits of its current for each metre of width there. The table gives one number where it holds the voltages. */
+  readonly densityAt: (at: Float64Array) => Range;
 }
 
 /** A node voltage is narrow at 20 µV, and a W or a current at the same part of its logarithm. A search stops at a number
@@ -281,6 +283,7 @@ class Writer {
           const v = this.#unknowns.spans.volts(dev, this.#unknowns.reading(at, at));
           return [(v[0] + v[1]) / 2, (v[2] + v[3]) / 2, (v[4] + v[5]) / 2];
         },
+        densityAt: (at) => this.#unknowns.densityAt(dev, at),
       })),
       valueAt: (id, at) => {
         if (!this.#unknowns.isGiven(this.#unknowns.ofHalf(id).id)) return undefined;

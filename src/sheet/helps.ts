@@ -139,7 +139,9 @@ export function helpsBalance(
         );
     const fixed = [
       ...ids.filter((id) => id !== ids[k]),
-      ...Object.values(c.device.on).map(nodeId),
+      ...Object.values(c.device.on)
+        .map(nodeId)
+        .filter((id) => id !== searched),
       `d:${path}L`,
     ];
     return by && helps(`d:${path}${by.quantity}`, `d:${path}W`, fixed)
@@ -151,10 +153,13 @@ export function helpsBalance(
 const currentsOn = ({ tree }: Circuit, node: string): readonly NodeCurrent[] =>
   currentsAt(flatCircuit(tree.levels.values())).get(node) ?? [];
 
+/** The part that carries a current at a node, by its name for a reader. */
+export const partOf = (c: NodeCurrent): string => ('device' in c ? c.device.name : c.terminal);
+
 /** The current of each part at a node. Undefined where one of them is not known. */
 export function flowsAt(pass: Pass, node: string): FlowAt[] | undefined {
   const flows = currentsOn(pass.of.circuit, node).map((c) => ({
-    part: 'device' in c ? c.device.name : c.terminal,
+    part: partOf(c),
     into: c.into * (valueIn(pass, idOf(c)) ?? NaN),
   }));
   return flows.length && flows.every(({ into }) => Number.isFinite(into)) ? flows : undefined;

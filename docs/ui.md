@@ -493,8 +493,10 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
 - **A node without a voltage** gives the miss where the search came closest, with the voltage of the node there. For
   Kirchhoff's current law, the miss is the current into the node beside the current out of it. Where a transistor is
   outside its table at the closest end, the line names that transistor, and the bar shows which part is not
-  calculated. Several voltages that depend on one another have no pair of numbers,
-  because the proof says only that no set of them fits. The line then names them, for example
+  calculated. A node can have no voltage by itself, such as the gate of a mirror whose diode is too narrow. The line
+  is then about that node alone, and says nothing of the output that follows from it. Several voltages that depend on
+  one another have no pair of numbers, because the proof says only that no set of them fits. The line then names
+  them, for example
   `No operating point at tt · KCL has no solution for V(x) and V(out) together · why`.
 - **A transistor outside its table** gives the value that it needs and the end of the table, for example
   `? V_DS of mpm −2.05 V / −1.8 V, the end of its table · load a table to V_DS = −2.05 V · why`. The table gives the
