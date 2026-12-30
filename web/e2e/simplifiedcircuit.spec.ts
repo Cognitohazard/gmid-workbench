@@ -289,8 +289,9 @@ test('voltages that are not found together say why in the verdict line, and ther
   );
   // What stopped the search is the detail, behind "why".
   await expect(why).toContainText(
-    "The tool can't follow one of the lines about V(tail), V(foldr) and V(fold) over a range of values.",
+    "The tool can't search for V(tail), V(foldr) and V(fold) together.",
   );
+  await expect(why).toContainText(/It can't calculate noise_rms\(.*\) over a range of values\./);
 
   // A map says where the verdict changes, so it waits for one.
   await sheetTab(sp, 'sweep');

@@ -950,8 +950,8 @@ A solution can also need a transistor outside its table. The tool then counts it
 
 In three cases, the search can stop without an answer. The verdict is then undetermined, and this never proves that the design has no operating point.
 
-- The tool stops after 400,000 readings of the tables.
-- An equation uses a function that the tool can't follow over a range.
+- The tool stops after 400,000 readings of the tables. A typed range for a width that is open makes the search shorter.
+- An equation uses a function that the tool can't follow over a range. The reason names it.
 - The sheet can't be calculated at a solution, for example because a transistor is outside its table there.
 
 If the design declares a [simplification](#a-declared-simplification-simplifications), the tool then searches for the values in turn, for at most 20 rounds. It starts at the solution of the simplified circuit. The start can decide which solution the tool finds.
