@@ -212,11 +212,11 @@ describe('a voltage that no node limits', () => {
       }) as FileSheet;
     const { M1__gm } = run(at(0.9)).values;
     expect(run(at('find', { 'M1.gm': M1__gm })).values.V_o).toBeCloseTo(0.9, 4);
-    const { verdict, items } = run(at('find', { 'M1.gm': 1e-3 }));
+    const { verdict, items } = run(at('find', { 'M1.gm': 1e-2 }));
     expect([verdict!.verdict, ...verdictReason(verdict!, items!).map(lineText)]).toEqual([
       'undetermined',
-      'The tool found no V_o that meets V(in) = V_GS of transistor M1.',
-      'It is closest at V_o = 1.5\u00a0V, where M1 needs a V_GS of 0.619\u00a0V and gets 0.6\u00a0V.',
+      'The tool found no V_o that meets M1.gm = 10\u00a0mS.',
+      'It is closest at V_o = 1.5\u00a0V, where M1.gm is 887\u00a0µS.',
       'The tool read 17 values from 0\u00a0V to 1.5\u00a0V, the drain-source voltages that the table holds.',
       'Give V_o a range that goes further.',
     ]);

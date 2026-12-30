@@ -552,7 +552,10 @@ function metInstead(doc: LinedSheet): MetByCircuit {
     const found = graph.searched.flat().length;
     // Each value that is searched for has a relation of its own.
     const isWhole = !graph.cycles.length && graph.sets.flatMap((s) => s.params).length === found;
-    const isPlaced = isGiven(graph, path) || isGiven(graph, path, 'vgs');
+    // Where only the gate voltage is open, it follows from the line.
+    const beside = ['L', 'vds', 'vsb'].map((q) => `d:${path}${q}`);
+    const isAtGate = isGiven(graph, path, 'vgs') && searchedBehind(graph, beside).length > 0;
+    const isPlaced = isGiven(graph, path) || isAtGate;
     if (isPlaced && isWhole && found <= searches) chosen.set(path, met);
   }
   for (const { path, all, isPlacedBeside } of lines) {
