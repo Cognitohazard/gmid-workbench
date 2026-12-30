@@ -426,10 +426,14 @@ describe('a gm and a gds that set the width and the gate voltage', () => {
     expect(values.W1 * 1e6).toBeCloseTo(2.834, 3);
   });
 
-  it('are found where several gate voltages have both at one drain voltage', () => {
-    // The gds has a hump that moves with the drain voltage, so the gate is found together with the drain.
-    const gds = compileExpr('gds*(1 + 0.8*exp(-((vgs - 0.55 - 0.15*vds)/0.05)^2))');
-    const humped = withColumns(narrow, { gds: evalColumn(narrow.grid, gds) });
+  // The gds has a hump that moves with the drain voltage, so several gate voltages have one gds at one drain voltage.
+  const hump = compileExpr('gds*(1 + 0.8*exp(-((vgs - 0.55 - 0.15*vds)/0.05)^2))');
+  const humped = withColumns(narrow, { gds: evalColumn(narrow.grid, hump) });
+
+  it.each([
+    ['a gm', { 'M1.gm': 5.15957e-4 }],
+    ['a gain that the sheet writes', { 'M1.gm/(M1.gds + 1/3e4)': 9.2933 }],
+  ])('are found where several gate voltages have the gds, with %s', (_, also) => {
     const { values, verdict } = evaluateSheet(
       linesOfFile({
         formatVersion: 3,
@@ -437,7 +441,7 @@ describe('a gm and a gds that set the width and the gate voltage', () => {
         imposed: { vdd: 1.8, in: 'find' },
         transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, region: 'none' }],
         elements: [ohms('RL', 'vdd', 'out', 3e4)],
-        required: { 'M1.gm': 5.15957e-4, 'M1.gds': 2.21858e-5 },
+        required: { 'M1.gds': 2.21858e-5, ...also },
       }),
       humped,
     );
