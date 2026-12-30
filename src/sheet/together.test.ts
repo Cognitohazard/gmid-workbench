@@ -63,6 +63,25 @@ describe('voltages that depend on one another', () => {
     for (const id of [values.M1__id, values.M2__id]) expect(id / values.M3__id).toBeCloseTo(1, 6);
     expect((1.8 - values['V(out)']) / 1e3 / values.M3__id).toBeCloseTo(1, 6);
   });
+
+  it.each(['gm_gds', 'ft'])('are found from a %s, which has the gm of the table', (name) => {
+    // The gm/ID places the operating point of the upper transistor. Its gm follows from it, but gm/gds does not.
+    const cascode = (required: Record<string, number>): SheetResult =>
+      run({
+        imposed: { vdd: 1.8, in: 'find', b: 1.1 },
+        transistors: [
+          { ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, gm_id: 13 },
+          { ...wired('M2', 'n', 'out b x gnd'), L: 2e-7, gm_id: 15.7 },
+        ],
+        elements: [ohms('R1', 'vdd', 'out', 8e3)],
+        required,
+      });
+    const { values } = cascode({ 'V(out)': 1.013 });
+    const found = cascode({ [`M2.${name}`]: values[`M2__${name}`] });
+    expect(found.verdict?.verdict).toBe('compliant');
+    expect(found.values['V(out)']).toBeCloseTo(1.013, 6);
+    expect(found.values['V(x)']).toBeCloseTo(values['V(x)'], 6);
+  });
 });
 
 describe('a gm that no width can give', () => {
