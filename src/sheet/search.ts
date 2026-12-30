@@ -655,6 +655,9 @@ function openInLimit(ctx: SolveContext, steps: Steps, id: string, wire: string):
       line?.off?.isOpen && searchedBehind(graph, [`d:${path}vgs`, `d:${path}vds`]).length > 0,
   );
   if (canConduct) return { open };
+  // A gate of a sized design stays at its voltage.
+  const behind = searchedBehind(graph, [nodeId(wire)]);
+  if (!behind.length) return {};
   const inside = ctx.insideLimit.get(id);
   if (inside) {
     const cause = withOthersTried(ctx, steps, inside);
@@ -674,8 +677,7 @@ function openInLimit(ctx: SolveContext, steps: Steps, id: string, wire: string):
       const members = names.map((name) => searchDataOf(ctx, ctx.unknowns.get(name)!, []));
       const cause: Cause = { kind: 'no-point', data: { members, ...none } };
       if (isWithinTableError(cause)) return { open: cause };
-    } else if (areTried(ctx, steps, searchedBehind(ctx.run.circuit.graph, [nodeId(wire)])))
-      return {};
+    } else if (areTried(ctx, steps, behind)) return {};
   }
   return { open };
 }

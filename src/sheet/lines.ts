@@ -296,6 +296,8 @@ export interface FoundInput extends NamePlace {
   readonly wire: string;
   /** The choice that is this voltage and nothing else, where there is one. */
   readonly choice?: NamePlace;
+  /** A requirement says that the voltage is the choice. Without it, the voltage is written as the choice. */
+  readonly isRequired?: true;
 }
 
 /** A stated size, current or component that keeps its number of the design point, although it follows from

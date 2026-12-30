@@ -8,7 +8,7 @@ import { asStated, type Circuit } from './circuit';
 import { flatCircuit, type FlatCircuit } from './flat';
 import { isLine, type FoundInput, type LinedSheet, type NamePlace } from './lines';
 import { partsOf } from './meaning';
-import { Relations } from './relations';
+import { Relations, type Said } from './relations';
 import { GROUND, structureOrigin, type InputVoltage, type LimitEnd } from './types';
 import { nodeId } from './voltages';
 
@@ -46,20 +46,36 @@ function foundIn(all: Relations): (ids: Iterable<string>) => boolean {
 function inputsIn(all: Relations): readonly FoundInput[] {
   const { supplies, levels } = flatCircuit(all.tree.levels.values());
   const typed = new Map(levels.map((level) => [level.wire, level]));
+  const required = voltagesRequired(all);
   const isFound = foundIn(all);
   return [...all.nodes].flatMap(([wire, { kind, sheet, name }]): FoundInput[] => {
     if (wire === GROUND || supplies?.has(wire)) return [];
     const input = { wire, sheet, name };
     const level = typed.get(wire);
-    if (!level) return kind === 'gates' || (kind === 'fed' && all.toFind.has(wire)) ? [input] : [];
+    const byChoice = (by: string | undefined): FoundInput => {
+      if (by === undefined) return input;
+      const { path, name: param } = partsOf(by);
+      return { ...input, choice: { sheet: path, name: param } };
+    };
+    if (!level) {
+      if (kind !== 'gates' && !(kind === 'fed' && all.toFind.has(wire))) return [];
+      const [by] = required.flatMap(([id, right]) =>
+        id === nodeId(wire) ? (all.openBy(right) ?? []) : [],
+      );
+      return [by === undefined ? input : { ...byChoice(by), isRequired: true }];
+    }
     const { ids, binds } = all.tree.reads(level.expr, level.sheet.statedAt.path);
-    if (!isFound(ids)) return [];
-    const by = all.openBy({ expr: level.expr, binds });
-    if (by === undefined) return [input];
-    const { path, name: param } = partsOf(by);
-    return [{ ...input, choice: { sheet: path, name: param } }];
+    return isFound(ids) ? [byChoice(all.openBy({ expr: level.expr, binds }))] : [];
   });
 }
+
+/** Each requirement on one node voltage: the voltage, and what it has to be. */
+const voltagesRequired = ({ statements }: Relations): (readonly [string, Said])[] =>
+  statements.flatMap(({ at, said: [left, right] = [] }) => {
+    if (at?.list !== 'required' || nodeOfName(left?.expr.trim() ?? '') === undefined) return [];
+    const [id] = Object.values(left.binds);
+    return id ? [[id, right] as const] : [];
+  });
 
 /** The nodes whose voltages the designer types, with ground: on a source, as a requirement, or across a voltage source
  *  from such a node. */
@@ -76,11 +92,8 @@ function typedIn(all: Relations): readonly string[] {
   const typed = new Set([GROUND]);
   for (const { wire, expr, sheet } of levels)
     if (!isFound(all.tree.reads(expr, sheet.statedAt.path).ids)) typed.add(wire);
-  for (const { at, said: [left, right] = [] } of all.statements) {
-    if (at?.list !== 'required' || nodeOfName(left?.expr.trim() ?? '') === undefined) continue;
-    const [id] = Object.values(left.binds);
-    if (id && !isFound(Object.values(right.binds))) typed.add(id.slice(nodeId('').length));
-  }
+  for (const [id, right] of voltagesRequired(all))
+    if (!isFound(Object.values(right.binds))) typed.add(id.slice(nodeId('').length));
   const across = elements.filter(({ element, sheet: { statedAt } }) => {
     const { ids } = all.tree.reads(String(element.value), statedAt.path);
     return element.kind === 'V' && !isFound(ids);

@@ -384,7 +384,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
     });
   for (const input of foundInputs(sheet)) {
     const { sheet: path, name } = foundAs(input);
-    const id = input.choice ? `p:${path}${name}` : nodeId(input.wire);
+    const id = input.choice && !input.isRequired ? `p:${path}${name}` : nodeId(input.wire);
     const by = all.statements.find(({ at }) => at && sets.get(statementKey(at)) === id);
     const [right, left = joinProvide(by?.at?.name ?? '', by?.at?.key ?? '')] = (by?.said ?? [])
       .map(({ expr }) => expr)
@@ -802,10 +802,14 @@ export function withInputsMoving(
  *  that took them. */
 function withRequired(
   sheet: LinedSheet,
-  back: readonly (RequiredSides & { readonly gate: NamePlace & Pick<FoundInput, 'choice'> })[],
+  back: readonly (RequiredSides & {
+    readonly gate: NamePlace & Pick<FoundInput, 'choice' | 'isRequired'>;
+  })[],
 ): LinedSheet {
   const choices = new Set(back.flatMap(({ gate }) => (gate.choice ? [placeKey(gate.choice)] : [])));
-  const moves = new Set(back.flatMap(({ gate }) => (gate.choice ? [] : [placeKey(gate)])));
+  const moves = new Set(
+    back.flatMap(({ gate }) => (gate.choice && !gate.isRequired ? [] : [placeKey(gate)])),
+  );
   const holdsAgain = (of: LinedSheet): LinedSheet => ({
     ...mapSheets(of, (s, path) => {
       const gates = nodesAt(moves, path);
