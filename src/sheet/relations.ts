@@ -834,6 +834,14 @@ export class Relations {
   }
 }
 
+/** The relations of a sheet, worked out once for each sheet. Nothing changes them. */
+export function relationsIn(sheet: LinedSheet): Relations {
+  let all = RELATIONS.get(sheet);
+  if (!all) RELATIONS.set(sheet, (all = new Relations(sheet)));
+  return all;
+}
+const RELATIONS = new WeakMap<LinedSheet, Relations>();
+
 /** Whether a source is stated to carry its current against the way that the sheet draws it. */
 const isAgainst = (c: NodeCurrent): boolean =>
   'element' in c && c.element.element.kind === 'I' && Number(c.element.element.value) < 0;

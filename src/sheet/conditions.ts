@@ -11,11 +11,11 @@
 // What is left to find is mostly a few node voltages, and the W and the current of a few transistors. The other
 // relations are the conditions on them. Each one is a sum that is zero at a solution. Pure; zero DOM.
 
-import { parse, type ExprNode } from '../expr';
+import { nodeOfName, parse, type ExprNode } from '../expr';
 import { BASE_KEYS, PER_WIDTH_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import { asStated, type Circuit } from './circuit';
-import type { OpenValue, Problem, Sum, Term, Terms } from './cut';
+import type { Box, CutOptions, OpenValue, Problem, Sum, Term, Terms } from './cut';
 import {
   DeviceSpans,
   deviceOf,
@@ -30,6 +30,7 @@ import {
   type ProofReading,
   type Reading,
 } from './devicespan';
+import { wireAt } from './flat';
 import { decomposeGraph, type Decomposition } from './graph';
 import {
   add,
@@ -45,12 +46,16 @@ import {
   type Poly,
 } from './linear';
 import { waysOf } from './currentspan';
+import { insteadOf, type Same } from './halves';
 import { flowsEitherWay, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
+import { sloping } from './tablelines';
 import { axisDirection } from './forms';
 import { placedBy } from './transistor';
+import { VOLTAGE_ROUNDING } from './checks';
+import { nodeId } from './voltages';
 import { capacitanceOver } from './capacitance';
-import { Relations, type Relation, type Said } from './relations';
+import { relationsIn, type Relation, type Relations, type Said } from './relations';
 import {
   NoSpan,
   minus,
@@ -77,6 +82,13 @@ export interface Known {
   readonly currentIn?: (id: string) => Range;
   /** The relations that don't have to hold (relations.ts). */
   readonly without?: ReadonlySet<string>;
+  /** The transistors that have to carry their current where another relation gives it. Without voltages for it, the
+   *  circuit has no operating point. `all` counts each one that the asked values read the current of, with its voltages.
+   *  `own` leaves out those that need the voltage of one more node that only gates connect to. Without it, none count. */
+  readonly carries?: 'all' | 'own' | 'none';
+  /** Every relation that says something of the asked values counts, as far as it can be written. What nothing gives can
+   *  have any value in its range. So where nothing is left, the circuit has no solution, and what is left shows less. */
+  readonly isPartial?: true;
   /** For a proof that there is no solution. */
   readonly proof?: ProofReading;
 }
@@ -87,8 +99,26 @@ export interface Conditions {
   readonly names: readonly string[];
   /** The transistors whose tables are read. */
   readonly devices: readonly ConditionDevice[];
-  /** The value of an unknown at a solution. */
-  readonly valueAt: (id: string, at: Float64Array) => number;
+  /** The value of an unknown at a solution, or undefined where the conditions don't give it. */
+  readonly valueAt: (id: string, at: Float64Array) => number | undefined;
+  /** The range of an unknown that the asked ones depend on, while each value lies in its range. */
+  readonly rangeIn: (id: string, box: Pick<Box, 'low' | 'high'>) => Range;
+  /** What some of the asked unknowns depend on. */
+  readonly behind: (asked: Iterable<string>) => Behind;
+  /** The problem with sums of unknowns that can't be below zero. One counts where the conditions read its unknowns. */
+  readonly withNotBelow: (forms: readonly Poly[]) => Problem;
+}
+
+/** What some unknowns depend on. */
+export interface Behind {
+  /** The unknowns, with the asked ones. */
+  readonly unknowns: ReadonlySet<string>;
+  /** The values to find among them. */
+  readonly values: readonly string[];
+  /** The transistors whose tables are read for them, by their paths. */
+  readonly devices: ReadonlySet<string>;
+  /** Everything else that gives them is a sum of unknowns, each times a number. */
+  readonly isStraight: boolean;
 }
 
 /** A transistor in the conditions. */
@@ -110,6 +140,12 @@ export const WIDTHS: Range = [1e-9, 1];
  *  proof removes only what lies in it. A table holds currents down to about 1e-26 A, and a transistor that is off carries
  *  less at a small V_DS. */
 const CURRENTS: Range = [1e-40, 1e6];
+
+/** A node voltage is narrow at 20 µV, and a W or a current at the same part of its logarithm. A search stops at a number
+ *  of readings and never after a time, so every computer gives the same answer. */
+export const CUT: CutOptions = { narrow: 20e-6, finest: 1e-8, most: 400_000 };
+/** The same where it is only asked whether some place is left. */
+export const LEFT = { narrow: CUT.narrow, most: 100_000 };
 
 /** A coefficient below this part of the largest one of its row is what rounding leaves of zero. */
 const ROUNDING = 1e-9;
@@ -152,21 +188,47 @@ function overStraight({ k, of }: Straight, { low, high }: Reading): Range {
   }
   return [lo, hi];
 }
-
-/** Thrown with the id of a relation that the others already hold in it. */
-class SaysNothing extends Error {}
-const RELATIONS = new WeakMap<LinedSheet, Relations>();
-function relationsIn({ top }: Circuit): Relations {
-  const sheet = asStated(top.at as LinedSheet);
-  let all = RELATIONS.get(sheet);
-  if (!all) RELATIONS.set(sheet, (all = new Relations(sheet)));
-  return all;
+/** The ranges of the three voltages of a transistor. */
+function voltsOver(
+  of: readonly Straight[],
+  low: Float64Array,
+  high: Float64Array,
+  out: Float64Array,
+): void {
+  for (let a = 0; a < 3; a++) {
+    const { k, of: values } = of[a];
+    let [lo, hi] = [k, k];
+    for (const { place, by } of values) {
+      lo += by * (by > 0 ? low : high)[place];
+      hi += by * (by > 0 ? high : low)[place];
+    }
+    out[2 * a] = lo;
+    out[2 * a + 1] = hi;
+  }
 }
+
+/** Thrown with the id of a relation that the others already hold in it, or that is left out (Known.isPartial). */
+class SaysNothing extends Error {}
 
 /** Why values can't be found together, with the expression that can't be read over a range where it is one. */
 export interface NoConditions {
   readonly why: string;
   readonly expr?: string;
+}
+
+/** The unknown of the count that a value to find stands for: a node, for its voltage. */
+export function countedAs({ tree }: Circuit, param: string): string {
+  const { path, name } = partsOf(`p:${param}`);
+  const level = tree.levels.get(path);
+  const node = nodeOfName(name);
+  return node !== undefined && level ? nodeId(wireAt(level, node)) : `p:${param}`;
+}
+
+/** Whether a param is a voltage, by its path: that of a node, or one in volts. */
+export function isVoltageIn({ levels }: Circuit, param: string): boolean {
+  const { path, name } = partsOf(`p:${param}`);
+  const own = levels.get(path)?.place.params.find((p) => p.name === name);
+  return nodeOfName(name) !== undefined || own?.unit === 'V';
 }
 
 /** The conditions on the unknowns `asked`, with everything that they depend on. Undefined where one of them does not
@@ -176,7 +238,8 @@ export function conditionsOf(
   asked: readonly string[],
   known: Known,
 ): Conditions | NoConditions {
-  // A relation can say nothing new where some values are already found. The others are then matched again without it.
+  // A relation can say nothing new where some values are already found, and one that can't be written can be left out.
+  // The others are then matched again without it.
   const without = new Set(known.without);
   for (;;)
     try {
@@ -191,8 +254,15 @@ export function conditionsOf(
 
 class Writer {
   readonly #all: Relations;
+  readonly #same: ReadonlyMap<string, Same>;
   readonly known: Known;
+  readonly asked: readonly string[];
   readonly #numbers = new Map<string, number | undefined>();
+  /** The relation that each unknown behind the asked ones follows from. */
+  readonly #by = new Map<string, Relation>();
+  /** For each unknown, the voltages of the transistors that have to carry the currents in the relation that gives it
+   *  (Known.carries). */
+  readonly #carried = new Map<string, readonly string[]>();
   /** Each unknown that a relation gives as a sum of others. */
   readonly #lines = new Map<string, Poly>();
   /** Each unknown that a relation gives as a product of others. */
@@ -225,16 +295,23 @@ class Writer {
   readonly #straights = new Map<Poly, Straight | null>();
   /** Whether each term was read once, so that none of them still stops the writing. */
   #isWritten = false;
+  /** Whether every value that is found has its place, so that a form can be a list of numbers. */
+  #isComplete = false;
 
   constructor(
     readonly circuit: Circuit,
-    readonly asked: readonly string[],
+    asked: readonly string[],
     known: Known,
     readonly without: ReadonlySet<string>,
   ) {
     this.known = known;
-    this.#all = relationsIn(circuit);
+    this.#all = relationsIn(asStated(circuit.top.at as LinedSheet));
+    // Two equal halves can still have an operating point at which they differ.
+    this.#same = known.isPartial ? new Map() : circuit.tree.same;
     const { numberOf } = known;
+    this.asked = asked
+      .filter((id) => !known.isPartial || numberOf(id) === undefined)
+      .map((id) => this.#ofHalf(id).id);
     this.known = {
       ...known,
       numberOf: (id) => {
@@ -265,10 +342,12 @@ class Writer {
       before = open.size;
       for (const r of open) {
         const unknown = this.#unknownIn(r);
-        if (unknown.length > 1 || (unknown.length && unknown[0] !== r.gives![0])) continue;
+        if (unknown.length > 1 || (unknown.length && unknown[0] !== this.#ofHalf(r.gives![0]).id))
+          continue;
         open.delete(r);
         if (!unknown.length || r.across || this.known.isOut(unknown[0])) continue;
-        const v = constantOf(this.#said(r.said![0]));
+        const node = parseExpr(r.said![0].expr);
+        const v = node && constantOf(this.#said(r.said![0]));
         if (v !== undefined) this.#numbers.set(unknown[0], v);
       }
     }
@@ -278,6 +357,7 @@ class Writer {
     const left = this.#withoutProducts(this.#withoutVoltages(this.#needed()));
     const open = this.#withoutGiven(left);
     const ids = this.#write(open);
+    this.#isComplete = true;
     const nothing = dependentIn(this.#sums.map((sum) => sum.terms));
     if (nothing >= 0) throw new SaysNothing(ids[nothing]);
     const { values, terms, sums } = { values: this.#values, terms: this.#terms, sums: this.#sums };
@@ -285,25 +365,27 @@ class Writer {
     const whole = [values.map((v) => v.low), values.map((v) => v.high)].map((of) =>
       Float64Array.from(of),
     );
-    for (const { limits } of terms) limits(whole[0], whole[1], { low: 0, high: 0 });
+    for (const [i, sum] of sums.entries())
+      this.#orLeftOut(ids[i], () => {
+        for (const { term } of [...sum.terms, ...(sum.other ?? [])])
+          terms[term].limits(whole[0], whole[1], { low: 0, high: 0 });
+      });
     this.#isWritten = true;
     const reads = sums.map((s) => [...new Set(s.terms.flatMap(({ term }) => terms[term].reads))]);
     const { matching, components } = decomposeGraph({
       unknowns: values.map((_, i) => `${i}`),
       relations: reads.map((of, i) => ({ id: `${i}`, reads: of.map(String) })),
     });
-    const group = new Map(components.flatMap((of, g) => of.map((x) => [Number(x), g])));
+    const groups = aroundGroups(sums.map((sum) => sum.terms));
+    const problem = (): Problem => ({
+      values: values.map((v) => ({ low: v.low, high: v.high, group: v.isLog ? 1 : 0 })),
+      terms,
+      sums: [...sums, ...groups],
+      setBy: values.map((_, i) => Number(matching.get(`${i}`) ?? -1)),
+      stages: components.map((of) => of.map(Number)),
+    });
     return {
-      problem: {
-        values: values.map((v, i) => ({
-          low: v.low,
-          high: v.high,
-          group: (v.isLog ? values.length : 0) + (group.get(i) ?? values.length),
-        })),
-        terms,
-        sums,
-        setBy: values.map((_, i) => Number(matching.get(`${i}`) ?? -1)),
-      },
+      problem: problem(),
       names: [...this.#places.keys()],
       devices: [...this.#devices.values()].map((dev) => ({
         ...{ path: dev.path, table: dev.table, L: dev.L },
@@ -313,10 +395,71 @@ class Writer {
         },
       })),
       valueAt: (id, at) => {
-        const [lo, hi] = this.#value(id, this.#reading(at, at)).value;
+        if (!this.#isGiven(this.#ofHalf(id).id)) return undefined;
+        const [lo, hi] = this.#read(id, this.#reading(at, at)).value;
         return (lo + hi) / 2;
       },
+      rangeIn: (id, { low, high }) => this.#read(id, this.#reading(low, high)).value,
+      behind: (asked) => this.#behindAll(asked),
+      withNotBelow: (forms) => {
+        const more = forms.flatMap((form) => this.#notBelow(form));
+        const all = problem();
+        return { ...all, sums: [...all.sums, ...more] };
+      },
     };
+  }
+
+  /** What `of` gives for a relation. One that can't be written is left out where that is allowed (Known.isPartial). */
+  #orLeftOut<T>(id: string, of: () => T): T {
+    try {
+      return of();
+    } catch (e) {
+      if (this.known.isPartial && e instanceof NotWritten) throw new SaysNothing(id);
+      throw e;
+    }
+  }
+
+  /** What is zero where a sum of unknowns is not below zero: the sum without all that it can be above that. */
+  #notBelow(form: Poly): Sum[] {
+    const line = this.#replaced(replaced(form, (id) => this.#atom(id)));
+    const isRead = (id: string): boolean => this.#places.has(id) || this.asked.includes(id);
+    if (![...line.keys()].every((id) => id === '' || isRead(id))) return [];
+    const above = this.#termOf('above 0', () => ({
+      reads: [],
+      limits: (_low, _high, out) => {
+        out.low = -Infinity;
+        out.high = VOLTAGE_ROUNDING;
+      },
+      line: () => false,
+    }));
+    return [{ terms: [...this.#polyTerms(line), { term: above, times: 1 }] }];
+  }
+
+  /** Whether the conditions give an unknown its value. */
+  #isGiven(id: string): boolean {
+    return (
+      this.known.numberOf(id) !== undefined ||
+      this.#places.has(id) ||
+      this.#lines.has(id) ||
+      this.#logs.has(id) ||
+      this.#given.has(id)
+    );
+  }
+
+  #behindAll(asked: Iterable<string>): Behind {
+    const unknowns = new Set([...asked].map((id) => this.#ofHalf(id).id));
+    const devices = new Set<string>();
+    let isStraight = true;
+    for (const id of unknowns) {
+      const by = this.#by.get(id);
+      const [, path] = /^t:d:(.*?)\w+$/.exec(by?.id ?? '') ?? [];
+      if (path !== undefined) devices.add(path);
+      else if (by) isStraight &&= isSumOfUnknowns(this.#formOf(by));
+      for (const x of by ? this.#unknownIn(by) : []) unknowns.add(x);
+      for (const x of this.#carried.get(id) ?? []) unknowns.add(x);
+    }
+    const values = [...unknowns].filter((id) => this.#places.has(id));
+    return { unknowns, values, devices, isStraight };
   }
 
   /**
@@ -329,7 +472,7 @@ class Writer {
       dev && this.#free.size ? [{ id, logs: this.#densityOf(dev), of: [[dev, 1]] }] : [],
     );
     const others = open.filter(({ dev }) => !dev || !this.#free.size);
-    for (const { write } of others) write();
+    for (const { id, write } of others) this.#orLeftOut(id, write);
     let rows = tables;
     const cancelled = new Set(this.#free);
     for (const id of cancelled) {
@@ -377,23 +520,41 @@ class Writer {
   #unknownIn({ id, reads }: Relation): string[] {
     const more = /^t:(d:.*)gm_id$/.exec(id)?.[1];
     const all = more ? [...reads, `${more}vds`, `${more}vsb`] : reads;
-    return [...new Set(all)].filter((x) => this.known.numberOf(x) === undefined);
+    const own = new Set(all.map((x) => this.#ofHalf(x).id));
+    return [...own].filter((x) => this.known.numberOf(x) === undefined);
+  }
+
+  /** What an unknown is in a circuit with two equal halves, of which one is calculated. */
+  #ofHalf(id: string): Same {
+    return (this.#same.size && insteadOf(this.#same, id)) || { id, sign: 1 };
+  }
+
+  /** Whether a law is about a part or a node of the other half. The same law of the half that is calculated says what
+   *  it says. */
+  #isOfOther({ id, node }: Relation): boolean {
+    if (!this.#same.size) return false;
+    const [, of] = /^[wt]:(d:.*)$/.exec(id) ?? [];
+    return !!insteadOf(this.#same, node === undefined ? (of ?? id) : `n:${node}`);
   }
 
   /** The relations that the asked values follow from. */
   #needed(): Relation[] {
     const { laws, algebra, statements, known, absent, unread } = this.#all;
     const all = [...laws, ...algebra, ...statements, ...known].filter(
-      ({ id }) => !absent.has(id) && !unread.has(id) && !this.without.has(id),
+      (r) =>
+        !absent.has(r.id) && !unread.has(r.id) && !this.without.has(r.id) && !this.#isOfOther(r),
     );
     const open = all.flatMap((r) => {
       const reads = this.#unknownIn(r);
-      return reads.length && !reads.some(this.known.isOut) ? [{ id: r.id, reads, r }] : [];
+      if (!reads.length || reads.some(this.known.isOut)) return [];
+      // That two equal halves have one W says nothing of the half that is calculated.
+      return this.#same.size && this.#formOf(r)?.size === 0 ? [] : [{ id: r.id, reads, r }];
     });
     const unknowns = [...new Set([...this.asked, ...open.flatMap(({ reads }) => reads)])];
     const isUnder = ({ under }: Decomposition): boolean =>
       this.asked.some((id) => under.includes(id));
     let parts = decomposeGraph({ unknowns, relations: open });
+    if (this.known.isPartial) return this.#around(open, parts);
     if (isUnder(parts)) {
       // A current that nothing gives cancels in products only, so a sum of such currents says nothing here.
       const loose = new Set(parts.under);
@@ -414,20 +575,81 @@ class Writer {
     const { matching, under } = parts;
     const byId = new Map(open.map((o) => [o.id, o]));
     const needed = new Set(this.asked);
-    for (const id of needed) {
-      if (this.#free.has(id)) continue;
-      const by = byId.get(matching.get(id) ?? '');
-      if (!by || under.includes(id)) return stop(`nothing gives ${id}`);
-      for (const x of by.reads) needed.add(x);
-      // What a table says of a transistor whose current can flow both ways goes by its W, so its W counts too.
-      const [, of] = /^t:d:(.*?)\w+$/.exec(by.id) ?? [];
-      const W = `d:${of}W`;
-      if (of !== undefined && this.known.numberOf(W) === undefined && this.#isEither(of))
-        needed.add(W);
+    /** The voltages at which a transistor of known width carries a current that another relation gives. */
+    const carriedAt = (id: string): readonly string[] => {
+      const { carries = 'none' } = this.known;
+      const table = byId.get(`t:${id}`);
+      const isSized = this.known.numberOf(id.replace(/id$/, 'W')) !== undefined;
+      if (carries === 'none' || !table || matching.get(id) === table.id || !isSized) return [];
+      const reads = table.reads.flatMap((x) => [x, ...(byId.get(`w:${x}`)?.reads ?? [])]);
+      const isAdded = (x: string): boolean =>
+        x.startsWith('n:') &&
+        !needed.has(x) &&
+        this.#all.nodes.get(x.slice('n:'.length))?.kind === 'gates';
+      const isLeft = reads.some((x) => under.includes(x) || (carries === 'own' && isAdded(x)));
+      return isLeft ? [] : reads;
+    };
+    for (let before = -1; before < needed.size;) {
+      before = needed.size;
+      for (const id of needed) {
+        if (this.#free.has(id)) continue;
+        const by = byId.get(matching.get(id) ?? '');
+        if (!by || under.includes(id)) return stop(`nothing gives ${id}`);
+        for (const x of by.reads) needed.add(x);
+        // What a table says of a transistor whose current can flow both ways goes by its W, so its W counts too.
+        const [, of] = /^t:d:(.*?)\w+$/.exec(by.id) ?? [];
+        const W = `d:${of}W`;
+        if (of !== undefined && this.known.numberOf(W) === undefined && this.#isEither(of))
+          needed.add(W);
+      }
+      for (const id of [...needed]) {
+        const { r } = byId.get(matching.get(id) ?? '') ?? {};
+        // The typed currents at a node count too.
+        const currents = [id, ...(r?.node === undefined ? [] : r.reads)].map(
+          (x) => this.#ofHalf(x).id,
+        );
+        const reads = currents.filter((x) => /^d:.*\bid$/.test(x)).flatMap(carriedAt);
+        this.#carried.set(id, reads);
+        for (const x of reads) needed.add(x);
+      }
     }
-    return [...needed].flatMap((id) =>
-      this.#free.has(id) ? [] : [byId.get(matching.get(id)!)!.r],
-    );
+    for (const id of needed)
+      if (!this.#free.has(id)) this.#by.set(id, byId.get(matching.get(id)!)!.r);
+    return [...this.#by.values()];
+  }
+
+  /** The relations that say something of the asked values and of those that they depend on (Known.isPartial). One that
+   *  alone reads a value only says what this value is, so it is left out, except where it is the voltage of a node. */
+  #around(open: readonly Open[], { matching }: Decomposition): Relation[] {
+    const byId = new Map(open.map((o) => [o.id, o]));
+    const known = new Set(this.asked);
+    const isNode = (id: string): boolean => partsOf(id).kind === 'node';
+    /** What says the most of a value besides the relation that gives it: the balance at a node, the table that a current
+     *  comes from, and the nodes of a voltage. */
+    const besideOf = (id: string): Open | undefined => {
+      const isSized = this.known.numberOf(id.replace(/id$/, 'W')) !== undefined;
+      return byId.get(isNode(id) ? `k:${id.slice('n:'.length)}` : `${isSized ? 't' : 'w'}:${id}`);
+    };
+    for (const id of known) {
+      const by = byId.get(matching.get(id) ?? '');
+      if (by) this.#by.set(id, by.r);
+      for (const x of [...(by?.reads ?? []), ...(besideOf(id)?.reads ?? [])]) known.add(x);
+    }
+    for (let before = -1; before < known.size;) {
+      before = known.size;
+      for (const { reads } of open) {
+        const [x, ...more] = reads.filter((id) => !known.has(id));
+        if (x !== undefined && !more.length && !isNode(x)) known.add(x);
+      }
+    }
+    let rows = open.filter(({ reads }) => reads.every((x) => known.has(x)));
+    for (let before = Infinity; rows.length < before;) {
+      before = rows.length;
+      const times = new Map<string, number>();
+      for (const { reads } of rows) for (const x of reads) times.set(x, (times.get(x) ?? 0) + 1);
+      rows = rows.filter(({ reads }) => reads.every((x) => isNode(x) || times.get(x)! > 1));
+    }
+    return rows.map(({ r }) => r);
   }
 
   // --- forms ----------------------------------------------------------------------------------------
@@ -450,8 +672,9 @@ class Writer {
   }
 
   #atom(id: string): Poly {
-    const v = this.known.numberOf(id);
-    return v === undefined ? atomPoly(id) : constPoly(v);
+    const { id: own, sign } = this.#ofHalf(id);
+    const v = this.known.numberOf(own);
+    return scale(v === undefined ? atomPoly(own) : constPoly(v), sign);
   }
 
   /** The sign of a voltage of a transistor in its table. The laws of the wiring have its size. */
@@ -484,14 +707,11 @@ class Writer {
     const right = this.#expression(b ?? a, at);
     // The voltage across a resistor is its current times its resistance.
     if (across) {
-      const own = this.#value(gives![0], at);
+      const own = this.#read(gives![0], at);
       return [this.#poly(replaced(across, by), at), product(own, right)];
     }
     if (b) return [this.#expression(a, at), right];
-    return [
-      gives ? this.#value(gives[0], at) : this.#poly(replaced(nodesIn(form!), by), at),
-      right,
-    ];
+    return [gives ? this.#read(gives[0], at) : this.#poly(replaced(nodesIn(form!), by), at), right];
   }
 
   // --- voltages and the currents of sources ---------------------------------------------------------
@@ -499,7 +719,9 @@ class Writer {
   /** Takes out each voltage that follows from others, and each current of a voltage source. What is left are the other
    *  relations, each with its form. */
   #withoutVoltages(relations: readonly Relation[]): readonly Row[] {
-    let rows = relations.map((r): Row => ({ r, form: this.#formOf(r) }));
+    let rows = relations.map((r): Row =>
+      this.#orLeftOut(r.id, () => ({ r, form: this.#formOf(r) })),
+    );
     const isVolts = new Set<string>();
     const kinds = (id: string) => partsOf(id);
     const isValue = (id: string): boolean => ['param', 'equation'].includes(kinds(id).kind);
@@ -525,7 +747,11 @@ class Writer {
       }
     }
     const rankOf = (id: string): number =>
-      this.asked.includes(id) || this.known.rangeOf(id) ? 3 : kinds(id).kind === 'node' ? 2 : 1;
+      this.known.rangeOf(id) || (this.asked.includes(id) && kinds(id).kind !== 'param')
+        ? 3
+        : kinds(id).kind === 'node'
+          ? 2
+          : 1;
     const isLeft = (row: Row): boolean => {
       const all = straight(row.form);
       if (!all?.every((id) => isVolts.has(id))) return true;
@@ -541,12 +767,17 @@ class Writer {
       return false;
     };
     rows = rows.filter(isLeft);
-    // The current of a voltage source is what one of its nodes needs.
-    const isSource = (id: string): boolean => kinds(id).kind === 'component';
+    // The current of a voltage source is what one of its nodes needs. So is the current of a transistor with a voltage
+    // that no other one reads, because this voltage follows from the current.
+    const last = this.#lastFound(rows);
+    const tables = new Set(rows.map(({ r }) => r.id));
+    const isFree = (id: string): boolean => /^d:.*\bid$/.test(id) && !tables.has(`t:${id}`);
+    const isSource = (id: string): boolean =>
+      kinds(id).kind === 'component' || last.has(id) || (!!this.known.isPartial && isFree(id));
     for (;;) {
-      const at = rows.find(
-        ({ r, form }) => r.node !== undefined && [...(form?.keys() ?? [])].some(isSource),
-      );
+      const [at] = rows
+        .filter(({ r, form }) => r.node !== undefined && [...(form?.keys() ?? [])].some(isSource))
+        .sort((a, b) => a.form!.size - b.form!.size);
       if (!at) break;
       const form = this.#replaced(at.form!);
       const out = [...form.keys()].find(isSource);
@@ -556,6 +787,40 @@ class Writer {
       rows = rows.map((row) => (row.form ? { ...row, form: this.#replaced(row.form) } : row));
     }
     return rows.map((row) => (row.form ? { ...row, form: this.#replaced(row.form) } : row));
+  }
+
+  /** The currents of the transistors of known width that have a voltage of their own: only the current of this one
+   *  transistor reads it. */
+  #lastFound(rows: readonly Row[]): ReadonlySet<string> {
+    const readBy = new Map<string, Set<string>>();
+    const inSums = new Set<string>();
+    const elsewhere = new Set<string>();
+    for (const { r, form } of rows) {
+      const of = r.id.startsWith('t:') ? this.#unknownIn(r) : [...(form?.keys() ?? [])];
+      for (const id of of) {
+        const isAlone = !id || factorsOf(id).length === 1;
+        const isCurrent = r.node !== undefined && isAlone;
+        (isCurrent ? inSums : r.id === `t:${id}` ? new Set() : elsewhere).add(id);
+        for (const x of isAlone && id
+          ? (this.#lines.get(id) ?? atomPoly(id)).keys()
+          : factorsOf(id))
+          readBy.set(x, (readBy.get(x) ?? new Set()).add(r.id));
+      }
+    }
+    const isOwn = ({ r }: Row): boolean => {
+      const [, path] = /^t:d:(.*?)id$/.exec(r.id) ?? [];
+      return (
+        path !== undefined &&
+        this.known.numberOf(`d:${path}W`) !== undefined &&
+        this.#unknownIn(r).some((id) =>
+          [...(this.#lines.get(id)?.keys() ?? [])].some(
+            (x) => x !== '' && readBy.get(x)?.size === 1,
+          ),
+        )
+      );
+    };
+    const ids = rows.filter(isOwn).map(({ r }) => r.id.slice('t:'.length));
+    return new Set(ids.filter((id) => inSums.has(id) && !elsewhere.has(id)));
   }
 
   /** Notes that a sum that is zero gives `out` by the other values in it. */
@@ -628,7 +893,7 @@ class Writer {
       before = products.size;
       for (const row of rows) {
         if (products.has(row)) continue;
-        const of = productIn(row);
+        const of = this.#orLeftOut(row.r.id, () => productIn(row));
         if (!of?.of.size) continue;
         const unsure = [...of.of.keys()].filter((id) => !isPositive(id));
         const [first] = unsure;
@@ -693,31 +958,50 @@ class Writer {
     const conditions: Written[] = [];
     const isTaken = (id: string): boolean =>
       this.#lines.has(id) || this.#logs.has(id) || this.#given.has(id) || !!this.known.rangeOf(id);
-    // Two conditions that read the same current limit each other through it where it is a value to find.
-    const isShared = (id: string): boolean =>
-      rows.filter(
-        ({ r }) =>
-          r.id !== `t:${id}` &&
-          this.#unknownIn(r).some((x) => x === id || this.#logs.get(x)?.of.has(id)),
-      ).length > 1;
+    // Two conditions that read the same current limit each other through it where it is a value to find. It is found by
+    // its logarithm, so it can't be zero. That holds for the current of a transistor whose W is open.
+    const isSame = (x: string, id: string): boolean => x === id || !!this.#logs.get(x)?.of.has(id);
+    const isShared = (id: string): boolean => {
+      const by = rows.flatMap(({ r }) => {
+        const of = r.id === `t:${id}` ? undefined : this.#unknownIn(r).find((x) => isSame(x, id));
+        return of === undefined ? [] : [of];
+      });
+      const isOpen = (x: string): boolean => {
+        const { kind, path } = partsOf(x);
+        return kind === 'device' && this.known.numberOf(`d:${path}W`) === undefined;
+      };
+      return by.length > 1 && [id, ...by].some(isOpen);
+    };
     const waiting: Row[] = [];
     // The current of each transistor comes first.
     const inOrder = [...rows].sort(
       (a, b) => Number(b.r.id.endsWith('.id')) - Number(a.r.id.endsWith('.id')),
     );
-    for (const row of inOrder) {
+    const byTable = (row: Row): void => {
       const { r } = row;
       const [, of, name] = /^t:d:(.*?)(\w+)$/.exec(r.id) ?? [];
       if (of === undefined) {
         waiting.push(row);
-        continue;
+        return;
       }
       const id = r.id.slice(2);
       const W = `d:${of}W`;
       const dev = this.#device(of);
+      const line = name === 'id' ? this.#lines.get(id) : undefined;
+      const width = this.known.numberOf(W);
+      if (line && width !== undefined && (dev.either || line.size > 1)) {
+        const write = (): void =>
+          this.#add({
+            terms: [
+              { term: this.#density(dev), times: width },
+              ...this.#polyTerms(scale(line, -1)),
+            ],
+          });
+        conditions.push({ id: r.id, dev, write });
+        return;
+      }
       const isProduct = name === 'gm' || name === 'id_w' || name === 'vstar';
-      if (isProduct && !dev.either && this.#placing(of) !== name)
-        return stop(`${r.id} is no product`);
+      if (isProduct && !dev.either && this.#placing(of) !== name) stop(`${r.id} is no product`);
       if (name === 'id' && !dev.either) {
         const size = this.known.numberOf(W)! / dev.W0;
         if (
@@ -732,12 +1016,12 @@ class Writer {
             of: (r) => sum(this.#spans.lnCurrent(dev, r), this.#ln(W, r)),
             line: (r) => product(this.#spans.column(dev, 'id', r), pointSpan(size) as Tilted),
           });
-          continue;
+          return;
         }
         const write = (): void =>
           this.#addDensities({ logs: this.#densityOf(dev), of: [[dev, 1]] });
         conditions.push({ id: r.id, dev, write });
-        continue;
+        return;
       }
       const read = (r: Reading): Tilted => this.#spans.quantity(dev, name, r);
       const reads = [
@@ -750,7 +1034,7 @@ class Writer {
       const given = { reads, of: read, ...(isColumn ? { column: [dev, name] as const } : {}) };
       if (this.known.numberOf(id) === undefined && !isTaken(id)) {
         this.#given.set(id, given);
-        continue;
+        return;
       }
       const write = (): void => {
         const terms = [
@@ -762,10 +1046,11 @@ class Writer {
         this.#add(this.#asProduct(given, logs, Math.sign(v ?? 1), terms) ?? { terms });
       };
       conditions.push({ id: r.id, write });
-    }
+    };
+    for (const row of inOrder) this.#orLeftOut(row.r.id, () => byTable(row));
     // A value that an expression gives needs no search, except where the expression reads that value again.
-    for (const { r, form } of waiting) {
-      const [id] = r.gives ?? [];
+    const byStatement = ({ r, form }: Row): void => {
+      const [id] = (r.gives ?? []).map((x) => this.#ofHalf(x).id);
       const unknown = this.#unknownIn(r);
       const isValue = r.said?.length === 1 && id !== undefined && partsOf(id).kind !== 'component';
       if ((isValue || r.parts) && this.known.numberOf(id) === undefined && !isTaken(id)) {
@@ -780,12 +1065,13 @@ class Writer {
               of: (at) => (by ? this.#poly(by, at) : this.#expression(r.said![0], at)),
             });
           }
-          continue;
+          return;
         }
       }
-      if (r.parts) return stop(`the capacitance ${id} depends on itself`);
+      if (r.parts) stop(`the capacitance ${id} depends on itself`);
       conditions.push({ id: r.id, write: () => this.#condition(r, form) });
-    }
+    };
+    for (const row of waiting) this.#orLeftOut(row.r.id, () => byStatement(row));
     return conditions;
   }
 
@@ -801,7 +1087,7 @@ class Writer {
     const [dev, name] = column;
     const width = this.#powers(this.#logOf(`d:${dev.path}W`));
     const logs = addLogs({ ...size, k: size.k + Math.log(dev.W0) }, width, -1);
-    const term = this.#general(`ln ${name} ${dev.path}`, this.#readsOf(dev.volts), (r) =>
+    const term = this.#general(`ln ${name} ${this.#asRead(dev)}`, this.#readsOf(dev.volts), (r) =>
       ln(product(this.#spans.column(dev, name, r), pointSpan(sign) as Tilted)),
     );
     return { terms: [...this.#lnTerms(logs), { term, times: -1 }], other };
@@ -886,6 +1172,7 @@ class Writer {
     const { table, line } = this.circuit.levels.get(path) ?? {};
     const [L, W] = [`d:${path}L`, `d:${path}W`].map((id) => this.known.numberOf(id));
     if (!table || !line || L === undefined || line.capacitor) return stop(`no table for ${path}`);
+    if (W !== undefined && !(W > 0)) return stop(`${path} has no possible width`);
     const placed = [...this.#all.placed].find(([lv]) => lv.path === path)?.[1];
     const isDiode = placed ? placed.d === placed.g : line.diode === true;
     if (line.diode && placed && !isDiode) return stop(`${path} is read as a diode`);
@@ -911,7 +1198,7 @@ class Writer {
   /** A form in the values to find alone, if it is one. The tables are read many times, so it is made once. */
   #straight(form: Poly): Straight | undefined {
     const known = this.#straights.get(form);
-    if (known !== undefined || !this.#isWritten) return known ?? undefined;
+    if (known !== undefined || !this.#isComplete) return known ?? undefined;
     const isOwn = (id: string): boolean =>
       this.#places.has(id) &&
       !this.#isLog(id) &&
@@ -937,7 +1224,7 @@ class Writer {
     if (!parts) return stop(`nothing adds up to ${id}`);
     const of = parts.map(({ said, charge }) =>
       charge
-        ? capacitanceOver(charge, (name) => this.#value(said.binds[name], r))
+        ? capacitanceOver(charge, (name) => this.#read(said.binds[name], r))
         : this.#expression(said, r),
     );
     return of.reduce(sum, pointSpan(0) as Tilted);
@@ -960,12 +1247,17 @@ class Writer {
   #placeOf(id: string): number {
     const known = this.#places.get(id);
     if (known !== undefined) return known;
-    const { kind, name } = partsOf(id);
+    const { kind, path, name } = partsOf(id);
     const range = this.known.rangeOf(id);
+    const isSigned = kind === 'device' && name === 'id' && this.#isEither(path);
+    if (this.known.isPartial && isSigned) return stop(`nothing says which way ${id} flows`);
     const isLog =
       kind === 'device'
-        ? name === 'W' || name === 'id'
-        : !!range && range[0] > 0 && !this.#isVoltage(id);
+        ? name === 'W' || (name === 'id' && !isSigned)
+        : !!range &&
+          range[0] > 0 &&
+          kind !== 'node' &&
+          !isVoltageIn(this.circuit, id.slice('p:'.length));
     const node = this.#all.nodes.get(kind === 'node' ? id.slice(2) : '');
     const own =
       range ??
@@ -974,18 +1266,37 @@ class Writer {
         : kind === 'device' && name === 'W'
           ? WIDTHS
           : kind === 'device' && name === 'id'
-            ? this.#currents(id)
+            ? this.#currents(id, isSigned)
             : (this.#inTable(id) ?? stop(`${id} has no range`)));
-    const [low, high] = isLog ? own.map((x) => PER_LOG * Math.log(x)) : own;
+    const [low, high] = isLog
+      ? own.map((x) => PER_LOG * Math.log(x))
+      : kind === 'node'
+        ? this.#withFollowers(id, own)
+        : own;
     const at = this.#values.push({ low, high, group: 0, isLog }) - 1;
     this.#places.set(id, at);
     return at;
   }
 
+  /** The range of a node voltage in which each node that follows from it alone has a voltage that it can have. */
+  #withFollowers(id: string, own: Range): Range {
+    let [low, high] = own;
+    for (const [w, form] of this.#lines) {
+      const by = form.get(id);
+      if (!by || !w.startsWith('n:') || form.size > (form.has('') ? 2 : 1)) continue;
+      const isGate = this.#all.nodes.get(w.slice('n:'.length))?.kind === 'gates';
+      const ends = this.known.nodeRange(isGate).map((v) => (v - (form.get('') ?? 0)) / by);
+      low = Math.max(low, Math.min(...ends));
+      high = Math.min(high, Math.max(...ends));
+    }
+    return [low, high];
+  }
+
   /** The range of a drain current that nothing else limits. */
-  #currents(id: string): Range {
-    const [least, most] = this.known.currentIn?.(id) ?? CURRENTS;
-    return [Math.max(CURRENTS[0], least), Math.min(CURRENTS[1], most)];
+  #currents(id: string, isSigned: boolean): Range {
+    const [lowest, highest] = CURRENTS;
+    const [least, most] = this.known.currentIn?.(id) ?? [-Infinity, Infinity];
+    return [Math.max(isSigned ? -highest : lowest, least), Math.min(highest, most)];
   }
 
   /** The voltages of a transistor that its table holds. */
@@ -996,16 +1307,16 @@ class Writer {
     return values?.length ? [Math.min(...values), Math.max(...values)] : undefined;
   }
 
-  /** Whether a value to find is the voltage of a node, or a param in volts. */
-  #isVoltage(id: string): boolean {
-    const { kind, path, name } = partsOf(id);
-    const params = this.circuit.levels.get(path)?.place.params;
-    return kind === 'node' || params?.find((p) => p.name === name)?.unit === 'V';
-  }
-
   /** The logarithm of a value that is looked for by it. */
   #isLog(id: string): boolean {
-    return this.#values[this.#placeOf(id)].isLog;
+    return !this.#lines.has(id) && this.#values[this.#placeOf(id)].isLog;
+  }
+
+  /** The value of an unknown as a relation names it. */
+  #read(id: string, r: Reading): Tilted {
+    const { id: own, sign } = this.#ofHalf(id);
+    const at = this.#value(own, r);
+    return sign < 0 ? minus(at) : at;
   }
 
   /** The value of an unknown, or its logarithm, by what gives it. */
@@ -1103,7 +1414,7 @@ class Writer {
   #expression({ expr, at, binds }: Pick<Said, 'expr' | 'at' | 'binds'>, r: Reading): Tilted {
     const scalars = this.circuit.levels.get(at)?.scalars ?? {};
     const read = (name: string): Tilted | undefined => {
-      if (Object.hasOwn(binds, name)) return this.#value(binds[name], r);
+      if (Object.hasOwn(binds, name)) return this.#read(binds[name], r);
       return Object.hasOwn(scalars, name) ? pointSpan(scalars[name]) : undefined;
     };
     return spanOf(parse(expr) as ExprNode, read, true);
@@ -1111,7 +1422,10 @@ class Writer {
 
   #logOf(id: string): Logs {
     const v = this.known.numberOf(id);
-    return v === undefined ? logsOf(id) : { k: Math.log(v), of: new Map() };
+    if (v !== undefined) return { k: Math.log(v), of: new Map() };
+    // A current that is a number times another one is a product too.
+    const [by, ...more] = this.#lines.get(id) ?? [];
+    return (by && !more.length && by[1] > 0 && powersOf(...by)) || logsOf(id);
   }
 
   // --- the terms of the conditions -------------------------------------------------------------------
@@ -1136,6 +1450,9 @@ class Writer {
 
   /** A term that is read as a whole. */
   #general(key: string, ids: Iterable<string>, of: (r: Reading) => Tilted): number {
+    return this.#termOf(key, () => this.#termFrom(ids, of));
+  }
+  #termFrom(ids: Iterable<string>, of: (r: Reading) => Tilted): Term {
     const reads = [...new Set(this.#placesBehind(ids))].sort((a, b) => a - b);
     const over = (r: Reading) => {
       try {
@@ -1152,7 +1469,7 @@ class Writer {
         throw e;
       }
     };
-    return this.#termOf(key, () => ({
+    return {
       reads,
       limits: (low, high, out) => {
         const all = over(this.#reading(low, high));
@@ -1173,7 +1490,7 @@ class Writer {
         });
         return out[0] <= out[1] && out.every(Number.isFinite);
       },
-    }));
+    };
   }
 
   /** Adds a condition. Two unknowns can have the same term, and it is in the sum once then. */
@@ -1250,31 +1567,115 @@ class Writer {
   }
 
   #table(dev: Device): number {
-    return this.#general(`ln id ${dev.path}`, this.#readsOf(dev.volts), (r) =>
-      this.#spans.lnCurrent(dev, r),
-    );
+    return this.#current(dev, true);
+  }
+
+  /** How a table is read for a transistor. Two that are read alike have the same current for each metre of width. */
+  #asRead({ path, table, L, volts, by, either }: Device): string {
+    let at = this.#tables.indexOf(table);
+    if (at < 0) at = this.#tables.push(table) - 1;
+    const { polarity, diode, bothWays, ...line } = this.circuit.levels.get(path)!.line!;
+    const isSwitched = waysOf(line as never).switch;
+    const forms = volts.map((form) => [...form].sort(([a], [b]) => (a < b ? -1 : 1)));
+    return JSON.stringify([
+      at,
+      L,
+      polarity,
+      diode,
+      bothWays,
+      by,
+      !!either,
+      isSwitched ? path : '',
+      forms,
+    ]);
+  }
+  readonly #tables: DeviceTable[] = [];
+
+  /** The current of a transistor for each metre of its width, as its table gives it. */
+  #density(dev: Device): number {
+    return this.#current(dev, false);
+  }
+
+  /** The current of a transistor for each metre of its width, or its logarithm. Most of the work of a search is here. So
+   *  it is read from the ranges of the voltages, without the steps between, where these are straight lines of the values
+   *  to find. */
+  #current(dev: Device, isLog: boolean): number {
+    const key = `${isLog ? 'ln id' : 'J'} ${this.#asRead(dev)}`;
+    const general = (): Term =>
+      this.#termFrom(this.#readsOf(dev.volts), (r) =>
+        isLog ? this.#spans.lnCurrent(dev, r) : this.#spans.density(dev, r),
+      );
+    const straightOf = (forms: readonly Poly[]): readonly Straight[] | undefined => {
+      const all = forms.map((form) => this.#straight(form));
+      return all.every((x) => x !== undefined) ? all : undefined;
+    };
+    const [v, turned, middle] = [0, 1, 2].map(() => new Float64Array(6));
+    const [ranges, there] = [sloping(), sloping()];
+    let lines: readonly Straight[] | undefined;
+    let exchanged: readonly Straight[] | undefined;
+    const isStraight = (): boolean => {
+      if (!this.#isComplete) return false;
+      lines ??= straightOf(dev.volts);
+      if (dev.either) exchanged ??= straightOf(dev.either.volts);
+      return !!lines && (!dev.either || !!exchanged);
+    };
+    return this.#termOf(key, () => {
+      const term = general();
+      const { reads } = term;
+      return {
+        reads,
+        limits: (low, high, out) => {
+          if (!isStraight()) return term.limits(low, high, out);
+          voltsOver(lines!, low, high, v);
+          if (exchanged) voltsOver(exchanged, low, high, turned);
+          this.#spans.current(dev, v, exchanged && turned, out);
+          if (!(out.low <= out.high)) [out.low, out.high] = [Infinity, -Infinity];
+          else if (isLog) [out.low, out.high] = [Math.log(out.low), Math.log(out.high)];
+        },
+        line: (low, high, out) => {
+          if (!isStraight()) return term.line(low, high, out);
+          voltsOver(lines!, low, high, v);
+          // Where the drain can be below the source, both ways count.
+          if (dev.either && !(v[0] > 0)) return term.line(low, high, out);
+          for (let i = 0; i < 6; i += 2) middle[i] = middle[i + 1] = (v[i] + v[i + 1]) / 2;
+          if (!this.#spans.line(dev, v, v, { isLog, hasSlopes: true }, ranges)) return false;
+          if (!this.#spans.line(dev, middle, v, { isLog, hasSlopes: false }, there)) return false;
+          out.fill(0);
+          [out[0], out[1]] = there;
+          for (let a = 0; a < 3; a++)
+            for (const { place, by } of lines![a].of) {
+              const i = 2 * reads.indexOf(place) + 2;
+              const [p, q] = [by * ranges[2 + 2 * a], by * ranges[3 + 2 * a]];
+              out[i] += Math.min(p, q);
+              out[i + 1] += Math.max(p, q);
+            }
+          return out[0] <= out[1] && out.every(Number.isFinite);
+        },
+      };
+    });
   }
 
   /** That the current for each metre of width is what the table gives. */
   #plain(dev: Device, logs: Logs): Pick<Sum, 'other'> {
     const ids = [...logs.of.keys()];
     const ratio = this.#general(`id_w ${dev.path}`, ids, (r) => this.#ofLogs(logs, r));
-    const table = this.#general(`J ${dev.path}`, this.#readsOf(dev.volts), (r) =>
-      this.#spans.column(dev, 'id', r),
-    );
     return {
       other: [
         { term: ratio, times: 1 },
-        { term: table, times: -1 / dev.W0 },
+        { term: this.#density(dev), times: -1 },
       ],
     };
   }
 
   #lnTerms(logs: Logs): Sum['terms'] {
-    const { k, of } = logs;
+    // The current of a transistor of known width is what its table gives.
+    const sized = [...logs.of].map(([id, times]) => ({ times, ...this.#sizedAt(id) }));
+    const k = sized.reduce((all, { times, W }) => all + (W ? times * Math.log(W) : 0), logs.k);
     return [
       ...(k ? [{ term: this.#one(), times: k }] : []),
-      ...[...of].map(([id, times]) => {
+      ...[...logs.of].map(([id, times], i) => {
+        const { dev } = sized[i];
+        if (dev && !dev.either) return { term: this.#table(dev), times };
         const isOwn = !this.#given.has(id) && this.#isLog(id);
         const term = isOwn
           ? this.#alone(id)
@@ -1284,20 +1685,37 @@ class Writer {
     ];
   }
 
+  /** The transistor whose current an unknown is, where its width is known and a table gives the current. */
+  #sizedAt(id: string): { readonly dev: Device; readonly W: number } | undefined {
+    const [, path] = /^d:(.*?)id$/.exec(id) ?? [];
+    const dev = path !== undefined && this.#given.has(id) ? this.#devices.get(path) : undefined;
+    const W = this.known.numberOf(`d:${path}W`);
+    return dev && W !== undefined ? { dev, W } : undefined;
+  }
+
   #polyTerms(form: Poly): Sum['terms'] {
     return [...form].map(([m, c]) => {
       if (m === '') return { term: this.#one(), times: c };
       const factors = factorsOf(m);
+      const [one] = factors;
+      const own = factors.length === 1 ? this.#sizedAt(one) : undefined;
+      if (own) return { term: this.#density(own.dev), times: c * own.W };
       if (factors.every((id) => this.#hasLog(id))) {
         const logs = factors.reduce((all, id) => addLogs(all, this.#powers(logsOf(id))), {
           k: 0,
           of: new Map(),
         } as Logs);
-        const own = [...logs.of];
+        const of = [...logs.of];
         const times = c * Math.exp(logs.k);
-        if (!own.length) return { term: this.#one(), times };
-        if (own.length === 1 && !this.#given.has(own[0][0]) && this.#isLog(own[0][0]))
-          return { term: this.#power(...own[0]), times };
+        if (!of.length) return { term: this.#one(), times };
+        const [[id, power]] = of;
+        if (of.length === 1) {
+          // The same current in two sums has to be one term, so that it cancels between them.
+          const same = power === 1 ? this.#sizedAt(id) : undefined;
+          if (same) return { term: this.#density(same.dev), times: times * same.W };
+          if (!this.#given.has(id) && this.#isLog(id))
+            return { term: this.#power(id, power), times };
+        }
       } else if (factors.length === 1) {
         const [id] = factors;
         if (!this.#lines.has(id) && !this.#given.has(id))
@@ -1321,6 +1739,48 @@ interface Densities {
   readonly id: string;
   readonly logs: Logs;
   readonly of: readonly (readonly [dev: Device, power: number])[];
+}
+
+/** The most groups of nodes whose currents are added up. Fewer of them remove less, and never too much. */
+const MOST_GROUPS = 200;
+
+/** The sums over each group of two or more of some sums, the smallest groups first. Two sums are in one group where both
+ *  read one current. It cancels between them, so the limits of the group are closer than theirs. Such a sum removes
+ *  ranges that are too wide for the slopes of the tables. */
+function aroundGroups(sums: readonly Terms[]): Sum[] {
+  const by = sums.map((sum) => new Map(sum.map(({ term, times }) => [term, times])));
+  /** How often the sum `b` counts so that a term of `a` cancels in the two together. */
+  const cancels = (a: ReadonlyMap<number, number>, b: ReadonlyMap<number, number>): number => {
+    for (const [term, times] of a)
+      if (Math.abs(times) === Math.abs(b.get(term) ?? 0)) return -times / b.get(term)!;
+    return 0;
+  };
+  const beside = by.map((a) => by.flatMap((b, j) => (a !== b && cancels(a, b) ? [j] : [])));
+  const seen = new Set<string>();
+  const out: Sum[] = [];
+  let last = by.map((sum, i) => ({ of: [i], sum }));
+  while (last.length && out.length < MOST_GROUPS) {
+    const next: typeof last = [];
+    for (const { of, sum } of last)
+      for (const j of new Set(of.flatMap((i) => beside[i]))) {
+        const more = [...of, j].sort((a, b) => a - b);
+        const k = cancels(sum, by[j]);
+        if (!k || of.includes(j) || seen.has(more.join())) continue;
+        seen.add(more.join());
+        const all = new Map(sum);
+        for (const [term, times] of by[j]) {
+          const now = (all.get(term) ?? 0) + k * times;
+          if (now) all.set(term, now);
+          else all.delete(term);
+        }
+        next.push({ of: more, sum: all });
+      }
+    out.push(
+      ...next.map(({ sum }) => ({ terms: [...sum].map(([term, times]) => ({ term, times })) })),
+    );
+    last = next;
+  }
+  return out.slice(0, MOST_GROUPS);
 }
 
 /** The place of a sum that follows from the ones before it, or -1. It is zero wherever they are. */
@@ -1347,6 +1807,13 @@ function dependentIn(sums: readonly Terms[]): number {
   });
 }
 
+/** A relation with the unknowns in it that have no number. */
+interface Open {
+  readonly id: string;
+  readonly reads: readonly string[];
+  readonly r: Relation;
+}
+
 /** A relation with its form, without the values that are taken out. */
 interface Row {
   readonly r: Relation;
@@ -1355,6 +1822,10 @@ interface Row {
 
 const isOpaque = (factor: string): boolean => /[(~]/.test(factor.replace(/V\(\w+\)$/, ''));
 const hasOpaque = (form: Poly): boolean => [...form.keys()].flatMap(factorsOf).some(isOpaque);
+const isSumOfUnknowns = (form: Poly | undefined): boolean =>
+  !!form &&
+  !hasOpaque(form) &&
+  [...form.keys()].every((m) => m === '' || factorsOf(m).length === 1);
 
 /** What a voltage source says of its nodes: the voltage between them, without its value. */
 const nodesIn = (form: Poly): Poly =>

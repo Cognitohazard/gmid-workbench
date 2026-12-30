@@ -133,6 +133,8 @@ class Builder {
   readonly assume: ReadonlySet<StructureAssumption>;
   /** What gives each node of the netlist its voltage. */
   nodes?: NodePlan;
+  /** What each unknown of the other half is, where the circuit has two equal halves. */
+  same: ReadonlyMap<string, Same> = new Map();
   /** The two nodes that give a voltage of a transistor, by the id of the voltage. */
   readonly fromNodes = new Map<string, readonly [string, string]>();
   /** What the lines state that the tables give already. */
@@ -432,6 +434,7 @@ function build(levels: readonly Level[], opts: StructureOptions): Builder {
   const all = new Relations(top, opts.columns);
   algebraOf(b, all);
   const netlist = netlistOf(b, all);
+  if (netlist.same) b.same = netlist.same;
   // What a table gives needs every quantity that something reads, and a parent reads the ones of a
   // block through its provides. So this comes after what each line states.
   const first = b.relations.length;
@@ -1317,6 +1320,7 @@ export const circuitGraph = (doc: LinedSheet, opts: StructureOptions = {}): Circ
 interface Read {
   readonly graph: CircuitGraph;
   readonly nodes?: NodePlan;
+  readonly same: ReadonlyMap<string, Same>;
   readonly ends: ReadonlyMap<string, readonly [string, string]>;
   readonly searches: ReadonlyMap<string, readonly SheetVar[]>;
   readonly laws: ReadonlyMap<string, Law>;
@@ -1346,6 +1350,11 @@ export class SheetTree extends SheetNames {
   /** What gives each node of the netlist its voltage. Undefined for a sheet that states no wiring. */
   get nodes(): NodePlan | undefined {
     return this.read().nodes;
+  }
+
+  /** What each unknown of the other half is, where the circuit has two equal halves and one of them is calculated. */
+  get same(): ReadonlyMap<string, Same> {
+    return this.read().same;
   }
 
   /** The values that the choice of what gives each node searches for, by the path of the sheet that each
@@ -1379,8 +1388,8 @@ export class SheetTree extends SheetNames {
     if (this.known) return this.known;
     if (this.origin) return (this.known = this.origin.read());
     const b = build([...this.levels.values()], this.opts);
-    const { nodes, fromNodes: ends, searches, laws, unread } = b;
-    return (this.known = { graph: analyse(b), nodes, ends, searches, laws, unread });
+    const { nodes, same, fromNodes: ends, searches, laws, unread } = b;
+    return (this.known = { graph: analyse(b), nodes, same, ends, searches, laws, unread });
   }
 }
 

@@ -1,31 +1,36 @@
-// A sheet as a circuit from its wiring, its sizes and its statements. No number here comes from a table, because the
-// table can be off there. What the sheet requires of the circuit stands apart, so a question to the circuit can leave
-// it out. Kirchhoff's current law then cuts the ranges of the node voltages (operatingpoints.ts). The limits of each
-// current take in the error of its table, so an empty range is a proof.
-//
-// Every node voltage is open here unless a source holds it at a known value, also one that the sheet calculates
-// from a required value. The voltages of a circuit that has numbers are found on another circuit (driven.ts), which
-// also takes the widths that a table gives. Pure; zero DOM.
+// What the voltages and the currents of a sheet say of its required values. The question is always whether the circuit can
+// have an operating point, with all of these values or without some of them. The conditions on the node voltages are the
+// ones that a search has too (conditions.ts), with two differences. No number here comes from a table, because the table
+// can be off there, and what a table gives takes in its error. What nothing gives can have any value. So where the
+// search (cut.ts) leaves no range, this is a proof. Pure; zero DOM.
 
 import { nodeOfName, nodeVoltageName } from '../expr';
-import { currentTermOf, nodeRules } from './balances';
+import { nodeRules } from './balances';
 import { typedBounds } from './bounds';
 import { asStated, isSimplified, type Circuit } from './circuit';
+import {
+  conditionsOf,
+  CUT,
+  LEFT,
+  type Conditions,
+  type Known,
+  type NoConditions,
+} from './conditions';
 import { componentId } from './currents';
-import { flatCircuit, sizedAt, wireAt, type FlatElement } from './flat';
-import type { LimitsBy } from './currentspan';
-import { axesOf, signsOf } from './forms';
+import { flatCircuit, sizedAt, wireAt, type FlatDevice, type FlatElement } from './flat';
+import { lackingAxis, type LimitsBy } from './currentspan';
+import { isSomeLeft, solutionsOf } from './cut';
+import { VOLTAGES } from './devicespan';
 import { decomposeGraph } from './graph';
-import { add, atomPoly, constantOf, constPoly, replaced, scale, type Poly } from './linear';
+import { add, atomPoly, constantOf, constPoly, type Poly } from './linear';
 import type { LinedSheet } from './lines';
-import type { SizedCircuit } from './onepoint';
-import { openVoltages, type OpenVoltages } from './operatingpoints';
-import { currentId, ENDS, graphOf, Relations, type CircuitNode, type Relation } from './relations';
-import { sourceNodes } from './sources';
+import { partsOf } from './meaning';
+import { currentId, graphOf, relationsIn, type CircuitNode, type Relation } from './relations';
+import { sourceNodes, sourceRange } from './sources';
 import type { InputEnd, OpenLoop } from './states';
 import { GROUND, nodesOn, PATH_SEP, withDots } from './types';
 import { unitOfRelation } from './units';
-import type { SizedLength } from './tableshift';
+import { shiftsAnywhere, type SizedLength } from './tableshift';
 import { nodeId } from './voltages';
 
 /** An entry in `required` of a sheet. */
@@ -39,8 +44,8 @@ export interface RequiredEntry {
   readonly unit: string | undefined;
   /** The name that its right side is, where that is one without a number. */
   readonly equals: string | undefined;
-  /** What it says of the voltages and the currents of the circuit, as a form that is zero. Undefined where it
-   *  says something else, for example of a gm. */
+  /** What it says of the voltages and the currents of the circuit, as a sum of unknowns that is zero. Undefined where
+   *  it says something else, for example of a gm. */
   readonly line: Poly | undefined;
   /** The nodes whose voltage it reads, and those of the transistors that it reads a current of. */
   readonly nodes: readonly string[];
@@ -128,7 +133,7 @@ export function statedCircuit(circuit: Circuit): StatedCircuit {
 
 function statedIn(circuit: Circuit): StatedCircuit {
   const { tree, levels } = circuit;
-  const all = new Relations(asStated(circuit.top.at as LinedSheet));
+  const all = relationsIn(asStated(circuit.top.at as LinedSheet));
   const { of, said, rowOf } = typedBounds(all, {
     ...{ rounding: 0, directions: new Map() },
     without: ['required'],
@@ -139,53 +144,40 @@ function statedIn(circuit: Circuit): StatedCircuit {
   };
   const flat = flatCircuit(tree.levels.values());
   const currentOf = (e: FlatElement): number | undefined => numberOf(componentId(e));
-  const ohmsOrVolts = ({ element, sheet: { statedAt } }: FlatElement): number | undefined => {
-    const expr = String(element.value);
-    return constantOf(said({ expr, binds: tree.reads(expr, statedAt.path).binds }));
-  };
-  const sizedOn: SizedCircuit['sizedOn'] = ({ at }) => {
-    const [L = NaN, W] = ['L', 'W'].map((q) => numberOf(`d:${sizedAt(at).path}${q}`));
-    return { table: levels.get(at.path)?.table, L, W };
-  };
-
-  // Each unknown of the sheet that the circuit has, in voltages of nodes and in currents, and the nodes at it.
-  const inCircuit = new Map<string, { readonly form: Poly; readonly nodes: readonly string[] }>();
-  const volt = (w: string): Poly => (w === GROUND ? new Map() : atomPoly(w));
   const rules = nodeRules(flat, currentOf);
   const wires = [
-    ...flat.devices.flatMap(({ on }) => nodesOn(on)),
-    ...flat.elements.flatMap(({ from, to }) => [from, to]),
+    ...new Set([
+      ...flat.devices.flatMap(({ on }) => nodesOn(on)),
+      ...flat.elements.flatMap(({ from, to }) => [from, to]),
+    ]),
   ];
-  for (const w of wires) inCircuit.set(nodeId(w), { form: volt(w), nodes: [w] });
+  const deviceAt = new Map(flat.devices.map((device) => [device.at.path, device]));
+
+  // The nodes at each current, and at each voltage of a node or of a transistor.
+  const inCircuit = new Map(wires.map((w) => [nodeId(w), [w]]));
   for (const { currents } of rules.values())
-    for (const c of currents) {
-      const nodes = 'device' in c ? [c.device.on.d, c.device.on.s] : [c.element.from, c.element.to];
-      inCircuit.set(currentId(c), { form: atomPoly(currentTermOf(c)), nodes });
-    }
-  for (const { at, line, on } of flat.devices) {
-    const signs = signsOf(line.polarity, axesOf(levels.get(at.path)?.table));
-    if (typeof signs === 'string') continue;
-    for (const [q, [a, b]] of Object.entries(ENDS)) {
-      const across = add(volt(on[a]), volt(on[b]), -1);
-      const form = scale(across, q === 'vsb' ? signs.k : signs.m);
-      inCircuit.set(`d:${at.path}${q}`, { form, nodes: [on[a], on[b]] });
-    }
-  }
+    for (const c of currents)
+      inCircuit.set(
+        currentId(c),
+        'device' in c ? [c.device.on.d, c.device.on.s] : [c.element.from, c.element.to],
+      );
+  const nodesAt = (id: string): readonly string[] | undefined => {
+    const { kind, path, name } = partsOf(id);
+    const on = kind === 'device' && VOLTAGES.has(name) ? deviceAt.get(path)?.on : undefined;
+    return on ? [on.s, { vgs: on.g, vds: on.d, vsb: on.b }[name]!] : inCircuit.get(id);
+  };
   /** What a relation says of the circuit. It is empty where the relation only gives a value its number. */
   const lineOf = (relation: Relation): Poly | undefined => {
     const row = rowOf(relation);
-    if (![...row.keys()].every((id) => id === '' || inCircuit.has(id))) return undefined;
-    const line = replaced(row, (id) => inCircuit.get(id)?.form);
-    return constantOf(line) === undefined ? line : new Map();
+    return [...row.keys()].every((id) => id === '' || nodesAt(id))
+      ? constantOf(row) === undefined
+        ? row
+        : new Map()
+      : undefined;
   };
   const isRequired = ({ at }: Relation): boolean => at?.list === 'required';
-  const others = all.statements.filter((r) => !isRequired(r)).map(lineOf);
-  // A current that has a number stands in each statement as this number, so the transistor gets a line for it.
-  const currents = flat.devices.flatMap(({ at }) => {
-    const id = `d:${at.path}id`;
-    const [number, { form } = {}] = [numberOf(id), inCircuit.get(id)];
-    return form && number !== undefined ? [add(form, constPoly(number), -1)] : [];
-  });
+  const isAboutCircuit = all.statements.every((r) => isRequired(r) || lineOf(r));
+  const relationOf = new Map<RequiredEntry, string>();
   const required = all.statements.filter(isRequired).map((relation): RequiredEntry => {
     const { sheet: path, name } = relation.at!;
     const level = tree.levels.get(path)!;
@@ -195,12 +187,12 @@ function statedIn(circuit: Circuit): StatedCircuit {
     const isName = right && value === undefined && Object.hasOwn(right.binds, right.expr.trim());
     const node = nodeOfName(name);
     const input = node === undefined ? undefined : doc.feedback?.[node];
-    return {
+    const entry: RequiredEntry = {
       ...{ path, name: withDots(name), line: lineOf(relation) },
       value,
       unit: right && unitOfRelation(doc, name, right.expr),
       equals: isName ? withDots(right.expr.trim()) : undefined,
-      nodes: relation.reads.flatMap((id) => inCircuit.get(id)?.nodes ?? []),
+      nodes: relation.reads.flatMap((id) => nodesAt(id) ?? []),
       ...(input === undefined
         ? {}
         : {
@@ -211,55 +203,103 @@ function statedIn(circuit: Circuit): StatedCircuit {
             },
           }),
     };
+    relationOf.set(entry, relation.id);
+    return entry;
   });
 
-  const sources = new Set(flat.levels.map(({ wire }) => wire));
-  const sized: Omit<SizedCircuit, 'lines' | 'notBelow'> = {
-    ...{ flat, currentOf, sizedOn, ohmsOrVolts },
-    held: new Set([...sources, ...flat.toFind.map(({ wire }) => wire)]),
-    reach: (w) => {
-      const v = w === GROUND ? 0 : sources.has(w) ? numberOf(nodeId(w)) : undefined;
-      return v === undefined ? undefined : [v, v];
-    },
+  const range = isSimplified(circuit) ? undefined : sourceRange(circuit, flat, numberOf);
+  const { low, high, past } = range ?? { low: NaN, high: NaN, past: NaN };
+  /** Whether an unknown is one of a transistor of unknown width besides its voltages and its current. This current can
+   *  be any. What such a transistor has at a gm/ID could prove more, but the many widths make the search far longer. */
+  const isUnsized = (id: string): boolean => {
+    const { kind, path, name } = partsOf(id);
+    const isOther = kind === 'device' && name !== 'id' && !VOLTAGES.has(name);
+    return isOther && numberOf(`d:${path}W`) === undefined;
   };
-  const voltageOf = (w: string): number | undefined => sized.reach(w)?.[0];
-  const overSources = flat.elements.flatMap((e) => {
-    const nodes = e.element.kind === 'I' && sourceNodes(flat, e, currentOf(e), voltageOf);
-    return nodes ? [add(volt(nodes[0]), volt(nodes[1]), -1)] : [];
+  /** What holds with some of the required values. */
+  const knownWith = (entries: readonly RequiredEntry[]): Known => ({
+    numberOf: (id) => (isUnsized(id) ? undefined : numberOf(id)),
+    isOut: isUnsized,
+    rangeOf: () => undefined,
+    currentIn: of,
+    nodeRange: (isGate) => (isGate ? [low - past, high + past] : [low, high]),
+    without: new Set(required.flatMap((e) => (entries.includes(e) ? [] : [relationOf.get(e)!]))),
   });
-  const opened = (
+  const voltageOf = (w: string): number | undefined => (w === GROUND ? 0 : numberOf(nodeId(w)));
+  const sources = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
+  /** The voltages across the current sources that say something of some nodes. */
+  const overSources = (asked: ReadonlySet<string>): readonly Poly[] =>
+    flat.elements.flatMap((e) => {
+      const nodes = e.element.kind === 'I' && sourceNodes(flat, e, currentOf(e), voltageOf);
+      const isAbout = (w: string): boolean =>
+        voltageOf(w) === undefined || (asked.has(w) && !sources.has(w));
+      return nodes && nodes.some(isAbout) ? [add(voltOf(nodes[0]), voltOf(nodes[1]), -1)] : [];
+    });
+  const conditions = new Map<string, Conditions | NoConditions>();
+  /** The conditions on the voltages of some nodes. */
+  const conditionsAt = (
     entries: readonly RequiredEntry[],
+    nodes: Iterable<string>,
     limitsBy: ProofLimits,
-    { reach = sized.reach, notBelow = [] }: Partial<Pick<SizedCircuit, 'reach' | 'notBelow'>> = {},
-  ): OpenVoltages | undefined => {
-    if (isSimplified(circuit)) return undefined;
-    const lines = [...others, ...currents, ...entries.map(({ line }) => line)].flatMap((x) =>
-      x?.size ? [x] : [],
-    );
-    return openVoltages(
-      { ...sized, lines, reach, notBelow: [...overSources, ...notBelow] },
-      limitsBy,
-    );
+  ): Conditions | NoConditions => {
+    const asked = [...nodes].filter((w) => w !== GROUND).map(nodeId);
+    const key = [limitsBy, ...entries.map((e) => relationOf.get(e)), '', ...asked].join(' ');
+    let known = conditions.get(key);
+    if (!known) {
+      const proof = { hasOutside: true, hasError: limitsBy === 'with-error' };
+      known = conditionsOf(circuit, asked, { ...knownWith(entries), isPartial: true, proof });
+      conditions.set(key, known);
+    }
+    return known;
   };
-  const alone = opened([], 'table');
-  const { low, high } = alone?.range ?? { low: NaN, high: NaN };
+  /** Whether a table shows by how much the current of a transistor can be off. */
+  const showsError = ({ path, table, L }: Conditions['devices'][number]): boolean => {
+    const { on } = deviceAt.get(path)!;
+    return !lackingAxis({ table, bodyOnSource: on.b === on.s }) && !!shiftsAnywhere(table, L);
+  };
+  /** Whether some voltages of the nodes are left with these of the entries, while none of the sums `notBelow` is below
+   *  zero. Undefined where this is not known. */
+  const isLeft = (
+    entries: readonly RequiredEntry[],
+    nodes: Iterable<string>,
+    limitsBy: ProofLimits,
+    notBelow: readonly Poly[] = [],
+  ): boolean | undefined => {
+    if (!range) return undefined;
+    const by = conditionsAt(entries, nodes, limitsBy);
+    if ('why' in by || (limitsBy === 'with-error' && !by.devices.every(showsError)))
+      return undefined;
+    return isSomeLeft(by.withNotBelow([...overSources(new Set(nodes)), ...notBelow]), LEFT);
+  };
+  const isOpenAt: StatedCircuit['isOpenAt'] = (nodes) => {
+    if (!range?.open.size) return false;
+    const by = conditionsAt([], nodes, 'table');
+    const needed = 'why' in by ? new Set<string>() : by.behind([...nodes].map(nodeId)).unknowns;
+    return [...range.open].some((w) => nodes.has(w) || needed.has(nodeId(w)));
+  };
   const isSet = (w: string): boolean => rules.get(w)?.rule === 'balanced';
   // The size of a transistor without a direct current says nothing about the others.
   const conducting = flat.devices.filter(({ at }) => inCircuit.has(`d:${at.path}id`));
+  const sizeOf = ({ at }: FlatDevice) => {
+    const [L = NaN, W] = ['L', 'W'].map((q) => numberOf(`d:${sizedAt(at).path}${q}`));
+    return { L, W };
+  };
   const unsized = new Map(
     conducting.flatMap((device) => {
-      const [{ L, W }, { name, on }] = [sizedOn(device), device];
+      const [{ L, W }, { name, on }] = [sizeOf(device), device];
       return L > 0 && W !== undefined ? [] : [[name, [on.d, on.s].filter(isSet)] as const];
     }),
   );
-  const isValued = (e: FlatElement): boolean =>
-    (e.element.kind === 'I' ? currentOf(e) : ohmsOrVolts(e)) !== undefined;
+  const isValued = (e: FlatElement): boolean => {
+    if (e.element.kind === 'I') return currentOf(e) !== undefined;
+    const expr = String(e.element.value);
+    const { binds } = tree.reads(expr, e.sheet.statedAt.path);
+    return constantOf(said({ expr, binds })) !== undefined;
+  };
   const isSized = !unsized.size && flat.elements.every(isValued);
   const isSizedByRequired: StatedCircuit['isSizedByRequired'] = (entries) => {
     if (isSized || !entries.length) return false;
-    const isLeftOut = ({ at }: Relation): boolean =>
-      at?.list === 'required' &&
-      entries.some(({ path, name }) => path === at.sheet && name === withDots(at.name));
+    const isLeftOut = ({ id }: Relation): boolean => entries.some((e) => relationOf.get(e) === id);
     const rest = all.statements.filter((r) => !isLeftOut(r));
     const open = new Set(decomposeGraph(graphOf([...all.laws, ...all.algebra, ...rest])).under);
     const sizes = [
@@ -271,11 +311,11 @@ function statedIn(circuit: Circuit): StatedCircuit {
     return sizes.some((id) => open.has(id));
   };
   // A search takes an input between the sources, so a design has it there. No current keeps it there.
-  const inSources = [...new Set(wires)]
+  const inSources = wires
     .filter((w) => w !== GROUND && !rules.has(w))
     .flatMap((w) => [
-      { w, value: low, end: 'min' as const, line: add(volt(w), constPoly(low), -1) },
-      { w, value: high, end: 'max' as const, line: add(constPoly(high), volt(w), -1) },
+      { w, value: low, end: 'min' as const, line: add(voltOf(w), constPoly(low), -1) },
+      { w, value: high, end: 'max' as const, line: add(constPoly(high), voltOf(w), -1) },
     ]);
   type InSources = (typeof inSources)[number];
   const inputEnd = ({ w, value, end }: InSources): InputEnd => {
@@ -283,8 +323,10 @@ function statedIn(circuit: Circuit): StatedCircuit {
     return { path: sheet.split(PATH_SEP).slice(0, -1), name: nodeVoltageName(name), value, end };
   };
   const nearest: StatedCircuit['nearest'] = ({ value, line }, others) => {
-    const isVoltage = line && [...line.keys()].every((x) => x === '' || wires.includes(x));
-    if (value === undefined || !isVoltage) return undefined;
+    const isVoltage = (id: string): boolean =>
+      partsOf(id).kind === 'node' || VOLTAGES.has(partsOf(id).name);
+    if (value === undefined || !line || ![...line.keys()].every((id) => id === '' || isVoltage(id)))
+      return undefined;
     /** Whether there is no operating point with a voltage in this range beside the required one. */
     const isEmpty = (
       from: number,
@@ -296,10 +338,8 @@ function statedIn(circuit: Circuit): StatedCircuit {
         ...(from > -Infinity ? [add(line, constPoly(from), -1)] : []),
         ...(to < Infinity ? [add(constPoly(to), line, -1)] : []),
       ];
-      const open = opened(others, limitsBy, {
-        notBelow: [...inRange, ...kept.map(({ line }) => line)],
-      });
-      return open?.canHaveOne(wires) === false && !open.isOpenAt(wires);
+      const notBelow = [...inRange, ...kept.map(({ line }) => line)];
+      return isLeft(others, wires, limitsBy, notBelow) === false && !range?.open.size;
     };
     // The required value has none, so the range around it is widened until it can have one.
     let [none, some] = [0, NEAREST.first];
@@ -344,15 +384,22 @@ function statedIn(circuit: Circuit): StatedCircuit {
   };
   const answers = new Map<string, boolean | undefined>();
   /** The output of a feedback loop at the two ends of its input (atEnds). */
-  const outputsOf = ({ value = NaN, loop }: RequiredEntry, rest: readonly RequiredEntry[]) => {
-    if (!loop) return undefined;
-    const { input, output } = loop;
+  const outputsOf = (entry: RequiredEntry) => {
+    const { value = NaN, loop } = entry;
+    if (!loop || !range) return undefined;
+    const [input, output] = [loop.input, loop.output].map(nodeId);
+    // Without the loop, nothing says what the output is.
+    const known = knownWith(required.filter((x) => x !== entry));
     const at = (v: number): OpenLoop[] => {
-      const reach: SizedCircuit['reach'] = (w) => (w === input ? [v, v] : sized.reach(w));
-      const open = opened(rest, 'table', { reach });
-      const found = open?.given.has(output) ? open.pointsAlone([output]) : undefined;
-      const [point, other] = found?.isAll ? found.points : [];
-      return point && !other ? [{ input: v, output: point.get(output)!.at }] : [];
+      const by = conditionsOf(circuit, [output], {
+        ...known,
+        numberOf: (id) => (id === input ? v : known.numberOf(id)),
+        proof: { hasOutside: true, hasError: false },
+      });
+      if ('why' in by) return [];
+      const { found, isAll } = solutionsOf(by.problem, CUT);
+      const [point, other] = isAll ? found : [];
+      return point && !other ? [{ input: v, output: by.valueAt(output, point.values)! }] : [];
     };
     const [atLow] = at(low);
     const [atHigh] = atLow ? at(high) : [];
@@ -366,13 +413,11 @@ function statedIn(circuit: Circuit): StatedCircuit {
     among = new Set(wires),
     limitsBy = 'with-error',
   ) => {
-    const key = [limitsBy, ...entries.map(({ path, name }) => path + name), '', ...among].join();
+    const key = [limitsBy, ...entries.map((e) => relationOf.get(e)), '', ...among].join(' ');
     if (!answers.has(key)) {
-      const open = opened(entries, limitsBy);
-      const answer = open?.canHaveOne([...among]);
+      const answer = isLeft(entries, among, limitsBy);
       // A node can lie outside the range that was tried.
-      const isProof = answer !== false || !open?.isOpenAt([...among]);
-      answers.set(key, isProof ? answer : undefined);
+      answers.set(key, answer === false && isOpenAt(among) ? undefined : answer);
     }
     return answers.get(key);
   };
@@ -380,28 +425,30 @@ function statedIn(circuit: Circuit): StatedCircuit {
     required,
     unsized,
     isSized,
-    isKnown: !others.includes(undefined) && isSized,
+    isKnown: isAboutCircuit && isSized,
     isSizedByRequired,
     range: [low, high],
-    isOpenAt: (nodes) => !!alone?.isOpenAt([...nodes]),
+    isOpenAt,
     canHaveOne,
     partsWithout: (entries, limitsBy) => {
       const without = [...rules.keys()].filter(
         (w) => isSet(w) && canHaveOne(entries, new Set([w]), limitsBy) === false,
       );
       const devices = flat.devices.flatMap((device) => {
-        const [{ name, at, on }, { table, L }] = [device, sizedOn(device)];
+        const [{ name, at, on }, { L }] = [device, sizeOf(device)];
+        const { table } = levels.get(at.path) ?? {};
         const isAmong = [on.d, on.g, on.s].some((w) => without.includes(w));
         return isAmong && table ? [[at.path, { device: name, table, L }] as const] : [];
       });
       return { nodes: without.map((w) => all.nodes.get(w)!), devices: new Map(devices) };
     },
     atEnds: (entry) => {
-      // Without the loop, nothing says what the output is.
-      const rest = required.filter((x) => x !== entry);
-      if (!ends.has(entry)) ends.set(entry, outputsOf(entry, rest));
+      if (!ends.has(entry)) ends.set(entry, outputsOf(entry));
       return ends.get(entry);
     },
     nearest,
   };
 }
+
+/** The voltage of a node as a sum of unknowns. */
+const voltOf = (w: string): Poly => (w === GROUND ? new Map() : atomPoly(nodeId(w)));

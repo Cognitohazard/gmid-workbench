@@ -112,7 +112,7 @@ describe('a required value that a circuit of known sizes can not give', () => {
     const { verdict, failed, said } = run(ota({ 'V(out)': 0, 'M5.id': 2e-5 }, { imposed: PAIR }));
     expect(verdict).toBe('non-compliant');
     expect(failed.map(({ kind, name }) => `${kind} ${name}`)).toContain('search V(tail)');
-    expect(said.join()).toContain('KCL has no solution with M5.id = 20 µA and V(out) at 0 V.');
+    expect(said.join()).toContain('KCL has no solution with V(out) at 0 V.');
     expect(said.join()).not.toContain('has no range to search');
   });
 

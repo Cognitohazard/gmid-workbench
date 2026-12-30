@@ -42,7 +42,7 @@ export function turnedBy(cause: Cause, of: ItemRef): readonly TurnedIn[] {
         : [];
     }
     case 'no-point':
-      return cause.data.untried?.kind === 'turned' ? [untried(cause.data.untried)] : [];
+      return cause.data.notSearched?.kind === 'turned' ? [untried(cause.data.notSearched)] : [];
     case 'did-not-settle':
       return cause.data.why.kind === 'member' ? turnedBy(cause.data.why.failure, of) : [];
     case 'not-determined':

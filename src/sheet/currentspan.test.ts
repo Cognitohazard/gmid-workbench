@@ -10,6 +10,7 @@ import type { DeviceTable } from '../types';
 import {
   currentLimits,
   farthestOutside,
+  isAgainst,
   movesOneWay,
   type LimitsBy,
   type Range,
@@ -263,6 +264,9 @@ describe('the limits of a current', () => {
     limits(to(3), to(3), to(2), to(0), out);
     expect(out.low).toBeCloseTo(0, 20);
     expect(out.high).toBeGreaterThan(0);
+    // Without a V_DS, no current flows, also with the body of the transistor above its source.
+    limits(to(0), to(1), to(0), to(0.2), out);
+    expect(Math.abs(out.low) + Math.abs(out.high)).toBe(0);
   });
 
   it('are at most twice the last current below the lowest V_GS, unless it can be a leakage current', () => {
@@ -306,6 +310,30 @@ describe('the voltage of a transistor that is outside its table', () => {
     const off = { ...sized, switch: { region: 'triode' } } as const;
     expect(farthestOutside(off, above(0.3))).toBeUndefined();
     expect(farthestOutside(off, above(1))).toMatchObject({ quantity: 'vsb', asked: 1 });
+  });
+});
+
+describe('a transistor that conducts against its drawing', () => {
+  const sized = { polarity: 'n', table: n, W, L } as const;
+  const p = { ...sized, polarity: 'p', table: signedMirrorDemo(n) } as const;
+  const backward = { d: 0, g: 1.8, s: 0.5, b: 0 };
+
+  it('has its source above its drain, or below it in a p-channel one', () => {
+    expect(isAgainst(sized, backward, 1e-3)).toBe(true);
+    expect(isAgainst(sized, { ...backward, d: 0.5, s: 0 }, 1e-3)).toBe(false);
+    expect(isAgainst(p, { d: 1.8, g: 0, s: 1.3, b: 1.8 }, 1e-3)).toBe(true);
+    expect(isAgainst(p, { d: 1.3, g: 0, s: 1.8, b: 1.8 }, 1e-3)).toBe(false);
+  });
+
+  it('has more than the given voltage across it', () => {
+    expect(isAgainst(sized, { ...backward, s: 9e-4 }, 1e-3)).toBe(false);
+  });
+
+  it('is not one that may conduct both ways, or a switch that is off', () => {
+    expect(isAgainst({ ...sized, bothWays: true }, backward, 1e-3)).toBe(false);
+    const pass = { ...sized, switch: { region: 'triode' } } as const;
+    expect(isAgainst(pass, backward, 1e-3)).toBe(true);
+    expect(isAgainst(pass, { ...backward, g: 0 }, 1e-3)).toBe(false);
   });
 });
 

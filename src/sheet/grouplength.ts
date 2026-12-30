@@ -44,6 +44,8 @@ export interface FoundAtLengths extends FoundTogether {
 interface Trial {
   readonly length: number;
   readonly all: readonly At[] | undefined;
+  /** Every value of the others was tried (FoundTogether.isAll). */
+  readonly isAll: boolean;
 }
 
 /** The length among the params of a group that has other params too. Undefined where it has none, or several. */
@@ -110,7 +112,10 @@ export function valuesAtLengths(
     const at = { ...ctx, at: { ...ctx.at, [u.id]: length } };
     const found = valuesTogether(at, others, later, ranges, new Set([line.id]));
     if ('why' in found) not = found;
-    if ('why' in found || !found.isAll) return { length, all: undefined };
+    if ('why' in found) return { length, all: undefined, isAll: false };
+    const { isAll } = found;
+    // A length at which a current jumps has no solution there, and one close to it can have one.
+    if (!found.isAllButJumps) return { length, all: undefined, isAll };
     const all = found.points.flatMap((point): At[] => {
       const pass = evaluate(at, { ...at.at, ...voltagesOf(point) });
       const { lhs, rhs } = relationSides(pass, line.of);
@@ -118,7 +123,7 @@ export function valuesAtLengths(
       return [{ point, above: lhs - rhs, lhs, rhs, isMet: agreesAt(pass, line.of, CLOSE) }];
     });
     const isKnown = all.length === found.points.length;
-    return { length, all: isKnown ? all.sort((a, b) => b.above - a.above) : undefined };
+    return { length, all: isKnown ? all.sort((a, b) => b.above - a.above) : undefined, isAll };
   };
 
   const trials: Trial[] = [];
@@ -126,7 +131,7 @@ export function valuesAtLengths(
     trials.push(trialAt(length));
     if (not) return not;
   }
-  let isAll = trials.every(({ all }) => all);
+  let isAll = trials.every((t) => t.all && t.isAll);
   const points: PointVoltages[] = trials.flatMap((t) => metAt(t, u));
   for (const [i, high] of trials.slice(1).entries()) {
     const low = trials[i];

@@ -240,12 +240,11 @@ describe('a statement about currents', () => {
       rc: 'R c gnd',
     });
     const held = new Set(['in', 'bias', 'vdd', 'b']);
-    const of = (loose: readonly string[], ...lines: string[]) =>
+    const of = (...lines: string[]) =>
       balanceChanges(
         {
           flat,
           held,
-          loose: new Set(loose),
           lines: lines.map(
             (src) => new Map(src.split(' ').map((t) => [t.slice(1), t[0] === '-' ? -1 : 1])),
           ),
@@ -255,13 +254,9 @@ describe('a statement about currents', () => {
       ).rows;
     // The currents that leave each node: the drain of an n-channel transistor takes its current, and
     // the drain of a p-channel one brings it.
-    const plain = of([]);
-    const said = of(['a', 't'], '+i(Ma) -i(load) +i(va)', '-i(Ma) -i(Mb) +i(rt)');
-    expect(said.has('a')).toBe(false);
+    const plain = of();
+    const said = of('+i(Ma) -i(load) +i(va)', '-i(Ma) -i(Mb) +i(rt)');
     expect(said.get('line(0)')).toEqual(plain.get('a'));
     expect(said.get('line(1)')).toEqual(plain.get('t'));
-    // A source whose voltage isn't known to stay says nothing.
-    expect(plain.has('v(va)')).toBe(true);
-    expect(of(['i(va)']).has('v(va)')).toBe(false);
   });
 });

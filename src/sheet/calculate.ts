@@ -680,16 +680,13 @@ export class Calculation {
             ),
           );
         case 'expression': {
-          const isParam = step.id.startsWith('p:');
           const isFound = (p: SheetVar): boolean => p.name === step.name && engineSolved(p);
+          const isParam = step.id.startsWith('p:');
           if (from && property && isParam && level.place.params.some(isFound)) return;
-          const v = this.held.withheld?.has(step.id)
-            ? undefined
-            : finite(valueOf(step.reading, pass));
-          return put(step.cell, isParam ? this.param(step, trial, v) : v);
+          return put(step.cell, this.givenBy(step, pass));
         }
         case 'statement': {
-          const v = finite(valueOf(step.reading, pass));
+          const v = this.givenBy(step, pass);
           put(step.cell, v);
           if (step.also !== undefined) put(step.also, this.readBack(step, v, property));
           return;
@@ -699,6 +696,32 @@ export class Calculation {
       }
     });
     return pass;
+  }
+
+  /** The numbers of a calculation by the ids of the quantities. A transistor that is not sized yet still has each
+   *  quantity that its line states, and so has everything that follows from such quantities alone. */
+  numbersIn(pass: Pass): (id: string) => number | undefined {
+    const { steps, cell } = this.order;
+    const values = [...pass.values];
+    for (const step of steps) {
+      if (step.kind !== 'expression' && step.kind !== 'statement') continue;
+      const v = values[step.cell] ?? this.givenBy(step, { ...pass, values });
+      values[step.cell] = v;
+      const own = cell.get(`d:${step.level}${step.name}`);
+      if (step.kind === 'statement' && own !== undefined) values[own] ??= v;
+    }
+    return (id) => values[cell.get(id) ?? -1];
+  }
+
+  /** What the expression of a step gives. */
+  private givenBy(
+    step: Extract<Step, { readonly kind: 'expression' | 'statement' }>,
+    pass: Pass,
+  ): number | undefined {
+    if (step.kind === 'expression' && this.held.withheld?.has(step.id)) return undefined;
+    const v = finite(valueOf(step.reading, pass));
+    const isParam = step.kind === 'expression' && step.id.startsWith('p:');
+    return isParam ? this.param(step, pass.trial, v) : v;
   }
 
   /** The value of a param: what the table of its transistors sets, what the run holds it at, what the

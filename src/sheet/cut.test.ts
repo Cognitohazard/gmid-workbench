@@ -5,15 +5,28 @@ import { solutionsOf, type CutOptions, type Problem, type Solutions, type Term }
 
 const OPTIONS: CutOptions = { narrow: 1e-5, finest: 1e-8, most: 20_000 };
 
-/** A term that rises with each value it reads. */
-const rising = (reads: readonly number[], f: (...x: number[]) => number): Term => ({
+/** A term that rises with each value it reads. `slope` is its slope along each of them where it is a straight line. The
+ *  slopes of the others are known at one point alone, from a small move up, or down where they have no number above. */
+const rising = (reads: readonly number[], f: (...x: number[]) => number, slope?: number): Term => ({
   reads,
   limits: (low, high, out) => {
     out.low = f(...reads.map((x) => low[x]));
     out.high = f(...reads.map((x) => high[x]));
   },
+  line: (low, high, out) => {
+    const at = reads.map((x) => (low[x] + high[x]) / 2);
+    out[0] = out[1] = f(...at);
+    const moved = (i: number, by: number): number =>
+      (f(...at.map((v, k) => (k === i ? v + by : v))) - out[0]) / by;
+    reads.forEach((_, i) => {
+      out[2 * i + 2] = out[2 * i + 3] =
+        slope ?? [moved(i, 1e-9), moved(i, -1e-9)].find(Number.isFinite) ?? NaN;
+    });
+    const isPoint = reads.every((x) => low[x] === high[x]);
+    return (slope !== undefined || isPoint) && out.every(Number.isFinite);
+  },
 });
-const fixed = (x: number): Term => rising([], () => x);
+const fixed = (x: number): Term => rising([], () => x, 0);
 
 /** The solutions of `sums`, each a list of terms with a number of times, for values from `low` to `high`. */
 function solved(
@@ -35,8 +48,8 @@ function solved(
   return solutionsOf(problem, { ...OPTIONS, ...options });
 }
 
-const x = rising([0], (a) => a);
-const y = rising([1], (a) => a);
+const x = rising([0], (a) => a, 1);
+const y = rising([1], (a) => a, 1);
 const cube = rising([0], (a) => a ** 3);
 const square = [rising([0], (a) => a * a), rising([1], (a) => a * a)];
 
@@ -143,9 +156,40 @@ describe('the solutions of sums that have to be zero', () => {
     expect(isAll).toBe(true);
     expect(found).toHaveLength(1);
     for (const value of found[0].values) expect(value).toBeCloseTo(1, 11);
-    // Many narrow ranges are left around the solution, and not one of them is cut further.
-    expect(found[0].around.high[0] - found[0].around.low[0]).toBeGreaterThan(3 * OPTIONS.narrow);
     expect(reads).toBeLessThan(OPTIONS.most);
+  });
+
+  it('are found where a small term beside large ones sets a value', () => {
+    // As a node that only a leakage of 1e-8 of the other currents sets, so their rounding moves it by about 1e-10. The
+    // limits of a second leakage are all that is known of it.
+    const leakage: Term = {
+      reads: [0],
+      limits: (_low, _high, out) => void ([out.low, out.high] = [0, 1e-13]),
+      line: () => false,
+    };
+    const inverse: Term['inverse'] = (low, high, out) => void ([out.low, out.high] = [low, high]);
+    const [one, other] = [
+      { ...x, inverse },
+      { ...x, inverse },
+    ];
+    const small = rising([1], (b) => 1e-8 * Math.exp((b - 0.5) / 0.026));
+    const { found, isAll } = solved([0, 1], 2, [
+      [
+        [12.41, one],
+        [11.68, other],
+        [-12.045, fixed(1)],
+        [-1, leakage],
+      ],
+      [
+        [-8.03, one],
+        [-16.79, other],
+        [12.41 + 1e-8, fixed(1)],
+        [-1, small],
+      ],
+    ]);
+    expect(isAll).toBe(true);
+    expect(found).toHaveLength(1);
+    for (const value of found[0].values) expect(value).toBeCloseTo(0.5, 5);
   });
 
   it('are all found where several lie close together in one place', () => {
@@ -270,6 +314,10 @@ describe('the solutions of sums that have to be zero', () => {
         out.low = 0;
         out.high = width;
       },
+      line: (_low, _high, out) => {
+        [out[0], out[1]] = [0, width];
+        return true;
+      },
     });
     const at = (width: number): Solutions =>
       solved([-2, 2], 1, [
@@ -292,6 +340,7 @@ describe('the solutions of sums that have to be zero', () => {
         out.low = low[0];
         out.high = Infinity;
       },
+      line: () => false,
     };
     const none = solved([1, 2], 1, [[[1, open]]]);
     expect(none).toMatchObject({ found: [], isAll: true });

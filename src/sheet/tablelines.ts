@@ -357,8 +357,8 @@ export class LengthTable {
 
   /** The same with each voltage past an end of the table at that end. So a range that is partly outside has slopes too.
    *  They take in that nothing changes past the end. */
-  clamped(name: string, v: Volts3, out: Sloping, isLog = false): boolean {
-    if (!this.#inside(name, v, out, isLog)) return false;
+  clamped(name: string, v: Volts3, out: Sloping, isLog = false, hasSlopes = true): boolean {
+    if (!this.#inside(name, v, out, isLog, hasSlopes)) return false;
     if (this.reach(v) !== 'inside')
       for (let i = 2; i < 8; i += 2)
         [out[i], out[i + 1]] = [Math.min(out[i], 0), Math.max(out[i + 1], 0)];

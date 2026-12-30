@@ -50,17 +50,17 @@ vi.mock('../read', async (original) => {
 
 vi.mock('./currentspan', async (original) => {
   const real = await original<typeof CurrentSpan>();
-  const currentLimits: typeof real.currentLimits = (of) => {
-    const limits = real.currentLimits(of);
-    return (
-      limits &&
-      ((...a) => {
-        count.limits++;
-        limits(...a);
-      })
-    );
-  };
-  return { ...real, currentLimits } satisfies typeof CurrentSpan;
+  const counted = <A extends unknown[]>(limits?: (...a: A) => void) =>
+    limits &&
+    ((...a: A): void => {
+      count.limits++;
+      limits(...a);
+    });
+  return {
+    ...real,
+    currentLimits: (of) => counted(real.currentLimits(of)),
+    currentOver: (...of) => counted(real.currentOver(...of)),
+  } satisfies typeof CurrentSpan;
 });
 
 vi.mock('./eval', async (original) => {
@@ -78,17 +78,17 @@ describe('the work of one calculation', () => {
 
   it.each<[string, Record<string, number>, typeof count & { passes: number }]>([
     // One search, with an operating range whose two ends are calculated at fixed sizes.
-    ['otas/five-transistor-ota', {}, { passes: 296, reads: 2678, limits: 11603 }],
+    ['otas/five-transistor-ota', {}, { passes: 267, reads: 2671, limits: 6560 }],
     // More node voltages that depend on one another.
-    ['otas/folded-cascode-ota', {}, { passes: 307, reads: 4624, limits: 28926 }],
-    ['otas/current-mirror-ota', {}, { passes: 151, reads: 1640, limits: 35281 }],
+    ['otas/folded-cascode-ota', {}, { passes: 255, reads: 4434, limits: 15837 }],
+    ['otas/current-mirror-ota', {}, { passes: 120, reads: 1445, limits: 9787 }],
     // No operating range, so only the other operating points of the found sizes are calculated at fixed sizes. Most
     // of the passes look for other values of its five node voltages.
-    ['multistage/fd-telescopic-ota', {}, { passes: 95, reads: 830, limits: 1238 }],
+    ['multistage/fd-telescopic-ota', {}, { passes: 88, reads: 808, limits: 1030 }],
     // Little voltage is left for the tail, so the search leaves out many parts of its ranges.
-    ['otas/folded-cascode-ota', { CM_dc: 0.6 }, { passes: 224, reads: 4244, limits: 17492 }],
+    ['otas/folded-cascode-ota', { CM_dc: 0.6 }, { passes: 189, reads: 4016, limits: 7176 }],
     // No operating point, so the engine proves that there is none.
-    ['otas/five-transistor-ota', { CM_dc: 0.5 }, { passes: 92, reads: 2505, limits: 0 }],
+    ['otas/five-transistor-ota', { CM_dc: 0.5 }, { passes: 90, reads: 2509, limits: 12 }],
   ])('stays near its recorded counts: %s %o', (path, typed, recorded) => {
     const doc = withNumbers(sheet(`${path}.json`), typed);
     passes.mockClear();

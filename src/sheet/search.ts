@@ -854,8 +854,8 @@ function ifKept(
 ): Cause {
   const { direction, ...data } = cause.data;
   if (!direction || (!direction.shown && !direction.reason.gap)) return cause;
-  const [untried] = members.flatMap((u) => freeNodeOf(ctx, u) ?? []);
-  return untried ? { ...cause, data: { ...data, untried } } : cause;
+  const [notSearched] = members.flatMap((u) => freeNodeOf(ctx, u) ?? []);
+  return notSearched ? { ...cause, data: { ...data, notSearched } } : cause;
 }
 
 /** The current of each source that no searched value moves. A source whose current the error of the tables can

@@ -15,7 +15,7 @@ import { asStated, type Circuit } from './circuit';
 import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
 import { flowsEitherWay, type LinedSheet } from './lines';
-import { Relations } from './relations';
+import { relationsIn } from './relations';
 import { freeNodesWithSources } from './sources';
 import { GROUND } from './types';
 import { nodeId } from './voltages';
@@ -49,7 +49,7 @@ export const boundsIn = ({ top }: Circuit, sources?: Directions): SheetBounds =>
   boundsOf(asStated(top.at as LinedSheet), sources);
 
 function made(sheet: LinedSheet, sources: Directions): SheetBounds {
-  const all = new Relations(sheet);
+  const all = relationsIn(sheet);
   const flat = flatCircuit(all.tree.levels.values());
   /** The nodes that each current flows from and to, where it flows as it is drawn. */
   const places = new Map<string, (readonly [from: string, to: string])[]>();

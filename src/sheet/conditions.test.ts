@@ -2,11 +2,13 @@
 // straight line, and an inverse. A design is lost if one of them leaves out what the term is at a point in the ranges.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { signedMirrorDemo } from '../demo';
+import { signedMirrorDemo, withColumns } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
+import { columnOf } from '../read';
 import type { DeviceTable } from '../types';
 import type { Limits, Problem, Term } from './cut';
 import { evaluateSheet } from './eval';
+import { runSheet } from './index';
 import { linesOfFile, numbersFrom } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import type { FileSheet, FileTransistor } from './file';
@@ -29,13 +31,15 @@ vi.mock('./cut', async (load) => {
 });
 afterEach(() => void problems.splice(0));
 
-const n = generateEkvDevice({
-  lengths: [5e-7],
-  vgs: { min: -0.2, max: 1.8, step: 0.02 },
-  vds: { min: 0, max: 1.8, step: 0.05 },
-  vsb: { min: 0, max: 1.8, step: 0.1 },
-});
-const p = signedMirrorDemo(n);
+const tableFrom = (lowest: number): DeviceTable =>
+  generateEkvDevice({
+    lengths: [5e-7],
+    vgs: { min: lowest, max: 1.8, step: 0.02 },
+    vds: { min: 0, max: 1.8, step: 0.05 },
+    vsb: { min: 0, max: 1.8, step: 0.1 },
+  });
+const n = tableFrom(-0.2);
+const p = signedMirrorDemo(tableFrom(0));
 const tables = Object.assign((name: string): DeviceTable | undefined => ({ n, p })[name], {
   byPolarity: (polarity: string) => [polarity],
   nameOf: (name: string) => name,
@@ -122,6 +126,17 @@ const inSeries = (
   ],
   elements: [ohms('RL', 'vdd', 'out', 1e3)],
 });
+/** A follower whose sizes are all typed, with an ideal source of `tail` for its current. */
+const follower = (tail: number, more: Partial<FileTransistor> = {}): Partial<FileSheet> => ({
+  imposed: { vdd: 1.8, in: 0.9 },
+  transistors: [
+    placed('M1', 'n', 'x in tail gnd', { W: 1e-5, ...more }),
+    placed('M2', 'n', 'out out tail gnd', { W: 1e-5, ...more }),
+    placed('M3', 'p', 'x x vdd vdd', { W: 5e-6 }),
+    placed('M4', 'p', 'out x vdd vdd', { W: 5e-6 }),
+  ],
+  elements: [{ name: 'I1', kind: 'I', between: ['tail', 'gnd'], value: tail }],
+});
 const CASES: readonly (readonly [string, Partial<FileSheet>])[] = [
   ['three in series', inSeries()],
   // V_GS is −V(a), which is −0.24 V. The table starts at −0.2 V.
@@ -160,6 +175,39 @@ describe('the terms of the conditions', () => {
     const next = numbersFrom(11);
     for (const of of problems as Problem[]) {
       const { wrong, read } = leftOut(of, next, 400);
+      expect(wrong).toEqual([]);
+      expect(read).toBeGreaterThan(100);
+    }
+  });
+
+  const inverters: Partial<FileSheet> = {
+    imposed: { vdd: 1.8 },
+    transistors: [
+      placed('M1', 'n', 'a b gnd gnd', { W: 1e-6 }),
+      placed('M2', 'p', 'a b vdd vdd', { W: 1e-6 }),
+      placed('M3', 'n', 'b a gnd gnd', { W: 1e-6 }),
+      placed('M4', 'p', 'b a vdd vdd', { W: 1e-6 }),
+    ],
+  };
+  /** A table that holds a current at a V_DS of 0 V, so the current jumps where V_DS changes its sign. */
+  const jumping = withColumns(n, { id: columnOf(n.grid, 'id')!.map((id) => id + 1e-8) });
+  it.each<[string, Partial<FileSheet>, DeviceTable?]>([
+    ['transistors that conduct as drawn', follower(2e-5)],
+    // Each of the two outputs comes to the supply and to ground.
+    ['two inverters in a loop', inverters],
+    ['a current that jumps at a V_DS of 0 V', follower(2e-5), jumping],
+    ['transistors that can conduct both ways', follower(2e-5, { g: 'in', bidirectional: true })],
+    // No voltage between the supplies gives this current, so the tail node is searched for below ground too.
+    ['a source that takes a node below ground', follower(2e-2)],
+  ])('hold at each point in a circuit with typed sizes, with %s', (_, sheet, table = n) => {
+    const byName = Object.assign((name: string) => ({ n: table, p })[name], {
+      byPolarity: tables.byPolarity,
+    });
+    runSheet(linesOfFile({ formatVersion: 3, title: 't', ...sheet }), table, byName);
+    expect(problems.length).toBeGreaterThan(0);
+    const next = numbersFrom(12);
+    for (const of of problems as Problem[]) {
+      const { wrong, read } = leftOut(of, next, 1000);
       expect(wrong).toEqual([]);
       expect(read).toBeGreaterThan(100);
     }

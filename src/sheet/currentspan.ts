@@ -250,7 +250,8 @@ class CurrentTable {
     withError: boolean,
   ): number {
     const [D, B, G] = [this.#vds, this.#vsb, this.#vgs];
-    if (isAbove(D, d1) || isAbove(G, g1) || isBelow(B, b0)) return Infinity;
+    // Without a V_DS, no current flows, also where nothing limits it past the end.
+    if (isAbove(D, d1) || isAbove(G, g1) || isBelow(B, b0)) return d1 > 0 ? Infinity : 0;
     if (!withError) return this.#highIn(d0, d1, b0, b1, g0, g1);
     // Below the first V_DS with a known error, the current is at most the one there.
     const first = firstVdsOf(this.#of.table);
@@ -271,7 +272,9 @@ class CurrentTable {
     const first = G.values[0];
     // A transistor with its gate on its drain carries less at the same V_GS, because its V_DS is smaller too.
     const most = mostPastWeakEnd(this.#of.table);
-    return Math.max(out, most * this.#highest(d0, vds, vsb, first, first));
+    const end = this.#highest(d0, vds, vsb, first, first);
+    if (!end) return most === Infinity && d1 > 0 ? Infinity : out;
+    return Math.max(out, most * end);
   }
 
   /** The largest current inside the table up to `vds` and `vgs` and from `vsb` on. */
@@ -485,11 +488,18 @@ function isWide(axis: Volts, lo: number, hi: number): boolean {
 
 // --- the error of a table ---------------------------------------------------------------------------
 
+const FIRST_VDS = new WeakMap<DeviceTable, number>();
+
 /** The V_DS from which on the error of a table is known. */
 export function firstVdsOf(table: DeviceTable): number {
-  const { values = [] } = table.grid.axes.find((a) => a.name === 'vds') ?? {};
-  const sizes = Array.from(values, Math.abs).sort((a, b) => a - b);
-  return sizes.length > 1 && sizes[0] === 0 && !readsBelowFirstStep(table) ? sizes[1] : 0;
+  let first = FIRST_VDS.get(table);
+  if (first === undefined) {
+    const { values = [] } = table.grid.axes.find((a) => a.name === 'vds') ?? {};
+    const sizes = Array.from(values, Math.abs).sort((a, b) => a - b);
+    first = sizes.length > 1 && sizes[0] === 0 && !readsBelowFirstStep(table) ? sizes[1] : 0;
+    FIRST_VDS.set(table, first);
+  }
+  return first;
 }
 
 /** How far the columns of a table can be off at one length. The error of a column is found at its first use. */
@@ -673,27 +683,47 @@ export const largestIn = (table: DeviceTable | undefined): number =>
     ),
   );
 
-/** The voltage of a transistor that is the farthest outside its table while its nodes are at `at`, as the table
- *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward and its line doesn't
- *  allow that. For one that conducts both ways, the voltages are those of its channel. The V_GS of a switch that is
- *  off can be outside, because its current is known there too (off.ts). */
-export function farthestOutside(
-  of: Pick<SizedTransistor, 'polarity' | 'table' | 'W' | 'L' | 'switch' | 'bothWays'>,
-  drawn: Readonly<Record<'d' | 'g' | 's' | 'b', number>>,
-): Pick<OutsideTable, 'quantity' | 'asked' | 'held' | 'isExchanged'> | undefined {
+/** Where the four nodes of a transistor are. */
+type NodesAt = Readonly<Record<'d' | 'g' | 's' | 'b', number>>;
+type InCircuit = Pick<SizedTransistor, 'polarity' | 'table' | 'W' | 'L' | 'switch' | 'bothWays'>;
+
+/** The voltages of the channel of a transistor as its table writes them. The end that its current leaves at counts as
+ *  its source, so the drain and the source can be exchanged. Undefined where the table doesn't say which way its
+ *  voltages count. */
+function channelAt(of: InCircuit, drawn: NodesAt) {
   const { polarity, table } = of;
   const signs = signsOf(polarity, axesOf(table));
+  if (typeof signs === 'string') return undefined;
   const isExchanged = (drawn.d - drawn.s) * (polarity === 'p' ? -1 : 1) < 0;
-  if (typeof signs === 'string' || (isExchanged && !of.bothWays)) return undefined;
   const at = isExchanged ? { ...drawn, d: drawn.s, s: drawn.d } : drawn;
   const volts = {
     vgs: signs.m * (at.g - at.s),
     vds: signs.m * (at.d - at.s),
     vsb: signs.k * (at.b - at.s),
   };
-  const isOff = of.switch && isOffAt({ ...of.switch, ...of, vsb: volts.vsb }, volts.vgs);
+  const isOff = !!of.switch && isOffAt({ ...of.switch, ...of, vsb: volts.vsb }, volts.vgs);
+  return { volts, isExchanged, isOff };
+}
+
+/** Whether a transistor conducts backward with more than `least` volts across it, although its line doesn't allow that.
+ *  A switch that is off can have a voltage of either sign across it. */
+export function isAgainst(of: InCircuit, drawn: NodesAt, least: number): boolean {
+  const { isExchanged, isOff } = channelAt(of, drawn) ?? {};
+  return !!isExchanged && !of.bothWays && !isOff && Math.abs(drawn.d - drawn.s) > least;
+}
+
+/** The voltage of a transistor that is the farthest outside its table while its nodes are at `drawn`, as the table
+ *  writes it. Undefined where each voltage is inside, and where the transistor conducts backward and its line doesn't
+ *  allow that. For one that conducts both ways, the voltages are those of its channel. The V_GS of a switch that is
+ *  off can be outside, because its current is known there too (off.ts). */
+export function farthestOutside(
+  of: InCircuit,
+  drawn: NodesAt,
+): Pick<OutsideTable, 'quantity' | 'asked' | 'held' | 'isExchanged'> | undefined {
+  const { volts, isExchanged, isOff } = channelAt(of, drawn) ?? {};
+  if (!volts || (isExchanged && !of.bothWays)) return undefined;
   const reads = (['vgs', 'vds', 'vsb'] as const).flatMap((quantity) => {
-    const { values = [] } = table.grid.axes.find((a) => a.name === quantity) ?? {};
+    const { values = [] } = of.table.grid.axes.find((a) => a.name === quantity) ?? {};
     if (values.length < 2 || (isOff && quantity === 'vgs')) return [];
     const asked = volts[quantity];
     const held: [number, number] = [Math.min(...values), Math.max(...values)];

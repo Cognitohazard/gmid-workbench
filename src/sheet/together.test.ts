@@ -1,7 +1,7 @@
 // Values of a sheet that depend on one another, found all at once.
 
 import { describe, expect, it } from 'vitest';
-import { withColumns } from '../demo';
+import { signedMirrorDemo, withColumns } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { numbersOf } from '../grid/column';
 import { lineText, verdictReason } from './describe';
@@ -9,7 +9,7 @@ import { evaluateSheet } from './eval';
 import { linesOfFile } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { linesWithLibrary, table, wholeFile } from './library.fixtures';
-import type { FileParam, FileSheet } from './file';
+import type { FileParam, FileSheet, FileTransistor } from './file';
 import type { SheetResult } from './types';
 
 const run = (sheet: Partial<FileSheet>): SheetResult =>
@@ -75,6 +75,25 @@ describe('a gm that no width can give', () => {
       real,
     );
     expect(res.verdict?.verdict).toBe(reads);
+  });
+
+  it('is proved past a resistor with less than 1 mV across it', () => {
+    // One current passes M1, R1, M2 and M3, and M4 has its largest gm of 0.4594 mS with a W of 0.84 µm.
+    const n = withStep(0.02);
+    const p = signedMirrorDemo(n);
+    const of = { L: 5e-7, region: 'none' as const };
+    const lines = linesOfFile({
+      ...{ formatVersion: 3, title: 't', imposed: { vdd: 1.8, b1: 0.6, b2: 0.95, b4: 0.8 } },
+      transistors: [
+        { ...wired('M1', 'n', 'a b1 gnd gnd'), ...of, W: 1e-5 },
+        { ...wired('M2', 'n', 'c b2 x x'), ...of, W: 5e-6 },
+        { ...wired('M3', 'n', 'out out c c'), ...of, W: 1e-5 },
+        { ...wired('M4', 'p', 'out b4 vdd vdd'), ...of, gm: 4.64e-4 },
+      ],
+      elements: [ohms('R1', 'x', 'a', 5), ohms('R2', 'vdd', 'out', 3e4)],
+    });
+    const { verdict } = evaluateSheet(lines, n, (type) => (type === 'p' ? p : n));
+    expect(verdict?.verdict).toBe('no-operating-point');
   });
 
   it('proves nothing where the table does not show its error', () => {
@@ -302,9 +321,12 @@ describe('voltages with no solution in their ranges', () => {
     vds: { min: 0, max: 1.8, step: 0.025 },
     vsb: { min: 0, max: 1.8, step: 0.1 },
   });
+  const mirrored = signedMirrorDemo(real);
   const of = (sheet: Partial<FileSheet>): readonly [verdict: string | undefined, why: string] => {
     const lines = linesOfFile({ formatVersion: 3, title: 't', ...sheet });
-    const { verdict, items = [] } = evaluateSheet(lines, real);
+    const { verdict, items = [] } = evaluateSheet(lines, real, (type) =>
+      type === 'p' ? mirrored : real,
+    );
     const why = verdict ? verdictReason(verdict, items).map(lineText).join(' ') : '';
     return [verdict?.verdict, why.replace(/\u00a0/g, ' ')];
   };
@@ -340,6 +362,26 @@ describe('voltages with no solution in their ranges', () => {
     expect(verdict).toBe('undetermined');
     expect(why).toContain('To try the other way, swap the drain and the source of M2.');
   });
+
+  it('can have one where an n-channel transistor beside p-channel ones conducts backward', () => {
+    // M2 pulls V(b) close to the supply, so the current of M6 has to flow from b to d.
+    const [verdict, why] = of({
+      imposed: { vdd: 1.8, b1: 1.1 },
+      transistors: [
+        { ...wired('M1', 'p', 'a a vdd vdd'), L: 5e-7, W: 1e-6, region: 'none' },
+        { ...wired('M2', 'p', 'b d vdd vdd'), L: 5e-7, W: 2e-5, region: 'none' },
+        { ...wired('M5', 'p', 'd b1 vdd vdd'), L: 5e-7, W: 1e-6, region: 'none' },
+        { ...wired('M6', 'n', 'd a b gnd'), L: 5e-7, W: 2e-5, region: 'none' },
+      ],
+      elements: [
+        ohms('Ra', 'a', 'gnd', 1e4),
+        ohms('Rb', 'b', 'gnd', 3e4),
+        ohms('Rd', 'd', 'gnd', 1e4),
+      ],
+    });
+    expect(verdict).toBe('undetermined');
+    expect(why).toContain('The current of transistor M6 may also flow from b to d');
+  });
 });
 
 describe('a gm and a gds that set the width and the gate voltage', () => {
@@ -369,11 +411,69 @@ describe('a gm and a gds that set the width and the gate voltage', () => {
     );
   });
 
-  it('prove nothing where they have no solution, because the input can lie past the supplies', () => {
+  it('prove nothing where they have no solution, because the input can lie past the table', () => {
     const { verdict, warnings } = stage(1e-6);
     expect(verdict?.verdict).toBe('undetermined');
-    expect(warnings.map(({ message }) => message).join()).toContain(
-      'Nothing in the circuit stops node in from going',
+    const said = warnings.map(({ message }) => message.replaceAll('\u00a0', ' ')).join();
+    expect(said).toContain('V(out) and V(in) have no solution together.');
+    expect(said).toContain('The gate-source voltage of transistor M1 may have to be above 1.2 V');
+  });
+});
+
+describe('a transistor that conducts both ways, with a typed gm/ID', () => {
+  const sheet = (sizes: readonly [Partial<FileTransistor>, Partial<FileTransistor>]) => ({
+    imposed: { vdd: 1.8, in: 1 },
+    transistors: [
+      { ...wired('M1', 'n', 'a b gnd gnd'), L: 5e-7, ...sizes[0] },
+      { ...wired('M2', 'n', 'b in a gnd'), L: 1e-6, ...sizes[1] },
+    ].map((x) => ({ ...x, region: 'none' as const, bidirectional: true })),
+    elements: [ohms('R1', 'vdd', 'a', 5e4), ohms('R2', 'vdd', 'b', 3e4)],
+  });
+
+  it('has the gm of the sheet, which is that gm/ID times the current', () => {
+    const { values: of } = run(sheet([{ W: 1e-6 }, { W: 5e-6 }]));
+    const gm = of.M1__gm + of.M2__gm;
+    const open = sheet([{}, { gm_id: of.M2__gm_id }]);
+    const { values, verdict } = run({ ...open, required: { 'M1.gm + M2.gm': gm } });
+    expect(verdict?.verdict).toBe('compliant');
+    expect((values.M1__gm + values.M2__gm) / gm).toBeCloseTo(1, 6);
+    expect(values.M1__W / 1e-6).toBeCloseTo(1, 2);
+  });
+});
+
+describe('a node voltage that a circuit with an open width has to have', () => {
+  it('gives no design in which a transistor conducts against its drawing', () => {
+    // Without M4, whose width is open, V(c) could also be above V(a) or below V(d).
+    const table = generateEkvDevice({
+      lengths: [5e-7, 1e-6],
+      vds: { min: 0, max: 1.8, step: 0.05 },
+      vsb: { min: 0, max: 0.9, step: 0.05 },
+    });
+    const pass = (name: string, nodes: string, W?: number, L = 5e-7) => ({
+      ...wired(name, 'n', nodes),
+      ...{ L, region: 'none' as const, ...(W === undefined ? {} : { W }) },
+    });
+    const { values, verdict } = evaluateSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 't', imposed: { vdd: 1.8, on: 1.2 } },
+        transistors: [
+          pass('M3', 'c on d gnd', 2.3e-6),
+          pass('M5', 'd a gnd gnd', 7.8e-6, 1e-6),
+          pass('M6', 'd a gnd gnd', 7.8e-6),
+          pass('M7', 'a a c gnd', 1e-5),
+          pass('M4', 'c c gnd gnd'),
+        ],
+        elements: [
+          ohms('Rd', 'vdd', 'd', 6200),
+          ohms('Ra', 'vdd', 'a', 1e4),
+          ohms('Rb', 'a', 'gnd', 1.1e4),
+        ],
+        required: { 'V(d)': 0.1249 },
+      }),
+      table,
     );
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values['V(a)']).toBeCloseTo(0.70189, 5);
+    expect(values['V(c)']).toBeCloseTo(0.1538, 5);
   });
 });

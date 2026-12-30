@@ -1439,7 +1439,17 @@ const heldText = (of: readonly HeldValue[], is: 'at' | '=' = 'at'): Line =>
 /** That no values of some node voltages together are an operating point. A voltage that the sheet requires says more
  *  than the names of all of them. */
 function noPointText(d: NoPointData): Line[] {
-  const { members, direction, range, held = [], past, outside, othersFound, widths, untried } = d;
+  const {
+    members,
+    direction,
+    range,
+    held = [],
+    past,
+    outside,
+    othersFound,
+    widths,
+    notSearched,
+  } = d;
   const names = shortened(members.map(unknownName));
   if (!range) {
     if (outside)
@@ -1455,8 +1465,8 @@ function noPointText(d: NoPointData): Line[] {
         : t`KCL and the lines of the sheet have no solution for ${andLines(names)} together.`,
       ...rangesLines(members),
       ...(widths ? [widthsLine(widths)] : []),
-      ...(untried
-        ? untriedLines(untried)
+      ...(notSearched
+        ? untriedLines(notSearched)
         : direction?.shown || isTyped
           ? []
           : allowedLines(direction?.reason)),

@@ -7,6 +7,7 @@ import { searchPlan } from './graph';
 import type { Pass } from './calculate';
 import { missedRegion } from './checks';
 import type { FlatElement } from './flat';
+import type { Circuit } from './circuit';
 import { heldBy, isOfCircuit } from './required';
 import { statedCircuit } from './statedcircuit';
 import { noSolutionCause, type HeldValue, type NoPointDirection, type SearchData } from './states';
@@ -14,6 +15,7 @@ import { isLine } from './lines';
 import {
   noneWithError,
   beyondTables,
+  isSized,
   outsideAtPoint,
   pointBeyond,
   sizedParts,
@@ -22,7 +24,6 @@ import {
   type SizedParts,
 } from './sizedvoltages';
 import type { NoConditions } from './conditions';
-import type { PointVoltage } from './operatingpoints';
 import { lengthAmong, valuesAtLengths, type FoundAtLengths } from './grouplength';
 import {
   noneTogether,
@@ -31,7 +32,14 @@ import {
   type FoundTogether,
   type SearchRanges,
 } from './together';
-import { apartAt, isVoltage, voltagesOf, wantedPoint, type PointVoltages } from './severalpoints';
+import {
+  apartAt,
+  isVoltage,
+  voltagesOf,
+  wantedPoint,
+  type PointVoltage,
+  type PointVoltages,
+} from './severalpoints';
 import {
   type SolveContext,
   type Unknown,
@@ -60,7 +68,6 @@ export type Steps = readonly (readonly string[])[];
  * voltages holds there. Where they give none, the voltages that have none together are not found (failTogether).
  * The voltages are searched for one after another in all other cases.
  */
-
 export function findFromSizes(ctx: SolveContext, steps: Steps): Steps {
   const { circuit } = ctx.run;
   const names = steps.flat().filter((name) => !ctx.unfound.has(name));
@@ -97,7 +104,9 @@ export function findFromSizes(ctx: SolveContext, steps: Steps): Steps {
   // either, or a current of a table jumps, the points that were found count, and the result says that there can be
   // others.
   const inside = all.isAll ? all : sizedVoltages(circuit, names, 'in-table')!;
-  const permitted = inside.points.filter((point) => all.isAll || [...point].every(isPermitted));
+  const permitted = all.isAll
+    ? pointsAsDrawn(circuit, names, all.points)
+    : inside.points.filter((point) => [...point].every(isPermitted));
   // Two that no searched voltage tells apart land as one, and the result says that there can be others.
   const points = permitted.filter(
     (point, i) => !permitted.slice(0, i).some((before) => !apartAt([before, point]).length),
@@ -127,6 +136,22 @@ export function findFromSizes(ctx: SolveContext, steps: Steps): Steps {
   if (beyond && [...beyond.values].every(isPermitted))
     return landTogether(ctx, beyond.values) ? without((name) => beyond.values.has(name)) : steps;
   return inParts(beyond);
+}
+
+/** Some operating points without those that no design has. Where a size is still to be found, a transistor that would
+ *  conduct against its drawing gives none. Known sizes keep all of them, because their circuit can be at each one. The
+ *  sizes of a design are known, so its circuit is asked for them too. */
+function pointsAsDrawn(
+  circuit: Circuit,
+  names: readonly string[],
+  points: readonly PointVoltages[],
+): readonly PointVoltages[] {
+  if (points.length < 2 || isSized(circuit)) return points;
+  const drawn = sizedVoltages(circuit, names, 'in-table')!;
+  const isDrawn = (point: PointVoltages): boolean =>
+    drawn.points.some((other) => !apartAt([other, point]).length);
+  const left = points.filter((point) => isDrawn(point) || outsideAtPoint(circuit, names, point));
+  return drawn.isAll && left.length ? left : points;
 }
 
 /** Lands the voltages of one operating point, and says whether each of them holds. The sheet has no numbers where a
@@ -168,13 +193,12 @@ function partsFromSizes(
     // Only the voltage at an end of a table is then unknown. The searches still find each of the others that the
     // sheet calculates without it.
     if (outside && !left.some((step) => of.every((name) => step.includes(name)))) continue;
+    const required = stated.required
+      .filter(isOfCircuit)
+      .filter(({ nodes }) => nodes.some((w) => part.nodes.has(w)));
     // A part that has no operating point without them either is not told with them.
-    const entries =
-      stated.canHaveOne([], part.nodes) === false
-        ? []
-        : stated.required
-            .filter(isOfCircuit)
-            .filter(({ nodes }) => nodes.some((w) => part.nodes.has(w)));
+    const isWithThem = required.length && stated.canHaveOne([], part.nodes) !== false;
+    const entries = isWithThem ? required : [];
     const held = (levels: readonly string[]): HeldValue[] => heldBy(stated, entries, levels);
     // A table that is shifted already takes in its error.
     const direction = ctx.run.repeats || outside ? undefined : noneWithError(circuit, part);

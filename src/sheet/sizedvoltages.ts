@@ -1,44 +1,71 @@
 // The searched voltages of a sheet that follow from known sizes. Each one is the voltage of a node around
 // which every transistor has a known width and length. They are found together, as the operating points of
-// that circuit (operatingpoints.ts), and not one after another.
+// that circuit, and not one after another. Kirchhoff's current law and the tables are the conditions on them
+// (conditions.ts), and the ranges of the node voltages are cut until only the solutions are left (cut.ts).
 //
 // What a search finds besides a voltage, such as a current or a resistance, stays out, and so does each
 // voltage that waits for such a value. Pure; zero DOM.
 
-import { isSimplified, type Circuit } from './circuit';
-import { circuitOfVoltages, type FromNode } from './driven';
-import { farthestOf, farthestOutside, lackingAxis, type LimitsBy, type Range } from './currentspan';
 import type { OutsideTable } from '../types';
+import { Calculation } from './calculate';
+import { isSimplified, type Circuit } from './circuit';
 import {
-  openVoltages,
-  type CircuitPart,
-  type OpenVoltages,
-  type OperatingPoints,
-  type PointVoltage,
-} from './operatingpoints';
-import type { SizedCircuit } from './onepoint';
+  conditionsOf,
+  countedAs,
+  CUT,
+  isVoltageIn,
+  LEFT,
+  type ConditionDevice,
+  type Conditions,
+  type Known,
+} from './conditions';
+import { componentId } from './currents';
+import {
+  farthestOf,
+  farthestOutside,
+  isAgainst,
+  lackingAxis,
+  waysOf,
+  type LimitsBy,
+  type Range,
+  type SizedTransistor,
+} from './currentspan';
+import { VOLTAGES } from './devicespan';
+import { partsLeft, solutionsOf, type Box, type Solutions } from './cut';
+import { flatCircuit, polarityOf, type FlatCircuit } from './flat';
+import { givenBy, reach, readersIn, solvedReadBy } from './graph';
+import { insteadOf } from './halves';
+import { partsOf } from './meaning';
 import type { ProofGap, TableErrorReason } from './proof';
+import { inOrder, type PointVoltage, type PointVoltages } from './severalpoints';
+import { sourceNodes, sourceRange, type SourceRange } from './sources';
 import type { NoPointDirection } from './states';
-import { sourceNodes } from './sources';
-import { solvedReadBy } from './graph';
 import { statedCircuit } from './statedcircuit';
 import { shiftsOfSized, type SizedLength } from './tableshift';
-import { nodesOn } from './types';
+import { GROUND, nodesOn, type DeviceNodes } from './types';
+import { nodeId } from './voltages';
+
+type Carries = NonNullable<Known['carries']>;
 
 /** The limits of the currents on the tables as they are. */
 type TableLimits = Exclude<LimitsBy, 'with-error'>;
 
+/** The most places that are read where it is only asked whether some place is left. The first ones can be on the end of a table. */
+const SOME = 8;
+
 /** The operating points of a sheet with the searched voltages that they give. */
-export interface SizedVoltages extends Pick<OperatingPoints, 'isAll' | 'isJump'> {
+export interface SizedVoltages {
   /** For each operating point, the value of each of these voltages, by its path. */
-  readonly points: readonly ReadonlyMap<string, PointVoltage>[];
+  readonly points: readonly PointVoltages[];
+  /** Every range was tried. If not, there can be more points. */
+  readonly isAll: boolean;
+  /** At some place the currents of a table jump over their balance. One of them is not zero at V_DS = 0. */
+  readonly isJump: boolean;
 }
 
 /** The operating point of a sheet that has exactly one. Undefined too where not every range was tried, because
  *  there can be others. */
-export const onlyPoint = (
-  found: SizedVoltages | undefined,
-): ReadonlyMap<string, PointVoltage> | undefined =>
+export const onlyPoint = (found: SizedVoltages | undefined): PointVoltages | undefined =>
   found?.isAll && found.points.length === 1 ? found.points[0] : undefined;
 
 /** Every operating point as far as the searched values `among` need it, or undefined where none of them is a
@@ -50,63 +77,62 @@ export function sizedVoltages(
   limitsBy?: TableLimits,
 ): SizedVoltages | undefined {
   const of = openedFor(circuit, among, limitsBy);
-  if (!of) return undefined;
-  const found = of.open.pointsFor([...of.ways.values()].map(({ node }) => node));
-  return { ...found, points: found.points.map((point) => valuesAt(of.ways, point)) };
+  return of?.partFor(of.names).solutions();
 }
 
 /**
  * The searched node voltages for which nothing looks for every operating point (sizedVoltages), although each
- * transistor has a known width and length. An example is the voltages of a differential pair where a required gm
- * sets the voltage of the gate of the tail transistor.
+ * transistor has a known width and length.
  *
  * A voltage that waits for another kind of value to find is not among them. Neither is one of a simplified circuit,
  * which gives no verdict.
  */
 export function uncheckedIn(circuit: Circuit, among: readonly string[]): readonly string[] {
   if (!among.length || isSimplified(circuit)) return [];
-  const checked = openedFor(circuit, among)?.ways;
-  const others = among.filter((name) => !checked?.has(name));
-  if (!others.length) return [];
-  const { fromNode } = circuitOfVoltages(circuit, others);
-  // A voltage that has a typed range has a name of its own, and only its node tells what it is.
-  const waitsOnlyForVoltages = (name: string): boolean => {
-    const all = new Set([name]);
-    for (const x of all) for (const other of solvedReadBy(circuit.graph, x)) all.add(other);
-    return [...all].every((x) => fromNode(`p:${x}`) !== undefined);
-  };
-  const left = others.filter(waitsOnlyForVoltages);
+  const checked = new Set(openedFor(circuit, among)?.names);
+  const waitsOnlyForVoltages = (name: string): boolean =>
+    [...reach([name], (x) => solvedReadBy(circuit.graph, x))].every((x) => isVoltageIn(circuit, x));
+  const left = among.filter((name) => !checked.has(name) && waitsOnlyForVoltages(name));
   if (!left.length) return [];
-  const { flat, sizedOn } = circuitOfVoltages(circuit, left);
-  const isSized = flat.devices.every((device) => {
-    const { W, L } = sizedOn(device);
-    return W !== undefined && L !== undefined;
-  });
-  return isSized ? left : [];
+  return isSized(circuit) ? left : [];
+}
+
+/** Whether each transistor has a known width and length before any search. */
+export function isSized(circuit: Circuit): boolean {
+  const { flat, numberOf } = fixedOf(circuit);
+  return flat.devices.every(({ at: { path } }) =>
+    ['L', 'W'].every((q) => numberOf(`d:${path}${q}`) !== undefined),
+  );
 }
 
 /** The only operating point where a node can lie beyond the sources too, and an ideal current source that would have
  *  less than 0 V across it there. */
 export function pointBeyond(circuit: Circuit, among: readonly string[]) {
   const of = openedFor(circuit, among, 'in-table');
-  const nodes = [...(of?.ways.values() ?? [])].map(({ node }) => node);
-  const point = onlyPoint(of?.open.pointsFor(nodes));
-  if (!of || !point) return undefined;
-  const { flat, currentOf } = of.sized;
-  const voltageOf = (w: string): number | undefined => point.get(w)?.at;
+  if (!of) return undefined;
+  const { conditions, solutions } = of.partFor(of.names);
+  const values = onlyPoint(solutions());
+  if (!values) return undefined;
+  const place = solutions().places.get(values)!;
+  const { flat, numberOf } = fixedOf(circuit);
+  const voltageOf = (w: string): number | undefined =>
+    w === GROUND ? 0 : conditions.valueAt(nodeId(w), place);
   const source = flat.elements.find((e) => {
     if (e.element.kind !== 'I') return false;
-    const ends = sourceNodes(flat, e, currentOf(e), voltageOf) ?? [];
+    const ends = sourceNodes(flat, e, numberOf(componentId(e)), voltageOf) ?? [];
     const [high = NaN, low = NaN] = ends.map(voltageOf);
     return high < low;
   });
-  return { values: valuesAt(of.ways, point), source };
+  return { values, source };
 }
 
-/** A part of a circuit that has no operating point. */
-export interface NonePart extends CircuitPart {
+/** A part of a circuit that has no operating point, with all that it depends on. */
+export interface NonePart {
   /** The names of its values. */
   readonly names: readonly string[];
+  readonly devices: readonly NamedDevice[];
+  /** The nodes at them. */
+  readonly nodes: ReadonlySet<string>;
   /** The part has none where each transistor is inside its table. This voltage of a transistor lies outside its
    *  table at a place where a solution is not ruled out. */
   readonly outside?: OutsideTable;
@@ -115,7 +141,7 @@ export interface NonePart extends CircuitPart {
 /** The parts of a circuit that has no operating point, each by itself. */
 export interface SizedParts {
   /** The values that have exactly one solution without the others. */
-  readonly found: ReadonlyMap<string, PointVoltage>;
+  readonly found: PointVoltages;
   /** Each part that has no solution, although every part that it depends on has one. */
   readonly none: readonly NonePart[];
   /** The range that every voltage was looked for in. */
@@ -127,51 +153,60 @@ export interface SizedParts {
 export function sizedParts(circuit: Circuit, among: readonly string[]): SizedParts | undefined {
   const of = openedFor(circuit, among);
   if (!of) return undefined;
-  const { open, ways } = of;
-  const parts = new Map<string, CircuitPart & { names: string[] }>();
-  for (const [name, { node }] of ways) {
-    const part = open.partOf(node);
-    const key = [...part.values].sort().join(' ');
-    if (parts.has(key)) parts.get(key)!.names.push(name);
-    else parts.set(key, { ...part, names: [name] });
-  }
   const found = new Map<string, PointVoltage>();
-  const none: NonePart[] = [];
-  for (const part of [...parts.values()].sort((a, b) => a.values.size - b.values.size)) {
-    if (none.some(({ values }) => [...values].every((x) => part.values.has(x)))) continue;
-    const own = new Map(part.names.map((name) => [name, ways.get(name)!]));
-    const nodes = [...own.values()].map(({ node }) => node);
-    const { points, isAll } = open.pointsFor(nodes);
-    const outside = isAll ? undefined : outsideOf(circuit, among, part, nodes, open);
+  const none: (NonePart & { readonly values: readonly string[] })[] = [];
+  const add = ({ names, conditions, devices, solutions }: Part, carries: Carries): void => {
+    const values = conditions.names;
+    if (none.some((other) => other.values.every((x) => values.includes(x)))) return;
+    const { points, isAll } = solutions();
+    const only = onlyPoint(solutions());
+    for (const [name, value] of only ?? []) found.set(name, value);
+    const outside = isAll ? undefined : outsideOf(circuit, among, names, carries);
+    if (!outside && !(isAll && !points.length)) return;
+    // Without the voltage at the end of the table, some of the others can still follow.
     if (outside) {
-      // Without the voltage at the end of the table, some of the others can still follow.
-      const alone = [...own].flatMap(([name, way]) => {
-        const point = onlyPoint(open.pointsAlone([way.node]));
-        return point ? [[name, valueOf(way, point)] as const] : [];
-      });
-      const isSome = alone.length < part.names.length;
-      if (isSome) for (const [name, value] of alone) found.set(name, value);
-      none.push({ ...part, names: part.names.filter((name) => !found.has(name)), outside });
+      const alone = names.flatMap((name) => [
+        ...(onlyPoint(of.partFor([name], 'none').solutions()) ?? []),
+      ]);
+      if (alone.length < names.length) for (const [name, value] of alone) found.set(name, value);
     }
-    if (isAll && !points.length) none.push(part);
-    if (isAll && points.length === 1)
-      for (const [name, value] of valuesAt(own, points[0])) found.set(name, value);
+    let left = names.filter((name) => !found.has(name));
+    // Where all of them follow, the voltage that has none is not among them. They are then no part of any solution.
+    if (!left.length) {
+      left = [...names];
+      for (const name of names) found.delete(name);
+    }
+    const nodes = new Set(devices.flatMap(({ on }) => nodesOn(on)));
+    none.push({ names: left, values, devices, nodes, ...(outside ? { outside } : {}) });
+  };
+  // Where a part has a solution by itself, a transistor beside it can still have none that carries its current.
+  for (const carries of ['own', 'all'] as const) {
+    const parts = new Map<string, string[]>();
+    for (const name of of.names) {
+      const { conditions, devices } = of.partFor([name], carries);
+      const key = [...conditions.names, ...devices.map(({ path }) => path)].sort().join(' ');
+      parts.set(key, [...(parts.get(key) ?? []), name]);
+    }
+    const inOrder = [...parts.values()]
+      .map((names) => of.partFor(names, carries))
+      .sort((a, b) => a.conditions.names.length - b.conditions.names.length);
+    for (const part of inOrder) add(part, carries);
   }
-  return { found, none, range: open.range };
+  return { found, none, range: of.range };
 }
 
-/** The voltage of a transistor that is outside its table at a place where the part can have a solution, if it has none
- *  where each transistor is inside its table. */
+/** The voltage of a transistor that is outside its table at a place where a part can have a solution, if the part has
+ *  none where each transistor is inside its table. */
 function outsideOf(
   circuit: Circuit,
   among: readonly string[],
-  { devices }: CircuitPart,
-  nodes: readonly string[],
-  open: OpenVoltages,
+  names: readonly string[],
+  carries: Carries,
 ): OutsideTable | undefined {
-  const inTable = openedFor(circuit, among, 'in-table')?.open.pointsFor(nodes);
-  if (!inTable?.isAll || inTable.points.length) return undefined;
-  return outsideAmong(devices, open.someLeft(nodes));
+  const partBy = (limitsBy: TableLimits): Part | undefined =>
+    openedFor(circuit, among, limitsBy)?.partFor(names, carries);
+  const inTable = partBy('in-table')?.solutions();
+  return inTable?.isAll && !inTable.points.length ? outsideLeft(partBy('table')!) : undefined;
 }
 
 /** The voltage of a transistor that is outside its table at a place where the circuit can have an operating point
@@ -180,28 +215,14 @@ export function beyondTables(
   circuit: Circuit,
   among: readonly string[],
 ): { readonly outside?: OutsideTable } {
-  const { open, ways } = openedFor(circuit, among)!;
-  const nodes = [...ways.values()].map(({ node }) => node);
-  const devices = nodes.flatMap((node) => open.partOf(node).devices);
-  const outside = outsideAmong(devices, open.someLeft(nodes));
+  const of = openedFor(circuit, among)!;
+  const outside = outsideLeft(of.partFor(of.names));
   return outside ? { outside } : {};
 }
 
-/** The voltage of some transistors that lies the farthest outside its table, with the nodes of the circuit at one of
- *  the `places`. */
-const outsideAmong = (
-  devices: CircuitPart['devices'],
-  places: readonly ReadonlyMap<string, number>[],
-): OutsideTable | undefined =>
-  farthestOf(
-    places.flatMap((at) =>
-      devices.flatMap(({ device, on, ...of }): OutsideTable[] => {
-        const [d, g, s, b] = nodesOn(on).map((w) => at.get(w) ?? NaN);
-        const read = farthestOutside(of, { d, g, s, b });
-        return read ? [{ device, ...read }] : [];
-      }),
-    ),
-  );
+/** The voltage of a transistor that lies the farthest outside its table at some places that can't be removed. */
+const outsideLeft = ({ conditions: { problem }, devices }: Part): OutsideTable | undefined =>
+  outsideAt(devices, partsLeft(problem, LEFT, SOME).parts.map(middleOf));
 
 /**
  * Why a sheet has no numbers at one of the operating points that sizedVoltages gives: the voltage of a transistor that
@@ -212,26 +233,98 @@ const outsideAmong = (
 export function outsideAtPoint(
   circuit: Circuit,
   among: readonly string[],
-  point: ReadonlyMap<string, PointVoltage>,
+  point: PointVoltages,
 ):
   | { readonly names: readonly string[]; readonly outside: OutsideTable; readonly range: Range }
   | undefined {
   const of = openedFor(circuit, among);
-  const nodes = [...(of?.ways.values() ?? [])].map(({ node }) => node);
-  const found = of?.open
-    .pointsFor(nodes)
-    .points.find((p) => [...valuesAt(of.ways, p)].every(([x, { at }]) => at === point.get(x)?.at));
-  if (!of || !found) return undefined;
-  const at = new Map([...found].map(([w, voltage]) => [w, voltage.at]));
-  const past = [...of.ways].flatMap(([name, { node }]) => {
-    const outside = outsideAmong(of.open.partOf(node).devices, [at]);
+  if (!of) return undefined;
+  const { solutions, devices } = of.partFor(of.names);
+  const isPoint = (p: PointVoltages): boolean =>
+    [...p].every(([name, { at }]) => at === point.get(name)?.at);
+  const place = [...solutions().places].find(([p]) => isPoint(p))?.[1];
+  if (!place) return undefined;
+  const past = of.names.flatMap((name) => {
+    const own = new Set(of.partFor([name], 'own').devices.map(({ device }) => device));
+    const outside = outsideAt(
+      devices.filter(({ device }) => own.has(device)),
+      [place],
+    );
     return outside ? [{ name, outside }] : [];
   });
   const farthest = farthestOf(past.map(({ outside }) => outside));
-  return (
-    farthest && { names: past.map(({ name }) => name), outside: farthest, range: of.open.range }
-  );
+  return farthest && { names: past.map(({ name }) => name), outside: farthest, range: of.range };
 }
+
+/** A transistor whose table some conditions read, as it stands in the circuit. */
+export interface NamedDevice
+  extends
+    ConditionDevice,
+    Pick<SizedTransistor, 'polarity' | 'bodyOnSource' | 'switch' | 'bothWays'> {
+  readonly device: string;
+  readonly on: DeviceNodes;
+  /** Its width, where the sheet gives one before the search. */
+  readonly W?: number;
+}
+
+/** The transistors whose tables some conditions read. Where one half of a circuit stands for the other one too, they
+ *  are those of both halves. */
+export function namedDevices(
+  { tree }: Circuit,
+  { devices }: FlatCircuit,
+  conditions: Conditions,
+  widthOf: (path: string) => number | undefined = () => undefined,
+): readonly NamedDevice[] {
+  return devices.flatMap(({ name: device, at, on, line, ...rest }) => {
+    const id = `d:${at.path}id`;
+    const own = insteadOf(tree.same, id)?.id ?? id;
+    const read = conditions.devices.find(({ path }) => `d:${path}id` === own);
+    const W = read && widthOf(read.path);
+    return read
+      ? [
+          {
+            ...{ ...read, device, on, bodyOnSource: on.b === on.s, ...waysOf(line) },
+            polarity: polarityOf({ name: device, at, on, line, ...rest }),
+            ...(W === undefined ? {} : { W }),
+          },
+        ]
+      : [];
+  });
+}
+
+/** The nodes of a transistor at a solution, from its source. */
+function nodesAt({ polarity, voltsAt }: NamedDevice, at: Float64Array) {
+  const way = polarity === 'p' ? -1 : 1;
+  const [vds, vsb, vgs] = voltsAt(at).map((v) => way * v);
+  return { d: vds, g: vgs, s: 0, b: -vsb };
+}
+
+/** The voltage of a transistor that lies the farthest outside its table at one of the `places`. */
+export const outsideAt = (
+  devices: readonly NamedDevice[],
+  places: readonly Float64Array[],
+): OutsideTable | undefined =>
+  farthestOf(
+    places.flatMap((at) =>
+      devices.flatMap((of): OutsideTable[] => {
+        const read = farthestOutside({ W: 1, ...of }, nodesAt(of, at));
+        return read ? [{ device: of.device, ...read }] : [];
+      }),
+    ),
+  );
+
+/** A transistor that conducts against its drawing at one of the `places`, with more than `least` volts across it. */
+export const againstAt = (
+  devices: readonly NamedDevice[],
+  places: readonly Float64Array[],
+  least: number,
+): string | undefined =>
+  places
+    .flatMap((at) => devices.filter((of) => isAgainst({ W: 1, ...of }, nodesAt(of, at), least)))
+    .at(0)?.device;
+
+/** The middle of some ranges. */
+export const middleOf = ({ low, high }: Box): Float64Array => low.map((x, i) => (x + high[i]) / 2);
 
 /**
  * What the error of the tables says of a part that has no operating point on the tables as they are (sizedParts):
@@ -292,12 +385,32 @@ function gapIn(
   return isOpen ? { why: 'source' } : undefined;
 }
 
-/** The circuit in which the searched voltages `among` are to be found, with the node that gives each of them. */
+/** The circuit in which some searched voltages are to be found. */
 interface Opened {
-  readonly sized: SizedCircuit;
-  readonly open: OpenVoltages;
-  readonly ways: ReadonlyMap<string, FromNode>;
+  /** The voltages among them that follow from known sizes. */
+  readonly names: readonly string[];
+  readonly range: SourceRange;
+  /** Some of them with only what they depend on. Another voltage can have no solution then. */
+  readonly partFor: (names: readonly string[], carries?: Carries) => Part;
 }
+
+/** The conditions on some voltages. */
+interface Part {
+  readonly names: readonly string[];
+  readonly conditions: Conditions;
+  readonly devices: readonly NamedDevice[];
+  /** The solutions, with the values to find at each point. They are found at the first call. */
+  readonly solutions: () => SizedVoltages & {
+    readonly places: ReadonlyMap<PointVoltages, Float64Array>;
+  };
+}
+
+/** Whether two sets of conditions of a sheet are the same, although each was asked for other values of the sheet. */
+const isAlike = (a: Conditions, b: Conditions): boolean =>
+  a.problem.sums.length === b.problem.sums.length &&
+  a.problem.terms.length === b.problem.terms.length &&
+  a.names.length === b.names.length &&
+  a.names.every((name) => b.names.includes(name));
 
 const OPENED = new WeakMap<Circuit, Map<string, Opened | undefined>>();
 
@@ -314,44 +427,145 @@ function openedFor(
   return known.get(key);
 }
 
+/** A sheet before any of its searches. */
+interface Fixed {
+  readonly flat: FlatCircuit;
+  /** The unknowns that the searches find. */
+  readonly searched: readonly string[];
+  /** Some of them, with everything that is calculated from them. */
+  readonly readBy: (ids: readonly string[]) => ReadonlySet<string>;
+  /** The number of an unknown that no search moves. The width that a table gives is one, so nothing is proved with these
+   *  numbers. */
+  readonly numberOf: (id: string) => number | undefined;
+}
+
+const FIXED = new WeakMap<Circuit, Fixed>();
+
+function fixedOf(circuit: Circuit): Fixed {
+  let fixed = FIXED.get(circuit);
+  if (!fixed) FIXED.set(circuit, (fixed = fixedIn(circuit)));
+  return fixed;
+}
+
+function fixedIn(circuit: Circuit): Fixed {
+  const { graph, tree } = circuit;
+  const readers = readersIn(graph);
+  const searched = graph.relations.filter((r) => r.determines === null).map(givenBy);
+  const readBy: Fixed['readBy'] = (ids) =>
+    reach([...ids, ...ids.map((id) => countedAs(circuit, id.slice('p:'.length)))], (id) =>
+      readers.get(id),
+    );
+  const moves = readBy(searched);
+  const calculation = new Calculation(circuit, { withheld: new Set(searched) });
+  const numberOf = calculation.numbersIn(calculation.run({}));
+  return {
+    flat: flatCircuit(tree.levels.values()),
+    searched,
+    readBy,
+    numberOf: (id) => (moves.has(id) ? undefined : numberOf(id)),
+  };
+}
+
 function opened(
   circuit: Circuit,
   among: readonly string[],
   limitsBy: TableLimits,
 ): Opened | undefined {
-  if (isSimplified(circuit)) return undefined;
-  const waitsFor = (name: string, left: readonly string[]): boolean =>
-    solvedReadBy(circuit.graph, name).some((x) => among.includes(x) && !left.includes(x));
-  let names = among;
+  let names = isSimplified(circuit) ? [] : among.filter((name) => isVoltageIn(circuit, name));
+  if (!names.length) return undefined;
+  const { flat, searched, readBy, numberOf } = fixedOf(circuit);
+  const range = flat.devices.length ? sourceRange(circuit, flat, numberOf) : undefined;
+  if (!range) return undefined;
+  const idOf = (name: string): string => countedAs(circuit, name);
+  const widthOf = (path: string): number | undefined => numberOf(`d:${path}W`);
+  /** Whether Kirchhoff's current law in a circuit of known sizes reads an unknown. Another quantity of a transistor
+   *  stands for a target, such as a gm that the sheet asks for, and a later search goes for that. */
+  const isOfCircuit = (id: string): boolean => {
+    const { kind, path, name } = partsOf(id);
+    if (kind === 'device') return VOLTAGES.has(name) || (name === 'id' && widthOf(path)! > 0);
+    return kind !== 'capacitance';
+  };
+  /** The conditions on some voltages, where nothing is known of what waits for a value besides `left`. */
+  const conditionsWith = (left: readonly string[]) => {
+    const waits = readBy(searched.filter((id) => !left.includes(id.slice('p:'.length))));
+    const { low, high, past } = range;
+    return (names: readonly string[], carries: Carries = 'all') =>
+      conditionsOf(circuit, names.map(idOf), {
+        numberOf,
+        isOut: (id) => waits.has(id),
+        rangeOf: () => undefined,
+        carries,
+        nodeRange: (isGate) => {
+          const by = (limitsBy === 'in-table' ? past : 0) + (isGate ? past : 0);
+          return [low - by, high + by];
+        },
+        ...(limitsBy === 'in-table' ? {} : { proof: { hasOutside: true, hasError: false } }),
+      });
+  };
+  const solvedBy = new Map<Conditions, Solutions>();
   while (names.length) {
-    const sized = circuitOfVoltages(circuit, names);
-    const ways = new Map(names.map((name) => [name, sized.fromNode(`p:${name}`)]));
-    const open = openVoltages(sized, limitsBy);
-    const given = names.filter((name) => {
-      const way = ways.get(name);
-      return way && !waitsFor(name, names) && open?.given.has(way.node);
-    });
-    if (open && given.length === names.length)
-      return { sized, open, ways: ways as ReadonlyMap<string, FromNode> };
+    const conditionsFor = conditionsWith(names);
+    const all = conditionsFor(names);
+    /** Whether a voltage follows from other voltages and from the currents of transistors of known width alone. */
+    const isGiven = (name: string): boolean => {
+      const by = 'why' in all ? conditionsFor([name]) : all;
+      if ('why' in by) return false;
+      const { unknowns, values, devices, isStraight } = by.behind([idOf(name)]);
+      return (
+        isStraight &&
+        values.every((id) => partsOf(id).kind === 'node') &&
+        [...unknowns].every(isOfCircuit) &&
+        [...devices].every((x) => widthOf(x)! > 0)
+      );
+    };
+    const given = names.filter(isGiven);
+    if (given.length === names.length) {
+      if ('why' in all) return undefined;
+      const keyOf = (of: readonly string[], carries: Carries): string =>
+        [carries, ...[...of].sort()].join(' ');
+      const parts = new Map([[keyOf(names, 'all'), partOf(all, names)]]);
+      const known = [all];
+      const partFor: Opened['partFor'] = (of, carries = 'all') => {
+        const key = keyOf(of, carries);
+        let part = parts.get(key);
+        if (!part) {
+          const own = conditionsFor(of, carries);
+          const conditions = 'why' in own ? all : (known.find((x) => isAlike(own, x)) ?? own);
+          if (conditions === own) known.push(own);
+          part = partOf(conditions, of);
+          parts.set(key, part);
+        }
+        return part;
+      };
+      return { names, range, partFor };
+    }
     // What waits for a value that is left out is left out too.
     names = given;
   }
   return undefined;
-}
 
-/** The values at one operating point. */
-const valuesAt = (
-  ways: ReadonlyMap<string, FromNode>,
-  point: ReadonlyMap<string, PointVoltage>,
-): ReadonlyMap<string, PointVoltage> =>
-  new Map([...ways].map(([name, way]) => [name, valueOf(way, point)]));
-
-/** A searched value that follows from the voltage of a node. */
-function valueOf(
-  { node, times, plus }: FromNode,
-  point: ReadonlyMap<string, PointVoltage>,
-): PointVoltage {
-  const { at, low, high } = point.get(node)!;
-  const [a, b] = [low, high].map((v) => times * v + plus);
-  return { at: times * at + plus, low: Math.min(a, b), high: Math.max(a, b) };
+  function partOf(conditions: Conditions, names: readonly string[]): Part {
+    let solutions: ReturnType<Part['solutions']> | undefined;
+    const solved = (): ReturnType<Part['solutions']> => {
+      let all = solvedBy.get(conditions);
+      if (!all) solvedBy.set(conditions, (all = solutionsOf(conditions.problem, CUT)));
+      const { found, isAll, isJump } = all;
+      const places = new Map(
+        found.map(({ values, around }): [PointVoltages, Float64Array] => {
+          const valueOf = (name: string): PointVoltage => {
+            const [low, high] = conditions.rangeIn(idOf(name), around);
+            return { at: conditions.valueAt(idOf(name), values)!, low, high };
+          };
+          return [new Map(names.map((name) => [name, valueOf(name)])), values];
+        }),
+      );
+      return { points: inOrder([...places.keys()]), isAll, isJump, places };
+    };
+    return {
+      names,
+      conditions,
+      devices: namedDevices(circuit, flat, conditions, widthOf),
+      solutions: () => (solutions ??= solved()),
+    };
+  }
 }

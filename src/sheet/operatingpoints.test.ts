@@ -109,6 +109,21 @@ describe('the operating points of a circuit with typed sizes', () => {
       );
   });
 
+  it('are found where the width of a transistor follows from those of others', () => {
+    const { transistors = [], ...all } = latch;
+    const [m1, m2, m3, m4] = transistors;
+    // The width of M4 waits for that of M3, and no width needs a voltage.
+    const tied = [m1, { ...m2, W: 'wide' }, { ...m3, W: 'M1.W' }, { ...m4, W: 'M3.W' }];
+    const found = pointsOf({
+      ...all,
+      transistors: tied,
+      equations: [{ name: 'wide', expr: 'M1.W' }],
+    });
+    const typed = valuesOf(pointsOf(latch), 'a');
+    expect(valuesOf(found, 'a')).toHaveLength(3);
+    valuesOf(found, 'a').forEach((v, i) => expect(v).toBeCloseTo(typed[i], 9));
+  });
+
   it('are none where no voltage between the supplies gives the current', () => {
     const found = pointsOf({
       imposed: { vdd: 1.8, in: 0.3 },
@@ -130,8 +145,8 @@ describe('the operating points of a circuit with typed sizes', () => {
     };
     const { points } = pointsOf(file)!;
     expect(points).toHaveLength(3);
-    // The first point has one output at the supply. The balanced one lies between the two others.
-    expect(points[0].get('V(a)')!.at).toBeGreaterThan(0.59);
+    // The first point has one output at ground. The balanced one lies between the two others.
+    expect(points[0].get('V(a)')!.at).toBeLessThan(0.01);
     expect(evaluateSheet(linesOf(file), n, byName).values['V(a)']).toBeCloseTo(0.3123, 3);
   });
 
