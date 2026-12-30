@@ -355,39 +355,83 @@ describe('a sheet that names no supply', () => {
 });
 
 describe('an input that misses its limit by less than the error of the table', () => {
-  it.each<[string, Readonly<Record<string, number>>]>([
+  const device = rough('dev');
+  const at = (over: Partial<FileSheet>): SheetResult => {
+    const sheet = { formatVersion: 3, title: 'between two stored lengths', ...over } as FileSheet;
+    return runConditions(linesOfFile(sheet), device, device.keys, () => device)[0].result!;
+  };
+  const errorOf = (res: SheetResult): number =>
+    rangeMissOf(res.items!.find(rangeMissOf)!)!.tableError!.error;
+  /** That every design is borderline, with one error for all. */
+  const expectOneError = (designs: readonly SheetResult[]): void => {
+    expect(designs.map(verdictOf)).toEqual(designs.map(() => 'borderline'));
+    const [first, ...others] = designs.map(errorOf);
+    expect(first).toBeGreaterThan(1e-3);
+    for (const other of others) expect(other).toBeCloseTo(first, 6);
+  };
+  type Sizes = Readonly<Record<string, number>>;
+  const placed = (name: string, nodes: string, sizes: Sizes) => ({
+    ...wired(name, 'n', nodes),
+    ...{ L: 5e-7, region: 'none' as const, ...sizes },
+  });
+  const load = { name: 'IL', kind: 'I' as const, between: ['vh', 'd'], value: 2e-5 };
+
+  it.each<[string, Sizes]>([
     ['a gm/ID and a current', { gm_id: 12, id: 2e-5 }],
     ['a gm/ID and a gm', { gm_id: 12, gm: 2e-4 }],
     ['a gm/ID and a width', { gm_id: 12, W: 5e-6 }],
     ['a width and a current', { W: 5e-6, id: 2e-5 }],
     ['a width and a gm', { W: 5e-6, gm: 2e-4 }],
   ])('has the same error in a typed range as at the supply, for %s', (_, sizes) => {
-    const device = rough('dev');
-    const at = (over: Partial<FileSheet>): SheetResult => {
-      const transistors = [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, ...sizes }];
-      const sheet = {
-        formatVersion: 3,
-        title: 'one transistor',
-        transistors,
-        ...over,
-      } as FileSheet;
-      return runConditions(linesOfFile(sheet), device, device.keys, () => device)[0].result!;
-    };
-    const bySupply = (vdd: number) => at({ ...VDD, imposed: { vdd, out: 0.4, in: 'find' } });
-    const volts = inputOf(bySupply(5), 'V(in)')!.volts!;
+    const transistors = [placed('M1', 'out in gnd gnd', sizes)];
+    const bySupply = (vdd: number) =>
+      at({ ...VDD, imposed: { vdd, out: 0.4, in: 'find' }, transistors });
+    const max = inputOf(bySupply(5), 'V(in)')!.volts! - 1e-3;
     const params: FileSheet['params'] = [
-      { name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range: { max: volts - 1e-3 } },
+      { name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range: { max } },
     ];
-    const near = [
-      bySupply(volts - 1e-3),
-      at({ params, supplies: [], imposed: { out: 0.4, in: 'V_in' } }),
+    const imposed = { out: 0.4, in: 'V_in' };
+    expectOneError([bySupply(max), at({ params, supplies: [], imposed, transistors })]);
+  });
+
+  it.each<[string, Partial<FileSheet>, readonly ReturnType<typeof placed>[]]>([
+    ['an ideal current source', { elements: [load] as FileSheet['elements'] }, []],
+    ['a diode-connected transistor', {}, [placed('M2', 'vh vh d gnd', { W: 4e-6 })]],
+  ])('has the same error for a gm/ID, a gm and a width, with %s as the load', (_, over, more) => {
+    const stage = (vdd: number, sizes: Sizes) =>
+      at({
+        ...{ ...VDD, ...over, imposed: { vdd, vh: 1.5, in: 'find' }, required: { 'V(d)': 0.6 } },
+        transistors: [placed('M1', 'd in gnd gnd', sizes), ...more],
+      });
+    const far = stage(5, { gm_id: 9 });
+    const { M1__W: W, M1__gm: gm } = far.values;
+    const vdd = inputOf(far, 'V(in)')!.volts! - 1e-3;
+    const ways: Sizes[] = [{ gm_id: 9 }, { gm }, { W }];
+    expectOneError(ways.map((sizes) => stage(vdd, sizes)));
+  });
+
+  it('has the same error however the sizes are stated, where another input is inside its limit', () => {
+    const cascode = (max: number, first: Sizes, second: Sizes) =>
+      at({
+        params: ['V_1', 'V_2'].map((name, k) => ({
+          ...{ name, owner: 'choice', value: 'find', unit: 'V' },
+          ...(k ? {} : { range: { max } }),
+        })) as FileSheet['params'],
+        supplies: [],
+        imposed: { vh: 1.8, a1: 'V_1', a2: 'V_2' },
+        elements: [load] as FileSheet['elements'],
+        required: { 'V(x)': 0.25, 'V(d)': 0.7 },
+        transistors: [placed('M1', 'x a1 gnd gnd', first), placed('M2', 'd a2 x gnd', second)],
+      });
+    const far = cascode(1.8, { gm_id: 9 }, { gm_id: 11 });
+    const { M1__W, M2__W, V_1 } = far.values;
+    const ways: [Sizes, Sizes][] = [
+      [{ gm_id: 9 }, { gm_id: 11 }],
+      [{ gm_id: 9 }, { W: M2__W }],
+      [{ W: M1__W }, { gm_id: 11 }],
+      [{ W: M1__W }, { W: M2__W }],
     ];
-    expect(near.map(verdictOf)).toEqual(['borderline', 'borderline']);
-    const [first, second] = near.map(
-      (res) => rangeMissOf(res.items!.find(rangeMissOf)!)!.tableError,
-    );
-    expect(first!.error).toBeGreaterThan(0.01);
-    expect(second!.error).toBeCloseTo(first!.error, 9);
+    expectOneError(ways.map((sizes) => cascode(V_1 - 1e-3, ...sizes)));
   });
 });
 

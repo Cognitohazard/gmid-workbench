@@ -142,11 +142,10 @@ interface Plan {
   readonly numbered: Set<string>;
   readonly atEnds: SizedFrom['atEnds'][number][];
   readonly typedReads: SizedFrom['typedReads'];
-  /** The inputs, each with the statement that gave it its voltage. Where a gm/ID or a gm gave it, the width stays,
-   *  and the drain current gives the voltage. `right` is then left out, because it is the current of the design point. */
-  readonly inputs: (FoundInput & {
-    readonly by?: Omit<RequiredSides, 'right'> & { readonly right?: string };
-  })[];
+  readonly inputs: readonly FoundInput[];
+  /** What can give the inputs their voltages while the sizes stay. Without `right`, it is the number of the design point. */
+  readonly givesInputs: (Omit<RequiredSides, 'right'> & { readonly right?: string })[];
+  readonly onInputs: SizedFrom['onInputs'][number][];
   /** Whether a stated width or length follows from a voltage or a current of the circuit. */
   readonly hasSizeOfPoint: boolean;
   /** The values that move and that each stated size, current or component would follow, if it did not keep
@@ -255,7 +254,9 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
     numbered: new Set(),
     atEnds: [],
     typedReads: typedReads(all),
-    inputs: [],
+    inputs: foundInputs(sheet),
+    givesInputs: [],
+    onInputs: [],
     hasSizeOfPoint: all.statements.some(
       ({ at, reads }) =>
         at?.list === 'transistors' &&
@@ -386,22 +387,22 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
       const on = level && placed.get(level);
       return on ? ENDS[name as keyof typeof ENDS].map((end) => on[end]) : [];
     });
-  for (const input of foundInputs(sheet)) {
+  /** The statement that gave each input its voltage. A gm/ID or a gm gave the width with it. The width stays, so the drain
+   *  current of the design point stands in for it. */
+  type Gives = Plan['givesInputs'][number] & { readonly isOfSize: boolean };
+  const gaveInputs = plan.inputs.flatMap((input): Gives[] => {
     const { sheet: path, name } = foundAs(input);
     const id = input.choice && !input.isRequired ? `p:${path}${name}` : nodeId(input.wire);
     const by = all.statements.find(({ at }) => at && sets.get(statementKey(at)) === id);
-    const [right, left = joinProvide(by?.at?.name ?? '', by?.at?.key ?? '')] = (by?.said ?? [])
+    if (!by?.at) return [];
+    const { sheet: from, list, name: line = '', key = '' } = by.at;
+    const isOfSize = list === 'transistors' && key !== 'id' && !isVoltage(key);
+    if (isOfSize) return [{ isOfSize, sheet: from, left: joinProvide(line, 'id') }];
+    const [right, left = joinProvide(line, key)] = (by.said ?? [])
       .map(({ expr }) => expr)
       .reverse();
-    if (!by?.at) {
-      plan.inputs.push(input);
-      continue;
-    }
-    const { sheet: from, list, name: line, key } = by.at;
-    const isOfSize = list === 'transistors' && key !== 'id' && !isVoltage(key);
-    const sides = isOfSize ? { left: joinProvide(line, 'id') } : { left, right };
-    plan.inputs.push({ ...input, by: { sheet: from, ...sides } });
-  }
+    return [{ isOfSize, sheet: from, left, right }];
+  });
   /** The requirements between currents. They stay while the circuit doesn't give them already. */
   const loose = new Set<string>();
   for (const r of all.statements) {
@@ -525,6 +526,24 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
       keeps(placeKey(at), typed);
     }
   }
+
+  // --- what gives the inputs their voltages ---
+  // A required node voltage is the first, because it holds however the sheet states the sizes.
+  const voltages = all.statements.flatMap(({ at, reads, said = [] }) => {
+    const kinds = [...reads].map((x) => partsOf(x).kind);
+    const isOfNodes = kinds.includes('node') && kinds.every((k) => k === 'node' || k === 'param');
+    if (at?.list !== 'required' || !plan.gone.has(placeKey(at)) || !isOfNodes) return [];
+    const [left, right] = said.map(({ expr }) => expr);
+    return [{ sheet: at.sheet, left, right }];
+  });
+  const [currents, others] = [true, false].map((x) =>
+    gaveInputs.flatMap(({ isOfSize, ...sides }) => (isOfSize === x ? [sides] : [])),
+  );
+  plan.givesInputs.push(...voltages, ...others, ...currents);
+  for (const path of plan.currents) {
+    const wire = placed.get(tree.levels.get(path)!)!.g;
+    if (plan.inputs.some((input) => input.wire === wire)) plan.onInputs.push({ path, wire });
+  }
   return plan;
 }
 
@@ -617,7 +636,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
   const assumedSource: string[] = [];
   const unrecorded: string[] = [];
   const gates: SizedFrom['gates'][number][] = [];
-  const inputs: SizedFrom['inputs'][number][] = [];
+  const givesInputs: RequiredSides[] = [];
   const kept: KeptNumber[] = [];
   const keep = (sheet: string, name: string, value: number | undefined, unit: string): void => {
     const by = plan.kept.get(`${sheet}${name}`);
@@ -721,11 +740,15 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
         gates.push({ sheet: path, name: w, value });
       } else unrecorded.push(`${path}${nodeVoltageName(w)}`);
     }
-    for (const { by, ...input } of plan.inputs) {
-      if (by?.sheet !== path) continue;
-      const { left, right = numbers.name(left, values[left], 'A') } = by;
-      inputs.push({ ...input, by: { sheet: path, left, right } });
-    }
+    const numberedInputs = new Map(
+      plan.givesInputs.flatMap(({ sheet, left, right }) =>
+        sheet === path && right === undefined
+          ? [[left, numbers.name(left, values[left], 'A')] as const]
+          : [],
+      ),
+    );
+    for (const { left, right = numberedInputs.get(left)!, sheet } of plan.givesInputs)
+      if (sheet === path) givesInputs.push({ sheet, left, right });
     const required = Object.entries(s.required ?? {}).flatMap(([left, right]) => {
       if (plan.gone.has(`${path}${left}`)) return [];
       const now = plan.numbered.has(`${path}${left}`) ? numberOf(right) : undefined;
@@ -744,15 +767,14 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     };
   };
   const doc = sheetOf(sheet, base, '');
-  const { fixed, components, gone, still, currents, atEnds, typedReads } = plan;
-  inputs.push(...plan.inputs.flatMap(({ by, ...input }) => (by ? [] : [input])));
+  const { fixed, components, gone, still, currents, atEnds, typedReads, inputs, onInputs } = plan;
   const hasFound =
     plan.hasSizeOfPoint ||
     [fixed, components, gone, still, currents].some((of) => of.size > 0) ||
     !hasTypedSizes(sheet);
   return {
     hasFound,
-    doc: { ...doc, sized: { gates, atEnds, typedReads, kept, inputs } },
+    doc: { ...doc, sized: { gates, atEnds, typedReads, kept, inputs, givesInputs, onInputs } },
     assumedSource,
     unrecorded,
   };
@@ -797,21 +819,26 @@ export function atRangeEnd(sheet: LinedSheet, set: Readonly<Record<string, numbe
   return withParams(back.length ? withRequired(sheet, back) : sheet, set);
 }
 
-/** A sized design in which each of these inputs moves again, so that what gave it its voltage at the design point
- *  holds. Undefined where nothing says what gave it. */
-export function withInputsMoving(
-  sheet: LinedSheet,
-  among: (input: FoundInput) => boolean,
-): LinedSheet | undefined {
-  const { sized } = sheet;
-  const back = (sized?.inputs ?? []).flatMap((input) =>
-    input.by && among(input) ? [{ ...input.by, gate: input }] : [],
-  );
-  if (!back.length) return undefined;
-  const moved = withRequired(sheet, back);
-  // Without what gave it its voltage, an input of the new design doesn't move once more.
-  const inputs = sized!.inputs.map(({ by: _, ...input }) => input);
-  const out: LinedSheet = { ...moved, sized: { ...moved.sized!, inputs } };
+/** A sized design in which its inputs move again, so that what gave them their voltages at the design point holds. An
+ *  input that nothing gives a voltage while the sizes stay keeps its number. Undefined where every input keeps it. */
+export function withInputsMoving(sheet: LinedSheet): LinedSheet | undefined {
+  const { inputs = [], givesInputs = [] } = sheet.sized ?? {};
+  const held = countStatements(sheet);
+  let moved: LinedSheet | undefined;
+  let back: Parameters<typeof withRequired>[1] = [];
+  for (const gate of inputs)
+    for (const sides of givesInputs) {
+      if (back.some((r) => r.sheet === sides.sheet && r.left === sides.left)) continue;
+      const more = [...back, { ...sides, gate }];
+      const trial = withRequired(sheet, more);
+      const count = countStatements(trial);
+      if (count.choices > held.choices || count.tooMany.length > held.tooMany.length) continue;
+      [moved, back] = [trial, more];
+      break;
+    }
+  if (!moved) return undefined;
+  // Without what gave them their voltages, the inputs of the new design don't move once more.
+  const out: LinedSheet = { ...moved, sized: { ...moved.sized!, givesInputs: [] } };
   sameStructure(out, moved);
   return out;
 }
@@ -821,15 +848,24 @@ export function withInputsMoving(
 function withRequired(
   sheet: LinedSheet,
   back: readonly (RequiredSides & {
-    readonly gate: NamePlace & Pick<FoundInput, 'choice' | 'isRequired'>;
+    readonly gate: NamePlace & Partial<Pick<FoundInput, 'wire' | 'choice' | 'isRequired'>>;
   })[],
 ): LinedSheet {
   const choices = new Set(back.flatMap(({ gate }) => (gate.choice ? [placeKey(gate.choice)] : [])));
   const moves = new Set(
     back.flatMap(({ gate }) => (gate.choice && !gate.isRequired ? [] : [placeKey(gate)])),
   );
+  const wires = new Set(back.map(({ gate }) => gate.wire));
+  const free = new Set(sheet.sized!.onInputs.flatMap((x) => (wires.has(x.wire) ? [x.path] : [])));
+  const withoutCurrent = (line: TransistorLine): TransistorLine => {
+    const { id: _, ...states } = line.states;
+    return { ...line, states };
+  };
   const holdsAgain = (of: LinedSheet): LinedSheet => ({
-    ...mapSheets(of, (s, path) => {
+    ...mapSheets(of, (level, path) => {
+      const s = mapMembers(level, (m) =>
+        isLine(m) && free.has(`${path}${m.name}${PATH_SEP}`) ? withoutCurrent(m) : m,
+      );
       const gates = nodesAt(moves, path);
       const own = back.filter((r) => r.sheet === path);
       const params = s.params.map((p): SheetVar => {
@@ -857,7 +893,8 @@ function withRequired(
   const origin = structureOrigin(sheet);
   let known = AT_ENDS.get(origin);
   if (!known) AT_ENDS.set(origin, (known = new Map()));
-  const key = [...moves, '', ...choices].join();
+  const said = back.flatMap((r) => [r.sheet, r.left, r.right]);
+  const key = [...moves, '', ...choices, '', ...free, '', ...said].join();
   let first = known.get(key);
   if (!first) known.set(key, (first = holdsAgain(origin)));
   if (origin === sheet) return first;

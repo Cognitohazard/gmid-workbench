@@ -21,7 +21,6 @@ import type { InputMoves } from './limithint';
 import type { WeakValue } from './weak';
 import { withOwnLength } from './proofmargin';
 import { statedBy } from './setters';
-import type { FoundInput } from './lines';
 import { numberAt, withInputsMoving } from './sized';
 import { foundAs } from './supplies';
 import {
@@ -483,28 +482,27 @@ function errorsOf(design: HeldDesign, point: PointRun, ofMisses = false): PointT
   };
 }
 
-/** The errors where each input that is found outside its limit moves, and the keys of the items of these inputs. The sized
- *  design keeps the voltage of such a gate, and what gave it this voltage moves with the tables instead. So the gate moves
- *  here, and that statement holds. */
+/** The errors where the inputs move, and the keys of the items of the inputs that are found outside their limits. The sized
+ *  design keeps the voltages of these gates, and what gave them these voltages moves with the tables instead. So the gates
+ *  move here, and those statements hold. */
 function inputErrors(
   design: HeldDesign,
   { leavesPoint: _, ...point }: PointRun,
 ): { readonly errors: PointTableErrors; readonly keys: ReadonlySet<string> } | undefined {
   const missed = (point.items ?? []).filter(rangeMissOf);
+  const sheet = missed.length ? withInputsMoving(design.sheet) : undefined;
+  if (!sheet) return undefined;
+  const missedAt = new Set(missed.map(checkKey));
   const keys = new Set<string>();
   const solved = { ...point.solved };
-  const isMissed = (input: FoundInput): boolean => {
+  for (const input of sheet.sized!.inputs) {
     const at = foundAs(input);
     const key = at.sheet + at.name;
-    if (!missed.some((i) => checkKey(i) === key)) return false;
-    keys.add(key);
+    if (missedAt.has(key)) keys.add(key);
     // The held design has this voltage as a number. Here it is found again.
     const now = point.nodes?.levels[input.wire]?.level;
     if (now !== undefined) solved[key] = now;
-    return true;
-  };
-  const sheet = missed.length ? withInputsMoving(design.sheet, isMissed) : undefined;
-  if (!sheet) return undefined;
+  }
   return { errors: errorsOf({ ...design, sheet }, { ...point, solved, items: missed }), keys };
 }
 
