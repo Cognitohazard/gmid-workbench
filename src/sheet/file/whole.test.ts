@@ -8,7 +8,7 @@ import { runSheet } from '../index';
 import { designOf, LIBRARY, table, withSheets } from '../library.fixtures';
 import { ota, settings, wired } from './circuits.fixtures';
 import type { FileSheet, FileSized } from './form';
-import type { Pair } from './pair';
+import { inDesign, type Pair } from './pair';
 import { readSheet } from './read';
 import { split } from './split';
 import { isWholeCount, wholeFingers, type WholeFingers } from './whole';
@@ -98,6 +98,16 @@ describe('whole fingers', () => {
     expect(values).toMatchObject({ gm_id_ld: { value: 'find', range: { min: 4, max: 14 } } });
     expect(values).toHaveProperty(['M3.nf']);
     expect(fingersOf(rounded(pair)).change).toBeUndefined();
+  });
+
+  it('keep the range in the row of a transistor, as a limit of what its fingers give', () => {
+    const range = { min: 4, max: 14 };
+    const pair = inDesign(otaWith({}), 'M3.gm_id', { value: 10, range });
+    const next = rounded(pair);
+    expect(next.design.values).toMatchObject({ 'M3.gm_id': { range } });
+    expect(next.design.values).not.toHaveProperty(['M3.gm_id', 'value']);
+    expect(isWholeCount(countsOf(fingersOf(next)).M3)).toBe(true);
+    expect(countStatements(linesOf(next)).left).toEqual([]);
   });
 
   it('stay as they are where one choice sets several transistors', () => {
