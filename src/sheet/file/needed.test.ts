@@ -210,9 +210,8 @@ describe('a voltage that no node limits', () => {
     const { verdict, items } = run(at('find', { 'M1.gm': 1e-2 }));
     expect([verdict!.verdict, ...verdictReason(verdict!, items!).map(lineText)]).toEqual([
       'undetermined',
+      'M1.gm 887\u00a0µS\u00a0/\u00a010\u00a0mS\u00a0−91\u00a0% at V_o = 1.5\u00a0V.',
       'The tool found no V_o that meets M1.gm = 10\u00a0mS.',
-      'It is closest at V_o = 1.5\u00a0V, where M1.gm is 887\u00a0µS.',
-      'The tool read 17 values from 0\u00a0V to 1.5\u00a0V, the drain-source voltages that the table holds.',
       'Give V_o a range that goes further.',
     ]);
   });

@@ -324,11 +324,14 @@ const stack = (I: number, L = 5e-7) => {
 
 test('a circuit without an operating point says so, and names its voltages', async ({ page }) => {
   // These two cannot carry 1 mA at any voltage.
-  const { line, panel, design } = await open(page, stack(1e-3), [table(N), table(N, slow)]);
+  const { line, design } = await open(page, stack(1e-3), [table(N), table(N, slow)]);
   const reason = 'KCL has no solution for V(x) and V(out) together.';
-  await expect(line).toContainText(`No operating point at tt: ${reason}`);
-  await panel.getByText('why', { exact: true }).first().click();
-  await expect(panel).toContainText('The tool went through every value from 0 V to 1.8 V.');
+  await expect(line).toContainText(`No operating point at tt ${reason.slice(0, -1)}`);
+  await line.getByRole('button', { name: `why: ${reason}` }).click();
+  const list = openList(page);
+  await expect(list).toContainText('V(x) searched0 V to 1.8 V');
+  await expect(list).toContainText('V(out) searched0 V to 1.8 V');
+  await page.keyboard.press('Escape');
 
   await design.getByRole('button', { name: /^all conditions/ }).click();
   await expect(design.locator('table').getByRole('row').nth(1)).toContainText(reason);

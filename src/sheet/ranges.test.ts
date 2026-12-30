@@ -223,7 +223,7 @@ describe('a node voltage with a typed range', () => {
     // The one root is at 4 V, above the typed range and above what the tables hold.
     const none = runSheet(biased(0, 2.5, { 'V_b*V_b': 16 }), swept);
     expect(none.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_b', range: [0, 2.5] });
-    expect(errors(none)[0]).toMatch(/It searched from 0\sV to 2\.5\sV, the limit of V_b\./);
+    expect(errors(none)[0]).toMatch(/^No V_b between 0\sV and 2\.5\sV gives V_b\*V_b = 16\sV²\./);
     expect(none.verdict?.verdict).toBe('non-compliant');
   });
 
@@ -355,7 +355,7 @@ describe('a length that states no range', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve).toMatchObject({ kind: 'no-solution', unknown: 'L_d', from: 'table' });
     expect(r.solve && 'message' in r.solve ? r.solve.message : '').toMatch(
-      /^The tool found no L_d that meets M1\.W = 500\snm\. .* the lengths that the table holds\. Load a table that holds a wider range of lengths\.$/,
+      /^M1\.W 213\snm\s\/\s500\snm\s−57\s% at L_d = 2\sµm\. The tool found no L_d that meets M1\.W = 500\snm\. Load a table that holds a wider range of lengths\.$/,
     );
   });
 });

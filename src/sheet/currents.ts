@@ -18,7 +18,7 @@ export const componentId = ({ sheet, element }: FlatElement): string =>
   `i:${childPath(sheet.inst, element.name)}`;
 
 /** The unknown that stands for the current of a node's branch. */
-const idOf = (c: NodeCurrent): string =>
+export const idOf = (c: NodeCurrent): string =>
   'device' in c ? `d:${c.device.at.path}id` : componentId(c.element);
 
 /** A drain current that the line of a transistor states. */

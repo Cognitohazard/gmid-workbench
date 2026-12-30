@@ -39,6 +39,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { calculationHost } from './calculationHost.svelte';
   import { choiceHost } from './choiceHost.svelte';
+  import BriefValues from './BriefValues.svelte';
   import ChoiceMap from './ChoiceMap.svelte';
   import ChoiceRange from './ChoiceRange.svelte';
   import type { OpenSheet } from './Compare.svelte';
@@ -367,6 +368,8 @@
     const row = rowOfItem(ref);
     return row === undefined ? undefined : () => void goToField(row);
   };
+  /** The transistor that the finding of the verdict line is about. */
+  const foundRow = $derived(verdict.finding?.text.brief?.row);
   /** What the names in a line of an item text are here, and where they lead. */
   const links: ItemLinks = { labelOf, openItem, openCheck: (id) => openCheck(id) };
   /** Brings a field of a sheet file into view and puts the cursor in it. A mistake without a field
@@ -833,6 +836,19 @@
   />
 {/snippet}
 
+{#snippet foundValues(isOwn: boolean)}
+  {@const { mark, text, where } = verdict.finding!}
+  {@const { row, ...brief } = text.brief!}
+  {@const [look, glyph, says] = mark}
+  <span class="g {look}" role="img" aria-label={says}>{glyph}</span>
+  <BriefValues
+    brief={isOwn ? { ...brief, name: row!.name } : brief}
+    isProved={look === 'fail'}
+    {words}
+    {links}
+  />{brief.at && where ? `,${where}` : where}
+{/snippet}
+
 {#snippet errorsHere()}{@render errorLine('here')}{/snippet}
 
 <!-- Beside numbers that the estimate does not cover: without it, a missing mark would read as a
@@ -1089,6 +1105,7 @@
           searched={searchedNote}
           {hintHtmlOf}
           {hints}
+          finding={foundRow && { device: foundRow.device, values: foundValues }}
           onFeedback={openFeedback}
           isWaiting={waiting}
         />

@@ -92,7 +92,7 @@
   const { waiting, shownSheet, rrCut, runs, refRun, refKey, result } = $derived(calculation);
   const { multi, holding, agg } = $derived(calculation);
   const { missingDevices, missingTypes } = $derived(tables);
-  const { ofWidth, endName, ownLines, pointText, checkIdText, withMarks, withinAt } =
+  const { ofWidth, endName, ownLines, pointText, shortReason, checkIdText, withMarks, withinAt } =
     $derived(words);
   const { briefOfMiss, missMarks, missAt, saidAtField, sizedWords, unitOf } = $derived(words);
   const { unfound, endNames } = $derived(words);
@@ -126,7 +126,7 @@
   /** The one reason that every point of a condition gives where the engine ran none of them. */
   const sharedReason = (r: ConditionRun): Line | undefined => {
     if (r.result) return undefined;
-    const whys = r.points.map((pt) => ownLines(r, pt)[0]);
+    const whys = r.points.map((pt) => shortReason(r, pt));
     const [first] = whys;
     return first && whys.every((l) => l && lineText(l) === lineText(first)) ? first : undefined;
   };
@@ -194,7 +194,7 @@
     if (unread(r)) {
       const beside = besideIn(r, r.points[0]);
       if (beside) return [{ text: beside }];
-      const why = noPointIn(r) ?? ownLines(r, r.points[0])[0];
+      const why = noPointIn(r) ?? shortReason(r, r.points[0]);
       return why ? [{ text: lineText(why) }] : [];
     }
     const { centre, end } = rowPoints(r);
@@ -293,6 +293,10 @@
   const endLines = (e: RangeEndReport): readonly Line[] => {
     const pt = pointOf(e);
     return pt ? ownLines(refRun!, pt) : [];
+  };
+  const endReason = (e: RangeEndReport): Line | undefined => {
+    const pt = pointOf(e);
+    return pt && shortReason(refRun!, pt);
   };
   /** What a corner chip with no reasons under it takes from the table error: the digits of its margin. */
   const cornerMarks = (m: MissedCheck): CheckMarks => ({ within: withinAt(m.at, keyOf(m.ref)) });
@@ -501,7 +505,7 @@
   {@const dline =
     !dpt || waiting || unfound || passes(dpt)
       ? undefined
-      : (reasonLines[0]?.line ?? (pointSaidAtField ? undefined : ownLines(refRun!, dpt)[0]))}
+      : (reasonLines[0]?.line ?? (pointSaidAtField ? undefined : shortReason(refRun!, dpt)))}
   {@const dmiss = missAt(refRun, dpt)}
   <div class="sedges">
     <span class="glabel" title={CONTROL_HELP.operatingRange}
@@ -525,6 +529,7 @@
     </span>
     {#each result.rangeEnds as e (e.name)}
       {@const lines = waiting ? [] : endLines(e)}
+      {@const short = waiting ? undefined : endReason(e)}
       {@const solved = rangeEndSolved(e)}
       {@const v = waiting ? undefined : e.verdict?.verdict}
       {@const miss = waiting ? undefined : endMiss(e)}
@@ -547,7 +552,7 @@
               >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
             >{/each}{:else if miss}<i
             >· {@render cornerMiss(miss, missMarks(miss, `end:${e.name}`), false)}</i
-          >{:else if lines.length}<i>· <ItemLine line={endLine(e, lines[0])} {links} /></i>{/if}
+          >{:else if short}<i>· <ItemLine line={endLine(e, short)} {links} /></i>{/if}
       </span>
     {/each}
   </div>
@@ -576,7 +581,7 @@
           >{/if}
         {#each r.points as pt (pt.rangeEnd ?? '')}
           {@const w = cornerVerdict(pt)}
-          {@const [why] = waiting ? [] : ownLines(r, pt)}
+          {@const why = waiting ? undefined : shortReason(r, pt)}
           {@const miss = missAt(r, pt)}
           {@const lk = lookOf(w)}
           <span

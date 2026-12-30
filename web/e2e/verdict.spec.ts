@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { N, requirement, stage, table } from './circuit';
-import { loadDemo, open, addSheet } from './helpers';
+import { loadDemo, open, addSheet, openList } from './helpers';
 
 // The verdict words live in one place, the core's VERDICT_WORDS. A file of the app that spells one
 // as text it shows would be a second place, free to drift from the first. A literal that IS the
@@ -166,12 +166,11 @@ test('a current source below 0 V: the verdict says so, and its reason names the 
 
   await type('V(vdd)', '1');
   await expect(badge).toHaveAttribute('data-verdict', 'no-operating-point');
-  await expect(line).toHaveText(
-    /^No\soperating\spoint\sat\stt:\sThe\ssource\siref\swould\sneed\sless\sthan\s0\sV\sacross\sit\.\s+why$/,
-    { useInnerText: true },
+  await expect(line).toContainText('No operating point at tt');
+  await expect(line.locator('[data-finding-values]')).toHaveText(
+    /^✗\svoltage across iref\s−\d+\smV\s\/\s0\sV, the lowest it can take$/,
   );
-  await panel.locator('[data-verdict-reason] summary').first().click();
-  const reason = panel.locator('[data-verdict-reason]');
-  await expect(reason).toContainText(/M1\sneeds\sa\sV_GS\sof/);
-  await expect(reason).toContainText(/Raise\sthe\s.*\sof\sM1\sor\sthe\s.*\sof\sM2/);
+  await expect(line.locator('[data-finding-hint]')).toHaveText('raise gm/ID of M1 or gm/ID of M2');
+  await line.getByRole('button', { name: /^why: / }).click();
+  await expect(openList(page)).toContainText(/VGS of M1[^V]*\d+(\.\d+)?\smV/);
 });

@@ -7,7 +7,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
 import { columnOf } from '../read';
 import type { DeviceTable } from '../types';
-import { lineText, textOf } from './describe';
+import { briefLine, lineText, textOf } from './describe';
 import { evaluateSheet } from './eval';
 import { readSheet } from './file';
 import { ota } from './file/circuits.fixtures';
@@ -135,15 +135,15 @@ describe('a balance that is closest to zero between the ends of its range', () =
       Item,
       { status: 'failed' }
     >;
-    const text = textOf(item.cause, item).body.map(lineText);
-    return text.find((line) => line.startsWith('It is closest'))?.replace(/\s/g, ' ');
+    const { brief } = textOf(item.cause, item);
+    return brief && lineText(briefLine(brief)).replace(/\s/g, ' ');
   };
 
   it('has to miss by more than the error of the tables there, and not only at the ends', () => {
     expect(twoWays(2440, ekvTable()).verdict?.verdict).toBe('compliant');
     const r = twoWays(2440, atVds(0, 0.2, 0.6, 1.8));
     expect(r.verdict?.verdict).toBe('borderline');
-    expect(closest(r)).toContain('at V(b) = 1.28 V, where 1.02 times as much');
+    expect(closest(r)).toBe('current out of node a 205 µA / 208 µA −2 % at V(b) = 1.28 V');
   });
 
   it('is read where the proof divided its range too', () => {
