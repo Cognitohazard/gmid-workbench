@@ -1146,14 +1146,21 @@ function pastTableEnd(d: OutsideTableData, ref: ItemRef | undefined, at?: string
     : t`${what} ${isBelow ? 'below' : 'above'} ${end}, and its table ${ends} there`;
 }
 
+/** The range that an input was searched in, where the designer states one end of its limit. */
+function openLimitLine(d: SearchData & NoSolutionRead, { min, max }: PastLimit['limit']): Line {
+  const [low, high] = rangeGiven(d).span.map((v) => quantityText(v, d.unit));
+  const at = (end: number | undefined, does: string): Line =>
+    end === undefined ? t`where the tables end` : t`where the range of ${unknownName(d)} ${does}`;
+  return t`It searched from ${low}, ${at(min, 'starts')}, to ${high}, ${at(max, 'ends')}.`;
+}
+
 /** The range that a value of a sheet file was searched in, and why the search stopped before an end of it. */
 function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
   const { span } = rangeGiven(d);
   const wire = d.range.wires?.[0];
   const { limit } = d.range.wiring ?? {};
-  const isOpen = limit?.min === undefined || limit.max === undefined;
   const what = limit
-    ? t`the limit of ${unknownName(d)}${isOpen ? ' as far as the tables go' : ''}`
+    ? t`the limit of ${unknownName(d)}`
     : d.stage === 'physical' && wire
       ? t`all that node ${nm(wire)} can take`
       : d.stage === 'table'
@@ -1166,7 +1173,9 @@ function fileRangeLines(d: SearchData & NoSolutionRead): Line[] {
       : []),
     d.between && d.stage !== 'physical'
       ? t`The tool read ${String(d.between.length + 2)} values ${spanText(span[0], span[1], d.unit)}, ${what}.`
-      : t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
+      : limit && (limit.min === undefined || limit.max === undefined)
+        ? openLimitLine(d, limit)
+        : t`It searched ${spanText(span[0], span[1], d.unit)}, ${what}.`,
     ...d.ends.flatMap((e, k): Line[] => {
       if (!farStep(d, k as 0 | 1)) return [];
       const at = apartText(e.x, span[k], d.unit);
