@@ -152,7 +152,7 @@
 {#snippet row(q: string)}
   {@const st = sizing.stateOf(q)}
   {@const isAxis = sizing.axes.includes(q)}
-  {@const v = isAxis ? (st === 'open' ? undefined : axisValue(q)) : sizing.valueOf(q)}
+  {@const v = !isAxis ? sizing.valueOf(q) : sizing.isPlaced(q) ? axisValue(q) : undefined}
   {@const isShown = st === 'solved' && v !== undefined && !sizing.outsideAt(q)}
   {@const mark = isShown && !isAxis ? sizing.markOf(q, v, qLabel(q), fieldUnit(q)) : undefined}
   {@const missing = isAxis ? undefined : sizing.missingOf(q)}
@@ -208,7 +208,14 @@
   <ErrorReason {mark} />
   {@render limits(q)}
   {#if outside}
-    <p class="said bad" role="alert" data-outside>{@html outside}</p>
+    {@const least = sizing.atLeastOf(q)}
+    <p class="said bad" class:with-buttons={least} role="alert" data-outside>
+      <span>{@html outside}</span>{#if least}<button
+          type="button"
+          class="btn"
+          onclick={() => sizing.requireAtLeast(q)}>require at least {least}</button
+        >{/if}
+    </p>
     {@render fix()}
   {:else if st === 'bad'}
     <p class="said bad" role="alert">{refusalOf(sizing.text[q] ?? '', q)}</p>

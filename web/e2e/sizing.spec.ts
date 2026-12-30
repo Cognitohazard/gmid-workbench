@@ -302,7 +302,9 @@ test('size: what the typed values fix is worked out, and a released value opens 
   await expect(toSet(page)).toContainText('1 left to set');
 });
 
-test('size: an open length takes a limit on gm/gds, or its exact value', async ({ page }) => {
+test('size: an open length takes a limit on gm/gds, and no exact value between two lengths', async ({
+  page,
+}) => {
   await page.goto('/');
   await loadDemo(page);
   const L = lengthField(page);
@@ -337,16 +339,25 @@ test('size: an open length takes a limit on gm/gds, or its exact value', async (
   await limit.fill('');
   await limit.press('Enter');
 
-  // An exact gm/gds can lie between two lengths of the table.
-  await typeSizing(page, { gm_gds: (at180 * 1.2).toPrecision(4) });
-  await expect(L).toHaveValue(/^[23]\d\d(\.\d)? n$/);
-  await expect(said(page, 'L')).toContainText('is not in the table, so its values are estimated.');
-  await expect(said(page, 'L').getByRole('button')).toHaveCount(0);
+  // No length of the table has this gm/gds, so the tool offers it as a limit.
+  const wanted = String(Math.round(at180 * 1.2));
+  await typeSizing(page, { gm_gds: wanted });
+  const refusal = sizingFields(page).locator('[data-outside]');
+  await expect(refusal).toContainText(
+    `A found L comes in steps, so gm/gds can't be exactly ${wanted}.`,
+  );
+  await expect(field(page, 'gm_gds')).toHaveAttribute('data-state', 'bad');
+  await expect(L).toHaveValue('');
+  await expect(field(page, 'W').locator('input')).toHaveValue('');
+  await refusal.getByRole('button', { name: `require at least ${wanted}` }).click();
+  await expect(refusal).toHaveCount(0);
+  await expect(L).toHaveValue('500 n');
+  await expect(limit).toHaveValue(wanted);
+  expect(parseFloat(await gain.inputValue())).toBeGreaterThan(Number(wanted));
 
-  // The found length stays where the charts are, and a reload keeps what is typed and what is released.
-  const found = await L.inputValue();
+  // A reload keeps what is typed, the limit and what is released.
   await page.reload();
-  await expect(L).toHaveValue(found);
+  await expect(L).toHaveValue('500 n');
   await expect(L).toHaveAttribute('readonly', '');
 });
 

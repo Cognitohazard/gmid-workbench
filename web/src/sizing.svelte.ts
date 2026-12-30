@@ -264,9 +264,7 @@ export function createSizing(o: {
   /** A length between two stored ones: what is said about it, and those two. */
   const between = $derived.by(() => {
     const around = storedAround([head], L);
-    // A length that was found has more digits than a reader needs.
-    const length = typed.includes(LENGTH_AXIS) ? L : Number(L.toPrecision(4));
-    return around && { text: lengthNote({ length }), stored: storedLengths(around) };
+    return around && { text: lengthNote({ length: L }), stored: storedLengths(around) };
   });
   /** Takes the value of the field of a length or a voltage: a number, a limit, or nothing. */
   function commitAxis(axis: string, el: HTMLInputElement): void {
@@ -435,6 +433,9 @@ export function createSizing(o: {
     const together = independentOf([...typed, ...open], axes).slice(typed.length);
     return { left, names: left === 1 ? open.slice(0, 3) : together.slice(0, left) };
   });
+  /** Whether a length or a voltage is typed or was found. */
+  const isPlaced = (axis: string): boolean =>
+    !five || typed.includes(axis) || five.found?.axis === axis;
   /** The typed quantities that give a length, a voltage or a gm/ID that is not typed. */
   function settersOf(q: string): readonly string[] {
     if (!five?.fit || typed.includes(q) || !isFixed(q)) return [];
@@ -462,6 +463,8 @@ export function createSizing(o: {
     outside?: { key: string; html: string };
     /** What to do about it, as safe HTML. */
     fix?: string;
+    /** The least value to require in the place of a typed one, and its text. */
+    atLeast?: { quantity: string; text: string };
   }
   /** The least and the greatest value of a quantity along the gate voltage, at one length. */
   function rangeAt(t: DeviceTable, k: string, l: number): [number, number] | undefined {
@@ -514,6 +517,12 @@ export function createSizing(o: {
             : 'No transistor with these values has';
         return { outside: { key: q, html: `${none} a ${qLabel(q)} of ${ends}.` } };
       }
+      case 'steps': {
+        const q = problem.quantity;
+        const text = saidValue(q, numbers[q]!);
+        const html = `A found L comes in steps, so ${qLabel(q)} can't be exactly ${text}.`;
+        return { outside: { key: q, html }, atLeast: { quantity: q, text } };
+      }
       case 'not-found': {
         const q = problem.axis;
         const all = head.grid.axes.find((a) => a.name === q)!.values;
@@ -534,6 +543,11 @@ export function createSizing(o: {
       case 'refused':
         return { err: problem.text };
     }
+  }
+  /** Requires at least the typed value of a quantity, in the place of the value itself. */
+  function requireAtLeast(q: string): void {
+    setLimit(q, { min: numbers[q] });
+    text[q] = '';
   }
   /** The size of the transistor of a sheet. Where it has none, the sheet says why. */
   function sizeOf({ id, vgs, W, gm_id }: SheetPoint): Sized {
@@ -1015,6 +1029,7 @@ export function createSizing(o: {
       return toSet;
     },
     settersOf,
+    isPlaced,
     /** The transistors that have the typed values beside the used one, and the words about them. */
     get others() {
       return others;
@@ -1087,6 +1102,10 @@ export function createSizing(o: {
     get fix() {
       return sizing.fix;
     },
+    /** The text of the least value to require of a quantity, where its typed value can't be reached exactly. */
+    atLeastOf: (q: string): string | undefined =>
+      sizing.atLeast?.quantity === q ? sizing.atLeast.text : undefined,
+    requireAtLeast,
     get result() {
       return result;
     },

@@ -1,7 +1,8 @@
 // One transistor from the values that a designer types: what they fix, what is left to set, and the transistor. Five
 // values fix a transistor. These are its length, its drain and body voltages, and two more, at least one of which
-// grows with the width. Each of the first three can stay open where another value gives it. The calculation of a
-// sheet with this transistor alone then finds it. Pure.
+// grows with the width. Each of the first three can stay open where another value gives it. A length is then one that
+// the table stores, because only these were simulated. The calculation of a sheet with this transistor alone finds a
+// voltage. Pure.
 
 import {
   evaluateSheet,
@@ -76,7 +77,9 @@ export type Problem =
     }
   /** No transistor with the typed values keeps this limit, or no length of the table does. */
   | { readonly kind: 'limit'; readonly quantity: string }
-  /** No value of the open length or voltage was found that gives the typed values together. */
+  /** No stored length has this typed value beside the others. */
+  | { readonly kind: 'steps'; readonly quantity: string }
+  /** No value of the open voltage was found that gives the typed values together. */
   | { readonly kind: 'not-found'; readonly axis: string }
   /** The calculation finds no drain or body voltage from a gm/ID and a gate voltage. */
   | { readonly kind: 'alike'; readonly axis: string }
@@ -131,12 +134,23 @@ export function fiveValues(table: DeviceTable, { values, limits }: Typed, last: 
   const sizes = typed.filter((q) => !axes.includes(q));
   const pair = sizedFrom(sizes);
   const none: FiveValues = { left, isFixed, at, pair, others: [] };
+  const lengths = [...(table.grid.axes.find((a) => a.name === LENGTH_AXIS)?.values ?? [])];
   // Without a quantity that gives the width, the transistor has the width of the table. What does not grow with the
   // width is right then too.
   const isWide = givesWidth(pair) !== undefined;
   const width: Typed['values'] = isWide ? {} : { W: table.meta.W ?? 1e-6 };
   const stated = { ...Object.fromEntries(pair.map((q) => [q, values[q]])), ...width };
   if (Object.keys(stated).length < 2) return none;
+
+  /** The transistors that have the values of the pair at a place of the table, or none. */
+  const reached = (place: Place): Fit[] => {
+    try {
+      return fitsAt(table, place, stated);
+    } catch (e) {
+      if (e instanceof LookupError) return [];
+      throw e;
+    }
+  };
 
   /** The answer among the transistors that have the typed values. */
   const among = (fits: readonly Fit[], more: Partial<FiveValues> = {}): FiveValues => {
@@ -157,14 +171,18 @@ export function fiveValues(table: DeviceTable, { values, limits }: Typed, last: 
     if (given.length > 1) return { ...none, problem: { kind: 'several-open', axes: given } };
     if (given.length) {
       const [axis] = given;
-      const found = placesOf(table, { ...values, ...width }, at, axis);
+      const by = sizes.find((q) => !pair.includes(q)) ?? pair[0];
+      const isLength = axis === LENGTH_AXIS;
+      const found = isLength ? lengths : voltagesOf(table, { ...values, ...width }, at, axis);
       if (found === 'alike') return { ...none, problem: { kind: 'alike', axis } };
       const fits = found
-        .flatMap((x) => fitsAt(table, { ...at, [axis]: x }, stated))
+        .flatMap((x) => reached({ ...at, [axis]: x }))
         .filter((fit) => hasAll(fit, values, sizes));
-      if (!fits.length) return { ...none, problem: { kind: 'not-found', axis } };
-      const by = sizes.find((q) => !pair.includes(q)) ?? pair[0];
-      return among(fits, { found: { axis, by } });
+      if (fits.length) return among(fits, { found: { axis, by } });
+      return {
+        ...none,
+        problem: isLength ? { kind: 'steps', quantity: by } : { kind: 'not-found', axis },
+      };
     }
     if (left === 1 && open[0] === LENGTH_AXIS) {
       const setting = Object.keys(limits).filter((q) => !isFixed(q));
@@ -185,23 +203,18 @@ export function fiveValues(table: DeviceTable, { values, limits }: Typed, last: 
   /** The transistor at the shortest stored length at which it keeps the typed limits. A longer one takes more area. */
   function shortest(setting: readonly string[]): FiveValues {
     const [by] = setting;
-    for (const L of table.grid.axes.find((a) => a.name === LENGTH_AXIS)!.values) {
-      try {
-        const fits = fitsAt(table, { ...at, [LENGTH_AXIS]: L }, stated);
-        const kept = fits.filter((fit) =>
-          Object.keys(limits).every((q) => isWithin(valueIn(fit, q), limits[q])),
-        );
-        const all = { left: 0, isFixed: () => true };
-        if (kept.length) return among(kept, { ...all, found: { axis: LENGTH_AXIS, by } });
-      } catch (e) {
-        if (!(e instanceof LookupError)) throw e;
-      }
+    for (const L of lengths) {
+      const kept = reached({ ...at, [LENGTH_AXIS]: L }).filter((fit) =>
+        Object.keys(limits).every((q) => isWithin(valueIn(fit, q), limits[q])),
+      );
+      const all = { left: 0, isFixed: () => true };
+      if (kept.length) return among(kept, { ...all, found: { axis: LENGTH_AXIS, by } });
     }
     return { ...none, problem: { kind: 'limit', quantity: by } };
   }
 }
 
-/** How near a transistor has to be to each typed value, where a length or a voltage was found for them [relative]. */
+/** How near a transistor has to be to each typed value, where its length or a voltage was found [relative]. */
 const AS_TYPED = 1e-3;
 
 /** Whether a transistor has the typed values. */
@@ -210,9 +223,9 @@ const hasAll = (fit: Fit, values: Typed['values'], quantities: readonly string[]
     (q) => Math.abs((valueIn(fit, q) ?? NaN) - values[q]) <= AS_TYPED * Math.abs(values[q] || 1),
   );
 
-/** The values of an open length or voltage at which a transistor has all the typed ones. They come from a sheet with
- *  this transistor alone, and its source stands so high that its drain and its body have room on both sides. */
-function placesOf(
+/** The values of an open drain or body voltage at which a transistor has all the typed ones. They come from a sheet
+ *  with this transistor alone, and its source stands so high that its drain and its body have room on both sides. */
+function voltagesOf(
   table: DeviceTable,
   values: Readonly<Record<string, number>>,
   at: Place,
@@ -229,8 +242,7 @@ function placesOf(
   const up = (a: string): number => ((a === 'vds') === isP ? -1 : 1);
   const nodeAt = (a: string, v: number): number => source + up(a) * Math.abs(v);
   const sign = held(axis).some((v) => v < 0) ? -1 : 1;
-  const isLength = axis === LENGTH_AXIS;
-  const ends = isLength ? held(axis) : [source, nodeAt(axis, largest(axis))];
+  const ends = [source, nodeAt(axis, largest(axis))];
   const X = 'x';
   const node = (a: string): string | number => (a === axis ? X : nodeAt(a, at[a] ?? 0));
   const own = Object.entries(values).filter(([q]) => !(q in at));
@@ -240,14 +252,14 @@ function placesOf(
     imposed: { d: node('vds'), b: node('vsb'), s: source, top, g: 'find' },
     params: [
       {
-        ...{ name: X, owner: 'choice', unit: isLength ? 'm' : 'V', value: 'find' },
+        ...{ name: X, owner: 'choice', unit: 'V', value: 'find' },
         range: { min: Math.min(...ends), max: Math.max(...ends) },
       },
     ],
     transistors: [
       {
         ...{ name: 'M', type: isP ? 'p' : 'n', d: 'd', g: 'g', s: 's', b: 'b', region: 'none' },
-        L: isLength ? X : at[LENGTH_AXIS],
+        L: at[LENGTH_AXIS],
         ...Object.fromEntries(own),
       },
     ],
@@ -259,7 +271,7 @@ function placesOf(
   const others = ranges?.find((r) => r.param === X)?.others ?? [];
   return [result[X], ...others.filter((o) => !o.breaks).map((o) => o.value)]
     .filter(Number.isFinite)
-    .map((v) => (isLength ? v : sign * up(axis) * (v - source)));
+    .map((v) => sign * up(axis) * (v - source));
 }
 
 /** Several transistors that have the same typed values, as the list compares them. `stated` has the pair that sets them

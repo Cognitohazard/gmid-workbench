@@ -80,7 +80,11 @@ describe('a length or a voltage that another value gives', () => {
       kind: 'limit',
       quantity: 'gm_gds',
     });
-    expect(of({ ...typed, gm_gds: 1e6 }).problem).toEqual({ kind: 'not-found', axis: 'l' });
+    // A length between two stored ones has this gm/gds, and it was not simulated.
+    const [a, b] = [5e-7, 1e-6].map((l) => valueIn(of({ ...typed, l }).fit!, 'gm_gds')!);
+    const between = of({ ...typed, gm_gds: (a + b) / 2 });
+    expect(between.problem).toEqual({ kind: 'steps', quantity: 'gm_gds' });
+    expect([between.fit, between.found]).toEqual([undefined, undefined]);
     expect(of({ ...without(AT, 'vds'), gm_id: 15, vgs: 0.6, id: 1e-5 }).problem).toEqual({
       kind: 'alike',
       axis: 'vds',

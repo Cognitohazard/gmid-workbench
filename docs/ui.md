@@ -1802,6 +1802,9 @@ are left to type. A table without V_SB needs four values. These rules hold:
   takes more than 10 s.
 - `>= 60` or `<= 60` in a field sets a limit in place of a value. The field then shows the calculated number, with `at
   least 60` under it. With an open L, a limit takes the shortest stored length that meets it.
+- The tool finds only a length that the table stores, because only these lengths were simulated. If none of them has a
+  typed value exactly, the field says `A found L comes in steps, so gm/gds can't be exactly 60.` The button `require at
+  least 60` makes the value a limit.
 - Another transistor with the same values stands under W as `also fits`, with the list and the button of
   [the row in a sheet](#the-design-tab-of-a-sheet-with-a-circuit). It is a grey point on each chart. The one with the
   smallest current × area is used.
