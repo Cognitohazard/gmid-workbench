@@ -1,7 +1,14 @@
 // Finding every solution of several sums by cutting ranges, with formulas in place of a circuit.
 
 import { describe, expect, it } from 'vitest';
-import { solutionsOf, type CutOptions, type Problem, type Solutions, type Term } from './cut';
+import {
+  isSomeLeft,
+  solutionsOf,
+  type CutOptions,
+  type Problem,
+  type Solutions,
+  type Term,
+} from './cut';
 
 const OPTIONS: CutOptions = { narrow: 1e-5, finest: 1e-8, most: 20_000 };
 
@@ -413,5 +420,58 @@ describe('the solutions of sums that have to be zero', () => {
       ],
     ]);
     expect(both.found[0].values[0]).toBeCloseTo(-0.5, 11);
+  });
+});
+
+describe('a proof that nothing is left', () => {
+  /** A term that reads no value and is somewhere between two limits, as a table with its error is. */
+  const between = (low: number, high: number): Term => ({
+    reads: [],
+    limits: (_low, _high, out) => {
+      [out.low, out.high] = [low, high];
+    },
+    line: () => false,
+  });
+  /** Whether some of the ranges from 0 to 1 are left at 1,000 readings for each value. */
+  const isLeft = (
+    count: number,
+    sums: readonly (readonly (readonly [number, Term])[])[],
+    { setBy, stages }: Pick<Problem, 'setBy' | 'stages'>,
+  ): boolean | undefined => {
+    const terms = [...new Set(sums.flatMap((sum) => sum.map(([, term]) => term)))];
+    const problem: Problem = {
+      values: Array.from({ length: count }, () => ({ low: 0, high: 1, group: 0 })),
+      terms,
+      sums: sums.map((sum) => ({
+        terms: sum.map(([times, term]) => ({ term: terms.indexOf(term), times })),
+      })),
+      ...{ setBy, stages },
+    };
+    return isSomeLeft(problem, { narrow: 1e-3, most: 1000 * count });
+  };
+  const rises = (i: number): Term => rising([i], (a) => a, 1);
+
+  it('needs no other value where those that are set show it', () => {
+    // x - x² is at most 0.25. The other three values can be anything on a sphere.
+    const others = [1, 2, 3].map((i) => rising([i], (a) => a * a));
+    const sums = [
+      [
+        [1, x],
+        [-1, square[0]],
+        [-1, fixed(0.26)],
+      ],
+      [...others.map((term) => [1, term] as const), [-1, fixed(1)]],
+    ] as const;
+    expect(isLeft(4, sums, { setBy: [0, 1, -1, -1], stages: [[0]] })).toBe(false);
+  });
+
+  it('does not try every range of a value that is known to within an error', () => {
+    // Each of three values lies somewhere in a tenth of its range. No fourth value fits beside any of them.
+    const known = [0, 1, 2].map((i) => [[1, rises(i)] as const, [-1, between(0.8, 0.9)] as const]);
+    const [z, squared] = [rises(3), rising([3], (a) => a * a)];
+    const beside = [0, 1, 2].map((i) => [-1e-3, rises(i)] as const);
+    const last = [[1, z] as const, [-1, squared] as const, [-1, fixed(0.26)] as const, ...beside];
+    const stages = [[0], [1], [2], [3]];
+    expect(isLeft(4, [...known, last], { setBy: [0, 1, 2, 3], stages })).toBe(false);
   });
 });
