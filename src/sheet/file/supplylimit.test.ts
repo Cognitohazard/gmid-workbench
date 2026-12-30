@@ -5,7 +5,7 @@ import { groupDevices, runConditions } from '../../corners';
 import { tableErrors } from '../../corners/tableerror';
 import { numbersOf } from '../../grid';
 import type { DeviceTable } from '../../types';
-import { lineText, nearProofLine, noPointLine, runSheet, verdictReason } from '..';
+import { lineText, nearProofLine, noPointLine, runSheet, textOf, verdictReason } from '..';
 import { limitText } from '../hinttext';
 import { rangeMissOf } from '../tableerror';
 import { shifted, shiftsOf } from '../tableshift';
@@ -606,9 +606,14 @@ describe('an input that a requirement sets', () => {
     );
     const empty = stated({ min: 0.6 }, 'V(in)^2 + 1', 0.9);
     expect(line(empty)).toMatch(/^no V_in above 0\.6 V gives K/);
-    expect(reason(empty)).toContain(
-      'It searched from 0.6 V, where the range of V_in starts, to 2.7 V, where the tables end.',
-    );
+    const failed = empty.items!.flatMap((i) => (i.status === 'failed' ? [i] : []));
+    const { rows } = textOf(failed[0].cause, failed[0]).why!;
+    const { name, words, value } = rows.at(-1)!;
+    expect([lineText(name), lineText(words!), value.replaceAll('\u00a0', ' ')]).toEqual([
+      'V_in searched',
+      'from its limit, as far as the tables go',
+      '0.6 V to 2.7 V',
+    ]);
   });
 
   describe('where the relation comes close to its target between the ends of the limit', () => {
@@ -629,7 +634,7 @@ describe('an input that a requirement sets', () => {
       const near = at(0.949, 3, FINE);
       expect(verdictOf(near)).toBe('borderline');
       expect(reason(near)).toMatch(
-        /It is closest at V\(in\) = 0\.\d+ V, .* At V\(in\) = 0\.\d+ V, it misses by .*, and the error of the tables there is up to/,
+        / At V\(in\) = 0\.\d+ V, it misses by .*, and the error of the tables there is up to/,
       );
       expect(verdictOf(at(0.94, 3, FINE))).toBe('non-compliant');
     });

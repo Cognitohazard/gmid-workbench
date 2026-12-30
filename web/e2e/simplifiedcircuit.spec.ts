@@ -123,12 +123,12 @@ test('where only this circuit is proved impossible, the verdict says so and link
     } as never,
     'No operating point at tt',
   );
-  await expect(line).toContainText('With drain effects ignored, no V(tail) meets');
+  await expect(line).toContainText('With drain effects ignored, a higher V(tail) leaves less');
   const hint = line.locator('[data-simplified-hint]');
   await expect(hint).toHaveText(
     'Drain effects are ignored here. With them, the tool found no design and no proof.',
   );
-  await expect(section.locator('[data-not-found]')).toContainText('No V(tail) meets');
+  await expect(section.locator('[data-not-found]')).toContainText(/VGS of M1 300\smV\s\/\s567\smV/);
   await expect(section).not.toContainText('full circuit');
   await panel.screenshot({ path: 'e2e/__screens__/simplified-no-operating-point.png' });
   await panel.getByRole('tab', { name: 'Sweep' }).click();

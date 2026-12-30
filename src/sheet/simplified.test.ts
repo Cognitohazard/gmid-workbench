@@ -67,8 +67,8 @@ describe('a full circuit with no solution found beside a simplified one that is 
     expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     expect(r.designPoint).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     const lines = verdictReason(r.verdict!, r.items);
-    expect(lineText(lines[0])).toBe(
-      'With drain effects ignored, no V(sp) meets V(sp) = V(vinp) − V_GS of transistor in.',
+    expect(lineText(lines[0]).replaceAll('\u00a0', ' ')).toBe(
+      'With drain effects ignored, a higher V(sp) leaves less V_GS for in, so no value fits.',
     );
     expect(lines.slice(-2).map(lineText)).toEqual([
       'Drain effects are ignored here.',

@@ -264,10 +264,14 @@ export function sizedFrom(stated: Iterable<string>): string[] {
   const known = new Set(stated);
   // One gate voltage gives this current over this width. A voltage that is searched can then meet each other one. A gm/ID
   // hardly changes with a drain voltage, so it stays exact and the width moves.
-  if (known.has('W') && known.has('id') && !known.has('gm_id')) return ['W', 'id'];
+  if (known.has('W') && known.has('id')) return [known.has('gm_id') ? 'gm_id' : 'W', 'id'];
   const all = [...known].filter((q) => RANK.has(q)).sort((a, b) => RANK.get(a)! - RANK.get(b)!);
   const free = all.find(widthInvariant);
   const scaled = all.filter((q) => !widthInvariant(q));
+  // Several gate voltages can give a ratio such as a gm/gds, and one gives a gm beside a current.
+  const [first, second] = scaled;
+  if (free !== 'gm_id' && free !== 'vgs' && second && RANK.get(second)! <= RANK.get('gm')!)
+    return [first, second];
   return free === undefined ? scaled.slice(0, 2) : [free, ...scaled.slice(0, 1)];
 }
 

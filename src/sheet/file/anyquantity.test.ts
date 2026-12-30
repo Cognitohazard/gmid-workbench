@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluateSheet } from '../eval';
 import { foldedDemo } from '../../lookup/fold.fixtures';
 import { table } from '../library.fixtures';
-import type { SheetResult } from '../types';
+import { sizedFrom, type SheetResult } from '../types';
 import { linesOfFile } from './file.fixtures';
 import type { FileDesign, FileSheet, FileTransistor } from './form';
 import { split } from './split';
@@ -190,4 +190,31 @@ describe('another transistor that fits', () => {
       expect(limited.transistors![0].values!.W / wide.W).toBeCloseTo(1, 6);
     });
   });
+});
+
+describe('the two quantities that set a transistor among those that it states', () => {
+  it.each([
+    [
+      ['id', 'W', 'gm'],
+      ['W', 'id'],
+    ],
+    [
+      ['W', 'id', 'gm_id'],
+      ['gm_id', 'id'],
+    ],
+    [
+      ['gm_gds', 'gm', 'id'],
+      ['id', 'gm'],
+    ],
+    [
+      ['ft', 'gm', 'W'],
+      ['W', 'gm'],
+    ],
+    [
+      ['ft', 'gm', 'gds'],
+      ['ft', 'gm'],
+    ],
+  ])('of %s are %s, because one gate voltage gives both where some two have one', (stated, set) =>
+    expect([...sizedFrom(stated)].sort()).toEqual([...set].sort()),
+  );
 });

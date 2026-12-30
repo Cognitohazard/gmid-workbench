@@ -27,14 +27,7 @@
   import type { FileHost } from './fileHost.svelte';
   import { idOf, limitEnd, nodeRowId, oneEndOf, type FieldView, type Message } from './filefields';
   import { passedHtml } from './fileitems';
-  import {
-    hasList,
-    MARKS,
-    markOf,
-    type FieldOffer,
-    type FileRows,
-    type TransistorRow,
-  } from './filerows';
+  import { hasList, markOf, type FieldOffer, type FileRows, type TransistorRow } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
   import { escapeHtml, htmlPlain, mathText, nodeName, qLabel } from './labels';
   import HintLine from './HintLine.svelte';
@@ -61,6 +54,7 @@
   import OtherTransistor from './OtherTransistor.svelte';
   import OutsideRows from './OutsideRows.svelte';
   import { insertName, isLineOpen } from './typedline';
+  import TransistorMisses, { type TransistorFinding } from './TransistorMisses.svelte';
   import UndoButton from './UndoButton.svelte';
   import Voltages, { type Effects } from './Voltages.svelte';
 
@@ -85,6 +79,7 @@
     searched,
     hintHtmlOf,
     hints,
+    finding,
     onFeedback,
     isWaiting = false,
   }: {
@@ -128,6 +123,8 @@
     hintHtmlOf?: (param: string) => string | undefined;
     /** What small errors move far, by the name of the value. */
     hints?: ReadonlyMap<string, RowHint>;
+    /** The finding that the verdict rests on, where it is about a transistor. */
+    finding?: TransistorFinding;
     /** Opens the field that states the loop around a node. */
     onFeedback: (node: string) => void;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey
@@ -587,7 +584,7 @@
       ),
     )}
     {@render below(id)}
-    {@render misses(row.name)}
+    <TransistorMisses part={row.name} {values} {finding} />
     {@render hint(`${row.name}.W`)}
     {#if fingers?.warning}{@render fingerReason(row.name, [fingers.warning])}{/if}
     {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
@@ -645,29 +642,6 @@
 {#snippet reason(mark: ErrorMarkOf)}{#if mark?.open}<div class="below">
       <ErrorReason {mark} />
     </div>{/if}{/snippet}
-
-<!-- A transistor out of its region, without a load, or narrower than its table allows. One that passes says
-     nothing, except that a switch is off. -->
-{#snippet misses(part: string)}{#each values.offIn(part) as says (says)}<p
-      class="below hint"
-      data-switch-off
-    >
-      {says}
-    </p>{/each}{#each values.missesOf(part) as miss (miss.what)}
-    {@const [look, glyph, words] = MARKS[miss.status]}
-    {#if miss.says}
-      <p class="below miss" data-miss={miss.what}>
-        <span class="neg">{miss.says}</span>{@html miss.whereHtml ? ` At ${miss.whereHtml}.` : ''}
-      </p>
-    {:else}
-      <p class="below miss" data-miss={miss.what}>
-        <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
-        {miss.what}
-        {#if miss.valueHtml}{@html miss.valueHtml}{/if}
-        <span class:neg={look === 'fail'} class:near={look === 'near'}>{@html miss.marginHtml}</span
-        >{@html miss.whereHtml ? ` at ${miss.whereHtml}` : ''}{#if miss.error}, within its table
-          error of {miss.error}{/if}
-      </p>{/if}{/each}{/snippet}
 
 <!-- What the designer has to know of a value that was found, under its row. -->
 {#snippet foundHint(param: string, isUnderField = false)}{@const hintHtml =
@@ -1038,7 +1012,7 @@
               {/each}
             </span>
             {@render below(id)}
-            {@render misses(row.name)}
+            <TransistorMisses part={row.name} {values} {finding} />
             {#if editing === id}
               <div class="below">
                 <PartForm
@@ -1338,12 +1312,6 @@
   .near {
     margin: 0 0 var(--s-1);
     color: var(--near);
-  }
-  .miss {
-    margin: 0 0 var(--s-1);
-  }
-  .miss .neg {
-    color: var(--fail);
   }
   .hint {
     margin: 0 0 var(--s-1);

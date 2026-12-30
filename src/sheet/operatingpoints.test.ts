@@ -743,17 +743,13 @@ describe('a circuit without an operating point', () => {
     ),
     elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 1e-3 }],
   });
-  const TRIED = 'The tool went through every value from 0 V to 1.8 V.';
-
   it('has no operating point, and the reason names the voltages that depend on one another', () => {
     const { verdict, values, solve, names, texts, line } = run(stack(['gnd', 'x']));
     expect(verdict).toBe('no-operating-point');
     expect(names).toEqual(['V(x)', 'V(out)']);
     expect(names.map((name) => values[name])).toEqual([undefined, undefined]);
     expect(solve).toMatchObject({ kind: 'not-settled', unknowns: names, why: 'no-point' });
-    expect(new Set(texts)).toEqual(
-      new Set([`KCL has no solution for V(x) and V(out) together. ${TRIED}`]),
-    );
+    expect(new Set(texts)).toEqual(new Set(['KCL has no solution for V(x) and V(out) together.']));
     // The word of the verdict says it.
     expect(line).toBeUndefined();
   });
@@ -765,7 +761,7 @@ describe('a circuit without an operating point', () => {
 
   it('gives the voltages of each part that has an operating point', () => {
     const { transistors, elements, imposed } = stack(['gnd', 'x']);
-    const { values, names, texts } = run({
+    const { values, names, failed } = run({
       imposed,
       elements,
       transistors: [
@@ -776,7 +772,12 @@ describe('a circuit without an operating point', () => {
     });
     expect(values['V(a)']).toBeGreaterThan(1);
     expect(names).toEqual(['V(x)', 'V(out)']);
-    expect(texts[0]).toContain('1.8 V. The other nodes have their voltages.');
+    const { rows } = textOf(failed[0]).why!;
+    expect(rows.map(({ name, value }) => plain(`${lineText(name)} ${value}`))).toEqual([
+      'V(x) searched 0 V to 1.8 V',
+      'V(out) searched 0 V to 1.8 V',
+      'the other nodes found',
+    ]);
   });
 
   /** Two transistors in series that carry 0.218 mA or more from an ideal source. */
@@ -793,7 +794,7 @@ describe('a circuit without an operating point', () => {
     const { verdict, texts, line } = run(pair(2.18e-4));
     expect(verdict).toBe('no-operating-point');
     expect(texts[0]).toBe(
-      `KCL has no solution for V(x) and V(out) together. ${TRIED} ` +
+      'KCL has no solution for V(x) and V(out) together. ' +
         'With V(out) at 1.96 V there is a solution, but the source I1 would then need less than 0 V across it.',
     );
     expect(line).toBeUndefined();
@@ -803,7 +804,7 @@ describe('a circuit without an operating point', () => {
     const { verdict, texts, line, stopped } = run(pair(4e-4, 4.2e-7));
     expect(verdict).toBe('borderline');
     expect(texts[0]).toBe(
-      `KCL has no solution for V(x) and V(out) together. ${TRIED} ` +
+      'KCL has no solution for V(x) and V(out) together. ' +
         'The error of the tables allows a solution. ' +
         'M0 and M1 have an L of 420 nm, between the stored 180 nm and 500 nm.',
     );
@@ -885,8 +886,7 @@ describe('a circuit without an operating point', () => {
     const { feedback: _, ...open } = ota;
     const without = run({ ...open, imposed: { ...ota.imposed, inn: 'find' } });
     expect([without.texts[0], without.line]).toEqual([
-      'KCL has no solution with V(out) at 0.2 V. ' +
-        'The tool went through every value of V(tail) and V(x) from 0 V to 1.8 V.',
+      'KCL has no solution with V(out) at 0.2 V.',
       'no operating point with V(out) = 0.2 V',
     ]);
   });
@@ -902,7 +902,7 @@ describe('a circuit without an operating point', () => {
     expect(at(0.36)).toEqual({
       verdict: 'undetermined',
       text:
-        'Where every transistor is inside its table, KCL has no solution with V(out) at 0.36 V. ' +
+        'Where every transistor is inside its table, there is no solution with V(out) at 0.36 V. ' +
         'The gate-source voltage of transistor M2 may have to be above 1 V, where its table ends.',
       fix: 'Make transistor M2 wider, or load a table of it that goes above 1 V.',
       line: 'no V(inn) found for V(out) = 0.36 V',
@@ -936,7 +936,7 @@ describe('a circuit without an operating point', () => {
     expect(values['V(a)']).toBeUndefined();
     expect(failed.map(({ name }) => name)).toEqual(['V(a)', 'V(x)']);
     expect(texts[0]).toBe(
-      'Where every transistor is inside its table, KCL has no solution. ' +
+      'Where every transistor is inside its table, there is no solution for V(a) and V(x) together. ' +
         'The source-body voltage of transistor M0 may have to be above 0.9 V, where its table ends.',
     );
   });

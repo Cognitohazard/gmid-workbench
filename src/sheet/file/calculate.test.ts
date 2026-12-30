@@ -202,8 +202,8 @@ describe('a circuit with the choices of its designer and nothing more', () => {
       }),
     );
     expect(ideal.verdict?.verdict).toBe('no-operating-point');
-    expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toContain(
-      'Raise the gm/ID of M1. No V(tail) meets',
+    expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toMatch(
+      /^V_GS of M1 500\smV\s\/\s517\smV\s−17\smV at V\(tail\) = 0\sV\. .* Raise V\(inp\) or gm\/ID of M1\.$/,
     );
   });
 

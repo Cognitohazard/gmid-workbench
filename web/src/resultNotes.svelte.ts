@@ -33,6 +33,7 @@ import type { ErrorPoint } from './errorHost.svelte';
 import { gapText } from './errortext';
 import type { FileHost } from './fileHost.svelte';
 import type { FileValues } from './filevalues';
+import { clauseOf } from './finding';
 import type { SheetReport } from './opensheet';
 import { itemAt, toldInFull, type ResultWords } from './resultWords.svelte';
 import type { SheetTables } from './sheetTables.svelte';
@@ -108,13 +109,15 @@ export function resultNotes(o: {
   const { files } = o;
   const { errors, condText } = o.calculation;
   const { firstRun, homeRun, refRun, refKey, result, runs } = $derived(o.calculation);
-  const { shownPoint, shownSheet, shownVerdict, badgeVerdict } = $derived(o.calculation);
+  const { shownPoint, shownSheet, shownVerdict, badgeVerdict, sheetVerdict } = $derived(
+    o.calculation,
+  );
   const { answeredRun, isComparing, several } = $derived(o.calculation);
   const { boundNote } = o.tables;
   const { boundGroups, missingDevices, missingTypes, unchosenTypes, toCorrect } = $derived(
     o.tables,
   );
-  const { saidAtField, unitOf, worstAt } = o.words;
+  const { atPoint, saidAtField, unitOf, worstAt } = o.words;
   const { endNames, sizedDesign, missed } = $derived(o.words);
   const { openPoints, verdictPlace, outdatedText } = $derived(o.verdict);
   const values = $derived(o.values());
@@ -290,6 +293,23 @@ export function resultNotes(o: {
         )
       : [],
   );
+  /** Why the design has its verdict, in the parts that the line under the title gives. A missed requirement is among
+   *  the values. */
+  const reason = $derived.by((): string[] => {
+    const { byValues, finding, nearHint, nearProof, noPoint, noPointAt, verdictParts } = o.verdict;
+    if (byValues) return [];
+    const where =
+      noPointAt && sheetVerdict === 'non-compliant'
+        ? `${noPointAt.text ? lineText(noPointAt.text) : VERDICT_WORDS['no-operating-point']}${atPoint(noPointAt.at)}`
+        : undefined;
+    const { brief, why, fix } = finding?.text ?? {};
+    const own = brief
+      ? briefLine(brief)
+      : (nearProof?.text ?? noPoint ?? (why && clauseOf(why.sentence)));
+    const said = own ? [own] : verdictParts.lead;
+    const hint = nearHint ? 'text' in nearHint && nearHint.text : fix && lineText(clauseOf(fix));
+    return [...(where ? [where] : []), ...said.map(lineText), ...(hint ? [hint] : [])];
+  });
   /** The results as text: the values under comment lines carrying what the panel says beside
    *  them — the verdict and the condition it was asked at, what the run rests on that the document
    *  did not state (runCaveats: a noise source other than the table's own and every fallback, a
@@ -305,13 +325,18 @@ export function resultNotes(o: {
         return `${sheetFile.withDots(k)}\t${formatEng(v)}${mark ? ` ${mark.text.replace(/\u00a0/g, ' ')} table error` : ''}`;
       });
     const without = result ? namesWithoutNumber(result) : [];
+    const plain = (text: string): string => text.replace(/\u00a0/g, ' ');
+    // A finding that is the reason is not repeated as a warning.
+    const isReason = (w: string): boolean => reason.some((x) => plain(w).includes(plain(x)));
+    const warnings = [...shownWarnings, ...unitLines, ...restatedWarnings];
     const head = [
       `# ${cfg.title}`,
       `# ${wordOf(badgeVerdict)}${verdictPlace}${refKey && (several || openPoints.length) ? ` · values at ${condText(refKey)}` : ''}`,
+      ...(reason.length ? [`# reason: ${plain(reason.join(' · '))}`] : []),
       ...(result ? runCaveats(result).sentences : []).map((c) => `# rests on: ${c}`),
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
-      ...[...shownWarnings, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
+      ...warnings.filter((w) => !isReason(w)).map((w) => `# warning: ${w}`),
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
       // The text has no hatch, so it names each value without a number.
       ...(without.length ? [`# ${VERDICT_WORDS['not-calculated']}: ${without.join(', ')}`] : []),

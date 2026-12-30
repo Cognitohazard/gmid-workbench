@@ -12,6 +12,7 @@ import {
   deviceOptions,
   loadDemo,
   reloadDemo,
+  openList,
   openNoise,
   openSettings,
   overlayChoices,
@@ -517,7 +518,7 @@ test('sheet panel: the badge, the line, the netlist export and the copied result
 });
 
 /** A source follower on an ideal current source. The voltage of its gate has a lower end at which the
- *  source would need less than 0 V across it. */
+ *  source has less than 0 V across it. */
 const FOLLOWER = {
   formatVersion: 3,
   title: 'Source follower with a gate range',
@@ -544,13 +545,12 @@ test('sheet panel: a corner with no operating point makes the sheet non-complian
   // The highest end that nobody states is the value itself, so it complies too.
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 2 of 3 corners');
   await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
-    /^\s*Non-compliant at tt\s+✗\s+no operating point at VG\s=\s400\smV\s*$/,
+    /^\s*Non-compliant at tt\s+✗\s+no operating point at VG\s=\s400\smV\s+VGS of M1\s+400\smV\s\/\s604\smV\s−204\smV\s+at\s+V\(x\) = 0\sV\s*raise gm\/ID of M1\s*why\s*$/,
   );
   const chip = sp.locator('.sedge[data-range-end="VG=lo"]');
   await expect(chip).toHaveAttribute('data-verdict', 'no-operating-point');
-  const why = sp.locator('[data-verdict-sentence] [data-why]');
-  await why.locator('summary').click();
-  await expect(why).toContainText('The source I1 would need less than 0\u00a0V across it.');
+  await sp.locator('[data-finding-why] button').click();
+  await expect(openList(page)).toContainText('and the source I1 needs at least 0 V.');
   await sp.screenshot({ path: `${SCREENS}/sheet-no-operating-point.png` });
 });
 

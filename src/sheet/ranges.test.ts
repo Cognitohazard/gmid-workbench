@@ -223,7 +223,7 @@ describe('a node voltage with a typed range', () => {
     // The one root is at 4 V, above the typed range and above what the tables hold.
     const none = runSheet(biased(0, 2.5, { 'V_b*V_b': 16 }), swept);
     expect(none.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_b', range: [0, 2.5] });
-    expect(errors(none)[0]).toMatch(/It searched from 0\sV to 2\.5\sV, the limit of V_b\./);
+    expect(errors(none)[0]).toMatch(/^No V_b between 0\sV and 2\.5\sV gives V_b\*V_b = 16\sV²\./);
     expect(none.verdict?.verdict).toBe('non-compliant');
   });
 
@@ -355,7 +355,7 @@ describe('a length that states no range', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve).toMatchObject({ kind: 'no-solution', unknown: 'L_d', from: 'table' });
     expect(r.solve && 'message' in r.solve ? r.solve.message : '').toMatch(
-      /^The tool found no L_d that meets V\(d\) = V_GS of transistor M1\. .* the lengths that the table holds\. Load a table that holds a wider range of lengths\.$/,
+      /^V_GS of M1 700\smV\s\/\s609\smV\s\+91\smV at L_d = 2\sµm\. The tool found no L_d that gives M1 the V_GS that it needs\. Load a table that holds a wider range of lengths\.$/,
     );
   });
 });

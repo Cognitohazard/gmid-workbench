@@ -329,6 +329,30 @@ export function readersIn(graph: CircuitGraph): ReadonlyMap<string, readonly str
 
 const READERS = new WeakMap<CircuitGraph, Map<string, readonly string[]>>();
 
+/** The unknowns that `id` follows from and that follow from nothing else, such as typed values. Those that `isKnown`
+ *  says are known count as such. */
+export function typedBehind(
+  graph: CircuitGraph,
+  id: string,
+  isKnown: (id: string) => boolean = () => false,
+): string[] {
+  const relations = relationsOf(graph);
+  const readBy = (x: string): readonly string[] =>
+    isKnown(x) ? [] : (relations.get(x)?.reads ?? []);
+  return [...reach([id], readBy)].filter((x) => readBy(x).every((y) => y === x));
+}
+
+/** What other numbers for the unknowns `from` move, with these. An unknown that `isKnown` says is known keeps its
+ *  number. */
+export function movedBy(
+  graph: CircuitGraph,
+  from: Iterable<string>,
+  isKnown: (id: string) => boolean = () => false,
+): Set<string> {
+  const readers = readersIn(graph);
+  return reach(from, (x) => (isKnown(x) ? undefined : readers.get(x)));
+}
+
 /** The solved params that a search finds, in the order of their searches: those of `among`, by path, or all
  *  of them. Every other value counts as known, so a group can fall apart where one of its params is. */
 export function searchGroups(

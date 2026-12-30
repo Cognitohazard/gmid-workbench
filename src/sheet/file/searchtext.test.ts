@@ -66,35 +66,19 @@ const loaded = (gate: number, current: number): FileSheet =>
 describe('the reason for a value that is not found', () => {
   it('is the V_GS of a transistor', () => {
     const low = { vdd: 0.9, inp: 0.45, inn: 0.45, vb: 'find' };
-    const [law, closest, range, table, ...proof] = reasonOf(run(ota({ imposed: low })));
-    expect(law).toBe('No V(tail) meets V(tail) = V(inp) − V_GS of transistor M1.');
-    expect(closest).toMatch(
-      /^It is closest at V\(tail\) = 0 V, where M1 needs a V_GS of 0\.5\d* V and gets 0\.45 V\.$/,
-    );
-    expect(range).toBe('It searched from 0 V to 0.9 V, all that node tail can take.');
-    expect(table).toMatch(
-      /^Above 0\.\d+ V, V_DS of transistor M1 is below 0 V, and its table starts there\.$/,
-    );
-    expect(proof).toEqual([
-      expect.stringMatching(
-        /^With V\(tail\) from 0\.\d+ V to 0\.9 V, transistor M1 is outside its region\.$/,
-      ) as string,
-      'In the rest of the range, the difference is never zero, so no solution exists.',
+    expect(reasonOf(run(ota({ imposed: low })))).toEqual([
+      'V_GS of M1 450 mV / 517 mV −67 mV at V(tail) = 0 V.',
+      'M1 leaves saturation above V(tail) = 279 mV, and no lower V(tail) fits.',
+      'Raise V(inp) or gm/ID of M1.',
     ]);
   });
 
   it("is Kirchhoff's current law at a node", () => {
-    const lines = reasonOf(run(loaded(0.45, 1e-3)));
-    expect(lines).toEqual([
+    // The current into the node is too large for M1 up to the end of its table, so there is no number to compare.
+    expect(reasonOf(run(loaded(0.45, 1e-3)))).toEqual([
       'The tool found no V(out) that meets KCL at node out.',
-      expect.stringMatching(
-        /^It is closest at V\(out\) = 1\.5 V, where 40\.\d times as much current enters node out as leaves it\.$/,
-      ) as string,
-      'It searched from 0 V to 1.8 V, all that node out can take.',
       'Above 1.5 V, V_DS of transistor M1 is past the end of its table.',
-      'Change a size or a current at node out.',
     ]);
-    expect(reasonOf(run(loaded(0.2, 1e-3)))[1]).toMatch('over 1000 times as much');
   });
 
   it('is a line of the file, with its number in the unit of the other side', () => {
@@ -102,12 +86,8 @@ describe('the reason for a value that is not found', () => {
     const tail = { name: 'I_tail', owner: 'choice', value: 'find', unit: 'A', range };
     const res = run(ota({ params: [tail], required: { 'M1.id*1.5': 2e-5 } }));
     expect(reasonOf(res)).toEqual([
+      'M1.id*1.5 15 µA / 20 µA −25 % at I_tail = 20 µA.',
       'The tool found no I_tail that meets M1.id*1.5 = 20 µA.',
-      expect.stringMatching(
-        /^It is closest at I_tail = 20 µA, where M1\.id\*1\.5 is 15 µA\.$/,
-      ) as string,
-      'The tool read 17 values from 1 µA to 20 µA, the range of I_tail in the sheet.',
-      'Widen the range of I_tail.',
     ]);
   });
 
@@ -139,11 +119,8 @@ describe('the reason for a value that is not found', () => {
     );
     // Three ports are on the node of the gate, and the reason names the one that the gate is on.
     expect(reasonOf(res)).toEqual([
-      'The tool found no V(tail) that meets V(tail) = V(inp) − V_GS of transistor M1.',
-      expect.stringMatching(
-        /^It is closest at V\(tail\) = 0 V, where M1 needs a V_GS of /,
-      ) as string,
-      'It searched from 0 V to 0.9 V, all that node tail can take.',
+      'V_GS of M1 450 mV / 517 mV −67 mV at V(tail) = 0 V.',
+      'The tool found no V(tail) that gives M1 the V_GS that it needs.',
       expect.stringMatching(/, V_DS of transistor M1 is below 0 V, and its table /) as string,
     ]);
     const { ports: _ports, imposed: _imposed, ...stage } = loaded(0.45, 1e-3);
@@ -157,8 +134,6 @@ describe('the reason for a value that is not found', () => {
       ),
     );
     expect(lines[0]).toBe('The tool found no V(out) that meets KCL at node out.');
-    expect(lines).toContain('It searched from 0 V to 1.8 V, all that node out can take.');
-    expect(lines).toContain('Change a size or a current at node out.');
   });
 
   it('is about a port of a block, or a line of the sheet above it', () => {
@@ -185,16 +160,13 @@ describe('the reason for a value that is not found', () => {
         } as Partial<FileSheet>),
       );
     expect(reasonOf(above({ 'V(o)': 0.9 }))).toEqual([
+      'KCL at node out off by a factor of 21.2 at I_d = 1 µA.',
       'The tool found no I_d that meets KCL at node out.',
-      expect.stringMatching(/ times as much current leaves node out as enters it\.$/) as string,
-      'The tool read 17 values from 0.1 µA to 1 µA, the range of I_d in the sheet.',
-      'Widen the range of I_d.',
     ]);
-    const [line, closest] = reasonOf(above({ 'a.M1.id*1.5': 2e-5 }));
-    expect(line).toBe('The tool found no V(o) that meets a.M1.id*1.5 = 20 µA.');
-    expect(closest).toMatch(
-      /^It is closest at V\(o\) = 0 V, where a\.M1\.id\*1\.5 is 23\.\d µA\.$/,
-    );
+    expect(reasonOf(above({ 'a.M1.id*1.5': 2e-5 })).slice(0, 2)).toEqual([
+      'a.M1.id*1.5 23.4 µA / 20 µA +17 % at V(o) = 0 V.',
+      'The tool found no V(o) that meets a.M1.id*1.5 = 20 µA.',
+    ]);
   });
 
   it('keeps the name of a constant that a line of a block reads', () => {
@@ -217,7 +189,7 @@ describe('the reason for a value that is not found', () => {
             sheets: [{ name: 'amp', sheet: amp }],
           } as Partial<FileSheet>),
         ),
-      )[0];
+      )[1];
     };
     expect(inBlock([])).toBe(
       'The tool found no V(in) that meets a.x = a.M1.gm/a.M1.id*pi*min(V(o2)/UT, 2).',

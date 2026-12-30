@@ -343,7 +343,7 @@ Five values fix a transistor on its table: the length, V_DS, V_SB and two more. 
 - `id` with `W` gives the current density, and the table gives the gate voltage.
 - `id` with `ro` gives the gate voltage at which the table has this output resistance, and then the width.
 
-In a circuit, the current often follows from a node, so you state one quantity or none. At least one of the two must depend on the width, because `gm_id` with `ft` says nothing of the size. A quantity that follows from others counts once: `gm`, `id` and `gm_id` are two statements, and so are `gm`, `gds` and `gm_gds`.
+In a circuit, the current often follows from a node, so you state one quantity or none. At least one of the two must depend on the width, because `gm_id` with `ft` says nothing of the size. The threshold voltage `vth` is not one of the two, because it is the same at each gate voltage. It can give a length or a body voltage that is left to find. A quantity that follows from others counts once: `gm`, `id` and `gm_id` are two statements, and so are `gm`, `gds` and `gm_gds`.
 
 If no transistor of the table has both values, the result says how far the table goes. For example, `gds of transistor M1 is 1 µS. At L = 500 nm and this gm the table has at least 1.68 µS, at gm/ID 29.7.`
 

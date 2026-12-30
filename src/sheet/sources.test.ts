@@ -99,10 +99,9 @@ describe('the voltage across an ideal current source', () => {
     const res = calculated(stack(1));
     expect(verdictOf(res)).toBe('no-operating-point');
     expect(said(res, 'voltage across iref')).toEqual([
-      'The source iref would need less than 0 V across it.',
+      'Voltage across iref −470 mV / 0 V, the lowest it can take.',
       'M1 needs a V_GS of 0.668 V, M2 needs a V_GS of 0.802 V and node vdd is at 1 V.',
-      'That is 0.47 V too little.',
-      'Raise the gm/ID of M1 or the gm/ID of M2.',
+      'Raise gm/ID of M1 or gm/ID of M2.',
     ]);
     // Node g2 is above the supply for the same reason, which is told once.
     expect(res.items!.filter((i) => i.status === 'failed')).toHaveLength(1);
@@ -171,7 +170,7 @@ describe('the voltage across an ideal current source', () => {
     expect(said(withSupply, 'voltage across iref')).toEqual([
       'V(g1) = 0.668 V, but node g1 can take only 0 V to 0.3 V.',
       'M1 needs a V_GS of 0.668 V.',
-      'Raise the gm/ID of M1.',
+      'Raise gm/ID of M1.',
     ]);
   });
 
@@ -216,7 +215,7 @@ describe('the voltage across an ideal current source', () => {
     });
     expect(verdictOf(res)).toBe('no-operating-point');
     const [first, second] = said(res, 'voltage across iref');
-    expect(first).toBe('The source iref in block bias would need less than 0 V across it.');
+    expect(first).toBe('Voltage across bias.iref −470 mV / 0 V, the lowest it can take.');
     expect(second).toMatch(
       /^bias\.M1 needs a V_GS of 0\.668 V, .* and node bias\.vdd is at 1 V\.$/,
     );
@@ -239,8 +238,7 @@ describe('the voltage across an ideal current source', () => {
     });
     expect(said(res, 'voltage across iref').slice(1)).toEqual([
       'x2.M1 needs a V_GS of 0.668 V and node x2.vdd is at 0.4 V.',
-      'That is 0.268 V too little.',
-      'Raise the gm/ID of x1.M1.',
+      'Raise gm/ID of x1.M1.',
     ]);
   });
 
@@ -262,16 +260,13 @@ describe('the voltage across an ideal current source', () => {
     const at = (vdd: number): SheetResult => calculated(diode(vdd, between));
     expect(verdictOf(at(0.6654))).toBe('borderline');
     expect(said(at(0.6654), 'voltage across iref')).toEqual([
-      'The source iref would need less than 0 V across it.',
+      'Voltage across iref −68 µV / 0 V ± 10 mV, the lowest it can take.',
       'M1 needs a V_GS of 0.665 V and node vdd is at 0.665 V.',
-      'It misses by 68 µV, and the error of the tables there is up to 10 mV.',
       'Simulate M1 at L = 530 nm to find out.',
     ]);
-    // A larger miss is a proof. It still rests on a length that the table does not hold.
+    // A larger miss is a proof, and it names what to change.
     expect(verdictOf(at(0.6))).toBe('no-operating-point');
-    expect(said(at(0.6), 'voltage across iref').at(-1)).toBe(
-      'Raise the gm/ID of M1, or simulate M1 at L = 530 nm to find out.',
-    );
+    expect(said(at(0.6), 'voltage across iref').at(-1)).toBe('Raise gm/ID of M1.');
   });
 
   it('is borderline where the error of the table can turn its current round', () => {
@@ -323,7 +318,7 @@ describe('the voltage across an ideal current source', () => {
     const between = at([7e-7, 1.4e-6]);
     expect(verdictOf(between)).toBe('borderline');
     expect(said(between, 'V(a)')).toContain(
-      'It misses by a factor of 2.46, and the error of the tables there is up to a factor of 2.61.',
+      'The error of the tables there is up to a factor of 2.61.',
     );
     // At stored lengths, the source holds the node below vdd, and no voltage there is a solution.
     expect(verdictOf(at([5e-7, 1e-6]))).toBe('no-operating-point');
@@ -378,13 +373,15 @@ describe('a node that only a current source keeps below a supply', () => {
     const res = calculated(follower(1.2));
     expect(verdictOf(res)).toBe('no-operating-point');
     expect(said(res, 'V(s)')).toEqual([
-      'The source ib would need less than 0 V across it.',
-      'At V(s) = 1.4 V, M1 needs a V_GS of 0.44 V and gets 0.2 V.',
-      'Raise the width of M1.',
+      'V_GS of M1 200 mV / 440 mV −240 mV at V(s) = 1.4 V.',
+      'A lower V(s) leaves less V_GS for M1, and the source ib needs at least 0 V.',
+      'Raise W of M1 or lower V(in).',
     ]);
-    // The warning of the sheet has what the search tried.
+    // The warning of the sheet has the same values.
     const warning = res.warnings.find((w) => w.rule === 'sheet-solve')!;
-    expect(warning.message).toContain('No V(s) meets V(s) = V(in) + V_GS of transistor M1.');
+    expect(warning.message.replaceAll('\u00a0', ' ')).toContain(
+      'V_GS of M1 200 mV / 440 mV −240 mV at V(s) = 1.4 V.',
+    );
   });
 
   it('is proved for a pair of nodes that are searched for together', () => {
@@ -442,7 +439,10 @@ describe('a node whose voltage follows from other values', () => {
   it('makes the design non-compliant where a required voltage is outside the range of its node', () => {
     const res = followers({ required: { 'V(a)': 2, 'V(b)': 0.3 } });
     expect(verdictOf(res)).toBe('non-compliant');
-    expect(said(res, 'V(a)')).toEqual(['V(a) = 2 V, but node a can take only 0 V to 0.9 V.']);
+    expect(said(res, 'V(a)')).toEqual([
+      'V(a) 2 V / 900 mV, the highest it can take.',
+      'The sheet sets V(a) too high for the circuit.',
+    ]);
   });
 
   it('is found also where two relations give the voltage together', () => {
@@ -455,7 +455,10 @@ describe('a node whose voltage follows from other values', () => {
       required: { p: 3, q: '0.2 + 0.4*V(a)' },
     });
     expect(verdictOf(res)).toBe('non-compliant');
-    expect(said(res, 'V(a)')).toEqual(['V(a) = 2.68 V, but node a can take only 0 V to 0.9 V.']);
+    expect(said(res, 'V(a)')).toEqual([
+      'V(a) 2.68 V / 900 mV, the highest it can take.',
+      'The sheet sets V(a) too high for the circuit.',
+    ]);
   });
 
   it('holds for a PMOS, whose source has to be the higher node', () => {
@@ -472,7 +475,8 @@ describe('a node whose voltage follows from other values', () => {
     expect(verdictOf(at(0.8))).toBe('compliant');
     expect(verdictOf(at(0.3))).toBe('non-compliant');
     expect(said(at(0.3), 'V(s)')).toEqual([
-      'V(s) = 0.3 V, but node s can take only 0.5 V to 0.9 V.',
+      'V(s) 300 mV / 500 mV, the lowest it can take.',
+      'The sheet sets V(s) too low for the circuit.',
     ]);
   });
 
@@ -482,9 +486,9 @@ describe('a node whose voltage follows from other values', () => {
     const res = calculated(ota({ imposed: { vdd: 0.6, inp: 0.9, inn: 0.9, vb: 'find' } }));
     expect(verdictOf(res)).toBe('no-operating-point');
     expect(said(res, 'V(x)')).toEqual([
-      'V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V.',
-      'M3 needs a V_GS of 0.621 V and node vdd is at 0.6 V.',
-      'Raise the gm/ID of M3.',
+      'V(x) −21.1 mV / 0 V, the lowest it can take.',
+      'V(vdd) and V_GS of M3 take V(x) too low for the circuit.',
+      'Raise gm/ID of M3.',
     ]);
     expect(res.values['V(tail)']).toBeUndefined();
   });
@@ -504,7 +508,7 @@ describe('a node whose voltage follows from other values', () => {
       elements: [],
       required: { 'V(x)': 0.9 },
     });
-    expect(said(res, 'V(x)')[0]).toBe('V(x) = 0.9 V, but node x can take at most 0.6 V.');
+    expect(said(res, 'V(x)')[0]).toBe('V(x) 900 mV / 600 mV, the highest it can take.');
   });
 
   it('is not proved where it misses by less than the error of the table', () => {
@@ -525,14 +529,11 @@ describe('a node whose voltage follows from other values', () => {
       );
     // V_GS of M2 is 0.6655 V, read between two stored lengths with an error of 10 mV.
     expect(verdictOf(stage(0.6))).toBe('no-operating-point');
-    expect(said(stage(0.6), 'V(out)').at(-1)).toBe(
-      'Raise the gm/ID of M2, or simulate M2 at L = 530 nm to find out.',
-    );
+    expect(said(stage(0.6), 'V(out)').at(-1)).toBe('Raise gm/ID of M2.');
     expect(verdictOf(stage(0.66))).toBe('undetermined');
     expect(said(stage(0.66), 'V(out)')).toEqual([
-      'V(out) = −5.47 mV, but node out can take only 0 V to 0.66 V.',
-      'M2 needs a V_GS of 0.665 V and node vdd is at 0.66 V.',
-      'It misses by 5.5 mV, and the error of the tables there is up to 10 mV.',
+      'V(out) −5.47 mV / 0 V −5.5 mV ± 10 mV, the lowest it can take.',
+      'V(vdd) and V_GS of M2 take V(out) too low for the circuit.',
       'Simulate M2 at L = 530 nm to find out.',
     ]);
     // Without an error nothing is proved, whatever the miss.
@@ -565,8 +566,8 @@ describe('a node whose voltage follows from other values', () => {
     expect(verdictOf(between(0.68))).toBe('no-operating-point');
     expect(verdictOf(between(0.672))).toBe('undetermined');
     expect(said(between(0.672), 'V(d)')).toEqual([
-      'V(d) = 0.672 V, but node d can take only 0 V to 0.668 V.',
-      'It misses by 3.9 mV, and the error of the tables there is up to 7.6 mV.',
+      'V(d) 672 mV / 668 mV +3.9 mV ± 7.6 mV, the highest it can take.',
+      'The sheet sets V(d) too high for the circuit.',
       'Simulate M2 at L = 530 nm to find out.',
     ]);
   });

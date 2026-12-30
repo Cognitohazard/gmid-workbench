@@ -188,6 +188,21 @@ describe('gateVoltages', () => {
     }
   });
 
+  it.each([
+    ['id', 'cgg'],
+    ['id', 'gm_gds'],
+    ['id', 'ft'],
+    ['gm', 'gds'],
+  ])('finds the gate voltage at which %s and %s have their values, between two points', (a, b) => {
+    const table = generateDemoDevice();
+    const L = table.grid.axes[0].values[1];
+    for (const vgs of [0.553, 0.8237]) {
+      const has = { ...lookup(table, { l: L, vgs }, ['id', 'gm', b]).values, W: table.meta.W! };
+      const stated = [a, b].map((q): Stated => [q, has[q as keyof typeof has]]);
+      expect(gateVoltages(table, L, stated)[0]).toBeCloseTo(vgs, 10);
+    }
+  });
+
   it('forwards an explicit keys list through to the recovered point', () => {
     const table = generateDemoDevice();
     const L = table.grid.axes[0].values[0];
