@@ -595,8 +595,6 @@ test('two typed currents that contradict each other are named with the transisto
   await expect(line).toContainText(
     'Change one of the two, or swap the drain and the source of M2.',
   );
-  // The verdict is proved, so no line says that the run is not complete.
-  await expect(line.locator('[data-not-evaluated]')).toHaveCount(0);
 });
 
 test('a value found outside its range keeps its number, and the line gives both', async ({

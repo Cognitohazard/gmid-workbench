@@ -87,8 +87,9 @@ describe('the work of one calculation', () => {
     ['multistage/fd-telescopic-ota', {}, { passes: 95, reads: 830, limits: 1238 }],
     // Little voltage is left for the tail, so the search leaves out many parts of its ranges.
     ['otas/folded-cascode-ota', { CM_dc: 0.6 }, { passes: 224, reads: 4244, limits: 17492 }],
-    // No operating point, so the engine proves that there is none.
-    ['otas/five-transistor-ota', { CM_dc: 0.5 }, { passes: 92, reads: 2505, limits: 0 }],
+    // No operating point, so the engine proves that there is none. Most of the passes compare the miss with the error
+    // of the tables at each voltage that the proof reads.
+    ['otas/five-transistor-ota', { CM_dc: 0.5 }, { passes: 392, reads: 5650, limits: 0 }],
   ])('stays near its recorded counts: %s %o', (path, typed, recorded) => {
     const doc = withNumbers(sheet(`${path}.json`), typed);
     passes.mockClear();

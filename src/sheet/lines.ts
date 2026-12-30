@@ -277,9 +277,12 @@ export interface SizedFrom {
   })[];
   readonly typedReads: readonly TypedRead[];
   readonly kept: readonly KeptNumber[];
-  /** The inputs of the design that it comes from, whose voltages the tool found there (foundInputs), each with the
-   *  statement that gave it its voltage. */
-  readonly inputs: readonly (FoundInput & { readonly by?: RequiredSides })[];
+  /** The inputs of the design that it comes from, whose voltages the tool found there (foundInputs). */
+  readonly inputs: readonly FoundInput[];
+  /** What can give these inputs their voltages while the sizes stay. The first ones that determine them count. */
+  readonly givesInputs: readonly RequiredSides[];
+  /** The transistors that keep their drain current, with the input at their gate, whose voltage follows from it. */
+  readonly onInputs: readonly { readonly path: string; readonly wire: string }[];
 }
 
 /** Two sides that have to be equal, in the names of a sheet. */
