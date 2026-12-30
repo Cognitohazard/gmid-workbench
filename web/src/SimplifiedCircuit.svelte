@@ -15,7 +15,7 @@
   import { idOf, type FieldView } from './filefields';
   import type { CountedFile, SimplifiedRow } from './filerows';
   import type { FileValues } from './filevalues';
-  import { asTool, nameHtml, qLabel } from './labels';
+  import { asTool, nameHtml, qLabel, symbolHtml } from './labels';
   import {
     drainOfDesign,
     freePlaces,
@@ -122,8 +122,9 @@
 {#snippet heldAt()}{@html qLabel(HELD.split(' ')[0])} {HELD.split(' ').slice(1).join(' ')}{/snippet}
 
 {#snippet sentence(line: Line)}
-  {#each line as part, i (i)}{#if part.kind === 'text'}{asTool(part.text)}{:else}<code
-        >{part.text}</code
+  {#each line as part, i (i)}{#if part.kind === 'text'}{asTool(
+        part.text,
+      )}{:else if part.kind === 'symbol'}{@html symbolHtml(part.text)}{:else}<code>{part.text}</code
       >{/if}{/each}
 {/snippet}
 

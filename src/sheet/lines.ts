@@ -18,6 +18,7 @@ import {
   type AgainstPath,
   type DeviceNodes,
   type Region,
+  type SetsGate,
   type SheetAxis,
   type SheetCheck,
   type SheetElement,
@@ -283,6 +284,20 @@ export interface SizedFrom {
   readonly givesInputs: readonly RequiredSides[];
   /** The transistors that keep their drain current, with the input at their gate, whose voltage follows from it. */
   readonly onInputs: readonly { readonly path: string; readonly wire: string }[];
+  /** What the designer can change in the design that it comes from, to help at another point. */
+  readonly changes: readonly DesignChange[];
+  /** The values of the sheet that an end of the operating range sets, by their unknowns. */
+  readonly set?: readonly string[];
+}
+
+/** A typed gate voltage of a design, or a typed quantity that sets a V_GS (`by`), by its unknown `id`. */
+export interface DesignChange {
+  readonly id: string;
+  readonly by?: SetsGate;
+  /** The values that it follows from. */
+  readonly typed: readonly string[];
+  /** The numbers of the design point that another number for it moves. The sizes are among them. */
+  readonly moves: readonly string[];
 }
 
 /** Two sides that have to be equal, in the names of a sheet. */

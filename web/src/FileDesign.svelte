@@ -4,6 +4,7 @@
   // stand the transistors with their fields, what is outside the circuit, the nodes and the components.
   import {
     GROUND,
+    PATH_SEP,
     nodeVoltageName,
     quantityLabel,
     sheetFile,
@@ -87,6 +88,7 @@
     searched,
     hintHtmlOf,
     hints,
+    finding,
     onFeedback,
     isWaiting = false,
   }: {
@@ -128,6 +130,9 @@
     hintHtmlOf?: (param: string) => string | undefined;
     /** What small errors move far, by the name of the value. */
     hints?: ReadonlyMap<string, RowHint>;
+    /** The finding that the verdict rests on, where it is about a transistor. It has its mark at the row of that
+     *  transistor, or of the block around it, which then names the transistor. */
+    finding?: { readonly device: string; readonly values: Snippet<[isOwn: boolean]> };
     /** Opens the field that states the loop around a node. */
     onFeedback: (node: string) => void;
     /** Whether the numbers are those before the last change, because a search still runs. They are grey
@@ -626,12 +631,16 @@
       <ErrorReason {mark} />
     </div>{/if}{/snippet}
 
-<!-- A transistor out of its region, without a load, or narrower than its table allows. One that passes says
-     nothing, except that a switch is off. -->
-{#snippet misses(part: string)}{#each values.offIn(part) as says (says)}<p
-      class="below hint"
-      data-switch-off
+<!-- What keeps a transistor from an operating point, and one that is out of its region, without a load, or narrower
+     than its table allows. One that passes says nothing, except that a switch is off. -->
+{#snippet misses(
+  part: string,
+)}{#if finding && (finding.device === part || finding.device.startsWith(part + PATH_SEP))}<p
+      class="below miss"
+      data-finding-row={finding.device}
     >
+      {@render finding.values(finding.device === part)}
+    </p>{/if}{#each values.offIn(part) as says (says)}<p class="below hint" data-switch-off>
       {says}
     </p>{/each}{#each values.missesOf(part) as miss (miss.what)}
     {@const [look, glyph, words] = MARKS[miss.status]}

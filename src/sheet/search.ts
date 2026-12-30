@@ -27,6 +27,7 @@ import {
   type SheetVar,
   type SourceRead,
   structureOrigin,
+  regionRequirement,
 } from './types';
 import { circuitGraph } from './structure';
 import { partsOf, sheetOf } from './meaning';
@@ -50,19 +51,22 @@ import { freeNodes, type DirectionOf, type SourceValue } from './balances';
 import type { Direction } from './bounds';
 import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
+import { flowsAt, helpsAt } from './helps';
 import { freeNodesWithSources, vgsBy } from './sources';
 import { nodeId } from './voltages';
 import type { InLimit } from './foundinputs';
 import { Report, stoppedBy, type Failed, type Untried, unknownBlock } from './report';
 import { valueText, type Solving } from './solved';
 import { type Origin, undeterminedBy, type StructureGates } from './gate';
-import type { UntriedReason, ProofDirection, ProofReason } from './proof';
+import type { LeftOut, UntriedReason, ProofDirection, ProofReason } from './proof';
 import {
+  ALMOST_NONE,
   isInRegions,
   isWithinTableError,
   noSolutionCause,
   type Cause,
   type NoPointDirection,
+  type NoSolutionRead,
   type NotDeterminedData,
   type ItemRef,
   type Law,
@@ -486,14 +490,23 @@ function proofOnTable(
   if (open.length) return not(reasonOf(open));
   const turned = turnedIn(ctx, parts);
   if (turned) return not(turned);
-  const [way, ...others] = new Set(parts.map((p) => p.way));
-  const outside = parts.flatMap(({ at, outside: device, conducts }) =>
-    device === undefined ? [] : [{ device, at, ...(conducts ? { conducts } : {}) }],
+  // At the very end of a range, a transistor is outside its region only because it has no V_DS there.
+  const least = ALMOST_NONE * (parts[parts.length - 1].at[1] - parts[0].at[0]);
+  const read = parts.filter((p) => p.outside === undefined || p.at[1] - p.at[0] > least);
+  const [atLow, atHigh] = [read[0], read[read.length - 1]].map((p) =>
+    p?.way ? (p.way > 0 ? 'rising' : 'falling') : undefined,
   );
+  const outside = parts.flatMap(({ at, outside: device, conducts }): LeftOut[] => {
+    if (device === undefined) return [];
+    const { line } = ctx.run.circuit.levels.get(device && device + PATH_SEP) ?? {};
+    const region = line && regionRequirement(line)?.region;
+    return [{ device, ...(region ? { region } : {}), at, ...(conducts ? { conducts } : {}) }];
+  });
   const past = new Map(parts.flatMap(({ past: p }) => (p ? [[p.device, p] as const] : [])));
   return aboutFull(ctx, {
     shown: true,
-    ...(way && !others.length ? { way: way > 0 ? 'rising' : 'falling' } : {}),
+    ...(atLow ? { atLow } : {}),
+    ...(atHigh ? { atHigh } : {}),
     ...(outside.length ? { outside } : {}),
     ...(past.size ? { past: [...past.values()] } : {}),
     ...bySource,
@@ -905,7 +918,7 @@ function heldBySource(ctx: SolveContext, u: Unknown, law?: Law): SourceRead | un
   const [low, high] = [lo, hi].map((end) => Math.abs(end?.g ?? Infinity));
   if ((low <= high ? 'below' : 'above') !== free.side) return undefined;
   const part = law?.kind === 'gate' ? law.part : undefined;
-  const takes = part ? vgsBy(part, ctx.run.circuit.tree.levels.get(`${part}${PATH_SEP}`)) : [];
+  const takes = part ? vgsBy(part, ctx.run.circuit.tree) : [];
   return { name: free.source.name, ...(takes.length ? { takes } : {}) };
 }
 
@@ -1575,6 +1588,26 @@ export function search(
   return searchWith(ctx, searcher(ctx, u, also, { toEdge: true }), also);
 }
 
+/** What stands at the point where a search of the top sheet came closest: the currents at the node of its law and,
+ *  with a proof, what makes the miss smaller. */
+function atClosest(
+  u: Unknown,
+  { relation, range }: SearchData,
+  points: readonly Probe[],
+  proof: ProofDirection | undefined,
+): Partial<Pick<NoSolutionRead, 'helps' | 'flows'>> {
+  if (u.path !== '') return {};
+  const { law } = relation;
+  const missOf = ({ lhs = NaN, rhs = NaN }: Probe): number =>
+    isRatio(relation) ? Math.abs(Math.log(Math.max(lhs / rhs, 0))) : Math.abs(lhs - rhs);
+  const at = points.reduce((best, p) => (missOf(p) < missOf(best) ? p : best));
+  const end = at === points[0] ? range.wiring?.below : range.wiring?.above;
+  const { pass, lhs = NaN, rhs = NaN } = at;
+  const helps = proof?.shown ? helpsAt({ pass, law, lhs, rhs, end, searched: `p:${u.id}` }) : [];
+  const flows = law.kind === 'currents' && law.node ? flowsAt(pass, law.node) : undefined;
+  return { ...(helps.length ? { helps } : {}), ...(flows ? { flows } : {}) };
+}
+
 /** One run of a search (see search), with the halvings inward that `s` takes. */
 function searchWith(ctx: SolveContext, s: Searcher, also: readonly Unknown[]): Found {
   const { u, tol } = s;
@@ -1642,6 +1675,7 @@ function searchWith(ctx: SolveContext, s: Searcher, also: readonly Unknown[]): F
           ...(held?.length ? { held } : {}),
           ends: stretch(),
           ...(between ? { between: [s.endOf(between)] } : {}),
+          ...atClosest(u, data, [lo, hi, ...(between ? [between] : [])], proof),
           ended: { kind: 'sign' },
         },
         endsRead,

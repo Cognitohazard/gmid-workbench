@@ -72,8 +72,8 @@ describe.each<[string, () => DeviceTable]>([
       const r = runSheet(simplified(doc), t);
       const alone = searchCause(r.simplified?.items, 'V(tail)');
       expect(alone).toMatchObject({ kind: 'no-solution', data: { direction: { shown: true } } });
-      expect(expectStandard(alone)).toContain(
-        'The difference is never zero in this range, so no solution exists.',
+      expect(expectStandard(alone).at(-1)).toMatch(
+        /^(A lower V\(tail\) .* no value fits|No V\(tail\) .*)\.$/,
       );
       // The full circuit has its own proof. On the realistic device, the input pair has no gm/ID near
       // the top end, where its drain is at its source.
@@ -82,16 +82,14 @@ describe.each<[string, () => DeviceTable]>([
         kind: 'no-solution',
         data: { direction: { shown: true, fullCircuit: true } },
       });
-      expect(expectStandard(full).at(-1)).toMatch(
-        /he difference is never zero(?: in this range)?, so no solution exists\.$/,
-      );
+      expect(expectStandard(full).at(-1)).toMatch(/ V\(tail\) .*\.$/);
       expect(r.verdict?.verdict).toBe('no-operating-point');
     },
   );
 });
 
 describe('a full circuit proved to have no solution', () => {
-  it('reads no operating point, and says that the difference is never zero', () => {
+  it('reads no operating point, and says how far the circuit is from what the transistor needs', () => {
     // With the gate higher there is a solution, and the search finds it.
     const found = runSheet(follower(0.6), table);
     expect(found.items?.find((i) => i.kind === 'search' && i.name === 'V(out)')?.status).toBe('ok');
@@ -100,13 +98,11 @@ describe('a full circuit proved to have no solution', () => {
     const c = searchCause(r.items, 'V(out)');
     expect(c).toMatchObject({
       kind: 'no-solution',
-      data: { stage: 'physical', direction: { shown: true, way: 'falling' } },
+      data: { stage: 'physical', direction: { shown: true, atLow: 'falling', atHigh: 'falling' } },
     });
     expect(expectStandard(c)).toEqual([
-      'No V(out) meets V(out) = V(in) − V_GS of transistor M1.',
-      'It is closest at V(out) = 0 V, where M1 needs a V_GS of 0.447 V and gets 0.2 V.',
-      'It searched from 0 V to 0.9 V, all that node out can take.',
-      'The difference is never zero in this range, so no solution exists.',
+      'V_GS of M1 200 mV / 447 mV −247 mV at V(out) = 0 V.',
+      'A higher V(out) leaves less V_GS for M1, so no value fits.',
     ]);
   });
 
@@ -134,13 +130,9 @@ describe('a full circuit proved to have no solution', () => {
       kind: 'no-solution',
       data: { direction: { shown: true, outside: [{ device: 'M1', at }] } },
     });
-    const lines = expectStandard(c);
-    expect(lines).toContain(
-      'With V(out) from 0.886 V to 0.9 V, transistor M1 is outside its region.',
-    );
-    expect(lines).toContain(
-      'In the rest of the range, the difference is never zero, so no solution has every transistor in its region.',
-    );
+    expect(expectStandard(c)).toEqual([
+      'M1 leaves saturation above V(out) = 886 mV, and no lower V(out) fits.',
+    ]);
     // Where the width is typed, the currents alone show that no V(out) is left in any region.
     for (const region of ['saturation', 'none']) {
       const typed = runSheet(follower(0.2, {}, { region }), ekvTable());
@@ -180,7 +172,7 @@ describe('a full circuit proved to have no solution', () => {
     const r = runSheet(follower(0.2, {}, { b: 'out' }), table);
     expect(searchCause(r.items, 'V(out)')).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { shown: true, way: 'falling' } },
+      data: { direction: { shown: true, atLow: 'falling', atHigh: 'falling' } },
     });
   });
 
@@ -193,10 +185,11 @@ describe('a full circuit proved to have no solution', () => {
     const c = searchCause(runSheet(doc, table).items, 'V(out)');
     expect(c).toMatchObject({ kind: 'no-solution', data: { direction: { shown: true } } });
     if (c.kind === 'no-solution')
-      expect(c.data.direction?.shown && c.data.direction.way).toBeUndefined();
-    expect(expectStandard(c)).toContain(
-      'The difference is never zero in this range, so no solution exists.',
-    );
+      expect(c.data.direction?.shown && c.data.direction.atLow).not.toBe('falling');
+    expect(expectStandard(c)).toEqual([
+      'V_GS of M1 200 mV / 447 mV −247 mV at V(out) = 0 V.',
+      'No V(out) gives M1 the V_GS that it needs.',
+    ]);
   });
 });
 
@@ -261,7 +254,11 @@ describe('a search that proves nothing', () => {
       kind: 'no-crossing',
       data: { direction: { shown: false, reason: { kind: 'jump', form: '>' } } },
     });
-    expect(expectStandard(c)).toHaveLength(3);
+    const line = 'V(in) + (V(out) > 0.4 ? 0 : 0.001)';
+    expect(expectStandard(c)).toEqual([
+      `${line} 448 mV / 200 mV +248 mV at V(out) = 0 V.`,
+      `The tool found no V(out) that meets ${line} = 0.2 V.`,
+    ]);
   });
 
   it('proves nothing inside a block with an open width, whose inputs its parent may still be finding', () => {
@@ -391,26 +388,29 @@ describe('the sentences of a proof', () => {
     ];
     const linesOf = (reason: ProofReason): readonly string[] =>
       expectStandard({ ...c, data: { ...c.data, direction: { shown: false, reason } } });
-    // A gap in the proof that the designer can do nothing about gets no sentence.
+    // A gap in the proof that the designer can do nothing about gets no words.
     const without = linesOf({ kind: 'near-zero', at: 0.9 });
     for (const reason of reasons) {
       const lines = linesOf(reason);
-      expect(lines.length, reason.kind).toBeGreaterThan(without.length);
+      expect(lines, reason.kind).not.toEqual(without);
       expect(lines.join(' '), reason.kind).not.toMatch(/undefined|NaN/);
     }
   });
 
   it('says that a relation both of whose sides move is never met', () => {
-    for (const [left, right] of [
-      ['V(in)', '3 - 0.5*V(out)'],
-      ['V(out)', '5 - 2*V(out) - M1.vgs'],
+    for (const [left, right, numbers] of [
+      ['V(in)', '3 - 0.5*V(out)', '1.54 V / 2.55 V −1.01 V'],
+      ['V(out)', '5 - 2*V(out) - M1.vgs', '900 mV / 1.45 V −552 mV'],
     ]) {
       const c = searchCause(runSheet(constrained(left, right), table).items, 'V(out)');
       expect(c).toMatchObject({
         kind: 'no-solution',
-        data: { direction: { shown: true, way: 'rising' } },
+        data: { direction: { shown: true, atLow: 'rising', atHigh: 'rising' } },
       });
-      expect(expectStandard(c)[0]).toBe(`No V(out) meets ${left} = ${right}.`);
+      expect(expectStandard(c)).toEqual([
+        `${left} ${numbers} at V(out) = 900 mV.`,
+        `A lower V(out) takes ${left} further from ${right}, so no value fits.`,
+      ]);
     }
   });
 
@@ -446,7 +446,7 @@ describe('a proof that rests on another value found first', () => {
     const c = searchCause(r.items, 'V(s)');
     expect(c).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { shown: true, way: 'falling' } },
+      data: { direction: { shown: true, atLow: 'falling', atHigh: 'falling' } },
     });
     expect(r.verdict?.verdict).toBe('no-operating-point');
     expectStandard(c);
@@ -510,7 +510,6 @@ describe('two node voltages that depend on each other', () => {
     expect(c).toMatchObject({ kind: 'no-point', data: { direction: { shown: true } } });
     expect(expectStandard(c)).toEqual([
       'KCL and the lines of the sheet have no solution for V(a) and V(b) together.',
-      'The tool went through every value of V(a) and V(b) from 0 V to 0.9 V.',
     ]);
   });
 
@@ -538,7 +537,7 @@ describe('two node voltages that depend on each other', () => {
     const r = runSheet(twoNodes({ 'V(ia) + 0.1*V(ib)': 3, ...coupled }), table);
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(expectStandard(searchCause(r.items, 'V(b)'))).toEqual([
-      'Where every transistor is inside its table, V(a) and V(b) have no solution together.',
+      'Where every transistor is inside its table, there is no solution for V(a) and V(b) together.',
       'The gate-source voltage of transistor M1 may have to be above 1.2 V, where its table ends.',
     ]);
   });
@@ -563,10 +562,9 @@ describe('a node voltage and a value with a typed range', () => {
     expect(c.kind).toBe('no-point');
     expect(expectStandard(c)).toEqual([
       'KCL and the lines of the sheet have no solution for V(out) and k together.',
-      'The tool went through every value of V(out) from 0 V to 0.9 V.',
-      'The tool went through every value of k from 0 to 1.',
     ]);
-    expect(fixOf(c) && lineText(fixOf(c)!)).toBe('Widen the range of k.');
+    // The range up to 1.38 has a solution, but nothing shows it, so no hint names the range.
+    expect(fixOf(c)).toBeUndefined();
   });
 
   it('are found where the range holds the solution', () => {

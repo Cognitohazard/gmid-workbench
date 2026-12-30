@@ -6,8 +6,8 @@ import { VOLTAGE_ROUNDING } from './checks';
 import { sizedAt, type FlatCircuit, type FlatElement } from './flat';
 import { reach } from './graph';
 import { isLine } from './lines';
-import type { Level } from './meaning';
-import { GROUND, type SetsGate } from './types';
+import type { SheetNames } from './meaning';
+import { GROUND, PATH_SEP, type SetsGate } from './types';
 
 /** The two nodes of a current source: the one that it takes its current from, and the one that it brings it
  *  to. The voltage of the first one can't be below the voltage of the second one. */
@@ -116,18 +116,36 @@ export function loadOn(
   return { ...loaded, lowest, ...(at(highest) > 0 ? { highest } : {}) };
 }
 
-/** What the line of a transistor can state so that a larger value of it gives a smaller V_GS. */
-const VGS_BY = ['gm_id', 'W', 'gm'] as const;
-
-/** The typed quantity that sets the V_GS of the transistor `part`, whose level is `lv`. A transistor that
- *  takes its sizes from another one names that one as `first`. */
-export function vgsBy(part: string, lv: Level | undefined): SetsGate[] {
+/** The first quantity of `among` that the line of the transistor `part` states. A transistor that takes its sizes from
+ *  another one names that one as `first`. */
+function statedOf(
+  part: string,
+  levels: SheetNames['levels'],
+  among: readonly SetsGate['quantity'][],
+): SetsGate[] {
+  const lv = levels.get(`${part}${PATH_SEP}`);
   const sized = lv && sizedAt(lv);
   const line = sized?.at;
-  const quantity = line && isLine(line) ? VGS_BY.find((q) => line.states[q]) : undefined;
+  const quantity = line && isLine(line) ? among.find((q) => line.states[q]) : undefined;
   if (!sized || !quantity) return [];
   return [{ part, quantity, ...(sized === lv ? {} : { first: sized.path.slice(0, -1) }) }];
 }
+
+/** The typed quantity that sets the V_GS of the transistor `part`, so that a larger value of it gives a smaller V_GS.
+ *  A design with fixed sizes gives the quantity that sets the width in the design that they come from. */
+export function vgsBy(
+  part: string,
+  { top, levels }: Pick<SheetNames, 'top' | 'levels'>,
+): SetsGate[] {
+  const changes = isLine(top.at) ? undefined : top.at.sized?.changes;
+  if (changes) return changes.flatMap(({ by }) => (by?.part === part ? [by] : []));
+  return statedOf(part, levels, ['gm_id', 'W', 'gm']);
+}
+
+/** The typed quantity that sets the width of the transistor `part`, so that a larger value of it gives a wider one. A
+ *  gm or a gm/ID does so only beside a known current. */
+export const widthBy = (part: string, levels: SheetNames['levels']): SetsGate[] =>
+  statedOf(part, levels, ['W', 'gm_id', 'gm']);
 
 /** Finds the node that a circuit does not keep on one side of other nodes (freeNodes), where each current
  *  source keeps its nodes apart as a transistor does. `voltageOf` gives the voltages that are known. */

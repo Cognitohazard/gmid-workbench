@@ -21,6 +21,8 @@ import {
   isDefaultRegion,
   describe as describeItem,
   briefLine,
+  capitalized,
+  leadFinding,
   briefOf,
   MIN_WIDTH_CHECK_ID,
   REGION_CHECK_ID,
@@ -64,7 +66,7 @@ import type { CheckMarks, ErrorMark, ErrorPoint, Marked } from './errorHost.svel
 import { describeBinding, type Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
 import { checkAt as checkAtPoint, type FileValues } from './filevalues';
-import { escapeHtml } from './labels';
+import { escapeHtml, symbolHtml } from './labels';
 import { equationHtml } from './mathml';
 import type { SheetTables } from './sheetTables.svelte';
 import { passes, pointWord } from './verdict';
@@ -241,6 +243,7 @@ export function resultWords(o: {
   const labelOf = ({ kind, ref, text }: Line[number]): string | undefined => {
     if (kind === 'text') return undefined;
     if (kind === 'equation') return equationHtml(sheetFile.withJoinedNames(text));
+    if (kind === 'symbol') return symbolHtml(text);
     if (ref?.kind === 'requirement' && !ref.path.length && text === ref.name) {
       const label = checkLabelOf(shownSheet, ref.name);
       return label === text ? undefined : escapeHtml(label);
@@ -375,6 +378,12 @@ export function resultWords(o: {
    *  another one has none, because the other one gives it. */
   const ownLines = (r: ConditionRun, pt: CompliancePoint): readonly Line[] =>
     waitsForPoint(r, r.points.indexOf(pt)) ? [] : pointLines(r, pt);
+  /** The reason in one line, for a place beside other values: the values of the finding where it has them. */
+  const shortReason = (r: ConditionRun, pt: CompliancePoint): Line | undefined => {
+    const [first] = ownLines(r, pt);
+    const brief = first && pt.verdict && leadFinding(pt.verdict)?.text.brief;
+    return brief ? briefLine(brief) : first;
+  };
   /** The core's text for a point of a run. */
   const linesFor = (run: ConditionRun, index: number): readonly Line[] =>
     pointReason({
@@ -477,8 +486,8 @@ export function resultWords(o: {
   };
   /** One point's verdict, with why in a sentence. */
   const pointText = (r: ConditionRun, pt: CompliancePoint): string => {
-    const [why] = ownLines(r, pt);
-    return `${capital(pointWord(pt))}.${why ? ` ${lineText(why)}` : ''}`;
+    const why = shortReason(r, pt);
+    return `${capital(pointWord(pt))}.${why ? ` ${lineText(capitalized(why))}` : ''}`;
   };
 
   /** Whose hardware the row measured: the run that sized the design, or that design checked at
@@ -496,6 +505,7 @@ export function resultWords(o: {
     sizedWords,
     unitOf,
     pointText,
+    shortReason,
     /** The sheet that the names are from. */
     get shownSheet() {
       return shownSheet;

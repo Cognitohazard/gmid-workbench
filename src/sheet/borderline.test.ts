@@ -547,7 +547,7 @@ describe('a proof that compares two currents', () => {
   it('counts where one of them is a million times the other', () => {
     const r = against(0);
     expect(r.verdict?.verdict).toBe('no-operating-point');
-    expect(plain(fixOf(causeOf(r))!)).toBe('Simulate M1 at L = 700 nm to find out.');
+    expect(plain(fixOf(causeOf(r))!)).toBe('Raise W of M1.');
   });
 
   it('is borderline where they miss by a small part of themselves', () => {
@@ -556,9 +556,7 @@ describe('a proof that compares two currents', () => {
     const item = r.items!.find((i) => i.kind === 'search' && i.status === 'failed')!;
     const lines = findingLines(textOfItem(item)).map(plain);
     expect(lines).toContain('Simulate M1 at L = 700 nm to find out.');
-    expect(lines.find((l) => l.startsWith('It misses by'))).toMatch(
-      /^It misses by [\d.]+ %, (and|but) /,
-    );
+    expect(lines[0]).toMatch(/−[\d.]+ % at /);
   });
 
   it('is undetermined where the error is not known', () => {

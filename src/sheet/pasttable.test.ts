@@ -53,6 +53,11 @@ const linesOf = (res: SheetResult): string[] =>
   findingLines(wordsOf(searchOf(res), [], { list: res.items })).map((l) =>
     lineText(l).replaceAll('\u00a0', ' '),
   );
+/** The rows of the list behind the finding. One of them names what the proof takes past the end of a table. */
+const rowsOf = (res: SheetResult): string[] =>
+  wordsOf(searchOf(res), [], { list: res.items }).why!.rows.map(({ name, words = [], value }) =>
+    [lineText(name), lineText(words), value].join(' ').replaceAll('\u00a0', ' '),
+  );
 
 /** A follower with its gm/ID typed and its gate at `gate`, over a resistor. */
 const onResistor = (gate: number): LinedSheet =>
@@ -70,9 +75,7 @@ describe('a V_SB above the table during a search', () => {
     const res = run(onResistor(0.2), cut);
     expect(res.verdict?.verdict).toBe('no-operating-point');
     const lines = linesOf(res);
-    expect(lines).toContain(
-      'Above V_SB = 0.4 V, the body effect only adds to the V_GS that transistor M1 needs for its gm/ID.',
-    );
+    expect(rowsOf(res)).toContain('V_SB of M1 past the end of its table above 0.4 V');
     expect(lines.flatMap(standardProblems)).toEqual([]);
     // The table that goes further shows the same, and a higher gate gives a design.
     expect(run(onResistor(0.2)).verdict?.verdict).toBe('no-operating-point');
@@ -94,9 +97,7 @@ describe('a V_SB above the table during a search', () => {
     );
     expect(res.verdict?.verdict).toBe('no-operating-point');
     const lines = linesOf(res);
-    expect(lines).toContain(
-      'Above V_SB = 0.4 V, the body effect only adds to the V_GS that transistor M1 needs for its gm/ID.',
-    );
+    expect(rowsOf(res)).toContain('V_SB of M1 past the end of its table above 0.4 V');
     expect(lines.flatMap(standardProblems)).toEqual([]);
   });
 });
@@ -128,9 +129,7 @@ describe('a V_GS below the table during a search', () => {
     );
     expect(res.verdict?.verdict).toBe('no-operating-point');
     const lines = linesOf(res);
-    expect(lines).toContain(
-      'Above V_GS = 0 V, the current only falls, so transistor M1 has at most twice its current there.',
-    );
+    expect(rowsOf(res)).toContain('V_GS of M1 past the end of its table above 0 V');
     expect(lines.flatMap(standardProblems)).toEqual([]);
   });
 
@@ -149,10 +148,8 @@ describe('a V_GS below the table during a search', () => {
     const res = run(linesOfFile({ ...ota, params }));
     expect(res.verdict?.verdict).toBe('no-operating-point');
     const lines = linesOf(res);
-    expect(lines[0]).toMatch(/^No V\(tail\) balances the currents of in, inr, ld and ldr\.$/);
-    expect(lines).toContain(
-      'Below V_GS = 0 V, the current only falls, so transistor inr has at most twice its current there.',
-    );
+    expect(lines[1]).toBe('No V(tail) balances the currents of in, inr, ld and ldr.');
+    expect(rowsOf(res)).toContain('V_GS of inr past the end of its table below 0 V');
     expect(lines.flatMap(standardProblems)).toEqual([]);
   });
 });

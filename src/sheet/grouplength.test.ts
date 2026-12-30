@@ -74,7 +74,7 @@ describe('a length that depends on the voltages of the circuit', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     const { message } = r.warnings.find((w) => w.rule === 'sheet-solve')!;
     expect(message.replaceAll('\u00a0', ' ')).toMatch(
-      /^The tool found no L1 that meets got = 1000\. It is closest at L1 = 2 µm/,
+      /^got 105 \/ 1000 −89 % at L1 = 2 µm\. The tool found no L1 that meets got = 1000\./,
     );
   });
 });
