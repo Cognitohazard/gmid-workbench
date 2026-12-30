@@ -1,7 +1,8 @@
 // A length that depends on the voltages of the circuit, found together with them.
 
 import { describe, expect, it } from 'vitest';
-import { signedMirrorDemo } from '../demo';
+import { signedMirrorDemo, withColumns } from '../demo';
+import { compileExpr, evalColumn } from '../derive';
 import type { FileParam, FileSheet } from './file';
 import { linesOfFile } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
@@ -74,7 +75,104 @@ describe('a length that depends on the voltages of the circuit', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     const { message } = r.warnings.find((w) => w.rule === 'sheet-solve')!;
     expect(message.replaceAll('\u00a0', ' ')).toMatch(
-      /^The tool found no L1 that meets got = 1000\. It is closest at L1 = 2 µm/,
+      /^got 105 \/ 1000 −89 % at L1 = 2 µm\. The tool found no L1 that meets got = 1000\./,
     );
+  });
+});
+
+describe('a length that follows from a quantity of its transistor', () => {
+  // The threshold voltage of a real transistor changes with its length.
+  const rolled = withColumns(table, {
+    vth: evalColumn(table.grid, compileExpr('vth - 2e-8/l')),
+  });
+  const amps = { name: 'I1', kind: 'I', between: ['s', 'gnd'], value: 2e-5 };
+  /** A source follower with a current source, whose length is typed, or found from what is required. */
+  const follower = (states: object, required?: object, on = rolled): SheetResult =>
+    evaluateSheet(
+      linesOfFile({
+        formatVersion: 3,
+        title: 't',
+        params: [{ name: 'L1', owner: 'choice', unit: 'm', value: required ? 'find' : 5e-7 }],
+        imposed: { vdd: 1.8, in: 1.1 },
+        transistors: [{ ...wired('M1', 'n', 'vdd in s gnd'), ...size, ...states }],
+        elements: [amps],
+        ...(required ? { required } : {}),
+      } as unknown as FileSheet),
+      on,
+    );
+  const known = follower({ gm_id: 12 }).values;
+  const isFound = ({ values, verdict }: SheetResult): void => {
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.L1 / 5e-7).toBeCloseTo(1, 3);
+    expect(values['V(s)']).toBeCloseTo(known['V(s)'], 3);
+  };
+
+  it.each(['cgg', 'gds', 'gm_gds', 'ft'].flatMap((q) => ['gm_id', 'gm', 'W'].map((by) => [q, by])))(
+    'is found from %s beside %s, together with the voltage at its source',
+    (q, by) => isFound(follower({ [by]: known[`M1__${by}`] }, { [`M1.${q}`]: known[`M1__${q}`] })),
+  );
+
+  it('is found from a gm beside a current for each metre of width', () =>
+    isFound(follower({ id_w: known.M1__id / known.M1__W }, { 'M1.gm': known.M1__gm })));
+
+  it('is found from its threshold voltage, which is the same at each gate voltage', () =>
+    isFound(follower({}, { 'V(s)': known['V(s)'], 'M1.vth': known.M1__vth })));
+
+  it('is found between two stored lengths too where a stored one meets the line already', () => {
+    // The threshold voltage is the highest at 1 µm, so 0.5 µm and a longer one have the same.
+    const peaked = withColumns(table, {
+      vth: evalColumn(table.grid, compileExpr('vth - 4e10*(l - 1e-6)^2')),
+    });
+    const W = 5e-6;
+    const { M1__vth: vth } = follower({ W }, undefined, peaked).values;
+    const { values, verdict, warnings } = follower({ W }, { 'M1.vth': vth }, peaked);
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.L1).toBeCloseTo(5e-7, 12);
+    const said = warnings.map(({ message }) => message.replaceAll('\u00a0', ' '));
+    expect(said).toContainEqual(expect.stringMatching(/^1\.\d+ µm meets .* too\./));
+  });
+
+  it('is found from a gm/gds beside a gm and a current, as exactly as from a gm/ID', () => {
+    const stage = (states: object) => ({
+      imposed: { vdd: 1.8, in: 'find', out: 0.9 },
+      transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), ...size, id: 2e-5, ...states }],
+      required: { 'M1.gm_gds': 40 },
+    });
+    const [one, two] = [{ gm_id: 12 }, { gm: 2.4e-4 }].map((states) =>
+      sheet(stage(states), '1', 1),
+    );
+    expect(two.verdict?.verdict).toBe('compliant');
+    expect(two.values.L1 / one.values.L1).toBeCloseTo(1, 9);
+  });
+
+  // Two drain voltages fit at some lengths, and none fits at others.
+  it.each([
+    [['V(in)', 'M1.gm', 'M1.cgg'], 1.4],
+    [['M1.gm', 'M1.W', 'M1.gds'], 0.8],
+  ])('is found from %s in a stage with a load at a drain of %s V', (from, out) => {
+    const load = { ...wired('M2', 'p', 'out bias vdd vdd'), L: 1e-6, W: 1e-5, region: 'none' };
+    const loaded = (states: object, required: object): SheetResult =>
+      evaluateSheet(
+        linesOfFile({
+          formatVersion: 3,
+          title: 't',
+          params: [
+            { name: 'L1', owner: 'choice', unit: 'm', value: 'gm_id' in states ? 3e-7 : 'find' },
+          ],
+          imposed: { vdd: 1.8, bias: 1, in: 'find' },
+          transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), ...size, ...states }, load],
+          required,
+        } as unknown as FileSheet),
+        table,
+        devices,
+        { rangePoint: 'none' },
+      );
+    const { values: has } = loaded({ gm_id: 15 }, { 'V(out)': out });
+    const { values, verdict } = loaded(
+      {},
+      Object.fromEntries(from.map((q) => [q, has[q.replace('.', '__')]])),
+    );
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.L1 / 3e-7).toBeCloseTo(1, 2);
   });
 });

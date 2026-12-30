@@ -112,9 +112,12 @@ export function readerWarnings(sheet: LinedSheet, res: LevelRead): QAWarning[] {
         m.kind === 'device' && m.path === lv.path && readsNoted(about, m.name);
       // The sheets above it can read a name which it provides, and any sheet the capacitance of a node.
       for (const at of hasSums ? levels : chainTo(lv)) {
-        const own = at === lv && lv.line?.states.ft && readsNoted(about, 'ft');
+        const states = (at === lv && lv.line?.states) || {};
+        const sizedFor = Object.keys(states).filter((q) => states[q] && readsNoted(about, q));
         say({ rule: RULE[about], table, said }, at, [
-          ...(own ? [`the fT transistor "${lv.line.name}" is sized for`] : []),
+          ...sizedFor.map(
+            (q) => `the ${q === 'ft' ? 'fT' : q} transistor "${lv.line!.name}" is sized for`,
+          ),
           ...readersOf(tree, at, isNoted),
         ]);
       }

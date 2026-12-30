@@ -88,6 +88,15 @@ describe('a table with only the channel part of the gate capacitance', () => {
     expect(res.warnings.filter((w) => /no overlap capacitance/.test(w.message))).toHaveLength(1);
   });
 
+  it.each(['cgg', 'cgd'])('counts a %s that the device is sized for', (q) => {
+    const at = { L: 5e-7, vds: 0.6, vsb: 0 };
+    const known = runSheet(device(), channel).values[`M1__${q}`];
+    const res = runSheet(device({}, { ...at, id: 1e-5, [q]: known }), channel);
+    expect(said(res).map((w) => w.message)).toEqual([
+      expect.stringContaining(`What reads it here: the ${q} transistor "M1" is sized for.`),
+    ]);
+  });
+
   it('is a caveat of a picker candidate', () => {
     const doc = device({ equations: [{ name: 'f', expr: 'M1.ft', unit: 'Hz' }] });
     expect(runCaveats(runSheet(doc, channel))).toEqual({

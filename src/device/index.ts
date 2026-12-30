@@ -479,11 +479,11 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // — and so is a temperature the table did not declare, which kT was taken at.
   const fallbacks = tableFallbacks(q.table);
   warnings.push(...fallbacks.map(fallbackMessage));
-  // The readout shows fT, and its noise over a band reads the corner fco.
+  // The readout shows fT, and its noise over a band reads the corner fco. The size can follow from a noted figure too.
   const notes = readerNotes(q.table);
+  const shown = ['ft', 'fco'].filter((key) => quantities[key] !== undefined);
   for (const { about, note } of notes)
-    if (['ft', 'fco'].some((key) => quantities[key] !== undefined && readsNoted(about, key)))
-      warnings.push(note);
+    if ([...shown, ...given.keys()].some((key) => readsNoted(about, key))) warnings.push(note);
   // A figure the readout shows that the table cannot compute is said, in the words the app shows
   // beside it, never left as an empty value.
   const unavailable: string[] = [];

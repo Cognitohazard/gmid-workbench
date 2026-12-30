@@ -4,7 +4,7 @@
 import type { Range } from './span';
 import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
 import type { StretchReason } from './stretches';
-import type { AgainstPath, SourceRead } from './types';
+import type { AgainstPath, Region, SourceRead } from './types';
 import type { PastEnd } from './tablespan';
 
 /** That the error of the table leaves a proof open. */
@@ -75,6 +75,8 @@ export type ProofReason =
 /** A part of a range that a proof leaves out, because a transistor is outside its region there. */
 export interface LeftOut {
   readonly device: string;
+  /** The region that its line asks for. */
+  readonly region?: Region;
   readonly at: Range;
   /** How much of the part leaves the transistor a V_DS in its own direction (Part.conducts). */
   readonly conducts?: number;
@@ -84,8 +86,9 @@ export interface LeftOut {
 export type ProofDirection =
   | {
       readonly shown: true;
-      /** Which way the relation moves, where it moves one way across the whole range. */
-      readonly way?: 'rising' | 'falling';
+      /** Which way the relation moves beside each end of the range, where this is shown. */
+      readonly atLow?: 'rising' | 'falling';
+      readonly atHigh?: 'rising' | 'falling';
       /** Each part of the range where a transistor is outside its region, with that transistor. */
       readonly outside?: readonly LeftOut[];
       /** The transistors that go past an end of their table, where the proof takes the current or V_GS from its

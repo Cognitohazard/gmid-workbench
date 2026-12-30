@@ -720,7 +720,7 @@ export class Report {
       gates: isStack ? gates : [],
     };
     const takes = from.gates.flatMap((g) =>
-      vgsBy(g.part, tree.levels.get(`${path}${g.part}${PATH_SEP}`)),
+      vgsBy(`${path}${g.part}`, tree).map((by) => ({ ...by, part: g.part })),
     );
     return { from, isLower: here < from.volts, takes };
   }

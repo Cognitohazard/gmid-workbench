@@ -43,7 +43,7 @@ test('a current that turns round inside a range has its note and the mark at the
 }) => {
   const { design, line, row } = await open(page, sampler(0.6), [TABLE]);
   await expect(line).toHaveText(
-    /^\s*Undetermined at V\(in\)\s=\s400\smV · the currents of M1 and M2 turn round/,
+    /^\s*Undetermined at V\(in\)\s=\s400\smV\s+the currents of M1 and M2 turn round/,
   );
   const [M1, M2] = ['transistors.0', 'transistors.1'].map(row);
   await expect(M1).toContainText(/Its current turns round at V\(in\)\s=\s500\smV\./);

@@ -860,7 +860,7 @@ export function createSizing(o: {
     if (!r) return [];
     const placeOf = (w: string): NotePlace => {
       if (w === r.tooNarrow || w === r.partFinger) return 'W';
-      if (r.readerNotes.some((n) => n.note === w)) return 'ft';
+      if (r.readerNotes.some((n) => n.note === w && n.about !== 'gm-slope')) return 'ft';
       const fallback = r.fallbacks.find((f) => fallbackMessage(f) === w);
       if (fallback) return fallback.drawn || fallback.quantity === 'corner' ? 'point' : 'noise';
       const lacking = SIZER_READOUT.find((k) => {

@@ -110,9 +110,8 @@ describe('a target that is crossed twice inside a typed range', () => {
     const res = run(searching([sought('A', 0, 10)], { [expr]: 0 }));
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(reason(res)).toEqual([
+      `${expr} ${closest}\u00a0/\u00a00 at A = 4.38.`,
       `The tool found no A that meets ${expr} = 0.`,
-      `It is closest at A = 4.38, where ${expr} is ${closest}.`,
-      'The tool read 17 values from 0 to 10, the range of A in the sheet.',
     ]);
   });
 });
@@ -226,7 +225,7 @@ describe('the typed range of a quantity of a transistor', () => {
     const small = wide({ min: 1e-9, max: 2e-9 });
     expect(small.verdict?.verdict).toBe('undetermined');
     expect(small.values.W1).toBeUndefined();
-    expect(reason(small)[0]).toMatch(
+    expect(reason(small)[1]).toMatch(
       /^The tool found no W1 that meets M1\.gm \+ M2\.gm = 200\sµS\.$/,
     );
   });

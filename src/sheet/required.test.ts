@@ -72,9 +72,10 @@ describe('a required value that a circuit of known sizes can not give', () => {
   it('makes the design non-compliant, and is named with its number', () => {
     const most = run(ota({ 'M5.id': 1e-2 }));
     expect(most.verdict).toBe('non-compliant');
-    expect(most.said).toContain(
-      'KCL has no solution with M5.id = 10 mA. ' +
-        'The tool went through every value of V(tail), V(mir) and V(out) from 0 V to 1.8 V.',
+    expect(most.said).toContain('KCL has no solution with M5.id = 10 mA.');
+    const { why } = textOf(most.failed[0].cause, most.failed[0]);
+    expect(why?.rows.map(({ name, value }) => `${lineText(name)} ${value}`)).toEqual(
+      ['tail', 'mir', 'out'].map((node) => `V(${node}) searched 0\u00a0V to 1.8\u00a0V`),
     );
     expect(most.line).toBe('no operating point with M5.id = 10 mA');
     // A current of a transistor beside the one that sets it.
@@ -233,7 +234,9 @@ describe('a required value that a circuit misses by less than the error of its t
     const { verdict, failed, said } = run({ ...rest, transistors: free });
     expect(verdict).toBe('borderline');
     expect(failed.map((i) => i.name)).toEqual(['V(x)']);
-    expect(said.join()).toContain('but node x can take only 0 V to 0.9 V');
+    expect(said.join()).toContain(
+      'V(x) 900.01 mV / 900 mV +0.014 mV ± 170 µV, the highest it can take',
+    );
   });
 
   it('is borderline in a block too', () => {

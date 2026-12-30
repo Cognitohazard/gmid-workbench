@@ -24,6 +24,8 @@
   import ErrorReason from './ErrorReason.svelte';
   import { describeBinding } from './families';
   import type { FileHost } from './fileHost.svelte';
+  import { clauseOf } from './finding';
+  import FindingWhy from './FindingWhy.svelte';
   import { MARKS } from './filerows';
   import { CONTROL_HELP, NOT_YET } from './help';
   import { FEEDBACK_LINK } from './hints';
@@ -32,6 +34,7 @@
   import BriefValues from './BriefValues.svelte';
   import OpenItems from './OpenItems.svelte';
   import OperatingPoints from './OperatingPoints.svelte';
+  import SearchedBar from './SearchedBar.svelte';
   import { marksIn, itemKey, keyOf, type ResultWords } from './resultWords.svelte';
   import { partWords, type SheetTables } from './sheetTables.svelte';
   import { lookOf, wordOf } from './verdict';
@@ -99,7 +102,7 @@
   const { isStopped, noPoint, noValueFor, verdictParts, tightest, leastHeadroom } =
     $derived(verdict);
   const { limitHint } = $derived(verdict);
-  const { waitingText, outdatedText, isUpdating } = $derived(verdict);
+  const { waitingText, outdatedText, isUpdating, finding } = $derived(verdict);
 
   /** The node that only output resistances hold, where the missing loop is the reason for the verdict. No voltage was
    *  found for it, or its voltage has moved where the first miss of the line stands. */
@@ -164,6 +167,20 @@
         )}{/if}</span
     >{/if}
 {/snippet}
+
+<!-- The finding that the verdict rests on: its values, what to change, and the list behind it. -->
+{#snippet foundValues(isMarked = true)}{#if finding?.text.brief}{@const [look, glyph] =
+      finding.mark}
+    <span class="lv" data-finding-values
+      >{#if isMarked}<span class="g {look}" aria-hidden="true">{glyph}</span>{/if}
+      <BriefValues brief={finding.text.brief} isProved={look === 'fail'} {words} {links} /></span
+    >{/if}{/snippet}
+{#snippet foundHint()}{#if finding?.text.fix && !nearHint}<span class="lv" data-finding-hint
+      ><ItemLine line={clauseOf(finding.text.fix)} {links} /></span
+    >{/if}{/snippet}
+{#snippet foundWhy()}{#if finding?.text.why}<span class="lv" data-finding-why
+      ><FindingWhy why={finding.text.why} {links} /></span
+    >{/if}{/snippet}
 
 {#snippet lineValues()}
   {#if missed.length}
@@ -313,15 +330,19 @@
               class="btn example"
               onclick={onExample}
               data-use-example>Use the example's numbers</button
-            >{/if}{:else if noPoint}{@render word()}
+            >{/if}{:else if finding?.text.brief && !(noPointAt && v === 'non-compliant')}<span
+            class="lv">{@render word()}</span
+          >
+          {@render foundValues()}{@render foundHint()}{@render hint()}{@render foundWhy()}{:else if noPoint}<span
+            class="lv">{@render word()}</span
+          >
           {#if points.several && !points.several.isShown}{@render pointsClause(
               points.several,
-            )}{:else}<span data-no-point>· <ItemLine line={noPoint} {links} /></span
-            >{/if}{:else if noValueFor.length}{@render word()}<OpenItems
-            items={noValueFor}
-            kind="not found"
-            onGo={onRow}
-          />{:else if isStopped && !byValues}{@render word()}{@render stops()}{:else if byValues}<span
+            )}{:else}<span class="lv" data-no-point><ItemLine line={noPoint} {links} /></span
+            >{@render foundHint()}{@render foundWhy()}{/if}{:else if noValueFor.length}<span
+            class="lv"
+            >{@render word()}<OpenItems items={noValueFor} kind="not found" onGo={onRow} /></span
+          >{@render foundHint()}{@render foundWhy()}{:else if isStopped && !byValues}{@render word()}{@render stops()}{:else if byValues}<span
             class="lv">{@render word()}</span
           >
           {@render lineValues()}{@render hint()}{@render pointsTail()}{#if isStopped}{@render stops()}{/if}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
@@ -332,12 +353,24 @@
             {#if noPointAt.text}<ItemLine line={noPointAt.text} {links} />{:else}{VERDICT_WORDS[
                 'no-operating-point'
               ]}{/if}{atPoint(noPointAt.at)}</span
-          >{@render pointsTail()}{:else if nearProof}<span class="lv">{@render word()}</span>
+          >
+          {@render foundValues(
+            false,
+          )}{@render foundHint()}{@render foundWhy()}{@render pointsTail()}{:else if nearProof}<span
+            class="lv">{@render word()}</span
+          >
           <span class="lv" data-near-proof
             ><span class="g near" aria-hidden="true">{MARKS.borderline[1]}</span>
             <ItemLine line={nearProof.text} {links} /></span
           >
-          {@render hint()}{:else if openPoints.length}<span class="lv">{@render word()}</span>
+          {@render hint()}{@render foundWhy()}{:else if finding}<span class="lv"
+            >{@render word()}</span
+          >
+          <span class="lv" data-open-reason
+            ><ItemLine line={clauseOf(finding.text.why!.sentence)} {links} /></span
+          >{@render foundHint()}{@render foundWhy()}{:else if openPoints.length}<span class="lv"
+            >{@render word()}</span
+          >
           {#each lead as l, k (k)}<span class="lv" data-open-reason
               ><ItemLine line={l} {links} /></span
             >{/each}{:else}{@render word()}{#if toCorrect.length}{@render corrections()}{:else if lead.length}:
@@ -347,6 +380,13 @@
             >{/if}{/if}
         {@render outdated()}
       </p>
+      {#if finding?.text.searched}
+        <SearchedBar
+          searched={finding.text.searched}
+          spoken={lineText(finding.text.why!.sentence)}
+          {links}
+        />
+      {/if}
       {#if points.several && verdict.isPointsOpen}
         {@const { at, text } = points.several}
         <OperatingPoints {text} where={lineAt(at)} {links} />
@@ -365,7 +405,7 @@
       {#if limitHint}
         <p class="shint" data-limit-hint><ItemLine line={limitHint} {links} /></p>
       {/if}
-      {#if mayGiveOne}
+      {#if mayGiveOne && !finding?.text.fix}
         <p class="shint" data-may-give-one>
           <ItemLine line={mayGiveOne} {links} />
           {#if canFindReach}<button type="button" class="lact" onclick={onReach}
@@ -389,7 +429,7 @@
       {@const reasons = rest.filter((l) => lineText(l) !== SEPARATED_TEXT)}
       {#if rest.length}
         <details class="swhy srest" data-why>
-          <summary>why</summary>
+          <summary>{finding ? 'more' : 'why'}</summary>
           {#each reasons as l, k (k)}<p><ItemLine line={l} {links} /></p>
             {#each marksIn(l) as mark, i (i)}<ErrorReason {mark} />{/each}{/each}
           {#if reasons.length < rest.length}
@@ -431,7 +471,7 @@
     margin: 0 0.5ch 0 0.75ch;
     color: var(--muted);
   }
-  .lv .g.fail {
+  .lv .g {
     width: auto;
   }
   .sl + .sl::before {

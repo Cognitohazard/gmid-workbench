@@ -31,11 +31,13 @@ import { takesBias } from './bias';
 import { valuesAt, type Pass, type Trial } from './calculate';
 import { countStatements } from './count';
 import { withFingers } from './fingers';
-import { flatCircuit, statedAt } from './flat';
+import { flatCircuit, ownVoltages, statedAt } from './flat';
+import { movedBy, typedBehind } from './graph';
 import {
   isLine,
   mapMembers,
   membersOf,
+  type DesignChange,
   type FoundInput,
   type KeptNumber,
   type LinedSheet,
@@ -48,6 +50,8 @@ import {
 import { quantityText } from './quantity';
 import { ENDS, Relations, type Said, type StatementPlace } from './relations';
 import { NO_WARN, evalFinite } from './scalar';
+import { widthBy } from './sources';
+import { treeOf, type SheetTree } from './structure';
 import { foundAs, foundInputs } from './supplies';
 import { typedReads } from './typedreads';
 import { partsOf, sheetOf, type Level } from './meaning';
@@ -66,6 +70,7 @@ import {
   structureOrigin,
   withDots,
   type RangeEndReport,
+  type SetsGate,
   type TransistorReport,
   type SheetBlockReport,
   type SizingReport,
@@ -146,6 +151,7 @@ interface Plan {
   /** What can give the inputs their voltages while the sizes stay. Without `right`, it is the number of the design point. */
   readonly givesInputs: (Omit<RequiredSides, 'right'> & { readonly right?: string })[];
   readonly onInputs: SizedFrom['onInputs'][number][];
+  readonly changes: SizedFrom['changes'][number][];
   /** Whether a stated width or length follows from a voltage or a current of the circuit. */
   readonly hasSizeOfPoint: boolean;
   /** The values that move and that each stated size, current or component would follow, if it did not keep
@@ -191,7 +197,10 @@ export function sizedDesign(
   // A transistor can have the finger width of the one that its width reads. A held width reads nothing, so the
   // finger widths become numbers first.
   const out = withSizes(withFingers(sheet), base, plan);
-  const form = JSON.stringify(out.doc, (_, x: unknown) => (Number.isFinite(x) ? 0 : x));
+  // The changes are those of the plan.
+  const form = JSON.stringify(out.doc, (key, x: unknown) =>
+    key === 'changes' ? undefined : Number.isFinite(x) ? 0 : x,
+  );
   const first = plan.designs.get(form);
   if (first) sameStructure(out.doc, first);
   else plan.designs.set(form, out.doc);
@@ -257,6 +266,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
     inputs: foundInputs(sheet),
     givesInputs: [],
     onInputs: [],
+    changes: [],
     hasSizeOfPoint: all.statements.some(
       ({ at, reads }) =>
         at?.list === 'transistors' &&
@@ -573,7 +583,48 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
     const wire = placed.get(tree.levels.get(path)!)!.g;
     if (plan.inputs.some((input) => input.wire === wire)) plan.onInputs.push({ path, wire });
   }
+  plan.changes.push(...changesOf(treeOf(sheet), plan));
   return plan;
+}
+
+/** The typed values of a design whose change can help at another point, each with the numbers of the design point that
+ *  it moves. One that moves a component is not among them. */
+function changesOf(tree: SheetTree, plan: Plan): DesignChange[] {
+  const { graph } = tree;
+  const levels = [...tree.levels.values()];
+  const wires = new Set([...plan.still].map(nodeId));
+  const isKept = (id: string): boolean => {
+    const { kind, path, name } = partsOf(id);
+    if (kind !== 'device') return plan.fixed.has(id) || wires.has(id);
+    return (
+      isSizeKey(name) || (name === 'id' && [plan.numbered, plan.assumed].some((of) => of.has(path)))
+    );
+  };
+  const inComponents = levels.flatMap((lv) =>
+    isLine(lv.at)
+      ? []
+      : (lv.at.elements ?? [])
+          .filter(({ name }) => plan.components.has(`${lv.path}${name}`))
+          .flatMap(({ value }) => [...tree.reads(String(value), statedAt(lv).path).ids]),
+  );
+  const change = (id: string, by?: SetsGate): DesignChange[] => {
+    const typed = typedBehind(graph, id);
+    const moved = movedBy(graph, typed);
+    if (inComponents.some((x) => moved.has(x))) return [];
+    // A gm or a gm/ID that moves its own current too gives no width by itself.
+    if (by && by.quantity !== 'W' && moved.has(`d:${by.part}${PATH_SEP}id`)) return [];
+    return [{ id, ...(by ? { by } : {}), typed, moves: [...moved].filter(isKept) }];
+  };
+  return [
+    ...ownVoltages(flatCircuit(levels)).flatMap((wire) => change(nodeId(wire))),
+    ...levels.flatMap(({ at, path }) =>
+      isLine(at)
+        ? widthBy(path.slice(0, -PATH_SEP.length), tree.levels).flatMap((by) =>
+            change(`d:${path}${by.quantity}`, by),
+          )
+        : [],
+    ),
+  ];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -796,14 +847,18 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     };
   };
   const doc = sheetOf(sheet, base, '');
-  const { fixed, components, gone, still, currents, atEnds, typedReads, inputs, onInputs } = plan;
+  const { fixed, components, gone, still, currents } = plan;
+  const { atEnds, typedReads, inputs, onInputs, changes } = plan;
   const hasFound =
     plan.hasSizeOfPoint ||
     [fixed, components, gone, still, currents].some((of) => of.size > 0) ||
     !hasTypedSizes(sheet);
   return {
     hasFound,
-    doc: { ...doc, sized: { gates, atEnds, typedReads, kept, inputs, givesInputs, onInputs } },
+    doc: {
+      ...doc,
+      sized: { gates, atEnds, typedReads, kept, inputs, givesInputs, onInputs, changes },
+    },
     assumedSource,
     unrecorded,
   };
@@ -844,8 +899,16 @@ const AT_ENDS = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
 /** A sized design with the values `set`, as an end of its operating range gives them. A required voltage whose
  *  own range that is holds there, and the gate that took it moves. */
 export function atRangeEnd(sheet: LinedSheet, set: Readonly<Record<string, number>>): LinedSheet {
-  const back = sheet.sized?.atEnds.filter(({ param }) => Object.hasOwn(set, param)) ?? [];
-  return withParams(back.length ? withRequired(sheet, back) : sheet, set);
+  const { sized } = sheet;
+  const back = sized?.atEnds.filter(({ param }) => Object.hasOwn(set, param)) ?? [];
+  const at = withParams(back.length ? withRequired(sheet, back) : sheet, set);
+  if (!sized) return at;
+  const out: LinedSheet = {
+    ...at,
+    sized: { ...at.sized!, set: Object.keys(set).map((name) => `p:${name}`) },
+  };
+  sameStructure(out, at);
+  return out;
 }
 
 /** A sized design in which its inputs move again, so that what gave them their voltages at the design point holds. An

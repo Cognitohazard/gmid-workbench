@@ -250,14 +250,19 @@ const valueRead = (table: DeviceTable, { grid }: LengthSlice, key: string, vgs: 
  *  far from straight beside that. */
 function placeRead(at: Place, x: number, read: (at: Place) => number): Place {
   if (!at.part) return at;
-  const isAbove = read({ ...at, part: 1 }) > x;
-  let [lo, hi] = [0, 1];
-  for (let i = 0; i < 20; i++) {
-    const part = (lo + hi) / 2;
-    if (read({ ...at, part }) > x === isAbove) hi = part;
-    else lo = part;
+  const missAt = (part: number): number => read({ ...at, part }) - x;
+  let [low, high] = [0, 1].map((part) => ({ part, miss: missAt(part) }));
+  const isAbove = high.miss > 0;
+  for (let i = 0; i < 60 && high.part - low.part > 1e-12; i++) {
+    // Every third read halves the rest, because a line to a very large value closes in slowly.
+    const by = i % 3 === 2 ? 0.5 : low.miss / (low.miss - high.miss);
+    const part = low.part + (high.part - low.part) * (by > 0 && by < 1 ? by : 0.5);
+    const miss = missAt(part);
+    if (!miss) return { ...at, part };
+    if (miss > 0 === isAbove) high = { part, miss };
+    else low = { part, miss };
   }
-  return { ...at, part: hi };
+  return { ...at, part: Math.abs(low.miss) < Math.abs(high.miss) ? low.part : high.part };
 }
 
 const GROWING = [...BASE_QUANTITIES, ...DERIVED_QUANTITIES]
@@ -333,10 +338,12 @@ export function gateVoltages(table: DeviceTable, L: number, stated: readonly Sta
         : `inverse lookup: ${b} is ${lo} at every gate voltage, so it sets none`,
     );
   const vgs = columnOf(slice.grid, 'vgs')!;
-  // A ratio of two positive quantities runs straighter than each of them does. Beside a zero of one of them it does not.
-  const isRatio = first && power && !(isPositive(a) && isPositive(b));
+  // A gm/ID is read as the cursor of a chart reads it, straight between two points of the table. Every other pair is
+  // read from its own quantities, so that a transistor at this gate voltage has both values.
+  const isGmId = b === 'gm_id' || (a === 'id' && b === 'gm');
+  const isRatio = first && power && !isGmId;
   const passed = placesOf(curve, x, isRatio ? (i) => Math.abs(first[i]) ** power : undefined);
-  const isBent = !power && !isPositive(b) && !columnOf(slice.grid, b);
+  const isBent = !power && !isGmId && !columnOf(slice.grid, b);
   const found = isBent
     ? passed.map((at) => placeRead(at, x, (v) => valueRead(table, slice, b, valueAt(vgs, v))))
     : passed;

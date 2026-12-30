@@ -131,7 +131,8 @@ describe('a transistor whose current flows against its line', () => {
     const res = calculated(stage('n', 'out in vdd gnd', { id: 2e-5 }, 2e4));
     expect(res.verdict?.verdict).toBe('no-operating-point');
     expect(reasonOf(res)).toEqual([
-      'V(out) = −0.4 V, but node out can take only 0 V to 1.8 V.',
+      'V(out) −400 mV / 0 V, the lowest it can take.',
+      'The sheet sets V(out) too low for the circuit.',
       'Swap the drain and the source of M1, or mark it as conducting both ways.',
     ]);
   });
