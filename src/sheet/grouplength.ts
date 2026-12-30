@@ -156,7 +156,7 @@ function valuesFrom(
   const points: PointVoltages[] = trials.flatMap((t) => metAt(t, u));
   // Two solutions can end between two lengths. Where both are below the target, only the count of those below changes.
   for (const turned of [(t: Trial): Trial => t, upsideDown]) {
-    if (points.length) break;
+    if (turned === upsideDown && points.length) break;
     for (const [i, next] of trials.slice(1).entries()) {
       const [low, high] = [trials[i], next].map(turned);
       if (!low.all || !high.all) continue;

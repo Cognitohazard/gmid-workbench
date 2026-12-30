@@ -87,7 +87,7 @@ describe('a length that follows from a quantity of its transistor', () => {
   });
   const amps = { name: 'I1', kind: 'I', between: ['s', 'gnd'], value: 2e-5 };
   /** A source follower with a current source, whose length is typed, or found from what is required. */
-  const follower = (states: object, required?: object): SheetResult =>
+  const follower = (states: object, required?: object, on = rolled): SheetResult =>
     evaluateSheet(
       linesOfFile({
         formatVersion: 3,
@@ -98,7 +98,7 @@ describe('a length that follows from a quantity of its transistor', () => {
         elements: [amps],
         ...(required ? { required } : {}),
       } as unknown as FileSheet),
-      rolled,
+      on,
     );
   const known = follower({ gm_id: 12 }).values;
   const isFound = ({ values, verdict }: SheetResult): void => {
@@ -117,6 +117,20 @@ describe('a length that follows from a quantity of its transistor', () => {
 
   it('is found from its threshold voltage, which is the same at each gate voltage', () =>
     isFound(follower({}, { 'V(s)': known['V(s)'], 'M1.vth': known.M1__vth })));
+
+  it('is found between two stored lengths too where a stored one meets the line already', () => {
+    // The threshold voltage is the highest at 1 µm, so 0.5 µm and a longer one have the same.
+    const peaked = withColumns(table, {
+      vth: evalColumn(table.grid, compileExpr('vth - 4e10*(l - 1e-6)^2')),
+    });
+    const W = 5e-6;
+    const { M1__vth: vth } = follower({ W }, undefined, peaked).values;
+    const { values, verdict, warnings } = follower({ W }, { 'M1.vth': vth }, peaked);
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.L1).toBeCloseTo(5e-7, 12);
+    const said = warnings.map(({ message }) => message.replaceAll('\u00a0', ' '));
+    expect(said).toContainEqual(expect.stringMatching(/^1\.\d+ µm meets .* too\./));
+  });
 
   it('is found from a gm/gds beside a gm and a current, as exactly as from a gm/ID', () => {
     const stage = (states: object) => ({
