@@ -447,6 +447,8 @@ export class DeviceSpans {
     if (volts[0] > 0 || volts[1] < 0) return 0;
     const v = volts.slice();
     v[0] = v[1] = 0;
+    // A gate on the drain is at 0 V there too.
+    if (dev.at !== dev.at.whole) v[4] = v[5] = 0;
     if (turned) {
       turned[0] = turned[1] = 0;
       // The drain and the source are at one voltage there, so the two ways have the same V_SB and V_GS.
