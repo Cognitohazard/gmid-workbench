@@ -9,7 +9,7 @@ import type { NetlistAbout, QAWarning } from '../types';
 import { GROUND, PROVIDE_SEP, TERMINALS, deviceName, parses } from './types';
 import { isLine, membersOf, type LinedSheet, type Member, type TransistorLine } from './lines';
 import { DEFAULT_SETTINGS } from './settings';
-import { nodesOfPart, placedDevices, statesWiring, wireOk } from './flat';
+import { nodesIn, nodesOfPart, placedDevices, statesWiring, wireOk } from './flat';
 
 /** How large a wire's current residual may be, as a fraction of the largest current meeting there,
  *  before it is raised as a warning: the default of Settings.kclTolRel, which says why. */
@@ -174,6 +174,19 @@ function levelProblems(ctx: LintContext): void {
   }
 }
 
+/** Supplies: each entry is another node of the sheet. Ground is there in any case. */
+function supplyProblems({ doc, badWire, err }: LintContext): void {
+  const { supplies = [] } = doc;
+  for (const [i, w] of supplies.entries()) {
+    if (badWire(w, 'supplies', 'supplies')) continue;
+    if (w === GROUND) err(`${GROUND} is no supply, because it is at 0 V.`, 'supplies');
+    else if (!nodesIn(doc).has(w))
+      err(`The sheet has no node ${w}, so it can't be a supply.`, 'supplies');
+    else if (supplies.indexOf(w) !== i)
+      err(`The supply ${w} is there twice. Remove one.`, 'supplies');
+  }
+}
+
 /** Feedback: each entry names a node this sheet holds and a port of it, the input the loop drives. One
  *  loop drives an input, and it can hold two nodes where one requirement reads both, such as the mean of
  *  two outputs. */
@@ -293,6 +306,7 @@ export function nodesProblems(doc: LinedSheet): QAWarning[] {
   unsupportedProblems(ctx);
   portProblems(ctx);
   levelProblems(ctx);
+  supplyProblems(ctx);
   feedbackProblems(ctx);
   incidenceProblems(ctx);
   return out;

@@ -323,6 +323,21 @@ describe("a transistor's channel type, compared with the table it is read from",
   });
 });
 
+it('refuses a supply that is ground, that is there twice or that is no node of the sheet', () => {
+  const { blocks: _, ...file } = example('five-transistor-ota');
+  const said = (...supplies: string[]): string[] =>
+    nodesProblems(linesOfFile({ ...file, supplies }))
+      .filter((w) => w.severity === 'error' && w.location === 'supplies')
+      .map((w) => w.message);
+  expect(said()).toEqual([]);
+  expect(said('vdd')).toEqual([]);
+  expect(said('vdd', 'vd', 'gnd', 'vdd')).toEqual([
+    "The sheet has no node vd, so it can't be a supply.",
+    'gnd is no supply, because it is at 0 V.',
+    'The supply vdd is there twice. Remove one.',
+  ]);
+});
+
 describe('the feedback a sheet says holds a node', () => {
   // The sheet of its bias block is in the library, so the block is left out here.
   const { blocks: _, ...whole } = example('five-transistor-ota');

@@ -52,9 +52,9 @@
   const messageId = (id: string): string => `${uid}-${id}`;
 </script>
 
-{#snippet field(view: FieldView, { fault, endedBy, min }: Partial<ChoiceRow> = {})}<FileField
+{#snippet field(view: FieldView, { fault, min }: Partial<ChoiceRow> = {}, hint?: string)}<FileField
     {view}
-    hint={endedBy}
+    {hint}
     isWrong={!!fault || messages.has(view.id)}
     messageId={messageId((fault && min ? min : view).id)}
     onType={(text) => files.type(view.path, text)}
@@ -113,8 +113,8 @@
           >
           {@render under(value, fault)}
         {:else}
-          {@render field(min, row)}
-          {@render field(max, row)}
+          {@render field(min, row, row.endedBy?.[0])}
+          {@render field(max, row, row.endedBy?.[1])}
           <span class="u">{unit}</span>
           <span class="now" data-now>{nowText(row)}</span>
           {@render under(min, fault)}{#if !fault}{@render under(max)}{/if}

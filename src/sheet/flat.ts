@@ -233,6 +233,8 @@ export interface FlatCircuit {
   readonly toFind: readonly FlatNode[];
   readonly elements: readonly FlatElement[];
   readonly unsupported: readonly FlatUnknown[];
+  /** The nodes that the sheet or a block in it names as supplies. Undefined where none of them has the list. */
+  readonly supplies?: ReadonlySet<string>;
   /** The nodes that something outside the parts can bring a current to. In a part of the circuit without
    *  such a node, it is the one whose voltage gives the others, because no current flows between them. */
   readonly feeds: ReadonlySet<string>;
@@ -413,7 +415,13 @@ function read(all: readonly Level[]): FlatCircuit {
       });
     }
   }
-  const flat = { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
+  // An empty list in a block says nothing of the sheet around it.
+  const named = sheets.flatMap(({ doc, rename }) => (doc.supplies ?? []).map(rename));
+  const supplies = named.length || sheets[0]?.doc.supplies ? new Set(named) : undefined;
+  const flat = {
+    ...{ sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported },
+    ...(supplies ? { supplies } : {}),
+  };
   const { idle, feeds, unheld } = partsAtRest(flat, all);
   return {
     ...flat,
@@ -537,7 +545,7 @@ export function voltageGivers(flat: FlatCircuit): ReadonlyMap<string, string> {
  * the supply on their bodies and the node that only their load resistors join. The source of a follower is
  * none, because a load is missing there.
  */
-function suppliesOf(
+function fedOutside(
   { levels }: Pick<FlatCircuit, 'levels'>,
   conducting: readonly Way<FlatDevice>[],
   resistors: readonly Way[],
@@ -588,6 +596,7 @@ function partsAtRest(
   const feeds = new Set([
     ...[GROUND, ...flat.levels.map(({ wire }) => wire), ...flat.toFind.map(({ wire }) => wire)],
     ...drivenPorts(flat),
+    ...(flat.supplies ?? []),
     ...nodesOf(ofKind('V', 'I')),
     ...unsupported.flatMap(({ currentAt }) => currentAt),
     ...blocksWithoutSheet(all).flatMap(({ nodes }) => nodes),
@@ -602,7 +611,7 @@ function partsAtRest(
   const behindOff = new Set(devices.flatMap(({ on, line }) => (line.off ? [on.d, on.s] : [])));
   const others = new Set([...capacitors, ...gates, ...behindOff]);
   const taken = new Set([...feeds, ...others]);
-  for (const w of suppliesOf(flat, saturated, resistors, taken)) feeds.add(w);
+  for (const w of fedOutside(flat, saturated, resistors, taken)) feeds.add(w);
 
   const ports = portsOf(sheets[0]);
   const isOn = (of: readonly Way[], w: string): boolean => nodesOf(of).includes(w);
@@ -650,6 +659,15 @@ function partsAtRest(
 /** The transistors of a circuit whose type is known. */
 export const transistorsOf = ({ devices }: Pick<FlatCircuit, 'devices'>): PlacedTransistor[] =>
   devices.flatMap(({ line: { polarity }, on }) => (polarity ? [{ polarity, nodes: on }] : []));
+
+/** Tells which nodes supply a circuit, with ground: those that its sheets name, and else those that the bodies
+ *  of the transistors tell (isSupply). What only they tell is a guess, so it can't make a design fail. */
+export function supplyTest(flat: FlatCircuit): (node: string) => boolean {
+  const { supplies } = flat;
+  if (supplies) return (w) => w === GROUND || supplies.has(w);
+  const transistors = transistorsOf(flat);
+  return (w) => isSupply(w, transistors);
+}
 
 /** Whether a level is a second placement of another member of its sheet. A line in the second copy of a
  *  block names the sheet of the first copy, and stands there as in that one. */

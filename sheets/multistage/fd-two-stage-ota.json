@@ -94,6 +94,7 @@
     }
   ],
   "ports": ["vbp"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "vinp": "CM_dc", "vinn": "CM_dc" },
   "required": { "(V(outp) + V(outn))/2": "V_out2" },
   "feedback": { "outp": "vbp", "outn": "vbp" },

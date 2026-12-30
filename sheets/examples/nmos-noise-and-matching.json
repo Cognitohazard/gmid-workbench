@@ -47,6 +47,7 @@
     }
   ],
   "ports": ["in"],
+  "supplies": [],
   "imposed": { "out": "V_ds", "in": "find" },
   "transistors": [{ "name": "M1", "type": "n", "d": "out", "g": "in", "s": "gnd", "b": "gnd", "L": "L", "gm_id": "gm_id", "id": "I_bias" }],
   "equations": [

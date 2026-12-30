@@ -170,6 +170,7 @@ describe('the lines of a file', () => {
       ports: ['in', 'vdd', 'out'],
       imposed: { vdd: 'VDD', bias: 0.6 },
       required: { 'V(out)': 0.9, 'V(vdd) - V(out)': 0.9, 'V(out) - V(x)': 0.2, 'M1.id': 'I1' },
+      supplies: ['vdd'],
       feedback: { out: 'in' },
       goal: { min: 'M1.W' },
       sigmas: 3,
@@ -185,6 +186,7 @@ describe('the lines of a file', () => {
     expect(required).toEqual({ 'V(out) - V(x)': '0.2', M1__id: 'I1' });
     expect(elements!.map((e) => e.name)).toEqual(['R1']);
     expect(rest).not.toHaveProperty('feedback');
+    expect(rest.supplies).toEqual(['vdd']);
     expect(ways(notYet).filter((way) => /goal|sigmas/.test(way))).toEqual([]);
     expect(linesOfSheet(small({ elements: inner.elements })).elements).toHaveLength(2);
   });

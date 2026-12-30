@@ -492,11 +492,11 @@ export interface HeldValue {
    *  The requirements are judged there. Null where they could not be calculated beside it, and absent where that
    *  was not tried. */
   readonly nearest?: number | null;
-  /** The inputs that a voltage nearer to it would need beyond the sources. */
+  /** The ends of the limits of inputs that keep a nearer voltage out. */
   readonly inputs?: readonly InputEnd[];
 }
 
-/** An input at the lowest or at the highest voltage of the sources. */
+/** An input at an end of its limit. */
 export interface InputEnd {
   readonly path: readonly string[];
   readonly name: string;
@@ -549,6 +549,13 @@ const canHold = (c: Cause): c is NoPointCause =>
 /** Such a cause with the required values that it rests on (heldIn). */
 export const withHeld = (c: Cause, held: readonly HeldValue[]): Cause =>
   canHold(c) ? ({ ...c, data: { ...c.data, held } } as NoPointCause) : c;
+
+/** Whether a proof is about the voltages that the designer states for an input, and not about all of them. */
+export const isInLimit = ({
+  range,
+  direction,
+}: Pick<NoSolutionData, 'range' | 'direction'>): boolean =>
+  !!direction?.shown && !!range.wiring?.limit;
 
 /** Whether a proof leaves out voltages where a transistor would only be outside its region. The circuit can have an
  *  operating point there. The last thousandth of a range is no such part: the transistor has no V_DS there. */
@@ -619,6 +626,14 @@ export interface SeveralPointsData extends PointsStanding {
   /** The sheet has its numbers at the only point at which everything holds. This is another one, which misses that
    *  by less than the error of the tables. */
   readonly near?: NearPoint;
+  /** The first of the members is an input. Its voltage was found outside its limit, and one inside is not ruled out. */
+  readonly pastLimit?: PastLimit;
+}
+
+/** The voltage of an input outside its limit [V], with what gives it. */
+export interface PastLimit extends Pick<OutsideRangeData, 'law'> {
+  readonly volts: number;
+  readonly limit: { readonly min?: number; readonly max?: number };
 }
 
 /** Several operating points of which one is a near one. */
@@ -739,8 +754,15 @@ export interface OutsideRangeData {
   /** The end of the range that the value misses. */
   readonly end: 'min' | 'max';
   readonly limit: number;
+  /** The node that gives the limit of an input, a supply or ground. Absent where the designer typed the limit. */
+  readonly supply?: string;
+  /** The range from this limit to the end of the tables, where no other value was found. Absent where the other end of
+   *  the range is stated too. */
+  readonly searched?: readonly [number, number];
   /** The line or the law of the circuit that gives the value. */
   readonly law?: Law;
+  /** The sum of voltages that gives a voltage, such as `M2.vgs + V(x)`. */
+  readonly equation?: string;
   /** What the value must be at least, past the high end, or at most, past the low end, where no value was found.
    *  The typed values and Kirchhoff's current law alone show it (boundsOf). */
   readonly proved?: number;

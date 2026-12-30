@@ -82,6 +82,7 @@
     { "name": "L_p", "label": "L of p", "owner": "choice", "unit": "m" }
   ],
   "ports": ["in"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD" },
   "required": { "V(out)": "V_out_dc" },
   "feedback": { "out": "in" },

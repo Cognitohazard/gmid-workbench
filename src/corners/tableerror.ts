@@ -18,7 +18,8 @@ import {
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { heldNodes, movedNodes } from '../sheet/loose';
-import { weakValues, type WeakValue } from '../sheet/weak';
+import { inputMoves } from '../sheet/limithint';
+import { weakValues } from '../sheet/weak';
 import {
   changeWith,
   errorOf,
@@ -43,7 +44,7 @@ import type { HeldDesign } from '../sheet/held';
 import { heldAt, type HeldOptions } from './held';
 import {
   designAt,
-  solutionAt,
+  solvedAgain,
   type CharacterizedDevice,
   type ConditionRun,
   type DeviceLookup,
@@ -92,9 +93,16 @@ export function tableErrors(
   // A bias that follows would hide an error of its own transistor.
   const heldStill = ({ written, sized }: HeldDesign): HeldDesign =>
     designAt(written, sized, primaryDevice, key, deviceOf, settings, { gatesStay: true });
-  const weakIn = ({ written, sized }: HeldDesign, except: ReadonlySet<string>): WeakValue[] => {
-    const solution = solutionAt(written, sized, primaryDevice, key, deviceOf, settings);
-    return solution ? weakValues(written, solution, except) : [];
+  /** The hints about the typed values of the design. */
+  const typedHints = (
+    { written, sized }: HeldDesign,
+    except: ReadonlySet<string>,
+  ): Pick<PointTableErrors, 'weak' | 'inputs'> => {
+    const solved = solvedAgain(written, sized, primaryDevice, key, deviceOf, settings);
+    const own = solved();
+    const weak = own.solution ? weakValues(written, own.solution, except) : [];
+    const inputs = inputMoves(written, own, (typed) => solved(typed).res);
+    return { ...(weak.length ? { weak } : {}), ...(inputs.length ? { inputs } : {}) };
   };
   const asked = run.points.filter(
     ({ rangeEnd }) =>
@@ -108,13 +116,12 @@ export function tableErrors(
     const isDesignPoint = rangeEnd === undefined && sameCondition(key, base);
     const held = isDesignPoint ? heldNodes(heldStill(design)) : undefined;
     const noted = new Set(held?.loose.map(({ node }) => node));
-    const weak = isDesignPoint ? weakIn(design, noted) : [];
     const moved = movedNodes(design, point);
     return {
       ...at,
       ...errorsAt(design, point),
       ...(held && { held }),
-      ...(weak.length ? { weak } : {}),
+      ...(isDesignPoint ? typedHints(design, noted) : {}),
       ...(moved.length ? { moved } : {}),
     };
   });

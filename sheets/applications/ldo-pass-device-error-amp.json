@@ -57,6 +57,7 @@
     }
   ],
   "ports": ["vg"],
+  "supplies": ["vin"],
   "imposed": { "vin": "V_out + V_dropout" },
   "required": { "V(out)": "V_out" },
   "feedback": { "out": "vg" },

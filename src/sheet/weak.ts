@@ -84,7 +84,7 @@ function thatCanMove(design: Pass): Loose[] {
 }
 
 /** The numbers that the designer typed, without the finger widths, because no table lies between two of them. */
-const typedNumbers = (written: LinedSheet): SheetVar[] => {
+export const typedNumbers = (written: LinedSheet): SheetVar[] => {
   const fingers = fingerChoices(written);
   return written.params.filter(
     ({ name, value, open }) => !open && !fingers.has(name) && Number.isFinite(value) && value !== 0,
