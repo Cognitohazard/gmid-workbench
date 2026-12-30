@@ -1651,8 +1651,8 @@ export interface SimplifiedReport {
   separatedBy?: SimplificationName[];
   /** How the full circuit's own solved params started: from the simplified circuit's values
    *  (`from`), where it found every one, else from the middle of each range (`middle`); whether the
-   *  full circuit then found them all (`settled`), and the most repetitions a group of more than
-   *  two took (absent where there is none). */
+   *  full circuit then found them all (`settled`), and the most repetitions that searches in turn
+   *  took (absent where there are none). */
   start?: {
     from: string[];
     middle: string[];
@@ -1666,9 +1666,8 @@ export interface SimplifiedReport {
      *  beyond its table where that is why. Where any is named, every param started from the
      *  middle of its range. */
     unsized?: { device: string; outside?: OutsideTable }[];
-    /** The params of `from` and `middle` that are members of a group of more than two, searched
-     *  while the others of their group are held. A param searched alone, and a member of a pair
-     *  (a search inside a search), reads no held value of its own. */
+    /** The params of `from` and `middle` that depend on one another and that the search for all of them together
+     *  did not find. Each was then searched for in turn while the others were held. */
     grouped: string[];
   };
   /** Each device the cost evaluation could not size, by its path (empty for the sheet's own), with
@@ -1805,9 +1804,9 @@ export interface OtherValue {
   /** What does not hold there: a transistor is outside the region that it must be in, an ideal current source
    *  has less than 0 V across it, a value that follows from this one misses its range, or a critical
    *  requirement fails. The device, the source and the param go by their paths in the circuit. Where all of
-   *  this holds, something has no number there that has one in the design, or the circuit can also be at
-   *  another operating point. */
-  breaks?: Miss | NoNumberAt | { kind: 'several-points' };
+   *  this holds, something has no number there that has one in the design, the circuit leaves the operating
+   *  point by itself, or it can also be at another one. */
+  breaks?: Miss | NoNumberAt | { kind: 'several-points' | 'left' };
   /** A transistor has another size there. */
   hasOtherSizes?: true;
 }

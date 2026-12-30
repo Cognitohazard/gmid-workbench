@@ -82,13 +82,21 @@ Two values can meet the same target, for example a small and a large width that 
 
 ## Values that depend on each other
 
-On the OTA, one search is enough at the design point, because the gm/ID of the load fixes the ratio of the mirror. In other circuits, two unknown values depend on each other. The tool then searches one of them, and at each trial value it searches the other one.
+On the OTA, one search is enough at the design point, because the gm/ID of the load fixes the ratio of the mirror. In other circuits, several unknown values depend on one another, for example two node voltages and the width of a transistor. The tool then finds them together.
 
-Three or more such values are searched in turn. Each round searches every value once, with the others at their last values. The values start in the middle of their ranges, or at the solution of a simplified circuit. If they still move after 20 rounds, the verdict is undetermined, and this never proves that the design has no operating point. If there are several solutions, the start decides which one the tool finds.
+It starts with a range for each value. A node voltage has the range that the circuit gives, and a width goes from 1 nm to 1 m if you type no range. Over these ranges, the tool writes each relation as a straight line, with the most that the relation can differ from it. The tables give both. A relation is, for example, that the currents at a node add up to zero, or that `M2.gm` is the value that you typed. The tool then repeats these steps:
 
-A designer separates such values with a simplification, for example with no channel-length modulation. If a design declares one, the tool also solves the simplified circuit and reports it apart. If the tool finds no operating point of the full circuit and has no proof, a proof on the simplified circuit makes the verdict no operating point. The result says so. [A declared simplification](sheet-format.md#a-declared-simplification-simplifications) gives the rules.
+1. It removes each part of a range in which a relation can't hold.
+2. It adds up all the lines. The sum can show that the relations contradict one another in these ranges. If not, it shows a place to try a solution.
+3. If a wide range is left, it cuts the range in two, and goes on with both halves.
 
-**Known sizes.** At a corner or at an end of the operating range, all widths and lengths are known. The tool then finds the node voltages together. On the OTA, these are `V(tail)` and `V(mir)`. Each one starts with the full range that the sources allow. Over a part of that range, the table gives the smallest and the largest current of each transistor. If these currents cannot add up to zero at a node, the tool removes that part. What is left is every operating point, within the error of the tables.
+The lines get closer to the tables as the ranges get narrower. At 200 mV a line says little, and at 50 mV it is good to 1 or 2 %. What is left at the end is every solution within the ranges and the tables, so no start decides which one the tool finds. If nothing is left, also with the [error of the tables](#error-of-a-table-read), the design has no operating point. If only that error leaves something, the verdict is borderline.
+
+The tool stops after a fixed number of readings of the tables. If it has no answer then, the verdict is undetermined, and this never proves that the design has no operating point.
+
+A designer separates such values with a simplification, for example with no channel-length modulation. If a design declares one, the tool also solves the simplified circuit and reports it apart. If the search for all values together stops without an answer, the tool searches for the values in turn, from the solution of the simplified circuit. If the tool finds no operating point of the full circuit and has no proof, a proof on the simplified circuit makes the verdict no operating point. The result says so. [A declared simplification](sheet-format.md#a-declared-simplification-simplifications) gives the rules.
+
+**Known sizes.** At a corner or at an end of the operating range, all widths and lengths are known, so only the node voltages are left to find. On the OTA, these are `V(tail)` and `V(mir)`. Each one starts with the full range that the sources allow. Over a part of that range, the table gives the smallest and the largest current of each transistor. If these currents cannot add up to zero at a node, the tool removes that part. What is left is every operating point, within the error of the tables.
 
 A latch can have three. The tool then shows the only one at which every transistor is in its region and every critical requirement holds, and it lists the others. If several pass, the verdict is undetermined until a requirement chooses one. If the tool found the sizes, it lists the other points of these sizes too. A point then passes only if each value that you typed holds there. [Several operating points](sheet-format.md#several-operating-points) gives the rules.
 

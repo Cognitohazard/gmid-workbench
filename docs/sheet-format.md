@@ -711,9 +711,9 @@ The name `no-channel-length-modulation` is the only one. The current of a transi
 
 The key stands in the design, for all transistors or by the address of a transistor or a block. In a sheet, it stands on the sheet, a transistor or a block, with an expression for `vds`.
 
-The simplification helps where three or more unknown values depend on one another. The full circuit is always solved too, and the result reports the two apart. The solution of the simplified circuit is where the search for the full circuit starts. The verdict is about the full circuit wherever the tool finds its operating point or proves that it has none. Otherwise, a proof on the simplified circuit makes the verdict `no-operating-point`, and the result says so.
+The simplification helps where several unknown values depend on one another. The full circuit is always solved too, and the result reports the two apart. If the tool can't find the values of the full circuit [together](#values-that-are-found-together), it searches for them in turn, from the solution of the simplified circuit. The verdict is about the full circuit wherever the tool finds its operating point or proves that it has none. Otherwise, a proof on the simplified circuit makes the verdict `no-operating-point`, and the result says so.
 
-If a group of values does not settle, the result names a simplification that would separate them. The tool never applies one that you did not declare.
+If the tool can't find values that depend on one another, the result names a simplification that would separate them. The tool never applies one that you did not declare.
 
 ## Other keys of a sheet
 
@@ -874,7 +874,7 @@ The tool withholds everything that a problem touches, and it still calculates th
 
 ## Searches
 
-Some values have no formula. An example is the tail node of a pair, because its voltage sets the bias of the transistors whose currents must balance there. The tool finds such a value with a bracketed search. It takes two ends of a range between which the balance changes sign, and it narrows that range. For one value, and for two that depend on each other, it never starts from a guess. The same sheet and the same design always give the same result.
+Some values have no formula. An example is the tail node of a pair, because its voltage sets the bias of the transistors whose currents must balance there. The tool finds such a value with a bracketed search. It takes two ends of a range between which the balance changes sign, and it narrows that range. Several values that depend on one another are [found together](#values-that-are-found-together). The tool starts from ranges and never from a guess, except where you [declare a simplification](#a-declared-simplification-simplifications). The same sheet and the same design always give the same result.
 
 ### The range a node voltage is searched in
 
@@ -909,7 +909,7 @@ A target can be met twice inside your range. The two ends can then show no chang
 
 A search can end at more than one value. For example, a loaded stage can have one gain at two currents. A transistor that loads its own output can reach one bandwidth with a small and with a large width.
 
-When every value is found, the tool looks for others. It reads the balance of each search at 17 points of its range. It also reads close to where the balance stops having a number, and where the balance comes near zero and turns away. If each transistor is in its region at the value that was found, a node voltage is read only as far as this stays so. For two values that depend on each other, it does this for one of them. It does not do it for three or more such values. It then calculates the whole sheet for each combination of values, up to 8 beside the first one.
+When every value is found, the tool looks for others. It reads the balance of each search at 17 points of its range. It also reads close to where the balance stops having a number, and where the balance comes near zero and turns away. If each transistor is in its region at the value that was found, a node voltage is read only as far as this stays so. Values that are [found together](#values-that-are-found-together) need no such points, because their search lists every solution. The tool then calculates the whole sheet for each combination of values, up to 8 beside the first one.
 
 The design is a combination that meets every critical requirement, with each transistor in its region and each value in its typed range. If several do this, the goal of the sheet decides:
 
@@ -919,6 +919,8 @@ The design is a combination that meets every critical requirement, with each tra
 | `"none"` | the lowest value |
 
 The supply current is everything that the supplies deliver in the circuit as drawn, so it includes the reference branch of a mirror. An equation of the sheet that adds up currents does not change it. Without a supply, the current into `gnd` counts. Without any current, the gate area alone counts. If two designs cost the same, the tool takes the lowest value. A goal with `min` or `max` chooses [a length](#a-length-found-from-the-requirements). The table then holds at each length.
+
+A circuit can leave its operating point [by itself](#several-operating-points), for example a latch at its balanced point. The tool takes a design with such a point only where no other design meets everything. To take it all the same, add requirements that only this design meets, for example `V(a)` between 0.4 V and 0.6 V.
 
 If no combination meets everything, the tool takes the one that misses the fewest regions, current sources and typed ranges. If two are equal in this, it takes the one that comes closer to what it misses, and then the one that misses fewer requirements. A combination that leaves more of the sheet without a number is never taken.
 
@@ -930,11 +932,31 @@ The goal chooses only between different sizes. A circuit with one set of sizes c
 
 At the end of a range, a transistor can be outside its table. The search then halves its way in from that end, at most 50 times. It stops where the balance has a number and changes sign.
 
-### A pair found by a search inside a search
+### Values that are found together
 
-Two values can depend on each other. The tool then searches one of them, and it searches the other one at each trial value of the first. The result says so in `solve`.
+Several values can depend on one another. For example, you type `M2.gm` in place of the gm/ID of a cascode transistor. Its width then depends on the voltages at its source and drain, and these voltages depend on its width. The tool finds all these values together:
 
-Three or more such values are searched in turn, for at most 20 rounds. They start in the middle of their ranges, or at the solution of a [declared simplification](#a-declared-simplification-simplifications). The start can decide which solution the tool finds. If the values still move after the last round, the result is undetermined. This never proves that the design has no operating point.
+1. Each value starts with a range. That is your typed range, or the range that the circuit gives a node voltage. A width without a typed range goes from 1 nm to 1 m.
+2. The tool writes each relation between the values as a straight line over these ranges, with the most that the relation can differ from the line. The tables and the equations give both.
+3. It removes each part of a range in which a relation can't hold. It adds up all the lines to find a contradiction, or a place to try a solution. Where a wide range is left, it cuts it in two and goes on with both halves.
+
+The result is every solution within the ranges. If there are several, the tool chooses between them [by the goal of the sheet](#several-values-that-meet-a-target).
+
+If no solution is left in your typed ranges, the tool searches the full ranges. If nothing is left there, also with the [table error](#table-error), the design has no operating point. If only that error leaves something, the verdict is borderline. It is undetermined if a transistor then has a V_DS below the first stored one, because the table does not show its error there. The reason names the range of each width that was open.
+
+A solution can also need a transistor outside its table. The tool then counts it as possible, with a gm/ID of at most *q*/*kT*, which is 38.7 per volt at 27 °C. If a gm/ID in the table is larger than that, the tool sets no limit. If only such a transistor leaves a solution, the verdict is undetermined. The reason names the voltage that the table does not hold.
+
+Two more things can leave a solution where the tool did not search. If only gates are at a node, no current keeps it between the supplies, so its voltage can lie past them. A transistor can also [conduct against its drawing](#a-transistor-that-conducts-both-ways-bidirectional). The verdict is then undetermined, and the reason names the node or the transistor.
+
+**A length among these values.** The tool finds the others together at the stored lengths, and then at lengths between two of them until the equation of the length holds. It finds each length at which the equation changes sign between two of the lengths that it tried. If it finds none, the verdict is undetermined, because a solution can lie between two lengths.
+
+In three cases, the search can stop without an answer. The verdict is then undetermined, and this never proves that the design has no operating point.
+
+- The tool stops after 400,000 readings of the tables. A typed range for a width that is open makes the search shorter.
+- An equation uses a function that the tool can't follow over a range. The reason names it.
+- The sheet can't be calculated at a solution, for example because a transistor is outside its table there.
+
+If the design declares a [simplification](#a-declared-simplification-simplifications), the tool then searches for the values in turn, for at most 20 rounds. It starts at the solution of the simplified circuit. The start can decide which solution the tool finds.
 
 ### Node voltages that follow from known sizes
 
@@ -982,7 +1004,7 @@ A script can change the limits of the calculation with the option `settings`. Th
 | Setting | Default | Meaning |
 |---|---|---|
 | `solveTolRel` | 1e-6 | how close a search comes to its value, and the two sides of its equation to each other, as a fraction |
-| `solveSweeps` | 20 | the most rounds until three or more values that depend on one another are known, and the most after that until each equation holds |
+| `solveSweeps` | 20 | the most rounds from the solution of a simplified circuit until the values that depend on one another are known, and the most after that until each equation holds |
 | `solveEvaluations` | 10 000 | the most calculations for all searches of one run |
 | `inwardSteps` | 50 | the most halvings from an end that gives no number |
 | `kclTolRel` | 1e-3 | how far the currents at a node may miss balance, as a fraction |
@@ -1022,7 +1044,7 @@ A verdict is about the design with the values that it has. It does not say if ot
 |---|---|
 | `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. This holds whatever the sheet requires. |
 | `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't give a required voltage or current, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. |
-| `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio. |
+| `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio, if the tool searches for one node voltage by itself. |
 | `borderline` | What fails misses by less than the [table error](#table-error), or [another operating point](#several-operating-points) does. |
 | `compliant` | Every critical requirement holds. |
 
@@ -1055,8 +1077,8 @@ The result lists every value, transistor, search, requirement and part under `it
 | `none-in-range` | No value exists in the range that you typed. |
 | `no-point` | No operating point is left. `held` lists the required voltages and currents without which the circuit can have one. |
 | `several-points` | The circuit has several operating points, and nothing chooses one. |
-| `did-not-settle` | Values that depend on one another still move. |
-| `limit` | The run used all its calculations. |
+| `did-not-settle` | Values that depend on one another still move after the last round. |
+| `limit` | The search stopped at one of its limits, or it could not follow an equation. |
 | `outside-range` | The value is outside your range. `value` gives the value that was found. Where none was found, `proved` gives the smallest or the largest value that the known currents allow. |
 | `impossible` | The circuit can't take the value. For example, a node would be above the supply, or a drain current would be negative. |
 | `fails` | A requirement does not hold. |

@@ -562,7 +562,10 @@ class Numbers {
   name(expr: string, value: number, unit?: string): string {
     const own = nameOfNumber(expr);
     const known = this.values.find(
-      (p) => p.value === value && (p.name === own || (p.unit === unit && unit !== 'm')),
+      (p) =>
+        // The width of a second copy can differ from that of the first one by the rounding of a search.
+        (p.name === own && !isApart(p.value, value)) ||
+        (p.value === value && p.unit === unit && unit !== 'm'),
     );
     if (known) return known.name;
     const isTaken = this.values.some((p) => p.name === own);

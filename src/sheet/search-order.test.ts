@@ -20,30 +20,24 @@ import type { DeviceTable } from '../types';
 import { PATH_SEP } from './types';
 import { columnOf } from '../read';
 
-/** How the engine found each of the sheet's own solved params that it found: by one search of its
- *  own, in a pair by a search inside a search, or in a larger set settled by repetition. */
-type FoundBy = 'alone' | 'nested' | 'set';
+/** How the engine found each of the sheet's own solved params that it found: by a search of its own,
+ *  or together with other values. */
+type FoundBy = 'alone' | 'together';
 const settled = (items: readonly Item[] | undefined): Record<string, FoundBy> =>
   Object.fromEntries(
     (items ?? []).flatMap((i) =>
       i.kind === 'search' && !i.path.length && i.status === 'ok' && i.attributes?.kind === 'search'
-        ? [
-            [
-              i.name,
-              i.attributes.nested ? 'nested' : i.attributes.settledInSet ? 'set' : 'alone',
-            ] as const,
-          ]
+        ? [[i.name, i.attributes.foundWith ? 'together' : 'alone'] as const]
         : [],
     ),
   );
 
-/** What `settled` reads for those of `names` the sets say: a pair is nested, a larger set settled
- *  by repetition, and anything else searched alone. */
+/** What `settled` reads for those of `names` that the sets say. */
 const expected = (sets: string[][], names: readonly string[]): Record<string, FoundBy> =>
   Object.fromEntries(
     names.map((n) => {
       const size = sets.find((s) => s.includes(n))?.length ?? 1;
-      return [n, size === 2 ? 'nested' : size > 2 ? 'set' : 'alone'];
+      return [n, size > 1 ? 'together' : 'alone'];
     }),
   );
 

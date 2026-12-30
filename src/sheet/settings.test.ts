@@ -63,23 +63,20 @@ describe('settings values', () => {
 });
 
 describe('evaluating under settings', () => {
-  /** Three values that depend on one another. Each of them moves `k` times as far as the one before it,
-   *  the other way. */
-  const three = (k: number): LinedSheet =>
-    linesOfFile({
+  /** Eight values that are searched for one after another. */
+  const eight = (): LinedSheet => {
+    const names = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `A${i}`);
+    return linesOfFile({
       formatVersion: 3,
-      title: 'Three values',
+      title: 'Eight values',
       params: [
-        { name: 'k', owner: 'choice', value: k, range: { min: 0.1, max: 0.6 } },
-        { name: 'goal', owner: 'spec', value: 0.45, operatingRange: { min: 0.44, max: 0.46 } },
-        ...['a', 'b', 'c'].map((name) => sought(name, 0, 0.9)),
+        { name: 'k', owner: 'choice', value: 0.5, range: { min: 0.1, max: 0.6 } },
+        ...names.map((name) => sought(name, 0, 10)),
       ],
-      equations: ['a', 'b', 'c'].map((name, i) => ({
-        name: `r_${name}`,
-        expr: `${name} + 0.1*${name}^3 + k*(${'cab'[i]} - 0.45)`,
-      })),
-      required: { r_a: 'goal', r_b: 'goal', r_c: 'goal' },
+      equations: names.map((name) => ({ name: `r_${name}`, expr: `${name}^3 + k*${name}` })),
+      required: Object.fromEntries(names.map((name, i) => [`r_${name}`, 18 + i])),
     });
+  };
 
   it('gives every library sheet the same answer at the defaults, given or not', () => {
     // The goldens run with no settings at all; this holds the explicit defaults to them.
@@ -87,34 +84,6 @@ describe('evaluating under settings', () => {
       expect(runSheet(doc, table, undefined, { settings: DEFAULT_SETTINGS }), file).toEqual(
         runSheet(doc, table),
       );
-  });
-
-  it('reports a dependent set as not settled when it gets one sweep', () => {
-    const doc = three(0.5);
-    expect(runSheet(doc, table).solve).toEqual({ kind: 'settled' });
-    const one = runSheet(doc, table, undefined, with_({ solveSweeps: 1 }));
-    expect(one.solve).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
-    expect(one.verdict?.verdict).toBe('undetermined');
-    expect(one.warnings.find((w) => w.rule === 'sheet-solve')?.message).toContain(
-      'After one pass they still move.',
-    );
-    // A range end of a design that did not stand is never asked.
-    expect(one.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual([undefined, undefined]);
-  });
-
-  it('says that a set whose moves grow did not settle, and not that a range is too narrow', () => {
-    // With k above one, the sweeps leave the solution near 0.45, until one value has no solution in its
-    // range beside the others.
-    expect(runSheet(three(0.5), table).solve).toEqual({ kind: 'settled' });
-    for (const k of [1.2, 1.5, 3]) {
-      const r = runSheet(three(k), table);
-      expect(r.solve, `${k}`).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
-      expect(r.verdict?.verdict).toBe('undetermined');
-      const { message } = r.warnings.find((w) => w.rule === 'sheet-solve')!;
-      expect(message).toMatch(/After (?:one pass|\d+ passes) they still move\. [abc] moved by /);
-      expect(message).toMatch(/then found nothing beside the new values of the others\.$/);
-      expect(message).not.toMatch(/[Ww]iden/);
-    }
   });
 
   it('finds a cascode of known widths that is short of saturation, and names it', () => {
@@ -152,30 +121,7 @@ describe('evaluating under settings', () => {
   });
 
   it('stops a solve at the evaluation budget it is given, and says how large it was', () => {
-    // Four pairs, each found by a search inside a search.
-    const four = [1, 2, 3, 4];
-    const doc = linesOfFile({
-      formatVersion: 3,
-      title: 'four pairs',
-      params: four.flatMap((i) =>
-        [`A${i}`, `B${i}`].map((name) => ({
-          name,
-          owner: 'choice' as const,
-          value: 'find' as const,
-          range: { min: 0, max: 10 },
-        })),
-      ),
-      equations: four.flatMap((i) => [
-        { name: `P${i}`, expr: `A${i}*A${i} + B${i}` },
-        { name: `Q${i}`, expr: `B${i}*B${i} + A${i}` },
-      ]),
-      required: Object.fromEntries(
-        four.flatMap((i) => [
-          [`P${i}`, 18],
-          [`Q${i}`, 8],
-        ]),
-      ),
-    });
+    const doc = eight();
     expect(runSheet(doc, table).solve).toEqual({ kind: 'settled' });
     const res = runSheet(doc, table, undefined, {
       settings: { ...DEFAULT_SETTINGS, solveEvaluations: 100 },
@@ -226,14 +172,11 @@ describe('evaluating under settings', () => {
   });
 
   it('reaches the sweeps and the sensitivity readout too', () => {
-    const doc = three(0.5);
-    const knob = 'k';
-    expect(sweepSheet(doc, knob, table, 2).complete).toEqual([true, true]);
-    const swept = sweepSheet(doc, knob, table, 2, undefined, with_({ solveSweeps: 1 }));
-    expect(swept.complete).toEqual([false, false]);
-    const rows = sheetSensitivities(doc, table, undefined, {
-      settings: { ...DEFAULT_SETTINGS, solveSweeps: 1 },
-    });
+    const doc = eight();
+    const few = with_({ solveEvaluations: 100 });
+    expect(sweepSheet(doc, 'k', table, 2).complete).toEqual([true, true]);
+    expect(sweepSheet(doc, 'k', table, 2, undefined, few).complete).toEqual([false, false]);
+    const rows = sheetSensitivities(doc, table, undefined, few);
     expect(rows.every((r) => r.error?.includes('does not evaluate at its own values'))).toBe(true);
   });
 });
