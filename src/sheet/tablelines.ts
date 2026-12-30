@@ -21,6 +21,7 @@ import { fineLines, type FineLines } from '../read';
 import type { DeviceTable } from '../types';
 import type { Range } from './span';
 import {
+  alongDrain,
   below,
   EDGE,
   firstVdsOf,
@@ -142,10 +143,11 @@ export class LengthTable {
     this.#isDiode = isDiode;
     const lines = this.#linesOf('id');
     const axis = (name: string) => lines.axes.find((a) => a.name === name);
+    const vgs = voltsOf(axis('vgs'), signs.m);
     this.axes = [
       voltsOf(axis('vds'), signs.m),
       voltsOf(axis('vsb'), signs.k),
-      voltsOf(axis('vgs'), signs.m),
+      isDiode ? alongDrain(vgs, table, signs.m) : vgs,
     ];
     this.whole = isDiode ? lengthTable(table, L, signs) : this;
   }
@@ -328,9 +330,9 @@ export class LengthTable {
     let at: 'inside' | 'partly' = 'inside';
     const isOver = this.#isDiode ? [2, 1] : [0, 1, 2];
     for (const a of isOver) {
-      const { values } = this.axes[a];
+      const { values, ends } = this.axes[a];
       if (values.length === 1) continue;
-      const [least, most] = [values[0] - EDGE, values[values.length - 1] + EDGE];
+      const [least, most] = [ends.low - EDGE, ends.high + EDGE];
       const [lo, hi] = [v[2 * a], v[2 * a + 1]];
       if (hi < least || lo > most) return 'outside';
       if (lo < least || hi > most) at = 'partly';
@@ -410,9 +412,8 @@ export class LengthTable {
   /** The nearest voltages that the table holds. */
   toInside(v: Volts3): Volts3 {
     return v.map((x, i) => {
-      const { values } = this.axes[i >> 1];
-      const isFixed = values.length === 1;
-      return isFixed ? x : Math.min(Math.max(x, values[0]), values[values.length - 1]);
+      const { values, ends } = this.axes[i >> 1];
+      return values.length === 1 ? x : Math.min(Math.max(x, ends.low), ends.high);
     });
   }
 

@@ -54,6 +54,8 @@ export interface Volts {
   readonly stored: Int32Array;
   /** The place in the table of a place in `values`. */
   readonly inTable: (i: number) => number;
+  /** Where the table starts and ends. */
+  readonly ends: Range;
 }
 
 /** An axis that the table does not have: the current is the same everywhere along it. */
@@ -61,16 +63,36 @@ const NO_AXIS: Volts = {
   values: Float64Array.of(0),
   stored: Int32Array.of(0),
   inTable: () => 0,
+  ends: { low: 0, high: 0 },
 };
 
 export function voltsOf(axis: PointAxis | undefined, sign: 1 | -1): Volts {
   if (!axis || axis.values.length === 1) return NO_AXIS;
-  if (sign === 1) return { values: axis.values, stored: axis.storedAt, inTable: (i) => i };
-  const last = axis.values.length - 1;
+  const { values, storedAt } = axis;
+  const last = values.length - 1;
+  if (sign === 1)
+    return {
+      ...{ values, stored: storedAt, inTable: (i) => i },
+      ends: { low: values[0], high: values[last] },
+    };
   return {
-    values: axis.values.map((_, i) => -axis.values[last - i]),
-    stored: axis.storedAt.map((_, i, all) => last - all[all.length - 1 - i]),
+    values: values.map((_, i) => -values[last - i]),
+    stored: storedAt.map((_, i, all) => last - all[all.length - 1 - i]),
     inTable: (i) => last - i,
+    ends: { low: -values[last], high: -values[0] },
+  };
+}
+
+/** The V_GS of a table that is read along V_DS = V_GS. It ends where the V_DS of the `table` ends, because a point past
+ *  that end has the current of another V_DS. */
+export function alongDrain(vgs: Volts, table: DeviceTable, sign: 1 | -1): Volts {
+  const { values = [] } = table.grid.axes.find((a) => a.name === 'vds') ?? {};
+  if (values.length < 2) return vgs;
+  const [a, b] = [sign * values[0], sign * values[values.length - 1]];
+  const { low, high } = vgs.ends;
+  return {
+    ...vgs,
+    ends: { low: Math.max(low, Math.min(a, b)), high: Math.min(high, Math.max(a, b)) },
   };
 }
 
@@ -93,8 +115,6 @@ function toStored(axis: Volts, x: number, up: boolean): number {
   const [a, b] = [values[stored[i]], values[stored[i + 1]]];
   return up ? (x <= a ? a : b) : x >= b ? b : a;
 }
-
-const lastOf = (values: Float64Array): number => values[values.length - 1];
 
 // --- the current of a table at one length ----------------------------------------------------------
 
@@ -147,7 +167,8 @@ class CurrentTable {
     this.#hasVsb = axis('vsb') !== undefined;
     this.#vds = voltsOf(axis('vds'), m);
     this.#vsb = voltsOf(axis('vsb'), k);
-    this.#vgs = voltsOf(axis('vgs'), m);
+    const vgs = voltsOf(axis('vgs'), m);
+    this.#vgs = of.isDiode ? alongDrain(vgs, of.table, m) : vgs;
     this.#blocks = Math.ceil(this.#vgs.values.length / BLOCK);
   }
 
@@ -269,7 +290,7 @@ class CurrentTable {
     const vgs = inside(G, isWide(G, g0, g1) ? toStored(G, g1, true) : g1);
     const out = this.#highest(d0, vds, vsb, g0, vgs);
     if (!isBelow(G, g0)) return out;
-    const first = G.values[0];
+    const first = G.ends.low;
     // A transistor with its gate on its drain carries less at the same V_GS, because its V_DS is smaller too.
     const most = mostPastWeakEnd(this.#of.table);
     const end = this.#highest(d0, vds, vsb, first, first);
@@ -448,11 +469,10 @@ class CurrentTable {
 }
 
 const isSwept = ({ values }: Volts): boolean => values.length > 1;
-const isAbove = (axis: Volts, x: number): boolean =>
-  isSwept(axis) && x > lastOf(axis.values) + EDGE;
-const isBelow = (axis: Volts, x: number): boolean => isSwept(axis) && x < axis.values[0] - EDGE;
-const inside = ({ values }: Volts, x: number): number =>
-  Math.min(Math.max(x, values[0]), lastOf(values));
+const isAbove = (axis: Volts, x: number): boolean => isSwept(axis) && x > axis.ends.high + EDGE;
+const isBelow = (axis: Volts, x: number): boolean => isSwept(axis) && x < axis.ends.low - EDGE;
+const inside = ({ ends: { low, high } }: Volts, x: number): number =>
+  Math.min(Math.max(x, low), high);
 
 /** The place among the stored points of the last one at or below `x`, but never the last one of all. */
 function cellBelow({ values, stored }: Volts, x: number): number {

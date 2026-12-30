@@ -337,7 +337,7 @@ export class DeviceSpans {
     { isLog, hasSlopes }: { readonly isLog: boolean; readonly hasSlopes: boolean },
     out: Sloping,
   ): boolean {
-    const isBelow = dev.either && around[4] < dev.at.axes[2].values[0];
+    const isBelow = dev.either && around[4] < dev.at.axes[2].ends.low;
     if (isBelow || this.#isPast(dev, around)) return false;
     let isKnown = dev.at.clamped('id', v, out, isLog, hasSlopes) || !hasSlopes;
     const error = this.#errorOver(dev, 'id', around);
@@ -466,8 +466,8 @@ export class DeviceSpans {
 
   /** Whether the V_GS of a transistor is below its table somewhere in the ranges. */
   #isBelowTable(dev: Device, r: Reading): boolean {
-    const [lowest] = dev.at.axes[2].values;
-    return this.#waysOf(dev, r).some(({ of }) => this.volts(of, r)[4] < lowest);
+    const { low } = dev.at.axes[2].ends;
+    return this.#waysOf(dev, r).some(({ of }) => this.volts(of, r)[4] < low);
   }
 
   /** What a transistor has over all of its voltages, where its current can flow both ways. The operating point is the

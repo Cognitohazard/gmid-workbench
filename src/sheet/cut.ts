@@ -171,6 +171,8 @@ export function solutionsOf(problem: Problem, options: CutOptions): Solutions {
   let isJump = false;
   let isAllButJumps = isAll;
   const found: Solution[] = [];
+  const isFound = (values: Float64Array): boolean =>
+    found.some((other) => farthest(other.values, values) <= finest);
   for (const box of all.left) {
     if (!box.isOne) continue;
     const { values, error, isOpen } = cutter.solutionIn(box);
@@ -179,8 +181,8 @@ export function solutionsOf(problem: Problem, options: CutOptions): Solutions {
       isAll = isAllButJumps = false;
       continue;
     }
-    if (found.some((other) => farthest(other.values, values) <= narrow)) continue;
-    found.push({ values, error, around: box });
+    // A solution at the border of two ranges is in both.
+    if (!isFound(values)) found.push({ values, error, around: box });
   }
   const isPlaced = ({ low, high }: Box): boolean =>
     found.some(({ around }) =>
@@ -205,15 +207,20 @@ export function solutionsOf(problem: Problem, options: CutOptions): Solutions {
       return left;
     };
     const inGroup = cutter.solutionsAlong(place, byError[0].values, finest);
+    // The steps can lead to a solution beside the group that was found before. It says nothing of the group.
+    const own = inGroup.found.filter(({ values }) => !isFound(values));
+    const isOwn = own.length === inGroup.found.length;
     // There can be many others beside them where a sum has wide limits there, or where the sums hardly change.
-    const left = inGroup.found.length && inGroup.isSharp ? 0 : leftIn();
-    if (inGroup.found.length && left < FEW) {
+    const left = own.length && inGroup.isSharp ? 0 : leftIn();
+    if (own.length && left < FEW) {
       // Several solutions have the same ranges around them, so each one then gets a range of its own.
-      const isOne = inGroup.found.length === 1;
-      for (const { values, error } of inGroup.found)
-        found.push({ values, error, around: isOne ? around : beside(values, narrow / 2) });
-      isAll &&= inGroup.isAll;
-      isAllButJumps &&= inGroup.isAll;
+      for (const { values, error } of own)
+        found.push({
+          ...{ values, error },
+          around: isOwn && own.length === 1 ? around : beside(values, narrow / 2),
+        });
+      isAll &&= isOwn && inGroup.isAll;
+      isAllButJumps &&= isOwn && inGroup.isAll;
     }
     // The sums can seem to be zero in a narrow range where there is no solution. What is still left of it is
     // neither shown to be one nor shown to be none.
