@@ -107,6 +107,28 @@ describe('the voltage across an ideal current source', () => {
     expect(res.items!.filter((i) => i.status === 'failed')).toHaveLength(1);
   });
 
+  it('names only a quantity that takes the two voltages of the source apart', () => {
+    const hintOf = (f: object): string | undefined =>
+      said(calculated(f), 'voltage across iref').find((l) => l.startsWith('Raise'));
+    /** A source from one diode to another one that needs a higher voltage. */
+    const between = (gm_id: unknown) => ({
+      ...diode(1.8, { gm_id: 12 }),
+      transistors: [
+        { ...wired('M1', 'n', 'g1 g1 gnd gnd'), L: 5e-7, gm_id: 12 },
+        { ...wired('M2', 'n', 'g2 g2 gnd gnd'), L: 5e-7, gm_id },
+      ],
+      elements: [source('i1', 'vdd', 'g1', 4e-5), source('iref', 'g1', 'g2', 2e-5)],
+    });
+    expect(hintOf(between(6))).toBe('Raise gm/ID of M2.');
+    // A change of this gm/ID moves both ends of the source.
+    expect(hintOf(between('M1.gm_id/2'))).toBeUndefined();
+    // A larger gm/ID of M1 makes V_GS of M2 smaller only where the two go the same way.
+    const [M1, M2] = stack(1).transistors;
+    const with2 = (gm_id: unknown) => stack(1, { transistors: [M1, { ...M2, gm_id }] });
+    expect(hintOf(with2('M1.gm_id'))).toBe('Raise gm/ID of M1 or gm/ID of M2.');
+    expect(hintOf(with2('16 - M1.gm_id'))).toBeUndefined();
+  });
+
   it('counts in the direction of the current, also where the current is negative', () => {
     const at = (from: string, to: string, value: number) => {
       const res = beside(from, to, value);

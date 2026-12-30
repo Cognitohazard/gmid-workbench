@@ -66,7 +66,8 @@ import {
 } from './lines';
 import { capacitanceId } from './voltages';
 import type { ProofMargin } from './proofmargin';
-import { nodesBeyond, vgsBy, type SourceNodes } from './sources';
+import { helpsStack } from './helps';
+import { nodesBeyond, type SourceNodes } from './sources';
 import { withWiring, withoutWiring } from './wiring';
 import { noNumberIn, type NoNumber } from './nonumber';
 import { acceptedMissed, checksAt, openChoices, valueIn, voltageIn } from './readings';
@@ -675,7 +676,10 @@ export class Report {
   private missOf(path: string, source: FlatElement, nodes: SourceNodes): SourceMiss {
     const [high, low] = nodes;
     const { top } = this.pass.of.circuit;
-    const [upper, lower] = [this.voltageFrom(path, high), this.voltageFrom(path, low)];
+    const [upper, lower] = [
+      this.voltageFrom(path, high, [low]),
+      this.voltageFrom(path, low, [high]),
+    ];
     const takes = [...(upper.isLower ? upper.takes : []), ...(lower.isLower ? [] : lower.takes)];
     const found = { nodes: [upper.from, lower.from], ...(takes.length ? { takes } : {}) };
     const direction = !isLine(top.at) && this.on.marginOfDirection?.(this.pass, source);
@@ -699,9 +703,10 @@ export class Report {
     return { ...found, ...(tableError ? { tableError } : {}) };
   }
 
-  /** Where the node `wire` gets its voltage, as the sheet at `path` names it, whether it lies below the node
-   *  that it gets it from, and the typed quantities of the transistors between the two. */
-  private voltageFrom(path: string, wire: string) {
+  /** Where the node `wire` gets its voltage, as the sheet at `path` names it, and whether it lies below the node
+   *  that it gets it from. `takes` has the typed quantities of the transistors between the two that move it alone,
+   *  and not the nodes `against` that it is compared with. */
+  private voltageFrom(path: string, wire: string, against: readonly string[]) {
     const { tree } = this.pass.of.circuit;
     const { node, part } = namesAt(tree.levels.get(path) ?? tree.top);
     const stack = gatesTo(tree, wire);
@@ -719,9 +724,11 @@ export class Report {
       volts: isStack ? there : here,
       gates: isStack ? gates : [],
     };
-    const takes = from.gates.flatMap((g) =>
-      vgsBy(`${path}${g.part}`, tree).map((by) => ({ ...by, part: g.part })),
-    );
+    const gatesOf = isStack && stack ? stack.gates : [];
+    const takes = helpsStack(this.pass, gatesOf, [start, ...against]).map((by) => ({
+      ...by,
+      part: part(by.part),
+    }));
     return { from, isLower: here < from.volts, takes };
   }
 
@@ -1476,7 +1483,7 @@ export class Report {
       if (!margin) continue;
       const { open, source } = margin;
       if (open && (open.error === undefined || open.gap)) continue;
-      const { from, isLower, takes } = this.voltageFrom('', wire);
+      const { from, isLower, takes } = this.voltageFrom('', wire, limit.by);
       const node: NodeBeyond = {
         node: namesAt(circuit.tree.top).node(wire),
         volts,

@@ -1,20 +1,20 @@
-// What makes the miss of a search smaller, where a proof shows that no voltage fits a node. Each change is one
-// that the designer can make at once: a typed gate voltage, a typed quantity that sets a V_GS, or a typed W at a
-// node whose currents do not balance. It is given only where its effect has a known sign at the point where the
-// search comes closest. Pure; zero DOM.
+// What makes a miss smaller, where a proof shows that no voltage fits a node or that a node lies past its range. Each
+// change is one that the designer can make at once: a typed gate voltage, a typed quantity that sets a V_GS, or a typed
+// W at a node whose currents do not balance. It is given only where its effect has a known sign at the point that is
+// compared. Pure; zero DOM.
 
 import { currentsAt, type NodeCurrent } from './balances';
 import type { Pass } from './calculate';
 import { idOf } from './currents';
 import { flatCircuit, ownVoltages, sizedAt } from './flat';
-import { movedBy, typedBehind } from './graph';
+import { movedBy, sameAs, typedBehind } from './graph';
 import { isLine, type SizedFrom } from './lines';
 import type { Level } from './meaning';
 import { valueIn } from './readings';
 import { vgsBy, widthBy } from './sources';
 import type { FlowAt, Helps } from './proof';
 import type { Law } from './states';
-import { PATH_SEP, sizedFrom } from './types';
+import { PATH_SEP, sizedFrom, type SetsGate } from './types';
 import { nodeId } from './voltages';
 
 /** Where a search came closest to its law. */
@@ -62,15 +62,56 @@ function helpsGate(
     ...(isTyped && helps(nodeId(g), nodeId(g), [...own, ...ends.filter((x) => x !== nodeId(g))])
       ? [{ way: isLow === (nodes[0] === g) ? 'raise' : 'lower', node: g } as const]
       : []),
-    ...vgsBy(part, tree)
-      .filter(({ quantity }) => {
-        const at = isOfFixedSizes(pass) ? 'W' : quantity;
-        // At one length, a gm/ID gives the V_GS by itself. A width or a gm gives it beside a current.
-        const beside = [`d:${path}L`, ...(at === 'gm_id' ? [] : [`d:${path}id`])];
-        return helps(`d:${path}${quantity}`, `d:${path}${at}`, [...ends, ...beside]);
-      })
-      .map((by): Helps => ({ way: isSmall ? 'raise' : 'lower', ...by })),
+    ...gateSetBy(pass, part, ends, searched).map((by): Helps => ({
+      way: isSmall ? 'raise' : 'lower',
+      ...by,
+    })),
   ];
+}
+
+/** The typed quantity that sets the V_GS of a transistor, where a change of it moves none of `others`. */
+function gateSetBy(
+  pass: Pass,
+  part: string,
+  others: readonly string[],
+  searched?: string,
+): SetsGate[] {
+  const path = `${part}${PATH_SEP}`;
+  const helps = helpsIn(pass, searched);
+  return vgsBy(part, pass.of.circuit.tree).filter((by) => {
+    const at = setIn(pass, by);
+    // At one length, a gm/ID gives the V_GS by itself. A width or a gm gives it beside a current.
+    const beside = [`d:${path}L`, ...(at === 'gm_id' ? [] : [`d:${path}id`])];
+    return helps(`d:${path}${by.quantity}`, `d:${path}${at}`, [...others, ...beside]);
+  });
+}
+
+/** The quantity that such a typed value sets in this run. With fixed sizes, it is always the width. */
+const setIn = (pass: Pass, { quantity }: SetsGate): string =>
+  isOfFixedSizes(pass) ? 'W' : quantity;
+
+/** For a node at one end of a stack of V_GS: the typed quantities that make the stack smaller. The nodes `ends` are the
+ *  other end of the stack, and those that the voltage of the node is compared with. */
+export function helpsStack(
+  pass: Pass,
+  gates: readonly string[],
+  ends: readonly string[],
+): SetsGate[] {
+  const { tree } = pass.of.circuit;
+  const setters = gates.map((part) => ({ part, by: vgsBy(part, tree)[0] }));
+  const typedAt = (by: SetsGate): string =>
+    sameAs(tree.graph, `d:${by.first ?? by.part}${PATH_SEP}${by.quantity}`);
+  return setters.flatMap(({ part, by }) => {
+    if (!by) return [];
+    const setting = setters.flatMap((o) => {
+      if (o.part === part) return [];
+      // A V_GS that the same typed value sets gets smaller too.
+      const isSame = o.by && typedAt(o.by) === typedAt(by);
+      const own = isSame ? [] : [o.by ? setIn(pass, o.by) : 'vgs'];
+      return ['L', 'id', ...own].map((q) => `d:${o.part}${PATH_SEP}${q}`);
+    });
+    return gateSetBy(pass, part, [...ends.map(nodeId), ...setting]);
+  });
 }
 
 /** For Kirchhoff's current law at a node: a wider transistor on the side that carries too little. */
@@ -125,7 +166,7 @@ const isOfFixedSizes = (pass: Pass): boolean => keptBy(pass) !== undefined;
  *  each other number of the design point that it moves, and a value that the corner sets can't be changed. */
 function helpsIn(
   pass: Pass,
-  searched: string,
+  searched?: string,
 ): (id: string, at: string, others: readonly string[]) => boolean {
   const { graph } = pass.of.circuit.tree;
   const { changes, set = [] } = keptBy(pass) ?? {};
