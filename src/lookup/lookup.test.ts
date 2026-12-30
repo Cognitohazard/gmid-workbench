@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { beyondHeld, gateVoltages, lookup, pastTurnNote, type Stated } from './index';
+import { beyondHeld, gateVoltages, lookup, pastTurnNote, turnBetween, type Stated } from './index';
 import { sizeDevice } from '../device';
 import { fixTable, invertX } from '../series';
 import { foldedDemo, foldedPmos, leakyDemo } from './fold.fixtures';
@@ -279,6 +279,33 @@ describe('gateVoltages', () => {
     expect(() => at(['ft', 1e9], ['W', 1e-6])).not.toThrow(LookupError);
   });
 
+  it('gives the turn of the quantity between two of them', () => {
+    const L = 1e-7;
+    const vgs = [0.3, 0.4, 0.5, 0.6, 0.7];
+    const id = [1e-6, 2e-6, 3e-6, 4e-6, 5e-6];
+    const gm = [1e-6, 2e-6, 3e-6, 2e-6, 1e-6];
+    const table = { ...makeFixedLTable(L, vgs, gm, id), meta: { W: 1e-6 } };
+    const twice: Stated[] = [
+      ['W', 2e-6],
+      ['gm', 4e-6],
+    ];
+    const top = turnBetween(table, L, twice, [0.6, 0.4])!;
+    expect([top.quantity, top.isHigher]).toEqual(['gm', true]);
+    // The gm at the turn is that of the stated width. The smooth curve goes a little past the highest point.
+    expect(top.value / 6e-6).toBeCloseTo(1, 1);
+    expect(Math.abs(top.gmId - 1)).toBeLessThan(0.1);
+    // A curve that passes the value on the way has no single turn between the two.
+    const waves = {
+      ...makeFixedLTable(L, vgs, [2e-6, 3e-6, 2e-6, 1e-6, 2e-6], id),
+      meta: { W: 1e-6 },
+    };
+    const once: Stated[] = [
+      ['W', 1e-6],
+      ['gm', 2e-6],
+    ];
+    expect(turnBetween(waves, L, once, [0.3, 0.7])).toBeUndefined();
+  });
+
   it('refuses two quantities where one follows from the other', () => {
     const table = fixTable(generateDemoDevice(), { vds: 0.9 });
     const L = table.grid.axes[0].values[0];
@@ -288,6 +315,13 @@ describe('gateVoltages', () => {
         ['gds', 1e-5],
       ]),
     ).toThrow('gds and ro say the same');
+    // The thermal noise of the demo device follows from its gm, apart from the rounding of the table.
+    expect(() =>
+      gateVoltages(table, L, [
+        ['gm', 1e-4],
+        ['svth', 1e-16],
+      ]),
+    ).toThrow('gm and svth say the same');
   });
 });
 

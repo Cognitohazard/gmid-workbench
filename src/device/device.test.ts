@@ -896,6 +896,28 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
     expect(byVstar.W / byGmId.W).toBeCloseTo(1, 6);
   });
 
+  it('finds a transistor again from any two of its quantities', () => {
+    const drawn = sizeDevice({ table, L, vgs: 0.6, W: 3e-6 });
+    const { W, id, gm, gm_id, vgs } = drawn;
+    const values: Record<string, number> = { ...drawn.quantities, W, id, gm, gm_id, vgs };
+    const stated = [...SCALED, 'id', 'W', 'vgs'];
+    let pairs = 0;
+    for (const [i, a] of stated.entries())
+      for (const b of stated.slice(i + 1)) {
+        let r;
+        try {
+          r = sizeDevice({ table, L, [a]: values[a], [b]: values[b] });
+        } catch (e) {
+          expect((e as Error).message).toMatch(/do not depend on W|say the same|sets none/);
+          continue;
+        }
+        const nearest = Math.min(...[r.vgs, ...r.others].map((v) => Math.abs(v - vgs)));
+        expect(nearest, `${a} and ${b}`).toBeLessThan(1e-3);
+        pairs++;
+      }
+    expect(pairs).toBeGreaterThan(50);
+  });
+
   it('refuses two quantities that no width changes, and names them', () => {
     expect(() => sizeDevice({ table, L, ft: 1e9, gm_id: 15 })).toThrow(
       /ft and gm_id do not depend on W/,

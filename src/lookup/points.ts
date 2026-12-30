@@ -185,10 +185,9 @@ export function gmIdRange(table: DeviceTable, L: number): readonly [number, numb
 
 /** How near a curve comes to a value, relative to it, where it has the value. The numbers of a table are rounded, so a
  *  level stretch of a curve passes a value many times within this distance, and it has the value once there. The curve
- *  also runs straight between its points where the quantity does not, so it turns up to this far before the peak. */
+ *  also runs straight between its points where the quantity does not, so it turns up to this far before the peak. A curve
+ *  that stays this near over all gate voltages sets none. */
 const LEVEL = 1e-4;
-/** How far a curve changes by rounding alone, where it is the same at every gate voltage. */
-const SAME = 1e-9;
 
 /** A place between two points of a slice, `part` of the way from one to the other. */
 interface Place {
@@ -278,7 +277,7 @@ export function gateVoltages(table: DeviceTable, L: number, stated: readonly Sta
     throw new LookupError(
       `inverse lookup: no invertible ${b} data on the L=${L} slice (e.g. every sample has id==0)`,
     );
-  if (hi - lo <= SAME * Math.abs(hi))
+  if (hi - lo <= LEVEL * Math.abs(hi))
     throw new LookupError(
       first && power
         ? `inverse lookup: ${a} and ${b} say the same, so they set no gate voltage`
