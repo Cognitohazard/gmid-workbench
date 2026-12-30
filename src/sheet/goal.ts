@@ -50,6 +50,11 @@ export function costOf(doc: LinedSheet, result: SheetResult): DesignCost {
   };
 }
 
+/** The cost of a design as one number: its current times its gate area [A·m²], or the area alone [m²] where no current
+ *  is known. */
+export const costValue = ({ current, area }: DesignCost): number | undefined =>
+  area === undefined || current === undefined ? area : current * area;
+
 /** Two designs whose costs are closer than this, as a part of a whole, cost the same. A search ends within about
  *  1 µV of a gate voltage, and this moves W by up to 0.003 % in weak inversion. */
 const SAME_COST = 1e-4;

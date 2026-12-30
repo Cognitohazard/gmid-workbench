@@ -1360,7 +1360,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
         rule: 'sheet-other-value',
         severity: 'info',
         message: expect.stringMatching(
-          /3 transistors have gm_id = 20\u00a0\/V and id = 10\u00a0µA\. The one with the smallest current × area is used\./,
+          /Three transistors have gm_id = 20\u00a0\/V and id = 10\u00a0µA\. The one with the smallest current × area is used\./,
         ),
         location: 'M1',
       },

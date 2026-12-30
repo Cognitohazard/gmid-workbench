@@ -1781,12 +1781,17 @@ range](#the-feasible-range-of-each-choice). The marks come after everything else
 - The key says `borderline` where a fade is at least 3 px wide or a spot is drawn.
 - A length that the table does not store has a larger table error, so the fade is wider there.
 
-**Three marks name designs, and the table beside the map gives their values.** An open diamond is your design, a
-filled diamond is the smallest gate area that was found, and a ring is the most room. Room is how far both
-choices can move at the same time before a requirement fails, for example `±14 %`. It rounds down, and it counts
-a length only up to the last one of the table that passes. Where your design fails, its requirement stands
-there, for example `✗ gain`, or `◐ gain` where it is borderline. `use` writes the two values of a design into
-the sheet, and a line under the map offers to undo that.
+**Three marks name designs, and the table beside the map gives their values.** An open diamond is your design, a filled
+diamond is the design that the [goal of the sheet](sheet-format.md#several-values-that-meet-a-target) prefers among
+those that were found, and a ring is the most room. The row of the filled diamond reads `smallest current × area`, as
+the list at [`also fits`](#the-design-tab-of-a-sheet-with-a-circuit) does, and a column gives the value, for example
+`214 µA·µm²`. A press on this number opens the small list of a calculated number with the supply current and the gate
+area, because the product alone does not tell which of the two changed. Where no supply current is known, the row reads
+`smallest gate area`. There is no filled diamond for a sheet with `"goal": "none"`, and none where the goal names a
+length of the map. Room is how far both choices can move at the same time before a requirement fails, for example `±14
+%`. It rounds down, and it counts a length only up to the last one of the table that passes. Where your design fails,
+its requirement stands there, for example `✗ gain`, or `◐ gain` where it is borderline. `use` writes the two values of a
+design into the sheet, and a line under the map offers to undo that.
 
 **Point at a place to read its design.** The label gives the two values at once. After 0.3 s, it adds the
 tightest requirement and the gate area of the calculated design, and its value of the result that colours the
