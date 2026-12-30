@@ -410,9 +410,7 @@ describe('evaluateSheet — closing a bias loop', () => {
     const res = evaluated(onward('0.5*run + 20'), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(searchSaid(res)).toEqual([
-      'The tool found no run that meets run = onward. It is closest at run = 10\u00a0V, where run is ' +
-        '10\u00a0V, and onward is 25\u00a0V. The tool read 17 values from −10\u00a0V to 10\u00a0V, the range ' +
-        'of run in the sheet. Widen the range of run.',
+      'run 10\u00a0V\u00a0/\u00a025\u00a0V\u00a0−15\u00a0V at run = 10\u00a0V. The tool found no run that meets run = onward.',
     ]);
   });
 
@@ -2320,7 +2318,9 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     const res = evaluated(mk('x^3 + x + 20'), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(searchSaid(res)).toEqual([
-      expect.stringMatching(/^The tool found no x that meets y = goal\. It is closest at x = 0, /),
+      expect.stringMatching(
+        /^y 20\s\/\s5\s\+300\s% at x = 0\. The tool found no x that meets y = goal\.$/,
+      ),
     ]);
     expect(evaluated(mk('x + 20'), dev).verdict?.verdict).toBe('non-compliant');
   });
@@ -2350,8 +2350,7 @@ describe('a value to find — a one-unknown search inside the stated range', () 
     const res = evaluated(mk('sqrt(x - 1)', ['y', 5]), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(searchSaid(res)).toEqual([
-      'The tool found no x that meets y = 5. It is closest at x = 10, where y is 3. The tool read 20 ' +
-        'values from 0 to 10, the range of x in the sheet. Below 1, y gives no number. Widen the range of x.',
+      'y 3\u00a0/\u00a05\u00a0−40\u00a0% at x = 10. The tool found no x that meets y = 5. Below 1, y gives no number.',
     ]);
   });
 
@@ -2814,7 +2813,6 @@ describe('values to find — what the search guarantees', () => {
     ]);
     expect(describeItem(failed[0]).lines).toEqual([
       'KCL and the lines of the sheet have no solution for A and B together.',
-      'The tool went through every value of A and B from 0 to 10.',
     ]);
   });
 
@@ -2842,10 +2840,7 @@ describe('values to find — what the search guarantees', () => {
     // x, and it is never reported as not depending on it. The middle comes closest, so a wider range is no
     // help.
     const [said] = searchSaid(evaluated(one('(x - 0.5)^2 + 0.01', 0, 0, 1), dev));
-    expect(said).toBe(
-      'The tool found no x that meets y = goal. It is closest at x = 0.5, where y is 0.01, and goal is 0. ' +
-        'The tool read 17 values from 0 to 1, the range of x in the sheet.',
-    );
+    expect(said).toBe('y 0.01\u00a0/\u00a00 at x = 0.5. The tool found no x that meets y = goal.');
   });
 
   it('takes a root on either end of the range, whichever reads nearer zero', () => {
@@ -2956,7 +2951,7 @@ describe('values to find — what the search guarantees', () => {
     const res = evaluated(one('min(1 + x, 100*abs(x - 0.53) - 0.5)', 0, 0, 1), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     const [said] = searchSaid(res);
-    expect(said).toMatch(/ It is closest at x = 0, where y is 1, and goal is 0\./);
+    expect(said).toMatch(/^y 1\s\/\s0 at x = 0\. The tool found no x that meets y = goal\.$/);
     expect(said).not.toMatch(/no solution|prove/);
   });
 
@@ -3465,7 +3460,7 @@ describe('operating range — the sized design asked at each range end', () => {
       failed: [{ kind: 'search', name: 'x', end: 'goal=lo' }],
     });
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['undetermined', 'compliant']);
-    expect(res.rangeEnds?.[0].error).toMatch(/^The tool found no x that meets y = goal\./);
+    expect(res.rangeEnds?.[0].error).toMatch(/ The tool found no x that meets y = goal\./);
     // no failing CHECK anywhere — the cause is the search, so there is no check to name
     expect(bindingCheck(res)).toBeUndefined();
     // the failed range end does not leak error warnings into the base result
@@ -3514,7 +3509,7 @@ describe('operating range — the sized design asked at each range end', () => {
     const res = evaluated(parent, dev);
     const end = res.rangeEnds?.find((e) => e.name === 'T_in=hi');
     expect(end?.verdict?.verdict).toBe('undetermined');
-    expect(end?.error).toMatch(/^block "amp": The tool found no x that meets y = P\./);
+    expect(end?.error).toMatch(/^block "amp": y .* The tool found no x that meets y = P\./);
   });
 
   it('a snapped zero reads amber for EVERY operator — == included', () => {
@@ -3718,7 +3713,7 @@ describe('limitingCheck — the check closest to breaking', () => {
       ),
       dev,
     );
-    expect(res.rangeEnds![0].error).toMatch(/^The tool found no x that meets y = goal\./);
+    expect(res.rangeEnds![0].error).toMatch(/ The tool found no x that meets y = goal\./);
     // The check reads x, which the end's search did not find: it is not evaluated there.
     expect(res.rangeEnds![0].checks[0].status).toBe('na');
     expect(limitingCheck(res)?.id).toBe('ceiling');

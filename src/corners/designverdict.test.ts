@@ -157,8 +157,8 @@ it('an OTA whose supply is too low has no operating point, and the reason names 
   const runs = tablesAt(libraryTable)(doc);
   expect(runs[0].points[0].verdict?.verdict).toBe('no-operating-point');
   const reason = reasonOf(runs[0]);
-  expect(reason).toMatch(/^V\(mir\) = −0\.162 V, but node mir can take only 0 V to 0\.6 V\./);
-  expect(reason).toContain('The source iref in block bias would need less than 0 V across it.');
+  expect(reason).toMatch(/^V\(mir\) −162 mV \/ 0 V, the lowest it can take\./);
+  expect(reason).toContain('Voltage across bias.iref −10.1 mV / 0 V, the lowest it can take.');
 });
 
 describe('a value that is found outside its typed range', () => {

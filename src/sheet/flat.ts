@@ -139,6 +139,13 @@ export function sizedAt(lv: Level): Level {
   return first ? sizedAt(first) : lv;
 }
 
+/** The nodes with a typed voltage that no expression of the sheet reads. Another number for the voltage of such a node
+ *  moves no other typed voltage. */
+export const ownVoltages = ({ levels }: Pick<FlatCircuit, 'levels'>): string[] =>
+  levels.flatMap(({ sheet, written, wire }) =>
+    sheet.doc.voltagesRead?.includes(written) ? [] : [wire],
+  );
+
 /** One sheet of the flat circuit: the top one, or one whose wiring joins it (flattened). */
 export interface FlatSheet {
   readonly at: Level;

@@ -19,6 +19,7 @@
   import { lookOf, wordOf, type ShownVerdict } from './verdict';
   import { disabledWhy } from './disabled';
   import { copyText, download, fileNameOf } from './export';
+  import { symbolHtml } from './labels';
   import {
     asGivenText,
     draftOf,
@@ -238,9 +239,9 @@
         <!-- A name from the sheet is set apart from the words around it, as on the sheet panel,
                so a block called "in" never reads as the English word. -->
         {#each refusal.reasons as r, k (k)}<p>
-            {#each r as seg, j (j)}{#if seg.kind === 'text'}{seg.text}{:else}<code
-                  class:name={seg.kind === 'name'}>{seg.text}</code
-                >{/if}{/each}
+            {#each r as seg, j (j)}{#if seg.kind === 'text'}{seg.text}{:else if seg.kind === 'symbol'}{@html symbolHtml(
+                  seg.text,
+                )}{:else}<code class:name={seg.kind === 'name'}>{seg.text}</code>{/if}{/each}
           </p>{/each}
       </blockquote>
     {/if}

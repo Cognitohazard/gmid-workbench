@@ -486,7 +486,7 @@ group('the text module builds today’s messages from the data', () => {
       dev,
     );
     expect(res.solve?.kind === 'no-solution' && res.solve.message).toMatch(
-      /It is closest at x = 10\sV, where \(y\)\/\(x \+ 1\) is 1\.91\./,
+      /^\(y\)\/\(x \+ 1\) 1\.91\s\/\s50\s−96\s% at x = 10\sV\./,
     );
   });
 
@@ -508,9 +508,7 @@ group('the text module builds today’s messages from the data', () => {
       },
       false,
     );
-    expect(causeMessage(c)).toBe(
-      'The tool found no x that meets q + 0*x = 2. x does not change it. At x = 0, q + 0*x is 1.',
-    );
+    expect(causeMessage(c)).toBe('q + 0*x 1\u00a0/\u00a02\u00a0−50\u00a0%. x does not change it.');
   });
 
   it('a relation that evaluates nowhere in its range', () => {
@@ -621,13 +619,13 @@ group('the texts a reader sees, by the message standard', () => {
     const c = noSolutionCause({ ...tail(), ...read([0, 0.562, 1.75], [0.9, 1.64, 1.75]) }, true);
     expect(textOf(c)).toMatchObject({
       name: 'no solution found (not proved)',
-      lines: [
-        'The tool found no V_tail that meets CM_in = CM_dc.',
-        'It is closest at V_tail = 0.9\u00a0V, where CM_in is 1.64, and CM_dc is 1.75.',
-        'It searched from 0\u00a0V to 0.9\u00a0V, all that node tail can take.',
-        'The tool kept out_share at 0.518 during this search.',
-      ],
+      lines: ['The tool found no V_tail that meets CM_in = CM_dc.'],
     });
+    // The value that was held is in the list behind the line.
+    expect(textOf(c).why!.rows.map((r) => [lineText(r.name), r.value])).toContainEqual([
+      'out_share',
+      '0.518',
+    ]);
   });
 
   it('values that are found together: what stopped the search, and what to type', () => {
@@ -703,7 +701,7 @@ group('the texts a reader sees, by the message standard', () => {
       true,
     );
     expect(textOf(c).lines[0]).toBe(
-      'The tool found no V_tail in block bias that meets CM_in = CM_dc.',
+      'CM_in 1.64\u00a0/\u00a01.75\u00a0−6\u00a0% at V_tail in block bias = 900\u00a0mV.',
     );
   });
 
@@ -723,11 +721,8 @@ group('the texts a reader sees, by the message standard', () => {
     expect(textOf(c)).toMatchObject({
       name: 'no solution in the stated range',
       lines: [
+        'CM_in 1.2\u00a0/\u00a01.75\u00a0−31\u00a0% at V_tail = 500\u00a0mV.',
         'The tool found no V_tail that meets CM_in = CM_dc.',
-        'At V_tail = 0.5\u00a0V, CM_in is 1.2, and CM_dc is 1.75.',
-        'At V_tail = 0.1\u00a0V, CM_in is 0.6, and CM_dc is 1.75.',
-        'It searched from 0.1\u00a0V to 0.5\u00a0V, the range of V_tail in the sheet.',
-        'Widen the range of V_tail.',
       ],
     });
   });
@@ -1598,23 +1593,25 @@ group('the texts the audit of the item data asked for', () => {
       notProof: 'end-not-read',
       endsRead: false,
     };
-    const lines = describe(failed('search', 'x', { kind: 'no-crossing', data: d })).lines;
+    const { lines, searched } = describe(failed('search', 'x', { kind: 'no-crossing', data: d }));
     // A step of 2 mV in a range of 0.9 V is more than a thousandth of it: its own line, with the
     // digits that tell it from the range end.
     expect(lines.some((l) => l.startsWith('Above 0.898\u00a0V,'))).toBe(true);
+    // The bar leaves that part open.
+    expect(searched).toMatchObject({ range: [0, 0.9], open: [[0.898, 0.9]] });
     // A step of less than a thousandth of the range reads as the range end, with no line.
     const tiny: NoCrossingData = {
       ...d,
       ends: [
-        { x: 4.29e-7, lhs: 1, rhs: 2, stepped: 'gives no number' },
+        { x: 4.29e-7, lhs: 1.9, rhs: 2, stepped: 'gives no number' },
         { x: 0.8999, lhs: 1.5, rhs: 2, stepped: 'gives no number' },
       ],
     };
-    const t2 = describe(failed('search', 'x', { kind: 'no-crossing', data: tiny })).lines;
-    expect(t2.some((l) => /^(Above|Below)/.test(l))).toBe(false);
-    expect(t2).toContain('It searched from 0\u00a0V to 0.9\u00a0V, the range of x in the sheet.');
-    for (const l of describe(failed('search', 'x', { kind: 'no-crossing', data: tiny })).segments)
-      expect(standardProblems(l)).toEqual([]);
+    const t2 = describe(failed('search', 'x', { kind: 'no-crossing', data: tiny }));
+    expect(t2.lines.some((l) => /^(Above|Below)/.test(l))).toBe(false);
+    expect(t2.searched).toMatchObject({ range: [0, 0.9], open: [] });
+    expect(lineText(t2.brief!.at!)).toMatch(/^x = 0\sV$/);
+    for (const l of t2.segments) expect(standardProblems(l)).toEqual([]);
   });
 
   it('names an operator that no entry lists, and does not stop', () => {

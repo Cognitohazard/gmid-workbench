@@ -246,7 +246,7 @@ describe('drain effects ignored in some transistors', () => {
     });
     expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     expect(lineText(verdictReason(r.verdict!, r.items)[0]).replaceAll('\u00a0', ' ')).toBe(
-      'With drain effects ignored, V(dm2) = 20.9 mV, but node dm2 can take only 0.109 V to 0.7 V.',
+      'With drain effects ignored, V(vdd) and V_GS of mpd take V(dm2) too low for the circuit.',
     );
     const data = { device: 'm2', quantity: 'vds', asked: 2, held: [0, 1.8] } as const;
     const items = plain.items!.map((i): Item =>
@@ -268,8 +268,8 @@ describe('drain effects ignored in some transistors', () => {
     expect(plain.verdict?.verdict).toBe('undetermined');
     expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     const lines = verdictReason(r.verdict!, r.items);
-    expect(lineText(lines[0])).toBe(
-      'With drain effects ignored, no V(tail) meets V(tail) = V(inp) − V_GS of transistor M1.',
+    expect(lineText(lines[0]).replaceAll('\u00a0', ' ')).toBe(
+      'With drain effects ignored, a higher V(tail) leaves less V_GS for M1, so no value fits.',
     );
     for (const l of lines) expect(standardProblems(l), lineText(l)).toEqual([]);
     // The verdict says what the tool found for the full circuit, so its section doesn't.
@@ -294,7 +294,7 @@ describe('drain effects ignored in some transistors', () => {
     expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     const lines = verdictReason(r.verdict!, r.items);
     expect(lineText(lines[0]).replaceAll('\u00a0', ' ')).toBe(
-      'With drain effects ignored, V(tail) = −16.5 mV, but node tail can take only 0 V to 0.279 V.',
+      'With drain effects ignored, V(inp) and V_GS of M1 take V(tail) too low for the circuit.',
     );
     for (const l of lines) expect(standardProblems(l), lineText(l)).toEqual([]);
   });
