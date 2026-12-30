@@ -388,6 +388,9 @@ after a dot. Each name in the line opens its row.
   `advisory` stands in place of the margin. One that gives no number reads
   `noise not calculated, advisory`. The reasons under `why` leave out each missed check that has a
   row, because the line already leads to it.
+- **A missed check has this form in every place**, which is the line, the table of corners, the copied
+  results and the reasons in the Picker. The value, its limit and its margin stay on one line of the
+  screen.
 - **A check that holds at the design point and fails at a corner** has the corner after its margin,
   for example `✗ gain 22.10 dB / 23.52 dB −15 % at CM_dc = 1.35 V`. The word `advisory` comes after
   the corner.
@@ -2496,13 +2499,13 @@ In the row of a compliant design, the column "What limits it" has up to three pa
 The library targets come last and as a count, because you did not ask for them.
 
 Where the search found no compliant design, the column gives its reason in this order: what ended the
-search, one requirement that fails at the point it reached, then one fix. The advisory targets that
-the point misses follow the reason, those that you typed and then the count of the library targets.
-The end of the search comes first, because the numbers after it
-belong to that point and move when the limit moves. Where no requirement fails, the reason is the
-sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most 220 characters. A
-longer one is cut to one cause and one fix, and ends with "Open the sheet for the full reason." The
-cell shows three lines until you click it.
+search, one requirement that fails at the point it reached, then one fix. For example, the requirement
+reads `gain fails: 35.99 dB / 50 dB −80 %`. The advisory targets that the point misses follow the
+reason, those that you typed and then the count of the library targets. The end of the search comes
+first, because the numbers after it belong to that point and move when the limit moves. Where no
+requirement fails, the reason is the sheet's own, and the margin cell shows a dash. A reason of the
+sheet takes at most 220 characters. A longer one is cut to one cause and one fix, and ends with "Open
+the sheet for the full reason." The cell shows three lines until you click it.
 
 ### Banners and prompts
 

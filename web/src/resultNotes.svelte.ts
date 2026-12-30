@@ -5,8 +5,7 @@
 
 import {
   sameCondition,
-  checkSideText,
-  failsBrief,
+  briefLine,
   lineText,
   nodeVoltageName,
   isFingerProblem,
@@ -318,11 +317,7 @@ export function resultNotes(o: {
       ...(without.length ? [`# ${VERDICT_WORDS['not-calculated']}: ${without.join(', ')}`] : []),
       // Such a number is none of the design, so it is not in the list below.
       ...missed.flatMap(({ ref, fails }) =>
-        fails?.at
-          ? [
-              `# not met: ${lineText(failsBrief(fails, ref, (x) => checkSideText(shownSheet, ref.name, x)))}`,
-            ]
-          : [],
+        fails?.at ? [`# not met: ${lineText(briefLine(o.words.briefIn(ref, fails)))}`] : [],
       ),
       // The text has no row beside a note, so the note names its value.
       ...infoNotes.map((w) => `# note: ${isInRow(w) ? `${w.location}: ` : ''}${noteText(w)}`),
