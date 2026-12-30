@@ -46,10 +46,11 @@ export interface FoundTogether {
  *  of several designs reads the same again. */
 const SEARCHED = new WeakMap<Circuit, Map<string, FoundTogether>>();
 
-/** The unknown of the count that a value to find stands for. */
-function countedAs({ run }: SolveContext, { id, path, p }: Unknown): string {
+/** The unknown of the count that a param stands for. A param without a range is in no search, and it has one too. */
+function countedAs({ run }: SolveContext, id: string): string {
+  const { path, name } = partsOf(`p:${id}`);
   const level = run.circuit.tree.levels.get(path);
-  const node = nodeOfName(p.name);
+  const node = nodeOfName(name);
   return node !== undefined && level ? nodeId(wireAt(level, node)) : `p:${id}`;
 }
 
@@ -77,16 +78,13 @@ function groupOf(ctx: SolveContext, names: readonly string[], later: readonly st
     return all;
   };
   const members = new Map(
-    names.map((name) => {
-      const u = ctx.unknowns.get(name)!;
-      return [countedAs(ctx, u), u] as const;
-    }),
+    names.map((name) => [countedAs(ctx, name), ctx.unknowns.get(name)!] as const),
   );
   const asParams = (of: readonly string[]): string[] => of.map((name) => `p:${name}`);
   const moves = behind([...asParams(names), ...members.keys()]);
   const waits = behind(asParams(later));
   for (const id of moves) waits.delete(id);
-  for (const name of later) waits.add(countedAs(ctx, ctx.unknowns.get(name)!));
+  for (const name of later) waits.add(countedAs(ctx, name));
   return { members, moves, waits };
 }
 

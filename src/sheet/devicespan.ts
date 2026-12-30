@@ -33,11 +33,14 @@ export interface ProofReading {
 }
 
 /** The largest gm/ID that a transistor can have at any voltages [1/V]: q/kT, because its current rises with V_GS at most
- *  as fast as the density of carriers over a barrier. Nothing is known of it where the table states no temperature. */
-const mostGmId = ({ meta }: DeviceTable): number =>
-  meta.temp === undefined || meta.filled?.includes('temp')
-    ? Infinity
-    : 1 / thermalScalars(meta.temp).UT;
+ *  as fast as the density of carriers over a barrier. A device whose table goes above this has another current too, for
+ *  example the one that a floating body switches on, and then nothing limits it. Nor does anything where the table states
+ *  no temperature. */
+const mostGmId = ({ table: { meta }, at }: Device): number => {
+  if (meta.temp === undefined || meta.filled?.includes('temp')) return Infinity;
+  const most = 1 / thermalScalars(meta.temp).UT;
+  return at.mostGmId <= most ? most : Infinity;
+};
 
 /** The voltages at which a table is read. */
 export const VOLTAGES: ReadonlySet<string> = new Set(['vgs', 'vds', 'vsb']);
@@ -305,7 +308,7 @@ export class DeviceSpans {
     this.#heldIn(dev, v);
     const error = at.errorOver(name, v);
     if (error === undefined) {
-      const most = name === 'gm:id' ? mostGmId(dev.table) : Infinity;
+      const most = name === 'gm:id' ? mostGmId(dev) : Infinity;
       return { value: [at.isPositive(name, v) ? 0 : -Infinity, most], slope: [] };
     }
     at.limits(name, v, out);

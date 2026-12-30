@@ -68,6 +68,37 @@ describe('the limits of a table over ranges of its voltages', () => {
     expect(read).toBeGreaterThan(1000);
   });
 
+  it.each(TABLES)('take in the error at each point in them, for %s', (_, table, polarity) => {
+    const { signs } = readAs(polarity, { table, L, isChecked: false })!;
+    const of = lengthTable(table, L, signs);
+    const next = numbersFrom(7);
+    let read = 0;
+    for (let k = 0; k < 600; k++) {
+      const width = 4 ** (-5 * next());
+      // A third of the ranges start at a V_DS of zero.
+      const v = Float64Array.from(
+        of.axes.flatMap(({ values }, a) => {
+          const [lo, hi] = [values[0], values[values.length - 1]];
+          const x = a === 0 && k % 3 === 0 ? lo : lo + (hi - lo) * (1 - width) * next();
+          return [x, x + (hi - lo) * width];
+        }),
+      );
+      const at = [0, 1, 2].flatMap((a) => {
+        const x = v[2 * a] + (v[2 * a + 1] - v[2 * a]) * next();
+        return [x, x];
+      });
+      for (const name of Object.keys(READ)) {
+        const over = of.errorOver(name, v);
+        if (over === undefined) continue;
+        read++;
+        expect(over).toBeGreaterThanOrEqual(
+          of.errorOver(name, Float64Array.from(at))! * (1 - 1e-9),
+        );
+      }
+    }
+    expect(read).toBeGreaterThan(300);
+  });
+
   it.each(TABLES)('hold gm/ID down to a V_DS of zero, for %s', (_, table, polarity) => {
     // gm and the current are both zero there, and their quotient has a limit.
     const { signs } = readAs(polarity, { table, L, isChecked: false })!;

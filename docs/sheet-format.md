@@ -944,7 +944,7 @@ The result is every solution within the ranges. If there are several, the tool c
 
 If no solution is left in your typed ranges, the tool searches the full ranges. If nothing is left there, also with the [table error](#table-error), the design has no operating point. If only that error leaves something, the verdict is borderline. It is undetermined if a transistor then has a V_DS below the first stored one, because the table does not show its error there. The reason names the range of each width that was open.
 
-A solution can also need a transistor outside its table. The tool then counts it as possible, with a gm/ID of at most *q*/*kT*, which is 38.7 per volt at 27 °C. If only such a transistor leaves a solution, the verdict is undetermined. The reason names the voltage that the table does not hold.
+A solution can also need a transistor outside its table. The tool then counts it as possible, with a gm/ID of at most *q*/*kT*, which is 38.7 per volt at 27 °C. If a gm/ID in the table is larger than that, the tool sets no limit. If only such a transistor leaves a solution, the verdict is undetermined. The reason names the voltage that the table does not hold.
 
 **A length among these values.** The tool finds the others together at the stored lengths, and then at lengths between two of them until the equation of the length holds. It finds each length at which the equation changes sign between two of the lengths that it tried. If it finds none, the verdict is undetermined, because a solution can lie between two lengths.
 

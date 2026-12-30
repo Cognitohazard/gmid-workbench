@@ -371,27 +371,40 @@ export class LengthTable {
     if (this.reach(v) !== 'inside' || !this.isPositive(name, v)) return undefined;
     const [d0, d1] = this.#isDiode ? [v[4], v[5]] : [v[0], v[1]];
     if (d0 < firstVdsOf(this.#table)) return undefined;
+    const bend = this.#bend(v);
+    if (!Number.isFinite(bend)) return undefined;
     const curve = name === 'gm:id' ? 'gm/id' : name;
     const errors = tableErrors(this.#table, this.#L, this.#signs);
-    return errors.over(curve, d0, d1, v[2], v[3], v[4], v[5]) + this.#bend(d1, v[3], v[4]);
+    return errors.over(curve, d0, d1, v[2], v[3], v[4], v[5]) + bend;
   }
 
   /** Whether a column is nowhere below zero over some ranges, so that it has a logarithm there. */
   isPositive(name: string, v: Volts3): boolean {
+    return this.#overWhole(name === 'gm:id' ? 'gm/id' : name, v)[0] >= 0;
+  }
+
+  /** The largest gm/ID of the table, or infinity where a point of it has no current. */
+  get mostGmId(): number {
+    return this.whole.#tree('gm/id')?.levels.at(-1)!.high[0] ?? Infinity;
+  }
+
+  /** The bounds of a column that the stored points around some ranges give. */
+  #overWhole(name: string, v: Volts3): Sloping {
     const out = sloping();
     const at = this.#isDiode ? Float64Array.of(v[4], v[5], v[2], v[3], v[4], v[5]) : v;
-    this.whole.#around(name === 'gm:id' ? 'gm/id' : name, at, out);
-    return out[0] >= 0;
+    this.whole.#around(name, at, out);
+    return out;
   }
 
   /** By how much the straight line between two points of V_GS can be above a current that is exponential there: a mean
-   *  of e^x over two points a distance `rise` apart is at most e^(rise²/8) times e to the mean of x. */
-  #bend(vds: number, vsb: number, vgs: number): number {
-    const [D, B, G] = this.axes;
-    const [i, j, k] = [below(D.values, vds), below(B.values, vsb), below(G.values, vgs)];
-    const at = (n: number): number => this.#row('id', i, j, Math.floor(n / ROW))[n % ROW];
-    const rise = at(k) > 0 ? Math.log(at(k + 1) / at(k)) : 0;
-    return (rise * rise) / 8;
+   *  of e^x over two points a distance `rise` apart is at most e^(rise²/8) times e to the mean of x. The logarithm of the
+   *  current rises by at most the largest gm/ID times the distance of the points. */
+  #bend(v: Volts3): number {
+    const G = this.axes[2].values;
+    let step = 0;
+    for (let k = below(G, v[4]); k + 1 < G.length && (k === below(G, v[4]) || G[k] < v[5]); k++)
+      step = Math.max(step, G[k + 1] - G[k]);
+    return (step * this.#overWhole('gm/id', v)[1]) ** 2 / 8;
   }
 
   /** The nearest voltages that the table holds. */

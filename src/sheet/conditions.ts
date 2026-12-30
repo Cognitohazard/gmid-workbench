@@ -103,9 +103,12 @@ export interface ConditionDevice {
  *  as a voltage that is known to 20 µV. */
 const PER_LOG = 0.05;
 
-/** The range of a W [m] and of a drain current [A] that the sheet doesn't limit. */
+/** The range of a W [m] that the sheet doesn't limit. */
 export const WIDTHS: Range = [1e-9, 1];
-const CURRENTS: Range = [1e-16, 10];
+/** The range of a drain current [A] that the sheet doesn't limit. It holds the current of each W in WIDTHS, because a
+ *  proof removes only what lies in it. A table holds currents down to about 1e-26 A, and a transistor that is off carries
+ *  less at a small V_DS. */
+const CURRENTS: Range = [1e-40, 1e6];
 
 /** A coefficient below this part of the largest one of its row is what rounding leaves of zero. */
 const ROUNDING = 1e-9;

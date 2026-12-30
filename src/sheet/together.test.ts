@@ -1,12 +1,14 @@
 // Values of a sheet that depend on one another, found all at once.
 
 import { describe, expect, it } from 'vitest';
+import { withColumns } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
+import { numbersOf } from '../grid/column';
 import { evaluateSheet } from './eval';
 import { linesOfFile } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { linesWithLibrary, table, wholeFile } from './library.fixtures';
-import type { FileSheet } from './file';
+import type { FileParam, FileSheet } from './file';
 import type { SheetResult } from './types';
 
 const run = (sheet: Partial<FileSheet>): SheetResult =>
@@ -62,7 +64,7 @@ describe('a gm that no width can give', () => {
   it.each([
     [8.28e-3, 'compliant'],
     [8.41e-3, 'borderline'],
-    [8.44e-3, 'no-operating-point'],
+    [8.5e-3, 'no-operating-point'],
     [8e-2, 'no-operating-point'],
   ])('at %s S reads %s', (gm, reads) => {
     const res = evaluateSheet(
@@ -73,10 +75,71 @@ describe('a gm that no width can give', () => {
   });
 });
 
+describe('a transistor that is off, with a gate below its table', () => {
+  // The gate of M2 is at ground, and its source is above that. The table starts at a V_GS of 0 V.
+  const real = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0, max: 1.8, step: 0.05 },
+    vsb: { min: 0, max: 1.8, step: 0.1 },
+  });
+  const { quantities } = real.grid;
+  // Its gm/ID goes up to 41.6 /V.
+  const steep = withColumns(real, {
+    gm: Float64Array.from(numbersOf(quantities.get('gm')!), (x) => 1.4 * x),
+  });
+  it.each([
+    ['is undetermined, because the table has no current there', 20e-3, real, 'undetermined'],
+    ['is proved to have none above q/kT', 30e-3, real, 'no-operating-point'],
+    ['is undetermined where the table has a gm/ID above q/kT', 30e-3, steep, 'undetermined'],
+  ])('%s', (_, gm, of, reads) => {
+    const chain = threeInSeries(gm);
+    const res = evaluateSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 't', ...chain },
+        imposed: { ...chain.imposed, i2: 0, i3: 1.8 },
+      }),
+      of,
+    );
+    expect(res.verdict?.verdict).toBe(reads);
+  });
+});
+
 /** A width that the tool finds. */
 const width = (name: string) => ({
   ...{ name, owner: 'choice' as const, unit: 'm', value: 'find' as const },
   range: { min: 1e-7, max: 1e-3 },
+});
+
+describe('a current that only leaks', () => {
+  // The gate of M1 is 0.5 V below its source, so about 0.01 fA passes the three transistors.
+  const leaky = generateEkvDevice({
+    lengths: [1e-6],
+    vgs: { min: -0.6, max: 1.8, step: 0.02 },
+    vds: { min: 0, max: 1.8, step: 0.05 },
+    vsb: { min: 0, max: 1.8, step: 0.1 },
+  });
+  const chainOf = (m2: { W: number } | { gm: number }): SheetResult =>
+    evaluateSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 't' },
+        imposed: { vdd: 1.8, i1: -0.5, i2: 0.9 },
+        transistors: [
+          { ...wired('M1', 'n', 'a i1 gnd gnd'), L: 1e-6, W: 1e-5, region: 'none' },
+          { ...wired('M2', 'n', 'b i2 a gnd'), L: 1e-6, ...m2, region: 'none' },
+          { ...wired('M3', 'n', 'out i2 b gnd'), L: 1e-6, W: 3e-5, region: 'none' },
+        ],
+        elements: [ohms('RL', 'vdd', 'out', 1e4)],
+      }),
+      leaky,
+    );
+
+  it('gives the W that a gm asks for', () => {
+    const sized = chainOf({ W: 1e-5 });
+    expect(sized.values.M1__id).toBeLessThan(1e-16);
+    const { verdict, values } = chainOf({ gm: sized.values.M2__gm });
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.M2__W * 1e6).toBeCloseTo(10, 6);
+  });
 });
 
 describe('widths that depend on one another', () => {
@@ -221,9 +284,9 @@ describe('a transistor below another one, with a resistor as the load', () => {
 });
 
 describe('a gm and a gds that set the width and the gate voltage', () => {
-  const stage = (gds: number): SheetResult =>
+  const stage = (gds: number, W1: FileParam = width('W1')): SheetResult =>
     run({
-      params: [width('W1')],
+      params: [W1],
       imposed: { vdd: 1.5, in: 'find' },
       transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 'W1', region: 'none' }],
       elements: [ohms('RL', 'vdd', 'out', 2e4)],
@@ -236,6 +299,15 @@ describe('a gm and a gds that set the width and the gate voltage', () => {
     expect(values.M1__gm).toBeCloseTo(2e-4, 10);
     expect(values.M1__gds).toBeCloseTo(3e-6, 12);
     expect(values.W1 * 1e6).toBeCloseTo(2.834, 3);
+  });
+
+  it('are found where the width has no range, and the result asks for one', () => {
+    const { values, warnings } = stage(3e-6, { ...width('W1'), range: undefined });
+    expect(values['V(out)']).toBeCloseTo(1.27358, 5);
+    expect(values.W1).toBeUndefined();
+    expect(warnings.map(({ message }) => message)).toContainEqual(
+      expect.stringContaining('W1 has no range to search.'),
+    );
   });
 
   it('prove nothing where the table does not show its error', () => {
