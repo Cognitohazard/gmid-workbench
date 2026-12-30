@@ -548,8 +548,9 @@ export class DeviceSpans {
       if (VOLTAGES.has(q)) at = this.values.value(`d:${dev.path}${q}`, r);
       else if (q === 'gm_id') at = this.column(dev, dev.by?.quantity === q ? 'gm/id' : 'gm:id', r);
       else if (q === 'id_w' && dev.either) at = this.#signedCurrent(dev, r);
-      // The sheet calculates gm from the gm/ID that places the operating point.
-      else if (q === 'gm' && dev.by?.quantity === 'gm_id')
+      // The sheet calculates gm from the gm/ID that places the operating point. What is derived from gm has the one of
+      // the table.
+      else if (name === 'gm' && q === name && dev.by?.quantity === 'gm_id')
         at = product(read('gm_id'), magnitude(read('id')));
       else if (q === 'id')
         at = product(
