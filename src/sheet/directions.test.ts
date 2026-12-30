@@ -104,6 +104,49 @@ describe('the direction of the current of a transistor', () => {
   });
 });
 
+describe('a small current beside a large one', () => {
+  // M2 takes 45 pA from the node a, and 80 mA pass the three resistors. M1 is off, and it leaks less than 4 pA into b.
+  const load = (over: { W: unknown; R3: unknown }, more: object = {}) => ({
+    imposed: { vdd: 1.8, bias: 0 },
+    transistors: [
+      { ...wired('M1', 'n', 'a b b gnd'), L: 5e-7, W: 5e-7, region: 'none' },
+      { ...wired('M2', 'n', 'a bias gnd gnd'), L: 5e-7, W: over.W, region: 'none' },
+    ],
+    elements: [
+      resistor('R1', ['vdd', 'a'], 8),
+      resistor('R2', ['a', 'b'], 9.5),
+      resistor('R3', ['b', 'gnd'], over.R3),
+    ],
+    ...more,
+  });
+  const sized = calculated(load({ W: 5e-6, R3: 5 }));
+  const toFind = load(
+    { W: 'W2', R3: 'R3' },
+    {
+      params: [
+        { name: 'W2', owner: 'choice', value: 'find', unit: 'm', range: { min: 1e-7, max: 1e-3 } },
+        { name: 'R3', owner: 'choice', value: 'find', unit: 'Ohm', range: { min: 1, max: 100 } },
+      ],
+      required: { 'V(a)': sized.values['V(a)'], 'V(b)': sized.values['V(b)'] },
+    },
+  );
+
+  it('flows from the higher node to the lower one', () => {
+    expect(sized.values.M2__id).toBeCloseTo(45e-12, 12);
+    expect(sized.values.M1__id).toBeLessThan(4e-12);
+    // The currents of the resistors leave at most 46 pA for M1, which is less than a billionth of 80 mA.
+    expect(boundsIn(toFind).of('d:M1.id')[1]).toBeLessThan(5e-11);
+    expect(directionsIn(toFind, ['M1', 'M2'])).toEqual([1, 1]);
+  });
+
+  it('gives the width of its transistor', () => {
+    const { verdict, values } = calculated(toFind);
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.W2 / 5e-6).toBeCloseTo(1, 5);
+    expect(values.R3).toBeCloseTo(5, 6);
+  });
+});
+
 describe('a transistor whose current flows against its line', () => {
   const swapped = [
     'The current of transistor M1 flows from node vdd to node out.',
