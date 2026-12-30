@@ -211,10 +211,8 @@ test('a value to find names what sets it', async ({ page }) => {
   await page.keyboard.type('0.9');
   await page.keyboard.press('Enter');
   await expect(field('V(out)')).toHaveValue('900 m');
-  const note = row('imposed.vinn').locator('[data-note]');
-  await expect(note).toHaveText('V(out) sets it');
-  await note.getByRole('button').click();
-  await expect(field('V(out)')).toBeFocused();
+  // A voltage waits for its number, and has the sum that gives it then.
+  await expect(row('imposed.vinn').locator('[data-note]')).toHaveCount(0);
   // It can have no range that it must work over.
   await expect(row('imposed.vinn').getByRole('button', { name: '+ range' })).toHaveCount(0);
 

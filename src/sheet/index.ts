@@ -141,6 +141,7 @@ export {
   type StoredAround,
 } from './lengths';
 export type { HeldNodes, LooseNode, MovedNode } from './loose';
+export type { InputMove, InputMoves } from './limithint';
 export type { TypedMove, WeakValue } from './weak';
 export { CURRENT_ERROR, type Move, type NodeMoves } from '../smallsignal/moves';
 export {

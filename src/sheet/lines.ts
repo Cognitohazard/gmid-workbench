@@ -272,16 +272,33 @@ export interface SizedFrom {
   readonly gates: readonly (NamePlace & { readonly value: number })[];
   /** Each required voltage that holds only at an end of its own operating range, which `param` has. The
    *  gate moves there. */
-  readonly atEnds: readonly {
+  readonly atEnds: readonly (RequiredSides & {
     readonly param: string;
-    /** The sheet that requires it, as a path, and the two sides. */
-    readonly sheet: string;
-    readonly left: string;
-    readonly right: string;
     readonly gate: NamePlace;
-  }[];
+  })[];
   readonly typedReads: readonly TypedRead[];
   readonly kept: readonly KeptNumber[];
+  /** The inputs of the design that it comes from, whose voltages the tool found there (foundInputs), each with the
+   *  statement that gave it its voltage. */
+  readonly inputs: readonly (FoundInput & { readonly by?: RequiredSides })[];
+}
+
+/** Two sides that have to be equal, in the names of a sheet. */
+export interface RequiredSides {
+  /** The path of the sheet. */
+  readonly sheet: string;
+  readonly left: string;
+  readonly right: string;
+}
+
+/** A node whose voltage something outside the circuit gives, and which the tool finds. */
+export interface FoundInput extends NamePlace {
+  /** The node as the flat circuit names it. */
+  readonly wire: string;
+  /** The choice that is this voltage and nothing else, where there is one. */
+  readonly choice?: NamePlace;
+  /** A requirement says that the voltage is the choice. Without it, the voltage is written as the choice. */
+  readonly isRequired?: true;
 }
 
 /** A stated size, current or component that keeps its number of the design point, although it follows from
@@ -329,6 +346,9 @@ export interface LinedSheet {
   /** The nodes that a sheet with this one as a block can connect. The current that enters through a port
    *  is not known here, so the node is not balanced. */
   readonly ports?: readonly string[];
+  /** The nodes that supply the circuit. An empty list says that it has no supply, and without a list the sheet
+   *  doesn't say which they are. */
+  readonly supplies?: readonly string[];
   /** The nodes that a feedback loop outside the sheet holds, each with the port that the loop drives. The
    *  netlist export writes the loop. The calculation of the sizes doesn't read it. */
   readonly feedback?: Readonly<Record<string, string>>;
@@ -455,7 +475,7 @@ const byKey = <T>(map: Readonly<Record<string, T>> | undefined): Record<string, 
 /** The sheet with every list and every map in the order of the names, and the sheets of its blocks too.
  *  What reads it gives the same result for every order of the entries in the file. */
 export function inNameOrder(sheet: LinedSheet): LinedSheet {
-  const { ports, toFind, elements, unsupported } = sheet;
+  const { ports, supplies, toFind, elements, unsupported } = sheet;
   const transistors = byName(sheet.transistors, (t) => t.name).map((t, at) => ({ ...t, at }));
   const blocks = byName(sheet.blocks, (b) => b.name).map((b, i) => ({
     ...b,
@@ -470,6 +490,7 @@ export function inNameOrder(sheet: LinedSheet): LinedSheet {
     transistors,
     blocks,
     ports: ports && byName(ports, String),
+    supplies: supplies && byName(supplies, String),
     elements: elements && byName(elements, (e) => e.name),
     unsupported: unsupported && byName(unsupported, (part) => part.name),
     levels: byKey(sheet.levels),

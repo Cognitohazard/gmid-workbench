@@ -19,6 +19,7 @@
     }
   ],
   "ports": ["in", "vcasc"],
+  "supplies": [],
   "imposed": { "out": null, "in": "find", "vcasc": "find" },
   "required": { "V(x)": "V_x" },
   "transistors": [

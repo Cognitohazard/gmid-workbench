@@ -45,6 +45,7 @@ import {
   type CompliancePoint,
   type Cause,
   type Item,
+  sheetFile,
   type ItemRef,
   type Line,
   type Segment,
@@ -59,6 +60,7 @@ import { describeBinding, type Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
 import { checkAt as checkAtPoint, type FileValues } from './filevalues';
 import { escapeHtml } from './labels';
+import { equationHtml } from './mathml';
 import type { SheetTables } from './sheetTables.svelte';
 import { pointWord } from './verdict';
 import { andWords, capital } from './words';
@@ -243,6 +245,7 @@ export function resultWords(o: {
    *  label, and a value has the name of its row. */
   const labelOf = ({ kind, ref, text }: Line[number]): string | undefined => {
     if (kind === 'text') return undefined;
+    if (kind === 'equation') return equationHtml(sheetFile.withJoinedNames(text));
     if (ref?.kind === 'requirement' && !ref.path.length && text === ref.name) {
       const label = checkLabelOf(shownSheet, ref.name);
       return label === text ? undefined : escapeHtml(label);

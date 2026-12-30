@@ -27,11 +27,13 @@ import { capacitancesIn } from './capacitance';
 import { sidesOf } from './checks';
 import type { CircuitLevel } from './circuit';
 import { REF } from './flat';
-import { FINGER, againstDrawing, statedCurrent } from './lines';
+import { FINGER, againstDrawing, isLine, statedCurrent } from './lines';
+import { add, atomPoly, normalizeSrc, shown, type Poly } from './linear';
 import { idOf, nameInFile, partsOf } from './meaning';
 import type { SheetTree } from './structure';
 import { isOfDrawing, ofChannel, placedBy, type Sized } from './transistor';
 import {
+  GROUND,
   PATH_SEP,
   PROVIDE_SEP,
   isMadeName,
@@ -45,8 +47,9 @@ import {
   type TableRead,
   type Terminal,
 } from './types';
+import { foundInputs } from './supplies';
 import { unitAt } from './units';
-import { STATEMENT_KINDS, capacitanceId } from './voltages';
+import { STATEMENT_KINDS, capacitanceId, nodeId } from './voltages';
 
 /** How a value was calculated, without its name and its number. */
 type How = CalculatedBy & Pick<CalculatedValue, 'parts' | 'fallbacks' | 'flows'>;
@@ -180,6 +183,10 @@ function howOf(pass: Pass, id: string): How | undefined {
   const step = order.givenBy.get(order.cell.get(id) as number);
   if (step?.kind !== 'expression') return undefined;
   const stated = kind === 'node' ? statedVoltage(circuit.tree, name) : undefined;
+  // The list of another node shows what its search made equal.
+  const sum =
+    kind === 'node' && isInput(pass, name) ? voltageSum(pass, id, step.reading) : undefined;
+  if (sum) return sum;
   if (stated) return { kind: 'expression', ...asWritten(pass, stated.path, stated.expr) };
   return byReading(pass, id, step.reading, lawOf(pass, id));
 }
@@ -195,6 +202,68 @@ function statedVoltage(tree: SheetTree, node: string): { expr: string; path: str
   // A value that takes the place of the voltage of a node has brackets around it.
   const expr = src.replace(/(?<![\w.])\(([\w.]+|V\(\w+\))\)/g, '$1');
   return /^\s*([\w.]+|V\(\w+\))\s*$/.test(expr) ? undefined : { expr, path: at.path };
+}
+
+function isInput({ of }: Pass, wire: string): boolean {
+  const { at } = of.circuit.top;
+  return !isLine(at) && foundInputs(at).some((input) => input.wire === wire);
+}
+
+type SumOfVoltages = Pick<Extract<How, { kind: 'law' }>, 'equation' | 'parts'>;
+
+/** The sum of voltages that gives the voltage of a node, or of the choice that is this voltage. Undefined where
+ *  Kirchhoff's voltage law gives none, such as for a voltage that a requirement sets. */
+export function sumOf(pass: Pass, id: string): SumOfVoltages | undefined {
+  const { order } = pass.of;
+  const { ids } = indexOf(order);
+  const isOf = (node: string): boolean => {
+    const step = order.givenBy.get(order.cell.get(node) as number);
+    return step?.kind === 'expression' && aloneIn(order, step.reading) === id;
+  };
+  const node =
+    partsOf(id).kind === 'node' ? id : ids.find((x) => partsOf(x).kind === 'node' && isOf(x));
+  const step = node === undefined ? undefined : order.givenBy.get(order.cell.get(node) as number);
+  if (node === undefined || step?.kind !== 'expression') return undefined;
+  const how = voltageSum(pass, node, step.reading) ?? howOf(pass, node);
+  return how?.kind === 'law' && how.law === 'KVL' ? how : undefined;
+}
+
+/** The unknown whose value a reading has as it is. */
+export function aloneIn(order: Order, { names: [first], src, cells }: Reading): string | undefined {
+  const cell = src.trim() === first ? cells.get(first) : undefined;
+  return cell === undefined ? undefined : indexOf(order).ids[cell];
+}
+
+/** A voltage that a search found, as the sum that Kirchhoff's voltage law gives there: `M2.vgs + V(x)` for the gate
+ *  of a cascode. Undefined where the search meets something else. */
+function voltageSum(pass: Pass, id: string, reading: Reading): How | undefined {
+  const { order } = pass.of;
+  const { ids } = indexOf(order);
+  const by = aloneIn(order, reading);
+  const sides = by?.startsWith('p:') ? order.sides.get(by.slice(2)) : undefined;
+  if (by === undefined || !sides || sides.calculated || lawOf(pass, by)?.law !== 'KVL')
+    return undefined;
+  const formOf = ({ src, cells }: Reading): Poly =>
+    normalizeSrc(src, (name) => {
+      const at = cells.get(name);
+      return at === undefined ? undefined : atomPoly(ids[at]);
+    });
+  const form = add(formOf(sides.lhs), formOf(sides.rhs), -1);
+  const own = form.get(id);
+  if (!own || ![...form.keys()].every((x) => x === '' || order.cell.has(x))) return undefined;
+  const of = (one: string): CalculatedPart => partOf(pass, one);
+  // What rises with the voltage comes first, and a V_GS before the node that it stands on.
+  const terms = [...form]
+    .filter(([x]) => x !== id && x !== nodeId(GROUND))
+    .map(([x, c]) => ({ x, by: -c / own, isNode: x === '' || partsOf(x).kind === 'node' }))
+    .sort((a, b) => Number(a.by < 0) - Number(b.by < 0) || Number(a.isNode) - Number(b.isNode));
+  const equation = terms.map(({ x, by }, i) => {
+    const size = Math.abs(by);
+    const term = x === '' ? shown(size) : `${size === 1 ? '' : `${shown(size)}*`}${of(x).name}`;
+    return `${by < 0 ? (i ? ' - ' : '-') : i ? ' + ' : ''}${term}`;
+  });
+  const parts = terms.flatMap(({ x }) => (x === '' ? [] : [of(x)]));
+  return { kind: 'law', ...KVL, equation: equation.join('') || '0', parts };
 }
 
 /** An expression in the words of the sheet at `path`, with its parts. */
@@ -218,12 +287,8 @@ function byReading(
   kind: 'expression' | 'size' = 'expression',
 ): How | undefined {
   if (reading.literal !== undefined && !law) return undefined;
-  const [first] = reading.names;
-  const alone = reading.src.trim() === first ? reading.cells.get(first) : undefined;
-  if (alone !== undefined) {
-    const by = indexOf(pass.of.order).ids[alone];
-    if (nameInFile(by) === nameInFile(id)) return howOf(pass, by);
-  }
+  const by = aloneIn(pass.of.order, reading);
+  if (by !== undefined && nameInFile(by) === nameInFile(id)) return howOf(pass, by);
   const { equation, parts } = equationOf(pass, reading);
   return { ...(law ? { kind: 'law', ...law } : { kind }), equation, parts };
 }

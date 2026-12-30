@@ -24,6 +24,7 @@
     { "name": "L_p", "label": "L of p", "owner": "choice", "unit": "m" }
   ],
   "ports": ["gn", "gp"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "gp": "find" },
   "required": { "V(out)": null },
   "feedback": { "out": "gn" },

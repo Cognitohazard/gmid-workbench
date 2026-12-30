@@ -133,7 +133,7 @@ describe('sizeDevice (bind-any-2)', () => {
     const res = sizeDevice({ table, L, gm_id: 15, id: 1e-6 });
     expect(res.ceiling).toBeGreaterThan(25);
     expect(res.ceiling).toBeLessThan(31);
-    // A gm/id above the ceiling is out of the slice range; lookupByGmId rejects it.
+    // A gm/id above the ceiling is out of the slice range, so it is refused.
     expect(() => sizeDevice({ table, L, gm_id: res.ceiling + 5, id: 1e-6 })).toThrow(
       /out of range/,
     );

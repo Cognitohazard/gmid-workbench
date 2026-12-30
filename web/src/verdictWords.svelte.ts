@@ -4,6 +4,8 @@
 // Call once during component init (it registers $effect).
 
 import {
+  addressOf,
+  limitText,
   sameCondition,
   lengthText,
   claimLines,
@@ -374,6 +376,15 @@ export function verdictWords(o: {
       rest: marked(lines.slice(n), home, '1'),
     };
   });
+  /** What moves an input towards its limit, where the line names that input. */
+  const limitHint = $derived.by((): Line | undefined => {
+    const [line] = verdictParts.lead;
+    if (!line || !homeRun || isComparing) return undefined;
+    const names = line.flatMap((part) => (part.kind === 'name' ? [addressOf(part.text)] : []));
+    const { inputs = [] } = o.calculation.errors.at({ key: homeRun.key }) ?? {};
+    const moves = inputs.find(({ name }) => names[0] === addressOf(name));
+    return moves && limitText(moves);
+  });
   /** The requirement that is closest to its limit, and the least headroom, over every corner
    *  measured. The line gives them where nothing is missed. */
   const tightest = $derived(agg.tightest);
@@ -475,6 +486,9 @@ export function verdictWords(o: {
     },
     get verdictParts() {
       return verdictParts;
+    },
+    get limitHint() {
+      return limitHint;
     },
     get tightest() {
       return tightest;

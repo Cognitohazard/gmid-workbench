@@ -64,6 +64,7 @@
     }
   ],
   "ports": ["x"],
+  "supplies": [],
   "imposed": { "out": "V_out_dc" },
   "required": { "beta": "Cf/(Cf + Cs + in.cgg)" },
   "transistors": [

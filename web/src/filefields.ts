@@ -46,6 +46,10 @@ export function oneEndOf({ min, max }: RangeView): 'min' | 'max' | undefined {
   return isNone(max) ? 'min' : 'max';
 }
 
+/** The only end that the range of a quantity of a transistor has. The screen writes it as a limit, such as "at least 12". */
+export const limitEnd = ({ path, range }: FieldView): 'min' | 'max' | undefined =>
+  path[0] === 'transistors' && range ? oneEndOf(range) : undefined;
+
 export interface FieldView {
   readonly path: Path;
   readonly id: string;
@@ -67,6 +71,8 @@ export interface FieldView {
   readonly param?: string;
   /** Between which values the tool looks for one that it finds. */
   readonly range?: RangeView;
+  /** Where that range is, for a value that the tool finds. */
+  readonly rangePath?: Path;
 }
 
 /** A field that is left to set or to correct. Items of one quantity stand together in the line under
@@ -128,12 +134,14 @@ export class Fields {
   private readonly file: FileSheet;
 
   /** `unitOf` gives the unit of a result, or undefined where it is not known. `withoutPrefix` holds the ids
-   *  of the numbers that only lack their prefix. Each keeps its digits as typed, "0.5" and not "500 mm". */
+   *  of the numbers that only lack their prefix. Each keeps its digits as typed, "0.5" and not "500 mm".
+   *  `opened` holds the ids of the ranges that the designer opened. */
   constructor(
     private readonly pair: Pair,
     missing: readonly Place[] = [],
     private readonly unitOf: (name: string) => string | undefined = () => undefined,
     private readonly withoutPrefix: ReadonlySet<string> = new Set(),
+    private readonly opened: ReadonlySet<string> = new Set(),
   ) {
     this.file = sheetFile.filled(pair);
     this.missing = new Set(missing.map((place) => idAt(this.file, place)));
@@ -203,11 +211,13 @@ export class Fields {
       found: state === 'find' ? this.nameAt(path, definition) : undefined,
       param: state === 'find' ? statedAt(this.pair, path).name : undefined,
       range: undefined as FieldView['range'],
+      rangePath: range,
     };
     this.shown.set(view.id, view);
     // The two ends come after the field, as on the screen.
     const hasEnd = (key: string): boolean => this.saidAt([...range!, key]) !== undefined;
-    if (range && (isMissing || hasEnd('min') || hasEnd('max')))
+    const isOpened = range !== undefined && this.opened.has(idOf(range));
+    if (range && (isMissing || isOpened || hasEnd('min') || hasEnd('max')))
       view.range = this.rangeAt(param ?? path, labelHtml, isMissing);
     if (missing !== path) this.show(missing, view);
     if (isNumber) this.show(value, view, isOwn);

@@ -32,7 +32,7 @@ import { add, atomPoly, constantOf, constPoly, rankOf, replaced, scale, type Pol
 import { unionFind } from './nodes';
 import type { SizedCircuit } from './onepoint';
 import { decomposeGraph } from './graph';
-import { followersOf, pulledUp } from './sources';
+import { followersOf, pulledPast } from './sources';
 import { nodesOn, GROUND, type DeviceNodes } from './types';
 
 /** The voltage of a node at an operating point, with the narrow range that holds it. */
@@ -390,7 +390,7 @@ function put(lines: readonly Poly[], forms: Map<string, Poly>): void {
  *
  * `open` has the nodes that can lie outside it all the same. A source without a value can take a node there, and so
  * can a part whose currents are not known, because it can be a source too. A current source of the test bench can do
- * so where the sheet has no supply. The other nodes that currents join to such a node can follow it. `isAbove` says
+ * so where the sheet doesn't name its supplies. The other nodes that currents join to such a node can follow it. `isAbove` says
  * that one of them can be above the range because the sheet does not give the voltage of a supply.
  */
 function sourceRange(
@@ -414,15 +414,20 @@ function sourceRange(
     (sum, { at, volts }) => sum + (voltsAt(at) === undefined ? Math.abs(volts) : 0),
     0,
   );
+  const voltageAt = (w: string): number | undefined => rangeAt(w)?.[0];
   const above = [
     ...[...rules].flatMap(([w, { rule }]) =>
       (rule === 'fed' || held.has(w)) && !rangeAt(w) ? [w] : [],
     ),
-    ...pulledUp(flat, currentOf, (w) => rangeAt(w)?.[0]),
+    ...pulledPast('up', flat, currentOf, voltageAt),
   ];
   const open = followersOf(
     flat,
-    [...above, ...flat.unsupported.flatMap(({ currentAt }) => currentAt)],
+    [
+      ...above,
+      ...pulledPast('down', flat, currentOf, voltageAt),
+      ...flat.unsupported.flatMap(({ currentAt }) => currentAt),
+    ],
     (w) => voltsAt(w) !== undefined,
   );
   return {

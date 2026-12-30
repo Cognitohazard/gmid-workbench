@@ -5,7 +5,6 @@
 
 import { quantitiesIn, widthInvariant } from '../derive';
 import { FINGERS } from '../namespace';
-import { isSupply } from '@gmid/circuit-drawing';
 import { nodeOfName } from '../expr';
 import { capacitanceOn } from '../smallsignal/terms';
 import type { NetlistAbout } from '../types';
@@ -19,6 +18,7 @@ import {
   portsOf,
   statedAt,
   statesWiring,
+  supplyTest,
   transistorsOf,
   voltagesJoined,
   wireAt,
@@ -295,6 +295,14 @@ export class Relations {
     return id;
   }
 
+  /** The value to find that an expression is a name of, through the sheets around it. */
+  openBy(said: Pick<Said, 'expr' | 'binds'>): string | undefined {
+    const id = this.namedBy(said);
+    const last = id === undefined ? said : this.given.get(id)?.said?.[0];
+    const by = [id, last?.binds[last.expr.trim()]];
+    return this.open.find((one) => by.includes(one.id))?.id;
+  }
+
   /** Each value and equation with what gives it, by its id. */
   private get given(): ReadonlyMap<string, Relation> {
     return (this.givenBy ??= new Map(this.algebra.map((r) => [r.id, r])));
@@ -508,6 +516,7 @@ export class Relations {
     this.unsupported = flat.unsupported;
     for (const { voltageAt } of flat.unsupported) for (const w of voltageAt) this.byMistake.add(w);
     const transistors = transistorsOf(flat);
+    const isSupply = supplyTest(flat);
     /** Whether something outside gives the voltage of a node with a part: a source holds it, or it is a
      *  supply of the transistors or a port with no drain on it, and not the output of a source follower. A
      *  part that is left out can be the supply itself, so only a source gives the voltage there. */
@@ -521,7 +530,7 @@ export class Relations {
       isHeld(w) ||
       (!isFollowed(w) &&
         !this.byMistake.has(w) &&
-        (isSupply(w, transistors) ||
+        (isSupply(w) ||
           (portsOf(flat.sheets[0]).includes(w) &&
             !currents.some((c) => 'device' in c && c.device.on.d === w))));
     for (const [w, { currents, rule, together = currents }] of nodeRules(flat, () => 1)) {
@@ -697,7 +706,7 @@ export class Relations {
   /** Finds the nodes that a capacitor joins to a signal. One to ground or to a supply only keeps a bias
    *  voltage quiet, so its node still needs a source. */
   private couplings(flat: FlatCircuit): void {
-    const transistors = transistorsOf(flat);
+    const isSupply = supplyTest(flat);
     const capacitors = [
       ...flat.elements.flatMap(({ element, from, to }) =>
         element.kind === 'C' ? [[from, to]] : [],
@@ -706,8 +715,8 @@ export class Relations {
       ...flat.unsupported.flatMap((x) => (x.leftOut === 'capacitor' ? [x.nodes] : [])),
     ];
     for (const [from, to] of capacitors) {
-      if (!isSupply(to, transistors)) this.coupled.add(from);
-      if (!isSupply(from, transistors)) this.coupled.add(to);
+      if (!isSupply(to)) this.coupled.add(from);
+      if (!isSupply(from)) this.coupled.add(to);
     }
   }
 

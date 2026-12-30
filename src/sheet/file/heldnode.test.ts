@@ -87,14 +87,17 @@ describe('a node that is held at an expression', () => {
     expect(slow.values.V_out).toBeGreaterThan(typical.values.V_out + 0.01);
   });
 
-  it('limits nothing where its value depends on a search', () => {
+  it('can be anywhere that the table reaches where its value is found and no supply is named', () => {
     const { vdd: _, ...imposed } = widlar('V_out').imposed!;
     const file = {
       ...widlar('V_out', [typed('V_out', 'M1.vgs + 0.1')]),
       ports: ['vdd'],
       imposed,
     };
-    expect(reason(run(file))[0]).toMatch(/V\(src\) has no range to search/);
+    const { values, verdict, ranges } = run(file);
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values['V(out)']).toBeCloseTo(values.M1__vgs + 0.1, 9);
+    expect(ranges).toMatchObject([{ param: 'V(src)', range: [0, 1.5] }]);
   });
 
   it('proves nothing by less than the error of the table that gives its value', () => {

@@ -79,6 +79,7 @@
       "note": "the number of standard deviations of the random error that the current error has to hold; when the check passes at 3, at least 99.7% of the mirrors are within the target"
     }
   ],
+  "supplies": ["vdd"],
   "imposed": { "out": null, "vdd": "VDD" },
   "blocks": [
     {

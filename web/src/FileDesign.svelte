@@ -18,6 +18,7 @@
   import Equations from './Equations.svelte';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
+  import FieldNote from './FieldNote.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
@@ -25,15 +26,8 @@
   import { GM_ID } from './dashboard';
   import type { DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
-  import {
-    idOf,
-    nodeRowId,
-    oneEndOf,
-    type FieldView,
-    type Message,
-    type RangeView,
-  } from './filefields';
-  import { inWords, passedHtml } from './fileitems';
+  import { idOf, limitEnd, nodeRowId, oneEndOf, type FieldView, type Message } from './filefields';
+  import { passedHtml } from './fileitems';
   import {
     ELEMENT_WORDS,
     hasList,
@@ -41,7 +35,6 @@
     markOf,
     type FieldOffer,
     type FileRows,
-    type Note,
     type TransistorRow,
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
@@ -64,6 +57,7 @@
     transistorFields,
   } from './partforms';
   import QuantityPicker from './QuantityPicker.svelte';
+  import RangeFields from './RangeFields.svelte';
   import Requirements from './Requirements.svelte';
   import type { OtherFit } from './otherfits';
   import { nameIn, quantityOptions, type UsualOf } from './quantities';
@@ -398,10 +392,10 @@
     hint?: string;
     hasUnit?: boolean;
     size?: 'short';
+    aboutHtml?: string;
     onType?: (text: string) => string | undefined;
   } = {},
 )}
-  {@const note = rows.notes.get(view.id)}
   {@const found = values.foundFor(view)}
   <span class="fieldcell"
     ><span class="fieldbox"
@@ -422,31 +416,19 @@
         }}
       />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span
         >{/if}<ErrorMark mark={found?.mark} about={htmlPlain(view.labelHtml)} /></span
-    >{#if view.range && oneEndOf(view.range)}<!-- The note stands beside the limit. -->{:else if note}{@render noteUnder(
-        note,
-      )}{:else if view.param !== undefined}{@render searched?.(
-        view.param,
-        view.labelHtml,
-      )}{/if}</span
+    >{#if !limitEnd(view)}<FieldNote
+        {view}
+        note={rows.notes.get(view.id)}
+        giver={values.giverOf(view)}
+        aboutHtml={options.aboutHtml}
+        {onGo}
+        >{#if view.param !== undefined}{@render searched?.(
+            view.param,
+            view.labelHtml,
+          )}{/if}</FieldNote
+      >{/if}</span
   >
 {/snippet}
-
-{#snippet noteUnder({ by, says }: Note)}<span class="note" data-note
-    >{#if by}<button type="button" class="link" onclick={() => onGo(by.to)}
-        >{@html inWords(by)}</button
-      >{/if}{by ? ' ' : ''}{says}</span
-  >{/snippet}
-
-<!-- The range of a value that the tool finds or that the rest of the sheet sets. A limit on one side has one field. -->
-{#snippet rangeOf(range: RangeView, hasUnit = true)}{@const end = oneEndOf(range)}{#if end}{end ===
-    'min'
-      ? 'at least'
-      : 'at most'}
-    {@render field(range[end], { hasUnit: false })}{:else}between {@render field(range.min, {
-      hasUnit: false,
-    })} and
-    {@render field(range.max, { hasUnit: false })}{/if}
-  {#if hasUnit}<span class="unit">{range.min.unit}</span>{/if}{/snippet}
 
 <!-- A name goes into the line that has the cursor. Without one, a click opens the form of what has this
      name. `inLine` is the name as an expression writes it. -->
@@ -612,17 +594,20 @@
     {/each}
     {#if row.finger?.field}{@render below(row.finger.field.id)}{/if}
     {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
-    {#each row.setBy as { quantity, field: view } (view.id)}{@render under(
-        view,
-        true,
-        quantity !== GM_ID,
-      )}{/each}
+    {#each row.setBy as { field: view } (view.id)}{@render under(view, true)}{/each}
     {#each row.limits as { quantity, range } (quantity)}<div
         class="below between underfield"
         data-range
       >
         <span>{@html nameOf(row, quantity)}</span>
-        {@render rangeOf(range, quantity !== GM_ID)}
+        <RangeFields
+          {host}
+          {range}
+          end={oneEndOf(range)}
+          miss={values.missOf({ found: `${row.name}.${quantity}` })}
+          hasUnit={quantity !== GM_ID}
+          {field}
+        />
       </div>
       {@render below(range.min.id)}{@render below(range.max.id)}{/each}
     {#if row.width?.factor}{@render under(row.width.factor, true)}{/if}
@@ -755,13 +740,24 @@
       <HintLine hint={own} {onFeedback} onInPlace={(typed) => typeInPlace(own, typed)} />
     </div>{/if}{/snippet}
 
-<!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
-{#snippet under(view: FieldView, isUnderField = false, hasUnit = true)}
+<!-- Under the row of a field: its range, whose empty ends mean `ends`, and its message. What gives the value stands
+     beside a limit. -->
+{#snippet under(view: FieldView, isUnderField = false, ends: readonly string[] = [])}
   {@const { id, range, param } = view}
-  {#if range}{@const note = oneEndOf(range) && rows.notes.get(id)}
-    <div class="below between" class:underfield={isUnderField} data-range>
-      {#if note}{@render noteUnder(note)} ·{/if}
-      {@render rangeOf(range, hasUnit)}
+  {@const end = limitEnd(view)}
+  {@const note = end && rows.notes.get(id)}
+  {#if range}<div class="below between" class:underfield={isUnderField} data-range>
+      {#if note}<FieldNote {view} {note} {onGo} /> ·{/if}
+      <RangeFields
+        {host}
+        {range}
+        {end}
+        miss={values.missOf(view)}
+        {ends}
+        hasUnit={view.path.at(-1) !== GM_ID}
+        {field}
+        onFocusOpener={(to) => element('data-opens', to)?.focus()}
+      />
     </div>{/if}
   {#if param !== undefined}{@render foundHint(param, isUnderField)}{/if}
   {@render below(id)}
@@ -980,6 +976,7 @@
         <OutsideRows
           {host}
           {rows}
+          {values}
           {reach}
           {nodes}
           {editing}
@@ -1492,20 +1489,10 @@
     margin-right: var(--s-3);
     white-space: nowrap;
   }
-  .param .note {
-    white-space: normal;
-  }
   .fieldcell {
     display: inline-flex;
     flex-direction: column;
     align-items: flex-start;
-  }
-  .note {
-    font: var(--t-note);
-    color: var(--muted);
-  }
-  .note .link {
-    font: inherit;
   }
   .between {
     display: flex;

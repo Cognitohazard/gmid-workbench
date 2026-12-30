@@ -103,12 +103,15 @@ export function calculatedList(c: CalculatedValue, head: ListHead, words: ListWo
   const isOf = ({ name }: CalculatedPart): boolean =>
     !name.includes('.') || name.slice(0, name.lastIndexOf('.')) === of;
   const ownName = ofTransistor(parts.every(isOf) ? of : undefined);
+  // The voltage of a node leads back to what gives each part of its sum.
+  const isOfNode = c.kind === 'law' && c.law === 'KVL' && nodeOfName(c.name) !== undefined;
   const rows = parts.map((p) => {
     // A size has no other place that says where the table was read for it.
-    const how = c.kind === 'size' ? words.howOf(p.name) : undefined;
+    const how = c.kind === 'size' || isOfNode ? words.howOf(p.name) : undefined;
+    const source = isOfNode && !how ? 'typed' : sourceHtml(how, words, ownName);
     return [
       nameHtml(ownName(p.name)),
-      p.expr === undefined ? sourceHtml(how, words, ownName) : shortHtml(p.expr),
+      p.expr === undefined ? source : shortHtml(p.expr),
       p.value === undefined ? '' : (how?.fallbacks?.length ? APPROX : '') + words.numberOf(p),
     ];
   });
@@ -203,10 +206,19 @@ function sourceHtml(
     case 'law':
     case 'search':
       if (how.law === 'KCL') return kclHtml(how.node);
-      return how.kind === 'law' ? shortHtml(ownName(how.equation)) : '';
+      return how.kind === 'law' ? shortHtml(ownName(how.equation)) : sideHtml(how, ownName);
     default:
       return shortHtml(ownName(how.equation));
   }
+}
+
+/** What a search made equal to the value itself. Empty where it looked for something else. */
+function sideHtml(
+  { name, sides }: CalculatedValue & { readonly kind: 'search' },
+  ownName: (text: string) => string,
+): string {
+  const other = sides.find((_, i) => sides[1 - i].expr.trim() === name);
+  return other ? shortHtml(ownName(other.expr)) : '';
 }
 
 /** The most characters of an expression that stands typeset among the words of a row. */

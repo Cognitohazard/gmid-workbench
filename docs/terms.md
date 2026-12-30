@@ -559,6 +559,13 @@ anything is calculated. Each unknown needs one statement that sets it, or one se
 The screen counts what is missing as [left to set](#left-to-set). See
 [The check before the calculation](sheet-format.md#the-check-before-the-calculation).
 
+## Supply
+
+A supply is a node that delivers the current of a circuit, or takes it back below ground. The sheet names its
+supplies in `supplies`. They limit each input voltage that the tool finds, and the goal counts their
+current. See [The supplies](sheet-format.md#the-supplies-supplies) and
+[The limit of an input](sheet-format.md#the-limit-of-an-input).
+
 ## Sweep
 
 In a table, a sweep is an axis column with two or more values. In a sheet, a sweep calculates the

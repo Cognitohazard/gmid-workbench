@@ -28,7 +28,7 @@ import { evaluate, readsSome, type SolveContext, type Unknown } from './solvecon
 import type { Range } from './span';
 import { statedCircuit } from './statedcircuit';
 import type { NoPointData } from './states';
-import { blockPath } from './types';
+import { blockPath, type Limits } from './types';
 import { nodeId } from './voltages';
 
 /** A node voltage is narrow at 20 µV, and a W at the same part of its logarithm (conditions.ts). The search stops at
@@ -103,7 +103,16 @@ export interface SearchRanges {
   readonly of: (u: Unknown) => Range;
   /** The typed ranges of the params that are calculated from the ones to find, where they count too. */
   readonly calculated?: ReadonlyMap<string, Range>;
+  /** Other unknowns of the count that have to be in a range at the same time. Without an end, the range goes on as far
+   *  as the tables. */
+  readonly also?: ReadonlyMap<string, Limits>;
 }
+
+/** The values that the designer accepts for the params `names` and for what is calculated from them. */
+export const acceptedWith = (ctx: SolveContext, names: readonly string[]): SearchRanges => ({
+  of: ({ lo, hi }) => [lo, hi],
+  calculated: typedWith(ctx, names),
+});
 
 /** The typed ranges of the params that are calculated from the params `names`, by the unknown of the count. */
 export function typedWith(ctx: SolveContext, names: readonly string[]): ReadonlyMap<string, Range> {
@@ -214,27 +223,34 @@ const MANY = 64;
  *
  * Everything that a table gave is open again here, with its error. So the voltages that were found before are among
  * the values to find. The direction of a current counts only where the typed values show it. Empty where a param is no
- * node voltage, because only its typed range was tried.
+ * node voltage, because only its typed range was tried. With `ranges`, it is the same about these ranges.
  */
 export function noneTogether(
   ctx: SolveContext,
   names: readonly string[],
   later: readonly string[],
+  ranges?: SearchRanges,
 ): Pick<NoPointData, 'direction' | 'outside' | 'untried' | 'widths'> {
   const { circuit } = ctx.run;
   const { members, waits } = groupOf(ctx, names, later);
-  if ([...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
+  if (!ranges && [...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
   const { isSized, isOpenAt, range } = statedCircuit(circuit);
   const past = pastSources(circuit);
   const bounds = boundsIn(circuit);
   const problemWith = (hasOutside: boolean, hasError = true) =>
-    conditionsOf(circuit, [...members.keys()], {
+    conditionsOf(circuit, [...members.keys(), ...(ranges?.also?.keys() ?? [])], {
       numberOf: (id) => {
         const [least, most] = bounds.of(id);
         return least === most ? least : undefined;
       },
       isOut: (id) => waits.has(id),
-      rangeOf: (id) => (members.has(id) ? range : undefined),
+      rangeOf: (id) => {
+        const u = members.get(id);
+        const also = ranges?.also?.get(id);
+        if (also) return [also.min ?? range[0] - past, also.max ?? range[1] + past];
+        if (ranges) return u ? ranges.of(u) : ranges.calculated?.get(id);
+        return u && (u.beyond ?? range);
+      },
       nodeRange: (isGate) => (isGate ? [range[0] - past, range[1] + past] : range),
       currentIn: bounds.of,
       proof: { hasOutside, hasError },
@@ -269,6 +285,8 @@ export function noneTogether(
       const asTheyAre = problemWith(true, false);
       if ('why' in asTheyAre) return undefined;
       const now = partsLeft(asTheyAre.problem, PROOF, MANY);
+      // A value that was searched for alone can have another solution, which gives a voltage inside.
+      if (ranges?.also && now.parts.length && !isAtEnd(ctx, ranges.also)) return undefined;
       outside = outsideAt(devices, now.parts);
       const turned = turnedIn(devices, now.parts);
       if (turned !== undefined) untried = { kind: 'turned', ...turnedAt(circuit.tree, turned) };
@@ -288,6 +306,15 @@ export function noneTogether(
     return kind === 'device' && name === 'W' ? [blockPath(path)] : [];
   });
   return { direction, ...(widths.length ? { widths: { devices: widths, range: WIDTHS } } : {}) };
+}
+
+/** Whether each of some unknowns is so close to an end of its range that a proof still holds it for one inside. */
+function isAtEnd(ctx: SolveContext, ranges: ReadonlyMap<string, Limits>): boolean {
+  const { values, of } = evaluate(ctx);
+  return [...ranges].every(([id, { min = -Infinity, max = Infinity }]) => {
+    const x = values[of.order.cell.get(id)!] ?? NaN;
+    return Math.min(Math.abs(x - min), Math.abs(x - max)) < 2 * PROOF.narrow;
+  });
 }
 
 /** That each of the `places` reaches below the first stored V_DS of a transistor, where its table does not show its

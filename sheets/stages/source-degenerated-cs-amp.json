@@ -33,6 +33,7 @@
     }
   ],
   "ports": ["in"],
+  "supplies": [],
   "imposed": { "out": null, "in": "find" },
   "transistors": [
     {

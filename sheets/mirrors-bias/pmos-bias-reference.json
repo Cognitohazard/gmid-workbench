@@ -13,6 +13,7 @@
     }
   ],
   "ports": ["vdd", "vb"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD" },
   "transistors": [{ "name": "ref", "label": "Reference diode", "type": "p", "d": "vb", "g": "vb", "s": "vdd", "b": "vdd" }],
   "elements": [{ "name": "iref", "kind": "I", "between": ["vb", "gnd"], "value": "I_ref" }],

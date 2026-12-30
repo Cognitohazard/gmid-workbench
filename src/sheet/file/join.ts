@@ -73,6 +73,8 @@ interface Asked {
   readonly path: EntryPath;
   readonly prefix: string;
   readonly toFind: boolean;
+  /** Whether it gives a range and no value. */
+  readonly hasRangeAlone?: boolean;
 }
 
 /** An entry whose block has no sheet in the file. The reader says so for the block. */
@@ -213,7 +215,11 @@ export function join(
 
     const [list, i, key] = to.path;
     const held = at(sheet, to.path);
-    if (typeof held === 'string' || (list === 'checks' && held !== undefined)) return tied(held);
+    // The design can state the range of a voltage that the sheet leaves to find, so it has a value of its own then.
+    const isFoundNode =
+      list === 'imposed' && held === FIND && (asked.toFind || asked.hasRangeAlone);
+    if (!isFoundNode && (typeof held === 'string' || (list === 'checks' && held !== undefined)))
+      return tied(held);
     if (list === 'params') return sheet.params[Number(i)];
     if (list === FINGER) {
       sheet.Wf = nameAt(address);
@@ -224,6 +230,7 @@ export function join(
     const isQuantity = entryOf(sheet, 'part', name)?.[0] === 'transistors';
     const field = isQuantity ? quantityField(name, quantity) : fieldAt(sheet, to.path)!;
     const param = make(level, address, field, asked);
+    if (isFoundNode) param.value = FIND;
     if (list === 'imposed') sheet.imposed[String(i)] = param.name;
     else if (list === 'required') sheet.required[String(i)] = param.name;
     else (at(sheet, [list, i]) as Record<string, unknown>)[String(key)] = param.name;
@@ -336,7 +343,12 @@ export function join(
         `${wordsOf(address)} has no number to hold. ${unused('mark for it')}`,
         'warning',
       );
-    const asked = { path: place.path, prefix: '', toFind: held.value === FIND };
+    const asked = {
+      path: place.path,
+      prefix: '',
+      toFind: held.value === FIND,
+      hasRangeAlone: held.value === undefined && held.range !== undefined,
+    };
     const isWhole = address === FINGER && !entryOf(file, 'value', address);
     const value = isWhole || isLimit(address) ? undefined : valueAt(top, address, asked);
     if (isWhole) report(place, `Write ${FINGER} as a key of the design, beside values.`);

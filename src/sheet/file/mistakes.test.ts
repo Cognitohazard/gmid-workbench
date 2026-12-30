@@ -56,6 +56,11 @@ describe('a sheet with a mistake', () => {
       (f) => ({ blocks: f.blocks!.map((b) => ({ ...b, params: { ...b.params, nope: 1 } })) }),
       'Block bias sets nope, but its sheet has no input of that name.',
     ],
+    [
+      'the name of a supply',
+      () => ({ supplies: ['vd'] }),
+      "The sheet has no node vd, so it can't be a supply.",
+    ],
   ])('in %s is undetermined, and compliant at no range end', (_, change, message) => {
     const res = changed(change);
     expect(res.verdict?.verdict).toBe('undetermined');

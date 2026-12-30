@@ -10,6 +10,7 @@ import {
   PROVIDE_SEP,
   REGION_CHECK_ID,
   VERDICT_WORDS,
+  addressOf,
   askedHeadrooms,
   checkMarginText,
   devicesIn,
@@ -76,6 +77,16 @@ import {
 } from './filerows';
 import { asTool, escapeHtml, nameHtml, nameParts, qLabel } from './labels';
 import { otherFits, type OtherFits } from './otherfits';
+import {
+  giverIn,
+  isFoundVoltage,
+  pastTyped,
+  rangeMisses,
+  voltagesAt,
+  type Giver,
+  type PointVoltages,
+  type RangeMiss,
+} from './outsidevoltages';
 import type { NumberFor, ValueFor } from './sheetnames';
 import {
   calculatedList,
@@ -112,6 +123,15 @@ export interface FileValues {
   readonly numberFor: NumberFor;
   readonly resultFor: ResultFor;
   readonly foundFor: (view: FieldView) => FoundValue | undefined;
+  /** What gives the voltage of a field that the tool finds. Undefined for each other field, and for a voltage that a
+   *  requirement sets. */
+  readonly giverOf: (view: FieldView) => Giver | undefined;
+  /** That the value of a field is found outside its range. */
+  readonly missOf: (view: Pick<FieldView, 'param' | 'found'>) => RangeMiss | undefined;
+  /** The voltages at each calculated point, with those of the design on the screen first. */
+  readonly points: readonly PointVoltages[];
+  /** The voltages that lie past every typed one, in a sheet that says nothing about its supplies. */
+  readonly pastTyped: ReturnType<typeof pastTyped>;
   /** The id of the row of a check: its requirement, or else the part that it is about. */
   readonly rowOf: (check: string) => string | undefined;
   /** The number of a field that holds an expression or is left to the tool. */
@@ -269,6 +289,10 @@ export const NO_VALUES: FileValues = {
   numberFor: () => undefined,
   resultFor: () => undefined,
   foundFor: () => undefined,
+  giverOf: (view) => (isFoundVoltage(view) ? {} : undefined),
+  missOf: () => undefined,
+  points: [],
+  pastTyped: [],
   valueIn: () => undefined,
   componentFor: () => undefined,
   headroomFor: () => ({}),
@@ -525,6 +549,17 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       mark: markOf(value),
     };
   }
+
+  function giverOf(view: FieldView): Giver | undefined {
+    if (!isFoundVoltage(view)) return undefined;
+    const html = numberFor(view.found!);
+    if (html === undefined) return {};
+    return giverIn(howOf(view.found!), howFor(view.found!, escapeHtml(html)));
+  }
+
+  const misses = rangeMisses(runs, isHere, whereOf);
+  const missOf = ({ param, found }: Pick<FieldView, 'param' | 'found'>): RangeMiss | undefined =>
+    [param && addressOf(param), found].flatMap((name) => (name && misses.get(name)) || [])[0];
 
   function valueIn({ found, text, units }: FieldView): ShownValue | undefined {
     if (found !== undefined) return valueFor(found);
@@ -979,6 +1014,11 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     numberOf,
     resultFor,
     foundFor,
+    giverOf,
+    missOf,
+    points: voltagesAt(runs, isHere, whereOf),
+    pastTyped:
+      runs.map((r) => (r.result ? pastTyped(r.result) : [])).find((all) => all.length) ?? [],
     rowOf,
     valueIn,
     componentFor,

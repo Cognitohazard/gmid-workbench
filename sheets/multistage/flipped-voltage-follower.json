@@ -21,6 +21,7 @@
     }
   ],
   "ports": ["vin"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "vin": "find" },
   "required": { "V(out)": "V_out" },
   "transistors": [

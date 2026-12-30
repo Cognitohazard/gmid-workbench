@@ -4,14 +4,8 @@
 //
 // Pure; zero DOM.
 
-import {
-  halvesOf,
-  isSupply,
-  railsIn,
-  shareTail,
-  type PlacedTransistor,
-} from '@gmid/circuit-drawing';
-import { circuitOfSheet, flatCircuit, transistorsOf } from './flat';
+import { halvesOf, railsIn, shareTail, type PlacedTransistor } from '@gmid/circuit-drawing';
+import { circuitOfSheet, flatCircuit, supplyTest, transistorsOf } from './flat';
 import type { LinedSheet } from './lines';
 import { treeOf } from './structure';
 
@@ -21,7 +15,11 @@ import { treeOf } from './structure';
  * in series below, as in a wide-swing mirror with cascodes. The output of a cascode stage can be fed back
  * to its input, so a node with the drains of both types on it takes only the first form.
  */
-export function isMirrorInput(node: string, transistors: readonly PlacedTransistor[]): boolean {
+export function isMirrorInput(
+  node: string,
+  transistors: readonly PlacedTransistor[],
+  isSupply: (node: string) => boolean,
+): boolean {
   const on = transistors.filter(({ nodes: { d, s } }) => d === node && s !== node);
   if (on.some(({ nodes: { g } }) => g === node)) return true;
   const [type, ...others] = new Set(on.map((t) => t.polarity));
@@ -33,7 +31,7 @@ export function isMirrorInput(node: string, transistors: readonly PlacedTransist
       const { d, g, s } = nodes;
       if (polarity !== type || d !== drain || s === d || s === node) continue;
       if (g === node) return true;
-      if (!isSupply(s, transistors)) reached.add(s);
+      if (!isSupply(s)) reached.add(s);
     }
   return false;
 }
@@ -52,7 +50,7 @@ export function pairsIn(lines: LinedSheet) {
   const circuit = circuitOfSheet(flat);
   const { parts } = circuit;
   const imposed = new Set([...flat.levels, ...flat.toFind].map(({ wire }) => wire));
-  const isHeld = (node: string): boolean => isSupply(node, transistors);
+  const isHeld = supplyTest(flat);
   const inputs: [string, string][] = [];
   const tails = new Set<string>();
   for (const [i, a] of transistors.entries())
@@ -77,5 +75,7 @@ export function pairsIn(lines: LinedSheet) {
 export function takesBias(lines: LinedSheet): (nodes: readonly string[]) => boolean {
   const { transistors, isHeld, isTail } = pairsIn(lines);
   return (nodes) =>
-    nodes.some((node) => !isHeld(node) && (isMirrorInput(node, transistors) || isTail(node)));
+    nodes.some(
+      (node) => !isHeld(node) && (isMirrorInput(node, transistors, isHeld) || isTail(node)),
+    );
 }

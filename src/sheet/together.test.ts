@@ -310,18 +310,21 @@ describe('voltages with no solution in their ranges', () => {
   };
 
   it('can have one where a gate that nothing holds lies above the supply', () => {
-    // At V(in) = 0.706 V, the gds of M1 and the distance of the input from 0.9 V give a P of 100.
-    const [verdict, why] = of({
-      params: [width('W1')],
-      imposed: { vdd: 0.6, in: 'find' },
-      transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 'W1', region: 'none' }],
-      elements: [ohms('RL', 'vdd', 'out', 1e3)],
-      equations: [
-        { name: 'P', expr: 'M1.gds*1e6 + ((V(in) - 0.9)/0.02)^2' },
-        { name: 'Q', expr: '2*M1.gm' },
-      ],
-      required: { Q: 4e-4, P: 100 },
-    });
+    // P is the gds of M1 and the distance of the input from 0.9 V. Its lowest value is 8.856.
+    const at = (P: number) =>
+      of({
+        params: [width('W1')],
+        imposed: { vdd: 0.6, in: 'find' },
+        transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, W: 'W1', region: 'none' }],
+        elements: [ohms('RL', 'vdd', 'out', 1e3)],
+        equations: [
+          { name: 'P', expr: 'M1.gds*1e6 + ((V(in) - 0.9)/0.02)^2' },
+          { name: 'Q', expr: '2*M1.gm' },
+        ],
+        required: { Q: 4e-4, P },
+      });
+    expect(at(100)[0]).toBe('compliant');
+    const [verdict, why] = at(8);
     expect(verdict).toBe('undetermined');
     expect(why).toContain('A solution can then have V(in) outside the range that was searched.');
   });

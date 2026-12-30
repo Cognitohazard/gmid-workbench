@@ -49,6 +49,7 @@
       "note": "PMOS tail saturation headroom (sets the high end of the PMOS-pair CM range)"
     }
   ],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "vinp": "CM_dc", "vinn": "CM_dc", "fn1": "V_fold_n", "fn2": "V_fold_n", "fp1": "V_fold_p", "fp2": "V_fold_p" },
   "transistors": [
     {

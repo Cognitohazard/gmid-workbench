@@ -126,6 +126,7 @@
     }
   ],
   "ports": ["vinp", "vinn"],
+  "supplies": ["vdd"],
   "imposed": { "vdd": "VDD", "vinp": "CM_dc" },
   "required": { "V(out)": "V_out_dc", "mload.id": "tail.id*out_share" },
   "feedback": { "out": "vinn" },
