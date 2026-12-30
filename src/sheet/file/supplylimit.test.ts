@@ -433,6 +433,51 @@ describe('an input that misses its limit by less than the error of the table', (
     ];
     expectOneError(ways.map((sizes) => cascode(V_1 - 1e-3, ...sizes)));
   });
+
+  it('has the error of the transistor whose size gives the voltage, where the input drives two gates', () => {
+    const pair = (vdd: number, sizes: Sizes) =>
+      at({
+        ...{
+          ...VDD,
+          imposed: { vdd, vh: 1.5, in: 'find' },
+          required: { 'V(a)': 0.6, 'V(b)': 0.6 },
+        },
+        elements: ['a', 'b'].map((d) => ({
+          ...load,
+          name: `I_${d}`,
+          between: ['vh', d],
+        })) as FileSheet['elements'],
+        // The table has the length of the first one, so only the second one has an error.
+        transistors: [
+          placed('M1', 'a in gnd gnd', { L: 8e-7 }),
+          placed('M2', 'b in gnd gnd', sizes),
+        ],
+      });
+    const far = pair(5, { gm_id: 9 });
+    const { M2__W: W, M2__gm: gm } = far.values;
+    const vdd = inputOf(far, 'V(in)')!.volts! - 1e-3;
+    const ways: Sizes[] = [{ gm_id: 9 }, { gm }, { W }];
+    expectOneError(ways.map((sizes) => pair(vdd, sizes)));
+  });
+
+  it('is undetermined, where a transistor without nodes gives the voltage', () => {
+    const M0 = { name: 'M0', type: 'n', L: 5e-7, region: 'none' } as const;
+    const stage = (max: number) =>
+      at({
+        params: [{ name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range: { max } }],
+        supplies: [],
+        imposed: { d: 0.9, in: 'V_in' },
+        transistors: [
+          { ...M0, vds: 0.6, vsb: 0, vgs: 'V_in', gm_id: 12, id: 1e-5 },
+          placed('M1', 'd in gnd gnd', { W: 3e-6 }),
+        ],
+      });
+    const volts = stage(1.8).values.V_in;
+    const res = stage(volts - 1e-3);
+    expect(verdictOf(res)).toBe('undetermined');
+    expect(rangeMissOf(res.items!.find(rangeMissOf)!)).toBeDefined();
+    expect(reason(res)).toContain('The sheet names no nodes for transistor M0.');
+  });
 });
 
 describe('an input that a requirement sets', () => {

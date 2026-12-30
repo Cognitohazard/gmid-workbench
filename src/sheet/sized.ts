@@ -389,7 +389,11 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
     });
   /** The statement that gave each input its voltage. A gm/ID or a gm gave the width with it. The width stays, so the drain
    *  current of the design point stands in for it. */
-  type Gives = Plan['givesInputs'][number] & { readonly isOfSize: boolean };
+  type Gives = Plan['givesInputs'][number] & {
+    readonly isOfSize: boolean;
+    /** The drain and the source of the transistor whose size it is. */
+    readonly wires?: readonly string[];
+  };
   const gaveInputs = plan.inputs.flatMap((input): Gives[] => {
     const { sheet: path, name } = foundAs(input);
     const id = input.choice && !input.isRequired ? `p:${path}${name}` : nodeId(input.wire);
@@ -397,7 +401,12 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
     if (!by?.at) return [];
     const { sheet: from, list, name: line = '', key = '' } = by.at;
     const isOfSize = list === 'transistors' && key !== 'id' && !isVoltage(key);
-    if (isOfSize) return [{ isOfSize, sheet: from, left: joinProvide(line, 'id') }];
+    if (isOfSize) {
+      // A transistor without nodes can state the voltage of an input too, through a choice.
+      const on = placed.get(tree.levels.get(`${from}${line}${PATH_SEP}`)!);
+      const wires = on && [on.d, on.s];
+      return [{ isOfSize, sheet: from, left: joinProvide(line, 'id'), wires }];
+    }
     const [right, left = joinProvide(line, key)] = (by.said ?? [])
       .map(({ expr }) => expr)
       .reverse();
@@ -528,18 +537,25 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
   }
 
   // --- what gives the inputs their voltages ---
-  // A required node voltage is the first, because it holds however the sheet states the sizes.
+  // What gave an input its voltage is the first. Where a size gave it, a required voltage at that transistor is, because it
+  // holds however the sheet states the size. Another one can belong to a transistor with a smaller error.
+  const near = new Set(gaveInputs.flatMap(({ wires = [] }) => wires));
   const voltages = all.statements.flatMap(({ at, reads, said = [] }) => {
-    const kinds = [...reads].map((x) => partsOf(x).kind);
-    const isOfNodes = kinds.includes('node') && kinds.every((k) => k === 'node' || k === 'param');
+    const parts = [...reads].map(partsOf);
+    const nodes = parts.flatMap(({ kind, name }) => (kind === 'node' ? [name] : []));
+    const isOfNodes =
+      nodes.length > 0 && parts.every(({ kind }) => kind === 'node' || kind === 'param');
     if (at?.list !== 'required' || !plan.gone.has(placeKey(at)) || !isOfNodes) return [];
     const [left, right] = said.map(({ expr }) => expr);
-    return [{ sheet: at.sheet, left, right }];
+    return [{ isNear: nodes.some((n) => near.has(n)), sides: { sheet: at.sheet, left, right } }];
   });
   const [currents, others] = [true, false].map((x) =>
-    gaveInputs.flatMap(({ isOfSize, ...sides }) => (isOfSize === x ? [sides] : [])),
+    gaveInputs.flatMap(({ isOfSize, wires: _, ...sides }) => (isOfSize === x ? [sides] : [])),
   );
-  plan.givesInputs.push(...voltages, ...others, ...currents);
+  const [first, then] = [true, false].map((x) =>
+    voltages.flatMap(({ isNear, sides }) => (isNear === x ? [sides] : [])),
+  );
+  plan.givesInputs.push(...others, ...first, ...then, ...currents);
   for (const path of plan.currents) {
     const wire = placed.get(tree.levels.get(path)!)!.g;
     if (plan.inputs.some((input) => input.wire === wire)) plan.onInputs.push({ path, wire });
