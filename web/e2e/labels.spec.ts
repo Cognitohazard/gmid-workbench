@@ -202,8 +202,12 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 3 of 3 corners');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   // At the upper end of this common-mode range, the input pair carries more current than the tail
-  // transistor at every voltage of the tail node that the table of the pair holds.
+  // transistor at every voltage of the tail node up to the 0.9 V of the output. Above the output, no
+  // current of the output balances, so there is no solution.
   await typeValue(sp, 'Highest V(vinp)', '1.7');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
+  // A higher output leaves room for the tail node above 0.9 V, where the table of the pair ends.
+  await typeValue(sp, 'V(out)', '1.2');
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'complies at 2 of 3 corners · 1 undetermined',
   );
@@ -214,7 +218,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   );
   // The list behind "why" names the nodes.
   const none =
-    'Where every transistor is inside its table, there is no solution for V(tail) and V(mir) together.';
+    'Where every transistor is inside its table, there is no solution with V(out) at 1.2\u00a0V.';
   await lead.getByRole('button', { name: /^why: / }).click();
   await expect(openList(page)).toContainText(none);
   await page.keyboard.press('Escape');
@@ -248,6 +252,8 @@ test('over several conditions the line names the first corner with no answer, an
   const sp = await fiveT(page);
   await typeValue(sp, 'offset', '30m');
   await typeValue(sp, 'Highest V(vinp)', '1.7');
+  // The tail node then needs more than the 0.9 V that the table of the pair holds.
+  await typeValue(sp, 'V(out)', '1.2');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'complies at 4 of 6 corners · 2 undetermined',
@@ -446,6 +452,7 @@ test('a design checked at another condition is compliant only where both conditi
   );
   // One corner without an answer at either condition leaves the sheet undetermined.
   await typeValue(sp, 'Highest V(vinp)', '1.7');
+  await typeValue(sp, 'V(out)', '1.2');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(lead).toContainText(/^\s*Undetermined at tt, CM_dc\u00a0=\u00a01\.7\u00a0V/);
 });
