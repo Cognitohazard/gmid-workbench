@@ -586,9 +586,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   await expect(why).toContainText(/This is the reason at input CM\s=\s450\smV\./);
   await expect(why).toContainText('The tool found no V(tail) that balances the currents of');
   // The subscript of V_DS has no underscore in the text of the page.
-  await expect(why).toContainText(
-    /VDS of transistor inr is above 1\.2\sV, and its table ends there\./,
-  );
+  await expect(why).toContainText(/VDS of inr is above 1\.2\sV, and its table ends there\./);
 
   // One named result plotted instead of the margins: a single requirement-style line in s1,
   // and the same span hatched.

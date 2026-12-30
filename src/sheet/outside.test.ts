@@ -95,9 +95,7 @@ describe('a read beyond the table at the design point', () => {
     ]);
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(whyUnmeasured(r)).toBe(
-      'Transistor amp.M1 asks for a drain-source voltage of 1.3\u00a0V. The table holds drain-source ' +
-        'voltages from 0\u00a0V to 1.2\u00a0V. Load a table of transistor amp.M1 that holds a ' +
-        'drain-source voltage of 1.3\u00a0V.',
+      'V_DS of amp.M1 1.3\u00a0V\u00a0/\u00a01.2\u00a0V, the end of its table. Load a table to V_DS = 1.3\u00a0V.',
     );
     expect(r.withheld?.twice).toBe('amp.M1');
     expect(r.values.amp__room).toBeCloseTo(0.5, 12);
@@ -135,9 +133,7 @@ describe('a sweep across the edge of the table', () => {
     expect(lineText(stopClause(stop)!)).toBe('transistor M1 is outside its table');
     // The fix names the drain voltage.
     expect(stopLines(stop).map(lineText)).toContainEqual(
-      expect.stringMatching(
-        /^Change VD, or load a table .* that holds a drain-source voltage of 1\.3\sV\.$/,
-      ),
+      expect.stringMatching(/^Change VD, or load a table to V_DS = 1\.3\sV\.$/),
     );
   });
 
@@ -188,7 +184,7 @@ describe('a search one end of whose range is beyond the table', () => {
     expect(short.verdict?.verdict).toBe('undetermined');
     expect(short.solve).toMatchObject({ kind: 'no-solution', endsRead: false });
     expect(whyUnmeasured(short)).toMatch(
-      /, V_DS of transistor in is above 1\.2\u00a0V, and its table ends there\./,
+      /, V_DS of in is above 1\.2\u00a0V, and its table ends there\./,
     );
     const full = runSheet(doc, ekvTable());
     expect(full.solve).toEqual({ kind: 'settled' });

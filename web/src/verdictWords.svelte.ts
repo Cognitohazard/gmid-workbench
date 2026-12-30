@@ -24,7 +24,7 @@ import {
   lineText,
   nearProofLine,
   nearestLines,
-  leadFinding,
+  findingsOf,
   findingLines,
   judgedLines,
   chooseHint,
@@ -256,6 +256,7 @@ export function verdictWords(o: {
     ():
       | {
           text: Line;
+          place: string;
           lines: readonly Line[];
           verdict: CompliancePoint['verdict'];
         }
@@ -268,6 +269,7 @@ export function verdictWords(o: {
           const isSized = r.design === 'sized' && pt.rangeEnd === undefined;
           return {
             text: nearProofLine(pt.verdict!, isSized ? undefined : where),
+            place: isSized ? '' : ` at ${where}`,
             lines: pointLines(r, pt),
             verdict: pt.verdict,
           };
@@ -335,27 +337,37 @@ export function verdictWords(o: {
     if (!failed.every(isMissing)) return [];
     return failed.map(({ name }) => files.rows.itemFor(name));
   });
-  /** The finding that the line gives as values, or that opens from its "why". `where` is the corner of it, where the
-   *  verdict does not name it. */
-  const finding = $derived.by(() => {
-    if (byValues || openItems || isStopped || waiting) return undefined;
-    const isElsewhere = noPointAt && sheetVerdict === 'non-compliant';
+  /** What the verdict rests on, each with its mark, for the line under the title and for the rows of the transistors.
+   *  `where` is the corner of it, where the numbers in the rows are those of another one. */
+  const findings = $derived.by(() => {
+    if (waiting) return [];
+    const isElsewhere = !byValues && noPointAt && sheetVerdict === 'non-compliant';
     const verdict = isElsewhere
       ? noPointAt.verdict
       : (nearProof?.verdict ??
         openVerdict ??
-        (sheetVerdict === 'no-operating-point' || sheetVerdict === 'non-compliant'
-          ? shownVerdict
-          : undefined));
-    const lead = verdict && leadFinding(verdict);
-    return (
-      lead && {
-        ...lead,
-        mark: markOf(lead.cause),
-        where: isElsewhere && lead.text.brief ? words.atPoint(noPointAt.at) : '',
-      }
-    );
+        (sheetVerdict === 'compliant' ? undefined : shownVerdict));
+    const place = isElsewhere
+      ? words.atPoint(noPointAt.at)
+      : nearProof
+        ? nearProof.place
+        : openPoints.length
+          ? ` at ${openPoints[0].where}`
+          : '';
+    // The message at the field of a typed value gives the reason there.
+    const untold = untoldAtField(verdict);
+    return (untold ? findingsOf(untold) : []).map((found) => ({
+      ...found,
+      mark: markOf(found.cause),
+      where: found.text.brief ? place : '',
+    }));
   });
+  /** The one that the line gives as values, or that opens from its "why". */
+  const finding = $derived(
+    byValues || isStopped || (sheetVerdict === 'undetermined' && !openVerdict)
+      ? undefined
+      : findings[0],
+  );
   /** What the line, or the list behind its "why", already says of it. */
   const isSaid = $derived.by(() => {
     const said = finding ? findingLines(finding.text).map(lineText) : [];
@@ -479,6 +491,9 @@ export function verdictWords(o: {
     },
     get byValues() {
       return byValues;
+    },
+    get findings() {
+      return findings;
     },
     get finding() {
       return finding;

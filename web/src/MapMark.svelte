@@ -1,8 +1,8 @@
 <script lang="ts">
   // The mark of a design on the map of two choices and in its table, around the origin of the drawing
-  // it is in: an open diamond is the design on the sheet, a filled one the smallest gate area that was
-  // found, and a ring the most room.
-  let { kind }: { kind: 'yours' | 'smallest' | 'roomiest' } = $props();
+  // it is in: an open diamond is the design on the sheet, a filled one the design that the goal
+  // of the sheet prefers, and a ring the most room.
+  let { kind }: { kind: 'yours' | 'best' | 'roomiest' } = $props();
 </script>
 
 {#if kind === 'roomiest'}

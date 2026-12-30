@@ -5,6 +5,7 @@ import {
   isProof,
   isWithinTableError,
   lineText,
+  LOAD_TABLE,
   lowerFirst,
   sheetFile,
   type Cause,
@@ -32,6 +33,18 @@ export function clauseOf(sentence: Line): Line {
   return last.kind === 'text'
     ? [...line.slice(0, -1), { ...last, text: last.text.replace(/\.$/, '') }]
     : line;
+}
+
+/** What stands before and after the words that ask for another table, where a hint has them. */
+export function aroundLoad(hint: Line): readonly [before: Line, after: Line] | undefined {
+  const k = hint.findIndex(({ kind, text }) => kind === 'text' && text.includes(LOAD_TABLE));
+  if (k < 0) return undefined;
+  const { text } = hint[k];
+  const at = text.indexOf(LOAD_TABLE);
+  return [
+    [...hint.slice(0, k), { kind: 'text', text: text.slice(0, at) }],
+    [{ kind: 'text', text: text.slice(at + LOAD_TABLE.length) }, ...hint.slice(k + 1)],
+  ];
 }
 
 /** A line of the core as safe HTML, with the words of the panel for its names. */

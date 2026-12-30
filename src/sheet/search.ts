@@ -55,7 +55,8 @@ import type { Direction } from './bounds';
 import { componentId } from './currents';
 import { flatCircuit, type FlatElement } from './flat';
 import { flowsAt, helpsAt } from './helps';
-import { freeNodesWithSources, vgsBy } from './sources';
+import { freeNodesWithSources } from './sources';
+import { valueIn, voltageIn } from './readings';
 import { nodeId } from './voltages';
 import type { InLimit } from './foundinputs';
 import { Report, stoppedBy, type Failed, type Untried, unknownBlock } from './report';
@@ -72,7 +73,6 @@ import {
   type NoSolutionRead,
   type NotDeterminedData,
   type ItemRef,
-  type Law,
   type RelationData,
   type SearchData,
   type SearchEnd,
@@ -82,6 +82,7 @@ import {
   withSet,
   transistorRef,
   pathOfItem,
+  readsOutside,
 } from './states';
 import { causeMessage, stepsOf } from './describe';
 import { boundsIn } from './directions';
@@ -414,7 +415,7 @@ function proofOf(
   const isWeaker = known.shown && proof?.shown && isInRegions({ ...data, direction: proof });
   if (proof?.shown && !isWeaker) return proof;
   if (!known.shown && proof?.shown === false && proof.reason.kind === 'table-error') return proof;
-  const currentSource = heldBySource(ctx, u, data.relation.law);
+  const currentSource = heldBySource(ctx, u);
   const bySource = currentSource ? { currentSource } : {};
   if (known.shown) return { ...known, ...bySource };
   return withMiss(ctx, u, { shown: false, reason: { ...known.reason, ...bySource } });
@@ -484,7 +485,7 @@ function proofOnTable(
   // A search of the sheet's own range shows nothing about the values outside it.
   if (data.stage !== 'physical') return undefined;
   if (also.length) return not({ kind: 'group', members: [u.p.name, ...also.map((o) => o.p.name)] });
-  const currentSource = heldBySource(ctx, u, data.relation.law);
+  const currentSource = heldBySource(ctx, u);
   const bySource = currentSource ? { currentSource } : {};
   if (ctx.run.options.cornerCheck) return not(freeNodeOf(ctx, u) ?? { kind: 'circuit' });
   const { why, parts } = partsIn(ctx, u, true);
@@ -929,16 +930,14 @@ function besideEdge(s: Searcher, { at, bad }: Inward): Probe | undefined {
 /** The current source that alone keeps a searched node within its range, where the relation of the search is
  *  closest to zero at that end. Past the other end, the relation is further from zero. If the relation is the
  *  V_GS of a transistor, that one needs too much, and its line states what sets it. */
-function heldBySource(ctx: SolveContext, u: Unknown, law?: Law): SourceRead | undefined {
+function heldBySource(ctx: SolveContext, u: Unknown): SourceRead | undefined {
   const free = freeNodeOf(ctx, u, false);
   if (free?.kind !== 'free-node' || free.source?.kind !== 'I' || freeNodeOf(ctx, u))
     return undefined;
   const { lo, hi } = ctx.searchedEnds.get(u.id) ?? {};
   const [low, high] = [lo, hi].map((end) => Math.abs(end?.g ?? Infinity));
   if ((low <= high ? 'below' : 'above') !== free.side) return undefined;
-  const part = law?.kind === 'gate' ? law.part : undefined;
-  const takes = part ? vgsBy(part, ctx.run.circuit.tree) : [];
-  return { name: free.source.name, ...(takes.length ? { takes } : {}) };
+  return { name: free.source.name };
 }
 
 /** That a root can be in a part that is left out only because a transistor conducts against its drawing there. */
@@ -1420,7 +1419,11 @@ function stoppedAt(pass: Pass, on: SolveContext, u: Unknown): Stopped[] {
       return c !== undefined && cells.has(c);
     });
   };
-  const place = { tree: pass.of.circuit.tree, path: u.path };
+  const place = {
+    tree: pass.of.circuit.tree,
+    path: u.path,
+    voltageOf: (w: string) => voltageIn(pass, w),
+  };
   const { pass: res } = new Report(pass, on).at(u.path);
   const failed = withFindings(
     itemsOf(u.doc, res, place),
@@ -1481,17 +1484,8 @@ function stopInRanges(
 }
 
 /** The first read beyond a table among what stopped a relation, with the transistor by its path. */
-const outsideOf = (stopped: readonly Stopped[]): OutsideTable | undefined => {
-  for (const { ref, cause } of stopped)
-    if (cause.kind === 'outside-table') {
-      const { quantity, asked, held, isExchanged } = cause.data;
-      return {
-        ...{ device: pathOfItem(ref), quantity, asked, held },
-        ...(isExchanged ? { isExchanged } : {}),
-      };
-    }
-  return undefined;
-};
+const outsideOf = (stopped: readonly Stopped[]): OutsideTable | undefined =>
+  readsOutside(stopped)[0];
 
 /** Why an unknown's relation gives no number: what stopped it (stoppedAt), or the relation itself
  *  where everything that it reads has a number. */
@@ -1608,12 +1602,12 @@ export function search(
 }
 
 /** What stands at the point where a search of the top sheet came closest: the currents at the node of its law and,
- *  with a proof, what makes the miss smaller. */
+ *  where the miss is explained, what makes it smaller. */
 function atClosest(
   u: Unknown,
   { relation, range }: SearchData,
   points: readonly Probe[],
-  proof: ProofDirection | undefined,
+  isExplained: boolean,
 ): Partial<Pick<NoSolutionRead, 'helps' | 'flows'>> {
   if (u.path !== '') return {};
   const { law } = relation;
@@ -1622,7 +1616,7 @@ function atClosest(
   const at = points.reduce((best, p) => (missOf(p) < missOf(best) ? p : best));
   const end = at === points[0] ? range.wiring?.below : range.wiring?.above;
   const { pass, lhs = NaN, rhs = NaN } = at;
-  const helps = proof?.shown ? helpsAt({ pass, law, lhs, rhs, end, searched: `p:${u.id}` }) : [];
+  const helps = isExplained ? helpsAt({ pass, law, lhs, rhs, end, searched: `p:${u.id}` }) : [];
   const flows = law.kind === 'currents' && law.node ? flowsAt(pass, law.node) : undefined;
   return { ...(helps.length ? { helps } : {}), ...(flows ? { flows } : {}) };
 }
@@ -1687,6 +1681,8 @@ function searchWith(ctx: SolveContext, s: Searcher, also: readonly Unknown[]): F
     const proof = proofOf(ctx, u, also, data);
     const { held } = (data.stage === 'physical' && ctx.noneFromSizes.get(u.id)) || {};
     const { between } = ctx.searchedEnds.get(u.id) as SearchedEnds;
+    const isPastVgs = stretch().some((e) => e.steppedOutside?.quantity === 'vgs');
+    const tried = [lo, hi, ...(between ? [between] : [])];
     return s.fail(
       noSolutionCause(
         {
@@ -1694,7 +1690,7 @@ function searchWith(ctx: SolveContext, s: Searcher, also: readonly Unknown[]): F
           ...(held?.length ? { held } : {}),
           ends: stretch(),
           ...(between ? { between: [s.endOf(between)] } : {}),
-          ...atClosest(u, data, [lo, hi, ...(between ? [between] : [])], proof),
+          ...atClosest(u, data, tried, isPastVgs || !!proof?.shown),
           ended: { kind: 'sign' },
         },
         endsRead,
@@ -1857,6 +1853,8 @@ interface Inward {
 interface Step {
   reason: string;
   outside?: OutsideTable;
+  /** Each read beyond a table at the end of the range itself. */
+  needs?: readonly OutsideTable[];
   /** The first item that failed at the point, where no read beyond a table explains it. */
   failed?: Stopped;
 }
@@ -1963,7 +1961,11 @@ function searcher(
         ? {
             stepped: step.reason,
             ...(step.outside
-              ? { steppedOutside: step.outside, steppedBy: transistorRef(step.outside.device) }
+              ? {
+                  steppedOutside: step.outside,
+                  steppedBy: transistorRef(step.outside.device),
+                  ...(step.needs?.length ? { needs: step.needs } : {}),
+                }
               : step.failed
                 ? { steppedBy: step.failed.ref, steppedCause: step.failed.cause }
                 : {}),
@@ -1995,6 +1997,24 @@ const unevaluablePoint = (s: Searcher, p: Probe): UnevaluablePoint => ({
  *  end of its range takes a report of the circuit there, so it is read where a failure asks. */
 type Stretch = () => readonly [SearchEnd, SearchEnd];
 
+/** What is read beyond a table from `at`, the last point that evaluates, to the end `end` of the range, as far as no
+ *  V_DS changes its sign. Each voltage moves in proportion to the searched one. */
+function needsPast(at: Probe, path: string, end: Probe): OutsideTable[] {
+  const reads = readsOutside(end.stopped()).map((d) => {
+    const from = valueIn(at.pass, `d:${path}${d.device}${PATH_SEP}${d.quantity.toLowerCase()}`);
+    return { ...d, from: d.isExchanged ? d.asked : (from ?? d.asked) };
+  });
+  const part = reads.reduce(
+    (least, { quantity, asked, from }) =>
+      quantity === 'vds' && from * asked < 0 ? Math.min(least, from / (from - asked)) : least,
+    1,
+  );
+  return reads.flatMap(({ from, ...d }) => {
+    const asked = from + part * (d.asked - from);
+    return asked < d.held[0] || asked > d.held[1] ? [{ ...d, asked }] : [];
+  });
+}
+
 /** The two ends a search brackets between: the ends of the stated range, each stepped inward to
  *  the nearest point that evaluates where the relation does not evaluate there, with what each
  *  inward step found. Where a step inward stops at a sign change instead, the two ends are the two
@@ -2009,15 +2029,16 @@ function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Str
   if (!lo) return s.exhausted();
   let hi = s.probe(u.hi);
   if (!hi) return s.exhausted();
+  const [first, last] = [lo, hi];
   let badLo: Probe | undefined;
   let badHi: Probe | undefined;
-  /** Why an end was stepped in: the words of the point that failed, and the read beyond a table
-   *  there, where there was one. */
-  const stepOf = (bad: Probe): Step => {
+  /** Why an end was stepped in from the end `end` of the range to `at`: the words of the point that failed, and the
+   *  read beyond a table there, where there was one. */
+  const stepOf = (at: Probe, bad: Probe, end: Probe): Step => {
     const stopped = bad.stopped();
     const reason = whyNot(bad.pass, u, stopped);
     const outside = outsideOf(stopped);
-    if (outside) return { reason, outside };
+    if (outside) return { reason, outside, needs: needsPast(at, u.path, end) };
     return { reason, ...(stopped[0] ? { failed: stopped[0] } : {}) };
   };
   if (lo.g === undefined || hi.g === undefined) {
@@ -2055,7 +2076,10 @@ function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Str
   }
   let read: ReturnType<Stretch> | undefined;
   const stretch = (): ReturnType<Stretch> =>
-    (read ??= [s.endOf(lo, badLo && stepOf(badLo)), s.endOf(hi, badHi && stepOf(badHi))]);
+    (read ??= [
+      s.endOf(lo, badLo && stepOf(lo, badLo, first)),
+      s.endOf(hi, badHi && stepOf(hi, badHi, last)),
+    ]);
   return { lo, hi, whole: !badLo && !badHi, stretch };
 }
 

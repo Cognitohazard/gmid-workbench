@@ -1,17 +1,20 @@
 <script lang="ts">
-  // The map of two choices with the designs that it names: the one on the sheet, the smallest gate area
-  // that was found, and the most room. Pointing at a place calculates its design, and a click writes the
+  // The map of two choices with the designs that it names: the one on the sheet, the one that the goal
+  // of the sheet prefers, and the most room. Pointing at a place calculates its design, and a click writes the
   // two values into the sheet. Pointing at an edge says which requirement fails there first.
   import {
     choiceText,
-    gateArea,
+    COST_NAME,
+    costOf,
     paramLabelOf,
     roomAt,
     UNIT_SPACE,
+    type DesignCost,
     type Limit,
     type SheetVar,
   } from '@gmid/mostab-core';
   import type { Calculation } from './calculationHost.svelte';
+  import FileValue from './FileValue.svelte';
   import { CONTROL_HELP } from './help';
   import { resultText } from './labels';
   import MapMark from './MapMark.svelte';
@@ -25,8 +28,8 @@
   import {
     GATE_AREA,
     alsoText,
-    areaText,
     colourText,
+    costOnMap,
     edgeText,
     estimatedText,
     noneText,
@@ -82,38 +85,39 @@
 
   // -- the designs --
 
-  /** The design on the sheet: its two values, its gate area [m²], and the requirement that it misses. */
+  /** The design on the sheet: its two values, and what it costs. */
   const design = $derived.by(() => {
     const sized = runs.find((r) => r.design === 'sized')?.result;
     const valueOf = (p: SheetVar | undefined): number => (p && shownParam(p.name)?.value) ?? NaN;
     return {
       x: valueOf(params[0]),
       y: valueOf(params[1]),
-      ...(sized && answeredRun ? { area: gateArea(shownSheet, sized) } : {}),
-      misses,
+      ...(sized && answeredRun ? costOf(shownSheet, sized) : {}),
     };
   });
 
-  interface Row extends MarkedDesign {
+  interface Row extends MarkedDesign, DesignCost {
     readonly name: string;
     readonly help?: string;
-    readonly area?: number;
     readonly room?: number;
     readonly misses?: string;
   }
+  /** Whether the goal of the sheet counts the supply current too. */
+  const isByCurrent = $derived(map?.goal === 'current-area');
+  const costName = $derived(isByCurrent ? COST_NAME : GATE_AREA);
   const rows = $derived.by((): Row[] => {
     if (!map) return [];
-    const { x, y, area } = design;
+    const { x, y } = design;
     const room = map.rowsLeft || misses !== undefined ? undefined : roomAt(map, x, y);
     return [
-      { kind: 'yours', name: 'your design', x, y, area, room, misses },
-      ...(map.smallest
+      { kind: 'yours', name: 'your design', ...design, room, misses },
+      ...(map.best
         ? [
             {
-              kind: 'smallest' as const,
-              name: `smallest ${GATE_AREA}`,
-              help: CONTROL_HELP.mapSmallest,
-              ...map.smallest,
+              kind: 'best' as const,
+              name: `smallest ${costName}`,
+              help: isByCurrent ? CONTROL_HELP.mapBest : CONTROL_HELP.mapSmallestArea,
+              ...map.best,
             },
           ]
         : []),
@@ -247,13 +251,14 @@
               <tr>
                 <td></td>
                 {#each names as name, k (k)}<th scope="col">{name}</th>{/each}
-                <th scope="col">{GATE_AREA}</th>
+                <th scope="col">{costName}</th>
                 <th scope="col" title={CONTROL_HELP.mapRoom}>room</th>
                 <td></td>
               </tr>
             </thead>
             <tbody>
               {#each rows as r (r.kind)}
+                {@const cost = costOnMap(r, isByCurrent)}
                 <tr data-map-design={r.kind}>
                   <th scope="row" title={r.help}
                     ><span
@@ -264,7 +269,13 @@
                   >
                   <td class="m">{choiceText(r.x, params[0])}</td>
                   <td class="m">{choiceText(r.y, params[1])}</td>
-                  <td class="m">{r.area === undefined ? '' : areaText(r.area)}</td>
+                  <td class="m cost"
+                    >{#if cost}<FileValue
+                        value={cost}
+                        what="{costName}, {r.name}"
+                        isInText
+                      />{/if}</td
+                  >
                   <td
                     class="m"
                     class:misses={r.misses !== undefined && !isNear}
@@ -356,6 +367,10 @@
     padding-left: var(--s-2);
   }
   .narrow th {
+    white-space: normal;
+  }
+  /* The unit goes under the number where the table has no room beside it. */
+  .narrow .cost :global(.number) {
     white-space: normal;
   }
   thead > tr > * {

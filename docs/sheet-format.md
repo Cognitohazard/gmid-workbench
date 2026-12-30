@@ -1313,7 +1313,7 @@ The search checks every corner and range end that you select. It ends a length a
 
 ### The map of two choices
 
-`choiceMap` shows where every critical requirement holds when two choices move together. Each row is one value of the first choice, with each part of the second one that passes. The map also names the design with the smallest gate area, and the one that stays farthest from every limit. Both choices take their values as in the feasible range. The rows and the ends of their parts have `near` too.
+`choiceMap` shows where every critical requirement holds when two choices move together. Each row is one value of the first choice, with each part of the second one that passes. The map also names the design that the [goal of the sheet](#several-values-that-meet-a-target) prefers, in `best`, and the one that stays farthest from every limit, in `roomiest`. There is no `best` with `"goal": "none"`, or where the goal names a length of the map. Both choices take their values as in the feasible range. The rows and the ends of their parts have `near` too.
 
 ### The range of a value from outside
 

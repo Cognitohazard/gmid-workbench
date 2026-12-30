@@ -102,7 +102,7 @@ test('the comparison shows which transistor leaves its region, and why a design 
   await type('V(vdd)', '0.9');
   await expect(row('Verdict')).toContainText(/verdict\s*compliant\s*undetermined/i);
   await expect(panel.locator('[data-why]')).toHaveText(
-    /^now: The tool could not calculate the circuit at any V\(tail\)/,
+    /^now: V_DS of M1 232\smV\s\/\s300\smV, the start of its table at V\(tail\)\s=\s0\sV\.$/,
   );
 });
 

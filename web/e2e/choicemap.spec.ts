@@ -60,9 +60,18 @@ test('the map names the requirement at each edge, and three designs', async ({ p
   // The design on the sheet misses its headroom, so that stands in the place of its room.
   await expect(design(map, 'yours')).toContainText('500\u00a0nm');
   await expect(design(map, 'yours')).toContainText('✗\u00a0headroom');
-  await expect(design(map, 'smallest')).toContainText('180\u00a0nm');
+  await expect(design(map, 'best')).toContainText('smallest current × area');
+  await expect(design(map, 'best')).toContainText('180\u00a0nm');
   await expect(design(map, 'roomiest')).toContainText(/±\d+\u00a0%/);
   await sp.screenshot({ path: `${SCREENS}/choice-map.png` });
+
+  // The number that the goal makes small opens a list of what it multiplies.
+  await design(map, 'best').locator('[data-number]').click();
+  const list = page.getByRole('group', {
+    name: 'how current × area, smallest current × area was calculated',
+  });
+  await expect(list).toContainText(/supply current\s*[\d.]+\u00a0µA\s*gate area\s*[\d.]+\u00a0µm²/);
+  await page.keyboard.press('Escape');
 
   // The two choices stay after a reload, and the map is drawn again when you ask for it.
   await reloadDemo(page);
@@ -104,7 +113,7 @@ test('a click on a place writes its two values, and undo takes them back', async
   await expect(set).toHaveCount(0);
 
   // `use` writes a design of the table in the same way.
-  await design(map, 'roomiest').getByRole('button').click();
+  await design(map, 'roomiest').getByRole('button', { name: /^use/ }).click();
   await expect(set).toBeVisible();
   await expect(design(map, 'yours')).toContainText(
     await design(map, 'roomiest').locator('td').nth(0).innerText(),
@@ -209,7 +218,7 @@ test('a typed length between two of the table has its place on the map, and no d
     '700\u00a0nm is not in the table, so your design is estimated.',
   );
   // The other two designs have lengths of the table.
-  for (const kind of ['smallest', 'roomiest'])
+  for (const kind of ['best', 'roomiest'])
     for (const k of [0, 1])
       expect(LENGTHS).toContain(await design(map, kind).locator('td').nth(k).innerText());
   const places = await map
@@ -229,11 +238,11 @@ test('a map with one length has a line along each, and names the same designs wi
   await expect(map.locator('[data-map-dot]')).toHaveCount(0);
   const lines = await map.locator('[data-map-line]').count();
   expect(lines).toBeGreaterThan(1);
-  const up = [await cells('smallest'), await cells('roomiest')];
+  const up = [await cells('best'), await cells('roomiest')];
 
   await drawMap(sp, 'L_ld', 'in.gm_id');
   await expect(map.locator('[data-map-line]')).toHaveCount(lines);
-  const across = [await cells('smallest'), await cells('roomiest')];
+  const across = [await cells('best'), await cells('roomiest')];
   expect(across).toEqual(up.map(([gmId, length, ...rest]) => [length, gmId, ...rest]));
 });
 
@@ -395,6 +404,9 @@ test('the map checks the conditions of the sheet, and a phone has room for it', 
   expect(plot.x + plot.width).toBeLessThanOrEqual(400);
   const table = (await map.locator('table').boundingBox())!;
   expect(table.y).toBeGreaterThan(plot.y + plot.height);
+  const use = (await design(map, 'best').getByRole('button', { name: /^use/ }).boundingBox())!;
+  const room = (await map.boundingBox())!;
+  expect(use.x + use.width).toBeLessThanOrEqual(room.x + room.width + 1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

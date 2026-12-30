@@ -5,6 +5,7 @@
 // voltage. Pure.
 
 import {
+  costValue,
   evaluateSheet,
   fixTable,
   givesWidth,
@@ -107,7 +108,8 @@ const isWithin = (v: number | undefined, { min = -Infinity, max = Infinity }: Li
   v !== undefined && v >= min && v <= max;
 
 /** What a transistor costs, as the goal of a sheet has it: its current times its gate area. */
-const costOf = ({ at, result }: Fit): number => result.id * result.W * (at[LENGTH_AXIS] ?? 1);
+const costOf = ({ at, result }: Fit): number =>
+  costValue({ current: result.id, area: result.W * (at[LENGTH_AXIS] ?? 1) })!;
 
 function sliceAt(table: DeviceTable, at: Place): DeviceTable {
   const bias = Object.fromEntries(Object.entries(at).filter(([a]) => a !== LENGTH_AXIS));

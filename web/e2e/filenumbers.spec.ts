@@ -299,11 +299,17 @@ test('a value to find that nothing sets is an open choice', async ({ page }) => 
   await expect(design.locator('[data-field="transistors.2.gm_id"]')).toBeFocused();
 });
 
-test('a search without a result names the voltage that has no value', async ({ page }) => {
+test('a search that a table keeps from every value names the transistor, and leads to the node', async ({
+  page,
+}) => {
   const { line, row, type } = await open(page, whole());
   await type('V(vdd)', '0.9');
-  await expect(line).toContainText('Undetermined at tt · no value found for V(tail)');
-  await line.getByRole('button', { name: 'V(tail)' }).click();
+  const values = line.locator('[data-finding-values]');
+  await expect(values).toHaveText(
+    /^\?\sVDS of M1\s2\d\d\smV\s\/\s300\smV, the start of its table\sat\sV\(tail\) = 0\sV$/,
+  );
+  await expect(line.locator('[data-finding-hint]')).toHaveText(/^load a table to VDS = 0\sV$/);
+  await values.getByRole('button', { name: 'V(tail)' }).click();
   await expect(row('node.tail')).toBeInViewport();
 });
 

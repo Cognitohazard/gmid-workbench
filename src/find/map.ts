@@ -23,7 +23,7 @@ import {
   type SheetVar,
 } from '../sheet';
 import type { ConditionKey, DeviceTable } from '../types';
-import { gateArea } from '../sheet/goal';
+import { costOf, costValue } from '../sheet/goal';
 import {
   middle,
   placeFor,
@@ -91,6 +91,8 @@ export interface MapPair {
   readonly state: DesignState;
   /** Its gate area [m²]. Absent where a transistor has no size. */
   readonly area?: number;
+  /** Its supply current [A]. Absent where it is not known. */
+  readonly current?: number;
   /** Its value of each of ChoiceMap.results, at the design point. Null where it has none. */
   readonly values: readonly (number | null)[];
 }
@@ -134,8 +136,12 @@ export interface ChoiceMap {
   readonly area?: Span;
   /** The design that the sheet has now. */
   readonly typed?: MapDesign;
-  /** The design with the smallest gate area that was found, once the map is finished. */
-  readonly smallest?: MapDesign;
+  /** What the goal of the sheet makes least: the supply current times the gate area [A·m²], or the gate area alone
+   *  [m²] where no current is known. Absent where the sheet has no goal, where the goal is about a length of the map,
+   *  and until a design has it. */
+  readonly goal?: 'current-area' | 'area';
+  /** The design that the goal prefers among those that were found, once the map is finished. */
+  readonly best?: MapDesign;
   /** The design with the most room that was found, once the map is finished. */
   readonly roomiest?: MapDesign;
 }
@@ -146,8 +152,11 @@ export interface MapOptions extends Pick<RunOptions, 'settings'> {
 }
 
 /** Two rows this part of their value apart are close enough to say where the clear part ends, and to
- *  compare their gate areas. */
+ *  compare what they cost. Two designs of a row are close enough where their costs are. */
 const FINE = 0.01;
+/** A row whose cheapest design that was calculated costs up to this part more than the cheapest of all can have a
+ *  cheaper one between two of its designs. */
+const CAN_BE_BEST = 0.05;
 /** How much less room is tried where a corner of it fails. */
 const LESS_ROOM = 0.9;
 
@@ -218,8 +227,8 @@ export function roomAt(map: MapRows, x: number, y: number): number | undefined {
  * choice, with every stretch of the second at which each hard requirement passes at every point that
  * runConditions checks. The rows are the values that the feasible range of the first choice tries, and
  * more of them where the clear part begins or ends. With one length on the map, each row is one length
- * (ChoiceMap.rowsOf), and the typed length has a row too. Then come the smallest gate area and the design
- * with the most room. A single table stands for a device with one condition. Without `keys`, every
+ * (ChoiceMap.rowsOf), and the typed length has a row too. Then come the design that the goal of the sheet
+ * prefers and the one with the most room. A single table stands for a device with one condition. Without `keys`, every
  * condition of the device is checked. A choice is named by its name or by its address in the design, such as
  * `M1.gm_id`, and the axes have it as it was named. Pure; never throws.
  */
@@ -267,13 +276,14 @@ interface Gap {
   readonly hi: number;
 }
 
-/** An end of a stretch of the row with the index `i`, and the gate area there. The first of its two
- *  values is the one of the row. */
-interface RowEnd {
-  readonly i: number;
+/** The design of a row that costs the least among those that were calculated. The first of its two values is the
+ *  one of the row. */
+interface Cheapest {
   readonly x: number;
   readonly y: number;
-  readonly area: number;
+  readonly cost: number;
+  /** The calculated designs on both sides of it in the same stretch. */
+  readonly beside: readonly { readonly y: number; readonly cost: number }[];
 }
 
 /** A row with the search that made it. */
@@ -289,7 +299,10 @@ interface SearchedRow {
  *  row. What it gives back has the two in the order that the map was asked in. */
 class Mapping {
   /** What the design point of each design that was calculated gives, by its two values. */
-  readonly #designs = new Map<string, Pick<MapPair, 'area' | 'values'>>();
+  readonly #designs = new Map<string, Pick<MapPair, 'area' | 'current' | 'values'>>();
+  /** The costs of the designs of a row, by its value and the value of the second choice. */
+  readonly #costs = new Map<number, Map<number, number>>();
+  #goal: ChoiceMap['goal'];
   #results: readonly Omit<MapResult, 'span'>[] = [];
   readonly #readings: Readings;
   readonly #xs: Steps;
@@ -314,12 +327,25 @@ class Mapping {
     const onMap = places.every((p, i) => holds(p, typed[i]));
     [this.#xs, this.#ys] = places.map((p, i) => (onMap ? withLength(p, typed[i]) : p).steps);
     if (onMap && !places[0].length) this.#through = this.#xs.at(typed[0]);
+    const { goal } = probe.doc;
+    const hasGoal = goal !== 'none' && !params.some((p) => p.name === goal?.length);
     this.#readings = new Readings(probe, inTheMiddle, (values, point, { run: { result } }) => {
       if (point !== 0 || !result) return;
-      const area = gateArea(probe.doc, result);
+      const { area, current } = costOf(probe.doc, result);
+      if (area !== undefined && hasGoal)
+        this.#goal ??= current === undefined ? 'area' : 'current-area';
+      const isKnown = this.#goal === 'area' || (this.#goal && current !== undefined);
+      const cost = isKnown
+        ? costValue(this.#goal === 'area' ? { area } : { area, current })
+        : undefined;
+      if (cost !== undefined) {
+        const [x, y] = params.map((p) => values[p.name]);
+        this.#costs.set(x, (this.#costs.get(x) ?? new Map<number, number>()).set(y, cost));
+      }
       if (!this.#results.length) this.#results = namedResults(probe.doc);
       this.#designs.set(this.#key(values), {
         ...(area === undefined ? {} : { area }),
+        ...(current === undefined ? {} : { current }),
         values: this.#results.map(({ name }) => sampleValue(result, name)),
       });
     });
@@ -355,8 +381,7 @@ class Mapping {
       this.#closeGaps();
     }
 
-    const best = this.#best(this.#sorted());
-    const smallest = best && this.#design(best.x, best.y);
+    const best = this.#best();
     const area = { ...this.#axes(), rows: this.#sorted().map((r) => r.row) };
     const clear = clearPartOf(area);
     const roomiest = clear && this.#roomiest(clear);
@@ -368,7 +393,7 @@ class Mapping {
     return this.#withNear({
       ...map,
       ...(map.typed ? { typed: withRoom(map.typed) } : {}),
-      ...(smallest ? { smallest: withRoom(smallest) } : {}),
+      ...(best ? { best: withRoom(best) } : {}),
       ...(roomiest ? { roomiest } : {}),
     });
   }
@@ -467,49 +492,121 @@ class Mapping {
     return stops.reduce((a, b) => (Math.abs(b - mid) < Math.abs(a - mid) ? b : a));
   }
 
-  /** The end of a stretch with the smallest gate area. */
-  #best(rows: readonly { readonly row: MapRow }[]): RowEnd | undefined {
+  /** The design that costs the least among the calculated ones of some rows that pass and that the map can name. */
+  #cheapest(rows: readonly MapRow[]): Cheapest | undefined {
+    if (!this.#goal) return undefined;
     const [over, along] = this.places.map(searchedIn);
-    return rows
-      .flatMap(({ row }, i) =>
-        (isNamed(over, row.at) ? namedSpans(row, along).flat() : []).flatMap((y): RowEnd[] => {
-          const area = this.#designs.get(this.#key(this.#set(row.at, y)))?.area;
-          return area === undefined ? [] : [{ i, x: row.at, y, area }];
-        }),
-      )
-      .reduce<RowEnd | undefined>((a, b) => (a && a.area <= b.area ? a : b), undefined);
+    let best: Cheapest | undefined;
+    for (const row of rows) {
+      const costs = [...(this.#costs.get(row.at) ?? [])]
+        .map(([y, cost]) => ({ y, cost }))
+        .filter(({ y }) => isNamed(along, y))
+        .sort((a, b) => a.y - b.y);
+      for (const [lo, hi] of isNamed(over, row.at) ? namedSpans(row, along) : []) {
+        const inside = costs.filter(({ y }) => y >= lo && y <= hi);
+        inside.forEach(({ y, cost }, i) => {
+          if (best && best.cost <= cost) return;
+          const beside = [inside[i - 1], inside[i + 1]].filter((d) => d !== undefined);
+          best = { x: row.at, y, cost, beside };
+        });
+      }
+    }
+    return best;
+  }
+
+  /** The cheapest design that passes at every point. A requirement can fail between two values that were tried. */
+  #best(): MapDesign | undefined {
+    const rows = this.#sorted().map((r) => r.row);
+    for (let found = this.#cheapest(rows); found; found = this.#cheapest(rows)) {
+      const design = this.#design(found.x, found.y);
+      if (!design.by) return design;
+      this.#costs.get(found.x)!.delete(found.y);
+    }
+    return undefined;
+  }
+
+  /** Calculates designs beside the cheapest one of a row until those next to it cost about the same. The least cost
+   *  can lie inside a stretch: with a typed gm, more gm/ID takes less current and more width. */
+  #narrow(row: MapRow): boolean {
+    for (let hasNew = false; ; hasNew = true) {
+      const best = this.#cheapest([row]);
+      const beside = best?.beside ?? [];
+      // The wider gap first: the least cost can lie on the side where the next design costs the same.
+      const [n] = beside.some(({ cost }) => cost > best!.cost * (1 + FINE))
+        ? beside
+            .map(({ y }) => [best!.y, y].map((v) => this.#ys.at(v)).sort((a, b) => a - b))
+            .sort(([a, b], [c, d]) => d - c - (b - a))
+            .flatMap(([lo, hi]) => this.#between(1, { lo, hi }) ?? [])
+        : [];
+      if (n === undefined) return hasNew;
+      this.#readings.at(this.#set(row.at, this.#ys.value(n)), 0);
+    }
+  }
+
+  /** Narrows each row that can have the least cost of all. */
+  #narrowBest(): void {
+    const rows = this.#sorted().map((r) => r.row);
+    for (let hasNew = true; hasNew;) {
+      const least = this.#cheapest(rows)?.cost ?? NaN;
+      hasNew = rows
+        .filter((row) => (this.#cheapest([row])?.cost ?? Infinity) <= least * (1 + CAN_BE_BEST))
+        .reduce((is, row) => this.#narrow(row) || is, false);
+    }
   }
 
   #closeGaps(): void {
-    for (let [gap] = this.#gaps(); gap; [gap] = this.#gaps()) this.#add(this.#between(gap)!);
+    for (let gap = this.#nextGap(); gap; gap = this.#nextGap()) this.#add(this.#between(0, gap)!);
+  }
+
+  /** The next gap to close. The rows are compared by their costs only once every edge is known. */
+  #nextGap(): Gap | undefined {
+    const [edge] = this.#edgeGaps();
+    if (edge) return edge;
+    this.#narrowBest();
+    return this.#gaps()[0];
   }
 
   /** Where rows are still missing between two rows next to each other: first where a stretch of one does
-   *  not go on in the other, and then on both sides of the smallest gate area. */
-  #gaps(): Gap[] {
+   *  not go on in the other, and then on both sides of the least cost. */
+  #gaps = (): Gap[] => [...this.#edgeGaps(), ...this.#gapsBeside()];
+
+  /** The gaps with rows that are not close enough yet. */
+  #open = (gaps: readonly Gap[]): Gap[] => gaps.filter((g) => this.#between(0, g) !== undefined);
+
+  #edgeGaps(): Gap[] {
     const rows = this.#sorted();
-    const next = (i: number): Gap[] =>
-      rows[i] && rows[i + 1] ? [{ lo: rows[i].n, hi: rows[i + 1].n }] : [];
-    const sides = rows.flatMap((r, i) =>
-      rows[i + 1] && !alike(r.row, rows[i + 1].row) ? next(i) : [],
+    return this.#open(
+      rows
+        .slice(1)
+        .flatMap((next, i) =>
+          alike(rows[i].row, next.row) ? [] : [{ lo: rows[i].n, hi: next.n }],
+        ),
     );
-    const best = this.#best(rows);
-    // The wider one first, so that the search closes in on the smallest gate area from both sides.
-    const beside = (best ? [best.i - 1, best.i] : [])
-      .flatMap((i) => next(i))
-      .sort((a, b) => b.hi - b.lo - (a.hi - a.lo));
-    return [...sides, ...beside].filter((g) => this.#between(g) !== undefined);
   }
 
-  /** The place in the middle of a gap, or none where its two rows are close enough. */
-  #between({ lo, hi }: Gap): number | undefined {
-    const { value, at, ratios, stops } = this.#xs;
+  /** The gaps on both sides of the row with the least cost, the wider one first. */
+  #gapsBeside(): Gap[] {
+    const rows = this.#sorted();
+    const best = this.#cheapest(rows.map((r) => r.row));
+    const i = rows.findIndex(({ row }) => row.at === best?.x);
+    const [before, own, after] = [rows[i - 1], rows[i], rows[i + 1]].map((r) => r?.n);
+    const gaps = [
+      ...(before === undefined ? [] : [{ lo: before, hi: own }]),
+      ...(after === undefined ? [] : [{ lo: own, hi: after }]),
+    ];
+    return this.#open(i < 0 ? [] : gaps).sort((a, b) => b.hi - b.lo - (a.hi - a.lo));
+  }
+
+  /** The place in the middle of a gap of the first or the second choice, or none where its two ends are close
+   *  enough. */
+  #between(of: 0 | 1, { lo, hi }: Gap): number | undefined {
+    const { value, at, ratios, stops } = of ? this.#ys : this.#xs;
     const [a, b] = [value(lo), value(hi)];
     const size = ratios ? a : value(stops[stops.length - 1]) - value(stops[0]);
     // The row through the design can have a place between two whole numbers.
     const [first, last] = [Math.floor(lo) + 1, Math.ceil(hi) - 1];
     if (last < first || b - a <= FINE * size) return undefined;
-    const { to, from } = readsOn(this.places[0].scale);
+    const { to, from } = readsOn(this.places[of].scale);
     return Math.min(Math.max(Math.round(at(from((to(a) + to(b)) / 2))), first), last);
   }
 
@@ -524,7 +621,8 @@ class Mapping {
     if (missing(stops)) return missing(stops) + own;
     return this.#gaps().reduce((sum, g) => {
       let rows = 0;
-      for (let n = this.#between(g); n !== undefined; n = this.#between({ ...g, hi: n })) rows++;
+      for (let n = this.#between(0, g); n !== undefined; n = this.#between(0, { ...g, hi: n }))
+        rows++;
       return sum + rows;
     }, own);
   }
@@ -611,6 +709,7 @@ class Mapping {
       pairs,
       results: this.#results.map((r, i) => ({ ...r, ...span(clear.map((p) => p.values[i])) })),
       ...(area ? { area } : {}),
+      ...(this.#goal ? { goal: this.#goal } : {}),
       ...(this.#typed ? { typed: this.#typed } : {}),
     };
   }
