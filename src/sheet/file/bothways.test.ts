@@ -701,9 +701,11 @@ describe('the note at a transistor', () => {
     expect(V(inside, 'in')).toBeCloseTo(0.61, 3);
     const below = run(row(0.3, 0.5));
     expect(verdictOf(below)).toBe('non-compliant');
-    expect(reasonOf(below)[0]).toBe(
-      'KCL for the currents of I1 and M1 needs V_in = 0.61 V, but its range ends at 0.5 V.',
-    );
+    expect(reasonOf(below)).toEqual([
+      'V_in 0.61 V / 0.5 V, the end of its range.',
+      'KCL for the currents of I1 and M1 needs V_in = 0.61 V.',
+      'Widen its range.',
+    ]);
     expect(notesOf(row(0.3, 0.5))).toEqual([]);
   });
 

@@ -164,10 +164,10 @@ describe('the typed range of a quantity of a transistor', () => {
   });
 
   it.each([
-    [{ min: 18 }, /needs g = 16\s\/V, but its range starts at 18\s\/V\.$/],
-    [{ min: 18, max: 25 }, /needs g = 16\s\/V, but its range starts at 18\s\/V\.$/],
-    [{ min: 9, max: 12 }, /needs g = 16\s\/V, but its range ends at 12\s\/V\.$/],
-    [{ min: 50, max: 60 }, /needs g = 16\s\/V, but its range starts at 50\s\/V\.$/],
+    [{ min: 18 }, /^g 16\s\/\s18, the start of its range\.$/],
+    [{ min: 18, max: 25 }, /^g 16\s\/\s18, the start of its range\.$/],
+    [{ min: 9, max: 12 }, /^g 16\s\/\s12, the end of its range\.$/],
+    [{ min: 50, max: 60 }, /^g 16\s\/\s50, the start of its range\.$/],
   ])('of a gm/ID goes on across the table where %j holds no solution', (range, text) => {
     const res = twice(range);
     expect(res.verdict?.verdict).toBe('non-compliant');
@@ -176,9 +176,9 @@ describe('the typed range of a quantity of a transistor', () => {
   });
 
   it.each([
-    [{ min: 1.5e-6 }, /needs L1 = 600\snm, but its range starts at 1\.5\s.m\.$/],
-    [{ min: 1.5e-6, max: 2e-6 }, /needs L1 = 600\snm, but its range starts at 1\.5\s.m\.$/],
-    [{ min: 3e-6, max: 5e-6 }, /needs L1 = 600\snm, but its range starts at 3\s.m\.$/],
+    [{ min: 1.5e-6 }, /^L1 600\snm\s\/\s1\.5\s.m, the start of its range\.$/],
+    [{ min: 1.5e-6, max: 2e-6 }, /^L1 600\snm\s\/\s1\.5\s.m, the start of its range\.$/],
+    [{ min: 3e-6, max: 5e-6 }, /^L1 600\snm\s\/\s3\s.m, the start of its range\.$/],
   ])('of a length goes on across the table where %j holds no solution', (range, text) => {
     const res = run(amplifier('L1', 'm', range, { required: { 'L1*L1': 3.6e-13 } }));
     expect(res.verdict?.verdict).toBe('non-compliant');
@@ -262,7 +262,11 @@ describe('the typed range of a gm/ID that the width and the current of its trans
       const res = run(file(range));
       expect(res.verdict?.verdict).toBe('non-compliant');
       expect(res.values.g / g).toBeCloseTo(1, 2);
-      expect(reason(res)[0]).toMatch(/^Av = 8 needs g = 20\s\/V, but its range (starts|ends) at/);
+      expect(reason(res)).toEqual([
+        expect.stringMatching(/^g 20\s\/\s\d+, the (start|end) of its range\.$/),
+        expect.stringMatching(/^Av = 8 needs g = 20\.$/),
+        'Widen its range.',
+      ]);
     },
   );
 });
@@ -300,7 +304,7 @@ describe('a gain that a stage has at two gm/IDs', () => {
     const res = stage({ min: 11.5, max: 12.5 });
     expect(res.verdict?.verdict).toBe('non-compliant');
     expect(Math.abs(res.values.g - 15.6)).toBeLessThan(0.2);
-    expect(reason(res)[0]).toMatch(/, but its range ends at 12\.5\s\/V\.$/);
+    expect(reason(res)[0]).toMatch(/\/\s12\.5, the end of its range\.$/);
   });
 });
 
@@ -446,14 +450,13 @@ describe('the typed range of a node voltage', () => {
       sheets: [{ name: 'kid', sheet: kid(min, max) }],
     } as FileSheet);
     for (const res of [top, inside]) expect(res.verdict?.verdict).toBe(verdict);
-    expect(reason(top)).toEqual(
-      isFound ? [] : ['V_b = M1.vgs + V(out) = 1.05\u00a0V, but its range ends at 0.5\u00a0V.'],
-    );
-    expect(reason(inside)).toEqual(
-      isFound
-        ? []
-        : ['V_b = a.M1.vgs + a.V(out) = 1.05\u00a0V in block a, but its range ends at 0.5\u00a0V.'],
-    );
+    const told = (name: string): string[] => [
+      `${name} 1.05\u00a0V\u00a0/\u00a00.5\u00a0V, the end of its range.`,
+      `The other values of the design give ${name} = 1.05\u00a0V.`,
+      'Widen its range.',
+    ];
+    expect(reason(top)).toEqual(isFound ? [] : told('V_b'));
+    expect(reason(inside)).toEqual(isFound ? [] : told('V_b in block a'));
     expect(inside.values.a__V_b).toBeCloseTo(top.values.V_b, 6);
   });
 });

@@ -5,7 +5,7 @@
 import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable } from '../types';
 import { nodeCapacitanceName, nodeIn, nodeOfName, nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
-import { UNIT_SPACE, andList, formatQuantity, spellUnit, withMinus } from '../units';
+import { BARE_UNITS, UNIT_SPACE, andList, formatQuantity, spellUnit, withMinus } from '../units';
 import { headroomLabel, leastHeadroomFor } from './lines';
 import {
   apartText,
@@ -64,7 +64,13 @@ import {
   withDots,
   type VoltageFrom,
 } from './types';
-import type { NodeAt, OutsideTableData, SetOutside } from './outsidetable';
+import {
+  isAtStart,
+  outsideBy,
+  type NodeAt,
+  type OutsideTableData,
+  type SetOutside,
+} from './outsidetable';
 import type {
   CannotEvaluateData,
   CurrentTurn,
@@ -940,37 +946,121 @@ function missText(b: NonNullable<OtherValue['breaks']>): Line {
   }
 }
 
+/** That a choice or an input is found outside its limit: its values, and what gives them. */
+function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
+  const brief = rangeBrief(d, ref);
+  return brief ? [t`${briefLine(brief)}.`, outsideRangeSentence(d, ref)] : pastSupplyText(d, ref);
+}
+
+/** The unit in such a line. A gm/ID and a ratio have none, as in their fields. */
+const unitBeside = ({ unit }: OutsideRangeData): string | undefined =>
+  unit === 'S/A' || (unit && BARE_UNITS.has(unit)) ? undefined : unit;
+
+/** A value beside the end of its typed range: "I_tail 40 µA / 10 µA, the end of its range". Undefined for an input past
+ *  a supply, which has a sentence of its own. */
+function rangeBrief(d: OutsideRangeData, ref?: ItemRef): Brief | undefined {
+  if (d.supply !== undefined) return undefined;
+  const { value, proved = NaN, end, limit, tableError } = d;
+  const unit = unitBeside(d);
+  const isLow = end === 'min';
+  const number = apartText(value ?? proved, limit, unit);
+  const margin = -Math.abs((value ?? proved) - limit);
+  const within =
+    tableError && isWithinTableError({ kind: 'outside-range', data: d })
+      ? withinTexts({ margin, limit, unit, error: tableError })
+      : undefined;
+  const { name = '', path = [] } = ref ?? {};
+  return {
+    name: ref ? itemName(ref) : [],
+    value: value === undefined ? `${isLow ? 'at most' : 'at least'} ${number}` : number,
+    // The designer typed this number, so a digit of it that is left out would read as another one.
+    limit: quantityText(limit, unit, 4),
+    limitIs: `the ${isLow ? 'start' : 'end'} of its range`,
+    ...(within ? { difference: within.margin, error: within.error } : {}),
+    ...(path.length ? { row: { device: [...path, name].join(PATH_SEP), name: [nm(name)] } } : {}),
+  };
+}
+
+/** What gives such a value: "M1.id = 20 µA needs I_tail = 40 µA." */
+function outsideRangeSentence(d: OutsideRangeData, ref?: ItemRef): Line {
+  const { value, proved = NaN, limit, end } = d;
+  const by = giverOf(d, ref);
+  const unit = unitBeside(d);
+  const number = apartText(value ?? proved, limit, unit);
+  const is = value === undefined ? `of ${end === 'min' ? 'at most' : 'at least'}` : '=';
+  return t`${by ? t`${setterLine(by)} needs` : 'The other values of the design give'} ${ref ? itemName(ref) : []} ${is} ${number}.`;
+}
+
+/** The law that gives a value, where it says more than the value itself: a line that only sets another quantity to the
+ *  choice does not, and a sum of voltages stands in its place. */
+const giverOf = ({ law, equation }: OutsideRangeData, ref?: ItemRef): Law | undefined =>
+  equation !== undefined ||
+  (law?.kind === 'line' && [law.left, law.right].includes(ref?.name ?? ''))
+    ? undefined
+    : law;
+
+/** The numbers behind it. */
+function outsideRangeWhy(d: OutsideRangeData, ref?: ItemRef): Why | undefined {
+  const brief = rangeBrief(d, ref);
+  if (!brief) return undefined;
+  const { equation, parts = [], end, limit, searched } = d;
+  const { name, value } = brief;
+  const unit = unitBeside(d);
+  const by = giverOf(d, ref);
+  return {
+    name,
+    words: 'outside its range',
+    sentence: outsideRangeSentence(d, ref),
+    ...(equation !== undefined
+      ? { equation: [ref?.name ?? '', equation] as const }
+      : by?.kind === 'line' && !isNumber(by.right)
+        ? { equation: [by.left, by.right] as const }
+        : {}),
+    rows: [
+      ...parts.flatMap((p) =>
+        p.value === undefined
+          ? []
+          : [{ name: nameText(p.name), value: numberText(p.value, p.unit) }],
+      ),
+      { name, value },
+      {
+        name: t`range of ${name}`,
+        words: t`${end === 'min' ? 'starts' : 'ends'} at`,
+        value: quantityText(limit, unit, 4),
+      },
+      ...(searched
+        ? [
+            {
+              name: t`${name} searched`,
+              words: t`from its range, as far as the tables go`,
+              value: toText(...searched, unit),
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
 /** The most characters of a sum of voltages that a sentence gives. */
 const MOST_IN_SENTENCE = 40;
 
-/** That a choice or an input is found outside its limit, with the line or the law that gives it. It is one sentence,
- *  because the line of the verdict has only the first one: "M1.id = 20 µA needs I_tail = 40 µA, but its range ends at
- *  10 µA." A voltage that is a sum has the sum in place of a line, because the line says only what the search met:
- *  "V(cas) = M2.vgs + V(x) = 1.3 V, but the supply vdd is 1.2 V." */
-function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
-  const { value, unit, end, limit, law, equation, proved = NaN, tableError, searched } = d;
-  const name = ref?.name ?? '';
-  const isLow = end === 'min';
-  // A line that only sets another quantity to the choice says nothing about its value.
-  const isCopy = law?.kind === 'line' && [law.left, law.right].includes(name);
-  const by = law && !isCopy && equation === undefined && setterLine(law);
-  const number = apartText(value ?? proved, limit, unit);
-  const size = t`${isLow ? 'at most' : 'at least'} ${number}`;
+/** An input past a supply, with the sum of voltages that gives it: "V(cas) = M2.vgs + V(x) = 1.3 V, but the supply vdd
+ *  is 1.2 V." It is one sentence, because the line of the verdict has only the first one. */
+function pastSupplyText(d: OutsideRangeData, ref?: ItemRef): Line[] {
+  const { value = NaN, unit, end, limit, equation, tableError, searched } = d;
+  const by = giverOf(d, ref);
   const isShort = equation !== undefined && equation.length <= MOST_IN_SENTENCE;
   const sum = isShort ? t`${{ ...ex(equation), kind: 'equation' as const }} = ` : [];
-  const is =
-    value !== undefined
-      ? t`${nm(name, ref)} = ${sum}${number}`
-      : t`${nm(name, ref)} ${by ? 'of' : 'must be'} ${size}`;
   const inside = ref?.path.length ? t` in block ${blockSegment(ref.path)}` : t``;
-  const isNear = isWithinTableError({ kind: 'outside-range', data: d });
-  const margin = -Math.abs((value ?? proved) - limit);
+  const margin = -Math.abs(value - limit);
   return [
-    t`${by ? t`${by} needs ` : t``}${is}${inside}, ${limitClause(d)}.`,
+    t`${by ? t`${setterLine(by)} needs ` : t``}${nm(ref?.name ?? '', ref)} = ${sum}${apartText(value, limit, unit)}${inside}, ${supplyIs(d)}.`,
     ...(searched
       ? [t`The tool ${openLimitLine(searched, { [end]: limit }, t`its range`, unit)}`]
       : []),
-    ...(tableError && isNear ? [withinLine({ margin, limit, unit, tableError })] : []),
+    ...(tableError && isWithinTableError({ kind: 'outside-range', data: d })
+      ? [withinLine({ margin, limit, unit, tableError })]
+      : []),
   ];
 }
 
@@ -982,16 +1072,11 @@ const setterLine = (law: Law): Line =>
       ? kclLine(law.node)
       : t`KCL for ${currentsOf(law)}`;
 
-/** The limit that a value misses, as the end of a sentence. */
-function limitClause({ supply, end, limit, unit }: OutsideRangeData): Line {
-  const isLow = end === 'min';
-  if (supply === GROUND) return t`which is ${isLow ? 'below' : 'above'} ground`;
-  // The designer typed this number, so a digit of it that is left out would read as another one.
-  const at = quantityText(limit, unit, 4);
-  return supply === undefined
-    ? t`but its range ${isLow ? 'starts' : 'ends'} at ${at}`
-    : t`but the supply ${nm(supply)} is ${at}`;
-}
+/** The supply that an input is past, as the end of a sentence. */
+const supplyIs = ({ supply = '', end, limit, unit }: OutsideRangeData): Line =>
+  supply === GROUND
+    ? t`which is ${end === 'min' ? 'below' : 'above'} ground`
+    : t`but the supply ${nm(supply)} is ${quantityText(limit, unit, 4)}`;
 
 /** The same without the number: "above the supply vdd". */
 const pastLimit = ({ supply, end }: OutsideRangeData): Line | undefined => {
@@ -1472,7 +1557,7 @@ function lawBrief(
     return law.kind === 'gate' ? { ...own, row: { device: law.part, name: [sym('V_GS')] } } : own;
   }
   const [left, right] = lineSides(law);
-  const isTurned = Number.isFinite(Number(law.left)) && !Number.isFinite(Number(law.right));
+  const isTurned = isNumber(law.left) && !isNumber(law.right);
   const [name, a, b] = isTurned ? [right, rhs, lhs] : [left, lhs, rhs];
   const [value, limit] = pairText(a, b, law.unit);
   return {
@@ -1490,11 +1575,11 @@ function balanceBrief(
   flows: NoSolutionRead['flows'],
 ): Pick<Brief, 'name' | 'value' | 'limit' | 'difference'> {
   const { node } = law;
-  if (node === undefined || !flows)
-    return {
-      name: node === undefined ? currentsOf(law) : kclLine(node),
-      value: rhs === 0 ? `off by ${quantityText(Math.abs(lhs), 'A')}` : balanceText(lhs / rhs),
-    };
+  if (node === undefined || !flows) {
+    const verb = node === undefined && law.parts.length > 1 ? 'are' : 'is';
+    const by = rhs === 0 ? `off by ${quantityText(Math.abs(lhs), 'A')}` : balanceText(lhs / rhs);
+    return { name: node === undefined ? currentsOf(law) : kclLine(node), value: `${verb} ${by}` };
+  }
   const [enters, leaves] = [1, -1].map((way) =>
     flows.reduce((sum, f) => sum + Math.max(0, way * f.into), 0),
   );
@@ -1507,6 +1592,9 @@ function balanceBrief(
     difference: shareText(less, more),
   };
 }
+
+/** Whether a side of a line is only a number. */
+const isNumber = (side: string): boolean => Number.isFinite(Number(side));
 
 /** How far a voltage is from another one. */
 const voltsApart = (volts: number, limit: number): string => {
@@ -2228,7 +2316,7 @@ function stopOutside(m: SearchData, at: UnevaluableAt): Brief | undefined {
     pathOfItem(a.of) === pathOfItem(furthest.of) && a.d.quantity === furthest.d.quantity;
   const { x, of, d } = at.points
     .flatMap((p) => outside(p) ?? [])
-    .reduce((a, b) => (isSame(b) && pastBy(b.d) < pastBy(a.d) ? b : a), furthest);
+    .reduce((a, b) => (isSame(b) && outsideBy(b.d) < outsideBy(a.d) ? b : a), furthest);
   const own = outsideBrief(d, of);
   return own && { ...own, at: t`${unknownName(m)} = ${numberText(x, m.unit, 3)}` };
 }
@@ -3444,9 +3532,6 @@ function operationLine(subject: Line, o: NoNumber): Line {
 const isBelow = ({ asked, held }: OutsideTable): boolean => asked < held[0];
 /** The end of the table nearer to the point a read asks for. */
 const nearEnd = (d: OutsideTable): number => d.held[isBelow(d) ? 0 : 1];
-/** Whether that end is the one nearer to zero, where the table starts. The V_DS of a p-channel transistor goes down. */
-const isAtStart = (d: OutsideTable): boolean =>
-  Math.abs(nearEnd(d)) < Math.abs(d.held[isBelow(d) ? 1 : 0]);
 
 /** Whether a voltage lies on the other side of 0 V than the table. */
 const isPastZero = (d: OutsideTable): boolean => d.asked * (d.held[0] + d.held[1]) < 0;
@@ -3645,9 +3730,6 @@ function furtherTableFix(
 /** The words that ask for a table that goes further. An app can lead from them to its files. */
 export const LOAD_TABLE = 'load a table';
 
-/** How far a read is past the end of its table. */
-const pastBy = (d: OutsideTable): number => Math.abs(d.asked - nearEnd(d));
-
 /** To load a table that holds each of the voltages `needs`, the farthest one of each table and quantity. Without them,
  *  it is one that goes past the end that `out` is beyond. */
 function tableTo(out: OutsideTable, needs: readonly OutsideTable[]): Line {
@@ -3659,7 +3741,7 @@ function tableTo(out: OutsideTable, needs: readonly OutsideTable[]): Line {
   if (!groups.size)
     return t`${LOAD_TABLE} that goes ${isBelow(out) ? 'below' : 'over'} ${symbolOf(out)} = ${nearEndText(out)}`;
   const all = [...groups.values()].map((of) => ({
-    farthest: of.reduce((a, b) => (pastBy(b) > pastBy(a) ? b : a)),
+    farthest: of.reduce((a, b) => (outsideBy(b) > outsideBy(a) ? b : a)),
     devices: [...new Set(of.map(({ device }) => device))],
   }));
   const isOne = all.every(({ devices }) => devices.join() === all[0].devices.join());
@@ -3783,7 +3865,7 @@ export interface Brief {
   /** The part of a searched range that needs such a value, such as `V(out) below 1.08 V`. A bar of that range says it
    *  too. */
   readonly with?: Line;
-  /** For a value of a transistor: its path, and the name for the row of that transistor. */
+  /** For a value of a transistor or of a block: the path of the transistor or of the value, and the name for its row. */
   readonly row?: { readonly device: string; readonly name: Line };
 }
 
@@ -3796,6 +3878,7 @@ export function briefOf(
 ): Brief | undefined {
   if (isNotFound(c)) return searchBrief(c);
   if (c.kind === 'outside-table') return outsideBrief(c.data, ref);
+  if (c.kind === 'outside-range') return rangeBrief(c.data, ref);
   if (c.kind === 'cannot-evaluate') {
     const { unevaluable: of } = c.data;
     return of && stopOutside(of.member, of.at);
@@ -4144,6 +4227,8 @@ function whyOf(c: Cause, ref?: ItemRef): Why | undefined {
   switch (c.kind) {
     case 'outside-table':
       return outsideWhy(c.data, ref);
+    case 'outside-range':
+      return outsideRangeWhy(c.data, ref);
     case 'no-point':
       return noPointWhy(c.data);
     case 'impossible':
@@ -4252,9 +4337,12 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return choosesText(c.data, unknownName(c.data.members[0]));
     case 'not-supported':
       return undefined;
-    // The designer chooses between the range and the statement that gives the value.
     case 'outside-range':
-      return isWithinTableError(c) ? hintOf(c.data.tableError?.source) : undefined;
+      if (isWithinTableError(c)) return hintOf(c.data.tableError?.source);
+      // A value that the tool found fits where the range holds it. A limit alone gives no design.
+      return c.data.supply === undefined && c.data.value !== undefined
+        ? t`Widen its range.`
+        : undefined;
     case 'impossible': {
       const d = c.data;
       if (d.why === 'negative') {

@@ -584,7 +584,7 @@ test('a range that a typed current contradicts is named with both statements', a
   const range = { min: 1e-6, max: 1e-5 };
   const { line, row } = await open(page, withTail({ value: 'find', range }));
   await expect(line).toHaveText(
-    /^\s*Non-compliant at tt: ID of M1 = 20\sµA needs ID of M5 = 40\sµA, but its range ends at 10\sµA\./,
+    /^\s*Non-compliant at tt ✗\s*ID of M5\s*40\sµA\s\/\s10\sµA, the end of its range\s*widen its range/,
   );
   await expect(row('transistors.4').locator('.value.id .number')).toHaveText(/^40\sµA$/);
 });
@@ -615,7 +615,7 @@ test('a value found outside its range keeps its number, and the line gives both'
   const sheet = whole({ params, required: { 'V(tail)': 0.44 } });
   const { line, design } = await open(page, sheet);
   await expect(line).toHaveText(
-    /^\s*Non-compliant at tt: V\(tail\) = 0\.44\sV needs V\(vinp\) = 1\.\d+\sV, but its range starts at 1\.2\sV\./,
+    /^\s*Non-compliant at tt ✗\s*V\(vinp\)\s*1\.\d+\sV\s\/\s1\.2\sV, the start of its range/,
   );
   await expect(design.locator('[data-field="imposed.vinp"]')).toHaveValue(/^1\.\d+$/);
 });

@@ -28,3 +28,14 @@ export interface NodeAt {
   readonly node: string;
   readonly volts?: number;
 }
+
+type Read = Pick<OutsideTable, 'asked' | 'held'>;
+
+/** How far a read lies outside what its table holds. Less than zero is inside. */
+export const outsideBy = ({ asked, held }: Read): number =>
+  Math.max(held[0] - asked, asked - held[1]);
+
+/** Whether a read lies past the end nearer to zero, where the table starts. The V_DS of a p-channel transistor goes
+ *  down. */
+export const isAtStart = ({ asked, held }: Read): boolean =>
+  asked < held[0] === Math.abs(held[0]) < Math.abs(held[1]);

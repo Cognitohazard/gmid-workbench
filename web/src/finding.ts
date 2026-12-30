@@ -20,10 +20,13 @@ import type { SumList } from './sumlist';
 /** The look, the glyph and the words of a mark. */
 export type FindingMark = readonly [look: string, glyph: string, words: string];
 
-/** The mark of a finding. Without a proof, a solution can still exist, and a requirement that fails needs none. */
+/** The mark of a finding. Without a proof, a solution can still exist. A requirement that fails needs none, and a value
+ *  outside its range neither. */
 export const markOf = (c: Cause): FindingMark => {
   if (isWithinTableError(c)) return MARKS.borderline;
-  return isProof(c) || c.kind === 'fails' ? MARKS.fail : ['', '?', 'not known'];
+  return isProof(c) || c.kind === 'fails' || c.kind === 'outside-range'
+    ? MARKS.fail
+    : ['', '?', 'not known'];
 };
 
 /** A sentence as a part of the line: "Raise V(vinp)." reads "raise V(vinp)". */

@@ -222,8 +222,8 @@ describe('a value that is found outside its typed range', () => {
   it('says by how much, with every digit of the limit, and what to simulate', () => {
     const r = calculated(follower(), ['g', { max: 11.95 }]);
     expect(reason(r)).toEqual([
-      'M1.gm = 120 µS needs g = 12 /V, but its range ends at 11.95 /V.',
-      expect.stringMatching(/^The margin is −[\d.]+ %, and its table error is [\d.]+ %\.$/),
+      expect.stringMatching(/^g 12\s\/\s11\.95\s−[\d.]+\s%\s±\s[\d.]+\s%, the end of its range\.$/),
+      'M1.gm = 120 µS needs g = 12.',
       'Simulate M1 at L = 700 nm to find out.',
     ]);
     for (const l of verdictReason(r.verdict!, r.items)) expect(standardProblems(l)).toEqual([]);

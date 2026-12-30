@@ -953,7 +953,7 @@ test('design sheet: a value whose search fails has no number, nor has what reads
   await load(page, 'failed-search.json', FAILED_SEARCH);
   const sp = lastPanel(page);
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /Non-compliant at tt: .*needs .* of at least 24\.5, but its range ends at 1\./,
+    /Non-compliant at tt ✗\s*x\s*at least 24\.5\s\/\s1, the end of its range/,
   );
   await expect(outcome(requirement(sp, 'u'))).toHaveAccessibleName('met');
   await expect(outcome(requirement(sp, 'z'))).toHaveAccessibleName('not calculated');

@@ -358,7 +358,7 @@ applies decides:
 | ------------------------------------------------------------------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | It is proved that no voltages and currents fit the values where the design is sized. | `⊘ no operating point` | `No operating point at tt · ✗ V_GS of in 630 mV / 676 mV −46 mV at V(tail) = 0 V · raise V(vinp) or gm/ID of in`. A proof that ignores drain effects [says so](#the-simplified-circuit) |
 | A critical requirement fails at a point.                                             | `✗ non-compliant`      | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V`                                                              |
-| A value that follows from the others is outside its typed range.                     | `✗ non-compliant`      | `Non-compliant at tt: ID of M1 = 20 µA needs ID of M5 = 40 µA, but its range ends at 10 µA.`                                          |
+| A value that follows from the others is outside its typed range.                     | `✗ non-compliant`      | `Non-compliant at tt · ✗ ID of M5 40 µA / 10 µA, the end of its range · widen its range`                                          |
 | The sized design has no operating point at a corner.                                 | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point at VG = 0.4 V · V_GS of M1 400 mV / 604 mV −204 mV at V(x) = 0 V`                                                                          |
 | The circuit cannot give a required voltage.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V`                                                            |
 | The circuit cannot give a required current.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point with ID of M5 = 10 mA`                                                                    |
@@ -382,7 +382,7 @@ of the screen, because a value without its limit says nothing.
   where a proof shows the miss and the change makes the miss smaller for certain. At a corner, it names no value
   that the corner sets, and it names the typed gm/ID of a transistor whose width follows from it.
 - `why` opens the list that each calculated number has (`FindingWhy.svelte`). The list has one sentence, the equation
-  and the numbers in it.
+  and the numbers in it. It leaves out an equation of which one side is only a number, because the sentence says it.
 - A search has a bar below its line, because two numbers can't show the range that the tool searched
   (`SearchedBar.svelte`). Grey is calculated and does not fit, and hatched is not calculated. A dashed line past an
   end stands on the side where a proof shows that a solution would lie, with a label such as `below 0 V`. A screen
@@ -420,9 +420,11 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
 - **A corner where the sized design has no operating point** has the corner after the ✗, and then the miss there as
   values. The list opens from `why`. A requirement that fails at a different point comes first, because it has a
   number.
-- **A value outside its typed range** is told in one sentence with the value, what needs it and the end that it
-  misses. The end shows up to four digits, because the designer typed it. If a requirement also fails, the line
-  shows the requirement, and the sentence opens from `why`.
+- **A value outside its typed range** gives the value and the end that it misses, for example
+  `✗ ID of M5 40 µA / 10 µA, the end of its range · widen its range · why`. The end shows up to four digits, because the
+  designer typed it. The list has what gives the value, as in `ID of M1 = 20 µA needs ID of M5 = 40 µA.`, with the
+  equation. Where the typed values only show how large it is at least, it reads `at least 20 µA` and has no hint. If a
+  requirement also fails, the line shows the requirement.
 - **A point where the circuit cannot give a required voltage** gives this voltage with the input that moves, for
   example `✗ no V(vinn) gives V(out) = 400 mV at ff, 125 °C`. The circuit can have an operating point with a
   different output voltage there, so the table of the corners says `✗ non-compliant` and not
@@ -1087,8 +1089,8 @@ hold:
 - A number of the design has its address as its name, such as `M1.gm_id`. The Sensitivity tab and the Sweep
   tab say `gm/ID of M1`.
 - A sentence names a value that the tool found as its row does. If the row of an input shows V(in) and not
-  the name `V_b` of the file, the sentence reads `V(out) = 0.4 V needs V(in) = 1.05 V, but its range ends at
-0.5 V.` A copied result has no rows, so it keeps the name of the file.
+  the name `V_b` of the file, the sentence reads `V(out) = 0.4 V needs V(in) = 1.05 V.` A copied result has no
+  rows, so it keeps the name of the file.
 
 **A switch and the node behind it say why there is no current.** [Switches](sheet-format.md#switches) gives
 the rules of the calculation. These rules hold on the screen:

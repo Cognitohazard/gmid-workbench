@@ -74,7 +74,9 @@ test('a range that is typed for an input takes the place of the supply', async (
   await type('Highest V(cas)', '1.1');
   await expect(line).toContainText('Compliant');
   await type('Highest V(cas)', '0.95');
-  await expect(line).toHaveText(/^Non-compliant.* but its range ends at 0\.95\sV\./);
+  await expect(line).toHaveText(
+    /^\s*Non-compliant.*V\(cas\) [\d.]+\sm?V\s\/\s0?\.?950?\sm?V, the end of its range/,
+  );
   await expect(input.locator('[data-range] [data-range-miss]')).toHaveText('✗');
   // Without an end the limit is that of the supply again.
   await field('Highest V(cas)').fill('');
