@@ -2,9 +2,9 @@
 // room a requirement has left, and this says which choice moves it and how far.
 //
 // Each choice is taken 1 % larger and 1 % smaller, and the design is calculated again beside the finished one
-// (beside.ts). So each number is a finite difference of two designs that the sheet describes, and not a slope
-// at one point. A step that doesn't lead to a design there is calculated in full. Pure, deterministic, never
-// throws.
+// (beside.ts). A step that doesn't lead to a design there is calculated in full. A length goes to the next longer and
+// the next shorter one of its tables. Each number is the change on one side, because a mean of two sides is the change
+// of no design. Pure, deterministic, never throws.
 
 import { nodeVoltageName } from '../expr';
 import { fingerChoices } from './fingers';
@@ -13,36 +13,41 @@ import {
   withFound,
   choiceKnobs,
   outsideIn,
-  RANGE_END_SEP,
   engineSolved,
   GROUND,
   joinProvide,
   sweepable,
   treeCheckResults,
   withoutRange,
-  rangePoints,
   solvedValuesIn,
   withParams,
 } from './types';
 import type {
   CheckResult,
-  NextLength,
+  NoStep,
+  SensitivitySide,
   SheetResult,
   SheetSensitivity,
   SheetSensitivityCheck,
   SheetSensitivityResult,
   SheetVar,
+  Side,
+  SideChange,
+  SideValues,
 } from './types';
 import type { DeviceResolver } from './circuit';
 import { besideOf } from './beside';
 import type { Pass, Trial } from './calculate';
-import { solveSheet, type SolvedSheet } from './eval';
+import { pointReader, type AtPoints, type CheckAt, type CheckPoint } from './checkpoints';
+import type { Taken } from './chosen';
+import { solveSheet } from './eval';
 import { readingsOf } from './readings';
-import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import { validateSheet } from './validate';
 import { nodesIn } from './flat';
 import { isLine, namesProvided, type LinedSheet } from './lines';
 import { expressionSites } from './sites';
+import { designPointOf } from './sized';
 import { treeOf } from './structure';
 import { unitOfRelation } from './units';
 import { nodeId } from './voltages';
@@ -51,35 +56,28 @@ import { isComplete } from './states';
 import { incompleteReason, outsideMessage, quantityText } from './describe';
 
 /**
- * Default perturbation, as a FRACTION of the knob's own value. A fraction rather than an
- * absolute step because the core is SI throughout — a knob is as likely to be a capacitance
- * (~1e-15 F) as a gm/ID (~15) — so only a relative move means the same thing to both. 1% is
- * small enough that a smooth margin is locally linear over it, and large enough to sit well
- * above the ~0.05% the sizer resolves an operating point to between table points, below which a
- * difference would measure interpolation noise instead of the design.
+ * The step of a choice, as a part of its own value. A small enough step is 1 % for a capacitance of 1 fF and for a
+ * gm/ID of 15 alike. It is also well above the 0.05 % to which a transistor is sized between two points of its table,
+ * so a change says something about the design and not about the interpolation.
  */
 export const SENSITIVITY_REL_STEP = 1e-2;
 
-/**
- * `params` names the knobs to probe (default: every 'choice'
- * param — the author's implementation knobs, which is what "what should I turn" means).
- * `absStep` supplies a step for a knob sitting at 0 with no bounded range: the engine refuses to
- * invent one, because the invented scale would set the answer. The reason such a knob gives names
- * the fix on the sheet, a range.
- *
- * `check` names the outcome the caller actually wants ranked. An end of the operating range is calculated only
- * where this check lives on it (a range-end-keyed id, `cm-lo@sr-spec`), and then only that end. The other runs
- * carry no range-end-keyed checks at all, so nothing reads as an unmeasured NaN that was in fact never asked for.
- */
+/** Two ends of a range are the same within the rounding of a step. */
+const SAME_END = 1e-9;
+
 export interface SensitivityOptions {
+  /** The choices to move, by their names. Absent: every choice of the sheet. */
   params?: readonly string[];
+  /** The step of a choice that is zero and has no range. Without it, such a choice is not moved, because the size of
+   *  a small step is not known. */
   absStep?: number;
-  check?: string;
-  /** What follows the present value of each choice that is a length (`nextLengths`). Such a choice goes to
-   *  the next length in one run, in place of the small step. Nobody simulated a length 1 % above a stored
-   *  one, so a slope there is that of the curve between the stored lengths. */
-  nextLengths?: ReadonlyMap<string, NextLength>;
-  /** The tolerances and caps every probe is evaluated under (see Settings). */
+  /** What each choice that is a length goes to on its two sides (`nextLengths`). Nobody simulated a length 1 % above a
+   *  stored one, so a change there would be that of the curve between the stored lengths. */
+  nextLengths?: ReadonlyMap<string, SideValues>;
+  /** Where to read some requirements too, by their keys in treeCheckResults (`checkPoints`). They are the `pointChecks`
+   *  of each choice. Only these points are calculated. */
+  points?: ReadonlyMap<string, CheckPoint>;
+  /** The tolerances and caps every calculation runs under (see Settings). */
   settings?: Settings;
 }
 
@@ -87,38 +85,34 @@ export interface SensitivityOptions {
 export interface Read {
   /** The named results that have a value. */
   readonly values: Readonly<Record<string, number>>;
-  /** Both sides of each requirement, keyed as treeCheckResults keys them. */
+  /** Both sides of each requirement at the design point. */
   readonly checks: ReadonlyMap<string, CheckResult>;
-  /** The calculation of the design, and that of its sizes at the end of the operating range that was asked for. */
   readonly pass: Pass | undefined;
-  readonly atEnd?: Pass;
+  /** A requirement at its point (SensitivityOptions.points), else at the design point. */
+  readonly checkAt: (id: string) => CheckAt;
 }
 
-/** The design with a knob at another value. */
-interface Probe {
-  /** Absent where the design is not used. */
-  readonly read?: Read;
-  /** Why it is not used. */
-  readonly why?: string;
-  /** What keeps it from being complete, where that is why. */
-  readonly broken?: string;
-  /** What it reads beyond a table. Its numbers would come from another bias, so none of them is used. */
+/** One step of a choice, with the two designs that its numbers are the difference of. */
+export interface Step {
+  readonly knob: SheetVar;
+  /** The value of the choice after the step. */
+  readonly to: number;
+  readonly own: Read;
+  readonly there: Read;
+}
+
+/** Why a side has no design. */
+interface NoDesign {
+  readonly why: string;
   readonly outside: readonly OutsideTable[];
 }
 
-/** The designs that gave the numbers of a knob. */
-export interface Step {
-  readonly knob: SheetVar;
-  /** The design itself, and the ones at `offsets` from its value of the knob. */
-  readonly own: Read;
-  readonly taken: readonly Read[];
-  readonly offsets: Offsets;
-}
-
-/** The numbers of a knob, and the designs behind them where there are any. */
-interface Stepped {
-  readonly entry: SheetSensitivity;
-  readonly step?: Step;
+/** A choice of a sheet, before it is moved. */
+interface Choice {
+  /** Moves it, and gives its numbers. */
+  readonly entry: () => SheetSensitivity;
+  /** Moves it to one side. Undefined where it has no value there. Absent where it can't be moved. */
+  readonly step?: (side: Side) => Step | NoDesign | undefined;
 }
 
 /** One knob to probe, or the reason it cannot be one. */
@@ -161,112 +155,72 @@ function select(doc: LinedSheet, names?: readonly string[]): Selected[] {
   });
 }
 
-/** The authored slider span, or undefined when the param is not finitely bounded —
- *  `sweepable` is the one definition of "finitely bounded", shared with the sweep UIs. */
-function spanOf(p: SheetVar): number | undefined {
-  return sweepable(p) ? p.max - p.min : undefined;
-}
-
-/** The step for one knob, or a string saying why there is none. A zero value has no fraction to
- *  take, so its authored range stands in; with neither, the caller must say what a small move
- *  means here, because a step the engine invented would set the scale of every answer. */
+/** The step of a choice, or why it has none. A zero value has no part of itself, so its range gives the size. A step
+ *  that is made up would set the size of every change. */
 function stepFor(p: SheetVar, absStep?: number): number | string {
-  const from = p.value !== 0 ? Math.abs(p.value) : spanOf(p);
-  if (from !== undefined) {
-    const h = SENSITIVITY_REL_STEP * from;
-    if (Number.isFinite(h) && h > 0) return h;
-  }
+  const from = p.value !== 0 ? p.value : sweepable(p) ? p.max - p.min : 0;
+  const h = SENSITIVITY_REL_STEP * from;
+  if (Number.isFinite(h) && h !== 0) return h;
   if (absStep !== undefined && Number.isFinite(absStep) && absStep > 0) return absStep;
   return `${p.name} is zero and has no range, so the size of a small step is not known. Give ${p.name} a range.`;
 }
 
+/** What a choice goes to on its two sides with a step of `h`. It stays inside the range that the designer typed. */
+function besideIn({ value, min = -Infinity, max = Infinity }: SheetVar, h: number): SideValues {
+  const at = (to: number): number | NoStep => {
+    const rounding = SAME_END * Math.abs(to);
+    return to >= min - rounding && to <= max + rounding ? to : 'range';
+  };
+  return { more: at(value + h), less: at(value - h) };
+}
+
 /**
- * How each check's margin responds to each design knob, one entry per knob. The sheet is evaluated once in full, and
- * once more for each length that goes to the next one of its tables. Each step of 1 % is then a few calculations of
- * the circuit beside that design (besideOf). Where these don't reach a design, the step is one full evaluation.
+ * How each result and each requirement moves with each choice, one entry for each choice. The design is calculated once
+ * in full. Each step of a choice is then a few calculations of the circuit beside that design (besideOf), and one full
+ * calculation where these don't reach a design.
  *
- * Differences are taken on RAW margins (see CheckResult.rawMargin): the snapped
- * margin reads exactly 0 for a check parked on its own boundary, which would report zero slope
- * for a check that is in fact moving. Relative margins are deliberately NOT differentiated —
- * their denominator is a bound that may be ~0, and the resulting ratio carries the denominator's
- * noise rather than the design's response.
- *
- * A central difference is used only where both probes stay strictly inside the authored
- * [min, max]; at a bound the readout switches to a second-order one-sided difference on the side
- * that fits, so a knob already at its limit still reports which way it would move things rather
- * than silently reporting nothing. Checks are keyed exactly as `bindingCheck` names them, so
- * a caller can hand this the id it already has.
+ * The change of a requirement is that of its raw margin (CheckResult.rawMargin). The margin that a reader sees is
+ * exactly 0 for a requirement on its limit, so it would not show that such a requirement moves.
  */
 export const sheetSensitivities = (
   doc: LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: SensitivityOptions = {},
-): SheetSensitivity[] =>
-  sensitivitySteps(doc, table, resolveDevice, opts).map(({ entry }) => entry);
+): SheetSensitivity[] => openChoices(doc, table, resolveDevice, opts).map(({ entry }) => entry());
 
-/** The same with the designs that the numbers are from, for the reasons behind a number (reasons.ts). */
-export function sensitivitySteps(
+/** The choices of a sheet, each ready to move. The design itself is calculated here. The reasons behind a number start
+ *  from the same steps (reasons.ts). */
+export function openChoices(
   doc: LinedSheet,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   opts: SensitivityOptions,
-): Stepped[] {
+): Choice[] {
   const sheet = withFound(doc);
   const picked = select(sheet, opts.params);
-  /** An entry with no numbers and the reason there are none — the ONE shape every unprobeable
-   *  knob takes, whether the sheet, the knob, or one probe is what could not be done. */
-  const none = (
-    param: string,
-    value: number,
-    error?: string,
-    more: Partial<SheetSensitivity> = {},
-  ): Stepped => ({
-    entry: {
-      param,
-      value,
-      step: NaN,
-      checks: [],
-      results: [],
-      ...(error === undefined ? {} : { error }),
-      ...more,
-    },
+  /** A choice that is not moved, with the reason. */
+  const still = ({ name, param }: Selected, error: string): Choice => ({
+    entry: () => ({
+      ...{ param: name, value: param?.value ?? NaN },
+      ...{ checks: [], pointChecks: [], results: [], error },
+    }),
   });
-  /** Every entry unavailable for one shared reason (a per-knob reason still wins). */
-  const dead = (why: string): Stepped[] =>
-    picked.map((s) => none(s.name, s.param?.value ?? NaN, s.error ?? why));
+  /** Every choice, for one reason. A reason of its own comes first. */
+  const dead = (why: string): Choice[] => picked.map((s) => still(s, s.error ?? why));
 
   if (validateSheet(sheet).some((w) => w.severity === 'error'))
     return dead('The sheet does not validate, so there is no design to probe.');
 
-  // Only a check that lives on a point of the operating range is worth asking a point for, and then
-  // only that point (found by its key among rangePoints). See SensitivityOptions.check.
-  const end = opts.check?.includes(RANGE_END_SEP)
-    ? opts.check.slice(0, opts.check.indexOf(RANGE_END_SEP))
-    : undefined;
-  const onPoint = end !== undefined && rangePoints(sheet).some((pt) => pt.name === end);
-  const probeDoc = onPoint ? sheet : withoutRange(sheet);
-  const at = (over: Record<string, number>, near?: Readonly<Record<string, number>>) =>
-    solveSheet(withParams(probeDoc, over), table, resolveDevice, {
-      settings: opts.settings,
+  const settings = settingsFrom(opts.settings ?? DEFAULT_SETTINGS);
+  const centre = withoutRange(sheet);
+  const solvedWith = (typed: Trial, near?: Readonly<Record<string, number>>): Taken =>
+    solveSheet(withParams(centre, typed), table, resolveDevice, {
+      settings,
       ...(near ? { near } : {}),
-      ...(onPoint ? { rangePoint: end } : {}),
     });
-
-  // A probe has to have completed wherever it is read: the one point it asks leaving no outcomes
-  // is a probe with nothing to difference, exactly like a base run that did not stand.
-  const endBroke = (res: SheetResult): boolean =>
-    (res.rangeEnds ?? []).some((e) => e.name === end && !isComplete(e));
-  const whole = (res: SheetResult): boolean => isComplete(res) && !endBroke(res);
-  /** What keeps a run from being whole. */
-  const brokenBy = (res: SheetResult): string =>
-    isComplete(res)
-      ? incompleteReason(res.rangeEnds?.find((e) => e.name === end)?.items, { end })
-      : incompleteReason(res.items);
-  const solved = at({});
+  const solved = solvedWith({});
   const base = solved.res;
-  // A search can have several solutions, and a small step must not go from one to another.
-  const near = solvedValuesIn(base);
   const baseOutside = outsideIn(base);
   if (baseOutside.length) {
     return dead(
@@ -277,241 +231,159 @@ export function sensitivitySteps(
   if (!isComplete(base)) {
     return dead(
       'The sheet does not evaluate at its own values, so there is no point to differentiate ' +
-        `around. ${brokenBy(base)}`,
+        `around. ${incompleteReason(base.items)}`,
     );
   }
-  if (endBroke(base)) {
-    return dead(
-      `Range end ${end} is not calculated at these values, so its checks have no slope. ` +
-        brokenBy(base),
-    );
-  }
+
   const named = namedResults(sheet);
-  const readOf = ({ res, solution, ends }: SolvedSheet): Read => ({
-    values: Object.fromEntries(
-      named.flatMap(({ name }) => (givesValue(res, name) ? [[name, res.values[name]]] : [])),
-    ),
-    checks: treeCheckResults(res),
-    pass: solution?.report.pass,
-    ...(onPoint ? { atEnd: ends?.get(end)?.solution.report.pass } : {}),
+  const atDesign = treeCheckResults(base);
+  const points = opts.points ?? new Map<string, CheckPoint>();
+  const atPoints = pointReader(sheet, base, points, { table, resolveDevice }, settings);
+  const readOf = (
+    values: Readonly<Record<string, number>>,
+    checks: ReadonlyMap<string, CheckResult>,
+    pass: Pass | undefined,
+    atPoint: AtPoints,
+  ): Read => ({
+    ...{ values, checks, pass },
+    checkAt: (id) => (points.has(id) ? atPoint(id) : { check: checks.get(id), pass }),
   });
-  const beside = readBeside(solved, onPoint ? end : undefined, opts.settings);
-  const found = readOf(solved);
-  // The two ends of a difference have to be as exact as each other, so the design itself is read in the same way.
-  const exact = beside?.({}) ?? found;
-  const statuses = treeCheckResults(base);
-
-  /** The design with the knob at `x`, calculated in full. */
-  const runAt = (p: SheetVar, x: number, near?: Readonly<Record<string, number>>): Probe => {
-    const run = at({ [p.name]: x }, near);
-    const { res } = run;
-    const outside = outsideIn(res);
-    const place = `${p.name} = ${quantityText(x, p.unit, 4)}`;
-    const why = outside.length
-      ? `The evaluation at ${place} reads a device beyond its table, so it is not used. ` +
-        outside.map(outsideMessage).join(' ')
-      : whole(res)
-        ? undefined
-        : `The evaluation at ${place} is not complete, so it is not used.`;
-    if (why !== undefined)
-      return { why, outside, ...(whole(res) ? {} : { broken: brokenBy(res) }) };
-    return { read: readOf(run), outside };
-  };
-
-  /** The entry of a knob from the designs at some values of it, each at a signed offset from its present value. */
-  const entry = (
-    p: SheetVar,
-    offsets: Offsets,
-    taken: readonly Probe[],
-    own: Read,
-    more: Partial<SheetSensitivity>,
-  ): Stepped => {
-    const reads = taken.flatMap(({ read }) => read ?? []);
-    const numbers: SheetSensitivity = {
-      param: p.name,
-      value: p.value,
-      step: Math.abs(offsets[0]),
-      checks: [...statuses].map(([id, c]) =>
-        record(
-          id,
-          { ...c, ...own.checks.get(id), status: c.status },
-          offsets,
-          taken.map(({ read }) => read?.checks.get(id)),
-          p,
-        ),
+  const inFull = ({ res, solution }: Taken, at: AtPoints): Read =>
+    readOf(
+      Object.fromEntries(
+        named.flatMap(({ name }) => (givesValue(res, name) ? [[name, res.values[name]]] : [])),
       ),
-      results: named.map(({ name, unit }) => {
-        const why = givesValue(base, name) ? undefined : whyNoValue(name, base);
-        return result({ name, unit }, own.values[name], why, taken, offsets, p);
-      }),
-      ...more,
-    };
-    const step = { knob: p, own, taken: reads, offsets };
-    return { entry: numbers, ...(reads.length === taken.length ? { step } : {}) };
+      treeCheckResults(res),
+      solution?.report.pass,
+      at,
+    );
+  const designAt = solved.solution && besideOf(solved.solution);
+  const beside = (typed: Trial): Read | undefined => {
+    const pass = designAt?.(typed);
+    if (!pass) return undefined;
+    const { values, checks } = readingsOf(pass, settings);
+    return readOf(values, checks, pass, atPoints.with(typed, designPointOf(pass)));
+  };
+  // The two designs of a difference have to be as exact as each other, so the design itself is read in the same way.
+  const own = beside({}) ?? inFull(solved, atPoints.own);
+
+  /** The design with the choice at `to`, calculated in full. */
+  const readAt = (p: SheetVar, to: number): Read | NoDesign => {
+    const typed = { [p.name]: to };
+    // A search can have several solutions, and a step must not go from one to another.
+    const run = solvedWith(typed, solvedValuesIn(base));
+    const outside = outsideIn(run.res);
+    const place = `${p.name} = ${quantityText(to, p.unit, 4)}`;
+    if (outside.length)
+      return {
+        why:
+          `The evaluation at ${place} reads a device beyond its table, so it is not used. ` +
+          outside.map(outsideMessage).join(' '),
+        outside,
+      };
+    if (!isComplete(run.res))
+      return {
+        why: `The evaluation at ${place} is not complete, so it is not used. ${incompleteReason(run.res.items)}`,
+        outside,
+      };
+    return inFull(run, atPoints.with(typed, run.res));
   };
 
-  return picked.map((s) => {
-    const p = s.param;
-    if (!p || s.error)
-      return none(s.name, p?.value ?? NaN, s.error ?? `The sheet has no value named ${s.name}.`);
-
-    const next = opts.nextLengths?.get(p.name);
-    if (next !== undefined && typeof next !== 'number')
-      return none(p.name, p.value, undefined, { next });
-    if (next !== undefined) {
-      // The searches start afresh, so the numbers are those of the sheet with that length typed.
-      const there = runAt(p, next);
-      const { why, outside } = there;
-      if (why === undefined) return entry(p, [next - p.value], [there], found, { next });
-      const error = outside.length ? why : [why, there.broken].join(' ');
-      const beyond = outside.length ? { outside: [...outside] } : {};
-      return none(p.name, p.value, error, { next, ...beyond });
-    }
-
-    const h = stepFor(p, opts.absStep);
-    if (typeof h === 'string') return none(p.name, p.value, h);
-
-    // A bound is a bound: stepping past it probes a design the author declared out of range. The
-    // probe offsets are SIGNED, so leaning up and leaning down are the same code with the same
-    // formulas — the first offset is always the one-step probe, whichever way it points.
-    const lo = Number.isFinite(p.min) ? (p.min as number) : -Infinity;
-    const hi = Number.isFinite(p.max) ? (p.max as number) : Infinity;
-    let offsets: [number, number];
-    if (p.value - h >= lo && p.value + h <= hi)
-      offsets = [h, -h]; // central
-    else if (p.value + 2 * h <= hi)
-      offsets = [h, 2 * h]; // one-sided, upward
-    else if (p.value - 2 * h >= lo)
-      offsets = [-h, -2 * h]; // one-sided, downward
-    else {
-      return none(
-        p.name,
-        p.value,
-        `A step of ${quantityText(h, p.unit)} does not fit in the range of ${p.name}, from ` +
-          `${quantityText(lo, p.unit, 4)} to ${quantityText(hi, p.unit, 4)}. Widen that range.`,
-      );
-    }
-
-    const errors: string[] = [];
-    const beyond: OutsideTable[] = [];
-    const probe = (dx: number): Probe => {
-      const x = p.value + dx;
-      const read = beside?.({ [p.name]: x });
-      if (read) return { read, outside: [] };
-      const taken = runAt(p, x, near);
-      beyond.push(...taken.outside);
-      return taken;
+  return picked.map((s): Choice => {
+    const { param: p } = s;
+    if (!p || s.error) return still(s, s.error ?? `The sheet has no value named ${s.name}.`);
+    const lengths = opts.nextLengths?.get(p.name);
+    const h = lengths ? NaN : stepFor(p, opts.absStep);
+    if (typeof h === 'string') return still(s, h);
+    const to = lengths ?? besideIn(p, h);
+    const step = (side: Side): Step | NoDesign | undefined => {
+      const x = to[side];
+      if (typeof x !== 'number') return undefined;
+      const there = beside({ [p.name]: x }) ?? readAt(p, x);
+      return 'why' in there ? there : { knob: p, to: x, own, there };
     };
-    let taken = offsets.map(probe);
-    // A central difference whose one side reads beyond the table becomes a one-sided difference on
-    // the other side, where that fits inside the range and both of its probes stay on the table.
-    if (offsets[1] === -offsets[0]) {
-      const lost = taken.findIndex((t) => t.outside.length);
-      const kept = 1 - lost;
-      const other = offsets[kept];
-      if (lost >= 0 && taken[kept].why === undefined) {
-        const far = 2 * other;
-        if (p.value + far >= lo && p.value + far <= hi) {
-          const second = probe(far);
-          if (second.why === undefined) {
-            errors.push(`${taken[lost].why} The slope is taken on the other side instead.`);
-            offsets = [other, far];
-            taken = [taken[kept], second];
-          }
-        }
-      }
-    }
-    for (const t of taken)
-      if (t.why && !errors.some((e) => e.startsWith(t.why as string))) errors.push(t.why);
-    return entry(p, offsets, taken, exact, {
-      ...(errors.length ? { error: errors.join(' ') } : {}),
-      ...(beyond.length ? { outside: beyond } : {}),
-    });
+    const entry = (): SheetSensitivity => {
+      const steps = { more: step('more'), less: step('less') };
+      return {
+        ...{ param: p.name, value: p.value },
+        ...bothSides((side) => sideOf(to[side], steps[side])),
+        checks: checksOf(own, steps, [...atDesign], (read, id) => read.checks.get(id)),
+        pointChecks: checksOf(
+          ...([own, steps, [...atDesign].filter(([id]) => points.has(id))] as const),
+          (read, id) => read.checkAt(id).check,
+        ),
+        results: named.map(({ name, unit }): SheetSensitivityResult => ({
+          name,
+          ...(unit ? { unit } : {}),
+          base: own.values[name] ?? NaN,
+          ...changesOf(steps, ({ there }) => {
+            if (!givesValue(base, name)) return { delta: NaN, why: whyNoValue(name, base) };
+            const [from, x] = [own.values[name], there.values[name] ?? NaN];
+            return { delta: x - from, ...percentOf(name, from, x, p) };
+          }),
+        })),
+      };
+    };
+    return { entry, step };
   });
 }
 
-/** How far a quantity moves in a step, from its value at the design and its values at the designs beside it: for
- *  1 % more of the knob, or at its next length. */
-export function changeIn(
-  { knob, offsets }: Pick<Step, 'knob' | 'offsets'>,
-  own: number,
-  taken: readonly (number | undefined)[],
-): number {
-  const [slope, change] = differences(own, taken, offsets);
-  return offsets[1] === undefined ? change : slope * SENSITIVITY_REL_STEP * knob.value;
+const bothSides = <T>(of: (side: Side) => T): Record<Side, T> => ({
+  more: of('more'),
+  less: of('less'),
+});
+
+type Steps = Readonly<Record<Side, Step | NoDesign | undefined>>;
+
+const sideOf = (to: number | NoStep, step: Step | NoDesign | undefined): SensitivitySide =>
+  step && 'why' in step
+    ? { to, why: step.why, ...(step.outside.length ? { outside: [...step.outside] } : {}) }
+    : { to };
+
+/** The change on each side, by `changeOf` where that side has a design. */
+const changesOf = (steps: Steps, changeOf: (step: Step) => SideChange): Record<Side, SideChange> =>
+  bothSides((side) => {
+    const step = steps[side];
+    if (!step) return { delta: NaN };
+    return 'why' in step ? { delta: NaN, why: step.why } : changeOf(step);
+  });
+
+/** The records of some requirements, each read with `checkIn`. */
+function checksOf(
+  own: Read,
+  steps: Steps,
+  of: readonly (readonly [id: string, atDesign: CheckResult])[],
+  checkIn: (read: Read, id: string) => CheckResult | undefined,
+): SheetSensitivityCheck[] {
+  return of.map(([id, { kind }]) => {
+    const check = checkIn(own, id);
+    const { status = 'na', rawMargin = NaN } = check ?? {};
+    const changes = changesOf(steps, ({ knob, there }) => {
+      const other = checkIn(there, id);
+      const [from, x] = [check, other].map((c) => c?.lhsValue ?? NaN);
+      const delta = (other?.rawMargin ?? NaN) - rawMargin;
+      return { delta, ...percentOf(`the left side of ${id}`, from, x, knob) };
+    });
+    return { id, kind, baseStatus: status, baseMargin: rawMargin, ...changes };
+  });
 }
 
-/** Reads a design beside the finished one, where typed values have other numbers, or gives nothing where the steps
- *  don't reach one. With `end`, it reads the sized design at that end of the operating range too. */
-function readBeside(
-  { solution, ends }: ReturnType<typeof solveSheet>,
-  end: string | undefined,
-  settings: Settings = DEFAULT_SETTINGS,
-): ((typed: Trial) => Read | undefined) | undefined {
-  const designAt = solution && besideOf(solution);
-  if (!designAt) return undefined;
-  if (end === undefined)
-    return (typed) => {
-      const pass = designAt(typed);
-      return pass && { ...readingsOf(pass, settings), pass };
-    };
-  const sized = ends?.get(end);
-  const sizedAt = sized && besideOf(sized.solution);
-  return (
-    sizedAt &&
-    ((typed) => {
-      const design = designAt(typed);
-      const numbers = design && sized.numbersAt(design, typed);
-      const there = numbers && sizedAt(numbers);
-      if (!there) return undefined;
-      const { values, checks } = readingsOf(design, settings);
-      const own = [...readingsOf(there, settings).checks];
-      const atEnd = own.map(([id, c]) => [`${end}${RANGE_END_SEP}${id}`, c] as const);
-      return { values, checks: new Map([...checks, ...atEnd]), pass: design, atEnd: there };
-    })
-  );
-}
-
-/** The signed offsets of the runs of a knob from its present value: two for a slope, or one for the change
- *  at the next length. */
-type Offsets = readonly [step: number, far?: number];
-
-/** The slope and the two one-step changes of a quantity from its base value `v0` and its values
- *  at the probes, at the signed offsets they were taken at: a central difference when the
- *  second probe mirrors the first, else the second-order one-sided one. One probe gives no slope. */
-function differences(
-  v0: number,
-  [v1 = NaN, v2 = NaN]: readonly (number | undefined)[],
-  [step, far]: Offsets,
-): [slope: number, deltaPlus: number, deltaMinus: number] {
-  const central = far === -step;
-  const slope = central ? (v1 - v2) / (2 * step) : (-3 * v0 + 4 * v1 - v2) / (2 * step);
-  const near = v1 - v0;
-  return [slope, step > 0 ? near : NaN, step < 0 ? near : central ? v2 - v0 : NaN];
-}
-
-/** The relative change of `what` from its value at the design, or the reason there is none, as a sentence:
- *  per relative change of the knob for a slope — 1 meaning 1 % for 1 % — and in percent for the one change to
- *  the next length. */
-function relative(
+/** A change in percent of the value at the design, or why it has none. */
+function percentOf(
   what: string,
-  base: number,
-  [slope, change]: readonly number[],
-  [, far]: Offsets,
-  knob: SheetVar,
-): { relPerPct: number } | { changePct: number } | { why: string } {
-  if (!Number.isFinite(base) || base === 0)
+  from: number,
+  to: number,
+  { name, value }: SheetVar,
+): Pick<SideChange, 'changePct' | 'why'> {
+  if (!Number.isFinite(from) || from === 0)
     return {
-      why: `${what} is ${Number.isFinite(base) ? 'zero' : 'not finite'} at the design, so it has no relative change.`,
+      why: `${what} is ${from === 0 ? 'zero' : 'not finite'} at the design, so it has no relative change.`,
     };
-  if (far === undefined)
-    return Number.isFinite(change)
-      ? { changePct: (100 * change) / base }
-      : { why: `${what} has no value at the next length of ${knob.name}.` };
-  if (knob.value === 0)
-    return { why: `${knob.name} is zero, so a change of it has no relative size.` };
-  if (!Number.isFinite(slope)) return { why: `${what} has no slope against ${knob.name}.` };
-  return { relPerPct: (slope * knob.value) / base };
+  if (value === 0) return { why: `${name} is zero, so a change of it has no relative size.` };
+  const changePct = (100 * (to - from)) / from;
+  return Number.isFinite(changePct)
+    ? { changePct }
+    : { why: `${what} has no value on this side of ${name}.` };
 }
 
 /** A result of a sheet by its name, with its unit where the sheet or the quantity states one. */
@@ -580,72 +452,4 @@ function whyNoValue(name: string, { withheld }: SheetResult): string {
   return cause !== undefined
     ? `${name} is withheld at the design, because it follows from ${cause}.`
     : `${name} has no value at the design.`;
-}
-
-/** One named result's record from its value `v0` at the design, or `why` it has none, and the probes taken (see
- *  SheetSensitivityResult). */
-function result(
-  { name, unit }: NamedResult,
-  v0: number,
-  why: string | undefined,
-  taken: readonly Probe[],
-  offsets: Offsets,
-  knob: SheetVar,
-): SheetSensitivityResult {
-  const head = { name, ...(unit ? { unit } : {}) };
-  const blank = { base: v0 ?? NaN, dPerUnit: NaN, deltaPlus: NaN, deltaMinus: NaN };
-  if (why !== undefined) return { ...head, ...blank, why };
-  const at = taken.map(({ read }) => read?.values[name]);
-  if (at.some((v) => v === undefined))
-    return {
-      ...head,
-      ...blank,
-      why:
-        offsets[1] === undefined
-          ? `${name} has no value at the next length of ${knob.name}.`
-          : `${name} has no value at a probe of ${knob.name}, so no slope is taken.`,
-    };
-  const moves = differences(v0, at, offsets);
-  const [dPerUnit, deltaPlus, deltaMinus] = moves;
-  return {
-    ...head,
-    base: v0,
-    dPerUnit,
-    deltaPlus,
-    deltaMinus,
-    ...relative(name, v0, moves, offsets, knob),
-  };
-}
-
-/** One check's record from the base outcome and that of each probe, at the signed offsets they were
- *  taken at: `step` is the one-step probe (positive leaning up, negative leaning down) and the
- *  scheme is central exactly when the second probe mirrors it. An EQUALITY check's margin is
- *  `tol - |lhs - rhs|`, which has a cusp exactly where the check is satisfied: a difference
- *  taken across it averages two different one-sided slopes into a number that describes
- *  neither, so no slope is reported and the two one-sided deltas stand alone. The relative change is
- *  that of the left side, beside the margin's absolute one. */
-function record(
-  id: string,
-  c: CheckResult,
-  offsets: Offsets,
-  at: readonly (CheckResult | undefined)[],
-  knob: SheetVar,
-): SheetSensitivityCheck {
-  const raw = at.map((x) => x?.rawMargin);
-  const [slope, deltaPlus, deltaMinus] = differences(c.rawMargin, raw, offsets);
-  const left = differences(
-    c.lhsValue,
-    at.map((x) => x?.lhsValue),
-    offsets,
-  );
-  return {
-    id,
-    kind: c.kind,
-    baseStatus: c.status,
-    baseMargin: c.rawMargin,
-    dMarginPerUnit: c.op === '==' ? NaN : slope,
-    deltaPlus,
-    deltaMinus,
-    ...relative(`the left side of ${id}`, c.lhsValue, left, offsets, knob),
-  };
 }

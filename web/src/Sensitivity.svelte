@@ -1,14 +1,3 @@
-<script lang="ts" module>
-  /** The check that the line under the title names first. */
-  export interface FirstCheck {
-    readonly id: string;
-    /** The end of the operating range where it is worst, or none at the design point. */
-    readonly rangeEnd: string | undefined;
-    /** Its key in the changes (SheetSensitivityCheck.id). */
-    readonly key: string;
-  }
-</script>
-
 <script lang="ts">
   // The Sensitivity tab of a sheet panel: how the design moves with each choice, and how far each choice
   // can go. The results by choice and by device property open in lists below. A press on a change opens
@@ -16,17 +5,20 @@
   import {
     checkLabelOf,
     choiceKnobs,
+    CONDITION_SEP,
+    conditionWords,
     findableLengths,
     finds,
-    limitPlace,
     lineText,
     paramLabelOf,
     treeCheckResults,
-    type FindWords,
+    type ConditionKey,
     type LinedSheet,
+    type PointAt,
   } from '@gmid/mostab-core';
   import type { ComponentProps } from 'svelte';
   import type { Calculation } from './calculationHost.svelte';
+  import { checkIn, columnsOf } from './changes';
   import type { ChoiceHost } from './choiceHost.svelte';
   import ChoiceTable from './ChoiceTable.svelte';
   import DecisionsView from './DecisionsView.svelte';
@@ -35,7 +27,9 @@
   import Listed from './Listed.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { askedBy, reasonList } from './reasonlist';
+  import { inLine, type ResultWords } from './resultWords.svelte';
   import type { SumList } from './sumlist';
+  import { checkMark } from './verdict';
 
   type TableProps = ComponentProps<typeof ChoiceTable>;
 
@@ -52,38 +46,45 @@
     /** The sheet as the designer wrote it. */
     doc: LinedSheet;
     host: ChoiceHost;
-    firstCheck: FirstCheck | undefined;
-    /** What the place of a requirement names its items from. */
-    words: FindWords;
+    /** The check that the line under the title names first, by its key. */
+    firstCheck: string | undefined;
+    words: ResultWords;
     checkText: (id: string) => string;
   } & Pick<TableProps, 'limitOf' | 'endOf' | 'whyText' | 'onSet' | 'noteOf' | 'onMake'> = $props();
 
-  const { baseKey, keys, result, shownParam, shownSheet, undecided } = $derived(calculation);
+  const { baseKey, keys, result, several } = $derived(calculation);
+  const { shownParam, shownSheet, undecided } = $derived(calculation);
+  /** Where the design is sized (choiceHost). */
+  const sizedAt = $derived(baseKey ?? keys[0]);
 
-  /** The columns of the changes: the first check, read at the end of the operating range where it
-   *  is worst, then every other requirement of the sheet at the design point. In a sheet that validation
-   *  refuses, two checks can have one id, and they share a column. */
-  const changeColumns = $derived.by(() => {
-    const own = doc.checks
-      .filter((c) => c.kind === 'spec' || c.kind === 'advisory')
-      .map((c) => c.id)
-      .filter((id) => id !== firstCheck?.id);
-    const { id, key, rangeEnd } = firstCheck ?? {};
-    // Where the design is sized (choiceHost).
-    const sizedAt = baseKey ?? keys[0];
-    const place = (rangeEnd?: string): string[] =>
-      sizedAt ? [lineText(limitPlace({ at: { key: sizedAt, rangeEnd } }, words))] : [];
-    return [...new Set([...(key === undefined ? [] : [key]), ...own])].map((k, i) => {
-      const first = i === 0 && id !== undefined;
-      const name = checkLabelOf(shownSheet, first ? id : k);
-      const [at] = place(first ? rangeEnd : undefined);
+  const conditionOf = (key: ConditionKey): string =>
+    lineText(conditionWords(words.findWords.device, key));
+  /** A condition over a column: "ss −40 °C". */
+  const cornerOf = (key: ConditionKey): string => conditionOf(key).replaceAll(CONDITION_SEP, ' ');
+  /** Where a number is read, with the condition where the sheet is checked at several: "ss −40 °C, V_cm = 1.35 V".
+   *  Undefined at the design point of the only condition. */
+  const placeOf = ({ key, rangeEnd }: PointAt): string | undefined =>
+    [
+      ...(several ? [cornerOf(key)] : []),
+      ...(rangeEnd === undefined ? [] : [words.endName(rangeEnd)]),
+    ].join(', ') || undefined;
+  /** The columns of the changes, each at the point where the requirement is worst. */
+  const changeColumns = $derived(
+    columnsOf(doc, firstCheck).map((id) => {
+      const worst = host.worstOf(id);
+      const at = worst ?? (sizedAt && { key: sizedAt });
+      const name = checkLabelOf(shownSheet, id);
+      const place = at && placeOf(at);
       return {
-        ...{ id: k, name, title: at === undefined ? name : `${name} · ${at}` },
-        // Only an end of the operating range is worth its words in a list.
-        ...(first && rangeEnd !== undefined ? { place: at } : {}),
+        ...{ id, name, place },
+        title: at ? `${name} · ${place ?? 'the design point'}` : name,
+        ...(several && at ? { corner: cornerOf(at.key) } : {}),
+        ...(worst?.status === 'fail'
+          ? { miss: checkMark('fail', words.withinAt(worst, id) !== undefined) }
+          : {}),
       };
-    });
-  });
+    }),
+  );
   /** The rows of the choices. In a sheet that validation refuses, two can have one name, and they share
    *  a row. */
   const shownChoices = $derived([
@@ -97,28 +98,28 @@
   );
   /** What the change is of, and the change in percent. Undefined while the changes are of an earlier design. */
   function changeOf(key: string) {
-    const { param, of } = askedBy(key);
+    const { param, side, of } = askedBy(key);
     const row = host.outdated ? undefined : host.rows?.find((r) => r.param === param);
     if ('check' in of) {
       const column = changeColumns.find((c) => c.id === of.check);
       const name = escapeHtml(column?.name ?? of.check);
-      const record = row?.checks.find((c) => c.id === of.check);
-      return { row, record, resultHtml: name, inTextHtml: `the ${name}`, place: column?.place };
+      const change = checkIn(row, of.check)?.[side];
+      return { row, change, resultHtml: name, inTextHtml: `the ${name}`, place: column?.place };
     }
     const name = resultNames.get(of.result)?.html ?? escapeHtml(of.result);
-    const record = row?.results.find((r) => r.name === of.result);
-    return { row, record, resultHtml: name, inTextHtml: name };
+    const change = row?.results.find((r) => r.name === of.result)?.[side];
+    return { row, change, resultHtml: name, inTextHtml: name, place: placeOf({ key: sizedAt }) };
   }
   function listOf(key: string): SumList | undefined {
-    const { row, record, ...words } = changeOf(key);
-    const percent = record?.relPerPct ?? record?.changePct;
-    if (!row || percent === undefined) return undefined;
-    const { param, value, next } = row;
-    const isNext = record?.relPerPct === undefined && typeof next === 'number';
+    const { row, change, ...head } = changeOf(key);
+    const { side } = askedBy(key);
+    const to = row?.[side]?.to;
+    if (!row || change?.changePct === undefined || typeof to !== 'number') return undefined;
+    const { param, value } = row;
     return reasonList(host.reason, {
-      ...words,
-      ...{ choice: paramLabelOf(doc, param), percent },
-      ...(isNext ? { lengths: [value, next] as const } : {}),
+      ...head,
+      ...{ choice: paramLabelOf(doc, param), side, percent: change.changePct },
+      ...(isLength(param) ? { lengths: [value, to] as const } : {}),
     });
   }
   const listLabel = (key: string): string =>
@@ -140,6 +141,7 @@
     {isLength}
     {host}
     checks={changeColumns}
+    {several}
     valueOf={(p) => (finds(p) ? (shownParam(p.name)?.value ?? NaN) : p.value)}
     notReady={undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET}
     {undecided}
@@ -149,7 +151,13 @@
     {#if count}
       <details class="sfold" data-all-results>
         <summary title={CONTROL_HELP.decisionsView}>All {count} results</summary>
-        <DecisionsView rows={host.rows} {doc} {isLength} outdated={host.outdated} />
+        <DecisionsView
+          rows={host.rows}
+          {doc}
+          {isLength}
+          at={several ? inLine(conditionOf(sizedAt)) : undefined}
+          outdated={host.outdated}
+        />
       </details>
     {/if}
     <details

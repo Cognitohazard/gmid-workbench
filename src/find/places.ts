@@ -6,7 +6,7 @@ import type { PointProbe } from '../corners';
 import { lengthsIn, SAME_LENGTH, sameLength, sharedLengths } from '../sheet/lengths';
 import type { AnyTable } from '../types';
 import { PATH_SEP, devicesIn } from '../sheet';
-import type { NextLength, SheetVar } from '../sheet';
+import type { NoStep, SheetVar, SideValues } from '../sheet';
 import { chainOf } from '../sheet/depends';
 import { lengthsFrom, setBy } from '../sheet/setters';
 import { fingerChoices } from '../sheet/fingers';
@@ -290,16 +290,21 @@ function sharedBy(all: readonly TableRead[]) {
   return { direct, candidates, common };
 }
 
-/** What follows the present value of the length `p` in the tables at the points of `probe`. Undefined where
- *  no transistor that has this length has a table there. */
-export function nextLengthOf(probe: PointProbe, p: SheetVar): NextLength | undefined {
+/** What the length `p` goes to on its two sides in the tables at the points of `probe`. Undefined where no transistor
+ *  that has this length has a table there. */
+export function lengthsBeside(probe: PointProbe, p: SheetVar): SideValues | undefined {
   const { direct, common } = sharedBy(readsOf(probe, p, {}));
   if (!direct.length) return undefined;
-  const isLonger = (l: number): boolean => l > p.value && !sameLength(l, p.value);
-  const next = common.find(isLonger);
-  if (next === undefined)
-    return direct.every(({ lengths }) => lengths.some(isLonger)) ? 'apart' : 'table';
-  return next <= (p.range?.max ?? Infinity) * (1 + SAME_LENGTH) ? next : 'range';
+  const { min = 0, max = Infinity } = p.range ?? {};
+  const nearest = (way: 1 | -1): number | NoStep => {
+    const isBeyond = (l: number): boolean => way * (l - p.value) > 0 && !sameLength(l, p.value);
+    const beyond = common.filter(isBeyond);
+    if (!beyond.length)
+      return direct.every(({ lengths }) => lengths.some(isBeyond)) ? 'apart' : 'table';
+    const next = way > 0 ? beyond[0] : beyond[beyond.length - 1];
+    return next >= min * (1 - SAME_LENGTH) && next <= max * (1 + SAME_LENGTH) ? next : 'range';
+  };
+  return { more: nearest(1), less: nearest(-1) };
 }
 
 /** The lengths that a search of the length `p` tries: each one that every table stores, inside what the

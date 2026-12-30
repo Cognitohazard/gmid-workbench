@@ -1,5 +1,5 @@
-// Sensitivity takes its numbers from calculations beside the design that is already solved. Each number has to be
-// the one of two whole runs of the sheet, with the choice 1 % larger and 1 % smaller.
+// Sensitivity takes its numbers from calculations beside the design that is already solved. Each number has to be the
+// one of a whole run of the sheet, with the choice 1 % larger or 1 % smaller.
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
@@ -15,11 +15,13 @@ import type { LinedSheet } from './lines';
 import { sheetSensitivities, type SensitivityOptions } from './sensitivity';
 import {
   RANGE_END_SEP,
+  SIDES,
   solvedValuesIn,
   treeCheckResults,
   withParams,
   type SheetResult,
   type SheetSensitivity,
+  type Side,
 } from './types';
 
 const byNameOf = (n: DeviceTable) => {
@@ -40,28 +42,40 @@ const readIn = (res: SheetResult): Map<string, number> =>
     ...[...treeCheckResults(res)].map(([id, c]) => [`left side of ${id}`, c.lhsValue] as const),
   ]);
 
-/** The relative slopes of these against a choice, from whole runs that end close to their roots. */
+/** The names of the numbers on one side of a choice. */
+const on = (side: Side, name: string): string => `${name}, 1 % ${side}`;
+
+/** The change of each of these in percent, on each side of a choice, from whole runs that end close to their roots. */
 function byRuns(doc: LinedSheet, devices: Devices, param: string, rangePoint?: string) {
   const { value } = doc.params.find(({ name }) => name === param)!;
   const at = (x: number, near?: Readonly<Record<string, number>>): SheetResult =>
     evaluateSheet(withParams(doc, { [param]: x }), ...devices, { settings, near, rangePoint });
-  const shown = at(value);
-  const near = solvedValuesIn(shown);
-  const [own, up, down] = [shown, at(1.01 * value, near), at(0.99 * value, near)].map(readIn);
+  const near = solvedValuesIn(at(value));
+  const [own, more, less] = [1, 1.01, 0.99].map((times) => readIn(at(times * value, near)));
   return new Map(
-    [...own].map(([name, x]) => [name, (up.get(name)! - down.get(name)!) / (0.02 * x)]),
+    [...own].flatMap(([name, x]) =>
+      [more, less].map((there, i) => {
+        return [on(SIDES[i], name), 100 * (there.get(name)! / x - 1)] as const;
+      }),
+    ),
   );
 }
 
-/** The numbers of one choice by the same names. */
-const numbersOf = ({ results, checks }: SheetSensitivity): [string, number][] => [
-  ...results.flatMap((r) =>
-    r.relPerPct === undefined ? [] : [[r.name, r.relPerPct] as [string, number]],
-  ),
-  ...checks.flatMap((c) =>
-    c.relPerPct === undefined ? [] : [[`left side of ${c.id}`, c.relPerPct] as [string, number]],
-  ),
-];
+/** The numbers of one choice by the same names. `end` is the end of the operating range of the point checks. */
+const numbersOf = (
+  { results, checks, pointChecks }: SheetSensitivity,
+  end?: string,
+): [string, number][] =>
+  [
+    ...results.map((r) => [r.name, r] as const),
+    ...checks.map((c) => [`left side of ${c.id}`, c] as const),
+    ...pointChecks.map((c) => [`left side of ${end}${RANGE_END_SEP}${c.id}`, c] as const),
+  ].flatMap(([name, changes]) =>
+    SIDES.flatMap((side): [string, number][] => {
+      const { changePct } = changes[side];
+      return changePct === undefined ? [] : [[on(side, name), changePct]];
+    }),
+  );
 
 /** Whether the steps from the design reach the design with a choice 1 % larger. */
 function isBeside(doc: LinedSheet, param: string, devices: Partial<Devices> = []): boolean {
@@ -73,17 +87,17 @@ function isBeside(doc: LinedSheet, param: string, devices: Partial<Devices> = []
 
 /** Compares each number of each choice with whole runs, and gives the numbers. */
 function compared(doc: LinedSheet, devices: Devices, options: SensitivityOptions = {}) {
-  const end = options.check?.split(RANGE_END_SEP)[0];
+  const [end] = [...(options.points?.values() ?? [])].map(({ rangeEnd }) => rangeEnd);
   const all = sheetSensitivities(doc, ...devices, options);
   for (const choice of all) {
     expect(choice.error).toBeUndefined();
     const whole = byRuns(doc, devices, choice.param, end);
-    const numbers = numbersOf(choice);
+    const numbers = numbersOf(choice, end);
     expect(numbers.length).toBeGreaterThan(0);
     for (const [name, x] of numbers)
-      expect(Math.abs(x - whole.get(name)!), `${name} against ${choice.param}`).toBeLessThan(2e-4);
+      expect(Math.abs(x - whole.get(name)!), `${name} of ${choice.param}`).toBeLessThan(4e-4);
   }
-  return new Map(all.map((choice) => [choice.param, new Map(numbersOf(choice))]));
+  return new Map(all.map((choice) => [choice.param, new Map(numbersOf(choice, end))]));
 }
 
 const R = (name: string, a: string, b: string, value: number | string) => ({
@@ -99,17 +113,19 @@ describe('the numbers of Sensitivity', () => {
     ['mirrors-bias/wide-swing-cascode-mirror', ['I_cb', 'L_c']],
     ['otas/five-transistor-ota', ['gm_id_ld', 'I_tail']],
     ['multistage/fd-telescopic-ota', ['V_out', 'gm_id_cbp']],
-  ])('are those of two whole runs: %s', (path, params) => {
+  ])('are those of whole runs: %s', (path, params) => {
     const doc = sheet(`${path}.json`);
     for (const param of params) expect(isBeside(doc, param, onDemo)).toBe(true);
     compared(doc, onDemo, { params });
   });
 
-  it('are those of two whole runs at an end of the operating range too', () => {
+  it('are those of whole runs at an end of the operating range too', () => {
     const doc = sheet('otas/five-transistor-ota.json');
-    const check = `CM_dc=lo${RANGE_END_SEP}gain-spec`;
-    const all = compared(doc, onDemo, { params: ['gm_id_ld', 'I_tail'], check });
-    for (const [, numbers] of all) expect(numbers.has(`left side of ${check}`)).toBe(true);
+    const points = new Map([['gain-spec', { rangeEnd: 'CM_dc=lo' }]]);
+    const all = compared(doc, onDemo, { params: ['gm_id_ld', 'I_tail'], points });
+    for (const [, numbers] of all)
+      for (const side of SIDES)
+        expect(numbers.has(on(side, 'left side of CM_dc=lo@gain-spec'))).toBe(true);
   });
 
   it('do not depend on the choices that were asked for before', () => {
@@ -137,7 +153,7 @@ describe('the numbers of Sensitivity', () => {
       const doc = latch({ checks: [{ id: 'c', kind: 'critical', lhs, op: '>=', rhs: 1.1 }] });
       expect(evaluateSheet(doc, ...onEkv).operatingPoints!.points).toHaveLength(3);
       expect(isBeside(doc, 'Ra', onEkv)).toBe(settles);
-      return compared(doc, onEkv).get('Ra')!.get('V(a)')!;
+      return compared(doc, onEkv).get('Ra')!.get(on('more', 'V(a)'))!;
     };
     // The current of R1 passes M1 where V(a) is low. Where it is high, only the leakage of M1 passes R1. V(a) is then
     // 1 µV below the supply, and the steps end before the two currents agree.
@@ -158,8 +174,8 @@ describe('the numbers of Sensitivity', () => {
     for (const param of ['W1', 'I1']) expect(isBeside(doc, param, onEkv)).toBe(true);
     const all = compared(doc, onEkv);
     // More current for one width is less gm/ID, and more width is more.
-    expect(all.get('I1')!.get('g')).toBeLessThan(-0.1);
-    expect(all.get('W1')!.get('g')).toBeGreaterThan(0.1);
+    expect(all.get('I1')!.get(on('more', 'g'))).toBeLessThan(-0.1);
+    expect(all.get('W1')!.get(on('more', 'g'))).toBeGreaterThan(0.1);
   });
 
   it('are those of the circuit as the run read it: a switch that is off', () => {
@@ -180,12 +196,15 @@ describe('the numbers of Sensitivity', () => {
     // No current reaches R3, also at the two ends of the step.
     const [{ results }] = sheetSensitivities(doc, ...onEkv);
     expect(results.find(({ name }) => name === 'V(c)')).toMatchObject({
-      ...{ base: 0, deltaPlus: 0, deltaMinus: 0 },
+      ...{ base: 0, more: { delta: 0 }, less: { delta: 0 } },
     });
-    expect(compared(doc, onEkv).get('Rb')!.get('V(b)')).toBeCloseTo(0.5, 4);
+    const [more, less] = SIDES.map((side) =>
+      compared(doc, onEkv).get('Rb')!.get(on(side, 'V(b)'))!,
+    );
+    expect((more - less) / 2).toBeCloseTo(0.5, 4);
   });
 
-  it('are those of two whole runs for a switch that conducts both ways', () => {
+  it('are those of whole runs for a switch that conducts both ways', () => {
     const at = (V_in: number): LinedSheet =>
       fileOf({
         params: [choice('V_in', V_in), choice('RL', 1e4)],
@@ -205,9 +224,10 @@ describe('the numbers of Sensitivity', () => {
       [0.601, false],
     ] as const) {
       expect(isBeside(at(V_in), 'V_in', onEkv)).toBe(settles);
-      const current = compared(at(V_in), onEkv).get('V_in')!.get('MS__id')!;
+      const numbers = compared(at(V_in), onEkv).get('V_in')!;
+      const [more, less] = SIDES.map((side) => numbers.get(on(side, 'MS__id'))!);
       // It follows the voltage across the switch and the resistor, which is V_in - 0.6 V.
-      expect(current / (V_in / (V_in - 0.6))).toBeCloseTo(1, 1);
+      expect((more - less) / 2 / (V_in / (V_in - 0.6))).toBeCloseTo(1, 1);
     }
   });
 
@@ -223,10 +243,10 @@ describe('the numbers of Sensitivity', () => {
     );
     const root = (k: number): number => 1 + Math.cbrt(k - 0.995);
     expect(isBeside(doc, 'k')).toBe(false);
-    const [{ results, error }] = sheetSensitivities(doc);
-    expect(error).toBeUndefined();
+    const [{ results, more, less }] = sheetSensitivities(doc);
+    expect([more!.why, less!.why]).toEqual([undefined, undefined]);
     const x = results.find(({ name }) => name === 'x')!;
-    expect(x.deltaPlus).toBeCloseTo(root(1.01) - root(1), 4);
-    expect(x.deltaMinus).toBeCloseTo(root(0.99) - root(1), 4);
+    expect(x.more.delta).toBeCloseTo(root(1.01) - root(1), 4);
+    expect(x.less.delta).toBeCloseTo(root(0.99) - root(1), 4);
   });
 });

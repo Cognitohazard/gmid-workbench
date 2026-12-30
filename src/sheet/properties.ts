@@ -1,7 +1,7 @@
 // Which device property each formula of a sheet leans on, and how hard. For each sized device and
 // each small-signal property its table holds (SMALL_SIGNAL_KEYS), the property is taken 1 % larger
-// and 1 % smaller with everything else held — the sizing, every voltage and current, every solved
-// value — and each named result and each requirement's left side is read again. The sheet is not
+// with everything else held — the sizing, every voltage and current, every solved value — and each
+// named result and each requirement's left side is read again. The sheet is not
 // sized or solved again, so this is a reading of the sheet's formulas, not of the hardware: a real
 // change of gds moves the operating point, and that is not in these numbers. Pure, deterministic,
 // never throws.
@@ -32,18 +32,18 @@ import { givesValue } from './items';
 import { isComplete } from './states';
 import { validateSheet } from './validate';
 
-/** The factor a property is moved by each way: 1 % up, and down by the same ratio. */
+/** How many times larger a property is taken: 1 % more. */
 export const PROPERTY_FACTOR = 1.01;
 
 export interface PropertyOptions {
   settings?: Settings;
 }
 
-/** One cell: the relative change of a row for a 1 % larger property — 1 meaning 1 % for 1 % — or
- *  the reason there is none. Exactly 0 means that the row does not move with the property: its
+/** One cell: the change of a row in percent for a 1 % larger property, or the reason there is none.
+ *  Exactly 0 means that the row does not move with the property: its
  *  formula does not read it, or reads it where it has no effect, as the losing side of a max(). */
 export interface PropertyCell {
-  relPerPct?: number;
+  changePct?: number;
   why?: string;
 }
 
@@ -78,10 +78,9 @@ export interface PropertySensitivities {
 
 /**
  * How each named result and each requirement's left side moves when one small-signal property of
- * one device is 1 % larger, for every sized device and every such property its table holds: a
- * central difference of the finished design with the property `PROPERTY_FACTOR` times larger and
- * smaller. The sheet is solved once. Each of the two calculations holds every solved value, so it
- * reads again only what depends on the property (Calculation.run).
+ * one device is 1 % larger, for every sized device and every such property its table holds. The sheet
+ * is solved once. The calculation with the larger property holds every solved value, so it reads again
+ * only what depends on the property (Calculation.run).
  */
 export function devicePropertySensitivities(
   doc: LinedSheet,
@@ -140,26 +139,22 @@ export function devicePropertySensitivities(
         columns.push({ ...without(error), notInTable: true });
         continue;
       }
-      const [up, down] = [PROPERTY_FACTOR, 1 / PROPERTY_FACTOR].map((factor) => {
-        const value = values[key] * factor;
-        const pass = known.of.run(known.trial, known, {}, { level, key, value });
-        const isMoved = pass.sized.get(level)?.quantities?.[key] === value;
-        return { ...readingsOf(pass, settings), isMoved };
-      });
+      const value = values[key] * PROPERTY_FACTOR;
+      const pass = known.of.run(known.trial, known, {}, { level, key, value });
       // A change that did not reach the device would read as "does not read" everywhere.
-      if (!up.isMoved || !down.isMoved) {
+      if (pass.sized.get(level)?.quantities?.[key] !== value) {
         const error = `${key} of ${device} could not be moved, so this column is not read.`;
         columns.push(without(error));
         continue;
       }
-      const span = PROPERTY_FACTOR - 1 / PROPERTY_FACTOR;
-      const cell = (v0: number, v1 = NaN, v2 = NaN, what = ''): PropertyCell => {
-        if (Number.isNaN(v1) || Number.isNaN(v2))
-          return { why: `${what} has no value with ${key} of ${device} moved.` };
-        if (v1 === v0 && v2 === v0) return { relPerPct: 0 };
-        if (!Number.isFinite(v0) || v0 === 0)
+      const there = readingsOf(pass, settings);
+      const cell = (from: number, to = NaN, what = ''): PropertyCell => {
+        if (Number.isNaN(to))
+          return { why: `${what} has no value with ${key} of ${device} 1 % larger.` };
+        if (to === from) return { changePct: 0 };
+        if (!Number.isFinite(from) || from === 0)
           return { why: `${what} is zero at the design, so it has no relative change.` };
-        return { relPerPct: (v2 === v1 ? 0 : (v1 - v2) / v0) / span };
+        return { changePct: (100 * (to - from)) / from };
       };
       const col: PropertyColumn = {
         device,
@@ -167,30 +162,24 @@ export function devicePropertySensitivities(
         ...(Number.isFinite(values[key]) ? { base: values[key] } : {}),
         results: results.map((name) => {
           if (!givesValue(base, name)) return { name, why: `${name} is withheld at the design.` };
-          return { name, ...cell(here.values[name], up.values[name], down.values[name], name) };
+          return { name, ...cell(here.values[name], there.values[name], name) };
         }),
         checks: [],
       };
-      for (const [id, c0] of here.checks) {
-        const c1 = up.checks.get(id);
-        const c2 = down.checks.get(id);
-        if (c1 && c2 && (c1.lhsValue !== c0.lhsValue || c1.rhsValue !== c0.rhsValue)) moved.add(id);
-        if (c1 && c2 && (c2.lhsValue !== c0.lhsValue || c2.rhsValue !== c0.rhsValue)) moved.add(id);
+      for (const [id, own] of here.checks) {
+        const other = there.checks.get(id);
+        const [left, right] = (['lhsValue', 'rhsValue'] as const).map(
+          (side) => other !== undefined && other[side] !== own[side],
+        );
+        if (left || right) moved.add(id);
         // The side that moves: the left, as everywhere else, unless only the right one does.
-        const rightOnly =
-          c1 !== undefined &&
-          c2 !== undefined &&
-          c1.lhsValue === c0.lhsValue &&
-          c2.lhsValue === c0.lhsValue &&
-          (c1.rhsValue !== c0.rhsValue || c2.rhsValue !== c0.rhsValue);
         col.checks.push(
-          rightOnly
+          right && !left
             ? {
-                id,
-                side: 'right',
-                ...cell(c0.rhsValue, c1.rhsValue, c2.rhsValue, `The right side of ${id}`),
+                ...{ id, side: 'right' },
+                ...cell(own.rhsValue, other?.rhsValue, `The right side of ${id}`),
               }
-            : { id, ...cell(c0.lhsValue, c1?.lhsValue, c2?.lhsValue, `The left side of ${id}`) },
+            : { id, ...cell(own.lhsValue, other?.lhsValue, `The left side of ${id}`) },
         );
       }
       columns.push(col);

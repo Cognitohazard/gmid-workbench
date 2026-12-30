@@ -77,7 +77,7 @@ import {
   type Pair,
 } from '../sheet/file';
 import { type LinedSheet } from '../sheet/lines';
-import { blockPath } from '../sheet/types';
+import { blockPath, RANGE_END_SEP, SIDES } from '../sheet/types';
 
 /** A sheet to search, as its document or as its lines. */
 type Sheet = LinedSheet;
@@ -884,25 +884,25 @@ function rankKnobs(
   settings: Settings | undefined,
 ): { ranked?: Knob[]; evals: number } {
   if (target === undefined) return { evals: 0 };
+  const at = target.indexOf(RANGE_END_SEP);
+  const id = target.slice(at + 1);
   const sens = sheetSensitivities(doc, table, resolveDevice, {
     settings,
     params: knobs.map((k) => k.name),
-    check: target,
+    ...(at < 0 ? {} : { points: new Map([[id, { rangeEnd: target.slice(0, at) }]]) }),
   });
   // Charge each probe as one evaluation, which is the most that it can cost (sheetSensitivities): a knob
-  // the readout refused (its step reads NaN) cost no probes, and a readout that refused the whole sheet
+  // the readout refused cost no probes, and a readout that refused the whole sheet
   // cost only its base evaluation. Over-charging would make a budget report describe work never done. One
   // residual, not worth string-matching an error message to close: a readout that refused
   // because the DOC does not validate returns before evaluating anything, and is charged 1.
-  const evals = 1 + 2 * sens.filter((s) => Number.isFinite(s.step)).length;
+  const evals =
+    1 + sens.flatMap((s) => SIDES.filter((side) => typeof s[side]?.to === 'number')).length;
   const strength = new Map<string, number>();
   for (const s of sens) {
-    const r = s.checks.find((x) => x.id === target);
-    if (!r) continue;
-    const up = Number.isFinite(r.deltaPlus) ? r.deltaPlus : -Infinity;
-    const down = Number.isFinite(r.deltaMinus) ? r.deltaMinus : -Infinity;
-    const best = Math.max(up, down);
-    if (best > -Infinity) strength.set(s.param, best);
+    const r = (at < 0 ? s.checks : s.pointChecks).find((x) => x.id === id);
+    const deltas = SIDES.map((side) => r?.[side].delta ?? NaN).filter(Number.isFinite);
+    if (deltas.length) strength.set(s.param, Math.max(...deltas));
   }
   if (strength.size === 0) return { evals };
   // Only the knobs the readout SCORED: one it gave no signal for is not ranked last, it is not

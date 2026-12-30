@@ -47,7 +47,9 @@ const CALLS: Record<string, () => unknown> = {
   searchLength: () => core.searchLength(doc, device, [key], none, key).result,
   searchOrder: () => core.searchOrder(doc),
   sheetReason: () =>
-    core.sheetReason(doc, table, undefined, { param: 'gm_id_in', of: { result: 'Av' } }),
+    core.sheetReason(doc, table, undefined, {
+      ...{ param: 'gm_id_in', side: 'more', of: { result: 'Av' } },
+    }),
   sheetSensitivities: () => core.sheetSensitivities(doc, table, undefined),
   openLength: () => core.openLength(doc),
   sizedDevices: () => core.sizedDevices(res),

@@ -1,28 +1,32 @@
-// How a result moves with a choice and why, as the Sensitivity tab writes it. A choice rises by 1 %. A length rises to
-// the next one that its tables store, so its changes are of another size, and the lengths stand in a group of
-// their own.
+// How a result moves with a choice and why, as the Sensitivity tab writes it. A choice rises and falls by 1 %. A length
+// goes to the next longer and the next shorter one that its tables store, so its changes are of another size, and the
+// lengths stand in a group of their own.
 
 import {
   lengthText,
   UNIT_SPACE,
+  type LinedSheet,
   type MovedValue,
-  type NextLength,
+  type NoStep,
   type ReasonPart,
   type SheetReason,
+  type SheetSensitivity,
   type SheetSensitivityCheck,
+  type Side,
+  type SideChange,
 } from '@gmid/mostab-core';
 import { END_WORDS } from './choicerange';
 import { escapeHtml, isRatioZero, namesHtml, signedRatio } from './labels';
 
 /** The headings of the two groups. */
-export const IF_RISES = {
-  step: 'If this value rises 1\u00a0%',
-  length: 'If L rises to the next length in the table',
+export const IF_MOVES = {
+  step: 'If this value rises or falls 1\u00a0%',
+  length: 'If L goes to the next length in the table',
 } as const;
 
 /** The choices of one kind, or their rows. */
 export interface Group<T> {
-  readonly kind: keyof typeof IF_RISES;
+  readonly kind: keyof typeof IF_MOVES;
   readonly of: readonly T[];
 }
 
@@ -33,15 +37,38 @@ export const inGroups = <T>(all: readonly T[], isLength: (x: T) => boolean): Gro
     { kind: 'length' as const, of: all.filter(isLength) },
   ].filter((g) => g.of.length);
 
-const NO_NEXT = {
-  table: 'longest in the table',
-  range: END_WORDS.range,
-  apart: 'longest shared length',
-} as const;
+/** The keys of the requirements that have a column: `first`, then every other one of the sheet. In a sheet that
+ *  validation refuses, two requirements can have one id, and they share a column. */
+export const columnsOf = (doc: LinedSheet, first: string | undefined): string[] => {
+  const own = doc.checks.filter((c) => c.kind === 'spec' || c.kind === 'advisory');
+  return [...new Set([...(first === undefined ? [] : [first]), ...own.map((c) => c.id)])];
+};
 
-/** The next length, or why there is none. */
-export const nextText = (next: NextLength): string =>
-  typeof next === 'number' ? lengthText(next) : NO_NEXT[next];
+/** The changes of a requirement: at its worst point, else at the design point. */
+export const checkIn = (
+  row: SheetSensitivity | undefined,
+  id: string,
+): SheetSensitivityCheck | undefined =>
+  [...(row?.pointChecks ?? []), ...(row?.checks ?? [])].find((c) => c.id === id);
+
+const NO_STEP: Record<NoStep, Record<Side, string>> = {
+  range: { more: END_WORDS.range, less: END_WORDS.range },
+  table: { more: 'longest in the table', less: 'shortest in the table' },
+  apart: { more: 'longest shared length', less: 'shortest shared length' },
+};
+
+/** What a choice does on one side: the step in words, and whether they say that there is none. A length has no words
+ *  until its two lengths are known. */
+export function stepOf(
+  row: SheetSensitivity | undefined,
+  side: Side,
+  kind: Group<unknown>['kind'],
+): { readonly text: string; readonly isNone: boolean } {
+  const to = row?.[side]?.to;
+  if (typeof to === 'string') return { text: NO_STEP[to][side], isNone: true };
+  if (kind === 'length') return { text: to === undefined ? '' : lengthText(to), isNone: false };
+  return { text: `${side === 'more' ? '+' : '−'}1${UNIT_SPACE}%`, isNone: false };
+}
 
 /** The change of a result in percent: as text, and its size, which is 0 where the text reads zero. */
 export interface Change {
@@ -49,19 +76,32 @@ export interface Change {
   readonly size: number;
 }
 
-/** The change of a requirement or a result in the row of a choice of that kind. Undefined where it has
- *  none. */
+/** The change on one side in the row of a choice of that kind. Undefined where it has none. */
 export function changeIn(
-  record: Pick<SheetSensitivityCheck, 'relPerPct' | 'changePct'> | undefined,
+  record: Pick<SideChange, 'changePct'> | undefined,
   kind: Group<unknown>['kind'],
 ): Change | undefined {
-  const [value, decimals] = kind === 'step' ? [record?.relPerPct, 2] : [record?.changePct, 1];
+  const value = record?.changePct;
   if (value === undefined) return undefined;
+  const decimals = kind === 'step' ? 2 : 1;
   return {
     text: signedRatio(value, decimals),
     size: isRatioZero(value, decimals) ? 0 : Math.abs(value),
   };
 }
+
+/** A change in words, for a screen reader: "gain −1.33 % for 1 % less of cascode source node". */
+export const spokenChange = (
+  result: string,
+  { text }: Change,
+  choice: string,
+  to: { readonly side: Side; readonly kind: Group<unknown>['kind']; readonly step: string },
+): string =>
+  `${result} ${text}${UNIT_SPACE}% ${
+    to.kind === 'length'
+      ? `for ${choice} at ${to.step}`
+      : `for 1${UNIT_SPACE}% ${to.side} of ${choice}`
+  }`;
 
 /** The digits after the point of a change in the list of its reason. */
 const decimalsOf = (percent: number): number => (Math.abs(percent) < 10 ? 2 : 1);
