@@ -1298,18 +1298,38 @@ function stoppedAt(pass: Pass, on: SolveContext, u: Unknown): Stopped[] {
   return failed;
 }
 
-/** What leaves the relations of some params of one sheet without a number at the ends or in the middle of their
- *  ranges, with the values there. A read beyond a table is left out, because other values can be inside it. */
-function stopInRanges(ctx: SolveContext, members: readonly Unknown[]): LimitData['stop'] {
+/** What leaves the relations of some params of one sheet without a number at the values `found`, with these values.
+ *  Without them, it is what does so everywhere in their ranges, as a width below zero does. It is looked for at the ends
+ *  and in the middle, and with the params in rising and in falling order. A read beyond a table is not named there,
+ *  because other values can be inside it. */
+function stopInRanges(
+  ctx: SolveContext,
+  members: readonly Unknown[],
+  found?: readonly number[],
+): LimitData['stop'] {
   if (members.some(({ path }) => path !== members[0].path)) return undefined;
-  for (const part of [0, 0.5, 1]) {
-    const at = members.map(({ lo, hi }) => lo + part * (hi - lo));
+  const stopsAt = (at: readonly number[]): readonly Stopped[] => {
     const values = Object.fromEntries(members.map(({ id }, i) => [id, at[i]]));
     const pass = evaluate(ctx, { ...ctx.at, ...values });
-    const stop = members
-      .flatMap((u) => stoppedAt(pass, ctx, u))
-      .find(({ cause }) => cause.kind !== 'outside-table');
-    if (stop) return { at, ...stop };
+    return members.flatMap((u) => stoppedAt(pass, ctx, u));
+  };
+  if (found) {
+    const [first] = stopsAt(found);
+    return first && { at: found, ...first };
+  }
+  const isOutside = ({ cause }: Stopped): boolean => cause.kind === 'outside-table';
+  const said = ({ cause, ref }: Stopped): string => causeMessage(cause, ref);
+  const inOrder = members.map((_, i) => (i + 1) / (members.length + 1));
+  const same = [0, 0.5, 1].map((part) => members.map(() => part));
+  const tried = [...same, inOrder, [...inOrder].reverse()].map((parts) => {
+    const at = members.map(({ lo, hi }, i) => lo + parts[i] * (hi - lo));
+    return { at, stops: stopsAt(at) };
+  });
+  for (const { at, stops } of tried) {
+    const stop = stops.find((x) => !isOutside(x));
+    const isEverywhere = (of: readonly Stopped[]): boolean =>
+      of.length > 0 && (of.every(isOutside) || of.some((x) => said(x) === said(stop!)));
+    if (stop) return tried.every((x) => isEverywhere(x.stops)) ? { at, ...stop } : undefined;
   }
   return undefined;
 }
@@ -2485,7 +2505,7 @@ function runSteps(ctx: SolveContext, steps: Steps): Pass {
       last = undefined;
       if (!missed) return;
       if (!missed.isOpen || !names.some((id) => ctx.seeded.has(id))) {
-        const stop = missed.isOpen ? stopInRanges(ctx, members) : undefined;
+        const stop = missed.isOpen ? stopInRanges(ctx, members, missed.at) : undefined;
         return failAll(ctx, names, (...of): Cause => {
           const cause = missed.causeOf(...of);
           if (cause.kind !== 'limit') return cause;
@@ -2494,7 +2514,7 @@ function runSteps(ctx: SolveContext, steps: Steps): Pass {
             ...(by.length ? { separatedBy: by } : {}),
             ...(declared.length ? { declared } : {}),
           };
-          return { ...cause, data: { ...cause.data, ...(stop ? { stop } : separated) } };
+          return { ...cause, data: { ...cause.data, ...(stop ? { stop } : {}), ...separated } };
         });
       }
       for (const name of names) ctx.inTurn.add(name);

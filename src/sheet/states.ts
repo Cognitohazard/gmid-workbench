@@ -698,11 +698,16 @@ export interface SearchStep {
 export interface LimitData {
   readonly members: readonly SearchData[];
   /** The number of calculations, the number of trial values of one search, or the number of parts of the ranges of
-   *  values that are found together. */
-  readonly limit: 'evaluations' | 'probes' | 'ranges' | 'statement';
+   *  values that are found together. These can also not be searched for, because a statement can't be read over a range
+   *  (`statement`), or they were found and the sheet has no numbers there (`landing`). */
+  readonly limit: 'evaluations' | 'probes' | 'ranges' | 'statement' | 'landing';
   readonly count?: number;
+  /** For `statement`: the expression that can't be read over a range, where it is one. */
+  readonly expr?: string;
+  /** For `landing`: the value of each member that was found. */
+  readonly at?: readonly number[];
   /** For values that are found together: what stops the calculation of the circuit at some values in
-   *  their ranges, with the value of each member there. */
+   *  their ranges, with the value of each member there. For `landing`, it is at the values that were found. */
   readonly stop?: { readonly at: readonly number[]; readonly ref: ItemRef; readonly cause: Cause };
   /** For values that are found together: the simplifications under which they no longer depend on one another, and
    *  those that the sheet already declares. */

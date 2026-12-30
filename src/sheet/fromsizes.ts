@@ -21,6 +21,7 @@ import {
   uncheckedIn,
   type SizedParts,
 } from './sizedvoltages';
+import type { NoConditions } from './conditions';
 import type { PointVoltage } from './operatingpoints';
 import { lengthAmong, valuesAtLengths, type FoundAtLengths } from './grouplength';
 import {
@@ -200,14 +201,15 @@ function partsFromSizes(
 
 /** Why params that depend on one another are not found together. */
 export interface NotTogether {
-  /** Not every value was tried. */
+  /** Not every value was tried, or the sheet has no numbers at the values that were found. */
   readonly isOpen: boolean;
+  /** The values that were found, where the sheet has no numbers. */
+  readonly at?: readonly number[];
   readonly causeOf: CauseOf;
 }
 
 /** What a search in some ranges finds, with the lengths that it tried where one of the values is a length. */
-type FoundInRanges =
-  (FoundTogether & Partial<Pick<FoundAtLengths, 'tried' | 'by'>>) | { readonly why: string };
+type FoundInRanges = (FoundTogether & Partial<Pick<FoundAtLengths, 'tried' | 'by'>>) | NoConditions;
 
 /**
  * Finds the params `names`, which depend on one another, all at once (together.ts), and lands them on one set of
@@ -240,9 +242,11 @@ export function findGroup(
   const searchedFor = (of: readonly SearchData[]): readonly SearchData[] =>
     isInMore ? of.map((m) => ({ ...m, searched: m.range.range })) : of;
   if ('why' in found) {
+    const { expr } = found;
+    const said = { limit: 'statement', ...(expr !== undefined ? { expr } : {}) } as const;
     return {
       isOpen: true,
-      causeOf: (of) => ({ kind: 'limit', data: { members: searchedFor(of), limit: 'statement' } }),
+      causeOf: (of) => ({ kind: 'limit', data: { members: searchedFor(of), ...said } }),
     };
   }
   const { points, isAll, tried, by } = found;
@@ -261,10 +265,18 @@ export function findGroup(
     return undefined;
   }
   if (points.length || (!isAll && !tried?.length)) {
-    const limit = isAll ? 'statement' : 'ranges';
+    const [point] = points;
+    const at = isAll ? names.map((name) => point.get(name)!.at) : undefined;
     return {
       isOpen: true,
-      causeOf: (of) => ({ kind: 'limit', data: { members: searchedFor(of), limit } }),
+      ...(at ? { at } : {}),
+      causeOf: (of) => ({
+        kind: 'limit',
+        data: {
+          members: searchedFor(of),
+          ...(at ? { limit: 'landing', at } : { limit: 'ranges' }),
+        },
+      }),
     };
   }
   const [first, second, ...more] = tried ?? [];

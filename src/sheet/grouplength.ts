@@ -7,6 +7,7 @@ import type { Circuit } from './circuit';
 import { lineLaw } from './laws';
 import type { LinedSheet } from './lines';
 import { setBy } from './setters';
+import type { NoConditions } from './conditions';
 import { voltagesOf, type PointVoltages } from './severalpoints';
 import { agreesAt, evaluate, relationSides, type SolveContext, type Unknown } from './solvecontext';
 import type { Range } from './span';
@@ -99,16 +100,16 @@ export function valuesAtLengths(
   names: readonly string[],
   later: readonly string[],
   ranges: SearchRanges,
-): FoundAtLengths | { readonly why: string } {
+): FoundAtLengths | NoConditions {
   const members = names.map((name) => ctx.unknowns.get(name)!);
   const line = lineAmong(ctx.run.circuit, members, u);
   if (!line) return { why: `no line gives ${u.id}` };
   const others = names.filter((name) => name !== u.id);
-  let why: string | undefined;
+  let not: NoConditions | undefined;
   const trialAt = (length: number): Trial => {
     const at = { ...ctx, at: { ...ctx.at, [u.id]: length } };
     const found = valuesTogether(at, others, later, ranges, new Set([line.id]));
-    if ('why' in found) why = found.why;
+    if ('why' in found) not = found;
     if ('why' in found || !found.isAll) return { length, all: undefined };
     const all = found.points.flatMap((point): At[] => {
       const pass = evaluate(at, { ...at.at, ...voltagesOf(point) });
@@ -123,7 +124,7 @@ export function valuesAtLengths(
   const trials: Trial[] = [];
   for (const length of storedIn(ctx.run.circuit, u, ranges.of(u))) {
     trials.push(trialAt(length));
-    if (why !== undefined) return { why };
+    if (not) return not;
   }
   let isAll = trials.every(({ all }) => all);
   const points: PointVoltages[] = trials.flatMap((t) => metAt(t, u));

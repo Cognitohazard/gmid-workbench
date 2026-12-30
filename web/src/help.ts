@@ -206,7 +206,7 @@ export const SOLVER_HELP: Readonly<
   solveSweeps: {
     label: 'rounds for linked unknowns',
     unit: '',
-    text: 'Solved values that depend on each other are found together. Where that gives no answer and the design declares a simplified circuit, they are searched one at a time in rounds that start from its solution. This is how many rounds they get before the sheet reports that they did not settle.',
+    text: 'The most rounds of one-at-a-time searches for solved values that depend on one another. The tool first searches for them together. The rounds come only if that gives no answer and the design has a simplified circuit, because they start from its solution. After the last round, the sheet says that the values did not settle.',
   },
   solveEvaluations: {
     label: 'evaluation budget',

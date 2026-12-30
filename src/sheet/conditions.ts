@@ -44,6 +44,7 @@ import {
   scale,
   type Poly,
 } from './linear';
+import { waysOf } from './currentspan';
 import { flowsEitherWay, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import { axisDirection } from './forms';
@@ -162,13 +163,19 @@ function relationsIn({ top }: Circuit): Relations {
   return all;
 }
 
+/** Why values can't be found together, with the expression that can't be read over a range where it is one. */
+export interface NoConditions {
+  readonly why: string;
+  readonly expr?: string;
+}
+
 /** The conditions on the unknowns `asked`, with everything that they depend on. Undefined where one of them does not
  *  follow from the sheet, or where a relation of them can't be written. */
 export function conditionsOf(
   circuit: Circuit,
   asked: readonly string[],
   known: Known,
-): Conditions | { readonly why: string } {
+): Conditions | NoConditions {
   // A relation can say nothing new where some values are already found. The others are then matched again without it.
   const without = new Set(known.without);
   for (;;)
@@ -176,7 +183,8 @@ export function conditionsOf(
       return new Writer(circuit, asked, known, without).conditions();
     } catch (e) {
       if (e instanceof SaysNothing) without.add(e.message);
-      else if (e instanceof NotWritten) return { why: e.message };
+      else if (e instanceof NotWritten)
+        return { why: e.message, ...(e.expr !== undefined ? { expr: e.expr } : {}) };
       else throw e;
     }
 }
@@ -860,10 +868,14 @@ class Writer {
     return by !== undefined && Object.hasOwn(SELECTORS, by) ? by : undefined;
   }
 
-  /** Whether the current of a transistor can flow both ways. A proof takes this of each one whose current is not shown
-   *  to flow as its line draws it, or to be zero. */
+  /** Whether the current of a transistor can flow both ways, or it can be off below its table, which its width shows. A
+   *  proof takes this of each one whose current is not shown to flow as its line draws it, or to be zero. */
   #isEither(path: string): boolean {
-    if (!this.known.proof) return flowsEitherWay(this.circuit.levels.get(path)?.line ?? {});
+    if (!this.known.proof) {
+      const { line } = this.circuit.levels.get(path) ?? {};
+      const W = this.known.numberOf(`d:${path}W`) ?? 0;
+      return !!line && (flowsEitherWay(line) || (W > 0 && !!waysOf(line).switch));
+    }
     const [least] = this.known.currentIn?.(`d:${path}id`) ?? [-Infinity];
     return least < 0;
   }
@@ -872,7 +884,7 @@ class Writer {
     let dev = this.#devices.get(path);
     if (dev) return dev;
     const { table, line } = this.circuit.levels.get(path) ?? {};
-    const L = this.known.numberOf(`d:${path}L`);
+    const [L, W] = [`d:${path}L`, `d:${path}W`].map((id) => this.known.numberOf(id));
     if (!table || !line || L === undefined || line.capacitor) return stop(`no table for ${path}`);
     const placed = [...this.#all.placed].find(([lv]) => lv.path === path)?.[1];
     const isDiode = placed ? placed.d === placed.g : line.diode === true;
@@ -882,7 +894,7 @@ class Writer {
       return this.#replaced(scale(this.#atom(id), this.#signOf(id)));
     });
     dev = deviceOf({
-      ...{ path, by: this.#placing(path), table, line, L, volts, isDiode },
+      ...{ path, by: this.#placing(path), table, line, L, W, volts, isDiode },
       isEither: this.#isEither(path),
       proof: this.known.proof,
     });
@@ -1132,7 +1144,8 @@ class Writer {
         // Where a quotient can be anything, or an expression jumps, this says nothing.
         if (e instanceof NoSpan) {
           const reason = e.reason as SpanReason;
-          if (reason.kind === 'no-rule' && !this.#isWritten) stop(`no rule for ${reason.expr}`);
+          if (reason.kind === 'no-rule' && !this.#isWritten)
+            stop(`no rule for ${reason.expr}`, reason.expr);
           return undefined;
         }
         if (e instanceof NoValue) return 'none';

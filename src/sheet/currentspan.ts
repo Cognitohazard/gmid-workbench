@@ -25,7 +25,7 @@ import type { Limits } from './cut';
 import { axesOf, signsOf } from './forms';
 import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
 import { mostPastWeakEnd } from './tablespan';
-import type { TransistorLine } from './lines';
+import { isSwitch, type TransistorLine } from './lines';
 import { isOffAt, mostPastEnd, offFrom } from './off';
 import { diodeFolded } from './transistor';
 
@@ -628,6 +628,13 @@ export interface SizedTransistor {
   /** Whether its current may flow both ways. */
   readonly bothWays?: boolean;
 }
+
+/** What the line of a transistor says about the ways that it can conduct: the line of a switch that can be off
+ *  (SizedTransistor.switch), and whether its current may flow both ways. */
+export const waysOf = (line: TransistorLine): Pick<SizedTransistor, 'switch' | 'bothWays'> => ({
+  ...(isSwitch(line) && line.switchIs !== 'on' ? { switch: line } : {}),
+  ...(line.bothWays ? { bothWays: true } : {}),
+});
 
 /** The limits of the current of a transistor while each of its four nodes lies in a range. The current is
  *  positive where it flows as in normal operation: from the drain of an n-channel transistor to its source, and

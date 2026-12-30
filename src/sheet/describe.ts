@@ -1429,8 +1429,7 @@ const heldText = (of: readonly HeldValue[], is: 'at' | '=' = 'at'): Line =>
  *  than the names of all of them. */
 function noPointText(d: NoPointData): Line[] {
   const { members, direction, range, held = [], past, outside, othersFound, widths } = d;
-  const names = members.slice(0, 3).map(unknownName);
-  if (members.length > 3) names.push(t`${String(members.length - 3)} more`);
+  const names = shortened(members.map(unknownName));
   if (!range) {
     if (outside)
       return [
@@ -1443,10 +1442,7 @@ function noPointText(d: NoPointData): Line[] {
       held.length
         ? t`KCL and the lines of the sheet have no solution with ${heldText(held)}.`
         : t`KCL and the lines of the sheet have no solution for ${andLines(names)} together.`,
-      ...members.map(
-        ({ searched: [from, to] = [NaN, NaN], unit, ...m }) =>
-          t`The tool went through every value of ${unknownName(m)} from ${quantityText(from, unit)} to ${quantityText(to, unit)}.`,
-      ),
+      ...rangesLines(members),
       ...(widths ? [widthsLine(widths)] : []),
       ...(direction?.shown || isTyped ? [] : allowedLines(direction?.reason)),
     ];
@@ -1532,7 +1528,28 @@ const outsideLine = (outside: OutsideTable): Line =>
 /** The widths that were open while a proof went through every voltage. */
 const widthsLine = ({ devices, range }: NonNullable<NoPointData['widths']>): Line => {
   const [least, most] = range.map((w) => quantityText(w, 'm'));
-  return t`It tried every width of ${andLines(devices.map(partName))} from ${least} to ${most}.`;
+  return t`It went through every width of ${andLines(devices.map((name) => [nm(name)]))} from ${least} to ${most}.`;
+};
+
+/** The ranges that a proof went through. Values with the same range share a sentence, and each of them is named. */
+function rangesLines(members: NoPointData['members']): Line[] {
+  const by = new Map<string, Line[]>();
+  for (const { searched: [from, to] = [NaN, NaN], unit, ...m } of members) {
+    const range = `from ${quantityText(from, unit)} to ${quantityText(to, unit)}`;
+    by.set(range, [...(by.get(range) ?? []), unknownName(m)]);
+  }
+  return [...by].map(
+    ([range, names]) => t`The tool went through every value of ${andLines(names)} ${range}.`,
+  );
+}
+
+/** How many of the values that are found together a text names. */
+const MOST_TOGETHER = 4;
+
+/** The first of some names, and how many more there are. */
+const shortened = (names: readonly Line[]): Line[] => {
+  const more = names.length - MOST_TOGETHER;
+  return more > 0 ? [...names.slice(0, MOST_TOGETHER), t`${String(more)} more`] : [...names];
 };
 
 /** Whether a param was searched for in a range that the sheet types, and the circuit does not limit it. */
@@ -1758,25 +1775,33 @@ function notCalculableLines(m: SearchData, law: Law, at: UnevaluableAt): Line[] 
 
 function limitText(d: LimitData, ref?: ItemRef): Line[] {
   const m = d.members[0];
-  const all = andLines(d.members.map(unknownName));
-  if (d.stop) {
-    const { at, cause, ref: of } = d.stop;
-    const values = andLines(
-      d.members.map((u, i) => t`${unknownName(u)} = ${quantityText(at[i], u.unit)}`),
-    );
-    const [first, ...rest] = linesOf(cause, of).slice(0, 2);
+  if (d.limit === 'ranges' || d.limit === 'statement' || d.limit === 'landing') {
+    const all = andLines(shortened(d.members.map(unknownName)));
+    const valuesAt = (at: readonly number[]): Line =>
+      andLines(
+        shortened(d.members.map((u, i) => t`${unknownName(u)} = ${quantityText(at[i], u.unit)}`)),
+      );
+    const [first, ...rest] = d.stop ? linesOf(d.stop.cause, d.stop.ref).slice(0, 2) : [];
+    const reason =
+      first && (d.at ? upperFirst(first) : t`At ${valuesAt(d.stop!.at)}, ${lowerFirst(first)}`);
     return [
-      t`The tool could not calculate the circuit at the values of ${all} that it tried.`,
-      ...(first ? [t`At ${values}, ${lowerFirst(first)}`, ...rest.map(upperFirst)] : []),
-    ];
-  }
-  if (d.limit === 'ranges' || d.limit === 'statement')
-    return [
-      d.limit === 'ranges'
-        ? t`The search for ${all} together reached its limit before it had tried every value.`
-        : t`The tool can't follow one of the lines about ${all} over a range of values.`,
+      ...(d.at
+        ? [
+            t`The search found ${valuesAt(d.at)} together.`,
+            t`The sheet can't be calculated at these values.`,
+          ]
+        : d.limit === 'ranges'
+          ? [t`The search for ${all} together reached its limit before it had tried every value.`]
+          : [
+              t`The tool can't search for ${all} together.`,
+              ...(d.expr === undefined
+                ? []
+                : [t`It can't calculate ${nm(d.expr)} over a range of values.`]),
+            ]),
+      ...(reason ? [reason, ...rest.map(upperFirst)] : []),
       ...separatingLines(undeclared(d.separatedBy ?? [], d.declared, ref)),
     ];
+  }
   if (!m)
     return [
       d.limit === 'evaluations'
@@ -3399,7 +3424,14 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       const m = c.data.members[0];
       if (c.data.limit === 'evaluations')
         return t`Raise the calculation limit in the solver settings.`;
-      if (c.data.limit === 'statement' || c.data.stop) return undefined;
+      if (c.data.limit === 'ranges') {
+        // A range of a node voltage says what the designer accepts, so it comes last.
+        const u = c.data.members.find((of) => of.unit !== 'V') ?? m;
+        return u.range.author
+          ? t`Narrow the range of ${unknownName(u)}.`
+          : t`Type a range for ${unknownName(u)}.`;
+      }
+      if (c.data.limit !== 'probes') return undefined;
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
     case 'no-point': {
@@ -4133,17 +4165,12 @@ export const simplifiedHint = (v: Verdict): readonly Line[] =>
 /** What a value that was found together with others reads. */
 export const FOUND_TOGETHER_NAME = 'found together';
 
-/** How many of the values that were found together the text names. */
-const MOST_TOGETHER = 4;
-
 function foundTogetherText(r: ItemRef, others: readonly string[]): FindingText {
   const names = [r.name, ...others].map((n) =>
     inBlock(n, r.path, { kind: 'search', path: r.path, name: n }),
   );
-  const more = names.length - MOST_TOGETHER;
-  const named = more > 0 ? [...names.slice(0, MOST_TOGETHER), t`${String(more)} more`] : names;
   return finding(FOUND_TOGETHER_NAME, [
-    t`${andLines(named)} depend on ${names.length === 2 ? 'each other' : 'one another'}, so the tool found them together.`,
+    t`${andLines(shortened(names))} depend on ${names.length === 2 ? 'each other' : 'one another'}, so the tool found them together.`,
   ]);
 }
 
@@ -4706,8 +4733,8 @@ export function simplifiedText(
       : t`Until it was found, ${names(ns)} was kept`;
   const inTurn: Line[] = st?.grouped.length
     ? [
-        t`On the full circuit, the search for ${names(st.grouped)} together gave no answer.`,
-        t`They were then searched for in turn.`,
+        t`On the full circuit, the search for ${andLines(shortened(st.grouped.map((n) => [nm(n)])))} together gave no answer.`,
+        t`So they were searched for in turn.`,
         t`${kept(from)} at ${from.length > 1 ? 'the simplified values' : 'its simplified value'}.`,
         ...(middle.length
           ? [

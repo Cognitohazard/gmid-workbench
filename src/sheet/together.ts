@@ -5,7 +5,7 @@
 import { nodeOfName } from '../expr';
 import type { OutsideTable } from '../types';
 import { asStated, type Circuit } from './circuit';
-import { conditionsOf, WIDTHS, type ConditionDevice } from './conditions';
+import { conditionsOf, WIDTHS, type ConditionDevice, type NoConditions } from './conditions';
 import { farthestOf, farthestOutside, firstVdsOf } from './currentspan';
 import { partsLeft, solutionsOf, type Box, type CutOptions } from './cut';
 import { boundsIn } from './directions';
@@ -125,7 +125,7 @@ export function valuesTogether(
   later: readonly string[],
   ranges: SearchRanges,
   without?: ReadonlySet<string>,
-): FoundTogether | { readonly why: string } {
+): FoundTogether | NoConditions {
   const { circuit } = ctx.run;
   const pass = evaluate(ctx);
   const { cell } = pass.of.order;

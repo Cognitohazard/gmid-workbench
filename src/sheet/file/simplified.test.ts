@@ -480,7 +480,8 @@ describe('voltages that depend on one another, with drain effects ignored', () =
     expect(plain.verdict?.verdict).toBe('undetermined');
     const missed = plain.items!.find((i) => i.status === 'failed' && i.kind === 'search')!;
     expect(describeItem(missed).lines.map((l) => l.replaceAll('\u00a0', ' '))).toEqual([
-      "The tool can't follow one of the lines about V(tail), V(br), V(a) and V(ar) over a range of values.",
+      "The tool can't search for V(tail), V(br), V(a) and V(ar) together.",
+      `It can't calculate ${MOVING} over a range of values.`,
       'With drain effects ignored, they no longer depend on each other.',
     ]);
   });
@@ -500,10 +501,10 @@ describe('voltages that depend on one another, with drain effects ignored', () =
     ]);
     // V(b) is searched alone on the full circuit, so no sentence says that it was kept.
     const lines = said(r.simplified!).map((l) => l.replaceAll('\u00a0', ' '));
-    const from = lines.indexOf('They were then searched for in turn.');
+    const from = lines.indexOf('So they were searched for in turn.');
     expect(lines.slice(from - 1, from + 5)).toEqual([
       'On the full circuit, the search for V(tail), V(br), V(a) and V(ar) together gave no answer.',
-      'They were then searched for in turn.',
+      'So they were searched for in turn.',
       'Until it was found, V(br) was kept at its simplified value.',
       'Until each was found, V(tail), V(a) and V(ar) were kept at the middle of their ranges.',
       'On the simplified circuit, V(tail) is 0.557 V, above node a at 0.523 V.',

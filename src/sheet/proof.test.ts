@@ -510,8 +510,7 @@ describe('two node voltages that depend on each other', () => {
     expect(c).toMatchObject({ kind: 'no-point', data: { direction: { shown: true } } });
     expect(expectStandard(c)).toEqual([
       'KCL and the lines of the sheet have no solution for V(a) and V(b) together.',
-      'The tool went through every value of V(a) from 0 V to 0.9 V.',
-      'The tool went through every value of V(b) from 0 V to 0.9 V.',
+      'The tool went through every value of V(a) and V(b) from 0 V to 0.9 V.',
     ]);
   });
 

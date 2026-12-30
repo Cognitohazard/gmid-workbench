@@ -2814,8 +2814,7 @@ describe('values to find — what the search guarantees', () => {
     ]);
     expect(describeItem(failed[0]).lines).toEqual([
       'KCL and the lines of the sheet have no solution for A and B together.',
-      'The tool went through every value of A from 0 to 10.',
-      'The tool went through every value of B from 0 to 10.',
+      'The tool went through every value of A and B from 0 to 10.',
     ]);
   });
 

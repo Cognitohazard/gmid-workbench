@@ -7,10 +7,10 @@ import { derivedForm, metaScalars, tableHolds } from '../derive';
 import { parse } from '../expr';
 import { BASE_KEYS, PER_WIDTH_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
-import { currentLimits, currentOver, readAs } from './currentspan';
+import { currentLimits, currentOver, readAs, waysOf } from './currentspan';
 import type { Limits } from './cut';
 import { add, scale, type Poly } from './linear';
-import { isSwitch, type TransistorLine } from './lines';
+import type { TransistorLine } from './lines';
 import {
   hull,
   minus,
@@ -71,8 +71,6 @@ export interface Device {
     readonly current: (v: Volts3, out: Limits) => void;
     /** The three voltages with the drain and the source exchanged. */
     readonly volts: readonly Poly[];
-    /** The V_GS below which its current is not that of the table. */
-    readonly lowest: number;
   };
 }
 
@@ -93,11 +91,18 @@ export interface Reading {
 
 /** Thrown where a term has no value for any of the present values, as outside a table. */
 export class NoValue extends Error {}
-/** Thrown where something can't be read over ranges. */
-export class NotWritten extends Error {}
+/** Thrown where something can't be read over ranges, with the expression that can't where it is one. */
+export class NotWritten extends Error {
+  constructor(
+    why: string,
+    readonly expr?: string,
+  ) {
+    super(why);
+  }
+}
 /** Stops where something can't be read over ranges, with the reason. */
-export const stop = (why: string): never => {
-  throw new NotWritten(why);
+export const stop = (why: string, expr?: string): never => {
+  throw new NotWritten(why, expr);
 };
 
 /** What a transistor is, for reading it over ranges. */
@@ -107,11 +112,13 @@ interface DeviceAsked extends Pick<Device, 'path' | 'by' | 'table' | 'L' | 'volt
   readonly isDiode: boolean;
   /** Whether its current can flow both ways. */
   readonly isEither: boolean;
+  /** Its width, where that is known. */
+  readonly W: number | undefined;
   readonly proof: ProofReading | undefined;
 }
 
 /** A transistor to read over ranges. */
-export function deviceOf({ line, isDiode, isEither, proof, ...of }: DeviceAsked): Device {
+export function deviceOf({ line, isDiode, isEither, W, proof, ...of }: DeviceAsked): Device {
   const { path, table, L } = of;
   const polarity = line.polarity ?? 'n';
   const asked = readAs(polarity, { table, L, isChecked: false });
@@ -119,7 +126,7 @@ export function deviceOf({ line, isDiode, isEither, proof, ...of }: DeviceAsked)
   const current = currentOver({ polarity, table, L, isDiode }, limitsBy);
   if (!asked || !current || !table.meta.W) return stop(`no signs for ${path}`);
   return {
-    ...(isEither ? { either: eitherWay(of, line, limitsBy) } : {}),
+    ...(isEither ? { either: eitherWay({ ...of, W }, line, limitsBy) } : {}),
     ...of,
     at: lengthTable(table, L, asked.signs, isDiode),
     current,
@@ -129,31 +136,33 @@ export function deviceOf({ line, isDiode, isEither, proof, ...of }: DeviceAsked)
 
 /** What a transistor has besides, where its current can flow both ways. */
 function eitherWay(
-  { path, table, L, volts }: Pick<Device, 'path' | 'table' | 'L' | 'volts'>,
+  { path, table, L, volts, W: known }: Pick<DeviceAsked, 'path' | 'table' | 'L' | 'volts' | 'W'>,
   line: TransistorLine,
   limitsBy: 'with-error' | 'table' | 'in-table',
 ): Device['either'] {
   const polarity = line.polarity ?? 'n';
+  // A switch counts as off by the current that it has at its own width.
+  const W = known !== undefined && known > 0 ? known : 1;
   const limits = currentLimits({
-    ...{ polarity, table, W: 1, L, limitsBy },
+    ...{ polarity, table, W, L, limitsBy },
     ...{ isDiode: false, gateOnSource: false, bodyOnSource: false, bodyOnDrain: false },
-    ...(isSwitch(line) && line.switchIs !== 'on' ? { switch: line } : {}),
+    ...waysOf(line),
   });
   if (!limits) return stop(`no current for ${path}`);
   const [vds, vsb, vgs] = volts;
   const sized = (lo: number, hi: number, by: 1 | -1): Limits =>
     by > 0 ? { low: lo, high: hi } : { low: -hi, high: -lo };
   const way = polarity === 'p' ? -1 : 1;
-  const gates = table.grid.axes.find((a) => a.name === 'vgs')?.values ?? [0];
   return {
     // The source is at 0 V here.
     current: (v, out) => {
       const [d, g] = [sized(v[0], v[1], way), sized(v[4], v[5], way)];
       const b = sized(v[2], v[3], way > 0 ? -1 : 1);
       limits(d, g, { low: 0, high: 0 }, b, out);
+      out.low /= W;
+      out.high /= W;
     },
     volts: [scale(vds, -1), add(vsb, vds), add(vgs, vds, -1)],
-    lowest: Math.min(...[gates[0], gates[gates.length - 1]].map(Math.abs)),
   };
 }
 
@@ -255,26 +264,48 @@ export class DeviceSpans {
   /** The current for each metre of width of a transistor that can conduct both ways. */
   #signedCurrent(dev: Device, r: Reading): Tilted {
     const at: Limits = { low: 0, high: 0 };
-    dev.either!.current(this.volts(dev, r), at);
+    // Below its table, its current is not that of the table. It stays between two limits, so its line is a flat one.
+    const all = r.around ?? r;
+    const isFlat = r.isClamped && this.#isBelowTable(dev, all);
+    dev.either!.current(this.volts(dev, isFlat ? all : r), at);
     if (!(at.low <= at.high)) throw new NoValue();
-    if (!r.isClamped) return { value: [at.low, at.high], slope: [] };
-    const all = this.#bothWays(dev, r, (of, isTurned) => {
+    if (!r.isClamped || isFlat) return { value: [at.low, at.high], slope: [] };
+    const both = this.#bothWays(dev, r, (of, isTurned) => {
       const one = this.column(of, 'id', r);
       return isTurned ? minus(one) : one;
     });
-    return product(all, pointSpan(1 / dev.W0) as Tilted);
+    return product(both, pointSpan(1 / dev.W0) as Tilted);
+  }
+
+  /** The ways that a transistor can conduct over some ranges: as drawn, and with the drain and the source exchanged. */
+  #waysOf(dev: Device, r: Reading): { readonly of: Device; readonly isTurned: boolean }[] {
+    const { either, ...own } = dev;
+    const [least, most] = this.volts(dev, r);
+    return [
+      ...(most >= 0 ? [{ of: own, isTurned: false }] : []),
+      ...(least < 0 ? [{ of: { ...own, volts: either!.volts }, isTurned: true }] : []),
+    ];
+  }
+
+  /** Whether the V_GS of a transistor is below its table somewhere in the ranges. */
+  #isBelowTable(dev: Device, r: Reading): boolean {
+    const [lowest] = dev.at.axes[2].values;
+    return this.#waysOf(dev, r).some(({ of }) => this.volts(of, r)[4] < lowest);
   }
 
   /** What a transistor has over all of its voltages, where its current can flow both ways. The operating point is the
    *  one with the drain and the source exchanged where V_DS is below zero. */
   #bothWays(dev: Device, r: Reading, read: (of: Device, isTurned: boolean) => Tilted): Tilted {
-    const { either, ...own } = dev;
-    const v = this.volts(dev, r);
     const all: Tilted[] = [];
-    if (v[1] >= 0) all.push(read(own, false));
-    if (v[0] < 0) all.push(read({ ...own, volts: either!.volts }, true));
-    // Below the lowest V_GS of its table, the current of a switch that is off is not that of the table.
-    if (r.isSloped && v[4] < either!.lowest) r.lacksSlope = true;
+    for (const { of, isTurned } of this.#waysOf(dev, r))
+      try {
+        all.push(read(of, isTurned));
+      } catch (e) {
+        // One of the two ways can be outside the table while the other one is inside it.
+        if (!(e instanceof NoValue)) throw e;
+      }
+    if (!all.length) throw new NoValue();
+    if (r.isSloped && this.#isBelowTable(dev, r)) r.lacksSlope = true;
     const [a, b] = all;
     if (!b) return a;
     return {

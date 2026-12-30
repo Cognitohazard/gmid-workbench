@@ -743,9 +743,9 @@ describe('a circuit without an operating point', () => {
     expect(line).toBeUndefined();
   });
 
-  it('names three voltages at most', () => {
-    const { texts } = run(stack(['gnd', 'x', 'y', 'z']));
-    expect(texts[0]).toContain('for V(x), V(y), V(z) and 1 more together.');
+  it('names four voltages at most', () => {
+    const { texts } = run(stack(['gnd', 'x', 'y', 'z', 'u']));
+    expect(texts[0]).toContain('for V(x), V(y), V(z), V(u) and 1 more together.');
   });
 
   it('gives the voltages of each part that has an operating point', () => {
