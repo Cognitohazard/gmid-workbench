@@ -1,9 +1,15 @@
 // How each quantity of a transistor grows with its width. Fingers in parallel add up, so a current, a gm or a
 // capacitance grows in proportion to the width, and a voltage or a ratio of two of these does not. It is read off the
-// definition of the quantity in the namespace. Pure; zero DOM.
+// definition of the quantity in the namespace, and so is whether the quantity keeps its sign. Pure; zero DOM.
 
 import { namesOf, parse, type ExprNode } from '../expr';
-import { BASE_KEYS, DERIVED_QUANTITIES, PER_WIDTH_KEYS, SIZING_SCALARS } from '../namespace';
+import {
+  BASE_KEYS,
+  DERIVED_QUANTITIES,
+  MAGNITUDE_KEYS,
+  PER_WIDTH_KEYS,
+  SIZING_SCALARS,
+} from '../namespace';
 import { CONSTANTS } from '../constants';
 
 /** The power of the width in an expression over the base namespace: products add, quotients subtract, and a sum of
@@ -88,3 +94,13 @@ export function quantitiesIn(q: string): readonly string[] {
   const isQuantity = (name: string): boolean => BASE_KEYS.has(name) || !!definitionOf(name);
   return definition ? namesOf(definition.expr).filter(isQuantity) : [];
 }
+
+/** The stored quantities that are positive: the magnitudes, and the two noise powers. */
+const POSITIVE: ReadonlySet<string> = new Set([...MAGNITUDE_KEYS, 'W', 'w', 'sth', 'sfl']);
+
+/** Whether a quantity is positive at each point of a table. The slope of gm, a capacitance between two terminals or a
+ *  charge can be negative, and can change its sign along the gate voltage. */
+export const isPositive = (q: string): boolean => {
+  const reads = quantitiesIn(q);
+  return reads.length ? reads.every(isPositive) : POSITIVE.has(q);
+};

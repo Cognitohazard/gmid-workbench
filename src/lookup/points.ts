@@ -10,6 +10,7 @@ import {
   cannotBindText,
   derivedForm,
   evalColumn,
+  isPositive,
   metaScalars,
   widthPower,
 } from '../derive';
@@ -200,8 +201,10 @@ const valueAt = (curve: Float64Array, { from, to, part }: Place): number =>
   part ? curve[from] + (curve[to] - curve[from]) * part : curve[from];
 
 /** Each place at which `curve`, straight between its points, has the value `x`: where it passes `x`, and where it turns
- *  so near to `x` that it counts as there (LEVEL). A stretch along which it stays that near is one place. */
-function placesOf(curve: Float64Array, x: number): Place[] {
+ *  so near to `x` that it counts as there (LEVEL). A stretch along which it stays that near is one place. The curve does
+ *  not go on across a point where it is infinite. For a curve that is one quantity over another, `under` can give the
+ *  other one. The two then run straight between the points in place of the curve. */
+function placesOf(curve: Float64Array, x: number, under = (_: number): number => 1): Place[] {
   const out: Place[] = [];
   let before = -1; // the point before, among those with a value
   let best: { readonly at: Place; readonly miss: number } | undefined; // of the stretch so far
@@ -210,9 +213,12 @@ function placesOf(curve: Float64Array, x: number): Place[] {
   };
   for (let i = 0; i < curve.length; i++) {
     const y = curve[i];
+    if (Math.abs(y) === Infinity) before = -1;
     if (!Number.isFinite(y)) continue;
-    if (before >= 0 && (curve[before] - x) * (y - x) < 0)
-      take({ from: before, to: i, part: (x - curve[before]) / (y - curve[before]) }, 0);
+    if (before >= 0 && (curve[before] - x) * (y - x) < 0) {
+      const [left, right] = [(x - curve[before]) * under(before), (y - x) * under(i)];
+      take({ from: before, to: i, part: left / (left + right) }, 0);
+    }
     const miss = Math.abs(y - x);
     if (miss <= LEVEL * Math.abs(x)) take({ from: i, to: i, part: 0 }, miss);
     else if (best) {
@@ -224,10 +230,34 @@ function placesOf(curve: Float64Array, x: number): Place[] {
   return best ? [...out, best.at] : out;
 }
 
-/** The quantities that grow with the width, the ones that it is read from first. */
+/** The value of a quantity at one gate voltage of a slice, from the columns that are read there. */
+const valueRead = (table: DeviceTable, { grid }: LengthSlice, key: string, vgs: number): number =>
+  sliceColumn(table, sliceGrid(grid, { vgs }), key)[0];
+
+/** The same place, read between its two points. A quotient such as gm/C_gd is infinite where C_gd passes zero, so it is
+ *  far from straight beside that. */
+function placeRead(at: Place, x: number, read: (at: Place) => number): Place {
+  if (!at.part) return at;
+  const isAbove = read({ ...at, part: 1 }) > x;
+  let [lo, hi] = [0, 1];
+  for (let i = 0; i < 20; i++) {
+    const part = (lo + hi) / 2;
+    if (read({ ...at, part }) > x === isAbove) hi = part;
+    else lo = part;
+  }
+  return { ...at, part: hi };
+}
+
+const GROWING = [...BASE_QUANTITIES, ...DERIVED_QUANTITIES]
+  .map(({ key }) => key)
+  .filter(widthPower);
+
+/** The quantities that grow with the width, the ones that it is read from first. One that can change its sign comes
+ *  later, and the slopes of gm come last, because a curve that is divided by one is infinite where that one is zero. */
 const GIVES_WIDTH = [
   'W',
-  ...[...BASE_QUANTITIES, ...DERIVED_QUANTITIES].map(({ key }) => key).filter(widthPower),
+  ...GROWING.filter(isPositive),
+  ...GROWING.filter((q) => !isPositive(q)).reverse(),
 ];
 
 /** Which of the stated quantities gives the width: the order in which they are stated changes nothing. Undefined where
@@ -245,13 +275,16 @@ function ratioCurve(table: DeviceTable, slice: LengthSlice, stated: readonly Sta
   const grows = widthPower(a)!;
   const power = widthPower(b)! / grows;
   const first = a === 'W' ? undefined : quantityCurve(table, slice, a);
-  const scale = (first ? valueA : valueA / table.meta.W!) ** power;
-  const curve =
+  const scale = Math.abs(first ? valueA : valueA / table.meta.W!) ** power;
+  const every =
     first && power
       ? curveOf(slice, `${b} for ${a}`, () =>
-          sliceColumn(table, slice.grid, b).map((y, i) => y / first[i] ** power),
+          sliceColumn(table, slice.grid, b).map((y, i) => y / Math.abs(first[i]) ** power),
         )
       : quantityCurve(table, slice, b);
+  // No width gives a transistor its `a` where the table has it with the other sign.
+  const curve =
+    !first || isPositive(a) ? every : every.map((y, i) => (first[i] * valueA > 0 ? y : Infinity));
   return { a, b, valueA, valueB, grows, power, first, scale, curve };
 }
 
@@ -273,6 +306,10 @@ export function gateVoltages(table: DeviceTable, L: number, stated: readonly Sta
   const x = valueB / scale;
   const ends = endsOf(curve);
   const [lo, hi] = ends.map((i) => curve[i]);
+  if (ends[0] < 0 && !isPositive(a))
+    throw new LookupError(
+      `inverse lookup: ${a} is ${valueA > 0 ? 'negative' : 'positive'} at every gate voltage, so no width gives ${valueA}`,
+    );
   if (ends[0] < 0)
     throw new LookupError(
       `inverse lookup: no invertible ${b} data on the L=${L} slice (e.g. every sample has id==0)`,
@@ -283,7 +320,14 @@ export function gateVoltages(table: DeviceTable, L: number, stated: readonly Sta
         ? `inverse lookup: ${a} and ${b} say the same, so they set no gate voltage`
         : `inverse lookup: ${b} is ${lo} at every gate voltage, so it sets none`,
     );
-  const found = placesOf(curve, x);
+  const vgs = columnOf(slice.grid, 'vgs')!;
+  // A ratio of two positive quantities runs straighter than each of them does. Beside a zero of one of them it does not.
+  const isRatio = first && power && !(isPositive(a) && isPositive(b));
+  const passed = placesOf(curve, x, isRatio ? (i) => Math.abs(first[i]) ** power : undefined);
+  const isBent = !power && !isPositive(b) && !columnOf(slice.grid, b);
+  const found = isBent
+    ? passed.map((at) => placeRead(at, x, (v) => valueRead(table, slice, b, valueAt(vgs, v))))
+    : passed;
   if (!found.length) {
     const gmId = quantityCurve(table, slice, 'gm_id');
     throw new LookupRangeError(b, valueB, {
@@ -293,7 +337,6 @@ export function gateVoltages(table: DeviceTable, L: number, stated: readonly Sta
       ...(power ? { beside: a } : {}),
     });
   }
-  const vgs = columnOf(slice.grid, 'vgs')!;
   if (found.length > 1) {
     const id = quantityCurve(table, slice, 'id');
     // The current and the width both grow with the copies of the table's transistor.
@@ -328,7 +371,7 @@ export function turnBetween(
   const [lo, hi] = [Math.min(...gates), Math.max(...gates)];
   const inside = curve.map((y, i) => (vgs[i] > lo && vgs[i] < hi ? y * scale : NaN));
   const [least, most] = endsOf(inside);
-  if (least < 0) return undefined;
+  if (least < 0 || inside.includes(Infinity)) return undefined;
   const isHigher = inside[most] - valueB > valueB - inside[least];
   const [at, other] = isHigher ? [most, least] : [least, most];
   // A level stretch counts as the value itself, and so does what the rounding of the table moves.

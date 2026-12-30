@@ -23,6 +23,7 @@ import {
   DERIVED_FORMS,
   availabilityOf,
   fallbackMessage,
+  isPositive,
   widthHeaderText,
   widthPower,
   metaScalars,
@@ -176,7 +177,8 @@ function statedOf(q: SizeQuery): readonly Stated[] {
   for (const [k, v] of stated) {
     if (!Number.isFinite(v)) refuse(`${k} must be a finite number`);
     // A swept axis keeps its sign, and vgs = 0 is a point of the table like any other.
-    if (k !== 'vgs' && !((v as number) > 0)) throw new SizingQuantityError(k, v as number, true);
+    if (k !== 'vgs' && (isPositive(k) ? !((v as number) > 0) : v === 0))
+      throw new SizingQuantityError(k, v as number, true);
   }
   return stated as [string, number][];
 }

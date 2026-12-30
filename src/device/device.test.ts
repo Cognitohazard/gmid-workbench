@@ -918,6 +918,42 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
     expect(pairs).toBeGreaterThan(50);
   });
 
+  // The slopes of gm change their sign along the gate voltage, and here C_gd does too.
+  it('lists only transistors that have both values where one of them changes its sign', () => {
+    const { grid } = table;
+    const vgsAt = grid.axes.findIndex((a) => a.name === 'vgs');
+    const step = grid.axes.slice(vgsAt + 1).reduce((n, a) => n * a.values.length, 1);
+    const volts = grid.axes[vgsAt].values;
+    const cgd = Float64Array.from(columnOf(grid, 'cgg')!, (c, i) => {
+      const v = volts[Math.floor(i / step) % volts.length];
+      return 0.3 * c * (0.463 - v);
+    });
+    const columns = new Map(grid.quantities).set('cgd', cgd);
+    const signed = { ...table, grid: makeGrid([...grid.axes], columns) };
+    const quantities = ['dgm', 'd2gm', 'cgd', 'gm_cgd', 'gm', 'id', 'W', 'gm_id'];
+    const has = (vgs: number, W: number, q: string): number => {
+      const r = sizeDevice({ table: signed, L, vgs, W });
+      return { W, gm: r.gm, id: r.id, gm_id: r.gm_id }[q] ?? r.quantities[q];
+    };
+    let listed = 0;
+    for (const vgs of [0.31, 0.45, 0.46, 0.52, 0.66, 0.74, 0.93, 1.07])
+      for (const [i, a] of quantities.entries())
+        for (const b of quantities.slice(i + 1)) {
+          if (widthInvariant(a) && widthInvariant(b)) continue;
+          const typed = { [a]: has(vgs, 3e-6, a), [b]: has(vgs, 3e-6, b) };
+          const query = { table: signed, L, ...typed };
+          const first = sizeDevice(query);
+          const all = [first.vgs, ...first.others].map((near) => sizeDevice({ ...query, near }));
+          const text = `${a} and ${b} at ${vgs} V`;
+          expect(Math.min(...all.map((r) => Math.abs(r.vgs - vgs))), text).toBeLessThan(2e-3);
+          for (const r of all)
+            for (const q of [a, b])
+              expect(Math.abs(has(r.vgs, r.W, q) / typed[q] - 1), text).toBeLessThan(0.01);
+          listed += all.length;
+        }
+    expect(listed).toBeGreaterThan(250);
+  });
+
   it('refuses two quantities that no width changes, and names them', () => {
     expect(() => sizeDevice({ table, L, ft: 1e9, gm_id: 15 })).toThrow(
       /ft and gm_id do not depend on W/,
