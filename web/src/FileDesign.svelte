@@ -5,12 +5,14 @@
   import {
     GROUND,
     nodeVoltageName,
-    quantityLabel,
     sheetFile,
+    type AnyTable,
     type DeviceLookup,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
+  import AlsoFits from './AlsoFits.svelte';
+  import { saidValue, type AlsoFits as AlsoFitsList } from './alsofits';
   import { placesOf } from './canvas';
   import Canvas from './Canvas.svelte';
   import Equations from './Equations.svelte';
@@ -23,7 +25,14 @@
   import { GM_ID } from './dashboard';
   import type { DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
-  import { idOf, nodeRowId, type FieldView, type Message } from './filefields';
+  import {
+    idOf,
+    nodeRowId,
+    oneEndOf,
+    type FieldView,
+    type Message,
+    type RangeView,
+  } from './filefields';
   import { inWords, passedHtml } from './fileitems';
   import {
     ELEMENT_WORDS,
@@ -32,10 +41,11 @@
     markOf,
     type FieldOffer,
     type FileRows,
+    type Note,
     type TransistorRow,
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
-  import { escapeHtml, htmlPlain, mathText, nodeName, qLabel, quantityWords } from './labels';
+  import { escapeHtml, htmlPlain, mathText, nodeName, qLabel } from './labels';
   import HintLine from './HintLine.svelte';
   import type { RowHint } from './hints';
   import { isNarrow } from './narrow';
@@ -55,13 +65,14 @@
   } from './partforms';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
+  import type { OtherFit } from './otherfits';
+  import { nameIn, quantityOptions, type UsualOf } from './quantities';
   import { notesText } from './rownotes';
   import { setByOptions } from './setbyoptions';
   import SimplifiedCircuit from './SimplifiedCircuit.svelte';
   import OtherFingers from './OtherFingers.svelte';
   import OutsideRows from './OutsideRows.svelte';
   import { insertName, isLineOpen } from './typedline';
-  import { inList } from './viewernames';
   import UndoButton from './UndoButton.svelte';
   import Voltages, { type Effects } from './Voltages.svelte';
 
@@ -71,6 +82,7 @@
     stated,
     devices,
     deviceOf,
+    tableOf,
     onGo,
     onCurves,
     before,
@@ -96,6 +108,8 @@
     devices: readonly DeviceOption[];
     /** The device that a transistor names. */
     deviceOf: DeviceLookup;
+    /** The table of a transistor, by the name of the transistor. */
+    tableOf?: (transistor: string) => AnyTable | undefined;
     /** Brings a field into view and puts the cursor in it. */
     onGo: (id: string) => void;
     /** Shows a transistor on the curves of its table. */
@@ -344,14 +358,30 @@
     void focusField(idOf(['transistors', indices[0], 'L']));
   }
 
-  const optionsFor = (row: TransistorRow, quantity: string) => () =>
-    setByOptions(pair, row, quantity).map((o) => ({
-      value: o.quantity,
-      label: o.quantity,
-      nameHtml: quantityWords(o.quantity),
-      meaning: inList(quantityLabel(o.quantity.toLowerCase())),
+  const regionOf = ({ entry }: TransistorRow): UsualOf =>
+    entry.region === 'triode' ? 'triode' : 'saturation';
+  /** The name of what sets a transistor, as safe HTML. */
+  const nameOf = (row: TransistorRow, q: string): string => nameIn(q, regionOf(row));
+  const optionsFor = (row: TransistorRow, quantity: string) => () => {
+    const all = quantityOptions(tableOf?.(row.name), regionOf(row));
+    const listed = new Map(all.map((o) => [o.value, o]));
+    return setByOptions(pair, row, quantity, [...listed.keys()]).map((o) => ({
+      ...{ value: o.quantity, label: o.quantity, nameHtml: nameOf(row, o.quantity) },
+      ...listed.get(o.quantity),
       unavailableHtml: o.givenHtml,
     }));
+  };
+  /** Takes another transistor that would do, by a limit on what tells it from the one that is used. */
+  function takeOther(row: TransistorRow, { limit }: OtherFit): void {
+    if (!limit) return;
+    const field = [...row.path, limit.quantity];
+    const at = sheetFile.statedAt(pair, field).paramAt ?? field;
+    let change: sheetFile.Change = { pair, path: at };
+    for (const end of ['min', 'max'] as const)
+      if (limit[end] !== undefined && 'pair' in change)
+        change = sheetFile.typeValue(change.pair, [...at, 'range', end], String(limit[end]));
+    make(change);
+  }
 </script>
 
 {#snippet message(id: string)}{@const wrong = rows.messages.get(id)}{#if wrong}<FileMessage
@@ -392,18 +422,31 @@
         }}
       />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span
         >{/if}<ErrorMark mark={found?.mark} about={htmlPlain(view.labelHtml)} /></span
-    >{#if note}<span class="note" data-note
-        >{#if note.by}{@const { by } = note}<button
-            type="button"
-            class="link"
-            onclick={() => onGo(by.to)}>{@html inWords(by)}</button
-          >{/if}{note.by ? ' ' : ''}{note.says}</span
-      >{:else if view.param !== undefined}{@render searched?.(
+    >{#if view.range && oneEndOf(view.range)}<!-- The note stands beside the limit. -->{:else if note}{@render noteUnder(
+        note,
+      )}{:else if view.param !== undefined}{@render searched?.(
         view.param,
         view.labelHtml,
       )}{/if}</span
   >
 {/snippet}
+
+{#snippet noteUnder({ by, says }: Note)}<span class="note" data-note
+    >{#if by}<button type="button" class="link" onclick={() => onGo(by.to)}
+        >{@html inWords(by)}</button
+      >{/if}{by ? ' ' : ''}{says}</span
+  >{/snippet}
+
+<!-- The range of a value that the tool finds or that the rest of the sheet sets. A limit on one side has one field. -->
+{#snippet rangeOf(range: RangeView, hasUnit = true)}{@const end = oneEndOf(range)}{#if end}{end ===
+    'min'
+      ? 'at least'
+      : 'at most'}
+    {@render field(range[end], { hasUnit: false })}{:else}between {@render field(range.min, {
+      hasUnit: false,
+    })} and
+    {@render field(range.max, { hasUnit: false })}{/if}
+  {#if hasUnit}<span class="unit">{range.min.unit}</span>{/if}{/snippet}
 
 <!-- A name goes into the line that has the cursor. Without one, a click opens the form of what has this
      name. `inLine` is the name as an expression writes it. -->
@@ -469,6 +512,7 @@
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
   {@const fingers = values.fingersFor(row.name)}
+  {@const fits = values.fits.get(row.name)}
   {@const first = SHOWN.find((q) => hasList(valueFor(`${row.name}.${q}`)))}
   <div class="row trow" data-row={id} data-is-picked={isPicked(id) || undefined}>
     <span class="who"
@@ -532,9 +576,10 @@
         <span class="by">
           <QuantityPicker
             value={quantity}
-            shownHtml={quantityWords(quantity)}
+            shownHtml={nameOf(row, quantity)}
             heading="What sets {row.name}, beside L"
             hasCustom={false}
+            hasFilter
             options={optionsFor(row, quantity)}
             onPick={(to) => {
               if (to === quantity) return;
@@ -567,7 +612,19 @@
     {/each}
     {#if row.finger?.field}{@render below(row.finger.field.id)}{/if}
     {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
-    {#each row.setBy as { field: view } (view.id)}{@render under(view, true)}{/each}
+    {#each row.setBy as { quantity, field: view } (view.id)}{@render under(
+        view,
+        true,
+        quantity !== GM_ID,
+      )}{/each}
+    {#each row.limits as { quantity, range } (quantity)}<div
+        class="below between underfield"
+        data-range
+      >
+        <span>{@html nameOf(row, quantity)}</span>
+        {@render rangeOf(range, quantity !== GM_ID)}
+      </div>
+      {@render below(range.min.id)}{@render below(range.max.id)}{/each}
     {#if row.width?.factor}{@render under(row.width.factor, true)}{/if}
     {@render below(
       idOf([...row.path, 'W']),
@@ -593,6 +650,43 @@
       </div>
       {@render whenOpen(id)}
     {/if}
+  </div>
+  {#if fits}{#each fits.others as other, i (i)}{@render otherTransistor(
+        row,
+        fits.list,
+        other,
+        i === 0,
+      )}{/each}{/if}
+{/snippet}
+
+<!-- Another transistor that would do, in the columns of the one that is used. -->
+{#snippet otherTransistor(
+  row: TransistorRow,
+  list: AlsoFitsList,
+  other: OtherFit,
+  isFirst: boolean,
+)}
+  {@const isUnderGmId = row.setBy.length === 1 && row.setBy[0].quantity === GM_ID}
+  {@const textOf = (q: string) => saidValue(q, other.valueOf(q) ?? NaN)}
+  <div class="row trow other" data-also-fits-of={row.name}>
+    <span class="who"
+      >{#if isFirst}<AlsoFits fits={list} />{/if}</span
+    >
+    <span class="take"
+      >{#if other.limit}<button type="button" class="use" onclick={() => takeOther(row, other)}
+          >use this one</button
+        >{/if}</span
+    >
+    <span class="setby"
+      ><span class="by"
+        ><span class="of" class:unseen={isUnderGmId}>{@html qLabel(GM_ID)}</span>
+        <span class="number">{textOf(GM_ID)}</span></span
+      ></span
+    >
+    {#each SHOWN as q (q)}<span class="value {q}"
+        ><span class="narrow">{@html qLabel(q)}</span>
+        <span class="number">{textOf(q)}</span></span
+      >{/each}
   </div>
 {/snippet}
 
@@ -662,12 +756,12 @@
     </div>{/if}{/snippet}
 
 <!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
-{#snippet under(view: FieldView, isUnderField = false)}
-  {@const { id, range, unit, param } = view}
-  {#if range}<div class="below between" class:underfield={isUnderField} data-range>
-      between {@render field(range.min, { hasUnit: false })} and
-      {@render field(range.max, { hasUnit: false })}
-      <span class="unit">{unit}</span>
+{#snippet under(view: FieldView, isUnderField = false, hasUnit = true)}
+  {@const { id, range, param } = view}
+  {#if range}{@const note = oneEndOf(range) && rows.notes.get(id)}
+    <div class="below between" class:underfield={isUnderField} data-range>
+      {#if note}{@render noteUnder(note)} ·{/if}
+      {@render rangeOf(range, hasUnit)}
     </div>{/if}
   {#if param !== undefined}{@render foundHint(param, isUnderField)}{/if}
   {@render below(id)}
@@ -1339,6 +1433,33 @@
   }
   .trow .below {
     grid-column: 2 / -1;
+  }
+  /* Another transistor belongs to the row over it. */
+  .row + .other {
+    border-top: 0;
+  }
+  .other,
+  .other .number {
+    color: var(--muted);
+  }
+  .fingered .take {
+    grid-column: span 2;
+  }
+  .use {
+    padding: 0 var(--s-1);
+    font: inherit;
+    color: var(--ink);
+    white-space: nowrap;
+    background: var(--bg);
+    border: 1px solid var(--field-edge);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  /* The number stands under that of the field, so its name is not needed. It keeps the place of the button with the
+     name, whose edge, padding and arrow take 22 px, and of the edge and the padding of the field. */
+  .unseen {
+    margin-right: 29px;
+    visibility: hidden;
   }
   .near {
     margin: 0 0 var(--s-1);

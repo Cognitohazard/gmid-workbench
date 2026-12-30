@@ -75,6 +75,7 @@ import {
   type TransistorGroup,
 } from './filerows';
 import { asTool, escapeHtml, nameHtml, nameParts, qLabel } from './labels';
+import { otherFits, type OtherFits } from './otherfits';
 import type { NumberFor, ValueFor } from './sheetnames';
 import {
   calculatedList,
@@ -129,6 +130,8 @@ export interface FileValues {
   readonly offIn: (part: string) => readonly string[];
   /** The fingers that make the width of a transistor. Absent where its table states no finger width. */
   readonly fingersFor: (transistor: string) => FingerCount | undefined;
+  /** The other transistors that would do in the place of one, by its name. */
+  readonly fits: ReadonlyMap<string, OtherFits>;
   /** What is wrong with the finger widths of a group whose transistors are drawn to match. */
   readonly fingersApart: (group: TransistorGroup) => readonly string[];
   /** Whether a warning about finger widths stands in the rows in full. */
@@ -273,6 +276,7 @@ export const NO_VALUES: FileValues = {
   limits: () => new Map(),
   offIn: () => [],
   fingersFor: () => undefined,
+  fits: new Map(),
   fingersApart: () => [],
   tellsFingers: () => false,
   voltages: {
@@ -983,6 +987,16 @@ export function fileValues(calculated: CalculatedFile): FileValues {
         name === part ? [inside.length ? `${inside.join(PATH_SEP)} is off` : 'off'] : [],
       ),
     fingersFor,
+    fits: otherFits({
+      lines: counted.lines,
+      result,
+      sized: rows.groups.flatMap((g) => g.rows.flatMap((r) => (r.width ? [] : [r.name]))),
+      numberOf,
+      textOf: (name, v) => {
+        const { unit, displayUnit } = unitsOf(name);
+        return escapeHtml(formatDisplay(v, unit, displayUnit, false, true));
+      },
+    }),
     fingersApart,
     tellsFingers,
     voltages: {

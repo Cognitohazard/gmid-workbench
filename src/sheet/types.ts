@@ -1840,6 +1840,29 @@ export interface OtherValue {
   devices?: readonly SizedTransistor[];
   /** One of them has another width there. */
   hasOtherSizes?: boolean;
+  /** What lies between the design and this one, and what this one costs. They are there where the sheet was calculated
+   *  for a reader. */
+  between?: TurnBetween;
+  cost?: DesignCost;
+}
+
+/** What the goal of a sheet multiplies: the supply current [A] and the gate area [m²] of a whole design. Each is absent
+ *  where it is not known. */
+export interface DesignCost {
+  readonly current?: number;
+  readonly area?: number;
+}
+
+/** How far a quantity that has its value at two solutions goes past that value between them. */
+export interface TurnBetween {
+  /** The quantity that a line states of its transistor. Absent where it is the left side of the target of a search
+   *  (SolveRange.target). */
+  readonly quantity?: string;
+  /** Its highest value between the two, or its lowest one. */
+  readonly value: number;
+  readonly isHigher: boolean;
+  /** The gm/ID there of each transistor that differs between the two (OtherValue.devices), by its path. */
+  readonly gmId: Readonly<Record<string, number>>;
 }
 
 /** The other transistors that have the quantities that set one, with the numbers of these. */

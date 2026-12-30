@@ -44,7 +44,7 @@ import {
   type SizeResult,
 } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
-import { alsoFits, limitsFor, saidValue, unitIn } from './alsofits';
+import { alsoFits, limitFor, saidValue, unitIn } from './alsofits';
 import { markedNoiseLabel } from './approx';
 import { outsideText } from './correct';
 import { GM_ID, LENGTH_AXIS, reduceForSizing, sizingBias, SWEEP_AXIS } from './dashboard';
@@ -52,6 +52,7 @@ import { commitEng, fieldText, markInvalid } from './eng';
 import type { ErrorMark } from './errorHost.svelte';
 import { errorText, estimateLine, gapText, reasonHtml } from './errortext';
 import {
+  compared,
   fiveValues,
   placeAxes,
   valueIn,
@@ -576,13 +577,15 @@ export function createSizing(o: {
     five?.pair.flatMap((q) => (five.fit ? [[q, valueIn(five.fit, q)!] as const] : [])) ?? [],
   );
   const others = $derived(result ? (five?.others ?? []) : []);
-  const compared = $derived(
-    others.length && five?.fit ? alsoFits([five.fit, ...others], stated) : undefined,
+  const several = $derived(
+    others.length && five?.fit ? compared([five.fit, ...others], stated) : undefined,
   );
+  const comparison = $derived(several && alsoFits(several.fits, several.common));
   /** Takes another one by a limit on its gm/ID. */
   function useOther(fit: Fit): void {
-    const before = [five!.fit!, ...others.slice(0, others.indexOf(fit))];
-    const found = limitsFor(fit, before, stated);
+    if (!several) return;
+    const { fits, common } = several;
+    const found = limitFor(fits[others.indexOf(fit) + 1], fits, common.axes);
     if (found) setLimit(found.quantity, { min: undefined, max: undefined, ...found });
   }
 
@@ -1017,7 +1020,7 @@ export function createSizing(o: {
       return others;
     },
     get compared() {
-      return compared;
+      return comparison;
     },
     useOther,
     get readOthers() {

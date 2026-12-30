@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { LookupRangeError, type DeviceTable } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
 import { foldedDemo } from '../../src/lookup/fold.fixtures';
-import { alsoFits, limitsFor } from './alsofits';
-import { fiveValues, valueIn, type FiveValues, type Limit } from './fivevalues';
+import { alsoFits, limitFor } from './alsofits';
+import { compared, fiveValues, valueIn, type FiveValues, type Limit } from './fivevalues';
 
 const DEMO = generateDemoDevice({
   lengths: [1.8e-7, 5e-7, 1e-6, 2e-6],
@@ -110,7 +110,8 @@ describe('several transistors with the same typed values', () => {
     const widths = fits.map((f) => f.result.W);
     expect(widths).toHaveLength(3);
     expect(widths).toEqual([...widths].sort((a, b) => a - b));
-    const { why, rows, columns, short } = alsoFits(fits, stated);
+    const several = compared(fits, stated);
+    const { why, rows, columns, short } = alsoFits(several.fits, several.common);
     expect(why).toBe(
       'Three transistors have a g<sub>m</sub>/g<sub>ds</sub> of 40. ' +
         'The one with the smallest current × area is used.',
@@ -121,13 +122,15 @@ describe('several transistors with the same typed values', () => {
   });
 
   it('says what lies between two of them', () => {
-    expect(alsoFits(fits.slice(0, 2), stated).between).toMatch(
+    const two = compared(fits.slice(0, 2), stated);
+    expect(alsoFits(two.fits, two.common).between).toMatch(
       /^Between them, g<sub>m<\/sub>\/g<sub>ds<\/sub> is higher, up to [\d.]+\. .* ≥ 40 leaves /,
     );
   });
 
   it.each([1, 2])('takes the other one %i with a limit', (i) => {
-    const { quantity, ...limit } = limitsFor(fits[i], fits.slice(0, i), stated)!;
+    const { fits: all, common } = compared(fits, stated);
+    const { quantity, ...limit } = limitFor(all[i], all, common.axes)!;
     // All three have nearly the same gm/ID, so the limit is on the gate voltage.
     expect(quantity).toBe('vgs');
     const now = fiveValues(table, { values: typed, limits: { [quantity]: limit } }, typed);

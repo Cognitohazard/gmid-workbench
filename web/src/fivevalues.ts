@@ -14,10 +14,14 @@ import {
   sizeableLengths,
   sizeDevice,
   sizedFrom,
+  turnBetween,
+  widthInvariant,
   type AnyTable,
   type DeviceTable,
   type SizeResult,
+  type Stated,
 } from '@gmid/mostab-core';
+import { havingHtml, sharedQuantity, type Common, type Fitting } from './alsofits';
 import { LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
 
 /** The least and the greatest value that a designer accepts of a quantity. */
@@ -256,4 +260,41 @@ function placesOf(
   return [result[X], ...others.filter((o) => !o.breaks).map((o) => o.value)]
     .filter(Number.isFinite)
     .map((v) => (isLength ? v : sign * up(axis) * (v - source)));
+}
+
+/** Several transistors that have the same typed values, as the list compares them. `stated` has the pair that sets them
+ *  with its values. */
+export function compared(
+  fits: readonly Fit[],
+  stated: readonly Stated[],
+): { readonly fits: readonly Fitting[]; readonly common: Common } {
+  const axes = Object.keys(fits[0].at);
+  const isOnePlace = (a: Fit, b: Fit): boolean => axes.every((axis) => a.at[axis] === b.at[axis]);
+  const canTurn = stated.length === 2 && givesWidth(stated.map(([q]) => q)) !== undefined;
+  const fitting = (fit: Fit): Fitting => ({
+    valueOf: (q) => valueIn(fit, q),
+    turnTo: (to) => {
+      const other = fits[all.indexOf(to)];
+      return other && canTurn && isOnePlace(fit, other)
+        ? turnBetween(fit.slice, fit.at[LENGTH_AXIS], stated, [fit.result.vgs, other.result.vgs])
+        : undefined;
+    },
+    cost: { current: fit.result.id, area: fit.result.W * fit.at[LENGTH_AXIS] },
+  });
+  const all = fits.map(fitting);
+  // A value that gives the operating point is the one that they share. Two that grow with the width give it together.
+  const free = stated.filter(([q]) => widthInvariant(q));
+  const shared = (free.length ? free : stated).map(([q, v]) => sharedQuantity(q, v));
+  return {
+    fits: all,
+    common: {
+      haveHtml: fits.every((fit) => isOnePlace(fits[0], fit))
+        ? havingHtml(shared)
+        : 'have these values',
+      sharedOf: (q) =>
+        stated.flatMap(([name, v]) => (name === q ? [sharedQuantity(name, v)] : []))[0],
+      axes,
+      hasGoal: true,
+    },
+  };
 }

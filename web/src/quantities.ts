@@ -2,7 +2,7 @@
 
 import { availabilityOf, quantityLabel, SIZING_QUANTITIES, type AnyTable } from '@gmid/mostab-core';
 import { SWEEP_AXIS } from './dashboard';
-import { qLabel } from './labels';
+import { quantityWords } from './labels';
 import { inList } from './viewernames';
 
 /** The quantities that a designer sets a transistor by most, the first ones of the list. A switch has a V_GS and an
@@ -18,6 +18,7 @@ const SAME_AS_ANOTHER = 'av0';
 
 export interface QuantityOption {
   readonly value: string;
+  /** What the tooltip says. */
   readonly label: string;
   readonly nameHtml: string;
   readonly meaning?: string;
@@ -30,8 +31,9 @@ export const isGivenBy = (table: AnyTable, q: string): boolean =>
 
 /** The name of a quantity in a region. The output resistance of a switch is its on-resistance. */
 export const nameIn = (q: string, region: UsualOf = 'saturation'): string =>
-  q === 'ro' && region === 'triode' ? 'R<sub>on</sub>' : qLabel(q);
+  q === 'ro' && region === 'triode' ? 'R<sub>on</sub>' : quantityWords(q);
 
+/** What a quantity is in a region, in words. */
 function meaningOf(q: string, region: UsualOf): string | undefined {
   if (q === 'ro') return region === 'triode' ? 'on-resistance' : 'output resistance';
   return q === 'W' ? 'channel width' : inList(quantityLabel(q));
@@ -50,7 +52,8 @@ export function quantityOptions(
     const meaning = meaningOf(q, region);
     const name = nameIn(q, region);
     return {
-      ...{ value: q, label: meaning ?? q, nameHtml: name },
+      ...{ value: q, nameHtml: name },
+      label: q === 'ro' ? `${meaning}: 1/gds at these voltages` : (meaning ?? q),
       ...(meaning ? { meaning } : {}),
       ...(q === rest.find(isGiven) ? { isApart: true } : {}),
     };

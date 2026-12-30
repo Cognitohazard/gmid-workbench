@@ -791,6 +791,18 @@ function targetOf(law: Law, unknown: string): { verb: string; what: Line } {
 const isNameOfValue = (side: string): boolean =>
   /^[A-Za-z_][\w.]*$/.test(side) || nodeOfName(side) !== undefined;
 
+/** What each value that a search can find does, as a verb and its object: it meets a result, a law, or both sides of the
+ *  relation that the sheet writes itself. Undefined where the search has no other value. */
+export function targetOfSearch({
+  target,
+  param,
+}: Pick<SolveRange, 'target' | 'param'>): { verb: string; what: Line } | undefined {
+  if (!target) return undefined;
+  return 'kind' in target
+    ? targetOf(target, param)
+    : { verb: 'meet', what: t`${ex(target[0])} = ${ex(target[1])}` };
+}
+
 /** The most other values that a line names. */
 const MOST_NAMED = 3;
 
@@ -813,11 +825,9 @@ export function otherValueLines(
   unit: string | undefined,
   isApart = false,
 ): Line[] {
-  if (!target) return [];
-  const { verb, what } =
-    'kind' in target
-      ? targetOf(target, param)
-      : { verb: 'meet', what: t`${ex(target[0])} = ${ex(target[1])}` };
+  const task = targetOfSearch({ target, param });
+  if (!task) return [];
+  const { verb, what } = task;
   const start = (of: readonly OtherValue[]): Line =>
     wires?.length && of.every((o) => o.hasOtherSizes) ? t`With other sizes, ` : t``;
   const whole = others.filter((o) => !o.breaks);

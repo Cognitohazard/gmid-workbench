@@ -42,7 +42,7 @@ import {
 import { openCapacitances } from './capacitance';
 import { nameInFile, type Level } from './meaning';
 import { countedIn } from './count';
-import { preferredOf, supplyCurrent } from './goal';
+import { costOf, preferredOf, supplyCurrent } from './goal';
 import { givenBy, type CircuitGraph } from './graph';
 import { lengthsNotStored, storedBeside } from './lengths';
 import { treeOf } from './structure';
@@ -646,7 +646,10 @@ function evaluateNode(
   const preferred = (of: readonly SheetResult[]): number[] => preferredOf(stated, of);
   const isSameCircuit = sameCircuitIn(stated);
   const { res, ...taken } = chosenSolution(
-    { first, resultOf, solve, leaves, supplied, withSizes, preferred, isSameCircuit },
+    {
+      ...{ first, resultOf, solve, leaves, supplied, withSizes, preferred, isSameCircuit },
+      ...(opts.calculated === true ? { costOf: (of) => costOf(stated, of) } : {}),
+    },
     { isHeld: opts.cornerCheck, isTrial: opts.trial, hasOne: opts.hasOne },
   );
   return { res: leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res, ...taken };

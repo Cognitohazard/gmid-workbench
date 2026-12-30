@@ -5,7 +5,7 @@ import { isSupply } from '@gmid/circuit-drawing';
 import { flatCircuit, transistorsOf } from './flat';
 import { transistorsIn, type LinedSheet } from './lines';
 import { treeOf } from './structure';
-import { GROUND, sizedDevices, type SheetResult } from './types';
+import { GROUND, sizedDevices, type DesignCost, type SheetResult } from './types';
 
 /** W times L of every transistor of the design that `result` is a run of, together [m²].
  *  Undefined where the design has no transistor, or where one of them has no size. `doc` has its blocks
@@ -40,6 +40,16 @@ export function supplyCurrent(doc: LinedSheet, result: SheetResult): number | un
     .map((node) => residualAt(result, node));
   if (!delivered.length || delivered.includes(undefined)) return undefined;
   return delivered.reduce<number>((sum, into) => sum + Math.max(0, -into!), 0);
+}
+
+/** What a design costs. Without a supply, its current is the one into ground. */
+export function costOf(doc: LinedSheet, result: SheetResult): DesignCost {
+  const current = supplyCurrent(doc, result) ?? residualAt(result, GROUND);
+  const area = gateArea(doc, result);
+  return {
+    ...(current !== undefined && current > 0 ? { current } : {}),
+    ...(area === undefined ? {} : { area }),
+  };
 }
 
 /** Two designs whose costs are closer than this, as a part of a whole, cost the same. A search ends within about

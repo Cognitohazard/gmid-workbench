@@ -208,7 +208,7 @@ export function resultNotes(o: {
   // words. So is a comparison that the wiring check left out. The blocks bound by their channel type
   // follow them (boundGroups), one line per device.
   // So is another value that meets the same target as the one that was found, which stands under the row of
-  // the choice or of the node where the sheet has such a row.
+  // the choice or of the node where the sheet has such a row, or in a row under its transistor.
   const infoNotes = $derived(
     allWarn.filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule)),
   );
@@ -216,7 +216,8 @@ export function resultNotes(o: {
   const isInRow = (w: QAWarning): boolean =>
     w.rule === OTHER_VALUE &&
     (cfg.params.some((p) => p.name === w.location) ||
-      rows.nodes.some((n) => nodeVoltageName(n.name) === w.location));
+      rows.nodes.some((n) => nodeVoltageName(n.name) === w.location) ||
+      [...values.fits.values()].some(({ param }) => param === w.location));
   const rangeNotes = $derived(infoNotes.filter((w) => !isInRow(w)).map(noteText));
 
   // Units that do not agree, in the same list, and one note for what could not be checked. Each

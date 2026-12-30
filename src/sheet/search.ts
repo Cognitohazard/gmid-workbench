@@ -28,6 +28,7 @@ import {
   type SheetVar,
   type SourceRead,
   structureOrigin,
+  type TurnBetween,
 } from './types';
 import { circuitGraph } from './structure';
 import { partsOf, sheetOf } from './meaning';
@@ -2630,6 +2631,9 @@ export interface Solution {
   readonly hasOtherGates: boolean;
   /** The same solution, with the other values of its searches. */
   withOthers(others: OtherSolutions): Solution;
+  /** What lies between the value that a search found, or the gate voltage of a transistor (gateId), and `other`, with
+   *  the gm/ID of `devices` there. Undefined where the relation holds or has no number on the way. */
+  between(param: string, other: number, devices: readonly string[]): TurnBetween | undefined;
   /** The range read for each solved param, by path (rangesOfTree). */
   readonly ranges: ReadonlyMap<string, FoundRange>;
   /** Each solved param that has a value, with its range where some typed values have the numbers `typed`. A design
@@ -2875,6 +2879,8 @@ export function solveTree(run: Run): Solution {
       otherParts: (after) => [...otherGates(ctx, at, after), ...otherParts(on, steps, after)],
       hasOtherGates: otherGates(ctx, at).length > 0,
       withOthers: (others) => solutionOf({ ...on, others }, at),
+      between: (param, other, devices) =>
+        betweenIn({ ...on, at: { ...on.at } }, at, param, other, devices),
       ranges: ctx.ranges,
       foundAt: (typed) => {
         const { circuit, imposed = {} } = run;
@@ -2955,6 +2961,59 @@ function otherParts(solved: SolveContext, steps: Steps, after?: string): StartIn
       .filter(([lo, hi]) => x < lo || x > hi)
       .map((at) => new Map([[u.id, at]]));
   });
+}
+
+/** How many times a relation is read to find where it is the furthest from its target between two solutions. Its place
+ *  is then known to 1 % of the way between the two. */
+const BETWEEN_STEPS = 10;
+/** The larger part of a way that is divided in the golden ratio. */
+const GOLDEN = (Math.sqrt(5) - 1) / 2;
+
+/** The point where the relation is the furthest from its target between two of its solutions. */
+function furthestBetween(s: Searcher, a: number, b: number): Probe | undefined {
+  let [lo, hi] = [Math.min(a, b), Math.max(a, b)];
+  const at = (part: number): Probe | undefined => s.probe(lo + (hi - lo) * part);
+  let [p, q] = [at(1 - GOLDEN), at(GOLDEN)];
+  for (let i = 0; i < BETWEEN_STEPS; i++) {
+    if (!p?.g || !q?.g || crosses(p, q)) return undefined;
+    if (missOf(p) < missOf(q)) {
+      lo = p.x;
+      [p, q] = [q, at(GOLDEN)];
+    } else {
+      hi = q.x;
+      [p, q] = [at(1 - GOLDEN), p];
+    }
+  }
+  return p;
+}
+
+/** What lies between two solutions of a circuit that differ in `param` (Solution.between). */
+function betweenIn(
+  ctx: SolveContext,
+  { sized }: Pass,
+  param: string,
+  other: number,
+  devices: readonly string[],
+): TurnBetween | undefined {
+  for (const [level, { report, others }] of sized) {
+    if (gateId(level) !== param) continue;
+    const turn = others?.between([report.vgs, other]);
+    return turn && { ...turn, gmId: { [level.slice(0, -PATH_SEP.length)]: turn.gmId } };
+  }
+  const u = ctx.unknowns.get(param);
+  const turn = u && furthestBetween(searcher(ctx, u, []), ctx.at[param], other);
+  if (turn?.lhs === undefined || turn.rhs === undefined) return undefined;
+  const at = turn.pass.sized;
+  return {
+    value: turn.lhs,
+    isHigher: turn.lhs > turn.rhs,
+    gmId: Object.fromEntries(
+      devices.flatMap((d) => {
+        const gmId = at.get(d + PATH_SEP)?.quantities?.gm_id;
+        return gmId === undefined ? [] : [[d, gmId]];
+      }),
+    ),
+  };
 }
 
 /** Every solved param of a circuit, also those whose relation gives them. */

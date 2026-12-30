@@ -33,6 +33,19 @@ export type FieldState = 'typed' | 'empty' | 'find';
 const stateOf = (text: string): FieldState =>
   text === '' ? 'empty' : text === 'find' ? 'find' : 'typed';
 
+/** The two ends of a range, each with its field. */
+export interface RangeView {
+  readonly min: FieldView;
+  readonly max: FieldView;
+}
+
+/** The only end that a range has, where it needs no other one. */
+export function oneEndOf({ min, max }: RangeView): 'min' | 'max' | undefined {
+  const isNone = ({ state, isLeft }: FieldView): boolean => state === 'empty' && !isLeft;
+  if (isNone(min) === isNone(max)) return undefined;
+  return isNone(max) ? 'min' : 'max';
+}
+
 export interface FieldView {
   readonly path: Path;
   readonly id: string;
@@ -53,7 +66,7 @@ export interface FieldView {
   /** The name that the calculation has for it then, such as "L_in" for the L of M1. */
   readonly param?: string;
   /** Between which values the tool looks for one that it finds. */
-  readonly range?: { readonly min: FieldView; readonly max: FieldView };
+  readonly range?: RangeView;
 }
 
 /** A field that is left to set or to correct. Items of one quantity stand together in the line under
@@ -177,10 +190,6 @@ export class Fields {
     // misses the range of another value.
     const param = path[0] === 'params' ? path.slice(0, 2) : definition;
     const range = state === 'find' && !isEnd(path) ? [...(param ?? path), 'range'] : undefined;
-    const end = (key: 'min' | 'max', word: string): FieldView => ({
-      ...this.add([...range!, key], `${word} ${labelHtml}`),
-      isLeft: isMissing && this.saidAt([...range!, key]) === undefined,
-    });
     const view = {
       path,
       id: idOf(path),
@@ -199,10 +208,20 @@ export class Fields {
     // The two ends come after the field, as on the screen.
     const hasEnd = (key: string): boolean => this.saidAt([...range!, key]) !== undefined;
     if (range && (isMissing || hasEnd('min') || hasEnd('max')))
-      view.range = { min: end('min', 'Lowest'), max: end('max', 'Highest') };
+      view.range = this.rangeAt(param ?? path, labelHtml, isMissing);
     if (missing !== path) this.show(missing, view);
     if (isNumber) this.show(value, view, isOwn);
     return view;
+  }
+
+  /** The two ends of the range of the value at `path`. Where the tool needs both, an empty one is left to set. */
+  rangeAt(path: Path, labelHtml: string, isNeeded = false): RangeView {
+    const end = (key: 'min' | 'max', word: string): FieldView => {
+      const at = [...path, 'range', key];
+      const view = this.add(at, `${word} ${labelHtml}`);
+      return { ...view, isLeft: isNeeded && this.saidAt(at) === undefined };
+    };
+    return { min: end('min', 'Lowest'), max: end('max', 'Highest') };
   }
 
   /** The name that an expression reads the value at `path` by. `definition` is the entry of a value that

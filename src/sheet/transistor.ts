@@ -27,7 +27,7 @@ import {
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { offHull } from '../grid';
-import { beyondHeld, reportsDerived, storedKeys } from '../lookup';
+import { beyondHeld, reportsDerived, storedKeys, turnBetween, type Between } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
 import { fingerWidthOf } from '../finger';
@@ -438,7 +438,11 @@ export interface Sized {
   readonly bases?: SizeResult['bases'];
   /** The gate voltage of each other transistor that has the quantities that set this one (SizeResult.others), with
    *  the numbers of these. */
-  readonly others?: Pick<OtherTransistors, 'stated'> & { readonly gates: SizeResult['others'] };
+  readonly others?: Pick<OtherTransistors, 'stated'> & {
+    readonly gates: SizeResult['others'];
+    /** What lies between two of these gate voltages, or between one of them and the own one. */
+    readonly between: (gates: readonly [number, number]) => Between | undefined;
+  };
   /** The sizer's own notes about this device, where it is sized. */
   readonly notes?: readonly string[];
 }
@@ -648,7 +652,15 @@ function asDrawn(
   const id = 0 - report.id;
   return {
     ...rest,
-    ...(others ? { others: { ...others, gates: others.gates.map((v) => v + vds) } } : {}),
+    ...(others
+      ? {
+          others: {
+            ...others,
+            gates: others.gates.map((v) => v + vds),
+            between: ([a, b]) => others.between([a - vds, b - vds]),
+          },
+        }
+      : {}),
     report: {
       ...report,
       ...{ vgs: drawn.vgs, id },
@@ -768,7 +780,15 @@ function sizeAsStated(line: TransistorLine, input: TransistorInput): Sized {
       feasible: res.feasible ? 1 : 0,
     },
     bases: res.bases,
-    ...(res.others.length ? { others: { stated: q, gates: res.others } } : {}),
+    ...(res.others.length
+      ? {
+          others: {
+            stated: q,
+            gates: res.others,
+            between: (gates) => turnBetween(at.table, at.L, Object.entries(q), gates),
+          },
+        }
+      : {}),
     point: regionPoint(line, input, read),
     notes: res.warnings.filter((m) => !fellBack.has(m)),
   };

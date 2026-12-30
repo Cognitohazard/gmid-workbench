@@ -31,6 +31,7 @@ import {
   PROVIDE_SEP,
   REGION_CHECK_ID,
   sizedDevices,
+  type DesignCost,
   type ListedPoint,
   type MeasuredMiss,
   type Miss,
@@ -137,6 +138,9 @@ interface Choice extends Asked {
   readonly preferred: (of: readonly SheetResult[]) => readonly number[];
   /** Whether two designs are one circuit with the same sizes, so they are two operating points of it. */
   readonly isSameCircuit: (a: SheetResult, b: SheetResult) => boolean;
+  /** What a design costs. It is there where a reader is told what another design costs, and what lies between it and
+   *  the design that is taken (OtherValue.between). */
+  readonly costOf?: (res: SheetResult) => DesignCost;
 }
 
 interface Asked {
@@ -583,7 +587,10 @@ function solutionsOf({ first, resultOf, solve }: Pick<Choice, 'first' | 'resultO
  * is never taken. The other values stand with the design (SolveRange.others).
  */
 export function atValues(
-  choice: Pick<Choice, 'first' | 'resultOf' | 'solve' | 'preferred' | 'leaves' | 'isSameCircuit'>,
+  choice: Pick<
+    Choice,
+    'first' | 'resultOf' | 'solve' | 'preferred' | 'leaves' | 'isSameCircuit' | 'costOf'
+  >,
   amongPoints: (design: Design) => SheetResult,
 ): Design {
   const found = solutionsOf(choice);
@@ -653,7 +660,14 @@ export function atValues(
         const value = t.solution.valueOf(param);
         if (value === undefined) return [];
         const breaks = breaksAt(t);
-        return [{ value, ...(breaks ? { breaks } : {}), ...devicesOf(t) }];
+        if (breaks) return [{ value, breaks, ...devicesOf(t) }];
+        const { devices, ...of } = devicesOf(t);
+        if (!devices || !of.hasOtherSizes || !choice.costOf)
+          return [{ value, ...(devices ? { devices } : {}), ...of }];
+        const names = devices.map(({ device }) => device);
+        const between = one.solution.between(param, value, names);
+        const cost = choice.costOf(t.res);
+        return [{ value, devices, ...of, cost, ...(between ? { between } : {}) }];
       })
       .sort((a, b) => Math.abs(a.value - own) - Math.abs(b.value - own));
   };

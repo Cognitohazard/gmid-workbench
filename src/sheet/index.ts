@@ -160,7 +160,7 @@ export type {
   ReasonPart,
   SheetReason,
 } from './reasons';
-export { gateArea, supplyCurrent } from './goal';
+export { costOf, gateArea, supplyCurrent } from './goal';
 export * from './properties';
 export * from './spice';
 export { SIMULATORS, spiceNumber, type Simulator } from './simulators';

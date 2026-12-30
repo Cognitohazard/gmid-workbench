@@ -33,6 +33,7 @@ import {
   numberText,
   valueOf,
   type FieldView,
+  type RangeView,
   type Item,
   type Message,
 } from './filefields';
@@ -120,6 +121,9 @@ export interface TransistorRow {
   /** What sets it beside the length: each quantity with its field. None where the rest of the sheet
    *  gives all of it. */
   readonly setBy: readonly { readonly quantity: string; readonly field: FieldView }[];
+  /** The ranges that the design has for a quantity that it gives no number for. The rest of the sheet sets it, and the
+   *  range says which values are accepted. */
+  readonly limits: readonly { readonly quantity: string; readonly range: RangeView }[];
 }
 
 export interface WidthView {
@@ -851,6 +855,19 @@ function transistorRow(
       quantity,
       field: field(quantity, quantity === picked && isPicked ? open[0] : quantity),
     }));
+  const limits = Object.keys(pair.design.values ?? {}).flatMap((address) => {
+    const [part, q, ...rest] = address.split('.');
+    if (part !== name || q === undefined || rest.length) return [];
+    const { range, value, by } = statedAt(pair, [...path, q]);
+    return range && value === undefined && by === undefined
+      ? [
+          {
+            quantity: q,
+            range: fields.rangeAt([...path, q], `${quantityWords(q)} of ${escapeHtml(name)}`),
+          },
+        ]
+      : [];
+  });
   const own = [...path, FINGER];
   const isOwn = t.Wf !== undefined || !!places?.has(idOf(own));
   const finger = (): FingerView => ({
@@ -867,6 +884,7 @@ function transistorRow(
     ...(fingers && (t.Wf !== undefined || !width) ? { finger: finger() } : {}),
     width,
     setBy,
+    limits,
   };
 }
 
