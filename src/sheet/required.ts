@@ -7,11 +7,11 @@ import { nodeVoltageName } from '../expr';
 import type { Circuit } from './circuit';
 import { isLine } from './lines';
 import { blockFor } from './solvecontext';
-import type { CircuitNode } from './relations';
 import { openByError } from './sizedvoltages';
 import {
   fewest,
   statedCircuit,
+  type PartWithout,
   type ProofLimits,
   type RequiredEntry,
   type StatedCircuit,
@@ -102,8 +102,12 @@ export function withRequired<R extends { readonly items?: readonly Item[] }>(
     i.status === 'failed' && isProved(i) && (least?.length !== 0 || !heldIn(i.cause).length);
   if (named.some(isTold)) return { ...res, items: named };
   const without = least ?? [];
-  const { nodes } = stated.partsWithout(without);
-  return { ...res, items: withNoPoint(items, stated, without, nodes, { shown: true }) };
+  return {
+    ...res,
+    items: stated
+      .partsWithout(without)
+      .reduce((all, part) => withNoPoint(all, stated, without, part, { shown: true }), items),
+  };
 }
 
 /**
@@ -131,13 +135,25 @@ function withNearMiss(items: readonly Item[], stated: StatedCircuit): readonly I
   return told;
 }
 
-/** The items with one such miss, of the fewest values that the tables do not allow together. */
+/** The items with each such miss, of the fewest values that the tables do not allow together. */
 function withMissOf(
   items: readonly Item[],
   stated: StatedCircuit,
   least: readonly RequiredEntry[],
+): readonly Item[] | undefined {
+  const parts = stated.partsWithout(least, 'table');
+  const told = parts.reduce((all, part) => withMissIn(all, stated, least, part) ?? all, items);
+  return told === items ? undefined : told;
+}
+
+/** The items with the miss of one part of the circuit. */
+function withMissIn(
+  items: readonly Item[],
+  stated: StatedCircuit,
+  least: readonly RequiredEntry[],
+  part: PartWithout,
 ): Item[] | undefined {
-  const { nodes, devices } = stated.partsWithout(least, 'table');
+  const { nodes, devices } = part;
   const isNear = (i: Item): i is Failed =>
     i.status === 'failed' &&
     (i.cause.kind === 'no-point' || i.cause.kind === 'impossible') &&
@@ -148,7 +164,7 @@ function withMissOf(
   const direction = openByError([...devices.values()], { source: { simulate: 'design' } });
   const told = known
     ? items.map((i) => (i === known ? withValues(known, stated, least) : i))
-    : withNoPoint(items, stated, least, nodes, direction);
+    : withNoPoint(items, stated, least, part, direction);
   const miss = told.filter(isNear).find((i) => !items.includes(i)) ?? known;
   if (!miss) return undefined;
   const waitsOn = pointerTo(miss);
@@ -172,12 +188,12 @@ const withValues = (i: Failed, stated: StatedCircuit, held: readonly RequiredEnt
     ? i
     : { ...i, cause: withHeld(i.cause, heldBy(stated, held, [levelOf(i)])) };
 
-/** Items with the one that says that a circuit has no operating point at `nodes` with the required values `held`. */
+/** Items with the one that says that a part of a circuit has no operating point with the required values `held`. */
 function withNoPoint(
   items: readonly Item[],
   stated: StatedCircuit,
   held: readonly RequiredEntry[],
-  nodes: readonly CircuitNode[],
+  { nodes, closest }: PartWithout,
   direction: NoPointDirection,
 ): readonly Item[] {
   /** The proof as an item names it, with the paths from the sheet of the item. */
@@ -189,7 +205,9 @@ function withNoPoint(
         unknown: nodeVoltageName(name),
       }))
       .filter((m) => !values.some((h) => h.name === m.unknown && isSame(h.path, m.path)));
-    const data = { members, range: stated.range, held: values, direction } as const;
+    // The names of the parts at the node are those of the top sheet.
+    const at = closest && level === '' ? { closest } : {};
+    const data = { members, range: stated.range, held: values, direction, ...at } as const;
     return { kind: 'no-point', data } as const;
   };
   const { members, held: values } = causeAt('').data;
