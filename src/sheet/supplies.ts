@@ -59,9 +59,10 @@ function inputsIn(all: Relations): readonly FoundInput[] {
     };
     if (!level) {
       if (kind !== 'gates' && !(kind === 'fed' && all.toFind.has(wire))) return [];
-      const [by] = required.flatMap(([id, right]) =>
-        id === nodeId(wire) ? (all.openBy(right) ?? []) : [],
-      );
+      const sides = required.flatMap(([id, right]) => (id === nodeId(wire) ? [right] : []));
+      // A voltage that the design types is no found one, also where the sheet does not list the node.
+      if (sides.some(({ binds }) => !isFound(Object.values(binds)))) return [];
+      const [by] = sides.flatMap((right) => all.openBy(right) ?? []);
       return [by === undefined ? input : { ...byChoice(by), isRequired: true }];
     }
     const { ids, binds } = all.tree.reads(level.expr, level.sheet.statedAt.path);
@@ -69,12 +70,16 @@ function inputsIn(all: Relations): readonly FoundInput[] {
   });
 }
 
-/** Each requirement on one node voltage: the voltage, and what it has to be. */
+/** Each requirement on one node voltage: the voltage, and what it has to be. The sheet can write the two either way
+ *  round. */
 const voltagesRequired = ({ statements }: Relations): (readonly [string, Said])[] =>
   statements.flatMap(({ at, said: [left, right] = [] }) => {
-    if (at?.list !== 'required' || nodeOfName(left?.expr.trim() ?? '') === undefined) return [];
-    const [id] = Object.values(left.binds);
-    return id ? [[id, right] as const] : [];
+    if (at?.list !== 'required' || !left || !right) return [];
+    return [[left, right] as const, [right, left] as const].flatMap(([one, other]) => {
+      if (nodeOfName(one.expr.trim()) === undefined) return [];
+      const [id] = Object.values(one.binds);
+      return id ? [[id, other] as const] : [];
+    });
   });
 
 /** The nodes whose voltages the designer types, with ground: on a source, as a requirement, or across a voltage source
