@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import { LookupRangeError, type DeviceTable } from '@gmid/mostab-core';
+import { generateDemoDevice } from '../../src/demo';
+import { foldedDemo } from '../../src/lookup/fold.fixtures';
+import { alsoFits, limitsFor } from './alsofits';
+import { fiveValues, valueIn, type FiveValues, type Limit } from './fivevalues';
+
+const DEMO = generateDemoDevice({
+  lengths: [1.8e-7, 5e-7, 1e-6, 2e-6],
+  vds: { min: 0, max: 1.5, step: 0.1 },
+  vsb: { min: 0, max: 1, step: 0.25 },
+});
+const AT = { l: 5e-7, vds: 0.7, vsb: 0 };
+
+const of = (
+  values: Record<string, number>,
+  limits: Record<string, Limit> = {},
+  table: DeviceTable = DEMO,
+): FiveValues => fiveValues(table, { values, limits }, AT);
+/** What is left of some typed values without one of them. */
+const without = (values: Record<string, number>, q: string): Record<string, number> =>
+  Object.fromEntries(Object.entries(values).filter(([k]) => k !== q));
+
+describe('what the typed values fix', () => {
+  it('counts what is left to set, and tells what already follows', () => {
+    const { left, isFixed, fit } = of({ ...AT, gm_id: 15 });
+    expect(left).toBe(1);
+    expect(['vgs', 'ft', 'gm_gds', 'id_w'].every(isFixed)).toBe(true);
+    expect(['id', 'W', 'gm', 'cgg'].some(isFixed)).toBe(false);
+    // The gate voltage is right for any width.
+    expect(valueIn(fit!, 'vgs')).toBeCloseTo(
+      valueIn(of({ ...AT, gm_id: 15, id: 1e-4 }).fit!, 'vgs')!,
+      9,
+    );
+  });
+
+  it('leaves a value open that nothing gives, and keeps the place of the charts', () => {
+    const { left, isFixed, at, found } = of({ ...without(AT, 'vds'), gm_id: 15, id: 1e-5 });
+    expect(left).toBe(1);
+    expect(isFixed('gm')).toBe(true);
+    expect(isFixed('vds')).toBe(false);
+    expect(at.vds).toBe(0.7);
+    expect(found).toBeUndefined();
+  });
+});
+
+describe('a length or a voltage that another value gives', () => {
+  const whole = of({ ...AT, vsb: 0.3, gm_id: 14, id: 2e-5 }).fit!;
+  it.each([
+    ['l', ['gm_id', 'id', 'gm_gds']],
+    ['l', ['W', 'id', 'gm_gds']],
+    ['vds', ['gm_id', 'id', 'gm_gds']],
+    ['vds', ['W', 'vgs', 'id']],
+    ['vsb', ['W', 'id', 'vgs']],
+  ])('finds %s from %s', (axis, own) => {
+    const place = without({ ...AT, vsb: 0.3 }, axis);
+    const values = Object.fromEntries(own.map((q) => [q, valueIn(whole, q)!]));
+    const { fit, others, found, left } = of({ ...place, ...values });
+    expect(left).toBe(0);
+    expect(found?.axis).toBe(axis);
+    const wanted = valueIn(whole, axis)!;
+    const all = [fit!, ...others].map((f) => valueIn(f, axis)!);
+    expect(all.some((v) => Math.abs(v / wanted - 1) < 5e-3)).toBe(true);
+    for (const q of own) expect(valueIn(fit!, q)! / values[q]).toBeCloseTo(1, 3);
+  });
+
+  it('takes the shortest length of the table that keeps a limit', () => {
+    const gain = (l: number): number =>
+      valueIn(of({ ...AT, l, gm_id: 15, id: 1e-5 }).fit!, 'gm_gds')!;
+    const min = (gain(5e-7) + gain(1e-6)) / 2;
+    const { fit, found, left } = of({ vds: 0.7, vsb: 0, gm_id: 15, id: 1e-5 }, { gm_gds: { min } });
+    expect(left).toBe(0);
+    expect(found).toEqual({ axis: 'l', by: 'gm_gds' });
+    expect(fit!.at.l).toBe(1e-6);
+  });
+
+  it('says why there is none', () => {
+    const typed = { vds: 0.7, vsb: 0, gm_id: 15, id: 1e-5 };
+    expect(of(typed, { gm_gds: { min: 1e6 } }).problem).toEqual({
+      kind: 'limit',
+      quantity: 'gm_gds',
+    });
+    expect(of({ ...typed, gm_gds: 1e6 }).problem).toEqual({ kind: 'not-found', axis: 'l' });
+    expect(of({ ...without(AT, 'vds'), gm_id: 15, vgs: 0.6, id: 1e-5 }).problem).toEqual({
+      kind: 'alike',
+      axis: 'vds',
+    });
+    expect(of({ vsb: 0, gm_id: 15, id: 1e-5, gm_gds: 50, ft: 1e9 }).problem).toEqual({
+      kind: 'several-open',
+      axes: ['l', 'vds'],
+    });
+    const outside = of({ ...AT, gm_id: 100, id: 1e-5 }).problem;
+    expect(outside).toMatchObject({ kind: 'outside', works: [] });
+    expect(outside?.kind === 'outside' && outside.error).toBeInstanceOf(LookupRangeError);
+  });
+});
+
+describe('several transistors with the same typed values', () => {
+  // The gm/gds of this device falls, rises and falls again along the gate voltage.
+  const table = foldedDemo(0.3, { vds: { min: 0.3, max: 1.2, step: 0.3 } });
+  const typed = { l: 1.8e-7, vds: 0.9, gm_gds: 40, id: 1e-5 };
+  const all = fiveValues(table, { values: typed, limits: {} }, typed);
+  const fits = [all.fit!, ...all.others];
+  const stated = [
+    ['gm_gds', 40],
+    ['id', 1e-5],
+  ] as const;
+
+  it('takes the one with the smallest current times area, and lists the others after it', () => {
+    const widths = fits.map((f) => f.result.W);
+    expect(widths).toHaveLength(3);
+    expect(widths).toEqual([...widths].sort((a, b) => a - b));
+    const { why, rows, columns, short } = alsoFits(fits, stated);
+    expect(why).toBe(
+      'Three transistors have a g<sub>m</sub>/g<sub>ds</sub> of 40. ' +
+        'The one with the smallest current × area is used.',
+    );
+    expect(columns).toEqual(['g<sub>m</sub>/I<sub>D</sub>', 'W', 'V<sub>GS</sub>', 'gate area']);
+    expect(rows).toHaveLength(3);
+    expect(short).toHaveLength(2);
+  });
+
+  it('says what lies between two of them', () => {
+    expect(alsoFits(fits.slice(0, 2), stated).between).toMatch(
+      /^Between them, g<sub>m<\/sub>\/g<sub>ds<\/sub> is higher, up to [\d.]+\. .* ≥ 40 leaves /,
+    );
+  });
+
+  it.each([1, 2])('takes the other one %i with a limit', (i) => {
+    const { quantity, ...limit } = limitsFor(fits[i], fits.slice(0, i), stated)!;
+    // All three have nearly the same gm/ID, so the limit is on the gate voltage.
+    expect(quantity).toBe('vgs');
+    const now = fiveValues(table, { values: typed, limits: { [quantity]: limit } }, typed);
+    expect(now.fit!.result.W).toBeCloseTo(fits[i].result.W, 12);
+  });
+});

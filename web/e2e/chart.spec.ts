@@ -21,6 +21,7 @@ import {
   closeChartMenu,
   openNoise,
   sizingFields,
+  sizingRow,
   sweepAlong,
   sweepSelect,
   typeLength,
@@ -375,7 +376,8 @@ test('a chart that does not draw one curve for each length is held at the length
   await page.goto('/');
   // A table with one bias axis: vds. A table with a body-bias sweep has a second field.
   await loadDemoNoVsb(page);
-  await expect(sizingFields(page).locator('[data-bias]')).toHaveCount(1);
+  await expect(sizingRow(page, 'vds')).toHaveCount(1);
+  await expect(sizingRow(page, 'vsb')).toHaveCount(0);
   await typeLength(page, '300n');
   const p0 = page.locator('.grid .panel').first();
   await chartMenu(p0);
@@ -526,8 +528,8 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
 
   // One bias field (vds): vgs is the sweep, and L has a field of its own. Setting it re-slices
   // every panel with no error (fT / ID-W are vds-sensitive, gm/ID is not).
-  await expect(sizingFields(page).locator('[data-bias]')).toHaveCount(1);
-  await expect(sizingFields(page).locator('[data-bias]')).toHaveAttribute('data-bias', 'vds');
+  await expect(sizingRow(page, 'vds')).toHaveCount(1);
+  await expect(sizingRow(page, 'vsb')).toHaveCount(0);
   await setBias(page, 'vds', '1.0');
   await expect(page.locator('.grid canvas')).toHaveCount(4);
   await expect(page.locator('.grid .perr')).toHaveCount(0);

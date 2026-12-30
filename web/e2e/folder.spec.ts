@@ -169,7 +169,7 @@ const counts = (page: Page): Promise<Record<string, number>> =>
   });
 
 /** Opens the single transistor in a sheet and gives its width. */
-const width = (page: Page) => sizingFields(page).locator('[data-bind="W"] input');
+const width = (page: Page) => sizingFields(page).locator('[data-value="W"] input');
 async function sized(page: Page): Promise<string> {
   await showView(page, 'viewer');
   await typeSizing(page, { gm_id: '15', id: '10u' });
@@ -179,7 +179,7 @@ async function sized(page: Page): Promise<string> {
 /** The gain of the same transistor, which tells a table from one with another gds. */
 async function gainOf(page: Page): Promise<string> {
   await sized(page);
-  return sizingFields(page).locator('[data-bind="gm_gds"] input').inputValue();
+  return sizingFields(page).locator('[data-value="gm_gds"] input').inputValue();
 }
 
 const THREE = {

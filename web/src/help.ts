@@ -161,10 +161,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   solverNonDefault:
     'At least one solver setting differs from its default, so these numbers can differ from the same sheet evaluated with the defaults. Settings (the ⚙ in the header), under Solver, lists which.',
   custom: 'Type any expression over the device quantities and constants (e.g. gm/(2*pi*cgg)).',
-  bindPoint:
-    'Where on the curve the device sits, which is your choice. Each of these is width-independent, so any ONE of them pins the operating point (and the other two follow) without saying how big the device is. Enter the spec you actually have: f_T for a speed target, gm/g_ds for a gain target, gm/ID to work the efficiency axis directly. If the target is out of reach at this L, the lengths that do reach it are listed.',
-  bindSize:
-    'How big the device is, which follows from your targets. For example, GBW and the load capacitance give gm, and the slew rate gives the current. Pick ONE to scale the operating point above into a real device — or two of these on their own, which pins the operating point between them (gm and I_D fix gm/ID; W with either fixes a current or transconductance density).',
+  fiveValues: 'Five values fix a transistor. Type any five, and at least one that depends on W.',
   noise: 'Input-referred noise at the sized gm: thermal density and the total RMS over the band.',
   noiseSource:
     'Where the thermal-noise figures come from: “measured” reads γ from the drain noise the table stores (sth), “γ from the table” from its own gamma column, and “estimated” uses γ = 1.0 because it stores neither — which can be well under the real noise of a short-channel NMOS (about 60\u00a0% of the power for sky130’s at gm/ID 12). The channel’s noise is 4kTγ·(gm + gmb). “No gmb column” names the figures that had to leave the body-effect term out: still the table’s own noise where γ is measured, since γ then carries the term, but low by the factor 1 + gmb/gm in power where γ is the estimate; a stored gamma column is right there only if it was built against gm alone. “At 27\u00a0°C (assumed)” means the table declares no temperature (# temp:), so kT is taken at the 27\u00a0°C default. Hover a sheet’s noise line for each fallback in full.',

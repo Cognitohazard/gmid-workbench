@@ -272,15 +272,18 @@ export async function setPickerBound(page: Page, key: 'msBudget' | 'evalBudget',
 /** The fields of the Viewer: the operating point and the size of one transistor. */
 export const sizingFields = (page: Page) => page.locator('aside.sizing');
 
-/** Type values into the fields of the six quantities, by their keys (`gm_id`, `id`, `W`, …). */
+/** The row of a quantity, a length or a voltage in the fields of the Viewer, by its key (`gm_id`, `l`, `vds`, …). */
+export const sizingRow = (page: Page, q: string) =>
+  sizingFields(page).locator(`[data-value="${q}"]`);
+
+/** Type values into the fields of quantities, by their keys (`gm_id`, `id`, `W`, …). */
 export async function typeSizing(page: Page, values: Record<string, string>) {
-  for (const [k, v] of Object.entries(values))
-    await sizingFields(page).locator(`[data-bind="${k}"] input`).fill(v);
+  for (const [k, v] of Object.entries(values)) await sizingRow(page, k).locator('input').fill(v);
 }
 
 /** Type the length of the transistor and commit it. */
 export async function typeLength(page: Page, text: string) {
-  const input = sizingFields(page).locator('[data-length] input');
+  const input = sizingRow(page, 'l').locator('input');
   await input.fill(text);
   await input.press('Enter');
 }
@@ -336,8 +339,7 @@ export async function openNoise(page: Page) {
 }
 
 /** The Viewer's field for one bias of the transistor, which the charts are held at (e.g. `vds`). */
-export const biasField = (page: Page, axis: string) =>
-  sizingFields(page).locator(`[data-bias="${axis}"] input`);
+export const biasField = (page: Page, axis: string) => sizingRow(page, axis).locator('input');
 
 /** Type a bias into its field and commit it, as a designer does. */
 export async function setBias(page: Page, axis: string, text: string) {

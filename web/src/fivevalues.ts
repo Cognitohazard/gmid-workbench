@@ -14,6 +14,7 @@ import {
   sizeableLengths,
   sizeDevice,
   sizedFrom,
+  type AnyTable,
   type DeviceTable,
   type SizeResult,
 } from '@gmid/mostab-core';
@@ -80,7 +81,7 @@ export type Problem =
   | { readonly kind: 'refused'; readonly text: string };
 
 /** The length and the voltages that are axes of a table, without the gate voltage. */
-export const placeAxes = (table: DeviceTable): string[] =>
+export const placeAxes = (table: AnyTable): string[] =>
   table.grid.axes.map((a) => a.name).filter((a) => a !== SWEEP_AXIS);
 
 /** How many values fix a transistor on a table with these axes. The other voltages are the ones of the table. */
@@ -129,7 +130,7 @@ export function fiveValues(table: DeviceTable, { values, limits }: Typed, last: 
   // Without a quantity that gives the width, the transistor has the width of the table. What does not grow with the
   // width is right then too.
   const isWide = givesWidth(pair) !== undefined;
-  const width = isWide ? {} : { W: table.meta.W ?? 1e-6 };
+  const width: Typed['values'] = isWide ? {} : { W: table.meta.W ?? 1e-6 };
   const stated = { ...Object.fromEntries(pair.map((q) => [q, values[q]])), ...width };
   if (Object.keys(stated).length < 2) return none;
 

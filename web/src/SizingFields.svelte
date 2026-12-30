@@ -1,10 +1,12 @@
 <script lang="ts">
   // The fields of the Viewer: the operating point and the size of one transistor, what follows from
-  // them, and its noise and matching. The numbers come from sizing.svelte.ts. A transistor of a sheet has
+  // them, and its noise and matching. Any five values can be typed. The numbers come from sizing.svelte.ts. A
+  // transistor of a sheet has
   // the numbers of the sheet. It has a field for each choice of the designer, and each other value says
   // what sets it.
   import { formatQuantity, lengthText } from '@gmid/mostab-core';
   import { tick } from 'svelte';
+  import AlsoFits from './AlsoFits.svelte';
   import ChoiceRange from './ChoiceRange.svelte';
   import { GM_ID, LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
   import ErrorMark from './ErrorMark.svelte';
@@ -13,24 +15,25 @@
   import FileMessage from './FileMessage.svelte';
   import FingerField from './FingerField.svelte';
   import Help from './Help.svelte';
+  import QuantityPicker from './QuantityPicker.svelte';
   import ReaderMark from './ReaderMark.svelte';
-  import { fieldMark, fieldText, unitBeside } from './eng';
+  import { commitEng, fieldMark, fieldText, unitBeside } from './eng';
   import { typeset } from './errortext';
   import { copyText } from './export';
   import { flowsText, markOf, noValueWords } from './filerows';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, qPlain, unavailableNames } from './labels';
+  import { quantityOptions } from './quantities';
   import type { ViewedPoint } from './sheetviewer.svelte';
   import {
     ABETA_UNIT,
     AVTH_UNIT,
-    BIND_UNIT,
-    bindText,
     COEF_WORDS,
+    fieldUnit,
     reasonOf,
+    refusalOf,
     understood,
-    understoodBind,
-    type BindKey,
+    valueInField,
     type Sizing,
   } from './sizing.svelte';
   import { waitingText } from './sumlist';
@@ -38,23 +41,15 @@
   let { sizing, point }: { sizing: Sizing; point: ViewedPoint } = $props();
 
   /** What an empty field shows: an example with its prefix, where the prefix is the usual form. */
-  const EXAMPLE: Record<BindKey, string> = {
-    gm_id: 'e.g. 15',
-    ft: 'e.g. 5 G',
-    gm_gds: 'e.g. 50',
-    id: 'e.g. 100 µ',
-    gm: 'e.g. 1 m',
-    W: 'e.g. 10 µ',
+  const EXAMPLES: Readonly<Record<string, string>> = {
+    ...{ l: '500 n', vsb: '0', vgs: '0.7', vdsat: '0.1', vstar: '0.15', W: '10 µ' },
+    ...{ gm_id: '15', ft: '5 G', gm_gds: '50', id: '100 µ', gm: '1 m', ro: '50 k', id_w: '1' },
   };
-  /** The plain name that a screen reader reads for each quantity. */
-  const NAME: Record<BindKey, string> = {
-    gm_id: 'gm/ID',
-    ft: 'fT',
-    gm_gds: 'gm/gds',
-    id: 'ID',
-    gm: 'gm',
-    W: 'W',
-  };
+  function exampleOf(q: string): string {
+    const isBelowZero = sizing.head.grid.axes.some((a) => a.name === q && a.values[0] < 0);
+    const text = q === 'vds' ? `${isBelowZero ? '-' : ''}0.9` : EXAMPLES[q];
+    return text === undefined ? '' : `e.g. ${text}`;
+  }
 
   const r = $derived(sizing.result);
   const names = $derived(unavailableNames(sizing.head));
@@ -86,7 +81,7 @@
     ),
   );
   const OF_SHEET: Record<string, string> = { l: 'm', vdsat: 'V', id_w: 'A/m', vstar: 'V' };
-  const unitOf = (q: string): string => OF_SHEET[q] ?? BIND_UNIT[q as BindKey] ?? axisUnit(q);
+  const unitOf = (q: string): string => OF_SHEET[q] ?? fieldUnit(q);
   /** The number of a value. While the sheet is calculated, what follows from the point is read from the
    *  table at the new point. */
   const numberOf = (q: string): number | undefined => {
@@ -102,6 +97,42 @@
       root?.querySelector<HTMLElement>(`[data-of="${q}"] button.set`)?.focus();
   }
   const isChosen = (q: string): boolean => point.valueOf(q).field !== undefined;
+
+  // ── A transistor by itself.
+  /** Goes to the field of a quantity, after the page has one there. */
+  async function goTo(q: string): Promise<void> {
+    await tick();
+    root?.querySelector<HTMLInputElement>(`#sz-${q}`)?.focus();
+  }
+  function release(q: string): void {
+    sizing.release(q);
+    void goTo(q);
+  }
+  /** Takes the value of a quantity away, and then the row that was added for it. */
+  function clear(q: string): void {
+    if (sizing.stateOf(q) === 'typed' || !sizing.added.includes(q)) release(q);
+    else sizing.remove(q);
+  }
+  function limitTo(q: string, end: 'min' | 'max', el: HTMLInputElement): void {
+    const now = sizing.limitOf(q)?.[end];
+    const take = (v: number | null): void => sizing.setLimit(q, { [end]: v ?? undefined });
+    commitEng(el, now, take, true, fieldUnit(q));
+  }
+  const toAdd = $derived(
+    quantityOptions(sizing.head).filter(({ value }) => !sizing.rows.includes(value)),
+  );
+  const COUNT: Readonly<Record<number, string>> = { 2: 'two', 3: 'three', 4: 'four', 5: 'five' };
+  const axisValue = (q: string): number | undefined =>
+    q === LENGTH_AXIS ? (hasLength ? sizing.L : undefined) : sizing.fixed[q];
+  /** The unit beside a field. A plain number has none. */
+  const unitText = (q: string, text: string): string => {
+    const unit = fieldUnit(q);
+    return unit === '1' ? '' : unitBeside(text, unit);
+  };
+  const ends = [
+    ['min', 'at least'],
+    ['max', 'at most'],
+  ] as const;
 </script>
 
 <!-- What is said about one value, under its row. -->
@@ -116,62 +147,110 @@
   {/each}
 {/snippet}
 
-<!-- One of the six quantities that can be typed: typed, worked out by the tool (sunk with no edge, and
-     read-only while a pair is in force), open for typing, or red with the reason: not a number, or
-     a value that this length does not reach. -->
-{#snippet bindField(k: BindKey)}
-  {@const st = sizing.stateOf(k)}
-  {@const v = sizing.valueOf(k)}
-  {@const mark = st === 'solved' ? sizing.markOf(k, v, qLabel(k), BIND_UNIT[k]) : undefined}
-  {@const missing = sizing.missingOf(k)}
-  {@const solved = st === 'solved' && v !== undefined ? bindText(k, v) : ''}
-  <div class="row" data-bind={k} data-state={st}>
-    <label for="sz-{k}"
-      >{@html qLabel(k)}{#if k === 'W' && r}{@render verdict()}{/if}</label
+<!-- One quantity: typed, worked out by the tool (sunk with no edge, and read-only while the typed ones fix it), open
+     for typing, or red with the reason. -->
+{#snippet row(q: string)}
+  {@const st = sizing.stateOf(q)}
+  {@const isAxis = sizing.axes.includes(q)}
+  {@const v = isAxis ? (st === 'open' ? undefined : axisValue(q)) : sizing.valueOf(q)}
+  {@const isShown = st === 'solved' && v !== undefined && !sizing.outsideAt(q)}
+  {@const mark = isShown && !isAxis ? sizing.markOf(q, v, qLabel(q), fieldUnit(q)) : undefined}
+  {@const missing = isAxis ? undefined : sizing.missingOf(q)}
+  {@const solved = isShown ? valueInField(q, v) : ''}
+  {@const outside = sizing.outsideAt(q)}
+  <div class="row" data-value={q} data-state={st}>
+    <label for="sz-{q}" title={isAxis && q !== LENGTH_AXIS ? CONTROL_HELP.bias : undefined}
+      >{@html qLabel(q)}{#if q === 'W' && r}{@render verdict()}{/if}</label
     >
     <span class="fld" class:solved={st === 'solved'} class:bad={st === 'bad'}>
       {#if st === 'solved'}
         <input
-          id="sz-{k}"
-          class:own={k === 'W'}
+          id="sz-{q}"
+          class:own={q === 'W'}
           value={solved}
           placeholder="—"
           readonly
           title={v === undefined && missing
             ? `${missing}: this table gives no value for it`
-            : 'The tool works this out. To type here, release one of the two values you set.'}
+            : 'It follows from the values that you typed. To type here, release one of them.'}
+        />
+      {:else if isAxis}
+        <input
+          id="sz-{q}"
+          use:fieldMark={v}
+          value={v === undefined ? '' : fieldText(v, axisUnit(q))}
+          placeholder={exampleOf(q)}
+          spellcheck="false"
+          onchange={(e) => sizing.commitAxis(q, e.currentTarget)}
         />
       {:else}
         <input
-          id="sz-{k}"
-          bind:value={sizing.bind[k]}
-          placeholder={EXAMPLE[k]}
+          id="sz-{q}"
+          bind:value={sizing.text[q]}
+          placeholder={exampleOf(q)}
           spellcheck="false"
-          onchange={() => (sizing.bind[k] = understoodBind(k, sizing.bind[k]))}
+          onchange={() => sizing.commit(q)}
         />
       {/if}
-      <ErrorMark {mark} about={NAME[k]} />
+      <ErrorMark {mark} about={qPlain(q)} />
     </span>
-    <span class="u">{unitBeside(solved, BIND_UNIT[k])}</span>
-    {#if st === 'typed' || st === 'bad'}
+    <span class="u">{unitText(q, solved)}</span>
+    {#if st === 'typed' || st === 'bad' || sizing.added.includes(q)}
+      {@const isValue = st === 'typed' || st === 'bad'}
       <button
         class="btn quiet rel"
-        onclick={() => (sizing.bind[k] = '')}
-        aria-label="release {NAME[k]}"
-        title="release this value">×</button
+        onclick={() => clear(q)}
+        aria-label="{isValue ? 'release' : 'remove'} {qPlain(q)}"
+        title={isValue ? 'release this value' : 'remove this row'}>×</button
       >
     {/if}
   </div>
   <ErrorReason {mark} />
-  {#if sizing.outside?.key === k}
-    <p class="said bad" role="alert" data-outside>{@html sizing.outside.html}</p>
+  {@render limits(q)}
+  {#if outside}
+    <p class="said bad" role="alert" data-outside>{@html outside}</p>
     {@render fix()}
   {:else if st === 'bad'}
-    <p class="said bad" role="alert">{reasonOf(sizing.bind[k], BIND_UNIT[k])}</p>
+    <p class="said bad" role="alert">{refusalOf(sizing.text[q] ?? '', q)}</p>
   {/if}
 {/snippet}
 
-<!-- The lengths at which the typed pair has a size. -->
+<!-- What gives a value that is not typed, and the least and the greatest value that the designer accepts. -->
+{#snippet limits(q: string)}
+  {@const setters = sizing.settersOf(q)}
+  {@const limit = sizing.limitOf(q)}
+  {#if setters.length || limit}
+    <p class="under" data-under={q}>
+      {#if setters.length}
+        <span
+          >{#each setters as by, i (by)}{i ? ' and ' : ''}<button
+              type="button"
+              class="link"
+              onclick={() => goTo(by)}>{@html qLabel(by)}</button
+            >{/each}
+          {setters.length > 1 ? 'set' : 'sets'} it</span
+        >
+      {/if}
+      {#each ends as [end, words] (end)}
+        {#if limit?.[end] !== undefined}
+          <label
+            >{words}
+            <input
+              data-limit={end}
+              aria-label="{words} {qPlain(q)}"
+              use:fieldMark={limit[end]}
+              value={valueInField(q, limit[end])}
+              spellcheck="false"
+              onchange={(e) => limitTo(q, end, e.currentTarget)}
+            /></label
+          >
+        {/if}
+      {/each}
+    </p>
+  {/if}
+{/snippet}
+
+<!-- The lengths at which the typed values have a transistor. -->
 {#snippet fix()}
   {#if sizing.fix}<p class="said quiet" data-fix>{@html sizing.fix}</p>{/if}
 {/snippet}
@@ -192,21 +271,6 @@
       >{state === 'ok' ? '✓' : state === 'narrow' ? '!' : '✗'}</span
     >
   {/if}
-{/snippet}
-
-<!-- A quantity that only the tool works out: always read-only. -->
-{#snippet outField(label: string, unit: string, v: number | undefined, key: string)}
-  {@const mark = sizing.markOf(key, v, label, unit)}
-  {@const text = v === undefined ? '' : fieldText(v, unit)}
-  <div class="row" data-out={key}>
-    <label for="sz-out-{key}">{@html label}</label>
-    <span class="fld solved">
-      <input id="sz-out-{key}" value={text} placeholder="—" readonly />
-      <ErrorMark {mark} about={key} />
-    </span>
-    <span class="u">{unitBeside(text, unit)}</span>
-  </div>
-  <ErrorReason {mark} />
 {/snippet}
 
 <!-- A number of the noise or the matching with its table error. One with no unit is a share, written
@@ -377,11 +441,8 @@
     </section>
   {:else}
     <section>
-      <h3>
-        Operating point <span class="x">· your choice</span>
-        <Help text={CONTROL_HELP.bindPoint} />
-      </h3>
-      {@render bindField('gm_id')}
+      <h3>Operating point <Help text={CONTROL_HELP.fiveValues} /></h3>
+      {@render row(GM_ID)}
       <!-- The ceiling matters only where the point lies above it. -->
       {#if r && !r.feasible}
         <p class="said bad" data-ceiling>
@@ -390,64 +451,64 @@
           )} at this length.
         </p>
       {/if}
-      {@render notesAt('gm_id')}
-      {#if hasLength}
-        <div class="row" data-length>
-          <label for="sz-L">L</label>
-          <span class="fld"
-            ><input
-              id="sz-L"
-              use:fieldMark={sizing.L}
-              value={fieldText(sizing.L, 'm')}
-              spellcheck="false"
-              onchange={(e) => sizing.commitL(e.currentTarget)}
-            /></span
-          >
-          <span class="u">m</span>
-        </div>
-        {#if sizing.lNote}{@render note(sizing.lNote, 'L')}{/if}
-        {#if sizing.between}
-          {@const { text, stored } = sizing.between}
-          <p class="said with-buttons" role="status" data-note="L">
-            <span>{text}</span>
-            {#each stored as l (l)}
-              <button type="button" class="btn" onclick={() => sizing.useL(l)}
-                >use {lengthText(l)}</button
-              >
-            {/each}
-          </p>
+      {@render notesAt(GM_ID)}
+      {#each sizing.axes as axis (axis)}
+        {@render row(axis)}
+        {#if axis === LENGTH_AXIS}
+          {#if sizing.lNote}{@render note(sizing.lNote, 'L')}{/if}
+          {#if sizing.between}
+            {@const { text, stored } = sizing.between}
+            <p class="said with-buttons" role="status" data-note="L">
+              <span>{text}</span>
+              {#if sizing.stateOf(axis) === 'typed'}
+                {#each stored as l (l)}
+                  <button type="button" class="btn" onclick={() => sizing.useL(l)}
+                    >use {lengthText(l)}</button
+                  >
+                {/each}
+              {/if}
+            </p>
+          {/if}
+        {:else}
+          {@const beyond = sizing.biasNote(axis)}
+          {#if beyond}{@render note(marked(beyond, axis), axis)}{/if}
         {/if}
-      {/if}
-      {#each Object.entries(sizing.fixed) as [axis, v] (axis)}
-        {@const beyond = sizing.biasNote(axis)}
-        <div class="row" data-bias={axis}>
-          <label for="sz-bias-{axis}" title={CONTROL_HELP.bias}>{@html qLabel(axis)}</label>
-          <span class="fld"
-            ><input
-              id="sz-bias-{axis}"
-              use:fieldMark={v}
-              value={fieldText(v, axisUnit(axis))}
-              spellcheck="false"
-              onchange={(e) => sizing.commitBias(axis, e.currentTarget)}
-            /></span
-          >
-          <span class="u">{axisUnit(axis)}</span>
-        </div>
-        {#if beyond}{@render note(marked(beyond, axis), axis)}{/if}
       {/each}
     </section>
 
     <section>
-      <h3>
-        Size <span class="x">· set by your target</span>
-        <Help text={CONTROL_HELP.bindSize} />
-      </h3>
-      {@render bindField('id')}
-      {@render bindField('W')}
+      <h3>Size <Help text={CONTROL_HELP.fiveValues} /></h3>
+      {@render row('id')}
+      {@render row('W')}
       {@render notesAt('W')}
       {#if sizing.err}
         <p class="said bad" data-no-size>{@html marked(sizing.err)}</p>
-        {@render fix()}
+      {:else if sizing.toSet.left > 0}
+        {@const { left, names } = sizing.toSet}
+        <p class="to-set" data-to-set>
+          <b>{left} left to set</b> · type {left > 1 ? `any ${COUNT[left] ?? left}, such as ` : ''}
+          {#each names as q, i (q)}{i === 0
+              ? ''
+              : i < names.length - 1
+                ? ', '
+                : left > 1
+                  ? ' and '
+                  : ' or '}{@html qLabel(q)}{/each}
+        </p>
+      {/if}
+      {#if sizing.compared}
+        {@const { short } = sizing.compared}
+        <div class="also" data-also>
+          {#each sizing.others as other, i (other)}
+            {#if i === 0}<AlsoFits fits={sizing.compared} />{:else}<span></span>{/if}
+            <span class="values"
+              >{#each short[i] as [name, text] (name)}<span>{@html name} {text}</span>{/each}</span
+            >
+            <button type="button" class="btn" onclick={() => sizing.useOther(other)}
+              >use this one</button
+            >
+          {/each}
+        </div>
       {/if}
       {#if sizing.copies}
         {@const c = sizing.copies}
@@ -456,34 +517,30 @@
           <Help text={CONTROL_HELP.copies} />
         </p>
       {/if}
-      <p class="said quiet" data-pair>
-        {#if sizing.typed.length === 0}
-          Type any two: an operating point and a size, or two of either.
-        {:else if sizing.typed.length === 1}
-          You set <b>{@html qLabel(sizing.typed[0])}</b>. Type one more.
-        {:else if sizing.typed.length === 2}
-          You set <b>{@html qLabel(sizing.typed[0])}</b> and
-          <b>{@html qLabel(sizing.typed[1])}</b>.
-        {:else}
-          You set {sizing.typed.length}:
-          <b>{@html sizing.typed.map((k) => qLabel(k)).join(', ')}</b>. Release all but two.
-        {/if}
-      </p>
     </section>
 
     <section>
       <h3>At this point</h3>
-      {@render outField(qLabel('vgs'), 'V', r?.vgs, 'vgs')}
-      {#if hasVdsat}
-        {@render outField(qLabel('vdsat'), 'V', sizing.valueOf('vdsat'), 'vdsat')}
-      {/if}
-      {@render bindField('gm')}
-      {@render bindField('ft')}
-      {@render notesAt('ft')}
-      {@render bindField('gm_gds')}
-      {@render notesAt('gm_gds')}
-      {@render outField(qLabel('id_w'), 'A/m', sizing.valueOf('id_w'), 'id_w')}
+      {#each sizing.rows.filter((q) => ![GM_ID, 'id', 'W'].includes(q)) as q (q)}
+        {@render row(q)}
+        {@render notesAt(q)}
+      {/each}
       {@render notesAt('point')}
+      <div class="add">
+        <QuantityPicker
+          value=""
+          options={toAdd}
+          placeholder="+ quantity"
+          title="Add a row for another quantity of the table."
+          hasCustom={false}
+          hasFilter
+          isLink
+          onPick={(q) => {
+            sizing.add(q);
+            void goTo(q);
+          }}
+        />
+      </div>
       {#each sizing.errorNotes as n (n)}
         <p class="said quiet" data-table-error-note>{@html typeset(n)}</p>
       {/each}
@@ -755,6 +812,58 @@
     color: var(--muted);
     white-space: nowrap;
   }
+  /* What gives a value and its limits stand under the field, where it starts. */
+  .under {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--s-2);
+    margin: 0 0 var(--s-1) var(--name);
+    font: var(--t-note);
+    color: var(--muted);
+  }
+  .under input {
+    width: 4.5rem;
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+  .to-set {
+    margin: var(--s-1) 0;
+  }
+  .to-set b {
+    font-weight: 600;
+  }
+  /* Another transistor with the typed values, in the columns of the fields. */
+  .also {
+    display: grid;
+    grid-template-columns: var(--name) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--s-1) 0;
+    margin-top: var(--s-1);
+    padding: var(--s-1) 0;
+    border-top: 1px solid var(--rule);
+    font: var(--t-note);
+    color: var(--muted);
+  }
+  .also > :global(.also) {
+    justify-self: start;
+  }
+  .also .values {
+    display: grid;
+    font-family: var(--mono);
+  }
+  .add {
+    margin-top: var(--s-1);
+  }
   .rel {
     justify-self: end;
     width: var(--end);
@@ -791,10 +900,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--s-1) var(--s-2);
-  }
-  .said b {
-    color: var(--ink);
-    font-weight: 600;
   }
   .said :global(code) {
     font-family: var(--mono);

@@ -292,7 +292,7 @@ test('table values: a chart reads its table and its overlays when they are drawn
   await overlayTable(page, 'pmos_twin', 'tt');
   await expect.poll(async () => (await seen()).reads.length).toBe(3);
   await typeSizing(page, { gm_id: '15', id: '10u' });
-  await expect(sizingFields(page).locator('[data-bind="W"] input')).not.toHaveValue('');
+  await expect(sizingFields(page).locator('[data-value="W"] input')).not.toHaveValue('');
   await expect(chart.locator('.pchart').first()).toHaveAttribute('data-point', /"x"/);
   expect((await seen()).reads).toHaveLength(3);
   expect(errors).toEqual([]);

@@ -102,9 +102,9 @@ export function sourceLines(
 }
 
 /** What the estimate is, under each reason. What it keeps decides which numbers have an error: a
- *  sheet keeps its widths, and a transistor sized in the Viewer keeps what is typed. `alone` is for that one. */
-export const estimateLine = ({ isWide }: TableError, alone = false): string =>
-  `The estimate keeps ${alone ? 'the two values you set' : 'every width'}, ` +
+ *  sheet keeps its widths, and a transistor sized in the Viewer keeps the two values that set it (`kept`). */
+export const estimateLine = ({ isWide }: TableError, kept = 'every width'): string =>
+  `The estimate keeps ${kept}, ` +
   (isWide
     ? 'reads the table between its points in several ways and adds the largest change along each axis.'
     : 'leaves out a stored point, reads it from its neighbours and scales the difference to the table spacing.') +
