@@ -276,6 +276,34 @@ describe('the solutions of sums that have to be zero', () => {
     expect(at(-1e-6).found).toHaveLength(1);
   });
 
+  it.each([
+    // The cut ends with one range around one of them, and the steps from beside it lead to it again.
+    [0.662, 19.8e-6],
+    [0.901, 16.6e-6],
+    // Each one has a range of its own, and the two are closer than a narrow range is wide.
+    [0.853, 7.86e-6],
+    [0.949, 9.82e-6],
+  ])('are listed once each where two lie close together, at %d and %d above it', (at, apart) => {
+    const curve: Term = {
+      ...rising([0], (a) => a * a),
+      line: ([low], [high], out) => {
+        [out[0], out[1], out[2], out[3]] = [((low + high) / 2) ** 2, 0, 2 * low, 2 * high];
+        out[1] = out[0];
+        return true;
+      },
+    };
+    const sum = [
+      [1, curve] as const,
+      [-2 * at - apart, x] as const,
+      [at * (at + apart), fixed(1)] as const,
+    ];
+    const { found, isAll } = solved([0, 2], 1, [sum]);
+    const values = found.map((f) => f.values[0]).sort((a, b) => a - b);
+    expect(isAll).toBe(true);
+    expect(values).toHaveLength(2);
+    [at, at + apart].forEach((value, i) => expect(values[i]).toBeCloseTo(value, 8));
+  });
+
   it('are one of two that are too close to tell apart, and there can be others', () => {
     // The two sums together leave |y - 1| = apart, as at a point of a table where the slope changes.
     const at = (apart: number): Solutions => {
