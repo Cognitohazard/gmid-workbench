@@ -64,6 +64,7 @@ import {
   withDots,
   type VoltageFrom,
 } from './types';
+import type { NodeAt, OutsideTableData, SetOutside } from './outsidetable';
 import type {
   CannotEvaluateData,
   CurrentTurn,
@@ -89,14 +90,11 @@ import type {
   NegativeData,
   NoRoomAt,
   OutsideRangeData,
-  NodeAt,
-  OutsideTableData,
   OutsideValue,
   PastLimit,
   NoSolutionData,
   NoSolutionRead,
   SampleStop,
-  SetOutside,
   TurnedDevice,
   SearchData,
   SearchEnd,

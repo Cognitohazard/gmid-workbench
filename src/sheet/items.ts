@@ -81,6 +81,7 @@ import {
   validationText,
   withheldClause,
 } from './describe';
+import type { NodeAt, OutsideTableData } from './outsidetable';
 import {
   failsCause,
   pointerTo,
@@ -89,8 +90,6 @@ import {
   type RunPoint,
   type Verdict,
   type NotReadData,
-  type NodeAt,
-  type OutsideTableData,
   beforeJudged,
   memberOf,
   setOf,

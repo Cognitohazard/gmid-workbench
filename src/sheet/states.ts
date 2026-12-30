@@ -19,6 +19,7 @@ import type {
   AgainstPath,
   CurrentPath,
 } from './types';
+import type { OutsideTableData, SetOutside } from './outsidetable';
 import type { FlowAt, Helps, ProofDirection, TableErrorReason, UntriedReason } from './proof';
 import type { NoRoom } from './ranges';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
@@ -150,31 +151,6 @@ export interface NotReadData {
   /** Set where the finding came from validating the document before it was evaluated, rather
    *  than from the evaluation. */
   readonly stage?: 'validation';
-}
-
-/** A read beyond a device's table, with the value on the sheet that sets the quantity it asked for, where that is
- *  one value the designer types. `setAbove` counts the sheets from the device's own up to the one that holds the
- *  value, and is absent where that is its own. */
-export type SetOutside = OutsideTable & {
-  readonly setBy?: string;
-  readonly setAbove?: number;
-};
-
-/** Such a read with the nodes, for a voltage between two of them. */
-export type OutsideTableData = SetOutside & {
-  /** The voltage is that of the first node less that of the second one [V]. */
-  readonly between?: readonly [NodeAt, NodeAt];
-  /** What else the transistor is asked for beyond its table at the same point. */
-  readonly also?: readonly OutsideTable[];
-  /** The nodes that the current flows between, where it flows against the drawing. The voltage is then that of the
-   *  channel (OutsideTable.isExchanged), or the V_DS of a transistor that conducts only as it is drawn. */
-  readonly flows?: AgainstPath;
-};
-
-/** A node with its voltage [V], where that is known. */
-export interface NodeAt {
-  readonly node: string;
-  readonly volts?: number;
 }
 
 /** A transistor whose current may flow against the way that the sheet draws it, between the nodes `flows`. */
