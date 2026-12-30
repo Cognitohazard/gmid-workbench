@@ -7,7 +7,6 @@
   import {
     looseNodeText,
     movedText,
-    stopOf,
     IGNORED_HERE,
     SEPARATED_TEXT,
     simplifiedHint,
@@ -26,7 +25,7 @@
   import { describeBinding } from './families';
   import type { FileHost } from './fileHost.svelte';
   import { MARKS } from './filerows';
-  import { CONTROL_HELP, NOT_YET, PARTIAL_VALUES } from './help';
+  import { CONTROL_HELP, NOT_YET } from './help';
   import { FEEDBACK_LINK } from './hints';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import { escapeHtml } from './labels';
@@ -86,7 +85,6 @@
     onBind: (paths: readonly string[], binding: string) => void;
   } = $props();
 
-  const { condLabel } = $derived(calculation);
   const { waiting, shownSheet, several, firstRun } = $derived(calculation);
   const { openItems, isClosed, isUnanswered } = $derived(calculation);
   const { sheetVerdict, isComparing, badgeVerdict, shownVerdict } = $derived(calculation);
@@ -95,7 +93,7 @@
   const { missed } = $derived(words);
   /** Where the line gives a miss of another operating point, with the voltage that names it. */
   const otherAt = $derived(verdict.byValues && missed[0]?.otherPoint ? lineAt(missed[0].at) : null);
-  const { lineMarks, points, byValues, lineReasons, partialRun, openPoints } = $derived(verdict);
+  const { lineMarks, points, byValues, lineReasons, openPoints } = $derived(verdict);
   const { noPointAt, nodeToLoop, mayGiveOne, canFindReach, nearProof, nearHint, verdictPlace } =
     $derived(verdict);
   const { isStopped, noPoint, noValueFor, verdictParts, tightest, leastHeadroom } =
@@ -385,23 +383,14 @@
           >{after}
         </p>
       {/if}
-      <!-- Everything past the lead — the search steps, a run that did not complete — is one
-         click away, so the verdict stays a few lines and the controls follow it. -->
-      <!-- A proof is complete, although the run is not. -->
-      {@const isProved =
-        v === 'no-operating-point' || (v === 'non-compliant' && stopOf(shownVerdict) !== null)}
-      {@const partial = isProved ? undefined : partialRun}
+      <!-- Everything past the lead, such as the search steps, is one click away, so the verdict stays a few
+         lines and the controls follow it. -->
       {@const reasons = rest.filter((l) => lineText(l) !== SEPARATED_TEXT)}
       {#if rest.length}
         <details class="swhy srest" data-why>
           <summary>why</summary>
           {#each reasons as l, k (k)}<p><ItemLine line={l} {links} /></p>
             {#each marksIn(l) as mark, i (i)}<ErrorReason {mark} />{/each}{/each}
-          {#if partial}
-            <p class="snotev sissue" data-not-evaluated={condLabel(partial.key)}>
-              {PARTIAL_VALUES}
-            </p>
-          {/if}
           {#if reasons.length < rest.length}
             <p data-separate>
               {SEPARATED_TEXT}

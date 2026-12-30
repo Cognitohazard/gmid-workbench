@@ -16,8 +16,6 @@ import type { BindingNamer } from '../sheet';
 import {
   andLines,
   describe,
-  designLine,
-  designReason,
   entryReason,
   failedItem,
   incompleteText,
@@ -28,7 +26,6 @@ import {
   deviceProblemText,
   fingerProblemText,
   upperFirst,
-  pointedAt,
   quantityText,
   simplifiedHint,
   standardProblems,
@@ -45,6 +42,7 @@ import {
   checkMarginText,
 } from '../sheet/describe';
 import { fingerProblem } from '../sheet/devices';
+import { isNotCalculated } from '../sheet/items';
 import {
   pointerTo,
   type DesignVerdict,
@@ -401,36 +399,28 @@ export function pointText(place: PointPlace): Said {
   );
 }
 
+/** Whether a range end waits on another point: the design point, or the centre of a checked condition. */
+const endWaits = (run: ConditionRun, index: number): boolean =>
+  isNotCalculated(run.result?.rangeEnds?.[index - 1]?.items ?? []);
+
 /** Why a range end that waits on another point is not calculated, as a clause: what the sized
  *  design is at the centre of a checked condition, else why the design point gives none. Undefined
  *  where the end's own list says it. */
 function endClause(run: ConditionRun, index: number): Line | undefined {
-  const own = run.result?.rangeEnds?.[index - 1]?.items;
-  const design = run.result;
-  const [only] = own ?? [];
-  const reason =
-    own?.length === 1 && only.status === 'withheld' && design
-      ? designReason(only.on, design)
-      : undefined;
+  if (!endWaits(run, index)) return undefined;
   // At a checked condition the end's list points at the held centre's, not the design point's: the
   // reason is what the sized design is there.
   const centre = run.points[0]?.verdict?.verdict;
-  if (reason && run.design === 'checked' && (centre === 'undetermined' || centre === 'borderline'))
+  if (run.design === 'checked' && (centre === 'undetermined' || centre === 'borderline'))
     return t`the sized design is ${VERDICT_WORDS[centre]} there`;
-  if (reason && run.design === 'checked' && centre === 'no-operating-point')
+  if (run.design === 'checked' && centre === 'no-operating-point')
     return t`the sized design has no operating point there`;
-  return reason;
+  return noDesignClause(run.result);
 }
 
 /** The text of the items a range end's own list says are not there. */
-const endLines = (run: ConditionRun, index: number): Line[] => {
-  const end = run.result?.rangeEnds?.[index - 1];
-  const design = run.result;
-  return incompleteText(end?.items ?? [], {
-    end: end?.name,
-    ...(design ? { design } : {}),
-  }).flatMap(findingLines);
-};
+const endLines = (run: ConditionRun, index: number): Line[] =>
+  incompleteText(run.result?.rangeEnds?.[index - 1]?.items ?? []).flatMap(findingLines);
 
 /**
  * Why the design does not comply, or gives no answer, at one point, for a reader that shows the
@@ -462,6 +452,11 @@ export function pointReason(place: PointPlace): Said {
 const noDesignToCheck = (run: ConditionRun): boolean =>
   run.state === 'not-evaluated' &&
   run.issues.some((i) => i.kind === 'no-design' && i.reason === 'no-design-at-base');
+
+/** Whether a point has no answer only because another point gives none: the design point, or the centre of
+ *  its condition. A view that shows that point too gives the reason there, and not here again. */
+export const waitsForPoint = (run: ConditionRun, index: number): boolean =>
+  noDesignToCheck(run) || endWaits(run, index);
 
 // --- the margins ---------------------------------------------------------------------------
 
@@ -671,13 +666,7 @@ export function conditionIssueText(
     }
     case 'no-design':
       return issue.reason === 'no-design-at-base'
-        ? said([
-            t`The engine did not run ${where}, because ${noDesignClause(design)}.`,
-            ...issue.on.flatMap((r) => {
-              const i = pointedAt(r, design?.items);
-              return i ? [designLine(i)] : [];
-            }),
-          ])
+        ? said([t`The engine did not run ${where}, because ${noDesignClause(design)}.`])
         : said([
             t`No condition is chosen for sizing the design, so the engine did not run ${where}.`,
             t`Choose the condition at which the engine sizes the design.`,

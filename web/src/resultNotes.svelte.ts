@@ -39,6 +39,7 @@ import { itemAt, toldInFull, type ResultWords } from './resultWords.svelte';
 import type { SheetTables } from './sheetTables.svelte';
 import { wordOf } from './verdict';
 import type { VerdictWords } from './verdictWords.svelte';
+import { namesWithoutNumber } from './withoutnumber';
 import { andWords } from './words';
 
 const OTHER_VALUE = 'sheet-other-value';
@@ -174,10 +175,8 @@ export function resultNotes(o: {
     shownVerdict?.failed.some(({ cause }) => cause.kind === 'no-point' && isProof(cause)) ?? false,
   );
   /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt, the message
-   *  at a field, the note or the ! at a transistor or the mark ≈ of a value tells it, or it says how much waits on a
-   *  finding. */
+   *  at a field, the note or the ! at a transistor or the mark ≈ of a value tells it. */
   const isRestated = (w: QAWarning): boolean =>
-    w.rule === 'sheet-follow-on' ||
     (w.rule === 'sheet-solve' && provedByKnown) ||
     (w.rule === 'sheet-transistor' && provedForCircuit) ||
     w.rule === 'sheet-find' ||
@@ -296,7 +295,8 @@ export function resultNotes(o: {
    *  did not state (runCaveats: a noise source other than the table's own and every fallback, a
    *  corner or temperature a table filled in, a bias left at its default, an assumed DC input, a
    *  read beyond a device's table, which is not sized), the numbers read at the characterization width, and
-   *  every warning and note. A pasted number then carries its caveats with it. */
+   *  every warning and note. A pasted number then carries its caveats with it. The values without a number are
+   *  named too. */
   function resultsText(): string {
     const rows = Object.entries(result?.values ?? {})
       .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
@@ -304,6 +304,7 @@ export function resultNotes(o: {
         const mark = errors.value('', shownPoint, k, v, { what: '', unit: unitOf(k) });
         return `${sheetFile.withDots(k)}\t${formatEng(v)}${mark ? ` ${mark.text.replace(/\u00a0/g, ' ')} table error` : ''}`;
       });
+    const without = result ? namesWithoutNumber(result) : [];
     const head = [
       `# ${cfg.title}`,
       `# ${wordOf(badgeVerdict)}${verdictPlace}${refKey && (several || openPoints.length) ? ` · values at ${condText(refKey)}` : ''}`,
@@ -312,6 +313,8 @@ export function resultNotes(o: {
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
       ...[...shownWarnings, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
+      // The text has no hatch, so it names each value without a number.
+      ...(without.length ? [`# ${VERDICT_WORDS['not-calculated']}: ${without.join(', ')}`] : []),
       // Such a number is none of the design, so it is not in the list below.
       ...missed.flatMap(({ ref, fails }) =>
         fails?.at
