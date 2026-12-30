@@ -60,7 +60,7 @@ export interface Problem {
   /** For each value, the place of a sum that sets it, or -1 where none does. No two values have the same one. */
   readonly setBy: readonly number[];
   /** The places of the values in the order in which they can be found. The sums that set the values of one stage read
-   *  only these values and those of the stages before it. Without it, all of them are found together. */
+   *  only these values and those of the stages before it. The values that are in none are found together at the end. */
   readonly stages?: readonly (readonly number[])[];
 }
 
@@ -1045,10 +1045,13 @@ class Cutter {
   }
 }
 
-/** The stages of a problem. All of it is one stage where some value has no sum that sets it. */
-function stagesOf({ values, terms, sums, setBy, stages }: Problem): readonly Stage[] {
-  const all = [[...values.keys()]];
-  const order = stages?.length && !setBy.includes(-1) ? stages : all;
+function stagesOf({ values, terms, sums, setBy, stages = [] }: Problem): readonly Stage[] {
+  const known = new Set(stages.flat());
+  const last = [...values.keys()].filter((x) => !known.has(x));
+  const order = [
+    ...stages.filter((of) => of.length),
+    ...(last.length || !known.size ? [last] : []),
+  ];
   const at = new Map(order.flatMap((of, k) => of.map((x) => [x, k])));
   const stageOf = sums.map((sum) =>
     Math.max(0, ...sum.terms.flatMap(({ term }) => terms[term].reads.map((x) => at.get(x)!))),

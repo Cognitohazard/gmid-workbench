@@ -249,17 +249,21 @@ class Writer {
       });
     this.#unknowns.isWritten = true;
     const reads = sums.map((s) => [...new Set(s.terms.flatMap(({ term }) => terms[term].reads))]);
-    const { matching, components } = decomposeGraph({
+    const { matching, components, under } = decomposeGraph({
       unknowns: values.map((_, i) => `${i}`),
       relations: reads.map((of, i) => ({ id: `${i}`, reads: of.map(String) })),
     });
     const groups = aroundGroups(sums.map((sum) => sum.terms));
+    // The values that have more sums than there are of them come first, because these sums read no other value.
+    const later = new Set([...components.flat(), ...under]);
+    const over = values.map((_, i) => `${i}`).filter((i) => !later.has(i));
+    const stages = [over, ...components].map((of) => of.map(Number));
     const problem = (): Problem => ({
       values: values.map((v) => ({ low: v.low, high: v.high, group: v.isLog ? 1 : 0 })),
       terms,
       sums: [...sums, ...groups],
       setBy: values.map((_, i) => Number(matching.get(`${i}`) ?? -1)),
-      stages: components.map((of) => of.map(Number)),
+      stages,
     });
     return {
       problem: problem(),
