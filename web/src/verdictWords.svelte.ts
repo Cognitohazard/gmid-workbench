@@ -24,6 +24,8 @@ import {
   lineText,
   nearProofLine,
   nearestLines,
+  leadFinding,
+  findingLines,
   judgedLines,
   chooseHint,
   unknownName,
@@ -35,6 +37,7 @@ import {
 } from '@gmid/mostab-core';
 import type { Calculation } from './calculationHost.svelte';
 import { closedIn, decidesVerdict } from './designresults';
+import { markOf } from './finding';
 import type { CheckMarks, ErrorPoint } from './errorHost.svelte';
 import type { Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
@@ -103,7 +106,7 @@ export function verdictWords(o: {
   const { sheetVerdict, shownVerdict, isComparing } = $derived(o.calculation);
   const { missingDevices, missingTypes, unchosenTypes, toCorrect } = $derived(tables);
   const { missed, headrooms, findWords, unfound, unfoundText } = $derived(words);
-  const { endName, worstAt, pointLines, reasonOf, untoldAtField, markLine } = words;
+  const { endName, worstAt, pointLines, reasonOf, untoldAtField, withMarks } = words;
   const { missMarks, sharedRowOf } = words;
 
   /** The operating points that the line under the title speaks of. */
@@ -249,20 +252,29 @@ export function verdictWords(o: {
   const canFindReach = $derived(!!files.rows.outside.some((row) => row.param !== undefined));
   /** The first point that is borderline because no search finds a result, although the table error allows one.
    *  Any other borderline point has a design, so the line gives its values instead. */
-  const nearProof = $derived.by((): { text: Line; lines: readonly Line[] } | undefined => {
-    if (sheetVerdict !== 'borderline' || byValues) return undefined;
-    for (const r of runs)
-      for (const pt of r.points) {
-        if (!isNear(pt) || !stopOf(pt.verdict)) continue;
-        const where = several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? '');
-        const isSized = r.design === 'sized' && pt.rangeEnd === undefined;
-        return {
-          text: nearProofLine(pt.verdict!, isSized ? undefined : where),
-          lines: pointLines(r, pt),
-        };
-      }
-    return undefined;
-  });
+  const nearProof = $derived.by(
+    ():
+      | {
+          text: Line;
+          lines: readonly Line[];
+          verdict: CompliancePoint['verdict'];
+        }
+      | undefined => {
+      if (sheetVerdict !== 'borderline' || byValues) return undefined;
+      for (const r of runs)
+        for (const pt of r.points) {
+          if (!isNear(pt) || !stopOf(pt.verdict)) continue;
+          const where = several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? '');
+          const isSized = r.design === 'sized' && pt.rangeEnd === undefined;
+          return {
+            text: nearProofLine(pt.verdict!, isSized ? undefined : where),
+            lines: pointLines(r, pt),
+            verdict: pt.verdict,
+          };
+        }
+      return undefined;
+    },
+  );
   /** What settles a borderline verdict: a transistor to simulate at its length, the whole design, or a point
    *  that the table needs. Where another operating point misses a requirement, one more requirement settles it
    *  (`choose`). */
@@ -323,10 +335,40 @@ export function verdictWords(o: {
     if (!failed.every(isMissing)) return [];
     return failed.map(({ name }) => files.rows.itemFor(name));
   });
+  /** The finding that the line gives as values, or that opens from its "why". `where` is the corner of it, where the
+   *  verdict does not name it. */
+  const finding = $derived.by(() => {
+    if (byValues || openItems || isStopped || waiting) return undefined;
+    const isElsewhere = noPointAt && sheetVerdict === 'non-compliant';
+    const verdict = isElsewhere
+      ? noPointAt.verdict
+      : (nearProof?.verdict ??
+        openVerdict ??
+        (sheetVerdict === 'no-operating-point' || sheetVerdict === 'non-compliant'
+          ? shownVerdict
+          : undefined));
+    const lead = verdict && leadFinding(verdict);
+    return (
+      lead && {
+        ...lead,
+        mark: markOf(lead.cause),
+        where: isElsewhere && lead.text.brief ? words.atPoint(noPointAt.at) : '',
+      }
+    );
+  });
+  /** What the line, or the list behind its "why", already says of it. */
+  const isSaid = $derived.by(() => {
+    const said = finding ? findingLines(finding.text).map(lineText) : [];
+    return (l: Line): boolean => said.includes(lineText(l));
+  });
   /** What the line says in words after the verdict and its place, and what opens from its "why". */
   const verdictParts = $derived.by((): Record<'lead' | 'rest', readonly MarkedLine[]> => {
+    const { lead, rest } = partsOfReason;
+    return { lead: finding ? [] : lead, rest: rest.filter((l) => !isSaid(l)) };
+  });
+  const partsOfReason = $derived.by((): Record<'lead' | 'rest', readonly MarkedLine[]> => {
     const marked = (lines: readonly Line[], at: ErrorPoint | undefined, place: string) =>
-      lines.map((l, k) => markLine(l, at, `verdict:${place}.${k}`));
+      lines.map((l, k) => withMarks(l, at, `verdict:${place}.${k}`));
     const home = homeRun && { key: homeRun.key };
     if (byValues || isStopped)
       return {
@@ -345,7 +387,7 @@ export function verdictWords(o: {
       openVerdict?.failed.every((f) => f.cause.kind === 'several-points' && !f.cause.data.untried)
     )
       return { lead: [], rest: [] };
-    const nLead = noPoint || noValueFor.length ? 0 : 1;
+    const nLead = noPoint || noValueFor.length || finding ? 0 : 1;
     if (first)
       return {
         lead: marked(first.lines.slice(0, nLead), first.at, '0'),
@@ -362,7 +404,7 @@ export function verdictWords(o: {
     // The line itself says what to simulate.
     const told = nearHint && 'text' in nearHint && `${capital(nearHint.text)}.`;
     const reasons = reasonLines.filter(({ line }) => lineText(line) !== told);
-    const n = isNamed ? 0 : leadCount(reasons);
+    const n = isNamed || finding ? 0 : leadCount(reasons);
     const lines = reasons.map(({ line }) => line);
     return {
       lead: marked(lines.slice(0, n), home, '0'),
@@ -437,6 +479,9 @@ export function verdictWords(o: {
     },
     get byValues() {
       return byValues;
+    },
+    get finding() {
+      return finding;
     },
     get reasonLines() {
       return reasonLines;

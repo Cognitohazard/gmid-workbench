@@ -1686,7 +1686,9 @@ describe('runCondition', () => {
       ['Spec=lo', 'undetermined'],
       ['Spec=hi', 'undetermined'],
     ]);
-    expect(why(ss).join(' ')).toMatch(/^The tool found no x that meets y = 41\sV\/V\./);
+    expect(why(ss).join(' ')).toMatch(
+      /^y 28\s\/\s41\s−32\s% at x = 10\. The tool found no x that meets y = 41\sV\/V\./,
+    );
   });
 
   it('says what is wrong with a condition even when no condition is the base', () => {
@@ -1806,9 +1808,10 @@ describe('runCondition', () => {
     expect(run.result?.verdict?.verdict).toBe('non-compliant');
     // The run is not complete, and says why. The requirement that fails still decides the verdict of
     // the point.
-    expect(issueFindings(run).flatMap(findingLines).map(lineText)[0]).toBe(
+    expect(issueFindings(run).flatMap(findingLines).map(lineText).slice(0, 2)).toEqual([
+      'y 1\u00a0/\u00a00.5\u00a0+100\u00a0% at x = 5.',
       'The tool found no x that meets y = T.',
-    );
+    ]);
     expect(verdicts(run.points)).toEqual(['non-compliant', undefined, undefined]);
     expect(why(run)[0]).toBe('impossible fails.');
     expect(aggregateConditionRuns([run]).verdict?.verdict).toBe('non-compliant');
@@ -1848,7 +1851,7 @@ describe('runCondition', () => {
       'The verdict is undetermined, because no value was found for x at range end T=lo.',
     ]);
     // The end's own reason travels with its point.
-    expect(why(run, 1).join(' ')).toMatch(/^The tool found no x that meets y = T\./);
+    expect(why(run, 1).join(' ')).toMatch(/ The tool found no x that meets y = T\./);
   });
 
   it('gives a refused condition one point with no verdict per point it was not asked at', () => {

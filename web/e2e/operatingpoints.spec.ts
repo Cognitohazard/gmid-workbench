@@ -208,7 +208,7 @@ test('a typed value within the table error at another point leaves the verdict b
   await design.getByRole('button', { name: /^all conditions/ }).click();
   const rows = design.locator('[data-corner-row]');
   await expect(rows.first()).toContainText(
-    /gm\/ID of M6 11\.99 \/ typed 12 at another of 3 operating points/,
+    /gm\/ID of M6 11\.99\s\/\styped 12 at another of 3 operating points/,
   );
 });
 
@@ -256,7 +256,7 @@ test('where another point is possible, the sheet keeps the numbers of the one th
   const low = [{ id: 'a', label: 'V(a)', kind: 'critical', lhs: 'V(a)', op: '<=', rhs: '0.5' }];
   const table = tableOf(undefined, 0.4);
   const { line, panel, row } = await open(page, latch('none', low), [table]);
-  await expect(line).toContainText('Undetermined at tt · another operating point is possible');
+  await expect(line).toContainText('Undetermined at tt another operating point is possible');
   await panel.locator('[data-why] > summary').first().click();
   await expect(panel.locator('[data-why]').first()).toContainText(
     /possible where V.?GS of M\d is below 0\.4\sV, outside its table\./,

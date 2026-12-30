@@ -223,7 +223,7 @@ describe('a node voltage with a typed range', () => {
     // The one root is at 4 V, above the typed range and above what the tables hold.
     const none = runSheet(biased(0, 2.5, { 'V_b*V_b': 16 }), swept);
     expect(none.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_b', range: [0, 2.5] });
-    expect(errors(none)[0]).toMatch(/It searched from 0\sV to 2\.5\sV, the limit of V_b\./);
+    expect(errors(none)[0]).toMatch(/^No V_b between 0\sV and 2\.5\sV gives V_b\*V_b = 16\sV²\./);
     expect(none.verdict?.verdict).toBe('non-compliant');
   });
 

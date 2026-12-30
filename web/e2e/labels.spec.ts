@@ -10,6 +10,7 @@ import {
   confirmImport,
   loadDemo,
   loadDemoPair,
+  openList,
   selectCondition,
   selectTable,
   splitAcrossLines,
@@ -211,17 +212,14 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+·\s+no operating point found\s*$/,
+    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+no operating point found\s*load a table of transistor in[lr]? that holds source-body voltages above 0\.9\sV/,
   );
-  // The reason stands under "why", in the engine's words. It names the nodes, and the table that ends too early.
+  // The list behind "why" names the nodes.
   const none =
-    'Where every transistor is inside its table, V(tail) and V(mir) have no solution together.';
-  await sp.locator('[data-verdict-reason] summary').click();
-  const why = sp.locator('[data-verdict-reason] [data-why]');
-  await expect(why).toContainText(none);
-  await expect(why).toContainText(
-    /The source-body voltage of transistor in[lr]? may have to be above 0\.9\sV, where its table ends\./,
-  );
+    'Where every transistor is inside its table, there is no solution for V(tail) and V(mir) together.';
+  await lead.getByRole('button', { name: /^why: / }).click();
+  await expect(openList(page)).toContainText(none);
+  await page.keyboard.press('Escape');
   // On a narrow window the undetermined chip wraps its reason; nothing is cut.
   await page.setViewportSize({ width: 400, height: 900 });
   // The line wraps around a name and its value, never inside them: "CM_dc = 1.7 V" and each

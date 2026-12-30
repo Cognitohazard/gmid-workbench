@@ -110,9 +110,8 @@ describe('a target that is crossed twice inside a typed range', () => {
     const res = run(searching([sought('A', 0, 10)], { [expr]: 0 }));
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(reason(res)).toEqual([
+      `${expr} ${closest}\u00a0/\u00a00 at A = 4.38.`,
       `The tool found no A that meets ${expr} = 0.`,
-      `It is closest at A = 4.38, where ${expr} is ${closest}.`,
-      'The tool read 17 values from 0 to 10, the range of A in the sheet.',
     ]);
   });
 });

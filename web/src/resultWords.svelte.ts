@@ -20,7 +20,10 @@ import {
   defaultRegionText,
   isDefaultRegion,
   describe as describeItem,
-  failsBrief,
+  briefLine,
+  capitalized,
+  leadFinding,
+  briefOf,
   MIN_WIDTH_CHECK_ID,
   REGION_CHECK_ID,
   failedItem,
@@ -32,6 +35,7 @@ import {
   checkDisplayUnit,
   checkSideText,
   lineText,
+  nearPointText,
   isTypedMiss,
   typedName,
   waitsForPoint,
@@ -46,20 +50,23 @@ import {
   type Cause,
   type Item,
   sheetFile,
+  type FailsData,
   type ItemRef,
   type Line,
+  type Brief,
   type Segment,
   type Verdict,
   isOfPart,
+  VERDICT_WORDS,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
 import type { Calculation } from './calculationHost.svelte';
 import { closedIn } from './designresults';
-import type { CheckMarks, ErrorMark as Mark, ErrorPoint, Marked } from './errorHost.svelte';
+import type { CheckMarks, ErrorMark, ErrorPoint, Marked } from './errorHost.svelte';
 import { describeBinding, type Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
 import { checkAt as checkAtPoint, type FileValues } from './filevalues';
-import { escapeHtml } from './labels';
+import { escapeHtml, symbolHtml } from './labels';
 import { equationHtml } from './mathml';
 import type { SheetTables } from './sheetTables.svelte';
 import { passes, pointWord } from './verdict';
@@ -71,9 +78,12 @@ export const runSet = (ks: readonly ConditionKey[], base: ConditionKey | undefin
   base && !ks.some((k) => sameCondition(k, base)) ? [...ks, base] : ks;
 
 /** A line of the core's text. A number in it can have the mark of its table error, and what it is of. */
-export type MarkedLine = readonly (Segment & { readonly mark?: Mark; readonly about?: string })[];
+export type MarkedLine = readonly (Segment & {
+  readonly mark?: ErrorMark;
+  readonly about?: string;
+})[];
 
-export const marksIn = (l: MarkedLine): Mark[] => l.flatMap((s) => s.mark ?? []);
+export const marksIn = (l: MarkedLine): ErrorMark[] => l.flatMap((s) => s.mark ?? []);
 
 /** An item of a list by its reference. */
 export const itemAt = (items: readonly Item[] | undefined, ref: ItemRef): Item | undefined =>
@@ -178,13 +188,13 @@ export function resultWords(o: {
   };
   /** A line that quotes a check of this sheet at a point, with the marks of its value and of its
    *  limit after each. A line that quotes them in other words stays as it is. */
-  const markLine = (l: Line, point: ErrorPoint | undefined, place: string): MarkedLine => {
+  const withMarks = (l: Line, point: ErrorPoint | undefined, place: string): MarkedLine => {
     const k = l.findIndex((s) => s.ref?.kind === 'requirement' && !s.ref.path.length);
     const check = point && k >= 0 ? checkAt(point, l[k].ref!.name) : undefined;
     if (!check) return l;
     const marks = errors.check(place, point, check, checkAs(check.id));
     const label = checkLabelOf(shownSheet, check.id);
-    const out: (Segment & { mark?: Mark; about?: string })[] = l.slice(0, k + 1);
+    const out: (Segment & { mark?: ErrorMark; about?: string })[] = l.slice(0, k + 1);
     let rest = l.slice(k + 1);
     const [value, limit] = [check.lhsValue, check.rhsValue].map((v) =>
       checkSideText(shownSheet, check.id, v),
@@ -233,6 +243,7 @@ export function resultWords(o: {
   const labelOf = ({ kind, ref, text }: Line[number]): string | undefined => {
     if (kind === 'text') return undefined;
     if (kind === 'equation') return equationHtml(sheetFile.withJoinedNames(text));
+    if (kind === 'symbol') return symbolHtml(text);
     if (ref?.kind === 'requirement' && !ref.path.length && text === ref.name) {
       const label = checkLabelOf(shownSheet, ref.name);
       return label === text ? undefined : escapeHtml(label);
@@ -286,9 +297,7 @@ export function resultWords(o: {
         !item.cause.data.currentSource &&
         item.kind === 'requirement'
       ) {
-        lines.push({
-          line: failsBrief(item.cause.data, item, (x) => checkSideText(shownSheet, item.name, x)),
-        });
+        lines.push({ line: briefLine(briefIn(item, item.cause.data)) });
         if (isDefaultRegion(item.cause)) origins.push(...defaultRegionText(item, item.cause));
         continue;
       }
@@ -369,6 +378,12 @@ export function resultWords(o: {
    *  another one has none, because the other one gives it. */
   const ownLines = (r: ConditionRun, pt: CompliancePoint): readonly Line[] =>
     waitsForPoint(r, r.points.indexOf(pt)) ? [] : pointLines(r, pt);
+  /** The reason in one line, for a place beside other values: the values of the finding where it has them. */
+  const shortReason = (r: ConditionRun, pt: CompliancePoint): Line | undefined => {
+    const [first] = ownLines(r, pt);
+    const brief = first && pt.verdict && leadFinding(pt.verdict)?.text.brief;
+    return brief ? briefLine(brief) : first;
+  };
   /** The core's text for a point of a run. */
   const linesFor = (run: ConditionRun, index: number): readonly Line[] =>
     pointReason({
@@ -424,6 +439,37 @@ export function resultWords(o: {
     const check = m.fails?.at ? undefined : checkAt(m.at, id);
     return check ? errors.check(place, m.at, { ...check, id }, checkAs(id)) : {};
   };
+  /** A requirement that fails, as values in the display unit of this sheet. `at` says where it was read, so that a
+   *  value from a lesser form has its mark. */
+  const briefIn = (ref: ItemRef, data: FailsData, at?: ErrorPoint): Brief => {
+    const id = keyOf(ref);
+    return briefOf({ kind: 'fails', data }, ref, (v, of) =>
+      at && of === 'value' ? limitedText(id, v, at) : checkSideText(shownSheet, id, v),
+    )!;
+  };
+  /** A miss as values, by the label of its check. `place` names the corner where a reader gives it. The other
+   *  operating point that misses it stands before the corner, and the value beside a required one after it. */
+  const briefOfMiss = ({ ref, fails, at, otherPoint }: MissedCheck, place?: string): Brief => {
+    const own = fails
+      ? briefIn(ref, fails, at)
+      : { name: [], value: VERDICT_WORDS['not-calculated'] };
+    const isByLabel = !fails || (fails.needsLoadAt === undefined && !isTypedMiss(ref));
+    const places: Line[] = [
+      ...(otherPoint ? [nearPointText(otherPoint)] : []),
+      ...(place === undefined
+        ? []
+        : [[{ kind: 'text', text: otherPoint ? `at ${place}` : place } as const]]),
+      ...('at' in own && own.at ? [own.at] : []),
+    ];
+    const comma = { kind: 'text', text: ', ' } as const;
+    return {
+      ...own,
+      ...(isByLabel
+        ? { name: [{ kind: 'text', text: checkLabelOf(shownSheet, keyOf(ref)) }] }
+        : {}),
+      ...(places.length ? { at: places.flatMap((p, k) => (k ? [comma, ...p] : p)) } : {}),
+    };
+  };
   /** The critical check that a corner misses. Where it misses several, the core tells which one binds. Without an
    *  operating point there, it is the worst one beside the required value. */
   const missAt = (r: ConditionRun | undefined, pt: CompliancePoint | undefined) => {
@@ -440,8 +486,8 @@ export function resultWords(o: {
   };
   /** One point's verdict, with why in a sentence. */
   const pointText = (r: ConditionRun, pt: CompliancePoint): string => {
-    const [why] = ownLines(r, pt);
-    return `${capital(pointWord(pt))}.${why ? ` ${lineText(why)}` : ''}`;
+    const why = shortReason(r, pt);
+    return `${capital(pointWord(pt))}.${why ? ` ${lineText(capitalized(why))}` : ''}`;
   };
 
   /** Whose hardware the row measured: the run that sized the design, or that design checked at
@@ -459,13 +505,16 @@ export function resultWords(o: {
     sizedWords,
     unitOf,
     pointText,
+    shortReason,
     /** The sheet that the names are from. */
     get shownSheet() {
       return shownSheet;
     },
     checkAt,
     limitedText,
-    markLine,
+    briefIn,
+    briefOfMiss,
+    withMarks,
     withinAt,
     saidAtField,
     untoldAtField,

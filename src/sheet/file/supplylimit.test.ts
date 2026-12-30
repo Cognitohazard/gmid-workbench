@@ -5,9 +5,10 @@ import { groupDevices, runConditions } from '../../corners';
 import { tableErrors } from '../../corners/tableerror';
 import { numbersOf } from '../../grid';
 import type { DeviceTable } from '../../types';
-import { lineText, nearProofLine, noPointLine, runSheet, verdictReason } from '..';
+import { lineText, nearProofLine, noPointLine, runSheet, textOf, verdictReason } from '..';
 import { limitText } from '../hinttext';
 import { rangeMissOf } from '../tableerror';
+import { shifted, shiftsOf } from '../tableshift';
 import type { InputVoltage, SheetResult } from '../types';
 import { wired } from './circuits.fixtures';
 import { linesOfFile } from './file.fixtures';
@@ -460,6 +461,49 @@ describe('an input that misses its limit by less than the error of the table', (
     expectOneError(ways.map((sizes) => pair(vdd, sizes)));
   });
 
+  it.each<[string, string, Sizes, Sizes | undefined]>([
+    ['a gm/ID', 'V_1', { W: 1e-5, gm_id: 20 }, undefined],
+    ['a gm', 'V_1', { W: 1e-5, gm: 5e-4 }, undefined],
+    ['a gm/ID of the transistor above it', 'V_1', { W: 4e-6 }, { W: 6e-6, gm_id: 20 }],
+    ['a gm/ID and a required source voltage', 'V_2', { W: 4e-6 }, { W: 6e-6, gm_id: 20 }],
+  ])('has the change that the tables give, for a typed width and %s', (_, input, first, second) => {
+    const stage = (range: { max: number } | undefined, on = device) => {
+      const names = second ? ['V_1', 'V_2'] : ['V_1'];
+      const sheet = {
+        ...{ formatVersion: 3, title: 'typed widths', supplies: [] },
+        params: names.map((name) => ({
+          ...{ name, owner: 'choice', value: 'find', unit: 'V' },
+          ...(range && name === input ? { range } : {}),
+        })),
+        imposed: { d: 0.9, a1: 'V_1', ...(second ? { a2: 'V_2' } : {}) },
+        ...(second ? { required: { 'V(x)': 0.2 } } : {}),
+        transistors: second
+          ? [placed('M1', 'x a1 gnd gnd', first), placed('M2', 'd a2 x gnd', second)]
+          : [placed('M1', 'd a1 gnd gnd', first)],
+      } as FileSheet;
+      return runConditions(linesOfFile(sheet), on, on.keys, () => on)[0].result!;
+    };
+    const far = stage(undefined);
+    const volts = far.values[input];
+    // The same sheet with each shift of the table. The errors along two axes add up.
+    const [table] = device.conditions as readonly DeviceTable[];
+    const spans = (second ? ['M1', 'M2'] : ['M1']).map((M) => {
+      const read = (axis: string) => far.values[`${M}__${axis === 'l' ? 'L' : axis}`];
+      return { device: M, table, closest: read, other: read };
+    });
+    const changes = new Map<string, number>();
+    for (const { axis, verdict } of shiftsOf(spans, false).axes)
+      for (const by of verdict) {
+        const on = groupDevices([shifted(table, { axis, by })])[0];
+        const change = Math.abs(stage(undefined, on).values[input] - volts);
+        changes.set(axis, Math.max(change, changes.get(axis) ?? 0));
+      }
+    const change = [...changes.values()].reduce((sum, x) => sum + x);
+    const near = stage({ max: volts - 1e-3 });
+    expect(verdictOf(near)).toBe('borderline');
+    expect(errorOf(near)).toBeCloseTo(change, 4);
+  });
+
   it('is undetermined, where a transistor without nodes gives the voltage', () => {
     const M0 = { name: 'M0', type: 'n', L: 5e-7, region: 'none' } as const;
     const stage = (max: number) =>
@@ -562,9 +606,14 @@ describe('an input that a requirement sets', () => {
     );
     const empty = stated({ min: 0.6 }, 'V(in)^2 + 1', 0.9);
     expect(line(empty)).toMatch(/^no V_in above 0\.6 V gives K/);
-    expect(reason(empty)).toContain(
-      'It searched from 0.6 V, where the range of V_in starts, to 2.7 V, where the tables end.',
-    );
+    const failed = empty.items!.flatMap((i) => (i.status === 'failed' ? [i] : []));
+    const { rows } = textOf(failed[0].cause, failed[0]).why!;
+    const { name, words, value } = rows.at(-1)!;
+    expect([lineText(name), lineText(words!), value.replaceAll('\u00a0', ' ')]).toEqual([
+      'V_in searched',
+      'from its limit, as far as the tables go',
+      '0.6 V to 2.7 V',
+    ]);
   });
 
   describe('where the relation comes close to its target between the ends of the limit', () => {
@@ -585,7 +634,7 @@ describe('an input that a requirement sets', () => {
       const near = at(0.949, 3, FINE);
       expect(verdictOf(near)).toBe('borderline');
       expect(reason(near)).toMatch(
-        /It is closest at V\(in\) = 0\.\d+ V, .* At V\(in\) = 0\.\d+ V, it misses by .*, and the error of the tables there is up to/,
+        / At V\(in\) = 0\.\d+ V, it misses by .*, and the error of the tables there is up to/,
       );
       expect(verdictOf(at(0.94, 3, FINE))).toBe('non-compliant');
     });

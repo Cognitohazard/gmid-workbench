@@ -33,8 +33,8 @@
     type OtherMiss,
     type PointMargin,
     isTypedMiss,
-    typedName,
-    typedTexts,
+    briefLine,
+    briefOf,
   } from '@gmid/mostab-core';
   import { noiseLine } from './approx';
   import type { Calculation } from './calculationHost.svelte';
@@ -48,7 +48,7 @@
   import { CONTROL_HELP } from './help';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import { escapeHtml } from './labels';
-  import MissValues from './MissValues.svelte';
+  import BriefValues from './BriefValues.svelte';
   import {
     marksIn,
     SAME_WIDTH,
@@ -92,9 +92,9 @@
   const { waiting, shownSheet, rrCut, runs, refRun, refKey, result } = $derived(calculation);
   const { multi, holding, agg } = $derived(calculation);
   const { missingDevices, missingTypes } = $derived(tables);
-  const { ofWidth, endName, ownLines, pointText, checkIdText, markLine, withinAt } =
+  const { ofWidth, endName, ownLines, pointText, shortReason, checkIdText, withMarks, withinAt } =
     $derived(words);
-  const { missMarks, missAt, saidAtField, sizedWords, unitOf } = $derived(words);
+  const { briefOfMiss, missMarks, missAt, saidAtField, sizedWords, unitOf } = $derived(words);
   const { unfound, endNames } = $derived(words);
   const { reasonLines } = $derived(verdict);
   /** The lines of the sheet, as it is written. */
@@ -126,7 +126,7 @@
   /** The one reason that every point of a condition gives where the engine ran none of them. */
   const sharedReason = (r: ConditionRun): Line | undefined => {
     if (r.result) return undefined;
-    const whys = r.points.map((pt) => ownLines(r, pt)[0]);
+    const whys = r.points.map((pt) => shortReason(r, pt));
     const [first] = whys;
     return first && whys.every((l) => l && lineText(l) === lineText(first)) ? first : undefined;
   };
@@ -194,7 +194,7 @@
     if (unread(r)) {
       const beside = besideIn(r, r.points[0]);
       if (beside) return [{ text: beside }];
-      const why = noPointIn(r) ?? ownLines(r, r.points[0])[0];
+      const why = noPointIn(r) ?? shortReason(r, r.points[0]);
       return why ? [{ text: lineText(why) }] : [];
     }
     const { centre, end } = rowPoints(r);
@@ -227,11 +227,10 @@
     ];
   };
   /** What another operating point misses: a requirement with its margin, or a typed value. */
-  const otherMissText = ({ ref, fails }: OtherMiss): string => {
-    if (!isTypedMiss(ref)) return `${checkIdText(keyOf(ref))} ${checkMarginText(fails)}`;
-    const { value, typed } = typedTexts(fails);
-    return `${lineText(typedName(ref))} ${value} / typed ${typed}`;
-  };
+  const otherMissText = ({ ref, fails }: OtherMiss): string =>
+    isTypedMiss(ref)
+      ? lineText(briefLine(briefOf({ kind: 'fails', data: fails }, ref)!))
+      : `${checkIdText(keyOf(ref))} ${checkMarginText(fails)}`;
   /** How many operating points the circuit has at a condition, where it has several. */
   const operatingPointsAt = ({ result }: ConditionRun): number | undefined =>
     result?.operatingPoints?.points.length;
@@ -295,6 +294,10 @@
     const pt = pointOf(e);
     return pt ? ownLines(refRun!, pt) : [];
   };
+  const endReason = (e: RangeEndReport): Line | undefined => {
+    const pt = pointOf(e);
+    return pt && shortReason(refRun!, pt);
+  };
   /** What a corner chip with no reasons under it takes from the table error: the digits of its margin. */
   const cornerMarks = (m: MissedCheck): CheckMarks => ({ within: withinAt(m.at, keyOf(m.ref)) });
 
@@ -323,7 +326,7 @@
     refKey && { key: refKey, rangeEnd: e.name };
   /** The reason line of a range end, with the marks of the values it quotes. */
   const endLine = (e: RangeEndReport, l: Line): MarkedLine =>
-    markLine(l, endPoint(e), `end:${e.name}`);
+    withMarks(l, endPoint(e), `end:${e.name}`);
   /** The notes of the axes that each corner sits on. */
   const rangeEndNote = $derived.by(() => {
     const axisNote = new Map((cfg.operatingAxes ?? []).map((a) => [a.param, a.note]));
@@ -395,7 +398,14 @@
       text={checkLabelOf(shownSheet, id)}
       {words}
       {links}
-    />{SAME_WIDTH}{:else}<MissValues miss={m} {marks} {words} {links} />{/if}
+    />{SAME_WIDTH}{:else}<BriefValues
+      brief={briefOfMiss(m)}
+      check={id}
+      {marks}
+      isAdvisory={!m.critical}
+      {words}
+      {links}
+    />{/if}
 {/snippet}
 
 <!-- What follows a margin that is smaller than its table error. -->
@@ -495,7 +505,7 @@
   {@const dline =
     !dpt || waiting || unfound || passes(dpt)
       ? undefined
-      : (reasonLines[0]?.line ?? (pointSaidAtField ? undefined : ownLines(refRun!, dpt)[0]))}
+      : (reasonLines[0]?.line ?? (pointSaidAtField ? undefined : shortReason(refRun!, dpt)))}
   {@const dmiss = missAt(refRun, dpt)}
   <div class="sedges">
     <span class="glabel" title={CONTROL_HELP.operatingRange}
@@ -519,6 +529,7 @@
     </span>
     {#each result.rangeEnds as e (e.name)}
       {@const lines = waiting ? [] : endLines(e)}
+      {@const short = waiting ? undefined : endReason(e)}
       {@const solved = rangeEndSolved(e)}
       {@const v = waiting ? undefined : e.verdict?.verdict}
       {@const miss = waiting ? undefined : endMiss(e)}
@@ -541,7 +552,7 @@
               >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
             >{/each}{:else if miss}<i
             >· {@render cornerMiss(miss, missMarks(miss, `end:${e.name}`), false)}</i
-          >{:else if lines.length}<i>· <ItemLine line={endLine(e, lines[0])} {links} /></i>{/if}
+          >{:else if short}<i>· <ItemLine line={endLine(e, short)} {links} /></i>{/if}
       </span>
     {/each}
   </div>
@@ -570,7 +581,7 @@
           >{/if}
         {#each r.points as pt (pt.rangeEnd ?? '')}
           {@const w = cornerVerdict(pt)}
-          {@const [why] = waiting ? [] : ownLines(r, pt)}
+          {@const why = waiting ? undefined : shortReason(r, pt)}
           {@const miss = missAt(r, pt)}
           {@const lk = lookOf(w)}
           <span

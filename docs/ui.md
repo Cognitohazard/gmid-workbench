@@ -108,7 +108,7 @@ things, and keep it short:
 
 - the answer that a chart or a map gives
 - the reason why a result is undetermined or not calculated, which opens from `why` in a table cell
-- a proof that the design has no operating point
+- a proof that the design has no operating point, which opens from `why`
 - a finding that the designer must fix, with the item, what is wrong with it and the fix
 - a question that the designer must answer
 - the result of an action, or the reason why a control or an entry is refused
@@ -356,14 +356,14 @@ applies decides:
 
 | What the engine found                                                                | Badge                  | Line                                                                                                                                  |
 | ------------------------------------------------------------------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| It is proved that no voltages and currents fit the values where the design is sized. | `⊘ no operating point` | the proof, in the words of the engine. A proof that ignores drain effects [says so](#the-simplified-circuit)                          |
+| It is proved that no voltages and currents fit the values where the design is sized. | `⊘ no operating point` | `No operating point at tt · ✗ V_GS of in 630 mV / 676 mV −46 mV at V(tail) = 0 V · raise V(vinp) or gm/ID of in`. A proof that ignores drain effects [says so](#the-simplified-circuit) |
 | A critical requirement fails at a point.                                             | `✗ non-compliant`      | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V`                                                              |
 | A value that follows from the others is outside its typed range.                     | `✗ non-compliant`      | `Non-compliant at tt: ID of M1 = 20 µA needs ID of M5 = 40 µA, but its range ends at 10 µA.`                                          |
-| The sized design has no operating point at a corner.                                 | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V`                                                                          |
+| The sized design has no operating point at a corner.                                 | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point at VG = 0.4 V · V_GS of M1 400 mV / 604 mV −204 mV at V(x) = 0 V`                                                                          |
 | The circuit cannot give a required voltage.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no V(vinn) gives V(out) = 400 mV at VDD = 1.62 V`                                                            |
 | The circuit cannot give a required current.                                          | `✗ non-compliant`      | `Non-compliant at tt · ✗ no operating point with ID of M5 = 10 mA`                                                                    |
 | A requirement fails beside a required voltage that is just missed.                   | `✗ non-compliant`      | `Non-compliant at tt · ✗ gm1 141.5 µS / 155 µS −9 % at V(out) = 0.28 V`                                                               |
-| No operating point has every transistor in its region.                               | `✗ non-compliant`      | `Non-compliant at tt: No V(out) meets V(out) = V(in) − V_GS of transistor M1.` The proof stands under `why` and names the transistor. |
+| No operating point has every transistor in its region.                               | `✗ non-compliant`      | `Non-compliant at tt · M1 leaves saturation above V(out) = 886 mV, and no lower V(out) fits` |
 | A corner has no answer, or was not calculated.                                       | `? undetermined`       | `Undetermined at CM_dc = 0.95 V`, then the reason                                                                                     |
 | What fails misses by less than the table error.                                      | `◐ borderline`         | `Borderline at tt · ◐ Av 23.69 dB ± 0.44 dB / 23.75 dB −1 % · simulate M1 at L = 300 nm to find out`                                  |
 | Every point passes.                                                                  | `✓ compliant`          | `Compliant at tt · tightest GBW +3 % · least headroom tail 32 mV`                                                                     |
@@ -371,6 +371,25 @@ applies decides:
 The badge, the first word of the line, the header of the netlist export and the header of the
 copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
 corner, so its header says that it fails.
+
+**A finding is a mark with its values.** A finding with a value and a limit has a glyph, the name, the value, the
+limit and the difference, for example `✗ gain 22.10 dB / 23.52 dB −15 %`. It has this form in every place, which is
+the line under the title, the row, the table and the chips of the corners, the copied results and the Picker. A
+script gets the same words (`briefLine` in `src/sheet/describe.ts`). The numbers and the difference stay on one line
+of the screen, because a value without its limit says nothing.
+
+- One hint can follow, and it says what to change, for example `raise V(vinp) or gm/ID of in`. It names a change only
+  where a proof shows the miss and the change makes the miss smaller for certain. At a corner, it names no value
+  that the corner sets, and it names the typed gm/ID of a transistor whose width follows from it.
+- `why` opens the list that each calculated number has (`FindingWhy.svelte`). The list has one sentence, the equation
+  and the numbers in it.
+- A search has a bar below its line, because two numbers can't show the range that the tool searched
+  (`SearchedBar.svelte`). Grey is calculated and does not fit, and hatched is not calculated. A dashed line past an
+  end stands on the side where a proof shows that a solution would lie, with a label such as `below 0 V`. A screen
+  reader hears the sentence of the finding as the name of the bar.
+- The same mark stands under the row of the transistor that the finding names, for example
+  `✗ V_GS 630 mV / 676 mV −46 mV at V(tail) = 0 V`.
+- A finding without a limit is one short sentence, for example `Only output resistances hold V(out). Add feedback.`
 
 The line gives the verdict as values (`.sverdict` in `VerdictLine.svelte`). It starts with the verdict
 word and the condition where the engine checked the design. Then it gives one or two values, each
@@ -398,8 +417,9 @@ after a dot. Each name in the line opens its row.
 conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
   corners differ in condition. A width has no corner, because it is the same at every one. A design
   that is sized at one condition and checked at another counts as two conditions.
-- **A corner where the sized design has no operating point** has the corner after the ✗. The proof
-  opens from `why`. A requirement that fails at a different point comes first, because it has a number.
+- **A corner where the sized design has no operating point** has the corner after the ✗, and then the miss there as
+  values. The list opens from `why`. A requirement that fails at a different point comes first, because it has a
+  number.
 - **A value outside its typed range** is told in one sentence with the value, what needs it and the end that it
   misses. The end shows up to four digits, because the designer typed it. If a requirement also fails, the line
   shows the requirement, and the sentence opens from `why`.
@@ -450,8 +470,14 @@ conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its cor
   in grey, and so do the verdicts of the corners below the equations. This starts after 200 ms, so a faster result
   replaces the last one directly. If the calculation stops on an error, the badge reads `— not calculated`, and
   the last verdict doesn't come back.
-- **An undetermined design, or one with no operating point,** has no value to show. The line gives the reason in one
-  sentence, in the words of the engine.
+- **A node without a voltage** gives the miss where the search came closest, with the voltage of the node there. For
+  Kirchhoff's current law, the miss is the current into the node beside the current out of it. Where the tool could
+  not calculate the closest end, the line names only the voltage, for example `? no value found for V(out)`, and the
+  bar shows which part is not calculated. Several voltages that depend on one another have no pair of numbers,
+  because the proof says only that no set of them fits. The line then names them, for example
+  `No operating point at tt · KCL has no solution for V(x) and V(out) together · why`.
+- **Any other undetermined design** has no value to show. The line gives the reason in one sentence, in the words of
+  the engine.
 
 The line shows a table error only where it is larger than the margin, because the table then can't
 decide the check. The row shows every other mark. On a narrow panel, the line
@@ -2496,13 +2522,13 @@ In the row of a compliant design, the column "What limits it" has up to three pa
 The library targets come last and as a count, because you did not ask for them.
 
 Where the search found no compliant design, the column gives its reason in this order: what ended the
-search, one requirement that fails at the point it reached, then one fix. The advisory targets that
-the point misses follow the reason, those that you typed and then the count of the library targets.
-The end of the search comes first, because the numbers after it
-belong to that point and move when the limit moves. Where no requirement fails, the reason is the
-sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most 220 characters. A
-longer one is cut to one cause and one fix, and ends with "Open the sheet for the full reason." The
-cell shows three lines until you click it.
+search, one requirement that fails at the point it reached, then one fix. For example, the requirement
+reads `gain fails: 35.99 dB / 50 dB −80 %`. The advisory targets that the point misses follow the
+reason, those that you typed and then the count of the library targets. The end of the search comes
+first, because the numbers after it belong to that point and move when the limit moves. Where no
+requirement fails, the reason is the sheet's own, and the margin cell shows a dash. A reason of the
+sheet takes at most 220 characters. A longer one is cut to one cause and one fix, and ends with "Open
+the sheet for the full reason." The cell shows three lines until you click it.
 
 ### Banners and prompts
 
@@ -3103,11 +3129,11 @@ can be in different blocks. A search that found no value then stands with the no
 not in the banner (`provedByKnown`). No search can succeed there, so what it says to change would not help. A
 value that is typed in the row of a transistor has the name of its field in the line, for example `ID of M1`.
 
-An ideal current source that needs less than 0 V across it has no row that shows this. So the line gives the
-reason itself, for example `The source iref would need less than 0 V across it.` Its `why` names the
-transistors that need the voltage, and what to raise. A calculated node voltage that the circuit cannot take
-is told in the same way, for example `V(x) = −21.1 mV, but node x can take only 0 V to 0.6 V.` A search that
-found no value then stands with the notes too.
+An ideal current source that would need less than 0 V across it has no row. So only the line gives the miss, for
+example `✗ voltage across I1 −211 mV / 0 V, the lowest it can take · raise gm/ID of M3`. Its `why` lists the
+voltages that leave the source this much. A calculated node voltage that the circuit cannot take has the same form,
+for example `✗ V(x) −21.1 mV / 0 V, the lowest it can take`. A search that found no value then stands with the
+notes too.
 
 Sometimes it is proved that no voltages fit the circuit as a whole. A warning that asks for a table with a wider
 range then stands with the notes (`provedForCircuit`), because no other table can give such voltages.

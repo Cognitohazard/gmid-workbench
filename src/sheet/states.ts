@@ -6,6 +6,7 @@
 import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import { PATH_SEP } from './types';
 import type {
+  SetsGate,
   CheckKind,
   CheckOp,
   PointsStanding,
@@ -414,10 +415,26 @@ export interface NoSolutionRead {
    *  range that the circuit allows, it is the one where the relation is closest to zero. Absent where an end
    *  is closest, or where only the ends were read. */
   readonly between?: readonly SearchEnd[];
+  /** The changes that make the miss smaller where the search came closest, for a search that is shown to have no
+   *  solution. Absent where none has a known sign (helpsAt). */
+  readonly helps?: readonly Helps[];
+  /** For Kirchhoff's current law at a node: the current of each part there, where the search came closest. */
+  readonly flows?: readonly FlowAt[];
   readonly ended:
     | { readonly kind: 'sign' }
     | { readonly kind: 'step'; readonly at: SearchEnd; readonly band: number }
     | { readonly kind: 'flat' };
+}
+
+/** A change that makes the miss of a search smaller: of the typed voltage of a node, or of a typed quantity of a
+ *  transistor. */
+export type Helps = { readonly way: 'raise' | 'lower' } & ({ readonly node: string } | SetsGate);
+
+/** The current of one part at a node. */
+export interface FlowAt {
+  readonly part: string;
+  /** The current [A], positive into the node. */
+  readonly into: number;
 }
 
 /** A search over the range the circuit allows, where the relation is shown to have no root (see

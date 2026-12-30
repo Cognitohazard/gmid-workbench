@@ -19,9 +19,9 @@ import { lengthsTried, type SheetOnTables } from '../find/places';
 import { noiseLabel } from '../derive';
 import { endMeasured, type RunChecks } from '../sheet/readable';
 import { isComplete, trialVerdict } from '../sheet/states';
-import { lineText, requires, VERDICT_WORDS, verdictBrief } from '../sheet/describe';
+import { lineText, briefLine, nm, VERDICT_WORDS, verdictBrief } from '../sheet/describe';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
-import { checkMarginText, sameMargin } from '../sheet/quantity';
+import { differenceText, sameMargin } from '../sheet/quantity';
 import { UNIT_SPACE } from '../units';
 import {
   bindingCheck,
@@ -614,18 +614,16 @@ function placed(
   return { ...margin, ...(end ? { place: placeOf(doc, res, end.name) } : {}) };
 }
 
-/** A requirement that fails, in the sheet's words: its label with the block it is in, and both
- *  sides in the unit that the sheet shows them in. */
+/** A requirement that fails, as values: its label with the block it is in, both sides in the unit that the
+ *  sheet shows them in, and the margin. */
 function failText(res: RunChecks, doc: Sheet, id: string): string {
   const whole = withFound(doc);
   const label = checkLabelOf(whole, id);
   const r = pointCheckResults(res).get(id);
   if (!r || !Number.isFinite(r.lhsValue) || !Number.isFinite(r.rhsValue)) return `${label} fails.`;
-  const side = (v: number): string => checkSideText(whole, id, v);
-  const [is, limit] = [side(r.lhsValue), side(r.rhsValue)];
-  // A miss smaller than the digits shown reads as two equal numbers, so the margin tells it.
-  const margin = is === limit ? ` The margin is ${checkMarginText(marginOf(r))}.` : '';
-  return `${label} fails: it is ${is}, and ${lineText(requires(r.op))} ${limit} is required.${margin}`;
+  const [value, limit] = [r.lhsValue, r.rhsValue].map((v) => checkSideText(whole, id, v));
+  const name = [nm(`${label} fails:`)];
+  return `${lineText(briefLine({ name, value, limit, difference: differenceText(marginOf(r)) }))}.`;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -962,14 +960,14 @@ interface Stopped {
   fix: string;
 }
 
-/** The stop at a limit of the search, with the limit that ended it. */
+/** The stop at a limit of the search, with the limit that ended it. The fix names the limit as Settings does. */
 const limitStop = (meter: Meter): Stopped => ({
   why: `The search stopped at its ${
     meter.limit === 'time'
       ? `time limit of ${meter.msBudget}${UNIT_SPACE}ms`
       : `limit of ${meter.evalBudget} evaluations`
   }.`,
-  fix: 'Raise its limit in the solver settings.',
+  fix: `Raise picker ${meter.limit === 'time' ? 'time' : 'evaluations'} per sheet in Settings.`,
 });
 
 /**
