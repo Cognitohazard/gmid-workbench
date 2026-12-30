@@ -81,6 +81,7 @@ const CALLS: Record<string, () => unknown> = {
   docExpressions: () => core.docExpressions(doc),
   expressionSites: () => core.expressionSites(doc),
   foundIsCurrent: () => core.foundIsCurrent(doc, ''),
+  costOf: () => core.costOf(doc, res),
   gateArea: () => core.gateArea(doc, res),
   supplyCurrent: () => core.supplyCurrent(doc, res),
   markTargets: () => core.markTargets(doc, ['GBW_target'], { GBW_target: false }),
