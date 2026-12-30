@@ -903,11 +903,15 @@ export function setNumbers(
 }
 
 /** Requires at least the number of a quantity or of an equation, such as `M1.gm_gds`, in the place of the number
- *  itself. */
+ *  itself. A number that has a name in the sheet keeps it, because something else can read it too. */
 export function requireAtLeast(pair: Pair, name: string): Change {
   const path = fieldPath(pair.sheet, name);
-  const value = path && statedAt(pair, path).held.value;
+  const { by, held: { value } = {} } = path ? statedAt(pair, path) : {};
   if (typeof value !== 'number') return GONE;
+  if (typeof by === 'string') {
+    const without = setKey(pair, path!, undefined);
+    return 'pair' in without ? typeRequirement(without.pair, `${name} >= ${by}`) : without;
+  }
   const left = typeValue(pair, path!, '');
   const made = 'pair' in left ? typeRequirement(left.pair, `${name} >= ${value}`) : left;
   if (!('pair' in made)) return made;

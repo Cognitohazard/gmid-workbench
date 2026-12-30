@@ -1342,7 +1342,7 @@ export function nodeWithoutLoop({ failed }: Verdict): string | undefined {
 function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line | undefined {
   if (d.ended.kind === 'flat') return undefined;
   if (d.ended.kind === 'between-lengths') {
-    const target = numberTarget(law);
+    const target = targetIn(d);
     return target && t`Require at least ${target.text}.`;
   }
   if (d.direction?.shown)
@@ -1426,18 +1426,21 @@ export interface ExactTarget {
   readonly text: string;
 }
 
-/** The target that a law states as a number above zero, as in `M1.gm_gds = 60`. */
-function numberTarget(law: Law): ExactTarget | undefined {
-  if (law.kind !== 'line' || !(Number(law.right) > 0)) return undefined;
-  const value = Number(law.right);
+/** The target of a search, if it is a number above zero that stays the same at each length, as in `M1.gm_gds = 60`. The
+ *  number can have a name in the sheet. */
+function targetIn({ relation: { law }, ends }: SearchData & NoSolutionRead) {
+  const [value, other] = ends.map(({ rhs }) => rhs);
+  if (law.kind !== 'line' || value !== other || !(value > 0)) return undefined;
   return { name: law.left, value, text: numberText(value, law.unit, 6) };
 }
 
 /** The number of the top sheet that a search misses only because a length comes in steps. */
-export function missedTarget(f: Pick<ItemRef, 'path'> & { readonly cause: Cause }) {
+export function missedTarget(
+  f: Pick<ItemRef, 'path'> & { readonly cause: Cause },
+): ExactTarget | undefined {
   if (f.path.length || !isNotFound(f.cause)) return undefined;
-  const { ended, relation } = f.cause.data;
-  return ended.kind === 'between-lengths' ? numberTarget(relation.law) : undefined;
+  const { data } = f.cause;
+  return data.ended.kind === 'between-lengths' ? targetIn(data) : undefined;
 }
 
 /** These numbers in a result, each once. */
@@ -1456,7 +1459,7 @@ function searchSentence(c: NotFoundCause, law: Law): Line {
   if (d.ended.kind === 'between-lengths') {
     if (law.kind !== 'line')
       return t`A found ${sym('L')} comes in steps, so no length in the table ${verb}s ${what}.`;
-    return stepsText(law.left, numberTarget(law)?.text ?? [ex(law.right)]);
+    return stepsText(law.left, targetIn(d)?.text ?? [ex(law.right)]);
   }
   if (d.ended.kind === 'flat')
     return isShown ? t`${U} does not change it, so no value fits.` : t`${U} does not change it.`;

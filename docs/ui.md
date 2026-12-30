@@ -1081,7 +1081,9 @@ can't be exactly 60.` and `require at least 60` (`stepsText`). These rules hold:
 - The button takes the number out of its field and adds it under `Requirements` as a critical limit. The search then
   finds [the shortest length](#a-length-found-from-the-requirements) that meets it. One `Undo` takes both back.
 - The line under the title names the field and has no `why`, because the message gives the reason.
-- A target that is a name and not a number has no button. The line under the title then gives the reason.
+- A number that has a name in the sheet keeps it, and the limit reads the same name.
+- A target that is an expression, such as `2*A_t`, has no message. The line under the title then reads `no value found
+  for L of M1`, and its `why` gives the reason.
 
 **A length that the table doesn't store gives a note and no mistake.** The numbers there are estimates
 between two stored lengths, so the designer should know it. The note stands under the row in the warning

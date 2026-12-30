@@ -308,6 +308,27 @@ describe('an exact target with an open length', () => {
     expect(values.L_in).toBe(1e-6);
   });
 
+  it('with a name in the sheet is said as its number, and "at least" keeps the name', () => {
+    const { params = [] } = open(['L_in']);
+    const { sheet, design } = split(
+      open(['L_in'], {
+        params: [...params, { name: 'A_t', owner: 'spec', value: 24, unit: 'V/V' }],
+        checks: [],
+        required: { A0: 'A_t' },
+      }),
+    );
+    const result = run(readSheet(sheet, design).lines!);
+    const [reason] = verdictReason(result.verdict!, result.items).map(lineText);
+    expect(reason).toBe("A found L comes in steps, so A0 can't be exactly 24.");
+    const change = requireAtLeast({ sheet, design }, targetsBetweenLengths(result)[0].name);
+    expect('pair' in change && change.pair.sheet).toMatchObject({
+      params: expect.arrayContaining([expect.objectContaining({ name: 'A_t' })]) as unknown,
+      checks: [{ kind: 'critical', lhs: 'A0', op: '>=', rhs: 'A_t' }],
+    });
+    expect('pair' in change && change.pair.sheet.required).toBeUndefined();
+    expect('pair' in change && change.pair.design.values).toHaveProperty('A_t', 24);
+  });
+
   it('that no length reaches keeps the reason that a longer one is needed', () => {
     const result = run(linesOf(exactly(1000)));
     expect(targetsBetweenLengths(result)).toEqual([]);

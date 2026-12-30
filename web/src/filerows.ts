@@ -1338,7 +1338,7 @@ function corrections(
   for (const { name, value, text } of unmet) {
     const path = sheetFile.fieldPath(pair.sheet, name);
     const view = path && fields.at(path);
-    if (!view || at(file, path) !== value) continue;
+    if (!view || at(file, valueOf(file, path) ?? path) !== value) continue;
     // The row of a transistor has its name already.
     const isOwn = path[0] === 'transistors';
     add(itemFor(file, view), {
