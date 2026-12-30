@@ -170,6 +170,30 @@ describe('a statement that is one too many', () => {
     expect(conflict.slice(0, 2).sort()).toEqual(['transistors/ldr/W', 'transistors/ldr/gm_id']);
   });
 
+  it('is a quantity that follows from two others by its definition, also from names and equations', () => {
+    const value = (name: string, by: object): object => ({ name, owner: 'choice', ...by });
+    const one = (states: object, required = {}): object => ({
+      formatVersion: 3,
+      title: 'one transistor',
+      params: [
+        ...[value('L_1', { unit: 'm', value: FIND }), value('g_o', { unit: 'S', value: 2e-6 })],
+        value('gain', { unit: 'V/V', value: 100 }),
+      ],
+      equations: [{ name: 'g_m', expr: 'gain*g_o', unit: 'S' }],
+      transistors: [{ ...wired('M1', 'n', 'd g gnd gnd'), L: 'L_1', ...states }],
+      imposed: { d: 0.9, g: FIND },
+      required,
+    });
+    const said = (file: object): string[][] => countOf(file).tooMany.map((x) => x.sort());
+    const all = ['gds', 'gm', 'gm_gds'].map((q) => `transistors/M1/${q}`);
+    expect(said(one({ gm: 2e-4, gds: 2e-6, gm_gds: 100 }))).toEqual([all]);
+    expect(said(one({ gm: 'g_m', gds: 'g_o', gm_gds: 'gain' }))).toEqual([all]);
+    expect(said(one({ gm: 2e-4, gds: 2e-6 }, { 'M1.gm_gds': 100 }))).toEqual([all]);
+    // The gm/ID has no part in it.
+    expect(said(one({ gm: 2e-4, gds: 2e-6, gm_gds: 100, gm_id: 10 }))).toContainEqual(all);
+    expect(countOf(one({ gm: 2e-4, id: 2e-5, gm_gds: 60 }))).toEqual(RIGHT);
+  });
+
   it('is a typed current first, and the statement that changed last before any other', () => {
     const file = withKeys(ota, 'transistors', 'in', { id: 1e-5 });
     expect(countOf(file).tooMany.map(([first]) => first)).toEqual(['transistors/in/id']);

@@ -1341,8 +1341,12 @@ describe('sizeDevice where gm/ID hardly sets W', () => {
     expect(sizeDevice({ table: leaky, L: short, id, gm_id: top }).warnings).toEqual([
       'At gm/ID 28.8, several widths fit. Set W and ID instead.',
     ]);
-    const folded = sizeDevice({ table: foldedDemo(), L, id, gm_id: 22.2 });
-    expect([folded.warnings, folded.others.length]).toEqual([[], 2]);
+    // The result names the other two, at each of the three.
+    const query = { table: foldedDemo(), L, id, gm_id: 22.2 };
+    const folded = sizeDevice(query);
+    expect(folded.others).toHaveLength(2);
+    for (const near of [folded.vgs, ...folded.others])
+      expect(sizeDevice({ ...query, near }).warnings).toEqual([]);
   });
 });
 

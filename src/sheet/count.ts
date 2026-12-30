@@ -36,12 +36,13 @@ import {
   type Undefined,
 } from './relations';
 import { flatCircuit, openSwitchesAt, wireAt, type FlatUnknown } from './flat';
+import { independentOf } from '../derive';
 import { oneTerminalNodes } from './nodes';
 import { withPointsRead } from './circuit';
 import { decomposeGraph, reach } from './graph';
 import { partsOf, type Level, type SheetNames, type TableNames } from './meaning';
 import { SheetTree } from './structure';
-import { PATH_SEP, isMadeName, isNeeded } from './types';
+import { PATH_SEP, SIZING_QUANTITIES, isMadeName, isNeeded } from './types';
 import { nodeId } from './voltages';
 
 export type { StatementPlace } from './relations';
@@ -123,6 +124,51 @@ export interface CountOptions {
 export const countStatements = (sheet: LinedSheet, options?: CountOptions): StatementCount =>
   countOf(sheet, options).count;
 
+/** The values that follow from the typed numbers alone. */
+function knownIn({ fixed, algebra, absent }: Relations): ReadonlySet<string> {
+  const known = new Set(fixed.keys());
+  for (let size = -1; size < known.size;) {
+    size = known.size;
+    for (const { id, reads } of algebra)
+      if (!absent.has(id) && reads.every((x) => x === id || known.has(x))) known.add(id);
+  }
+  return known;
+}
+
+/** Each quantity of a transistor that follows from other ones of it by a definition, with these. A transistor with a gm
+ *  and a gds has their ratio too, so a stated gm/gds sets nothing more on it. */
+function definedTwice(all: Relations, statements: readonly Relation[]): Relation[][] {
+  const known = knownIn(all);
+  const stated = new Map<string, Map<string, Relation>>();
+  for (const r of statements) {
+    const { kind, path, name } = partsOf(statedBy(r) ?? '');
+    if (kind !== 'device' || !SIZING_QUANTITIES.includes(name)) continue;
+    if (!r.reads.every((id) => id === statedBy(r) || known.has(id))) continue;
+    stated.set(path, (stated.get(path) ?? new Map()).set(name, r));
+  }
+  return [...stated.values()].flatMap((of) => {
+    const own = independentOf([...of.keys()], AXES);
+    const follows = (q: string, from: readonly string[]): boolean =>
+      !independentOf([...from, q], AXES).includes(q);
+    return [...of].flatMap(([q, r]) => {
+      if (own.includes(q)) return [];
+      const behind = own.filter(
+        (x) =>
+          !follows(
+            q,
+            own.filter((other) => other !== x),
+          ),
+      );
+      return [[r, ...behind.map((x) => of.get(x)!)]];
+    });
+  });
+}
+const AXES = ['l', 'vds', 'vsb'];
+
+/** The unknown that a statement is about. */
+const statedBy = ({ at, said, reads }: Relation): string | undefined =>
+  at?.list === 'required' ? said?.[0].binds[said[0].expr.trim()] : reads[0];
+
 /** The count, and what waits for each thing in it that the designer still has to do. */
 function countOf(
   sheet: LinedSheet,
@@ -132,7 +178,9 @@ function countOf(
   const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
   // A statement that only repeats the laws of the circuit sets nothing, so it goes before any other.
   const isRead = ({ id }: Relation): boolean => !all.unread.has(id);
-  const conflicts = repeatsOf(all).filter((conflict) => conflict.every(isRead));
+  const conflicts = [...repeatsOf(all), ...definedTwice(all, statements)].filter((conflict) =>
+    conflict.every(isRead),
+  );
   // Kirchhoff's current law gives the voltage of each of these nodes, so there is nothing to find.
   for (const [w, at] of all.toFind) {
     const balance = all.laws.find((r) => r.node === w);

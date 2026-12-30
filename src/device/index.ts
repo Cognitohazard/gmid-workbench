@@ -262,13 +262,17 @@ const STEEPEST_WIDTH = 15;
 
 /** What a device sized from its gm/ID says where gm/ID hardly sets W, as deep in weak inversion.
  *  `point` is its operating point at any width: the slope of the current density against gm/ID, on
- *  logarithms, follows from the slope of gm along vgs. */
-function steepNote(gmId: number, { gm, id, dgm }: Record<string, number>): string | undefined {
+ *  logarithms, follows from the slope of gm along vgs. With `hasOthers`, the result names the other widths that fit. */
+function steepNote(
+  gmId: number,
+  { gm, id, dgm }: Record<string, number>,
+  hasOthers: boolean,
+): string | undefined {
   const inverse = 1 - (dgm * id) / gm ** 2;
   const at = `At gm/ID ${Number(gmId.toPrecision(3))}`;
   const fix = 'Set W and ID instead.';
   // gm/ID turns back here, so there is no slope to tell.
-  if (inverse <= 0) return `${at}, several widths fit. ${fix}`;
+  if (inverse <= 0) return hasOthers ? undefined : `${at}, several widths fit. ${fix}`;
   const percent = 1 / inverse;
   return percent > STEEPEST_WIDTH
     ? `${at}, 1${UNIT_SPACE}% more gm/ID makes W ` +
@@ -413,7 +417,8 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   const isByGmId =
     given.has('gm_id') || given.has('vstar') || (gmStated !== undefined && given.has('id'));
   const past = isByGmId ? pastTurnNote(q.table, L, vgs, gm_id) : undefined;
-  const steep = !past && isByGmId && !given.has('W') ? steepNote(gm_id, point) : undefined;
+  const steep =
+    !past && isByGmId && !given.has('W') ? steepNote(gm_id, point, others.length > 0) : undefined;
   const note = past ?? steep;
   if (note) warnings.push(note);
   const id_w = point.id / Wchar; // current per unit width [A/m], width-invariant

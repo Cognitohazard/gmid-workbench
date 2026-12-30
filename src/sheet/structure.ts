@@ -660,9 +660,10 @@ function openOf(
     const label = place.name;
     const voltage = voltageIn(form, ids);
     const said_ = voltage && saidOf(voltage, [left, right], ids);
-    const current = [x, y].findIndex((s, i) =>
-      /^d:.*id$/.test([left, right][i].binds[s.expr.trim()]),
-    );
+    const current = [x, y].findIndex((s, i) => {
+      const { kind, name } = partsOf([left, right][i].binds[s.expr.trim()] ?? '');
+      return kind === 'device' && name === 'id';
+    });
     if (voltage && said_) {
       const { a, b: low, form } = voltage;
       const kind = low === REF ? STATEMENT_KINDS.anchor : STATEMENT_KINDS.element;

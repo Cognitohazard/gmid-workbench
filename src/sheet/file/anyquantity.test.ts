@@ -66,17 +66,14 @@ describe('a transistor with a typed width and one more quantity', () => {
     expect(values[`M1__${q}`] / stated).toBeCloseTo(1, 5);
   });
 
-  it.each(['gm', 'gds', 'gm_gds', 'vgs'] as const)(
-    'finds the drain voltage from its width, its current and %s',
-    (q) => {
-      const stated = at[`M1__${q}`];
-      const { values, verdict } = run({ imposed: { d: 'VD' }, params: [VD] as never }, [
-        line('M1', { d: 'd', W, id: I, [q]: stated }),
-      ]);
-      expect(verdict!.verdict).toBe('compliant');
-      expect(values[`M1__${q}`] / stated).toBeCloseTo(1, 5);
-    },
-  );
+  it.each(kinds)('finds the drain voltage from its width, its current and %s', (q) => {
+    const stated = at[`M1__${q}`];
+    const { values, verdict } = run({ imposed: { d: 'VD' }, params: [VD] as never }, [
+      line('M1', { d: 'd', W, id: I, [q]: stated }),
+    ]);
+    expect(verdict!.verdict).toBe('compliant');
+    expect(values[`M1__${q}`] / stated).toBeCloseTo(1, 5);
+  });
 
   it.each(kinds)('gives its current where nothing else does, from %s', (q) => {
     const { values, verdict } = run({ imposed: { d: 0.7 } }, [
