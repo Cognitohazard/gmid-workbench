@@ -438,7 +438,7 @@ describe('the search', () => {
     // to be labelled as read at the point where the search stands.
     expect(c.cause).toBe(
       "The search stopped at its limit of 20 evaluations. With the sheet's own choices, gain fails: " +
-        '31.71\u00a0dB\u00a0/\u00a046.02\u00a0dB\u00a0\u221281\u00a0%. Raise its limit in the solver settings.',
+        '31.71\u00a0dB\u00a0/\u00a046.02\u00a0dB\u00a0\u221281\u00a0%. Raise picker evaluations per sheet in Settings.',
     );
   });
 
@@ -513,7 +513,7 @@ describe('the search', () => {
     expect(withClock.budgetExhausted).toBe(true);
     expect(withClock.limit).toBe('time');
     expect(withClock.cause).toMatch(
-      /^The search stopped at its time limit of 60\u00a0ms\. .*, offset fails: [\d.]+\u00a0mV\u00a0\/\u00a010\u00a0mV\u00a0/,
+      /^The search stopped at its time limit of 60\u00a0ms\. .*, offset fails: [\d.]+\u00a0mV\u00a0\/\u00a010\u00a0mV\u00a0.* Raise picker time per sheet in Settings\.$/,
     );
     // Not "cannot close": the same sheet and the same spec close when the clock is not the
     // thing bounding the search.
@@ -712,8 +712,8 @@ describe('the search', () => {
       expect(c).toMatchObject({ verdict: 'did-not-close', limit: 'evaluations' });
       expect(c.cause).toBe(
         'The search stopped at its limit of 3 evaluations. At share\u00a0=\u00a00.8, ' +
-          'gbw-spec fails: 8\u00a0MHz\u00a0/\u00a09\u00a0MHz\u00a0\u221211\u00a0%. Raise its limit in the ' +
-          'solver settings.',
+          'gbw-spec fails: 8\u00a0MHz\u00a0/\u00a09\u00a0MHz\u00a0\u221211\u00a0%. Raise picker evaluations ' +
+          'per sheet in Settings.',
       );
     });
   });

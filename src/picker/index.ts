@@ -960,14 +960,14 @@ interface Stopped {
   fix: string;
 }
 
-/** The stop at a limit of the search, with the limit that ended it. */
+/** The stop at a limit of the search, with the limit that ended it. The fix names the limit as Settings does. */
 const limitStop = (meter: Meter): Stopped => ({
   why: `The search stopped at its ${
     meter.limit === 'time'
       ? `time limit of ${meter.msBudget}${UNIT_SPACE}ms`
       : `limit of ${meter.evalBudget} evaluations`
   }.`,
-  fix: 'Raise its limit in the solver settings.',
+  fix: `Raise picker ${meter.limit === 'time' ? 'time' : 'evaluations'} per sheet in Settings.`,
 });
 
 /**
