@@ -18,7 +18,9 @@ vi.mock('./together', async (original) => {
   const valuesTogether: typeof real.valuesTogether = (...a) => {
     tried.lengths++;
     const found = real.valuesTogether(...a);
-    return tried.isGivenUp && 'points' in found ? { ...found, isAll: false } : found;
+    return tried.isGivenUp && 'points' in found
+      ? { ...found, isAll: false, isAllButJumps: false }
+      : found;
   };
   return { ...real, valuesTogether } satisfies typeof Together;
 });
