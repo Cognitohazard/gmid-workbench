@@ -43,17 +43,31 @@ export interface SumLink {
   readonly restHtml?: string;
 }
 
+/** A name with words about it in grey, as the head of a list has them. */
+export interface SumName {
+  readonly html: string;
+  readonly wordsHtml: string;
+}
+
 /** A list with a head and one row for each part. Every text is safe HTML. */
 export interface SumList {
   /** What the list is about, in its head: a name, words about it, and its number. */
   readonly nameHtml: string;
   readonly wordsHtml?: string;
   readonly totalHtml?: string;
-  /** The equation that gave the number, as an expression that Equation.svelte draws. */
-  readonly equation?: string;
+  /** What the list comes down to, as a sentence. */
+  readonly sentenceHtml?: string;
+  /** The equations behind the number, as expressions that Equation.svelte draws. */
+  readonly equations?: readonly string[];
   readonly columns: readonly SumColumn[];
+  /** What each column says, where its numbers do not say it themselves. */
+  readonly headsHtml?: readonly string[];
   /** One cell for each column. */
-  readonly rows: readonly (readonly (string | SumLink)[])[];
+  readonly rows: readonly (readonly (string | SumLink | SumName)[])[];
+  /** The places of the rows that divide the row above them further. */
+  readonly under?: ReadonlySet<number>;
+  /** The rows are still being calculated. */
+  readonly isWaiting?: true;
   /** Sentences under the rows. What a number marked ≈ rests on has the colour of the mark. */
   readonly notes: readonly { readonly html: string; readonly isNear?: true }[];
   readonly link?: SumLink;
@@ -103,7 +117,7 @@ export function calculatedList(c: CalculatedValue, head: ListHead, words: ListWo
   const equation = equationOf(c);
   return {
     ...own,
-    ...(equation === undefined ? {} : { equation: joined(ownName(equation)) }),
+    ...(equation === undefined ? {} : { equations: [joined(ownName(equation))] }),
     columns: hasWords ? ['name', 'words', 'number'] : ['name', 'number'],
     rows: hasWords ? rows : rows.map(([name, , number]) => [name, number]),
     notes: [

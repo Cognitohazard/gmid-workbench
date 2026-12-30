@@ -1,10 +1,11 @@
 // What the Sensitivity tab gives of the design on a sheet panel: how far each requirement and each
-// result moves with each choice, the feasible range of each choice, and how each result leans
+// result moves with each choice and why, the feasible range of each choice, and how each result leans
 // on each device property.
 //
 // The changes are calculated when the tab opens or when a transistor is clicked in the view
-// Voltages, and the device properties when their table opens. The designer asks for the feasible ranges
-// (rangeQueue), for every choice or for one. The Sweep tab shows the range of the swept choice without that.
+// Voltages, the reason of a change when its list opens, and the device properties when their table opens.
+// The designer asks for the feasible ranges (rangeQueue), for every choice or for one. The Sweep tab shows
+// the range of the swept choice without that.
 //
 // An edit makes everything here out of date. The changes stay on the screen, marked, until the
 // new ones are there. The ranges go at once.
@@ -15,7 +16,9 @@ import type {
   FeasibleRange,
   LinedSheet,
   PropertySensitivities,
+  ReasonAsked,
   SearchedRange,
+  SheetReason,
   SheetSensitivity,
 } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
@@ -45,6 +48,10 @@ export interface ChoiceHost extends RangeQueue<FeasibleRange> {
   readonly rows: readonly SheetSensitivity[] | undefined;
   /** Whether `rows` are of the sheet before its last change. */
   readonly outdated: boolean;
+  /** Ask why one of these changes is what it is, or withdraw the question. */
+  explain(asked: ReasonAsked | undefined): void;
+  /** The answer: undefined until it is there, and null where there is none. */
+  readonly reason: SheetReason | null | undefined;
   /** Where the range of each choice is looked for (searchedRanges). Undefined until it is known. */
   readonly searched: ReadonlyMap<string, SearchedRange | undefined> | undefined;
   /** Whether the design on the screen is borderline. */
@@ -68,6 +75,8 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
   let changes = $state.raw<About<readonly SheetSensitivity[]>>();
   let places = $state.raw<About<ReadonlyMap<string, SearchedRange | undefined>>>();
   let view = $state.raw<About<PropertySensitivities>>();
+  let asked = $state.raw<ReasonAsked>();
+  let reason = $state.raw<About<{ to: ReasonAsked; is: SheetReason | null }>>();
   let propertiesOpen = $state(false);
   const ranges = rangeQueue({
     kind: 'feasible',
@@ -94,7 +103,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     return <T>(value: T): About<T> => ({ to, sheet, value });
   };
 
-  const withdraw = (kind: 'sens' | 'searched' | 'props'): void => {
+  const withdraw = (kind: 'sens' | 'reason' | 'searched' | 'props'): void => {
     evaluator.cancel(kind);
     answered(kind);
   };
@@ -119,6 +128,31 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
         changes = about(rows ?? []);
       },
       (e) => failed('sens', e),
+    );
+  });
+  $effect(() => {
+    const to = o.open() ? question : undefined;
+    const number = asked;
+    if (!to || !number) return withdraw('reason');
+    const { bench, primary, job } = to;
+    const about = answerTo(to);
+    const answer = (is: SheetReason | null): void => {
+      reason = about({ to: number, is });
+    };
+    evaluator.request<'reason'>(
+      {
+        ...{ kind: 'reason', doc: job.doc, at: job.base ?? job.keys[0] },
+        ...{ asked: number, settings: job.settings },
+      },
+      { bench, primary },
+      (is) => {
+        answered('reason');
+        answer(is);
+      },
+      (e) => {
+        failed('reason', e);
+        answer(null);
+      },
     );
   });
   $effect(() => {
@@ -160,6 +194,11 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     },
     get outdated() {
       return now(changes) === undefined;
+    },
+    explain: (number) => (asked = number),
+    get reason() {
+      const known = now(reason);
+      return known && known.to === asked ? known.is : undefined;
     },
     get searched() {
       return ofSheet(places);

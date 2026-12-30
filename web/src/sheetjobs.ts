@@ -19,6 +19,7 @@ import {
   searchedRanges,
   searchLength,
   sameCondition,
+  sheetReason,
   sheetSensitivities,
   sweepAtCondition,
   sweepSheet,
@@ -42,7 +43,9 @@ import {
   type LinedSheet,
   type PointTableErrors,
   type ReadBetween,
+  type ReasonAsked,
   type Settings,
+  type SheetReason,
   type SheetSensitivity,
   type SweepEnds,
   type SearchedRange,
@@ -126,6 +129,14 @@ export type SheetJob =
       check?: string;
       settings: Settings;
     }
+  | {
+      kind: 'reason';
+      doc: LinedSheet;
+      at: ConditionKey;
+      /** The number of the job `sens` that is asked about. */
+      asked: ReasonAsked;
+      settings: Settings;
+    }
   | { kind: 'props'; doc: LinedSheet; at: ConditionKey; settings: Settings }
   | {
       kind: 'errors';
@@ -165,6 +176,7 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'errordevice':
       return job.base ? [job.at, job.base] : [job.at];
     case 'sens':
+    case 'reason':
     case 'props':
       return [job.at];
   }
@@ -181,6 +193,7 @@ export interface JobResults {
   place: ConditionRun[];
   sweep: ConditionSweep | null;
   sens: SheetSensitivity[] | null;
+  reason: SheetReason | null;
   props: PropertySensitivities | null;
   errors: PointTableErrors[];
   errordevice: ReadBetween | undefined;
@@ -285,6 +298,18 @@ export function runJob(
             ...(job.check !== undefined ? { check: job.check } : {}),
           })
         : null;
+    }
+    case 'reason': {
+      const here = at(job.at);
+      const lengths = nextLengths(job.doc, primary, job.at, deviceOf);
+      return (
+        (here &&
+          sheetReason(job.doc, here.table, here.resolve, job.asked, {
+            settings,
+            nextLengths: lengths,
+          })) ??
+        null
+      );
     }
     case 'props': {
       const here = at(job.at);
