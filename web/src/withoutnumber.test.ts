@@ -1,9 +1,10 @@
 // The names of the values without a number, on the demo table.
 
-import { evaluateSheet } from '@gmid/mostab-core';
+import { evaluateSheet, sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../../src/demo';
 import type { FileSheet } from '../../src/sheet/file';
+import { ota } from '../../src/sheet/file/circuits.fixtures';
 import { linesOfFile, sought } from '../../src/sheet/file/file.fixtures';
 import { namesWithoutNumber } from './withoutnumber';
 
@@ -52,5 +53,15 @@ describe('the names of what has no number', () => {
 
   it('are each value, a block as a whole, and a transistor with the numbers that it lacks', () => {
     expect(namesFor('500')).toEqual(['x', 'y', 'reads', 'M1.W', 'M1.id']);
+  });
+
+  it('are the nodes that wait, and not a voltage that the circuit cannot take', () => {
+    // M3 needs a higher V_GS than the supply gives, so V(x) is below 0 V and still has a number.
+    const imposed = { vdd: 0.6, inp: 0.9, inn: 0.9, vb: 'find' };
+    const result = evaluateSheet(linesOfFile(ota({ imposed })), table);
+    expect(sheetFile.numberAt(result, 'V(x)')).toBeLessThan(0);
+    expect(result.items?.some((i) => i.name === 'V(vb)')).toBe(false);
+    const names = ['V(tail)', 'V(out)', 'M1', 'M2', 'M3.W', 'M3.id', 'M4', 'M5', 'V(vb)'];
+    expect(namesWithoutNumber(result)).toEqual(names);
   });
 });
