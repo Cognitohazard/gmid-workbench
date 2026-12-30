@@ -255,33 +255,44 @@ describe('a range that is typed for an input', () => {
   });
 
   describe('where the sheet does not say what the voltage of the node is', () => {
-    /** The gate of M2 as a node to find, as a node that only the design has, and as one that has to be a choice. */
-    const ways = [{ imposed: { cas: 'find' } }, {}, { required: { 'V(cas)': 'V_cas' } }] as const;
-    const files = (range: { min?: number; max?: number }, supply: unknown = 0.9) =>
-      ways.map((way): [FileSheet, FileDesign] => {
+    /** The gate of M2 as a node that the sheet lists, as a node that only the design has, and as one that has to be a
+     *  choice, in the two directions that such a requirement can be written in. */
+    const ways = [
+      { lists: true },
+      {},
+      { required: { 'V(cas)': 'V_cas' } },
+      { required: { V_cas: 'V(cas)' } },
+    ] as { lists?: true; required?: FileSheet['required'] }[];
+    const files = (gate: unknown, others: object = {}) =>
+      ways.map(({ lists, ...way }): [FileSheet, FileDesign] => {
         const named = 'required' in way;
+        const cas = typeof gate === 'number' ? null : 'find';
         const sheet = {
           ...{ formatVersion: 3, title: 'cascode', ports: ['cas'], ...VDD, required: {}, ...way },
           ...(named && { params: [{ name: 'V_cas', owner: 'choice', unit: 'V' }] }),
-          imposed: { vdd: null, in: 'find', ...('imposed' in way && way.imposed) },
+          imposed: { vdd: null, in: 'find', ...(lists && { cas }) },
           transistors: [wired('M1', 'n', 'x in gnd gnd'), wired('M2', 'n', 'out cas x gnd')],
           elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'] }],
         } as FileSheet;
         const values = {
-          ...{ 'V(vdd)': supply, 'V(x)': 0.3, 'M1.id': 2e-5, 'R1.value': 1e4 },
+          ...{ 'V(vdd)': 0.9, 'M1.id': 2e-5, 'R1.value': 1e4 },
           ...{ 'M1.L': 5e-7, 'M1.W': 1e-5, 'M2.L': 5e-7, 'M2.W': 1e-6 },
-          [named ? 'V_cas' : 'V(cas)']: { value: 'find', range },
+          [named ? 'V_cas' : 'V(cas)']: gate,
+          ...others,
         };
         return [sheet, { formatVersion: 3, title: 'one', sheet: 'cascode', values } as FileDesign];
       });
 
+    const found = (range: { min?: number; max?: number }, others?: object) =>
+      files({ value: 'find', range }, { 'V(x)': 0.3, ...others });
+
     it('takes the place of the supply too', () => {
-      for (const of of files({ max: 1.5 })) {
+      for (const of of found({ max: 1.5 })) {
         const res = run(...of);
         expect(verdictOf(res)).toBe('compliant');
         expect(res.inputs?.find(({ node }) => node === 'cas')?.limit.max).toEqual({ volts: 1.5 });
       }
-      for (const of of files({ max: 0.95 }))
+      for (const of of found({ max: 0.95 }))
         expect(reason(run(...of)).replace('V_cas', 'V(cas)')).toBe(
           'V(cas) = M2.vgs + V(x) = 0.98 V, but its range ends at 0.95 V.',
         );
@@ -291,7 +302,7 @@ describe('a range that is typed for an input', () => {
       const device = rough('dev');
       const supply = { value: 1.05, operatingRange: { min: 0.95, max: 1.2 } };
       const at = (range: { max: number }) =>
-        files(range, supply).map(([sheet, design]) => {
+        found(range, { 'V(vdd)': supply }).map(([sheet, design]) => {
           const lines = linesOfFile(sheet, design);
           const [{ result }] = runConditions(lines, device, device.keys, () => device);
           return [result!, ...result!.rangeEnds!].map(({ verdict }) => verdict?.verdict);
@@ -302,6 +313,14 @@ describe('a range that is typed for an input', () => {
         expect(new Set(verdicts)).toEqual(new Set(['borderline']));
       for (const verdicts of at({ max: 0.6 }))
         expect(new Set(verdicts)).toEqual(new Set(['non-compliant']));
+    });
+
+    it('sets no limit to a voltage that the design types', () => {
+      for (const of of files(1.1)) {
+        const res = run(...of);
+        expect(verdictOf(res)).toBe('compliant');
+        expect(res.inputs?.map(({ node }) => node)).toEqual(['in']);
+      }
     });
   });
 });
