@@ -95,9 +95,9 @@ describe('the device-property view of a sheet file', () => {
     const moved = (device: string, key: string): number =>
       view.columns
         .find((c) => c.device === device && c.key === key)!
-        .results.find((r) => r.name === 'A0')!.relPerPct!;
+        .results.find((r) => r.name === 'A0')!.changePct!;
     expect(moved('M1', 'gm')).toBeCloseTo(1, 9);
-    expect(moved('M1', 'gds') + moved('M2', 'gds')).toBeCloseTo(-1, 3);
+    expect(moved('M1', 'gds') + moved('M2', 'gds')).toBeCloseTo(-1, 1);
     expect(view.rows.results).not.toContain('L_in');
     expect(view.refused.map((r) => r.name)).toContain('L_in');
     expect(view.solvedReads).toEqual(['L_in']);

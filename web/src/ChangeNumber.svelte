@@ -3,12 +3,14 @@
   // what moves the result (Sensitivity.svelte holds the list).
   import type { ReasonAsked } from '@gmid/mostab-core';
   import { reasonKey } from './reasonlist';
-  import { moveInRow } from './rowkeys';
+  import { moveInTable } from './rowkeys';
 
   let {
     text,
     asked,
     label,
+    line,
+    column,
     isMarked = false,
     isNext = false,
   }: {
@@ -16,6 +18,9 @@
     asked: ReasonAsked;
     /** The number in words, for a screen reader. */
     label: string;
+    /** Its line and its column in the table, for the arrow keys. */
+    line: string;
+    column: string;
     /** Whether a line under it shows at rest that it opens a list. */
     isMarked?: boolean;
     /** Whether the Tab key goes to another number of its row. */
@@ -28,10 +33,12 @@
   class:marked={isMarked}
   data-number
   data-list-of={reasonKey(asked)}
+  data-line={line}
+  data-column={column}
   aria-label={label}
   aria-expanded="false"
   tabindex={isNext ? -1 : undefined}
-  onkeydown={(e) => moveInRow(e, 'tr')}>{text}</button
+  onkeydown={moveInTable}>{text}</button
 >
 
 <style>

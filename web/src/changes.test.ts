@@ -1,7 +1,17 @@
 // The two groups of choices in the Sensitivity tab, and the text of a change in each.
 
 import { describe, expect, it } from 'vitest';
-import { changeIn, inGroups, nextText, percentsText, percentText, shareText } from './changes';
+import type { SheetSensitivity } from '@gmid/mostab-core';
+import {
+  changeIn,
+  checkIn,
+  inGroups,
+  percentsText,
+  percentText,
+  shareText,
+  spokenChange,
+  stepOf,
+} from './changes';
 import { withSpaces } from './filevalues.fixtures';
 
 describe('the groups of choices', () => {
@@ -19,18 +29,35 @@ describe('the groups of choices', () => {
 
 describe('the change of a result', () => {
   it('has two decimals for 1 %, and one at the next length', () => {
-    expect(changeIn({ relPerPct: 0.158 }, 'step')).toEqual({ text: '+0.16', size: 0.158 });
+    expect(changeIn({ changePct: 0.158 }, 'step')).toEqual({ text: '+0.16', size: 0.158 });
     expect(changeIn({ changePct: -15.25 }, 'length')?.text).toBe('−15.3');
   });
 
   it('has the size 0 where its text reads zero, so it stands last', () => {
-    expect(changeIn({ relPerPct: 0.004 }, 'step')).toEqual({ text: '0.00', size: 0 });
+    expect(changeIn({ changePct: 0.004 }, 'step')).toEqual({ text: '0.00', size: 0 });
     expect(changeIn({ changePct: -0.04 }, 'length')).toEqual({ text: '0.0', size: 0 });
   });
 
-  it('is absent where the row has none of its kind', () => {
+  it('is absent where the side has none', () => {
     expect(changeIn(undefined, 'step')).toBeUndefined();
-    expect(changeIn({ relPerPct: 1 }, 'length')).toBeUndefined();
+    expect(changeIn({}, 'length')).toBeUndefined();
+  });
+
+  it('is read out with its side', () => {
+    const change = { text: '−1.33', size: 1.33 };
+    const spoken = (step: string, kind: 'step' | 'length') =>
+      withSpaces(spokenChange('gain', change, 'L of ld', { side: 'less', kind, step }));
+    expect(spoken('−1 %', 'step')).toBe('gain −1.33 % for 1 % less of L of ld');
+    expect(spoken('560 nm', 'length')).toBe('gain −1.33 % for L of ld at 560 nm');
+  });
+
+  it('is the one at the worst point of a requirement, where it has one', () => {
+    const [here, there] = [{ id: 'gain' }, { id: 'gain' }];
+    const row = (pointChecks: unknown[]) =>
+      ({ checks: [here], pointChecks }) as unknown as SheetSensitivity;
+    expect(checkIn(row([there]), 'gain')).toBe(there);
+    expect(checkIn(row([]), 'gain')).toBe(here);
+    expect(checkIn(undefined, 'gain')).toBeUndefined();
   });
 });
 
@@ -52,11 +79,26 @@ describe('the list of a change', () => {
   });
 });
 
-describe('the next length', () => {
-  it('is a length, or the reason that none follows', () => {
-    expect(withSpaces(nextText(1.4e-6))).toBe('1.4 µm');
-    expect((['table', 'range', 'apart'] as const).map(nextText)).toEqual([
-      ...['longest in the table', 'end of your range', 'longest shared length'],
+describe('the step of a choice', () => {
+  const row = (more: unknown, less: unknown) =>
+    ({ more: { to: more }, less: { to: less } }) as SheetSensitivity;
+  const textsOf = (of: SheetSensitivity | undefined, kind: 'step' | 'length') =>
+    (['more', 'less'] as const).map((side) => withSpaces(stepOf(of, side, kind).text));
+
+  it('is 1 % up and down, or the length on each side', () => {
+    expect(textsOf(row(1.01, 0.99), 'step')).toEqual(['+1 %', '−1 %']);
+    expect(textsOf(row(1.4e-6, 7e-7), 'length')).toEqual(['1.4 µm', '700 nm']);
+    expect(textsOf(undefined, 'step')).toEqual(['+1 %', '−1 %']);
+    expect(textsOf(undefined, 'length')).toEqual(['', '']);
+  });
+
+  it('is the reason on a side that has none', () => {
+    const atEnds = row('table', 'range');
+    expect(textsOf(atEnds, 'length')).toEqual(['longest in the table', 'end of your range']);
+    expect(textsOf(row('range', 0.99), 'step')).toEqual(['end of your range', '−1 %']);
+    expect(textsOf(row('apart', 'apart'), 'length')).toEqual([
+      ...['longest shared length', 'shortest shared length'],
     ]);
+    expect(stepOf(atEnds, 'more', 'length').isNone).toBe(true);
   });
 });

@@ -38,7 +38,7 @@ import {
 } from './index';
 import { ueffAt, demoCsvWith, importOne, withUeff } from '../import/passthrough.fixtures';
 import type { DeviceTable } from '../types';
-import type { SheetResult, TreeReports } from './types';
+import type { SheetResult, SheetSensitivity, TreeReports } from './types';
 import type { FileBlock, FileCheck, FileElement, FileParam, FileSheet } from './file';
 import { readSheet } from './file';
 import { wired } from './file/circuits.fixtures';
@@ -3735,8 +3735,8 @@ describe('limitingCheck — the check closest to breaking', () => {
   });
 });
 
-describe('sheetSensitivities — which choice moves which margin', () => {
-  /** margin = 2a - rhs, so d(margin)/da is exactly 2 and a difference scheme must reproduce it. */
+describe('how a margin moves with each choice', () => {
+  /** The margin is 2a - rhs, so it moves by exactly twice the step of a. */
   const linear = (over: object = {}, rhs = 1, extra: Partial<FileSheet> = {}): FileSheet => ({
     formatVersion: 3,
     title: 'lin',
@@ -3746,113 +3746,109 @@ describe('sheetSensitivities — which choice moves which margin', () => {
   });
   const slopes = (file: FileSheet) => sheetSensitivities(linesOfFile(file));
 
-  it('reproduces an analytic slope exactly', () => {
+  /** The change on each side, of the first requirement of the first choice. */
+  const deltasOf = (
+    [row]: SheetSensitivity[],
+    list: 'checks' | 'pointChecks' = 'checks',
+  ): number[] => {
+    const [{ more, less }] = row[list];
+    return [more.delta, less.delta];
+  };
+
+  it('gives the change of a margin for 1 % more and for 1 % less', () => {
     const s = slopes(linear());
     expect(s).toHaveLength(1);
-    expect(s[0].param).toBe('a');
-    expect(s[0].step).toBeCloseTo(0.01, 12); // 1% of the value
+    expect(s[0]).toMatchObject({ param: 'a', more: { to: 1.01 }, less: { to: 0.99 } });
     expect(s[0].error).toBeUndefined();
-    const r = s[0].checks[0];
-    expect(r.id).toBe('r');
-    expect(r.baseStatus).toBe('pass');
+    const [r] = s[0].checks;
+    expect(r).toMatchObject({ id: 'r', baseStatus: 'pass' });
     expect(r.baseMargin).toBeCloseTo(1, 12);
-    expect(r.dMarginPerUnit).toBeCloseTo(2, 9);
-    expect(r.deltaPlus).toBeCloseTo(0.02, 9);
-    expect(r.deltaMinus).toBeCloseTo(-0.02, 9);
+    const [more, less] = deltasOf(s);
+    expect(more).toBeCloseTo(0.02, 9);
+    expect(less).toBeCloseTo(-0.02, 9);
   });
 
-  it('treats a FAILING hard check as an ordinary point — that is where direction is wanted', () => {
+  it('gives it for a requirement that fails too', () => {
     const s = slopes(linear({}, 100));
-    expect(s[0].error).toBeUndefined();
     expect(s[0].checks[0].baseStatus).toBe('fail');
     expect(s[0].checks[0].baseMargin).toBeCloseTo(-98, 9);
-    expect(s[0].checks[0].dMarginPerUnit).toBeCloseTo(2, 9);
+    expect(deltasOf(s)[0]).toBeCloseTo(0.02, 9);
   });
 
-  it('switches to a one-sided difference for a choice sitting on its bound', () => {
-    const s = slopes(linear({ value: 0.5, range: { min: 0.5, max: 10 } }));
-    expect(s[0].step).toBeCloseTo(0.005, 12);
-    const r = s[0].checks[0];
-    expect(r.dMarginPerUnit).toBeCloseTo(2, 9); // second-order one-sided: exact on a line
-    expect(r.deltaPlus).toBeCloseTo(0.01, 9);
-    expect(Number.isNaN(r.deltaMinus)).toBe(true); // no probe below the bound was taken
+  it.each([
+    ['low', 0.5, 'less', 'more', 0.01],
+    ['high', 10, 'more', 'less', -0.2],
+  ] as const)('has one side at the %s end of the typed range', (_, value, none, other, delta) => {
+    const [row] = slopes(linear({ value, range: { min: 0.5, max: 10 } }));
+    expect(row.error).toBeUndefined();
+    expect(row[none]).toEqual({ to: 'range' });
+    expect(row.checks[0][none]).toEqual({ delta: NaN });
+    expect(row.checks[0][other].delta).toBeCloseTo(delta, 9);
   });
 
-  it('leans the other way for a choice sitting on its UPPER bound', () => {
-    const s = slopes(linear({ value: 10 })); // max is 10
-    expect(s[0].step).toBeCloseTo(0.1, 12);
-    const r = s[0].checks[0];
-    expect(r.dMarginPerUnit).toBeCloseTo(2, 9);
-    expect(r.deltaMinus).toBeCloseTo(-0.2, 9);
-    expect(Number.isNaN(r.deltaPlus)).toBe(true);
+  it('has a side whose value is at the end of the typed range within its rounding', () => {
+    // 1.01 times 0.1 is above 0.101 by the last digit of the number.
+    const [row] = slopes(linear({ value: 0.1, range: { min: 0.05, max: 0.101 } }));
+    expect(row.more!.to).toBeCloseTo(0.101, 12);
+    expect(row.checks[0].more.delta).toBeCloseTo(0.002, 9);
   });
 
-  it('says so when the step does not fit inside the bounds at all', () => {
-    // Neither direction has room for the two probes a second-order difference needs.
-    const s = slopes(linear({ value: 1, range: { min: 0.995, max: 1.005 } }));
-    expect(s[0].error).toBe(
-      'A step of 0.01 does not fit in the range of a, from 0.995 to 1.005. Widen that range.',
-    );
-    expect(s[0].checks).toEqual([]);
+  it('has no numbers where no side fits in the typed range', () => {
+    const [row] = slopes(linear({ range: { min: 0.995, max: 1.005 } }));
+    expect(row).toMatchObject({ more: { to: 'range' }, less: { to: 'range' } });
+    expect(row.error).toBeUndefined();
+    expect(row.checks).toMatchObject([{ id: 'r', more: { delta: NaN }, less: { delta: NaN } }]);
   });
 
-  it('reports one-sided deltas and NO slope across an equality check cusp', () => {
-    // margin = tol*|rhs| - |lhs - rhs| peaks where the check is satisfied, so both directions
-    // move it DOWN and a central difference averages them to a flat 0 — the one number that is
-    // certainly wrong.
+  it('shows that a margin falls on both sides of an equality that holds', () => {
     const s = slopes({
       ...linear(),
       checks: [{ id: 'eq', kind: 'critical', lhs: 'a', op: '==', rhs: '1', tolPct: 10 }],
     });
-    const r = s[0].checks[0];
-    expect(Number.isNaN(r.dMarginPerUnit)).toBe(true);
-    expect(r.deltaPlus).toBeCloseTo(-0.01, 9);
-    expect(r.deltaMinus).toBeCloseTo(-0.01, 9);
+    const [more, less] = deltasOf(s);
+    expect(more).toBeCloseTo(-0.01, 9);
+    expect(less).toBeCloseTo(-0.01, 9);
   });
 
-  it('records a probe that is not complete, and fabricates nothing from it', () => {
-    // sqrt of a negative headroom at a + h: the equation is non-finite from resolved inputs, which
-    // is an error-severity diagnostic, so that side of the difference does not exist.
+  it('gives no numbers from a side that is not complete', () => {
+    // The square root has no value at a = 1.01.
     const s = slopes(linear({}, 1, { equations: [{ name: 'q', expr: 'sqrt(1.005 - a)' }] }));
-    expect(s[0].error).toMatch(/is not complete, so it is not used/);
-    expect(s[0].error).toContain('a = 1.01');
-    const r = s[0].checks[0];
-    expect(Number.isNaN(r.deltaPlus)).toBe(true);
-    expect(Number.isNaN(r.dMarginPerUnit)).toBe(true);
-    expect(r.deltaMinus).toBeCloseTo(-0.02, 9); // the surviving side is still reported
+    expect(s[0].more!.why).toMatch(
+      /^The evaluation at a = 1\.01 is not complete, so it is not used\./,
+    );
+    expect(s[0].less!.why).toBeUndefined();
+    expect(s[0].checks[0].more).toEqual({ delta: NaN, why: s[0].more!.why });
+    expect(s[0].checks[0].less.delta).toBeCloseTo(-0.02, 9);
   });
 
-  it('re-checks the range ends only for a check that lives on one', () => {
-    // Every range end costs each probe another full evaluation of the whole sheet, so a readout
-    // about a check at the top must not pay for range ends nobody asked about. Naming a
-    // range-end-keyed check is how a caller opts in — and then the range-end outcomes are keyed
-    // exactly as bindingCheck names them.
+  it('reads a requirement at the end of the range that is asked for', () => {
     const file = linear({}, 1, {
       params: [
         { name: 'a', owner: 'choice', value: 1, range: { min: 0, max: 10 } },
         { name: 'T', owner: 'spec', value: 2, operatingRange: { min: 1, max: 2 } },
       ],
-      checks: [{ id: 'r', kind: 'critical', lhs: 'T*a', op: '>=', rhs: 1 }],
+      checks: [
+        { id: 'r', kind: 'critical', lhs: 'T*a', op: '>=', rhs: 1 },
+        { id: 'other', kind: 'critical', lhs: 'T*a', op: '>=', rhs: 1 },
+      ],
     });
-    // Unasked: the range-end runs never happen, so nothing range-end-keyed is reported at all —
-    // never a row of NaNs standing in for a measurement that was deliberately skipped.
-    expect(slopes(file)[0].checks.map((r) => r.id)).toEqual(['r']);
-
-    const byId = new Map(
-      sheetSensitivities(linesOfFile(file), undefined, undefined, {
-        check: 'T=lo@r',
-      })[0].checks.map((r) => [r.id, r]),
-    );
-    expect(byId.get('r')!.dMarginPerUnit).toBeCloseTo(2, 9);
-    // T is 1 at its low end, so the margin moves half as much there.
-    expect(byId.get('T=lo@r')!.dMarginPerUnit).toBeCloseTo(1, 9);
+    const points = new Map([['r', { rangeEnd: 'T=lo' }]]);
+    const s = sheetSensitivities(linesOfFile(file), undefined, undefined, { points });
+    const margins = (list: 'checks' | 'pointChecks') =>
+      s[0][list].map(({ id, baseMargin }) => [id, baseMargin]);
+    expect(margins('checks')).toEqual([
+      ['r', 1],
+      ['other', 1],
+    ]);
+    expect(deltasOf(s)[0]).toBeCloseTo(0.02, 9);
+    // T is 1 at its low end, so the margin is 0 there and it moves half as far.
+    expect(margins('pointChecks')).toEqual([['r', 0]]);
+    expect(deltasOf(s, 'pointChecks')[0]).toBeCloseTo(0.01, 9);
   });
 
-  it('answers for a check at one range end while another range end has no answer', () => {
-    // y = k*x + 1 must equal the goal, so x = (goal - 1)/k. At the low end the goal is 3: x = 2/k, and
-    // the margin of the floor there is 2/k - 1.5, whose slope in k at k = 2 is -2/k^2 = -0.5. The high
-    // end asks for 100, which x in [0, 10] cannot produce: no answer there. That is no reason to
-    // refuse the readout about the low end — its checks were measured.
+  it('answers for a requirement at one end while another end has no answer', () => {
+    // k*x + 1 must equal the goal, so x = (goal - 1)/k. At the low end the goal is 3, and x is 2/k. The high end asks
+    // for 100, which no x in the range gives.
     const file = searching(
       [
         sought('x', 0, 10),
@@ -3876,17 +3872,20 @@ describe('sheetSensitivities — which choice moves which margin', () => {
       'undetermined',
     ]);
 
-    const slopeOf = (check: string) =>
-      sheetSensitivities(linesOfFile(file), undefined, undefined, { check })[0];
-    const lo = slopeOf('goal=lo@node-floor');
-    expect(lo.error).toBeUndefined();
-    const floor = lo.checks.find((r) => r.id === 'goal=lo@node-floor')!;
-    expect(floor.dMarginPerUnit).toBeCloseTo(-0.5, 3);
-    // Pointed at the end that has no answer, it says so in those words — the sheet itself
-    // evaluates, so "the sheet does not evaluate" would be false.
-    expect(slopeOf('goal=hi@node-floor').error).toMatch(
-      /^Range end .+ is not calculated at these values, so its checks have no slope\. ./,
-    );
+    const at = (rangeEnd: string) =>
+      sheetSensitivities(linesOfFile(file), undefined, undefined, {
+        points: new Map([['node-floor', { rangeEnd }]]),
+      });
+    const [more, less] = deltasOf(at('goal=lo'), 'pointChecks');
+    expect(more).toBeCloseTo(2 / 2.02 - 1, 6);
+    expect(less).toBeCloseTo(2 / 1.98 - 1, 6);
+    // The numbers at the design point stay where another point has no answer.
+    const [high] = at('goal=hi');
+    expect(high.error).toBeUndefined();
+    const [none] = high.pointChecks;
+    expect(none).toMatchObject({ id: 'node-floor', baseStatus: 'na', baseMargin: NaN });
+    expect([none.more.delta, none.less.delta]).toEqual([NaN, NaN]);
+    expect(high.checks[0].more.delta).toBeCloseTo(4 / 2.02 - 2, 6);
   });
 
   it('probes the author choices by default and never a value to find', () => {
@@ -3916,8 +3915,8 @@ describe('sheetSensitivities — which choice moves which margin', () => {
 
   it('scales a zero-valued choice from its range, and refuses to invent one without a range', () => {
     const bounded = slopes(linear({ value: 0, range: { min: -1, max: 1 } }, -1));
-    expect(bounded[0].step).toBeCloseTo(0.02, 12); // 1% of the span
-    expect(bounded[0].checks[0].dMarginPerUnit).toBeCloseTo(2, 9);
+    expect(bounded[0].more!.to).toBeCloseTo(0.02, 12); // 1 % of the span
+    expect(deltasOf(bounded)[0]).toBeCloseTo(0.04, 9);
 
     const unbounded = slopes(linear({ value: 0, range: undefined }, -1));
     expect(unbounded[0].error).toBe(
@@ -3931,7 +3930,7 @@ describe('sheetSensitivities — which choice moves which margin', () => {
       undefined,
       { absStep: 0.01 },
     );
-    expect(told[0].checks[0].dMarginPerUnit).toBeCloseTo(2, 9);
+    expect(deltasOf(told)[0]).toBeCloseTo(0.02, 9);
   });
 
   it('refuses to differentiate a doc that does not validate', () => {

@@ -414,9 +414,9 @@ describe('the search', () => {
 
   // A sheet that ran out of budget says so with the numbers that bounded it, and never says
   // "cannot close". The cascode CS amp takes a few milliseconds per evaluation, so the golden is
-  // cheap. 20 evaluations buys one ranking pass (1 + 2 per knob) and leaves no room to scan —
-  // so nothing but the sheet's own point was ever evaluated, and the cause must say THAT
-  // rather than leaving a bare check miss standing as the answer.
+  // cheap. 20 evaluations buys one ranking pass, with one for each side that a knob can move
+  // to, and leaves no room to scan. So nothing but the sheet's own point was ever evaluated,
+  // and the cause must say THAT rather than leaving a bare check miss standing as the answer.
   it('reports a starved search as did-not-close, with the budget it was given', () => {
     const c = pick(CS, ownTargets(CS), 20);
     expect(c.verdict).toBe('did-not-close');
@@ -426,7 +426,7 @@ describe('the search', () => {
     expect(c.limit).toBe('evaluations');
     expect(c.budget.evalBudget).toBe(20);
     expect(c.budget.msBudget).toBeGreaterThan(0);
-    expect(c.evals).toBe(18);
+    expect(c.evals).toBe(17);
     expect(c.evals).toBeLessThanOrEqual(c.budget.evalBudget);
     // No clock was supplied, so the wall-clock cap was never in play and must not be reported
     // as if it had been.

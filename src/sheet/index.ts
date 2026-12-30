@@ -150,6 +150,7 @@ export {
   type NamedResult,
   type SensitivityOptions,
 } from './sensitivity';
+export type { CheckPoint, ConditionTables } from './checkpoints';
 export { sheetReason } from './reasons';
 export type {
   CauseKey,

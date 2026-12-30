@@ -82,7 +82,7 @@ export interface SizedHardware {
 }
 
 /** One sheet of a design point. The top sheet and each block have this form. */
-interface DesignPoint {
+export interface DesignPoint {
   readonly values?: Readonly<Record<string, number>>;
   readonly transistors?: readonly TransistorPoint[];
   readonly blocks?: readonly (DesignPoint & Pick<SheetBlockReport, 'name'>)[];

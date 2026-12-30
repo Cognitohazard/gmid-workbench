@@ -13,6 +13,7 @@
   import {
     WITHHELD_NAME,
     addressOf,
+    findableLengths,
     lengthText,
     millivoltText,
     sheetFile,
@@ -155,7 +156,12 @@
   const isTriode = $derived(
     pickedBox !== undefined && saturationOf(pickedBox)?.region?.is === 'triode',
   );
-  const moves = $derived(pickedBox && effects.rows && movesOf(effects.rows, nameOf(pickedBox)));
+  const lengths = $derived(findableLengths(counted.lines));
+  const moves = $derived(
+    pickedBox &&
+      effects.rows &&
+      movesOf(effects.rows, nameOf(pickedBox), (param) => lengths.has(param)),
+  );
   /** The transistor whose list is open in full. */
   let moreOf = $state<string>();
   const shownMoves = $derived((moreOf === picked ? moves : moves && firstOf(moves)) ?? []);
@@ -314,7 +320,7 @@
       {isTriode ? 'What moves the triode margin of' : 'What moves the headroom of'}
       {nameOf(pickedBox)}
     </h4>
-    {#each shownMoves as { param, volts, next }, i (param)}
+    {#each shownMoves as { param, volts, falls, next }, i (param)}
       {@const view = rows.fieldFor(param)}
       {#if i === 0 || (next !== undefined && shownMoves[i - 1].next === undefined)}
         <div class="move head">
@@ -329,8 +335,9 @@
           >{#if view}{@render field(view, { hasUnit: view.path.at(-1) !== GM_ID })}{/if}</span
         >
         <span class="effect"
-          >{#if effects.notReady}<span class="hatch"></span>{:else}{#if next !== undefined}<span
-                class="to">at {lengthText(next)}</span
+          >{#if effects.notReady}<span class="hatch"
+            ></span>{:else}{#if falls || next !== undefined}<span class="to"
+                >{next === undefined ? '1\u00a0% less' : `at ${lengthText(next)}`}</span
               >&nbsp;{/if}{moveText(volts)}{/if}</span
         >
         {#if view}{@render under(view)}{/if}

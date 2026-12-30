@@ -2,7 +2,7 @@
 // node voltages and from typed values through the equations of the sheet. Each of them is a part of the change.
 // This says how far each part moves, and how much of the change of the result comes from it.
 //
-// The designs are the ones that gave the number in the Sensitivity tab (sensitivity.ts), so the parts explain that
+// The two designs are the ones that gave the number in the Sensitivity tab (sensitivity.ts), so the parts explain that
 // number and no other one. Pure, deterministic, never throws.
 
 import { grouped, isSameRatio } from '@gmid/circuit-drawing';
@@ -18,22 +18,10 @@ import { idOf, nameInFile, partsOf } from './meaning';
 import type { LinedSheet } from './lines';
 import { unionFind } from './nodes';
 import { valueIn } from './readings';
-import {
-  changeIn,
-  sensitivitySteps,
-  type Read,
-  type SensitivityOptions,
-  type Step,
-} from './sensitivity';
+import { openChoices, type Read, type SensitivityOptions, type Step } from './sensitivity';
 import { sharesOf, type Equation, type Share } from './shares';
 import { isNumberName } from './sized';
-import {
-  nameIn,
-  PATH_SEP,
-  RANGE_END_SEP,
-  type CalculatedPart,
-  type CalculatedValue,
-} from './types';
+import { nameIn, PATH_SEP, type CalculatedPart, type CalculatedValue, type Side } from './types';
 import { unitAt } from './units';
 
 /** A part, or a cause of it, counts from this share of the largest one. */
@@ -50,8 +38,7 @@ const SAME_POINT = 0.01;
 const CAUSES = ['gm_id', 'vds', 'vsb', 'L', 'id'] as const;
 export type CauseKey = (typeof CAUSES)[number];
 
-/** A quantity at the design, and how far it moves with the step of the choice: for 1 % more of it, or at its next
- *  length. */
+/** A quantity at the design, and how far it moves with the step of the choice. */
 export interface MovedValue extends CalculatedPart {
   readonly value: number;
   readonly change: number;
@@ -110,6 +97,7 @@ export interface SheetReason {
 export interface ReasonAsked {
   /** The choice, by its name. */
   readonly param: string;
+  readonly side: Side;
   /** The result by its name, or the requirement by its key in the sensitivities (SheetSensitivityCheck.id). */
   readonly of: { readonly result: string } | { readonly check: string };
 }
@@ -120,33 +108,30 @@ export function sheetReason(
   doc: LinedSheet,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
-  { param, of }: ReasonAsked,
-  opts: Omit<SensitivityOptions, 'params' | 'check'> = {},
+  { param, side, of }: ReasonAsked,
+  opts: Omit<SensitivityOptions, 'params'> = {},
 ): SheetReason | undefined {
-  const params = [nameIn(doc, param)];
-  const asked = { ...opts, params, ...('check' in of ? { check: of.check } : {}) };
-  const [{ entry, step }] = sensitivitySteps(doc, table, resolveDevice, asked);
-  const named = 'result' in of ? { result: withJoinedNames(of.result) } : of;
-  const number =
-    'result' in named
-      ? entry.results.find(({ name }) => name === named.result)
-      : entry.checks.find(({ id }) => id === named.check);
-  const hasNumber = (number?.relPerPct ?? number?.changePct) !== undefined;
-  return step && hasNumber ? reasonIn(step, named) : undefined;
+  const at = 'check' in of ? opts.points?.get(of.check) : undefined;
+  const [choice] = openChoices(doc, table, resolveDevice, {
+    ...opts,
+    params: [nameIn(doc, param)],
+    points: new Map('check' in of && at ? [[of.check, at]] : []),
+  });
+  const step = choice.step?.(side);
+  if (!step || 'why' in step) return undefined;
+  return reasonIn(step, 'result' in of ? { result: withJoinedNames(of.result) } : of);
 }
 
 /** The same in a step that is calculated already. */
 export function reasonIn(step: Step, of: ReasonAsked['of']): SheetReason | undefined {
   const at = 'check' in of ? leftSideOf(of.check, step.own) : resultOf(of.result);
-  if (!at) return undefined;
-  const reads = [step.own, ...step.taken];
-  const designs = reads.flatMap((read): Design[] => {
-    const [pass, value] = [at.passOf(read), at.numberIn(read)];
-    return pass && value !== undefined ? [{ pass, value }] : [];
+  const [own, there] = [step.own, step.there].map((read): Design | undefined => {
+    const [pass, value] = [at?.passOf(read), at?.numberIn(read)];
+    return pass && value !== undefined ? { pass, value } : undefined;
   });
-  if (designs.length !== reads.length) return undefined;
-  const [own, ...taken] = designs;
-  return new Change(step, own, taken, at).reason();
+  // The tab has no percent for such a number, and its record says why.
+  if (!at || !own || !there || own.value === 0 || step.knob.value === 0) return undefined;
+  return new Change(step, own, there, at).reason();
 }
 
 /** A design, with the number that is asked about. */
@@ -171,17 +156,16 @@ const resultOf = (name: string): Asked => ({
 });
 
 /** The left side of a requirement, by its key. */
-function leftSideOf(key: string, { checks }: Read): Asked | undefined {
-  const check = checks.get(key);
+function leftSideOf(key: string, own: Read): Asked | undefined {
+  const { check } = own.checkAt(key);
   if (!check) return undefined;
-  const end = key.indexOf(RANGE_END_SEP) + 1;
-  const path = key.slice(end, key.length - check.id.length);
+  const path = key.slice(0, key.length - check.id.length);
   return {
     ...(check.transistor === undefined
       ? { expr: sidesOf(check)[0], path }
       : { expr: 'abs(vds) - vdsat', path: `${path}${check.transistor}${PATH_SEP}` }),
-    numberIn: (read) => read.checks.get(key)?.lhsValue,
-    passOf: (read) => (end ? read.atEnd : read.pass),
+    numberIn: (read) => read.checkAt(key).check?.lhsValue,
+    passOf: (read) => read.checkAt(key).pass,
   };
 }
 
@@ -233,7 +217,7 @@ class Change {
   constructor(
     private readonly step: Step,
     private readonly own: Design,
-    private readonly taken: readonly Design[],
+    private readonly there: Design,
     private readonly at: Asked,
   ) {
     const { pass } = own;
@@ -248,7 +232,7 @@ class Change {
       const id = this.ids[cell];
       const by = this.givenBy(id);
       if (!by || !('reading' in by) || !isByEquation(pass, id)) return void parts.push(cell);
-      // At an end of the operating range, a line states each size as a number, and the size is the part.
+      // Where the sized design is checked, a line states each size as a number, and the size is the part.
       if (by.reading.names.some(isNumberName)) return void parts.push(cell);
       by.reading.cells.forEach(visit);
       equations.push({ id, cell, reading: by.reading });
@@ -276,11 +260,8 @@ class Change {
   }
 
   reason(): SheetReason | undefined {
-    const { own, step, at } = this;
-    const change = this.changeOf(
-      own.value,
-      this.taken.map(({ value }) => value),
-    );
+    const { own, there, step, at } = this;
+    const change = there.value - own.value;
     if (!Number.isFinite(change)) return undefined;
     const shareOf = sharesOf(this.equations, own.pass);
     const each = this.alike().map((cells): Moving => {
@@ -302,13 +283,9 @@ class Change {
     ];
     const inShort = this.inShort(counted, parts);
     const { value: from, name } = step.knob;
-    const choice = this.changeOf(
-      from,
-      step.offsets.map((dx = 0) => from + dx),
-    );
     const unit = unitAt(own.pass.of.circuit.tree, at.expr, at.path);
     return {
-      choice: { ...partOf(own.pass, `p:${name}`), value: from, change: choice },
+      choice: { ...partOf(own.pass, `p:${name}`), value: from, change: step.to - from },
       result: {
         name: asWritten(own.pass, at.path, at.expr).equation,
         ...(unit === undefined ? {} : { unit }),
@@ -324,26 +301,16 @@ class Change {
 
   // The numbers ------------------------------------------------------------------------------------
 
-  /** How far a value moves in the step, from its values in the designs. */
-  private readonly changeOf = (own: number, taken: readonly (number | undefined)[]): number =>
-    changeIn(this.step, own, taken);
-
   /** A quantity by its unknown, with how far it moves in the step. */
   private moved(id: string): MovedValue {
-    const value = numberOf(this.own.pass, id) ?? NaN;
-    const change = this.changeOf(
-      value,
-      this.taken.map(({ pass }) => numberOf(pass, id)),
-    );
-    return { ...partOf(this.own.pass, id), value, change };
+    const [value, there] = [this.own, this.there].map(({ pass }) => numberOf(pass, id) ?? NaN);
+    return { ...partOf(this.own.pass, id), value, change: there - value };
   }
 
-  /** The numbers of some quantities in each design beside this one. */
-  private numbersOf(cells: readonly number[]): Numbers[] {
-    return this.taken.map(({ pass }) => {
-      const numbers = cells.map((cell) => [cell, numberOf(pass, this.ids[cell])] as const);
-      return new Map(numbers.filter((x): x is [number, number] => x[1] !== undefined));
-    });
+  /** The numbers of some quantities after the step. */
+  private numbersOf(cells: readonly number[]): Numbers {
+    const numbers = cells.map((cell) => [cell, numberOf(this.there.pass, this.ids[cell])] as const);
+    return new Map(numbers.filter((x): x is [number, number] => x[1] !== undefined));
   }
 
   /** The design where some quantities have other numbers. Only the equations without one are calculated again. */
@@ -359,22 +326,19 @@ class Change {
   }
 
   /** How much of the change of the result comes from some quantities that go to `numbers`. This is the mean of two
-   *  changes, one before and one after everything else goes to its numbers in each design. So two quantities that act
+   *  changes, one before and one after everything else goes to its numbers there. So two quantities that act
    *  on each other have one half each of what only both together do, and the effects of the two add up to the change. */
   private effectOf(cells: readonly number[], numbers = this.numbersOf(cells)): Effect {
     const others = this.numbersOf(this.parts.filter((cell) => !cells.includes(cell)));
-    const both = others.map((some, i) => new Map([...some, ...numbers[i]]));
+    const both = new Map([...others, ...numbers]);
     const [first, last] = [this.movesBy(numbers), this.movesBy(both) - this.movesBy(others)];
     return { first, last, moves: (first + last) / 2 };
   }
 
-  /** How far the result moves when only some quantities have other numbers in each design. */
-  private movesBy(numbers: readonly Numbers[]): number {
-    const own = this.again(new Map()).result ?? NaN;
-    return this.changeOf(
-      own,
-      numbers.map((some) => this.again(some).result),
-    );
+  /** How far the result moves when only some quantities have other numbers. */
+  private movesBy(numbers: Numbers): number {
+    const [from, to] = [new Map(), numbers].map((some) => this.again(some).result ?? NaN);
+    return to - from;
   }
 
   // The parts --------------------------------------------------------------------------------------
@@ -435,16 +399,14 @@ class Change {
     const reads = cells.map((cell) => this.readAgain(this.ids[cell]));
     const causes = CAUSES.flatMap((key): ReasonCause[] => {
       const numbers = reads.map((read) => read?.(key));
-      if (numbers.some((x) => x === undefined)) return [];
-      const inDesigns = this.taken.map(
-        (_, i) => new Map(cells.map((cell, j) => [cell, numbers[j]![i]] as const)),
-      );
+      if (!numbers.every((x) => x !== undefined)) return [];
+      const alone = new Map(cells.map((cell, i) => [cell, numbers[i]] as const));
       return [
         {
           key,
           of: cells.map((cell) => this.moved(`d:${partsOf(this.ids[cell]).path}${key}`)),
-          changes: cells.map((cell, j) => this.changeOf(this.values[cell]!, numbers[j]!)),
-          moves: this.effectOf(cells, inDesigns).moves,
+          changes: cells.map((cell, i) => numbers[i] - this.values[cell]!),
+          moves: this.effectOf(cells, alone).moves,
         },
       ];
     });
@@ -456,10 +418,9 @@ class Change {
     return counted.length ? counted : undefined;
   }
 
-  /** The numbers of a quantity of a transistor in the designs beside this one, where the transistor is read with only
-   *  `key` at its value there. Undefined where the table does not place the transistor by these values, for example
+  /** The number of a quantity of a transistor where the transistor is read with only `key` at its value after the step. Undefined where the table does not place the transistor by these values, for example
    *  below the gate voltage of its largest gm/ID. */
-  private readAgain(id: string): ((key: CauseKey) => number[] | undefined) | undefined {
+  private readAgain(id: string): ((key: CauseKey) => number | undefined) | undefined {
     const { kind, path, name } = partsOf(id);
     if (kind !== 'device' || CAUSES.some((key) => key === name)) return undefined;
     const { of, sized } = this.own.pass;
@@ -473,13 +434,9 @@ class Change {
     const again = read();
     if (again === undefined || Math.abs(again / own[name] - 1) > SAME_POINT) return undefined;
     return (key) => {
-      if (!keys.includes(key)) return undefined;
-      const numbers = this.taken.flatMap(({ pass }) => {
-        const value = pass.sized.get(path)?.quantities?.[key];
-        const there = value === undefined ? undefined : read([key, value]);
-        return there === undefined ? [] : [own[name] + there - again];
-      });
-      return numbers.length === this.taken.length ? numbers : undefined;
+      const value = this.there.pass.sized.get(path)?.quantities?.[key];
+      const there = keys.includes(key) && value !== undefined ? read([key, value]) : undefined;
+      return there === undefined ? undefined : own[name] + there - again;
     };
   }
 
