@@ -356,6 +356,8 @@ test('size: an open length takes a limit on gm/gds, and no exact value between t
   const L = lengthField(page);
   await typeSizing(page, { gm_id: '15', id: '10u' });
   const gain = field(page, 'gm_gds').locator('input');
+  // The values of a table file can come a moment after its name.
+  await expect(gain).not.toHaveValue('');
   const at180 = parseFloat(await gain.inputValue());
 
   await release(page, 'L');
