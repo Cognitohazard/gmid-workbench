@@ -76,7 +76,6 @@ import type {
   SeveralPointsData,
   FailsData,
   HeldValue,
-  Helps,
   Item,
   ItemRef,
   Law,
@@ -125,6 +124,7 @@ import { incompleteOn } from './states';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type {
+  Helps,
   UntriedReason,
   ProofDirection,
   ProofGap,
