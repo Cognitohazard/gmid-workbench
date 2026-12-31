@@ -125,7 +125,13 @@ describe('what a proof takes a table to say past its ends', () => {
         const value = valueAt(name, at);
         expect(low, `${name} over ${v.join()}`).toBeLessThanOrEqual(value * (1 + 1e-9));
         expect(high, `${name} over ${v.join()}`).toBeGreaterThanOrEqual(value * (1 - 1e-9));
-        if (isPast(v) && (low > 0 || high < Infinity)) closed.add(name);
+        if (!isPast(v)) continue;
+        if (low > 0 || high < Infinity) closed.add(name);
+        // On real tables, gm/ID passes the value at an end by up to 16 %.
+        if (/^gm.id$/.test(name)) {
+          expect(low * 1.16).toBeLessThanOrEqual(value);
+          expect(high).toBeGreaterThanOrEqual(value * 1.16);
+        }
       }
     }
     expect(NAMES.filter((x) => closed.has(x)).join(' ')).toBe(limited);

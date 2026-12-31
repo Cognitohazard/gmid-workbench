@@ -249,6 +249,10 @@ const ANY: Range = [-Infinity, Infinity];
  *  strong inversion, more V_SB makes the vertical field smaller and the mobility larger, so gm can rise by some per
  *  cent, and so can V_DSAT in weak inversion. */
 const MOST_BY_BODY = 2;
+/** By what factor gm/ID can be past its limits where a table doesn't show its error. A second effect can turn round the
+ *  way that it moves: a leakage far below threshold, the lowering of the threshold by V_DS where the transistor
+ *  saturates, and the vertical field in triode. On the tables of sky130 and gf180mcu, this gives at most 16 %. */
+const MOST_BY_OTHERS = 1.2;
 
 /** Between which V_DS, V_SB and V_GS a table has values. One with a single value of a voltage counts at any. */
 const endsOf = ({ axes }: LengthTable): readonly Range[] =>
@@ -598,7 +602,10 @@ export class DeviceSpans {
     const isAbove = v[5] > G[1];
     const isPastBody = v[3] > B[1];
     if (isRatio)
-      return [isAbove ? -Infinity : low, isBelow || isPastBody ? mostGmId(dev, high) : high];
+      return [
+        isAbove ? -Infinity : low / MOST_BY_OTHERS,
+        isBelow || isPastBody ? mostGmId(dev, high) : MOST_BY_OTHERS * high,
+      ];
     if (isAbove) return ANY;
     const most = (isPastBody ? MOST_BY_BODY : 1) * high;
     if (!isBelow) return [-Infinity, most];
