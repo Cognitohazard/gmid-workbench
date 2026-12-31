@@ -419,7 +419,8 @@ class Cutter {
   solutionIn(box: Box): Placed {
     const inMiddle = this.at(box);
     const { values: middle, error } = inMiddle;
-    const lines = this.#squareAt(middle);
+    const setting = this.#straightest(box);
+    const lines = setting && this.#linesOf(setting, middle);
     const step = lines && slopesOf(lines.slopes)?.movesFor(lines.misses);
     if (!step) return inMiddle;
     const values = middle.map((v, x) => v + step[x]);
@@ -487,13 +488,13 @@ class Cutter {
     start: Float64Array,
     { boxes, around, margin }: Place,
   ): { readonly sign: number; readonly solution?: Placed } {
-    const { sums, setBy } = this.#problem;
-    if (setBy.includes(-1)) return { sign: 0 };
+    const setting = this.#straightest(around);
+    if (!setting) return { sign: 0 };
     const misses = (values: readonly number[]): readonly number[] => {
       const terms = this.#readAt(Float64Array.from(values));
-      return setBy.map((sum) => middleOf(sums[sum], terms));
+      return setting.map((sum) => middleOf(sum, terms));
     };
-    const lines = this.#squareAt(start);
+    const lines = this.#linesOf(setting, start);
     const slopes = lines && slopesOf(lines.slopes);
     if (!slopes) return { sign: 0 };
     const from = Array.from(start);
@@ -519,16 +520,32 @@ class Cutter {
     return { sign, solution: this.#placed(values) };
   }
 
-  /** The sums that set the values at one point, where each value has one. */
-  #squareAt(at: Float64Array): LinesAt | undefined {
-    return this.#problem.setBy.some((s) => s < 0) ? undefined : this.linesAt(at);
+  /** The sums that set the values, where each value has one. Each is in the form that is closer to a straight line in
+   *  the ranges. */
+  #straightest({ low, high }: Pick<Box, 'low' | 'high'>): readonly Sum[] | undefined {
+    const { terms, sums, setBy } = this.#problem;
+    if (setBy.includes(-1)) return undefined;
+    const setting = setBy.map((s) => sums[s]);
+    if (!setting.some(({ other }) => other)) return setting;
+    terms.forEach((_, t) => this.#read(t, low, high, this.#low, this.#high));
+    const half = low.map((x, i) => (high[i] - x) / 2);
+    const lines = this.#linesIn(setting, low, high, half);
+    return setting.map((sum) => ({ terms: lines.of.get(sum)?.of ?? sum.terms }));
   }
 
   /** The sums that set values at one point (linesOf). */
   linesAt(at: Float64Array): LinesAt | undefined {
-    const { terms, sums, setBy } = this.#problem;
+    const { sums, setBy } = this.#problem;
+    return this.#linesOf(
+      setBy.flatMap((s) => sums[s] ?? []),
+      at,
+    );
+  }
+
+  /** Some sums as straight lines at one point. */
+  #linesOf(setting: readonly Sum[], at: Float64Array): LinesAt | undefined {
+    const { terms } = this.#problem;
     terms.forEach((_, t) => this.#read(t, at, at, this.#low, this.#high));
-    const setting = setBy.flatMap((s) => sums[s] ?? []);
     const lines = this.#linesIn(setting, at, at, new Float64Array(at.length));
     const own = setting.flatMap((sum) => lines.of.get(sum) ?? []);
     if (own.length < setting.length) return undefined;

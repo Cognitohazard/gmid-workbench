@@ -5,7 +5,7 @@
 // Pure: zero DOM.
 
 import { fingerWidthOf } from '../finger';
-import { derivedFrom } from '../derive';
+import { needsCurrent } from '../derive';
 import type { DeviceTable } from '../types';
 import { FINGERS, PER_WIDTH_KEYS } from '../namespace';
 import {
@@ -136,10 +136,6 @@ export interface OffSwitch {
     readonly isUp: boolean;
   };
 }
-
-/** Whether a quantity comes from the current of a transistor, such as its gm or its gm/ID. Without a current it is zero
- *  or has no value. The on-resistance and the capacitances don't need one. */
-export const needsCurrent = derivedFrom(['id', 'gm', 'gmb', 'dgm', 'd2gm']);
 
 /**
  * Whether a transistor can stand in the circuit without a current. One with its gate on its drain conducts, and so

@@ -105,6 +105,7 @@ the gain the sheet reads (`boost.av0`), driving the cascode gates from the nodes
 | Figure | Simulated as | Band |
 | ------ | ------------ | ---- |
 | Each placement's drain current | the instance's `id` at the operating point | 5 % |
+| The conductance of a closed switch that carries no current | the instance's `gds` at the operating point | 10 % |
 | Each wire level the sheet derives or solves | the node voltage (a wire the deck drives is not compared) | 10 mV |
 | An input a servo moves | the node voltage, against the level the sheet derives for it | 10 mV |
 | `vos_sys` | the input difference the servo settles at | 10 % or 0.5 mV |
@@ -139,9 +140,10 @@ Why these bands:
 
 ngspice-42; models of sky130A as built by open_pdks `c6d73a35`, and tables made from the same build
 with ngspice-47; tt corner, 27 °C; every sheet with its example design (no range end, no other
-corner). All 45 library sheets produced a deck and converged. 458 of the 460 figures compared are
-within their band, and 44 sheets have every figure within band. Half of the figures compared as a
-ratio agree within 0.01 %, and nine in ten agree within 0.3 %.
+corner). The two sampling-switch sheets ran on the models of open_pdks `97d0844`, where the
+on-resistance is within 0.04 % of the sheet. All 45 library sheets produced a deck and converged.
+458 of the 460 figures compared are within their band, and 44 sheets have every figure within band.
+Half of the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.3 %.
 
 The switched-capacitor settling sheet draws its input device and three capacitors. Its feedback
 factor `beta` reads the gate capacitance of that device. A deck of the device alone holds it at the

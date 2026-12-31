@@ -140,7 +140,11 @@ def compare(net: dict, meta: dict, sim: dict[str, float]) -> tuple[list[dict], l
     for dev in net["devices"]:
         nm, label = inst(dev), dev["path"]
         s = sim.get(f"id_{nm}")
-        rows.append(row(f"I({label})", dev["point"].get("id"), abs(s) if s is not None else None, "rel"))
+        if dev["point"].get("id") == 0:
+            # A closed switch without a current. Its conductance is what the sheet says about it.
+            rows.append(row(f"gds({label})", dev["quantities"].get("gds"), sim.get(f"gds_{nm}"), "rel"))
+        else:
+            rows.append(row(f"I({label})", dev["point"].get("id"), abs(s) if s is not None else None, "rel"))
         for q, key in (("gm", "gm"), ("gds", "gds"), ("gmb", "gmbs")):
             if f"{key}_{nm}" in sim:
                 diag.append(row(f"{q}({label})", dev["quantities"].get(q), abs(sim[f"{key}_{nm}"]), "diag"))
@@ -225,6 +229,8 @@ def fmt(x: float | None, fig: str) -> str:
         unit = "Ω"
     elif fig == "GBW":
         unit = "Hz"
+    elif fig.startswith("gds("):
+        unit = "S"
     elif fig == "vn_in":
         unit = "V/√Hz"
     return eng(x, unit)

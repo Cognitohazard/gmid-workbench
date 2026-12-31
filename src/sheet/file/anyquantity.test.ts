@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet } from '../eval';
+import { ekvTable } from '../../demo/ekv.fixtures';
 import { foldedDemo } from '../../lookup/fold.fixtures';
 import { table } from '../library.fixtures';
 import { sizedFrom, type SheetResult } from '../types';
@@ -222,6 +223,34 @@ describe('another transistor that fits', () => {
       expect(limited.verdict!.verdict).toBe('compliant');
       expect(limited.transistors![0].values!.W / wide.W).toBeCloseTo(1, 6);
     });
+  });
+});
+
+describe('a transistor with a typed gm and a typed gds, and its gate to find', () => {
+  // Its W is that of its gm and of its gds at one gate voltage. The other W and the current follow from it.
+  const typed = { gm: 1.5e-4, gds: 2e-5 };
+  const above = (name: string, g: string, d: string, s: string, W: string) =>
+    line(name, { g, d, s, W });
+
+  it.each([
+    ['one transistor above it', { b: 1.1 }, [above('M2', 'b', 'vdd', 'x', '2*M1.W')]],
+    [
+      'two above it',
+      { b: 1, c: 1.5 },
+      [above('M2', 'b', 'y', 'x', '2*M1.W'), above('M3', 'c', 'vdd', 'y', '3*M1.W')],
+    ],
+  ])('has both with a W that others are tied to: %s', (_, imposed, others) => {
+    const file = {
+      ...{ formatVersion: 3, title: 'stack' },
+      transistors: [line('M1', { d: 'x', ...typed }), ...others].map((t) => ({ ...t, L: 1.8e-7 })),
+      imposed: { vdd: VDD, g_M1: 'find', ...imposed },
+    } as unknown as FileSheet;
+    const { verdict, values } = evaluateSheet(linesOfFile(file), ekvTable());
+    expect(verdict!.verdict).toBe('compliant');
+    for (const [q, value] of Object.entries(typed))
+      expect(values[`M1__${q}`] / value).toBeCloseTo(1, 3);
+    expect(values.M2__W / values.M1__W).toBeCloseTo(2, 9);
+    for (const { name } of others) expect(values[`${name}__id`] / values.M1__id).toBeCloseTo(1, 3);
   });
 });
 

@@ -12,6 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import { PHYS } from '../constants';
 import { BODY_FACTOR } from '../demo';
+import { lookup } from '../lookup';
 import { runSheet, withParams, SOLVE_TOL_REL } from './index';
 import { type SheetResult } from './types';
 import {
@@ -610,33 +611,39 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
 
 describe('tier1 goldens: Sampling switch', () => {
   const res = runSheet(sheet('sampling-switch.json'), table);
-  // Defaults: VDD 1.8 V, V_in 0.6 V, W_sw 10 um, L 0.18 um, vds_test 0.05, C_s 1 pF. The
-  // width is given directly, so cgg = W*L*Cox is exact (Cox = 0.01).
-  const Wsw = 10e-6;
+  // Defaults: VDD 1.8 V, V_in 0.6 V, on-resistance 1.25 kohm, L 0.18 um, C_s 1 pF.
   const L = 0.18e-6;
 
-  it('gate capacitance is W*L*Cox at the given width', () => {
+  it('the width is the one at which the table has the on-resistance without a current', () => {
+    const at = { l: L, vds: 0, vsb: 0.6, vgs: 1.2 };
+    const { gds } = lookup(table, at, ['gds']).values;
     expect(block(res, 'sw').ok).toBe(true);
-    expect(relErr(res.values.sw__cgg, Wsw * L * 0.01)).toBeLessThan(1e-9);
+    expect(relErr(res.values.sw__W, table.meta.W! / (gds * 1250))).toBeLessThan(1e-9);
+    expect(relErr(res.values.Ron, 1250)).toBeLessThan(1e-9);
+    expect(res.values.sw__id).toBe(0);
+  });
+
+  it('gate capacitance is W*L*Cox at that width', () => {
+    expect(relErr(res.values.sw__cgg, cggOf(res.values.sw__W, L))).toBeLessThan(1e-9);
   });
 
   it('the gate drive is what the supply leaves above the input, and the body is at ground', () => {
-    // Read from the nodes: the gate at VDD, the source at V_in, the drain 50 mV above it.
+    // Read from the nodes: the gate at VDD, the source at V_in, and the drain at V_in too without a current.
     expect(res.values.sw__vgs).toBeCloseTo(1.8 - 0.6, 9);
     expect(block(res, 'sw').vsb).toBeCloseTo(0.6, 9);
-    expect(block(res, 'sw').vds).toBeCloseTo(0.05, 9);
+    expect(block(res, 'sw').vds).toBe(0);
   });
 
-  it('the on-resistance rises with the input, and the charge injection falls', () => {
+  it('the width rises with the input, and the charge injection is that of the channel', () => {
     // 0.2 V more input takes 0.2 V from the gate drive and adds body effect to the threshold. On
     // the simple test device the threshold rises by BODY_FACTOR times the body bias, so the
     // overdrive is known in closed form.
     const at = (V_in: number) =>
-      runSheet(withParams(sheet('sampling-switch.json'), { V_in }), table).values;
+      runSheet(withNumbers(sheet('sampling-switch.json'), { 'V(in)': V_in }), table).values;
     const step = (V_in: number) =>
-      (cggOf(Wsw, L) * (1.8 - V_in - vthDemo(L) - BODY_FACTOR * V_in)) / (2 * 1e-12);
+      (cggOf(at(V_in).sw__W, L) * (1.8 - V_in - vthDemo(L) - BODY_FACTOR * V_in)) / (2 * 1e-12);
     for (const V_in of [0.6, 0.8]) expect(relErr(at(V_in).dv_inj, step(V_in))).toBeLessThan(1e-3);
-    expect(at(0.8).Ron).toBeGreaterThan(at(0.6).Ron);
+    expect(at(0.8).sw__W).toBeGreaterThan(at(0.6).sw__W);
   });
 
   it('sampled noise is the kT/C RMS voltage', () => {
@@ -717,7 +724,7 @@ describe('tier1: the regions the stage devices are held to', () => {
       },
       ['n-sat', 'p-sat'],
     ],
-    'sampling-switch.json': [{ sw: ['triode', (r) => r.values.vds_test] }, []],
+    'sampling-switch.json': [{ sw: ['triode', () => 0] }, []],
   };
 
   it.each(Object.keys(CASES))('%s', (file) => {
@@ -736,20 +743,22 @@ describe('tier1: the regions the stage devices are held to', () => {
         region === 'triode' ? '<=' : '>=',
         'pass',
       ]);
-      expect([device, relErr(check.lhsValue, Math.abs(vds(res))) < 1e-9]).toEqual([device, true]);
+      expect([device, check.lhsValue]).toEqual([device, expect.closeTo(Math.abs(vds(res)), 9)]);
       expect(check.rhsValue).toBe(transistorAt(res, device).values.vdsat);
     }
   });
 
-  it('the switch is held in triode: a drain-source voltage past its saturation voltage fails it', () => {
-    // The on-resistance is vds_test over the current, which is a triode figure only while the
-    // drain-source voltage stays under the saturation voltage, which is 0.72 V here. At vds_test
-    // 0.8 V the device is no longer a switch, and the sheet says so.
-    const doc = sheet('sampling-switch.json');
-    const at = runSheet(withParams(doc, { vds_test: 0.8 }), table);
-    const check = regionOf(at, 'sw');
+  it('the switch is above its threshold: an input that leaves too little gate drive fails it', () => {
+    // A wide switch still has the on-resistance there, but the sheet estimates its charge from the gate drive
+    // above the threshold.
+    const at = runSheet(
+      withNumbers(sheet('sampling-switch.json'), { 'V(in)': 0.89, VDD: 1.4 }),
+      table,
+    );
+    const check = at.checks.find((c) => c.id === 'above-threshold')!;
+    expect(check.lhsValue).toBeCloseTo(0.51, 9);
     expect(check.status).toBe('fail');
-    expect(check.lhsValue).toBeCloseTo(0.8, 9);
+    expect(relErr(at.values.Ron, 1250)).toBeLessThan(1e-9);
     expect(at.verdict?.verdict).toBe('non-compliant');
   });
 });

@@ -3,7 +3,7 @@
 // them. They hold the wiring and the names in each expression, and no table and no value. An unknown has
 // the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
 
-import { quantitiesIn, widthInvariant } from '../derive';
+import { needsCurrent, quantitiesIn, widthInvariant } from '../derive';
 import { FINGERS } from '../namespace';
 import { nodeOfName } from '../expr';
 import { capacitanceOn } from '../smallsignal/terms';
@@ -31,7 +31,6 @@ import { add, atomPoly, normalizeSrc, type Poly } from './linear';
 import {
   inNameOrder,
   isLine,
-  needsCurrent,
   passedTo,
   type LineEntry,
   type LinedSheet,

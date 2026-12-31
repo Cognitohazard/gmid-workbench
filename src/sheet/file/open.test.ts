@@ -165,13 +165,22 @@ describe('a sheet in an earlier format', () => {
   });
 
   // The numbers of a library sheet had names there, such as `L_ref`. A block can set each one, and the
-  // sheet around it can read each one. Two amplifiers calculate the capacitance of a node, for which they
-  // had a number, `C1_est`.
-  const TWO_STAGE = new Set(['multistage/two-stage-miller-ota', 'multistage/fd-two-stage-ota']);
+  // sheet around it can read each one. Some present sheets have another place for a number, or they
+  // calculate it: the capacitance of a node, the width of a switch from its on-resistance, and the
+  // voltage behind a closed switch.
+  const TWO_STAGE = { C1_est: undefined };
+  const SWITCH = { V_in: 'V(in)', vds_test: undefined, W_sw: undefined, 'sw.W': undefined };
+  const NOW: Record<string, Record<string, string | undefined>> = {
+    'multistage/two-stage-miller-ota': TWO_STAGE,
+    'multistage/fd-two-stage-ota': TWO_STAGE,
+    'stages/sampling-switch': SWITCH,
+    'applications/track-and-hold-budget': SWITCH,
+  };
   it.each([...OLDER])(
     'can name each value that %s had',
     (path, { params: had, provides = [], equations }) => {
-      const params = had.filter((p) => p.name !== 'C1_est' || !TWO_STAGE.has(path));
+      const now = (name: string) => (name in (NOW[path] ?? {}) ? NOW[path][name] : name);
+      const params = had.filter((p) => now(p.name));
       const around = {
         ...{ title: 't', params: [], checks: [] },
         equations: [...provides, ...[...params, ...equations].map((x) => x.name)].map(
@@ -193,8 +202,14 @@ describe('a sheet in an earlier format', () => {
         report!.removed.filter(({ sheet, why }) => why === 'unread' && !sheet);
       expect(unread(present)).toEqual(unread(older));
       // Some of the present sheets have a number more, such as the supply of a PMOS mirror.
-      const { 'a.C1_est': _, ...values } = older.pair!.design.values ?? {};
-      expect(present.pair!.design).toMatchObject({ ...older.pair!.design, values });
+      const values = Object.entries(older.pair!.design.values ?? {}).flatMap(([at, value]) => {
+        const to = now(at.slice('a.'.length));
+        return to ? [[`a.${to}`, value]] : [];
+      });
+      expect(present.pair!.design).toMatchObject({
+        ...older.pair!.design,
+        values: Object.fromEntries(values),
+      });
       expect(present.pair!.sheet.equations).toEqual(older.pair!.sheet.equations);
     },
   );

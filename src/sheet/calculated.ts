@@ -13,7 +13,13 @@ import { sizingEquations } from '../device';
 import { CONSTANT_UNITS } from '../constants';
 import { parse } from '../expr';
 import { readUnit, statedUnit, unitSpelling } from '../expr/units';
-import { FINGERS, SIZING_SCALARS, columnRead, namespaceUnit } from '../namespace';
+import {
+  FINGERS,
+  SIZING_SCALARS,
+  ZERO_AT_REST_KEYS,
+  columnRead,
+  namespaceUnit,
+} from '../namespace';
 import {
   valueOf,
   valuesAt,
@@ -372,7 +378,8 @@ function ofTransistor(pass: Pass, level: CircuitLevel, name: string): How | unde
   });
   if (name === FINGERS) return own({ kind: 'size' }, `W/${FINGER}`);
   if (name === 'vds' && line.diode === true) return own({ kind: 'law', ...KVL }, 'vgs');
-  if (pass.sized.get(path)?.report.id === 0 && ZERO_AT_REST.has(name))
+  const isZeroAtRest = ZERO_AT_REST_KEYS.has(name) || name === 'id_w';
+  if (isZeroAtRest && pass.sized.get(path)?.report.id === 0)
     return own({ kind: 'law', ...NO_CURRENT }, '0');
   if (src !== undefined) return own({ kind: 'size' }, src);
   // What the line leaves out is no read of the table.
@@ -397,8 +404,6 @@ function betweenNodes(
     ? undefined
     : { kind: 'law', ...KVL, ...asWritten(pass, parent.path, `V(${one}) - V(${other})`) };
 }
-/** What is zero in a transistor that carries no current, whatever its table has there. */
-const ZERO_AT_REST: ReadonlySet<string> = new Set(['id', 'id_w', 'gm', 'gmb']);
 const KVL: CircuitLaw = { law: 'KVL' };
 const NO_CURRENT: CircuitLaw = { law: 'no-current' };
 

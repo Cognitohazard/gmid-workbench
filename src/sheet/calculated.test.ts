@@ -290,9 +290,9 @@ describe('the record of a value', () => {
     expect(at('in.gm_id')).toBeUndefined();
     const typed = evaluateSheet(sheet('stages/sampling-switch.json'), table, undefined, asked);
     const [sw] = typed.transistors!;
-    expect(sw.values.W).toBeGreaterThan(0);
-    expect(calculatedAs(typed, `${sw.name}.W`)).toBeUndefined();
-    expect(calculatedAs(typed, `${sw.name}.id`)).toMatchObject({ kind: 'size' });
+    expect(sw.values.ro).toBeGreaterThan(0);
+    expect(calculatedAs(typed, `${sw.name}.ro`)).toBeUndefined();
+    expect(calculatedAs(typed, `${sw.name}.W`)).toMatchObject({ kind: 'table' });
   });
 
   it('is not there for a number that is withheld', () => {

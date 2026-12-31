@@ -27,6 +27,7 @@ import {
   widthHeaderText,
   widthPower,
   metaScalars,
+  needsCurrent,
   readerNotes,
   readsNoted,
   type ReaderNote,
@@ -40,6 +41,7 @@ import {
   BASE_KEYS,
   PER_WIDTH_KEYS,
   SLOPES_OF_GM,
+  ZERO_AT_REST_KEYS,
   isPassthroughKey,
   withEndsExchanged,
 } from '../namespace';
@@ -68,8 +70,8 @@ interface SizeOptions {
    *  is never a model of hardware. A property that the table has no column for is not changed. */
   readonly property?: { readonly key: string; readonly value: number };
   /** The drain and the source are at one voltage, so the device carries no current, whatever the table
-   *  holds there. It needs its width and its gate voltage. A quantity that only a current gives, such as
-   *  gm/ID, is then not in the result. */
+   *  holds there. Two quantities that need no current set it, such as its gate voltage and its gds. A
+   *  quantity that only a current gives, such as gm/ID, is then not in the result. */
   readonly isAtRest?: boolean;
   /** The channel has its source at the drain of the drawing. The query and the result are those of the channel, and
    *  each quantity of one end, such as `cgd`, is that of the end which the drawing calls so. Nothing says which end
@@ -362,7 +364,8 @@ export function sizeDevice(q: SizeQuery): SizeResult {
 
   // The point holds the stored columns alone: every derived quantity is evaluated below, at the sized width.
   const keys = storedKeys(q.table);
-  const isAtRest = !!q.isAtRest && given.has('vgs') && given.has('W');
+  // Without a current, only what the channel has without one sets the transistor, such as its gds.
+  const isAtRest = !!q.isAtRest && ![...given.keys()].some(needsCurrent);
   const typedVgs = given.get('vgs');
   const { near } = q;
   const found =
@@ -375,7 +378,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
       : found.reduce((a, v) => (Math.abs(v - near) < Math.abs(a - near) ? v : a));
   const others = found.filter((v) => v !== gate);
   const point = lookup(q.table, { l: L, vgs: gate }, keys).values;
-  if (isAtRest) for (const key of ['id', 'gm', 'gmb']) if (key in point) point[key] = 0;
+  if (isAtRest) for (const key of ZERO_AT_REST_KEYS) if (key in point) point[key] = 0;
   // gm, gm/ID and ID agree exactly, and so does each of them that is stated. gm and ID each run straight between the
   // points of the read, so their ratio is a hair off the gm/ID that the gate voltage was found from.
   const gmStated = given.get('gm');

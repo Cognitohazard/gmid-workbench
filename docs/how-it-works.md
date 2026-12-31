@@ -54,7 +54,7 @@ The tool calculates each quantity after everything that it reads. The order of t
 6. **The other input.** The V_GS of `in` puts `vinn` at 1.106 V. That is 5.9 mV above `vinp`, which is the systematic offset.
 7. **The equations and the requirements.** The gain is 58.5, the GBW is 12.5 MHz and the largest offset is 18.7 mV.
 
-The OTA has no part without a current. In a track-and-hold, the closed switch has only a capacitor behind it, so no current flows and `V(out)` equals `V(in)`. Before the calculation, the tool goes through the connections once and finds each resistor and each transistor of this kind. It then reads such a switch from its table at a V_DS of 0 V. If the gate voltage turns a switch off, nothing gives `V(out)`, and the tool asks you for it. [Switches](sheet-format.md#switches) gives the rules.
+The OTA has no part without a current. In a track-and-hold, the closed switch has only a capacitor behind it, so no current flows and `V(out)` equals `V(in)`. Before the calculation, the tool goes through the connections once and finds each resistor and each transistor of this kind. It then reads such a switch from its table at a V_DS of 0 V. If you type its on-resistance, the table gives its width there. If the gate voltage turns a switch off, nothing gives `V(out)`, and the tool asks you for it. [Switches](sheet-format.md#switches) gives the rules.
 
 [How a node gets its voltage](sheet-format.md#how-a-node-gets-its-voltage) and [How a device gets its current](sheet-format.md#how-a-device-gets-its-current) give the rules.
 

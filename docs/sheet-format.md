@@ -193,7 +193,7 @@ A node inside a circuit, such as the tail of a pair, is not in `imposed`. Its vo
 
 The design can say which voltages you accept at a node to `find`. [The limit of an input](#the-limit-of-an-input) tells how.
 
-To calculate a circuit at one moment of a slow or stepped waveform, hold the moving node at its voltage of that moment. The library sheet `stages/sampling-switch` does this for a track-and-hold switch.
+To calculate a circuit at one moment of a slow or stepped waveform, hold the moving node at its voltage of that moment. For example, `"out": "V(in) + 0.05"` holds the output of a track-and-hold 50 mV above its input, while its capacitor still settles.
 
 ### The supplies (`supplies`)
 
@@ -281,7 +281,7 @@ If every current at a node flows in, or every current flows out, no value can ba
 
 ### Switches
 
-Set `"region": "triode"` on a switch, and give it a length and a width. In a track-and-hold, the switch is closed, and only a capacitor and gates are at its output. Nothing there can bring a current, so `V(out)` equals `V(in)`, and you state no voltage for it.
+Set `"region": "triode"` on a switch. Give it a length, and a width or its on-resistance `ro`. In a track-and-hold, the switch is closed, and only a capacitor and gates are at its output. Nothing there can bring a current, so `V(out)` equals `V(in)`, and you state no voltage for it.
 
 The tool applies this rule to each transistor and each resistor. It carries no current if nothing behind it can bring one, and then its two ends have one voltage. Two switches in series, a transmission gate, a switch with a resistor and a switch in a block all follow the rule. If you hold the output with an entry in `imposed`, your voltage counts, and a current can flow.
 
@@ -290,7 +290,8 @@ The table gives the values of a closed switch at `V_DS = 0`:
 - `ro` is the on-resistance. `gds` and the capacitances come from the table too.
 - `id` and `gm` are 0.
 - gm/ID, V* and the noise that follows from a current have no value. If an equation reads one of them, the result says that the transistor carries no current.
-- Only the width gives the size. A `gm` or a gm/ID needs a current, so the result asks for `W` instead.
+- The size follows from `W`, or from a quantity that needs no current, such as `ro`, `gds` or `cgg`. A `gm` or a gm/ID needs a current, so the result asks for `W` instead.
+- If the gate voltage is to `find`, two of these quantities give it, for example `W` and `ro`.
 
 A transistor that has to be in saturation needs a current. If nothing brings one, the design is non-compliant, and the result asks you to connect a load.
 
