@@ -481,27 +481,49 @@ describe('an input that misses its limit by less than the error of the table', (
       ['its lowest value', 62, 'non-compliant', { min: 0, max: 0.5 }],
     ])('compares %s with %d V/V where a resistor sets V_DS: %s', (_, gm_gds, verdict, range) => {
       // With this resistor, the lowest value is 82.8 at 0.4 V.
-      const ofResistor = {
+      const ofResistor = (sheet: FileSheet): FileSheet => ({
+        ...sheet,
         imposed: { vh: 1.8, s: 0.1, in: 'V_in' },
         elements: [{ name: 'R1', kind: 'R', between: ['vh', 'd'], value: 2e4 }],
-      } as Partial<FileSheet>;
+      });
       expect(verdictAt(gm_gds, range, ofResistor)).toBe(verdict);
     });
 
+    it.each([
+      [64, 'borderline', { min: 0, max: 0.5 }],
+      [62, 'non-compliant', { min: 0, max: 0.5 }],
+      [86, 'borderline', { min: 0.42, max: 1.8 }],
+      [89, 'non-compliant', { min: 0.42, max: 1.8 }],
+    ])('takes its limit in a block, with %d V/V: %s', (gm_gds, verdict, range) => {
+      // The sheet around the block has an input of the same name, with another limit.
+      const above = {
+        params: [{ ...V_in, range: { min: 0.1, max: 1.8 } }],
+        imposed: { d: 1, s: 0.1, in: 'V_in' },
+        transistors: [placed('M1', 'd in s gnd', { W: 1e-5, id: 1e-5 })],
+      } as Partial<FileSheet>;
+      expect(verdictAt(gm_gds, range, inBlock)).toBe(verdict);
+      expect(verdictAt(gm_gds, range, (sheet) => ({ ...inBlock(sheet), ...above }))).toBe(verdict);
+    });
+
+    const V_in = { name: 'V_in', owner: 'choice', value: 'find', unit: 'V' } as const;
+    const inBlock = (sheet: FileSheet): FileSheet => ({
+      ...{ formatVersion: 3, title: 'around', supplies: [], imposed: { d: 1, s: 0.1 } },
+      sheets: [{ name: 'kid', sheet: { ...sheet, ports: ['d', 's'], imposed: { in: 'V_in' } } }],
+      blocks: [{ name: 'u', ref: 'kid', ports: { d: 'd', s: 's' } }],
+    });
     const verdictAt = (
       gm_gds: number,
       range: { min: number; max: number },
-      over: Partial<FileSheet> = {},
+      form: (sheet: FileSheet) => FileSheet = (sheet) => sheet,
     ): string | undefined => {
-      const sheet = {
+      const sheet = form({
         ...{ formatVersion: 3, title: 'folded', supplies: [] },
-        params: [{ name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range }],
+        params: [{ ...V_in, range }],
         imposed: { d: 1, s: 0.1, in: 'V_in' },
         transistors: [placed('M1', 'd in s gnd', { W: 1e-5, gm_gds })],
-        ...over,
-      } as FileSheet;
+      } as FileSheet);
       const [{ result }] = runConditions(linesOfFile(sheet), folded, folded.keys, () => folded);
-      const item = result!.items!.find(({ name }) => name === 'V_in')!;
+      const item = result!.items!.filter(({ name }) => name === 'V_in').at(-1)!;
       if (item.status !== 'failed' || item.cause.kind !== 'outside-range')
         throw new Error('no miss');
       const { value, limit, tableError } = item.cause.data;
@@ -817,6 +839,24 @@ describe('an input that a requirement sets', () => {
       expect(inputOf(near, 'V(in)')?.volts).toBeCloseTo(0.887, 3);
       expect(verdictOf(near)).toBe('borderline');
       expect(verdictOf(at('bias', 2, expr))).toBe('non-compliant');
+    });
+
+    it('has the same verdict in each way of writing the input', () => {
+      const expr = '2 + 1000*(M1.gm + M2.gm) - 3*V(in)^2 - (1.1*V(in))^60';
+      const V_in = { name: 'V_in', owner: 'choice', value: 'find', unit: 'V' } as const;
+      const ways: Partial<FileSheet>[] = [
+        { params: [V_in], imposed: { vdd: 0.6, in: 'V_in' } },
+        { params: [V_in], required: { 'V(in)': 'V_in' } },
+      ];
+      for (const [K, verdict] of [
+        [1.59, 'borderline'],
+        [0.8, 'non-compliant'],
+      ] as const)
+        for (const way of ways) {
+          const res = at('in', K, expr, way);
+          expect(inputOf(res, 'V_in')?.missed).toBe('max');
+          expect(verdictOf(res)).toBe(verdict);
+        }
     });
 
     it('has the same verdict where the voltage is found together with another value', () => {

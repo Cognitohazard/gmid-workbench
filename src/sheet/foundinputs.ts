@@ -79,6 +79,7 @@ export function inputsMissed(
         end,
         limit: at,
         ...by,
+        within: limit,
         law,
         equation,
         parts,

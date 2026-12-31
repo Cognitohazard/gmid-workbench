@@ -60,7 +60,6 @@ import {
   PROVIDE_SEP,
   solvedValuesIn,
   type CheckResult,
-  type InputVoltage,
   type ListedPoint,
   type OperatingPointsReport,
   type RangeEndReport,
@@ -522,7 +521,7 @@ function inputErrors(
     const { value, limit } = rangeMissOf(i)!;
     return keys.has(checkKey(i)) && !isBelowError(value - limit, errors.ranges[checkKey(i)]);
   });
-  const inside = clear.length ? insideWithError(design, moving, { ...point, solved }, clear) : {};
+  const inside = clear.length ? insideWithError(design, back, point, clear) : {};
   return { errors: { ...errors, inside }, keys };
 }
 
@@ -531,28 +530,22 @@ function inputErrors(
  *  their voltages. The error allows this voltage where it is larger than the miss, as for each other requirement. */
 function insideWithError(
   design: HeldDesign,
-  { sheet, back }: InputsMoving,
+  back: InputsMoving['back'],
   point: PointRun,
   missed: readonly Item[],
 ): Readonly<Record<string, Cause>> {
-  const { inputs = [] } = evaluatePartly(
-    { ...design, sheet },
-    point.set,
-    undefined,
-    besideOf(point),
-  );
   return Object.fromEntries(
     missed.flatMap((i): [string, Cause][] => {
       const key = checkKey(i);
-      const { limit = {} } = inputs.find(({ name }) => name === i.name) ?? {};
-      const { searched: [low, high] = [NaN, NaN] } = rangeMissOf(i)!;
-      const range = [limit.min?.volts ?? low, limit.max?.volts ?? high] as const;
       const gate = back.map((r) => r.gate).find((input) => keyOfInput(input) === key);
-      if (!gate || !range.every(Number.isFinite)) return [];
+      const { within: { min, max } = {}, searched } = rangeMissOf(i)!;
+      const range = [min ?? searched?.[0] ?? NaN, max ?? searched?.[1] ?? NaN] as const;
+      // A typed minimum above the supply leaves no voltage inside.
+      if (!gate || !(range[0] <= range[1])) return [];
       for (const { misses, at } of withInputTyped(design.sheet, back, gate)) {
         const missAt = (volts: number) => missOf({ ...design, sheet: at(volts) }, point, misses);
         const near = allowedIn(range, missAt);
-        if (near) return [[key, allowedInside(i, limit, near)]];
+        if (near) return [[key, allowedInside(i, near)]];
       }
       return [];
     }),
@@ -613,8 +606,15 @@ function allowedIn(
     return isAllowed ? { volts: at.volts, ...at.data, tableError } : undefined;
   };
   const last = READ_FIRST.misses - 1;
-  const first = Array.from({ length: last + 1 }, (_, k) => low + ((high - low) * k) / last);
-  let reads = first.flatMap(read);
+  const between = (from: number, to: number): Read[] =>
+    Array.from({ length: last + 1 }, (_, k) => from + ((to - from) * k) / last).flatMap(read);
+  let reads = between(low, high);
+  // The tables can hold only a part of the limit. All of the voltages are then in that part.
+  if (reads.length && reads.length <= last) {
+    const step = (high - low) / last;
+    const [from, to] = [reads[0].volts - step, reads.at(-1)!.volts + step];
+    reads = between(Math.max(low, from), Math.min(high, to));
+  }
   for (const [k, at] of reads.entries())
     if (k % READ_FIRST.error === 0 || k === reads.length - 1) {
       const allowed = allowedAt(at);
@@ -639,21 +639,20 @@ function allowedIn(
       continue;
     }
     // The error doesn't reach the miss there. It can between this voltage and the next ones.
-    const between = [reads[k - 1], reads[k + 1]].flatMap((next) =>
+    const beside = [reads[k - 1], reads[k + 1]].flatMap((next) =>
       next && Math.abs(next.volts - reads[k].volts) > 2 * READ_MORE.apart
         ? read((next.volts + reads[k].volts) / 2)
         : [],
     );
-    if (!between.length) return undefined;
-    reads = [...reads, ...between].sort((x, y) => x.volts - y.volts);
+    if (!beside.length) return undefined;
+    reads = [...reads, ...beside].sort((x, y) => x.volts - y.volts);
   }
   return undefined;
 }
 
 /** That an input has no voltage inside its limit, and that the error of the tables allows the one `near`. */
-function allowedInside(i: Item, { min, max }: InputVoltage['limit'], near: AllowedAt): Cause {
-  const { value, law } = rangeMissOf(i)!;
-  const limit = { ...(min && { min: min.volts }), ...(max && { max: max.volts }) };
+function allowedInside(i: Item, near: AllowedAt): Cause {
+  const { value, within: limit = {}, law } = rangeMissOf(i)!;
   const members = [{ path: i.path, unknown: i.name }];
   const pastLimit = { volts: value, limit, law, near };
   return { kind: 'several-points', data: { members, points: 1, hasNumbers: true, pastLimit } };

@@ -1015,8 +1015,13 @@ export function withInputTyped(
   return back.flatMap((misses): InputTyped[] => {
     if (!misses.canTurn) return [];
     const others = back.filter((r) => r !== misses);
-    const free = withRequired(sheet, gates, others);
-    const first = typedAt(free, 0);
+    const free = mapSheets(withRequired(sheet, gates, others), (s, path) => {
+      if (path !== misses.sheet) return s;
+      const { [misses.left]: _, ...required } = s.required ?? {};
+      return { ...s, required };
+    });
+    // The count reads a 0 as less than a number, so it gets another one.
+    const first = typedAt(free, 1);
     const count = countStatements(first);
     if (count.choices > held.choices || count.tooMany.length > held.tooMany.length) return [];
     const at = (volts: number): LinedSheet => {
