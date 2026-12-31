@@ -622,6 +622,55 @@ describe('a node voltage that a circuit with an open width has to have', () => {
   });
 });
 
+describe('the range of a node voltage that is found', () => {
+  it('is still found where the other node of that transistor lies below ground', () => {
+    const at = (vdd: number) =>
+      evaluateSheet(
+        linesOfFile({
+          ...{ formatVersion: 3, title: 't', imposed: { vdd, x: 0.45, in: 0.7, g: 0.9 } },
+          transistors: [
+            { ...wired('ML', 'p', 'mir mir vdd vdd'), L: 5e-7, W: 1e-5, region: 'none' },
+            { ...wired('M1', 'n', 'mir g s gnd'), L: 5e-7, id: 1e-4, region: 'none' },
+            { ...wired('M2', 'n', 'x in s gnd'), L: 5e-7, gm_id: 14, region: 'none' },
+          ],
+          elements: [{ name: 'I0', kind: 'I', between: ['s', 'gnd'], value: 1.2e-4 }],
+        }),
+        narrow,
+      );
+    const [inside, below] = [at(1.8), at(0.5)];
+    expect(inside.verdict?.verdict).toBe('compliant');
+    expect(below.verdict?.verdict).toBe('no-operating-point');
+    expect(below.values['V(mir)']).toBeLessThan(0);
+    expect(below.values['V(s)']).toBeCloseTo(inside.values['V(s)'], 9);
+  });
+
+  it('stays below a typed drain voltage where the gate of that transistor is found later', () => {
+    const at = (out: number) =>
+      evaluateSheet(
+        linesOfFile({
+          ...{ formatVersion: 3, title: 't', ports: ['in', 'c', 'out'] },
+          imposed: { out, in: 'find', c: 'find' },
+          transistors: [
+            {
+              ...{ ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, region: 'none' },
+              ...{ gm_id: 12, gm_gds: 20, id: 1e-5 },
+            },
+            { ...wired('M2', 'n', 'out c x gnd'), L: 5e-7, gm_id: 14, region: 'none' },
+          ],
+        }),
+        narrow,
+      );
+    const above = at(0.2);
+    expect(above.verdict?.verdict).toBe('compliant');
+    expect(above.values['V(x)']).toBeCloseTo(0.1801, 4);
+    const below = at(0.15);
+    const failed = below.items?.filter(({ status }) => status === 'failed');
+    expect(failed).toMatchObject([
+      { name: 'V(x)', cause: { kind: 'no-crossing', data: { range: { range: [0, 0.15] } } } },
+    ]);
+  });
+});
+
 describe('a ratio and a gm or a gds of a transistor with a current source', () => {
   // The two columns move with the drain voltage, as those of a real transistor do.
   const bent = withColumns(

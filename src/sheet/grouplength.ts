@@ -124,7 +124,7 @@ function valuesFrom(
   const others = names.filter((name) => name !== u.id);
   const trials: Trial[] = [];
   let isAll = true;
-  for (const length of lengthsTriedIn(ctx.run.circuit, u.id, ranges.of(u))) {
+  for (const length of lengthsTriedIn(ctx.run.circuit, u.id, ranges.of(u)!)) {
     const at = { ...ctx, at: { ...ctx.at, [u.id]: length } };
     const found = valuesTogether(at, others, later, ranges, new Set([line.id]));
     if ('why' in found) return found;

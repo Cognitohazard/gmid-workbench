@@ -30,6 +30,7 @@ import type { NoConditions } from './conditions';
 import { lengthAmong, valuesAtLengths, type FoundAtLengths } from './grouplength';
 import {
   noneTogether,
+  WITHOUT_TYPED,
   acceptedWith,
   valuesTogether,
   type FoundTogether,
@@ -285,7 +286,7 @@ export function findGroup(
   // Almost the same sheet has a value outside its typed range, so this one is beside it.
   const { near } = ctx.run.options;
   let isInMore = members.some(({ id, lo, hi }) => near && (near[id] < lo || near[id] > hi));
-  let found = foundIn(isInMore ? { of: mostOf } : accepted);
+  let found = foundIn(isInMore ? WITHOUT_TYPED : accepted);
   if (!('why' in found) && !found.isAll && !length && landRanged(ctx, names, later))
     return undefined;
   const inputs = members.filter(({ beyond }) => beyond);
@@ -294,7 +295,7 @@ export function findGroup(
   if (!isInMore && isTyped && !('why' in found) && !found.points.length) {
     // Whether an input that is outside its limit can still be inside is asked once more (openInLimit).
     isInMore = found.isAll || !!length || isOfLimits;
-    if (isInMore) found = foundIn({ of: mostOf });
+    if (isInMore) found = foundIn(WITHOUT_TYPED);
   }
   // A length that the tables do not store can still have values inside.
   const isOutside = isInMore && !length;
@@ -547,7 +548,7 @@ function missedRegionsAt(ctx: SolveContext, values: PointVoltages): RegionMiss[]
 }
 
 /** The transistors of a calculation that are not in their stated region. One without a size is not among them. */
-export const missedRegionsIn = ({ of, sized }: Pass): RegionMiss[] =>
+const missedRegionsIn = ({ of, sized }: Pass): RegionMiss[] =>
   [...of.circuit.levels.values()].flatMap(({ path, at }): RegionMiss[] => {
     const region = isLine(at) ? missedRegion(at, sized.get(path) ?? {}) : undefined;
     return region ? [{ kind: 'region', device: blockPath(path), region }] : [];

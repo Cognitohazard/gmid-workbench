@@ -24,7 +24,7 @@ import { boundsIn } from './directions';
 import { flatCircuit } from './flat';
 import type { PastInput } from './foundinputs';
 import { readersIn } from './graph';
-import { isLine, isSwitch, type LinedSheet } from './lines';
+import { flowsEitherWay, isLine, isSwitch, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import type { InRegions, OutOfRegion, ProofGap, UntriedReason } from './proof';
 import { voltageIn } from './readings';
@@ -42,7 +42,7 @@ import { sourceRange, type SourceRange } from './sources';
 import type { Range } from './span';
 import { statedCircuit, type StatedCircuit } from './statedcircuit';
 import type { NoPointData } from './states';
-import { blockPath, regionRequirement, type Limits, type Region } from './types';
+import { blockPath, GROUND, regionRequirement, type Limits, type Region } from './types';
 import { nodeId } from './voltages';
 
 /** How far around a value its range goes, as a part of the value, or in volts for a voltage. Rounding moves a value
@@ -136,16 +136,49 @@ function groupOf(ctx: SolveContext, names: readonly string[], later: readonly st
 
 /** The ranges that a search runs over. */
 export interface SearchRanges {
-  readonly of: (u: Unknown) => Range;
+  /** Undefined for the voltage of a node that has no typed range and is no input with a limit (aroundOf). */
+  readonly of: (u: Unknown) => Range | undefined;
   /** The typed ranges of the params that are calculated from the ones to find, where they count too. */
   readonly calculated?: ReadonlyMap<string, Range>;
 }
 
+/** All values that a param can have, also outside its typed range. */
+export const WITHOUT_TYPED: SearchRanges = {
+  of: ({ beyond, range, p }) =>
+    beyond ?? (range.wiring && nodeOfName(p.name) !== undefined ? undefined : range.range),
+};
+
 /** The values that the designer accepts for the params `names` and for what is calculated from them. */
 export const acceptedWith = (ctx: SolveContext, names: readonly string[]): SearchRanges => ({
-  of: ({ lo, hi }) => [lo, hi],
+  of: (u) => (u.range.author || u.range.wiring?.limit ? [u.lo, u.hi] : WITHOUT_TYPED.of(u)),
   calculated: typedWith(ctx, names),
 });
+
+/** The range of one node, from the range `[low, high]` that the sources leave all of them. Another node beside it can have
+ *  a typed range that goes past the sources, so this one can lie there too. */
+const aroundOf = ({ range: { range } }: Unknown, [low, high]: Range): Range => [
+  Math.min(range[0], low),
+  Math.max(range[1], high),
+];
+
+/** The part of the range of a node in which no transistor to a node with a typed voltage conducts against its drawing. A
+ *  proof can't take this from the drawing. Where there is no such part, the typed voltages are at fault, and the range
+ *  stays. */
+function besideStated(circuit: Circuit, id: string, own: Range): Range {
+  const bounds = boundsIn(circuit);
+  const statedAt = (wire: string): number | undefined => {
+    const [least, most] = wire === GROUND ? [0, 0] : bounds.of(nodeId(wire));
+    return least === most ? least : undefined;
+  };
+  let [low, high] = own;
+  for (const { line, on } of flatCircuit(circuit.tree.levels.values()).devices) {
+    if (flowsEitherWay(line) || on.d === on.s) continue;
+    const [above, below] = line.polarity === 'p' ? [on.s, on.d] : [on.d, on.s];
+    if (nodeId(below) === id) high = Math.min(high, statedAt(above) ?? high);
+    if (nodeId(above) === id) low = Math.max(low, statedAt(below) ?? low);
+  }
+  return low < high ? [low, high] : own;
+}
 
 /** The typed ranges of the params that are calculated from the params `names`, by the unknown of the count. */
 export function typedWith(ctx: SolveContext, names: readonly string[]): ReadonlyMap<string, Range> {
@@ -187,7 +220,8 @@ export function valuesTogether(
   const numbers = [...circuit.graph.unknowns].map(({ id }) => [id, numberOf(id)] as const);
   let before = SEARCHED.get(circuit);
   if (!before) SEARCHED.set(circuit, (before = new Map()));
-  const searched = [...[...members.values()].map(ranges.of), ...(ranges.calculated ?? [])];
+  const rangesOf = [...members.values()].flatMap((u) => [ranges.of(u), u.range.range]);
+  const searched = [...rangesOf, ...(ranges.calculated ?? [])];
   const key = [names, later, [...(without ?? [])], searched, numbers.map(([, x]) => x)].join('|');
   const known = before.get(key);
   if (known) return known;
@@ -199,12 +233,7 @@ export function valuesTogether(
     rangeOf: (id) => {
       const u = members.get(id);
       if (!u) return ranges.calculated?.get(id);
-      const of = ranges.of(u);
-      const { range, wiring } = u.range;
-      // A voltage source can take a node beyond the nodes that its range comes from.
-      return wiring?.isPassed && of[0] === range[0] && of[1] === range[1]
-        ? [Math.min(of[0], low), Math.max(of[1], high)]
-        : of;
+      return ranges.of(u) ?? besideStated(circuit, id, aroundOf(u, [low, high]));
     },
     nodeRange: (isGate) => (isGate ? [low - past, high + past] : [low, high]),
     ...(without ? { without } : {}),
@@ -268,7 +297,7 @@ function openedWith(
         const limit = limits?.get(id);
         if (limit) return [limit.min ?? range[0] - past, limit.max ?? range[1] + past];
         const u = members.get(id);
-        if (ranges) return u ? ranges.of(u) : ranges.calculated?.get(id);
+        if (ranges) return u ? (ranges.of(u) ?? aroundOf(u, range)) : ranges.calculated?.get(id);
         return u && (u.beyond ?? range);
       },
       nodeRange: (isGate) => (isGate ? [range[0] - past, range[1] + past] : range),
