@@ -19,14 +19,14 @@ import {
 } from './conditions';
 import { WIDTHS } from './unknowns';
 import { firstVdsOf, largestIn } from './currentspan';
-import { partsLeft, solutionsOf, type Box } from './cut';
+import { isSomeLeft, partsLeft, solutionsOf, type Box, type Problem } from './cut';
 import { boundsIn } from './directions';
 import { flatCircuit } from './flat';
 import type { PastInput } from './foundinputs';
 import { readersIn } from './graph';
 import { isLine, isSwitch, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
-import type { ProofGap, UntriedReason } from './proof';
+import type { InRegions, OutOfRegion, ProofGap, UntriedReason } from './proof';
 import { voltageIn } from './readings';
 import { inOrder, type PointVoltages } from './severalpoints';
 import {
@@ -233,8 +233,7 @@ export interface NoneShown extends Pick<
   NoPointData,
   'direction' | 'outside' | 'notSearched' | 'widths' | 'unreached'
 > {
-  /** The values of the first of the params where the error of the tables leaves a solution possible, or where one is
-   *  possible with a transistor outside its region. */
+  /** The values of the first of the params where the error of the tables leaves a solution possible. */
   readonly near?: readonly number[];
   /** A param that was found before. With another value of it, the tables as they are leave a solution possible. */
   readonly earlier?: string;
@@ -333,7 +332,7 @@ export function noneTogether(
   let notSearched: UntriedReason | undefined;
   let gap: ProofGap | undefined;
   let near: readonly number[] = [];
-  let inRegions = false;
+  let inRegions: InRegions | undefined;
   let earlier: string | undefined;
   const direction = directionBy(devices, {
     isOpen: isOpenAt(new Set(nodes)),
@@ -343,14 +342,14 @@ export function noneTogether(
       const all = isCutShort ? undefined : partsLeft(conditions.problem, proof, SOME);
       if (all && !all.parts.length) return all.isAll ? false : undefined;
       const [first] = members.keys();
-      near = (all?.parts ?? []).flatMap((part) => conditions.valueAt(first, middleOf(part)) ?? []);
       const regions = members.size === 1 ? regionsIn(circuit) : undefined;
-      if (regions?.size) {
-        const { parts, isAll } = partsLeft(conditions.inRegions(regions), proof, 1);
-        inRegions = !parts.length && isAll;
-        if (inRegions) return false;
+      if (regions?.size && isSomeLeft(conditions.inRegions(regions), proof) === false) {
+        const { parts } = all ?? partsLeft(conditions.problem, proof, SOME);
+        inRegions = onlyInRegions(conditions, devices, regions, parts, first);
+        return false;
       }
       if (!all) return undefined;
+      near = all.parts.flatMap((part) => conditions.valueAt(first, middleOf(part)) ?? []);
       // The search showed that the tables as they are hold nothing where each transistor is inside its table and conducts
       // as it is drawn. They can already hold a solution elsewhere.
       const asTheyAre = problemWith(true, false);
@@ -381,10 +380,46 @@ export function noneTogether(
     return kind === 'device' && name === 'W' ? [blockPath(path)] : [];
   });
   return {
-    direction: inRegions && direction?.shown ? { ...direction, inRegions } : direction,
+    direction: direction?.shown && inRegions ? { ...direction, inRegions } : direction,
     ...(near.length ? { near } : {}),
     ...(widths.length ? { widths: { devices: widths, range: WIDTHS } } : {}),
   };
+}
+
+/** What the stated `regions` rule out together, where the proof leaves the `parts` without them. Where a transistor can be
+ *  in its region in one of the parts, its region alone does not rule out everything, so the proof is not asked again. */
+function onlyInRegions(
+  conditions: Conditions,
+  devices: readonly NamedDevice[],
+  regions: ReadonlyMap<string, Region>,
+  parts: readonly Box[],
+  first: string,
+): InRegions {
+  const isEnough = (path: string, region: Region): boolean => {
+    const problem = conditions.inRegions(new Map([[path, region]]));
+    const isNoneIn = (values: Problem['values']): boolean =>
+      isSomeLeft({ ...problem, values }, IN_REGIONS) === false;
+    const within = ({ low, high }: Box) =>
+      problem.values.map((v, i) => ({ ...v, low: low[i], high: high[i] }));
+    return parts.every((part) => isNoneIn(within(part))) && isNoneIn(problem.values);
+  };
+  const enough = new Map([...regions].filter(([path, region]) => isEnough(path, region)));
+  // The place is known to this width. So a voltage that is closer to zero is 0 V, and V_DSAT is read across the width.
+  const by = PROOF.narrow;
+  const knownPart = (volts: number): number => (Math.abs(volts) < by ? 0 : volts);
+  const [at] = parts.map(middleOf);
+  const outside = devices.flatMap(({ path, device, voltsAt, vdsatIn }): OutOfRegion[] => {
+    const region = enough.get(path);
+    if (!region) return [];
+    if (!at) return [{ device, region }];
+    const vds = knownPart(voltsAt(at)[0]);
+    const [least, most] = vdsatIn({ low: at.map((x) => x - by), high: at.map((x) => x + by) });
+    const vdsat = (least + most) / 2;
+    return [{ device, region, vds, ...(Number.isFinite(vdsat) ? { vdsat } : {}) }];
+  });
+  const x = at && conditions.valueAt(first, at);
+  const isNode = partsOf(first).kind === 'node';
+  return { outside, ...(x === undefined ? {} : { at: isNode ? knownPart(x) : x }) };
 }
 
 /** The range that the sources leave the nodes (StatedCircuit). A node can be held at a voltage that a table gives. Its

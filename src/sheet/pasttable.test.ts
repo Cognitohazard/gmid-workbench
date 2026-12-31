@@ -322,7 +322,7 @@ describe('a table with a current at a V_DS of 0 V', () => {
         const inSaturation = pulledUp(vdd, current);
         expect(inSaturation.verdict?.verdict).toBe('non-compliant');
         expect(linesOf(inSaturation)).toEqual([
-          'M1 leaves saturation below V(out) = 225 mV, and no higher V(out) fits.',
+          'M1 is out of saturation at every V(out) that meets KCL at node out.',
         ]);
       }
     },

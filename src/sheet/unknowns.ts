@@ -6,7 +6,7 @@
 import { nodeOfName, parse, type ExprNode } from '../expr';
 import type { DeviceTable } from '../types';
 import type { Circuit } from './circuit';
-import type { OpenValue, Sum, Term } from './cut';
+import type { Box, OpenValue, Sum, Term } from './cut';
 import {
   DeviceSpans,
   deviceOf,
@@ -836,8 +836,13 @@ export class Unknowns {
 
   /** Its limits with each value to find at one place. */
   densityAt(dev: Device, at: Float64Array): Range {
+    return this.limitsIn(this.density(dev), { low: at, high: at });
+  }
+
+  /** The limits of a term with the values to find in some ranges. */
+  limitsIn(term: number, { low, high }: Box): Range {
     const out = { low: 0, high: 0 };
-    this.terms[this.density(dev)].limits(at, at, out);
+    this.terms[term].limits(low, high, out);
     return [out.low, out.high];
   }
 

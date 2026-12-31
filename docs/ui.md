@@ -386,7 +386,7 @@ applies decides:
 | The circuit cannot give a required voltage. | `✗ non-compliant` | `at tt: Non-compliant \| no V(vinn) gives V(out): ✗ 400 mV \| worst at: VDD = 1.62 V` |
 | The circuit cannot give a required current. | `✗ non-compliant` | `at tt: Non-compliant \| no operating point with I_D of M5: ✗ 10 mA` |
 | A requirement fails beside a required voltage that is just missed. | `✗ non-compliant` | `at tt: Non-compliant \| target missed: gm1 ≥ 155 µS \| calculated: ✗ 141.5 µS −9 % \| at V(out): 0.28 V` |
-| No operating point has every transistor in its region. | `✗ non-compliant` | `at tt: Non-compliant \| M1 leaves saturation above V(out) = 886 mV, and no lower V(out) fits` |
+| No operating point has every transistor in its region. | `✗ non-compliant` | `at tt: Non-compliant \| in and inr are out of saturation at every V(tail) that meets KCL` |
 | A corner has no answer, or was not calculated. | `? undetermined` | `at CM_dc = 0.95 V: Undetermined`, then the reason |
 | What fails misses by less than the table error. | `◐ borderline` | `at tt: Borderline \| target missed: Av ≥ 23.75 dB \| calculated: ◐ 23.69 dB −1 % ± 5.2 % \| simulate: M1 at L = 300 nm` |
 | Every point passes. | `✓ compliant` | `at tt: Compliant \| tightest target: GBW +3 % \| least headroom: tail 32 mV` |
@@ -530,6 +530,11 @@ row of what it names. `reason` in `verdictWords.svelte.ts` chooses the fields, a
   one another have no pair of numbers, because the proof says only that no set of them fits. The line then names
   them, for example
   `at tt: No operating point | KCL has no solution for V(x) and V(out) together | why`.
+- **A node voltage that only the regions rule out** names the transistors that are out of their region at every voltage
+  that meets KCL. It names three at most, and then how many more there are. The row has no number, because the tool reads
+  only some of these voltages. The list behind `why` has one of them as an example, with V_DS and V_DSAT of each
+  transistor there. Where only several regions together rule out every voltage, the row reads
+  `where every transistor is in its region, no V(tail) fits`.
 - **A transistor outside its table** gives the value that it needs and the end of the table, for example
   `V_DS of mpm: ? −2.05 V | end of its table: −1.8 V | load a table to V_DS: −2.05 V | why`. The table gives the
   most or the least of a quantity such as I_D at one L and W, for example
