@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { thermalScalars } from '../constants';
 import { generateDemoDevice } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
+import { makeGrid, numbersOf } from '../grid';
+import { columnOf } from '../read';
 import type { DeviceTable } from '../types';
 import { readAs } from './currentspan';
 import { deviceOf, DeviceSpans, placingCurve, type Reading } from './devicespan';
@@ -139,6 +142,58 @@ describe('what a proof takes a table to say past its ends', () => {
       }
     }
     expect(NAMES.filter((x) => closed.has(x)).join(' ')).toBe(limited);
+  });
+
+  /** A table with a current at every V_DS beside that of the channel, at 0 V too. It is `least` at a V_GS of
+   *  0 V, and it grows by e^(gmId·V_GS). */
+  const withLeakage = (t: DeviceTable, least: number, gmId = 0): DeviceTable => {
+    const { axes, quantities } = t.grid;
+    const vgs = columnOf(t.grid, 'vgs')!;
+    const added = Array.from(vgs, (v) => least * Math.exp(gmId * v));
+    const of: Record<string, (i: number) => number> = {
+      id: (i) => added[i],
+      gm: (i) => gmId * added[i],
+    };
+    const columns = [...quantities].map(
+      ([q, y]) => [q, of[q] ? numbersOf(y).map((x, i) => x + of[q](i)) : y] as const,
+    );
+    return { ...t, grid: makeGrid([...axes], new Map(columns)) };
+  };
+  it.each([
+    ['a junction', 1e-9, 0],
+    ['a junction with much current', 1e-6, 0],
+    ['a gate', 1e-9, 5],
+    ['a second channel', 1e-9, 20],
+  ])('holds gm/ID below the first V_DS with the current of %s at 0 V too', (_, least, gmId) => {
+    const real = lengthTable(withLeakage(full, least, gmId), L, signs);
+    const of = limitsFrom(withLeakage(later, least, gmId));
+    const next = numbersFrom(5);
+    for (let k = 0; k < 400; k++) {
+      const [vds, vsb, vgs] = [0.15 * next() ** 6, next(), 1.8 * next()];
+      const [out, limits] = [
+        sloping(),
+        of('gm:id', Float64Array.of(vds, 0.15, vsb, vsb, vgs, vgs)),
+      ];
+      real.limits('gm:id', Float64Array.of(vds, vds, vsb, vsb, vgs, vgs), out);
+      expect(limits[0], `${vds} ${vsb} ${vgs}`).toBeLessThanOrEqual(out[0] * (1 + 1e-9));
+      expect(limits[1], `${vds} ${vsb} ${vgs}`).toBeGreaterThanOrEqual(out[0] * (1 - 1e-9));
+      expect(limits[1]).toBeLessThan(Infinity);
+    }
+  });
+
+  it('counts a current at 0 V by its share, and none where the current can be zero', () => {
+    const over = (table: DeviceTable, vds: number) =>
+      limitsFrom(table)('gm:id', Float64Array.of(vds, 0.1, 0, 0, 0.9, 0.9));
+    const [low, high] = over(later, 1e-3);
+    const residue = over(withLeakage(later, 1e-18), 1e-3);
+    expect(residue[0]).toBeCloseTo(low, 9);
+    expect(residue[1]).toBeCloseTo(high, 9);
+    expect(over(withLeakage(later, 1e-18), 0)[0]).toBe(0);
+    // Then only the limit of weak inversion is left, q/kT.
+    expect(over(withLeakage(later, -1e-18), 0)).toEqual([
+      0,
+      1 / thermalScalars(later.meta.temp).UT,
+    ]);
   });
 
   it('is anything where its current is turned round and the quantity of the other end has no column', () => {
