@@ -65,7 +65,7 @@ export interface ErrorHostOpts {
 /** What the marks of a check read of it. */
 type ShownCheck = Pick<
   CheckResult,
-  'id' | 'lhsValue' | 'rhsValue' | 'rawMargin' | 'status' | 'region' | 'transistor'
+  'id' | 'lhsValue' | 'rhsValue' | 'above' | 'rawMargin' | 'status' | 'region' | 'transistor'
 >;
 
 /** A point of a run: a condition, and the end of the operating range where it is one. */
@@ -99,7 +99,7 @@ export interface CheckMarks {
   readonly lhs?: ErrorMark;
   readonly rhs?: ErrorMark;
   /** Set where the margin is smaller than its table error: both as the row writes them. */
-  readonly within?: { readonly margin: string; readonly error: string };
+  readonly within?: ReturnType<typeof withinTexts>;
 }
 
 /** `none`: there is no sized design, so no number has an error to calculate. */
@@ -368,6 +368,7 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
             limit: tight.check.rhsValue,
             error: margin,
             unit: as.unit,
+            ...(tight.check.above === undefined ? {} : { above: tight.check.above }),
             ...(check.region ? { region: check.region } : {}),
             ...(check.transistor === undefined ? {} : { transistor: check.transistor }),
             ...(elsewhere ? { where: o.pointName(worst.key, worst.rangeEnd) } : {}),

@@ -1649,7 +1649,6 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-range': entryNotWellFormed('range-end'),
   'sheet-block': entryNotWellFormed('block'),
   'sheet-check': entryNotWellFormed('check'),
-  'sheet-tol': entryNotWellFormed('tolerance'),
   'sheet-transistor': entryNotWellFormed('device'),
   'sheet-simplification': entryNotWellFormed('simplification'),
   // Errors that already have their item, written where they were raised: a failed search, an

@@ -2834,7 +2834,7 @@ describe('the verdict of a point beside its completeness', () => {
             status: 'failed',
             cause: {
               kind: 'not-read',
-              data: { where: 'r', message: 'x', entry: 'tolerance' },
+              data: { where: 'r', message: 'x', entry: 'check' },
             },
           },
         ],

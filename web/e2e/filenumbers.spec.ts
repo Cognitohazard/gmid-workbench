@@ -154,7 +154,7 @@ test('an exact gm/gds that no length of the table gives is offered as a limit', 
   await expect(message).toContainText("A found L comes in steps, so gm/gds can't be exactly 60.");
   await expect(field('gm/gds of M1')).toHaveAttribute('aria-invalid', 'true');
 
-  await message.getByRole('button', { name: 'require at least 60' }).click();
+  await message.getByRole('button', { name: 'at least 60' }).click();
   await expect(message).toHaveCount(0);
   await expect(field('L of M1')).toHaveValue('1 µ');
   await expect(row('checks.0')).toContainText('gm/gds');
@@ -162,6 +162,12 @@ test('an exact gm/gds that no length of the table gives is offered as a limit', 
 
   await design.locator('[data-file-undo]').click();
   await expect(field('gm/gds of M1')).toHaveValue('60');
+  await message.getByRole('button', { name: 'at most 60' }).click();
+  await expect(message).toHaveCount(0);
+  await expect(row('checks.0').getByRole('button', { name: 'change' })).toContainText('≤');
+  await expect(line).toContainText('Compliant at tt');
+
+  await design.locator('[data-file-undo]').click();
   await expect(message).toBeVisible();
 });
 

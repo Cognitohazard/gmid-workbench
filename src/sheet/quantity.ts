@@ -1,7 +1,7 @@
 // Numbers as a message quotes them: every value a finding's text carries goes through here, so a
 // reader sees engineering notation with the unit and never the float the engine computed.
 
-import { MARGIN_SNAP_REL } from '../constants';
+import { MARGIN_SNAP_REL, TOL_PCT_DEFAULT } from '../constants';
 import {
   BARE_UNITS,
   UNIT_SPACE,
@@ -182,9 +182,24 @@ export function millivoltText(v: number, signed = false): string {
   return `${v < 0 ? '−' : signed ? '+' : ''}${text}${UNIT_SPACE}mV`;
 }
 
+/** Below this part of its limit, a value has the number of a `==`. */
+const SAME_NUMBER = 1e-6;
+
+/** How far a value is from the number of a `==`, with its direction: `27 % above`, `0.04 % below`, and `0 %` where it has
+ *  that number. No sign stands there, because one means that a requirement passes or fails. */
+function apartFromText(above: number): string {
+  const by = Math.abs(above);
+  if (!(by < MARGIN_PCT_CAP)) return '—';
+  if (by < SAME_NUMBER) return `0${UNIT_SPACE}%`;
+  const text = by < 1 ? sharePercentText(by) : marginText(by).slice(1);
+  return `${text} ${above > 0 ? 'above' : 'below'}`;
+}
+
 /** The margin of a check as text gives it: a percentage of its limit (marginText), and millivolts
- *  for a check that compares the headroom of a transistor (voltsOf). */
+ *  for a check that compares the headroom of a transistor (voltsOf). For a `==`, it is how far the value is from its
+ *  limit. */
 export function checkMarginText(m: CheckMargin): string {
+  if (m.above !== undefined) return apartFromText(m.above);
   const volts = voltsOf(m);
   return volts !== undefined ? millivoltText(volts, true) : marginText(m.marginPct);
 }
@@ -213,7 +228,7 @@ export const sharePercentText = (share: number): string =>
   `${shortNumber(share * 100, 1)}${UNIT_SPACE}%`;
 
 /** A margin that is smaller than its table error, and that error. */
-export interface WithinError extends Pick<CheckMargin, 'region' | 'transistor'> {
+export interface WithinError extends Pick<CheckMargin, 'above' | 'region' | 'transistor'> {
   /** The margin, and its limit, in the unit of the check. */
   readonly margin: number;
   readonly limit: number;
@@ -234,10 +249,27 @@ export function typedTexts({ lhs, rhs, unit }: { lhs: number; rhs: number; unit?
   return { value, typed };
 }
 
+/** The limit of a requirement as text, with the tolerance of a `==` that has another one than the default. */
+export const limitWithin = (limit: string, tolPct = TOL_PCT_DEFAULT): string =>
+  tolPct === TOL_PCT_DEFAULT ? limit : `${limit} ± ${toleranceText(tolPct)}`;
+
+/** A tolerance as it is typed, with every digit: `1 %`. */
+export const toleranceText = (tolPct: number): string => `${tolPct}${UNIT_SPACE}%`;
+
 /** The two as a reader sees them, `+0.4 %` and `1.1 %`, or `+4 mV` and `6 mV` for the headroom of a
  *  transistor, with the digits that keep the margin the smaller of them. Against a limit of 0
- *  there is no percentage, so both are in their own unit. */
-export function withinTexts(of: WithinError): { margin: string; error: string } {
+ *  there is no percentage, so both are in their own unit. A `==` says how far the value is from its limit, and
+ *  `past` how far it is outside its tolerance or inside it. */
+export function withinTexts(of: WithinError): { margin: string; error: string; past?: string } {
+  const { above, ...own } = of;
+  if (above === undefined || of.limit === 0) return ownTexts(own);
+  const { margin, error } = ownTexts(own);
+  const past = `${margin.slice(1)} ${of.margin < 0 ? 'outside' : 'inside'}`;
+  return { margin: checkMarginText({ above, marginPct: NaN }), error, past };
+}
+
+/** A margin and its error, each with its unit. */
+function ownTexts(of: Omit<WithinError, 'above'>): { margin: string; error: string } {
   const { margin, limit, error, unit } = of;
   const isVolts = voltsOf({ ...of, marginPct: NaN }) !== undefined;
   if (limit === 0 && !isVolts) {

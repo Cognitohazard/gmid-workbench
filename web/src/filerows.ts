@@ -7,10 +7,13 @@
 
 import {
   GROUND,
+  TOL_PCT_DEFAULT,
   andList,
   lengthText,
   nodeVoltageName,
   sheetFile,
+  toleranceText,
+  type CheckOp,
   type CurrentPath,
   type DirectionNote,
   type ExactTarget,
@@ -212,6 +215,11 @@ export interface RequirementRow {
   readonly nameHtml: string;
   readonly op: string;
   readonly field: FieldView;
+  /** What the list of its sign has: the sign in the file, and the limit as a button has it. Absent where the
+   *  requirement has only one sign, as the headroom. */
+  readonly sign?: { readonly op: CheckOp; readonly limit: string };
+  /** How far the result can be from the limit of a `=`. */
+  readonly tolerance?: ToleranceView;
   /** The result that it limits, as an expression. */
   readonly of: string;
   /** The line that states it, such as "T0 >= 45 dB". Absent for what the design must reach exactly. */
@@ -223,6 +231,17 @@ export interface RequirementRow {
   readonly waitsFor: readonly string[];
   /** Absent for what the design must reach exactly, which is never advisory. */
   readonly kind?: { readonly path: Path; readonly isCritical: boolean };
+}
+
+/** The ± field of a `=`. */
+export interface ToleranceView {
+  readonly field: FieldView;
+  /** The tolerance that counts while the field is empty. */
+  readonly hint: string;
+  /** Whether the sheet or the design states it. */
+  readonly isStated: boolean;
+  /** Whether the limit is 0, which has no percentage. */
+  readonly isOfZero: boolean;
 }
 
 export interface EquationRow {
@@ -648,7 +667,7 @@ export function fileRows(
   });
 
   const equations = equationRows(file, reader);
-  const requirements = requirementRows(file, fields, reader, equations);
+  const requirements = requirementRows(pair, file, fields, reader, equations);
   const values = listOf(file, 'params').flatMap(({ name }, i) =>
     fields.at(['params', i, 'value'])
       ? []
@@ -1028,6 +1047,15 @@ export function lineValue(
 
 /** The sign of a requirement as the screen writes it. */
 export const SIGNS: Readonly<Record<string, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
+/** What each sign means, in the order of its list. */
+export const SIGN_WORDS = {
+  '>=': 'at least',
+  '<=': 'at most',
+  '==': 'equal, within ±',
+} as const satisfies Record<CheckOp, string>;
+const isSign = (op: string): op is CheckOp => Object.hasOwn(SIGN_WORDS, op);
+/** The signs that a missed `=` can have in its place. */
+export const INSTEAD = ['>=', '<='] as const;
 
 /** What a requirement limits, by its name or as the expression that it is. */
 const limitedHtml = (lhs: string): string =>
@@ -1090,8 +1118,29 @@ function limitText(file: FileSheet, fields: Fields, path: Path): string {
     : String(limit ?? '');
 }
 
+/** The ± field of the `==` at `path`. */
+function toleranceOf(
+  pair: Pair,
+  file: FileSheet,
+  fields: Fields,
+  path: Path,
+  nameHtml: string,
+): ToleranceView {
+  const ofSheet = at(pair.sheet, [...path, 'tolPct']);
+  const limit = at(file, [...path, 'rhs']);
+  const named = entryOf(file, 'value', limit);
+  const field = fields.toleranceAt(path, `± of ${nameHtml}`);
+  return {
+    field,
+    hint: toleranceText(typeof ofSheet === 'number' ? ofSheet : TOL_PCT_DEFAULT),
+    isStated: ofSheet !== undefined || field.text !== '',
+    isOfZero: (named ? at(file, [...named, 'value']) : limit) === 0,
+  };
+}
+
 /** The requirements of the sheet. The headroom of the transistors comes last. */
 function requirementRows(
+  pair: Pair,
   file: FileSheet,
   fields: Fields,
   reader: sheetFile.LineReader,
@@ -1109,8 +1158,14 @@ function requirementRows(
       waitsFor: reader.waitsFor(lhs),
     };
   };
-  const stated = (lhs: string, op: string, limit: Path): { line: string; isWrong: boolean } => {
-    const line = `${lhs} ${op} ${limitText(file, fields, limit)}`.trimEnd();
+  const stated = (
+    lhs: string,
+    op: string,
+    limit: Path,
+    within = '',
+  ): { line: string; isWrong: boolean } => {
+    const sides = `${lhs} ${op} ${limitText(file, fields, limit)}`.trimEnd();
+    const line = within ? `${sides} ± ${within}` : sides;
     return { line, isWrong: reader.mistakeIn(line, 'requirement') !== undefined };
   };
   const headroom = (path: Path, name: string, nameHtml: string): RequirementRow[] =>
@@ -1145,15 +1200,21 @@ function requirementRows(
     ),
     ...listOf(file, 'checks').map((check, i): RequirementRow => {
       const path = ['checks', i];
+      const limit = [...path, 'rhs'];
       const [lhs, op] = [String(check.lhs), String(check.op)];
       const nameHtml = requirementHtml(check);
+      const field = fields.add(limit, nameHtml);
+      const isEqual = op === '==';
+      const tolerance = isEqual ? toleranceOf(pair, file, fields, path, nameHtml) : undefined;
       return {
         path,
         nameHtml,
         op: SIGNS[op] ?? op,
-        field: fields.add([...path, 'rhs'], nameHtml),
+        field,
+        ...(isSign(op) ? { sign: { op, limit: field.number ?? field.text } } : {}),
+        ...(tolerance ? { tolerance } : {}),
         ...resultOf(lhs),
-        ...stated(lhs, op, [...path, 'rhs']),
+        ...stated(lhs, isEqual ? '=' : op, limit, tolerance?.field.text),
         kind: kindOf(file, path),
       };
     }),
@@ -1329,12 +1390,10 @@ function corrections(
     const isOwn = path[0] === 'transistors';
     add(itemFor(file, view), {
       html: isOwn ? stepsHtml(String(path[2]), text) : stepsHtml(name, text, limitedHtml),
-      fixes: [
-        {
-          html: `require at least ${escapeHtml(text)}`,
-          change: () => sheetFile.requireAtLeast(pair, name),
-        },
-      ],
+      fixes: INSTEAD.map((op) => ({
+        html: `${SIGN_WORDS[op]} ${escapeHtml(text)}`,
+        change: () => sheetFile.requireInstead(pair, name, op),
+      })),
     });
   }
   return { toCorrect, messages };

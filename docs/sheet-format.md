@@ -601,7 +601,7 @@ A requirement compares two sides:
 | `lhs` | the expression that must meet the limit (needed) |
 | `op` | `>=`, `<=` or `==` (needed) |
 | `rhs` | the limit. The design gives it otherwise. |
-| `tolPct` | the tolerance of `==`, in percent |
+| `tolPct` | the tolerance of `==`, in percent of the limit. Without it, the tolerance is 0.1 %. The design can give another one. |
 | `displayUnit` | the unit of the limit on the screen |
 | `label`, `justification`, `note` | words for the reader |
 
@@ -628,7 +628,7 @@ The margin of a requirement is the distance to its limit, and it is positive whe
 
 A difference below 0.001 % of the larger side counts as a margin of 0. The status is then `amber`, because rounding alone can put a result on either side of its limit.
 
-A requirement with `==` holds where the two sides differ by at most `tolPct`.
+A requirement with `==` holds where the left side differs from the limit by at most `tolPct` percent of the limit. For example, `V_cas == 1.13` with `"tolPct": 1` holds from 1.119 V to 1.141 V. Such a requirement has two limits, 1.119 V and 1.141 V, and its margin is the distance to the nearer one. Its status is never `amber` because of a small margin. A percentage of 0 is 0, so a limit of 0 has no tolerance. `above` of the result says how far the left side is above the limit, as a part of the limit, and it is negative below it.
 
 ### The least headroom (`headroom`)
 
@@ -857,6 +857,9 @@ The key is the id of the requirement, with the block before it for one in a bloc
 | `"critical"` or `"advisory"` | the kind in this design, in place of the one in the sheet |
 | `"none"` | the requirement does not apply to this design |
 | `{ "limit": 20, "kind": "advisory" }` | a limit and a kind |
+| `{ "limit": 1.13, "tolPct": 1 }` | a limit and the tolerance of `==`, in percent. Each of the two can stand alone. |
+
+The tolerance of the design replaces the one of the sheet, so two designs of one sheet can differ in it. A requirement with `>=` or `<=` has no tolerance, and the tool then warns you that it does not use the key. A tolerance that is not a number of 0 or more is a mistake, and the requirement then has no outcome.
 
 ### The tables of a design
 
@@ -980,7 +983,7 @@ In the result, `inputs` lists each input that was found:
 - A voltage that no node limits, such as a supply, is searched from 0 V to the largest V_DS in the tables.
 - A current, a ratio or a resistance has no such limit. Give it a `range`, because the tool refuses to search it without one.
 
-An exact target often falls between two stored lengths. For example, a gm/gds of exactly 60 can need 265 nm, while the table stores 260 nm and 270 nm. The verdict is then undetermined, and the reason is `A found L comes in steps, so M1.gm_gds can't be exactly 60.` Write a critical requirement in place of the exact number, such as `M1.gm_gds >= 60`. The tool then finds [the shortest length that meets it](#a-length-found-from-the-requirements).
+An exact target often falls between two stored lengths. For example, a gm/gds of exactly 60 can need 265 nm, while the table stores 260 nm and 270 nm. The verdict is then undetermined, and the reason is `A found L comes in steps, so M1.gm_gds can't be exactly 60.` Write a critical requirement in place of the exact number, such as `M1.gm_gds >= 60` or `M1.gm_gds <= 60`. The tool then finds [the shortest length that meets it](#a-length-found-from-the-requirements).
 
 ### Points inside a typed range
 
@@ -1104,7 +1107,7 @@ The tool can find one length that meets every critical requirement. Mark the len
 
 `max` takes the longest length that passes, and `min` takes the shortest. Without a goal, the tool takes the shortest. The length can also be a value in `params` that several transistors share, such as `L_in`.
 
-The tool tries the lengths that the tables store, from the preferred end. It returns the first one at which every critical requirement holds at every checked point. The result names the requirement that sets the length. It never returns a length between two stored ones, because the table has no data there. It can name one that is worth a simulation.
+The tool tries the lengths that the tables store, from the preferred end. It returns the first one at which every critical requirement holds at every checked point. This includes a requirement with `==`, which holds within its tolerance. The result names the requirement that sets the length. It never returns a length between two stored ones, because the table has no data there. It can name one that is worth a simulation.
 
 If no length passes, a length can still miss by less than the [table error](#table-error). The tool then takes the one with the smallest miss, and the design is borderline. `misses` of the result names what misses there, and `compared` has the numbers. The miss is a percentage of the limit. A limit of 0 has no percentage, so there each miss counts as a part of its table error. A requirement that the length does not move is left to the verdict. `open` lists the lengths at which the design has no answer, because nothing is known about them.
 

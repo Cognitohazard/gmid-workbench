@@ -6,6 +6,7 @@
 // found. Pure, deterministic, never throws. Zero DOM.
 
 import type { OutsideTable } from '../types';
+import { REACHED } from '../constants';
 import { scalarScope } from '../expr';
 import {
   missingEnd,
@@ -59,7 +60,7 @@ import { freeNodesWithSources } from './sources';
 import { valueIn, voltageIn } from './readings';
 import { nodeId } from './voltages';
 import type { InLimit } from './foundinputs';
-import { REACHED, Report, stoppedBy, type Failed, type Untried, unknownBlock } from './report';
+import { Report, stoppedBy, type Failed, type Untried, unknownBlock } from './report';
 import { valueText, type Solving } from './solved';
 import { type Origin, undeterminedBy, type StructureGates } from './gate';
 import type { LeftOut, UntriedReason, ProofDirection, ProofReason } from './proof';

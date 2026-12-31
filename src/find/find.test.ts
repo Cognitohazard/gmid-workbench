@@ -290,15 +290,31 @@ describe('the length it finds', () => {
     ]);
   });
 
-  it('ignores an advisory check and an equality', () => {
-    const l = one(
-      amp(gainAt(612 * nm), [
-        check('hint', 'L_x', '>=', '1u', { kind: 'advisory' }),
-        check('match', 'L_x', '==', '1u', { tolPct: 1 }),
-      ]),
-    );
+  it('ignores an advisory check', () => {
+    const l = one(amp(gainAt(612 * nm), [check('hint', 'L_x', '>=', '1u', { kind: 'advisory' })]));
     expect(um(l.value)).toBe(0.7);
     expect(l.unmoved).toEqual([]);
+  });
+
+  it('takes the shortest length that meets an equality too', () => {
+    const sheetFor = (l: number, tolPct: number): LinedSheet =>
+      amp(gainAt(200 * nm), [check('near', 'Av', '==', String(gainAt(l)), { tolPct })]);
+    const near = (l: number, tolPct: number): LengthFound => one(sheetFor(l, tolPct));
+    // The gain at 700 nm is 3.9 % above the one at 670 nm, and the gain at 500 nm is 22 % below it.
+    expect(gainAt(700 * nm) / gainAt(670 * nm)).toBeCloseTo(1.039, 3);
+    expect(um(near(670 * nm, 5).value)).toBe(0.7);
+    expect(um(near(1000 * nm, 0.1).value)).toBe(1);
+    const missed = near(670 * nm, 3);
+    expect(missed.none).toMatchObject({ why: 'never', by: { id: 'near' } });
+    expect(missed.value).toBeUndefined();
+    // No stored length meets it. The next two miss it on two sides, so a length between them can.
+    expect([missed.between?.lengths.map(um), um(missed.between?.at)]).toEqual([[0.5, 0.7], 0.67]);
+    expect(said(sheetFor(670 * nm, 3), missed)).toEqual([
+      'Near fails at the design point at every length in the table.',
+      'It is closest at 700 nm, 3.9 % above.',
+      'Change this requirement, or another choice.',
+      'A length near 670 nm could pass. Simulate it to find out.',
+    ]);
   });
 
   it('checks the ends of the operating range and every condition, and names the strictest', () => {

@@ -10,11 +10,12 @@ export {
   remove,
   rename,
   replaceMissing,
-  requireAtLeast,
+  requireInstead,
   setBothWays,
   setKey,
   setTable,
   setNumbers,
+  setSign,
   swapEnds,
   takeExample,
   takeWidths,
@@ -78,7 +79,7 @@ export {
   type OtherFingers,
 } from './fromnetlist';
 export { blocksOf, movedValues, type MovedValue } from './moved';
-export { heldAt, withHeld, withRequirement } from './held';
+export { heldAt, requirementAt, withHeld, withRequirement } from './held';
 export { feedbackOf, setFeedback, typeInPlace, type FeedbackField } from './inplace';
 export { nodeOfVoltage, withJoinedNames } from './names';
 export { calculatedAs, numberAt, numberIn } from './number';

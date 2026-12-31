@@ -37,6 +37,7 @@ export type CheckHead = Pick<
   | 'minWidth'
   | 'transistor'
   | 'currentSource'
+  | 'tolPct'
 >;
 
 /** The two sides of a requirement at a point. A side without a number is undefined. */
@@ -44,12 +45,7 @@ export type Sides = readonly [lhs: number | undefined, rhs: number | undefined];
 
 /** The result of a requirement that the sheet states; `nearMiss` is the margin below which a pass reads
  *  amber (Settings.nearMiss). */
-export function statedCheck(
-  check: CheckHead,
-  [lhs, rhs]: Sides,
-  nearMiss: number,
-  tolPct?: number,
-): CheckResult {
+export function statedCheck(check: CheckHead, [lhs, rhs]: Sides, nearMiss: number): CheckResult {
   // A comparison the engine does not know has no meaning to judge the two sides by.
   if (!CHECK_OPS.has(check.op))
     return {
@@ -57,7 +53,7 @@ export function statedCheck(
       lhsValue: lhs ?? NaN,
       rhsValue: rhs ?? NaN,
     };
-  return classify(check, lhs, rhs, nearMiss, tolPct);
+  return classify(check, lhs, rhs, nearMiss);
 }
 
 /** The two sides of a check as the sheet writes them, read back from its text. */
@@ -90,26 +86,53 @@ export function sourceCheck(
   };
 }
 
+/** The two numbers of a comparison, and how they are compared. */
+export type Compares = Pick<CheckResult, 'op' | 'lhsValue' | 'rhsValue' | 'tolPct'>;
+
+/** The margin of a comparison to one of its limits: how far the left side is above the least value that it can have
+ *  ('>='), or below the most ('<='). It is negative past the limit. */
+export interface LimitMargin {
+  readonly op: Exclude<CheckOp, '=='>;
+  readonly margin: number;
+}
+
+/** The margins of a comparison to its limits. One with `==` has two limits, because its left side can be above and below
+ *  the right one by the tolerance. The tolerance is a part of the right side, so there is none around zero. */
+export function limitMargins({
+  op,
+  lhsValue,
+  rhsValue,
+  tolPct = 0,
+}: Compares): readonly LimitMargin[] {
+  const [above, below] = [lhsValue - rhsValue, rhsValue - lhsValue];
+  if (op !== '==') return [{ op, margin: op === '>=' ? above : below }];
+  const tolerance = (tolPct / 100) * Math.abs(rhsValue);
+  return [
+    { op: '>=', margin: tolerance + above },
+    { op: '<=', margin: tolerance + below },
+  ];
+}
+
+/** The margin of a comparison to the limit that is nearer to its left side, or that the left side is past. Its sign is
+ *  that of the requirement. */
+export const nearerMargin = (c: Compares): LimitMargin =>
+  limitMargins(c).reduce((a, b) => (b.margin < a.margin ? b : a));
+
+/** How much the margin changes from one calculation of a comparison to another. It is measured to one limit, the nearer
+ *  one at the first of them. The nearer limit of a `==` can be the other one at the second, and then a value that
+ *  crosses between them would seem to move less than it does. */
+export function marginChange(from: Compares, to: Compares): number {
+  const { op, margin } = nearerMargin(from);
+  return limitMargins(to).find((m) => m.op === op)!.margin - margin;
+}
+
 /** How far inside its limit a comparison is, and negative where it fails. A margin so small that
  *  rounding could decide it counts as zero (MARGIN_SNAP_REL), because a spec that sets the size must not
  *  coin-flip on it. The verdict wants that margin, and a derivative wants `rawMargin`, the one before it. */
-function signedMargin(
-  op: CheckOp,
-  lhs: number,
-  rhs: number,
-  tolPct?: number,
-): { margin: number; rawMargin: number; snapped: boolean } {
-  let margin: number;
-  if (op === '>=') margin = lhs - rhs;
-  else if (op === '<=') margin = rhs - lhs;
-  else {
-    // '==' : the SIGNED distance INSIDE the tolerance band (≥ 0 ⟺ within tolerance ⟺ pass), so
-    // the zero line is the real pass/fail boundary on the chart and in the margin column, exactly
-    // like '>='/'<='. tolPct is relative to |rhs|, so it is inert when rhs is 0 (exact match only).
-    margin = ((tolPct ?? 0) / 100) * Math.abs(rhs) - Math.abs(lhs - rhs);
-  }
-  const snapped =
-    margin !== 0 && Math.abs(margin) <= MARGIN_SNAP_REL * Math.max(Math.abs(lhs), Math.abs(rhs));
+function signedMargin(c: Compares): { margin: number; rawMargin: number; snapped: boolean } {
+  const { margin } = nearerMargin(c);
+  const size = Math.max(Math.abs(c.lhsValue), Math.abs(c.rhsValue));
+  const snapped = margin !== 0 && Math.abs(margin) <= MARGIN_SNAP_REL * size;
   return { margin: snapped ? 0 : margin, rawMargin: margin, snapped };
 }
 
@@ -121,7 +144,6 @@ function classify(
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
-  tolPct?: number,
 ): CheckResult {
   const lhsValue = lhs ?? NaN;
   const rhsValue = rhs ?? NaN;
@@ -138,7 +160,7 @@ function classify(
     };
   }
 
-  const { margin, rawMargin, snapped } = signedMargin(check.op, lhs, rhs, tolPct);
+  const { margin, rawMargin, snapped } = signedMargin(base);
   // The operands are finite (guarded above) but the margin itself may not be — a
   // non-finite tolPct poisons the '==' arithmetic, and NaN compares false against 0,
   // which would read as a silent pass. A margin that did not compute is `na`, never pass.
@@ -152,7 +174,8 @@ function classify(
       detail: 'margin did not compute to a finite number (check tolPct)',
     };
   }
-  const marginPct = margin / Math.max(Math.abs(rhs), TINY);
+  const limit = Math.max(Math.abs(rhs), TINY);
+  const marginPct = margin / limit;
 
   let status: CheckStatus;
   if (margin < 0) status = 'fail';
@@ -164,11 +187,16 @@ function classify(
   else if (check.op === '==')
     status = 'pass'; // '==' is pass/fail only — no near-miss (amber) band
   else status = marginPct < nearMiss ? 'amber' : 'pass';
-  return { ...base, margin, marginPct, rawMargin, status };
+  const above = check.op === '==' ? { above: (lhs - rhs) / limit } : {};
+  return { ...base, ...above, margin, marginPct, rawMargin, status };
 }
 
 /** How the magnitude of the drain-source voltage compares with VDSAT in each region. */
 export const REGION_OPS = { saturation: '>=', triode: '<=' } as const;
+
+/** The margin of a value to a limit (signedMargin). */
+const marginOver = (op: LimitMargin['op'], lhsValue: number, rhsValue: number): number =>
+  signedMargin({ op, lhsValue, rhsValue }).margin;
 
 /**
  * Whether a transistor is outside a region, at a drain-source voltage in the direction of its current. The
@@ -181,7 +209,7 @@ export const isOutsideRegion = (
   region: keyof typeof REGION_OPS,
   vds: number,
   vdsat: number,
-): boolean => vds < 0 || signedMargin(REGION_OPS[region], vds, vdsat).margin < 0;
+): boolean => vds < 0 || marginOver(REGION_OPS[region], vds, vdsat) < 0;
 
 /** The two sides of the region requirement of a transistor that is sized. */
 interface RegionSides {
@@ -198,7 +226,7 @@ function regionSides({ report, point }: Partial<Sized>): RegionSides | undefined
 /** The headroom of a transistor that has to be in saturation, V_DS - V_DSAT. Undefined where it has no number. */
 export function headroomAt(line: TransistorLine, sized: Partial<Sized>): number | undefined {
   const at = regionRequirement(line)?.region === 'saturation' ? regionSides(sized) : undefined;
-  return at && signedMargin(REGION_OPS.saturation, at.vds, at.vdsat).margin;
+  return at && marginOver(REGION_OPS.saturation, at.vds, at.vdsat);
 }
 
 /** The stated region that a transistor is not in, by its drain-source voltage. Undefined where it is in it, and
@@ -250,7 +278,7 @@ export function regionCheck(
 
 /** Whether a headroom is below its limit. */
 export const isShortOf = (headroom: number, limit: number): boolean =>
-  signedMargin('>=', headroom, limit).margin < 0;
+  marginOver('>=', headroom, limit) < 0;
 
 /**
  * The check of a least headroom: the least headroom of the transistors that it covers against its

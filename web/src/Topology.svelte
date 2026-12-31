@@ -77,7 +77,11 @@
         <span class="name">{@html row.nameHtml}</span>
         <span class="u">{row.op}</span>
         {@render field(row.field)}
-        <span class="u">{row.field.unit}</span>
+        <span class="u"
+          >{row.field.unit}{row.tolerance
+            ? ` ± ${row.tolerance.field.text || row.tolerance.hint}`
+            : ''}</span
+        >
         {@render under(row.field)}
       </div>
     {:else}

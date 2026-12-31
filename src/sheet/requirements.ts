@@ -2,6 +2,7 @@
 // designer accepts for each value that is found. A requirement compares two expressions, so the same one can be read
 // as two numbers at a calculated point, as a sum of node voltages, or with its slopes. Pure; zero DOM.
 
+import { TOL_PCT_DEFAULT } from '../constants';
 import type { DeviceTable } from '../types';
 import { REGION_OPS, type CheckHead } from './checks';
 import type { Circuit, CircuitLevel } from './circuit';
@@ -48,7 +49,6 @@ interface Compared<Head = Pick<CheckHead, 'id' | 'kind' | 'op'>> {
   readonly check: Head;
   readonly left: Side;
   readonly right: Side;
-  readonly tolPct?: number;
 }
 
 /** A requirement of the sheet, or one that the engine adds to a part. A design that misses one that is not advisory
@@ -136,12 +136,12 @@ export function acrossSource(
 }
 
 function ofSheet({ path }: CircuitLevel, check: SheetCheck): CheckedRequirement {
-  const { id, kind, lhs, op, rhs, tolPct } = check;
+  const { id, kind, lhs, op, rhs, tolPct = TOL_PCT_DEFAULT } = check;
+  const within = op === '==' ? { tolPct } : {};
   return {
-    ...{ of: 'sheet', path, check: { id, kind, op, text: `${lhs} ${op} ${rhs}` } },
+    ...{ of: 'sheet', path, check: { id, kind, op, text: `${lhs} ${op} ${rhs}`, ...within } },
     left: { expr: lhs, at: path },
     right: { expr: rhs, at: path },
-    ...(tolPct === undefined ? {} : { tolPct }),
   };
 }
 

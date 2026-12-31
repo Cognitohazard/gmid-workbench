@@ -350,6 +350,11 @@ On a phone-width panel, the box stays at the right end of the name, and the numb
 their own. A second line under it gives the relation and the worst condition in full. Text in a check row
 never ends in an ellipsis, because a cut relation hides the number that the row checks.
 
+**A requirement with `=` shows how far the value is from its limit,** as in `27 % above` or `0.04 % below`
+(`checkMarginText`). It has no sign, because `+` means that a requirement holds and `−` that it fails. So `−27 %` for a
+gain above its target would read as too low. A range that holds has the same words in grey. A value that is the
+limit itself reads `0 %`.
+
 The badge and the line under the head row follow the worst point that is checked: the design point,
 each end of the operating range, and each condition that `Check at` selects. The first line that
 applies decides:
@@ -603,7 +608,8 @@ then in `--near`, also where the error is under 1 %. The second line of the row 
 and the error are of that corner, and the line gives the margin once:
 `worst +0.2 % at tt, CM_dc = 1 V, within its table error of 0.3 %`. The worst check and the corner
 table say it the same way. The margin has enough digits to read as the smaller of the two, so 1.6 % is
-not rounded to 2 % beside an error of 1.7 % (`withinTexts`). A check that passes this way reads `!`, as
+not rounded to 2 % beside an error of 1.7 % (`withinTexts`). A requirement with `=` has two limits, so its line gives the
+distance to the nearer one, as in `0.3 % outside · table error 0.5 %`. A check that passes this way reads `!`, as
 a near miss does, and the verdict stays the same. A check that fails this way reads ◐, and its margin is in
 `--near`. Where it is critical, it can make the verdict borderline.
 
@@ -1077,11 +1083,12 @@ A range is also to correct when it can't be right. The message is `The lowest va
 highest.`, or it names a design point that is not in the range, as in `1.8 V is outside this range.`
 
 **A number that no stored length gives exactly is to correct.** An example is a gm/gds of 60 while L is open. The
-message under the row and its button are those of the sizing tool in the Viewer, `A found L comes in steps, so gm/gds
-can't be exactly 60.` and `require at least 60` (`stepsText`). These rules hold:
+message under the row is that of the sizing tool in the Viewer, `A found L comes in steps, so gm/gds can't be exactly
+60.` (`stepsText`). It has two buttons, `at least 60` and `at most 60`. These rules hold:
 
-- The button takes the number out of its field and adds it under `Requirements` as a critical limit. The search then
+- A button takes the number out of its field and adds it under `Requirements` as a critical limit. The search then
   finds [the shortest length](#a-length-found-from-the-requirements) that meets it. One `Undo` takes both back.
+- The new row has the name of the field with its transistor, such as `gm/gds of M1`.
 - The line under the title names the field and has no `why`, because the message gives the reason.
 - A number that has a name in the sheet keeps it, and the limit reads the same name.
 - A target that is an expression, such as `2*A_t`, has no message. The line under the title then reads `no value found
@@ -1899,8 +1906,8 @@ are left to type. A table without V_SB needs four values. These rules hold:
 - `>= 60` or `<= 60` in a field sets a limit in place of a value. The field then shows the calculated number, with `at
   least 60` under it. With an open L, a limit takes the shortest stored length that meets it.
 - The tool finds only a length that the table stores, because only these lengths were simulated. If none of them has a
-  typed value exactly, the field says `A found L comes in steps, so gm/gds can't be exactly 60.` The button `require at
-  least 60` makes the value a limit.
+  typed value exactly, the field says `A found L comes in steps, so gm/gds can't be exactly 60.` The buttons `at least
+  60` and `at most 60` make the value a limit.
 - Another transistor with the same values stands under W as `also fits`, with the list and the button of
   [the row in a sheet](#the-design-tab-of-a-sheet-with-a-circuit). The line names its W and its gm/ID. Where the gm/ID is
   the same, it names the quantity that `use this one` limits, for example `W 5.958 µm, V_DS 42.58 mV`. The other
@@ -2277,9 +2284,26 @@ of that component.
 only that name changes, it changes everywhere in the sheet. If the expression changes too, the line is
 another equation, and the old name keeps an empty line while something reads it.
 
-**The sign of a requirement opens its text,** because the row has the limit in a field of its own. The
-sign has the accent colour and the height of a field, and a screen reader gets `change T0`. The name in
-the row leads to the equation or the field that gives the result.
+**The sign of a requirement is a list** in front of its limit, in the form of `W ▾` in the row of a transistor
+(`QuantityPicker.svelte`). It holds `≥ at least`, `≤ at most` and `= equal, within ±`. The last entry, `edit the line`,
+opens the text of the row. A line that gives only a name, such as `Av`, starts with ≥. A screen reader gets `change Av`
+for the list. The name in the row leads to the equation or the field that gives the result. These rules hold:
+
+- The tool never guesses the sign from the name, because only the designer can tell which quantity must be large.
+- The row of a headroom has no list, because a headroom has only a lower limit. A press on its sign opens the text.
+- With `=`, a second field takes the tolerance, as in `V(cas) = 1.13 V ± 1 %`. This requirement holds from 1.119 V to
+  1.141 V. The line takes the same text, also with `+-` in place of `±`.
+- An empty field means 0.1 %, or the tolerance that the sheet states. It shows this number in grey.
+- The tolerance is a percentage of the limit as a plain number. So 1 % of 40 dB is 1 % of 100, and not 0.4 dB. A range
+  in dB or in volts takes two lines, one with ≥ and one with ≤.
+- A percentage of 0 has no size, so the field is off where the limit is 0.
+- Another sign takes the tolerance away. One `Undo` brings both back.
+
+**An exact target is accepted and never suggested.** A length or a number of fingers changes in steps, so a design
+almost never has exactly one number. So `Av = 40 dB` is a requirement like any other, and its row has the buttons `at
+least 40 dB` and `at most 40 dB` when the design misses it. They stand there only where the miss is larger than the
+[table error](#the-table-error), and only while nobody has stated a tolerance. A stated tolerance says
+how far the design may be off.
 
 **An empty text and Enter remove a line.** `Undo` brings it back.
 
@@ -2308,6 +2332,9 @@ The list offers `headroom` only on a requirement line. These messages occur only
 | `CL = 10 pF`, and CL has a value             | CL is 4.7 µF already.                         | `use 10 pF`               |
 | `headroom <= 50 mV`                          | Headroom needs a lower limit.                 | `use headroom >= 50 mV`   |
 | `M2.headroom >= 0.1`, and M2 is placed as M1 | M2 has the headroom of M1. Write M1.headroom. | `use M1.headroom >= 0.1`  |
+
+A tolerance that is no percentage has a message too, on the line and in its field. For `V(cas) = 1.13 V ± 10 mV` it is `±
+takes a percentage. Write one line with ≥ and one with ≤ for a range in V.`
 
 **Equations that read each other have one message,** at the first of them. Each of them has the red
 field, and `to correct` counts them once. If the loop goes through a transistor, there is no message,

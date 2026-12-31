@@ -5,7 +5,7 @@
 // It is data, as the rows of the Design tab are (`filerows.ts`), so a test reads it without a browser.
 // Every entry that differs has a row. So there is no row only where the two have the same sheet and numbers.
 
-import { formatDisplay, sheetFile } from '@gmid/mostab-core';
+import { formatDisplay, sheetFile, toleranceText } from '@gmid/mostab-core';
 import { differenceText } from './eng';
 import { describeBinding } from './families';
 import { numberText, type Item } from './filefields';
@@ -234,10 +234,12 @@ function rangeForm(range: unknown, units: Units): Form | undefined {
   return { html: `${min} to ${max}` };
 }
 
-/** The limit of a requirement with its sign: "≥ 45 dB". `isWhole` puts what it limits before it. */
+const isEqual = (check: unknown): boolean => at(check, ['op']) === '==';
+
+/** The limit of a requirement with its sign: "≥ 45 dB" or "= 1.13 V ± 1 %". `isWhole` puts what it limits before it. */
 function limitForm(file: FileSheet, path: Path, isWhole: boolean): Form {
   const isCheck = path[0] === 'checks';
-  const { lhs, op } = ((isCheck && at(file, path)) || {}) as Partial<sheetFile.FileCheck>;
+  const { lhs, op, tolPct } = ((isCheck && at(file, path)) || {}) as Partial<sheetFile.FileCheck>;
   const limit = isCheck
     ? formAt(file, [...path, 'rhs'])
     : path[0] === 'headroom' || path[2] === 'headroom'
@@ -251,7 +253,8 @@ function limitForm(file: FileSheet, path: Path, isWhole: boolean): Form {
       : /^\w+$/.test(limit.expr)
         ? qLabel(limit.expr)
         : escapeHtml(sheetFile.withDots(limit.expr));
-  const said = `${isWhole ? `${requirementHtml({ lhs })} ` : ''}${sign} ${html}`;
+  const within = isEqual({ op }) && tolPct !== undefined ? ` ± ${toleranceText(tolPct)}` : '';
+  const said = `${isWhole ? `${requirementHtml({ lhs })} ` : ''}${sign} ${html}${within}`;
   // The numbers of two limits on one side are apart by a number. Any other pair has none.
   return limit && 'html' in limit && !isWhole
     ? { ...limit, html: said, side: sign }
@@ -286,6 +289,8 @@ function apart(one: Form | undefined, other: Form | undefined, isHeadroom: boole
   if (!one || !other || 'expr' in one || 'expr' in other) return undefined;
   if (one.number === undefined || other.number === undefined) return undefined;
   if (!same([one.units, one.side], [other.units, other.side])) return undefined;
+  // Two limits with one number can have different tolerances.
+  if (one.number === other.number) return undefined;
   return differenceText(one.number, other.number, one.units ?? {}, isHeadroom) || undefined;
 }
 
@@ -715,7 +720,14 @@ function sheetRows(one: FileSheet, other: FileSheet): DifferenceRow[] {
   const rowsOf = (some: readonly Difference[]): DifferenceRow[] =>
     some.flatMap((d) => {
       const shown = rows.of(d);
-      const rest = d.keys.filter(([key]) => key !== undefined && !isShown(d.part, String(key)));
+      // The limit of a `=` has its tolerance beside it.
+      const isInLimit = d.part === 'checks' && [d.one, d.other].some(isEqual);
+      const rest = d.keys.filter(
+        ([key]) =>
+          key !== undefined &&
+          !isShown(d.part, String(key)) &&
+          !(isInLimit && String(key) === 'tolPct'),
+      );
       return [...shown, ...rows.asWritten(shown.length ? { ...d, keys: rest } : d)];
     });
   const all = differences.filter(

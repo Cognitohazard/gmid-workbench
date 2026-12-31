@@ -212,7 +212,7 @@ function checkOf(
   const sides: Sides = [sideOf('lhs'), sideOf('rhs')];
   switch (r.of) {
     case 'sheet':
-      return statedCheck(check, sides, nearMiss, r.tolPct);
+      return statedCheck(check, sides, nearMiss);
     case 'source':
       return sourceCheckAt(pass, r, sides, read);
     case 'region':

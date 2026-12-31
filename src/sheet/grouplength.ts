@@ -8,7 +8,7 @@ import { lineLaw } from './laws';
 import { lengthsTriedIn } from './lengths';
 import type { LinedSheet } from './lines';
 import type { NoConditions } from './conditions';
-import { REACHED } from './report';
+import { REACHED } from '../constants';
 import { voltagesOf, type PointVoltages } from './severalpoints';
 import {
   agreesAtLength,

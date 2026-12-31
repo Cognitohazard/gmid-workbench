@@ -504,6 +504,7 @@ test('what the author wrote about a row and its values stands where the row is o
   const requirement = row('checks.0');
   await expect(requirement.locator('.name')).toHaveAttribute('title', 'into the load\nfor a step');
   await requirement.getByRole('button', { name: 'change SR' }).click();
+  await requirement.getByRole('option', { name: 'edit the line' }).click();
   await expect(notes).toHaveText(['into the load', 'for a step']);
   await page.keyboard.press('Escape');
   await row('equations.0').getByRole('button', { name: 'change SR' }).click();

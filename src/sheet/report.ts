@@ -5,6 +5,7 @@
 // search has to say why. Pure; zero DOM.
 
 import { namesOf, nodeVoltageName } from '../expr';
+import { REACHED } from '../constants';
 import { idOf, partsOf, sheetOf, type Level } from './meaning';
 import { relationsOf } from './graph';
 import { type SheetTree } from './structure';
@@ -283,10 +284,6 @@ interface NoValue {
   readonly reading?: Reading;
   readonly values: Readonly<Record<string, number>>;
 }
-
-/** How far apart the two sides of a statement can be where nothing is left to adjust, as a part of the larger one. This is
- *  so in a circuit with fixed sizes, and at a length that a table stores. */
-export const REACHED = 1e-3;
 
 export class Report {
   private readonly origins = new Map<number, Origin | undefined>();

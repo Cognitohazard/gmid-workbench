@@ -157,12 +157,14 @@ export function reasonHtml(r: ReasonOf): string[] {
     `The estimated table error of ${r.what} is ${atLeast(r.error)}${escapeHtml(errorInFull(r.value, r.error, r))}.`,
   ];
   if (within) {
-    const t = withinTexts(within);
-    lines.push(
-      typeset(
-        `The margin${within.where ? ` at ${within.where}` : ''} is ${t.margin}, and its table error is ${atLeast(within.error)}${t.error}.`,
-      ),
-    );
+    const { margin, error, past } = withinTexts(within);
+    const { where } = within;
+    // A value that must equal its limit is above or below it, and outside its tolerance or inside it.
+    const by =
+      past === undefined
+        ? `The margin${where ? ` at ${where}` : ''} is ${margin}`
+        : `${where ? `At ${where} it` : 'It'} is ${margin}, ${past} its tolerance`;
+    lines.push(typeset(`${by}, and its table error is ${atLeast(within.error)}${error}.`));
   }
   const { most } = within ? within.error : r.error;
   if (most) lines.push(...sourceLines(most, r.reads, r.device, r.alone).map(typeset));

@@ -140,14 +140,7 @@ export interface NotReadData {
   readonly rule?: string;
   /** For a field that is not well formed: the kind of entry it is in, as its rule knows it. */
   readonly entry?:
-    | 'param'
-    | 'check'
-    | 'tolerance'
-    | 'device'
-    | 'block'
-    | 'expression'
-    | 'range-end'
-    | 'simplification';
+    'param' | 'check' | 'device' | 'block' | 'expression' | 'range-end' | 'simplification';
   /** For a field that is not well formed: the field, its value as the sheet writes it (absent
    *  where the field is missing), and for a field that maps names, the key. */
   readonly field?: {
@@ -844,6 +837,9 @@ export interface FailsData {
   readonly rhs: number;
   readonly margin: number;
   readonly marginPct: number;
+  /** For `==`, how far the left side is above the right one (CheckMargin.above), and the tolerance in percent. */
+  readonly above?: number;
+  readonly tolPct?: number;
   readonly hard: boolean;
   /** The unit of the two sides, where the sheet declares one for a name either side is. */
   readonly unit?: string;
@@ -1471,6 +1467,8 @@ export const failsCause = (r: {
   rhsValue: number;
   margin: number;
   marginPct: number;
+  above?: number;
+  tolPct?: number;
   unit?: string;
   region?: Region;
   regionByDefault?: true;
@@ -1495,6 +1493,7 @@ export const failsCause = (r: {
     rhs: r.rhsValue,
     margin: r.margin,
     marginPct: r.marginPct,
+    ...(r.above !== undefined ? { above: r.above, tolPct: r.tolPct } : {}),
     hard: r.kind === 'physical' || r.kind === 'spec',
   },
 });

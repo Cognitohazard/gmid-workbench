@@ -1,13 +1,17 @@
 <script lang="ts">
   // The requirements of a sheet file. Each one has a row with its limit, its result and its margin, and
-  // the empty line at the end takes a new one. The sign of a requirement opens its text.
-  import { sheetFile, VERDICT_WORDS, WITHHELD_NAME } from '@gmid/mostab-core';
+  // the empty line at the end takes a new one. The sign of a requirement opens the list of the signs, which
+  // leads to its text too.
+  import { sheetFile, VERDICT_WORDS, WITHHELD_NAME, type CheckOp } from '@gmid/mostab-core';
   import { tick, type Snippet } from 'svelte';
   import FileValue from './FileValue.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import { idOf, type FieldView } from './filefields';
   import {
+    INSTEAD,
     MARKS,
+    SIGNS,
+    SIGN_WORDS,
     firstNames,
     lineValue,
     type CountedFile,
@@ -19,7 +23,8 @@
   } from './filerows';
   import { notesText } from './rownotes';
   import type { ResultFor } from './filevalues';
-  import { htmlPlain } from './labels';
+  import { escapeHtml, htmlPlain } from './labels';
+  import QuantityPicker from './QuantityPicker.svelte';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type NumberFor } from './sheetnames';
 
@@ -38,7 +43,7 @@
     counted: CountedFile;
     rows: FileRows;
     /** Shows a field of the file. */
-    field: Snippet<[FieldView]>;
+    field: Snippet<[FieldView, { hint?: string; whyOff?: string }?]>;
     /** Shows what stands under the row of a field: its range and its messages. */
     under: Snippet<[FieldView]>;
     /** Shows the message that stands at a row, by its id. */
@@ -74,6 +79,23 @@
 
   const lineId = (row: RequirementRow): string => `${idOf(row.path)}.line`;
 
+  const EDIT = 'line';
+  const SIGN_OPTIONS = [
+    ...Object.entries(SIGN_WORDS).map(([value, meaning]) => ({
+      ...{ value, meaning, label: meaning },
+      nameHtml: escapeHtml(SIGNS[value]),
+    })),
+    {
+      ...{ value: EDIT, meaning: 'edit the line', label: 'edit the line', nameHtml: '' },
+      ...{ isApart: true, isAction: true },
+    },
+  ];
+  function pickSign(row: RequirementRow, to: string): void {
+    if (to === EDIT) open = lineId(row);
+    else if (to !== row.sign?.op)
+      onChange(sheetFile.setSign(counted.pair, row.path, to as CheckOp));
+  }
+
   /** Whether a point misses a requirement: not, by less than its table error, or by more. */
   const missOf = ({ status }: RequirementPoint): number =>
     status === 'fail' ? 2 : status === 'borderline' ? 1 : 0;
@@ -86,6 +108,9 @@
     const point = isElsewhere ? worst : atDesign;
     return { point, isElsewhere, isOpen: withoutHtml.length > 0 && point.status !== 'fail' };
   }
+  /** Whether a value that misses its exact limit is worth a ≥ or a ≤ in place of the =. */
+  const hasInstead = ({ tolerance }: RequirementRow, point?: RequirementPoint): boolean =>
+    !!tolerance && !tolerance.isStated && point?.status === 'fail';
 </script>
 
 {#snippet elsewhere(whereHtml: string, what: string, own: ShownValue)}
@@ -96,7 +121,7 @@
   >
 {/snippet}
 
-<div bind:this={root}>
+<div bind:this={root} class="rows">
   {#if rows.requirements.some((row) => row.kind)}<p class="heads" aria-hidden="true">
       critical
     </p>{/if}
@@ -148,8 +173,16 @@
               onclick={() => onGo(row.givenBy!)}>{@html row.nameHtml}</button
             >{:else}{@html row.nameHtml}{/if}</span
         >
-        <span class="limit">
-          {#if row.line !== undefined}<button
+        <span class="limit" class:equal={row.tolerance}>
+          {#if row.sign}<QuantityPicker
+              value={row.sign.op}
+              options={SIGN_OPTIONS}
+              name="change {word}"
+              title="change {word}"
+              id={lineId(row)}
+              hasCustom={false}
+              onPick={(to) => pickSign(row, to)}
+            />{:else if row.line !== undefined}<button
               type="button"
               class="link sign"
               data-field={lineId(row)}
@@ -158,6 +191,13 @@
               onclick={() => (open = lineId(row))}>{row.op}</button
             >{:else}<span class="sign">{row.op}</span>{/if}
           {@render field(row.field)}
+          {#if row.tolerance}{@const { field: within, hint, isOfZero } = row.tolerance}<span
+              class="tolerance"
+              >± {@render field(within, {
+                hint: isOfZero ? undefined : hint,
+                whyOff: isOfZero ? 'A percentage of 0 has no size.' : undefined,
+              })}</span
+            >{/if}
         </span>
         <span class="value"
           ><FileValue
@@ -234,14 +274,29 @@
             >{WITHHELD_NAME} at {@html firstNames(result.withoutHtml, 1)}</span
           >
         {/if}
+        {#if row.sign && hasInstead(row, shown?.point)}
+          <span class="instead" data-instead
+            >{#each INSTEAD as op (op)}<button
+                type="button"
+                class="btn"
+                onclick={() => {
+                  pickSign(row, op);
+                  void focus(lineId(row));
+                }}>{SIGN_WORDS[op]} {row.sign.limit}</button
+              >{/each}</span
+          >
+        {/if}
         {#if shown?.point.within}
-          {@const { margin, error } = shown.point.within}
-          <span class="note within" data-within-error
-            >margin {margin} is within its table error of {error}</span
+          {@const { margin, error, past } = shown.point.within}
+          <span class="note" data-within-error
+            >{past === undefined
+              ? `margin ${margin} is within its table error of ${error}`
+              : `${past} · table error ${error}`}</span
           >
         {/if}
         {#if shown}<div class="reason"><ErrorReason mark={shown.point.mark} /></div>{/if}
         {@render under(row.field)}
+        {#if row.tolerance}{@render below(row.tolerance.field.id)}{/if}
         {#if row.field.id !== id}{@render below(id)}{/if}
       </div>
     {/if}
@@ -262,6 +317,19 @@
 </div>
 
 <style>
+  /* The rows share their columns, so the signs, the results and the margins stand under each other. */
+  .rows {
+    display: grid;
+    grid-template-columns:
+      1rem minmax(3rem, 1fr) auto minmax(4.5rem, 1fr) minmax(3.75rem, auto)
+      1.5rem;
+    column-gap: var(--s-2);
+  }
+  .heads,
+  .row,
+  .new {
+    grid-column: 1 / -1;
+  }
   .heads {
     margin: 0;
     font: var(--t-note);
@@ -278,10 +346,7 @@
   }
   .requirement {
     display: grid;
-    grid-template-columns:
-      1rem minmax(3rem, 1fr) auto minmax(4.5rem, 1fr) minmax(3.75rem, auto)
-      1.5rem;
-    column-gap: var(--s-2);
+    grid-template-columns: subgrid;
   }
   .row:first-child {
     border-top: 0;
@@ -307,12 +372,34 @@
   .limit {
     display: grid;
     /* The fields stand under each other, also beside a long unit. */
-    grid-template-columns: auto 8.25rem;
+    grid-template-columns: 2.75rem 8.25rem;
     align-items: center;
+  }
+  .limit :global(.qtrigger) {
+    height: var(--h-field);
+  }
+  /* The field of a = is shorter, because its tolerance stands beside it. */
+  .limit.equal {
+    grid-template-columns: 2.75rem auto 1fr;
+    --field-width: 3.75rem;
+  }
+  .tolerance {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-1);
+    margin-left: var(--s-1);
+    --field-width: 3.5rem;
+  }
+  .instead {
+    grid-column: 3 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    padding: var(--s-0) 0;
   }
   /* The sign is the only way to the text of a requirement, so it is as large as a field. */
   .sign {
-    min-width: 1.5rem;
+    min-width: 2.375rem;
     height: var(--h-field);
     line-height: var(--h-field);
     text-align: center;
@@ -363,11 +450,11 @@
 
   /* On a phone the result and its margin stand under the name and the limit. */
   @container (width < 30rem) {
-    .requirement {
+    .rows {
       grid-template-columns: 1rem minmax(0, 1fr) auto 2.5rem;
     }
     .limit {
-      grid-template-columns: auto auto;
+      grid-template-columns: 2.75rem auto;
     }
     .requirement .value {
       grid-area: 2 / 2;

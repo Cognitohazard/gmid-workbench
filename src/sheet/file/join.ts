@@ -21,7 +21,7 @@ import {
   targetIn,
   wordsOf,
 } from './address';
-import { keyOf, type Checked, type Entry, type Place } from './check';
+import { hasWrong, keyOf, type Checked, type Entry, type Place } from './check';
 import { at, entryOf, nodesOf, readsOf } from './entries';
 import { fieldAt, unitsIn } from './fields';
 import {
@@ -314,12 +314,23 @@ export function join(
       continue;
     }
     const [level, check] = found;
-    const { limit, kind, sigmas } = asRequirement(requirements[id]);
+    const { limit, tolPct, kind, sigmas } = asRequirement(requirements[id]);
     if (kind === 'none') {
       level.sheet.checks = level.sheet.checks.filter((c) => c !== check);
       continue;
     }
     if (kind) check.kind = kind;
+    // With a wrong tolerance the requirement has no outcome, so the tolerance of the sheet does not stand in.
+    if (hasWrong(design!.entries, requirements[id], 'tolPct')) check.tolPct = NaN;
+    if (tolPct !== undefined) {
+      if (check.op === '==') check.tolPct = tolPct;
+      else
+        report(
+          { ...place, path: [...place.path, 'tolPct'] },
+          `${id} compares with ${check.op}, and only == has a tolerance. ${unused('tolerance for it')}`,
+          'warning',
+        );
+    }
     if (sigmas !== undefined) giveOwn(check, 'sigmas', sigmas, place);
     if (limit === undefined) continue;
     const value = valueAt(top, limitOf(id), { path: place.path, prefix: '', toFind: false });

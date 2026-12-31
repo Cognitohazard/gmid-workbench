@@ -4,15 +4,17 @@
 // A text whose name ends in `Html` is safe for {@html}, and every other one is plain.
 
 import {
+  UNIT_SPACE,
   formatDisplay,
   formatTick,
   nodeVoltageName,
   sheetFile,
   shownUnit,
+  toleranceText,
 } from '@gmid/mostab-core';
 import { fieldText } from './eng';
 
-const { at, entryOf, fieldAt, ownName, pathOf, statedAt, unitsIn } = sheetFile;
+const { at, entryOf, fieldAt, ownName, pathOf, requirementAt, statedAt, unitsIn } = sheetFile;
 
 type FileSheet = sheetFile.FileSheet;
 type Pair = sheetFile.Pair;
@@ -221,6 +223,19 @@ export class Fields {
       view.range = this.rangeAt(param ?? path, labelHtml, isMissing);
     if (missing !== path) this.show(missing, view);
     if (isNumber) this.show(value, view, isOwn);
+    return view;
+  }
+
+  /** The field for how far a result can be from the limit of the `==` at `path`. It has only what the design says. */
+  toleranceAt(path: Path, labelHtml: string): FieldView {
+    const { tolPct } = requirementAt(this.pair.design, String(at(this.file, [...path, 'id'])));
+    const text = tolPct === undefined ? '' : toleranceText(tolPct).replaceAll(UNIT_SPACE, ' ');
+    const own = [...path, 'tolPct'];
+    const view = {
+      ...{ path: own, id: idOf(own), labelHtml, state: stateOf(text), text },
+      ...{ unit: '', units: {}, isLeft: false },
+    };
+    this.show(own, view);
     return view;
   }
 

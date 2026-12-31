@@ -21,7 +21,7 @@
   import { commitEng, fieldMark, fieldText, unitBeside } from './eng';
   import { typeset } from './errortext';
   import { copyText } from './export';
-  import { flowsText, markOf, noValueWords } from './filerows';
+  import { INSTEAD, SIGN_WORDS, flowsText, markOf, noValueWords } from './filerows';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, qPlain, unavailableNames } from './labels';
   import { quantityOptions } from './quantities';
@@ -210,13 +210,13 @@
   {@render limits(q)}
   {@render weak(q)}
   {#if outside}
-    {@const least = sizing.atLeastOf(q)}
-    <p class="said bad" class:with-buttons={least} role="alert" data-outside>
-      <span>{@html outside}</span>{#if least}<button
-          type="button"
-          class="btn"
-          onclick={() => sizing.requireAtLeast(q)}>require at least {least}</button
-        >{/if}
+    {@const limit = sizing.betweenSteps(q)}
+    <p class="said bad" class:with-buttons={limit} role="alert" data-outside>
+      <span>{@html outside}</span>{#if limit}{#each INSTEAD as op (op)}<button
+            type="button"
+            class="btn"
+            onclick={() => sizing.requireInstead(q, op)}>{SIGN_WORDS[op]} {limit}</button
+          >{/each}{/if}
     </p>
     {@render fix()}
   {:else if st === 'bad'}

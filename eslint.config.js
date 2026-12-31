@@ -172,6 +172,17 @@ export default tseslint.config(
     },
   },
   {
+    // A requirement that was typed as a line has a name that follows from the line. The label shows what it
+    // limits in place of that name.
+    files: ['src/sheet/labels.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ ...VERSION_3, group: [...VERSION_3.group, '!./file/typed'] }] },
+      ],
+    },
+  },
+  {
     // Any program can use the circuit drawing by itself, so it reads nothing of the workbench.
     files: ['drawing/src/**/*.ts'],
     rules: {

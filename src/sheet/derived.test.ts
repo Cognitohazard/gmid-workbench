@@ -727,3 +727,13 @@ it('a margin within its error keeps the digits that show which of the two is lar
   // Against a limit of 0 there is no percentage.
   expect(within(1.2e-3, 0, 4e-3)).toEqual(['1.2 mV', '4 mV']);
 });
+
+it('the margin of an equality within its error says how far the value is from the limit and from its tolerance', () => {
+  const within = (above: number, margin: number, limit = 100) => {
+    const { margin: m, ...t } = withinTexts({ above, margin, limit, error: { error: 0.5 } });
+    return [m, t.past, t.error].map((x) => x?.replace(UNIT_SPACE, ' '));
+  };
+  expect(within(0.013, -0.3)).toEqual(['1.3 % above', '0.3 % outside', '0.5 %']);
+  expect(within(-0.007, 0.3)).toEqual(['0.7 % below', '0.3 % inside', '0.5 %']);
+  expect(within(1e9, -0.3, 0)).toEqual(['−0.3', undefined, '0.5']);
+});

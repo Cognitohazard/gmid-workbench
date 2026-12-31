@@ -397,7 +397,7 @@ test('size: an open length takes a limit on gm/gds, and no exact value between t
   await expect(field(page, 'gm_gds')).toHaveAttribute('data-state', 'bad');
   await expect(L).toHaveValue('');
   await expect(field(page, 'W').locator('input')).toHaveValue('');
-  await refusal.getByRole('button', { name: `require at least ${wanted}` }).click();
+  await refusal.getByRole('button', { name: `at least ${wanted}` }).click();
   await expect(refusal).toHaveCount(0);
   await expect(L).toHaveValue('500 n');
   await expect(limit).toHaveValue(wanted);

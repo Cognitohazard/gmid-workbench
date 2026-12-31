@@ -188,6 +188,19 @@ describe('what differs between two sheets', () => {
     `);
   });
 
+  it('has the tolerance of a requirement with = beside its limit', () => {
+    const exact = changed(ota, ['checks/gain-spec/op', '==']);
+    const within = (tolPct: unknown): FileSheet =>
+      changed(exact, ['checks/gain-spec/tolPct', tolPct]);
+    expect(between(exact, within(1)).map(inLine)).toEqual([
+      'requirement: gain | = 23.52 dB | = 23.52 dB ± 1 %',
+    ]);
+    expect(between(within(1), ota).map(inLine)).toEqual([
+      'requirement: gain | = 23.52 dB ± 1 % | ≥ 23.52 dB',
+    ]);
+    expect(between(within(1), within(1))).toEqual([]);
+  });
+
   it('lists what differs inside another version of a block', () => {
     const whole = example('two-stage-ota');
     const other = structuredClone(whole);

@@ -40,6 +40,7 @@ import {
   widthCopies,
   widthInvariant,
   type AnyTable,
+  type CheckOp,
   type DeviceTable,
   type SizeResult,
 } from '@gmid/mostab-core';
@@ -478,7 +479,7 @@ export function createSizing(o: {
     /** What to do about it, as safe HTML. */
     fix?: string;
     /** The least value to require in the place of a typed one, and its text. */
-    atLeast?: { quantity: string; text: string };
+    steps?: { quantity: string; text: string };
   }
   /** The least and the greatest value of a quantity along the gate voltage, at one length. */
   function rangeAt(t: DeviceTable, k: string, l: number): [number, number] | undefined {
@@ -536,7 +537,7 @@ export function createSizing(o: {
         const text = saidValue(q, numbers[q]!);
         return {
           outside: { key: q, html: stepsHtml(q, text) },
-          atLeast: { quantity: q, text },
+          steps: { quantity: q, text },
         };
       }
       case 'not-found': {
@@ -555,9 +556,9 @@ export function createSizing(o: {
         return { err: problem.text };
     }
   }
-  /** Requires at least the typed value of a quantity, in the place of the value itself. */
-  function requireAtLeast(q: string): void {
-    setLimit(q, { min: numbers[q] });
+  /** Requires at least or at most the typed value of a quantity, in the place of the value itself. */
+  function requireInstead(q: string, op: Exclude<CheckOp, '=='>): void {
+    setLimit(q, { [op === '>=' ? 'min' : 'max']: numbers[q] });
     text[q] = '';
   }
   /** The size of the transistor of a sheet. Where it has none, the sheet says why. */
@@ -1115,10 +1116,10 @@ export function createSizing(o: {
     get fix() {
       return sizing.fix;
     },
-    /** The text of the least value to require of a quantity, where its typed value can't be reached exactly. */
-    atLeastOf: (q: string): string | undefined =>
-      sizing.atLeast?.quantity === q ? sizing.atLeast.text : undefined,
-    requireAtLeast,
+    /** The typed value of a quantity as text, where no stored length gives it exactly. */
+    betweenSteps: (q: string): string | undefined =>
+      sizing.steps?.quantity === q ? sizing.steps.text : undefined,
+    requireInstead,
     get result() {
       return result;
     },

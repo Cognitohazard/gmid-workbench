@@ -231,6 +231,53 @@ describe('a sheet with its design', () => {
     );
   });
 
+  describe('with a requirement that is an equality', () => {
+    const equal = (over: object = {}): Partial<FileSheet> => ({
+      checks: [{ ...sheet.checks![0], op: '==', ...over }],
+    });
+    /** What a design with `gain` as its requirement gives: its verdict, and the tolerance that counts. */
+    const judged = (gain: unknown, over?: object) => {
+      const { lines, findings } = readOta({}, { requirements: { gain } }, equal(over));
+      const { checks, verdict } = run(lines);
+      return { verdict: verdict!.verdict, tolPct: checks[0].tolPct, says: said(findings) };
+    };
+    const reached = run(readOta({}, { requirements: { gain: 1 } }, equal()).lines).checks[0]
+      .lhsValue!;
+
+    it('judges it with the tolerance of the design, else that of the sheet, else 0.1 %', () => {
+      const limit = reached / 1.02;
+      const cases = [
+        [{ limit, tolPct: 5 }, {}, 'compliant', 5],
+        [limit, {}, 'non-compliant', 0.1],
+        [limit, { tolPct: 5 }, 'compliant', 5],
+        [{ limit, tolPct: 1 }, { tolPct: 5 }, 'non-compliant', 1],
+        [{ limit, tolPct: 5 }, { tolPct: 1 }, 'compliant', 5],
+        [{ limit: reached, tolPct: 0 }, { tolPct: 5 }, 'compliant', 0],
+      ] as const;
+      for (const [gain, over, verdict, tolPct] of cases)
+        expect(judged(gain, over)).toEqual({ verdict, tolPct, says: [] });
+      // A tolerance alone leaves the limit to set.
+      const { lines, findings } = readOta({}, { requirements: { gain: { tolPct: 5 } } }, equal());
+      expect([findings, leftIn(lines!)]).toEqual([[], ['limit of gain']]);
+    });
+
+    it('gives no outcome with a wrong tolerance, and says that only an equality has one', () => {
+      const wrong = judged({ limit: reached, tolPct: -1 }, { tolPct: 5 });
+      expect(wrong).toEqual({
+        verdict: 'undetermined',
+        tolPct: NaN,
+        says: [
+          'error in the design at requirements/gain/tolPct: tolPct of gain in requirements is -1. It takes a number of 0 or more.',
+        ],
+      });
+      const { lines, findings } = readOta({}, { requirements: { gain: { limit: 20, tolPct: 5 } } });
+      expect(said(findings)).toEqual([
+        "warning in the design at requirements/gain/tolPct: gain compares with >=, and only == has a tolerance. The design's tolerance for it is not used.",
+      ]);
+      expect(run(lines).verdict!.verdict).toBe('compliant');
+    });
+  });
+
   it('has one finger width, one headroom and its simplifications for all transistors, or for one', () => {
     const [headroom, simplifications] = [{ min: 0.05, kind: 'advisory' }, ['ignore-drain-effects']];
     const inLines = { ...headroom, min: '0.05' };
@@ -450,6 +497,32 @@ describe('a design for a sheet with blocks', () => {
       'gm/ID of b.M1',
       'limit of a.sat',
       'limit of b.sat',
+    ]);
+  });
+
+  it('gives an equality in a block a tolerance at each place', () => {
+    const sat = { ...cell.checks![0], op: '==' as const };
+    const equal: FileSheet = { ...cell, checks: [sat] };
+    const numbersOf = (tolPct: number) => ({
+      requirements: { 'a.sat': { limit: 0.05, tolPct }, 'b.sat': 0.1 },
+    });
+    const at = (tolPct: number) =>
+      run(
+        linesOf(
+          cells({}, { sheets: [{ name: 'cell', sheet: equal }] }),
+          design(inCells, numbersOf(tolPct)),
+        ),
+      );
+    const [strict, wide] = [at(1), at(1000)].map(({ blocks }) =>
+      blocks!.map(({ checks: [of] }) => [of.id, of.tolPct, of.status]),
+    );
+    expect(strict).toEqual([
+      ['sat', 1, 'fail'],
+      ['sat', 0.1, 'fail'],
+    ]);
+    expect(wide).toEqual([
+      ['sat', 1000, 'pass'],
+      ['sat', 0.1, 'fail'],
     ]);
   });
 

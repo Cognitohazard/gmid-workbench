@@ -55,10 +55,10 @@ const R2 = ['elements', 1, 'value'];
 /** The LDO with everything typed. */
 const complete = typed(ldo, ...GM_ID, [R1, '120k'], [R2, '180k']);
 
-/** The complete LDO after some lines are typed. A line with `>=` or `<=` is a requirement. */
+/** The complete LDO after some lines are typed. A line with `>=`, `<=` or `==` is a requirement. */
 const lined = (...texts: string[]): Pair =>
   texts.reduce((now, line) => {
-    const type = /[<>]=/.test(line) ? sheetFile.typeRequirement : sheetFile.typeEquation;
+    const type = /[<>=]=/.test(line) ? sheetFile.typeRequirement : sheetFile.typeEquation;
     return made(type(now, line));
   }, complete);
 
@@ -325,6 +325,57 @@ describe('the lines of the requirements and the equations', () => {
       ['headroom', 'headroom >= 50 mV', undefined],
       ['M9.headroom', 'M9.headroom >= 100 mV', undefined],
     ]);
+  });
+
+  describe('with an exact limit', () => {
+    const checks = ['checks', 0];
+    const at = [...checks, 'tolPct'];
+    const rowOf = (pair: FileSheet | Pair) => {
+      const { op, line, sign, tolerance } = rowsOf(pair).requirements[0];
+      const { field, hint, isStated, isOfZero } = tolerance ?? {};
+      return { op, line, sign: sign?.op, ...{ typed: field?.text, hint, isStated, isOfZero } };
+    };
+    const exact = lined('Rout = MP.ro', 'Rout == 1 kohm');
+
+    it('has a field for the tolerance, with the one that counts in grey', () => {
+      const none = { op: '=', line: 'Rout = 1 kohm', sign: '==', isOfZero: false };
+      const HINT = '0.1\u00a0%';
+      expect(rowOf(exact)).toEqual({ ...none, typed: '', hint: HINT, isStated: false });
+      const within = typed(exact, [at, '1']);
+      const line = 'Rout = 1 kohm ± 1 %';
+      expect(rowOf(within)).toEqual({ ...none, line, typed: '1 %', hint: HINT, isStated: true });
+      expect(rowOf(typed(within, [at, '']))).toEqual(rowOf(exact));
+      expect(rowOf(lined('Rout = MP.ro', 'Rout == 1 kohm ± 1 %'))).toEqual(rowOf(within));
+      // The tolerance of the sheet counts while the design states none.
+      const ofSheet = { ...exact, sheet: sheetFile.withEntry(exact.sheet, at, 2) };
+      expect(rowOf(ofSheet)).toEqual({ ...none, typed: '', hint: '2\u00a0%', isStated: true });
+    });
+
+    it('has no tolerance around zero, and none with another sign', () => {
+      expect(rowOf(lined('Rout = MP.ro', 'Rout == 0'))).toMatchObject({ isOfZero: true });
+      const least = made(sheetFile.setSign(typed(exact, [at, '1']), checks, '>='));
+      expect(rowOf(least)).toEqual({ op: '≥', line: 'Rout >= 1 kohm', sign: '>=' });
+      const headroom = rowsOf(exact).requirements.at(-1)!;
+      expect([headroom.of, headroom.sign, headroom.tolerance]).toEqual([
+        ...['headroom', undefined, undefined],
+      ]);
+    });
+
+    it('has the limit with its unit for a button', () => {
+      const [of] = rowsOf(lined('T0 == 45 dB', 'T0 = beta*A_ea')).requirements;
+      expect(of.sign).toEqual({ op: '==', limit: '45\u00a0dB' });
+      expect(rowsOf(lined('MP.gm == 2*M1.gm')).requirements[0].sign!.limit).toBe('2*M1.gm');
+    });
+
+    it('has a message at a tolerance that is no percentage', () => {
+      const { sheet, design } = exact;
+      const rows = rowsOf({
+        sheet,
+        design: { ...design, requirements: { Rout_equal: { tolPct: -1 } } },
+      });
+      expect(rows.toCorrect.map(({ to }) => to)).toEqual([idOf(at)]);
+      expect(rows.messages.get(idOf(at))!.html).toContain('It takes a number of 0 or more.');
+    });
   });
 
   it('counts a line with a mistake as to correct, and leaves the others', () => {

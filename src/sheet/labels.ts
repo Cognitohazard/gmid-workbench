@@ -25,8 +25,11 @@ import {
   engineCheck,
   regionRequirement,
   unitOfSides,
+  withDots,
   type EngineCheckId,
 } from './types';
+import { isNamedAfter, limitField } from './file/typed';
+import { quantityWords } from './quantitywords';
 import { formatDisplay } from '../units/display';
 import { millivoltText } from './quantity';
 import { unitOfRelation } from './units';
@@ -34,8 +37,24 @@ import { unitOfRelation } from './units';
 /** A parameter in the designer's words, or its scripting name where the sheet gives none. */
 export const paramLabel = (p: Pick<SheetVar, 'name' | 'label'>): string => p.label ?? p.name;
 
-/** A check in the designer's words, or its id where the sheet gives none. */
-export const checkLabel = (c: Pick<SheetCheck, 'id' | 'label'>): string => c.label ?? c.id;
+/** What a requirement limits: `gm/gds of M1`, `V(out)`, or an equation by its name. */
+function limitedText(lhs: string): string {
+  const [, part, quantity] = /^(\w+)__([A-Za-z]\w*)$/.exec(lhs) ?? [];
+  if (part === undefined) return withDots(lhs);
+  return `${quantityWords(quantity).symbol ?? quantity} of ${withDots(part)}`;
+}
+
+/** A check in the designer's words. Without a label, it has its id. A requirement that was typed as a line gets its id
+ *  from that line, such as `M1_gm_gds_min`. It has the name of what it limits. */
+export function checkLabel({
+  id,
+  label,
+  lhs,
+  op,
+}: Pick<SheetCheck, 'id' | 'label' | 'lhs' | 'op'>): string {
+  const isMade = isNamedAfter(id, limitField(withDots(lhs), op));
+  return label ?? (isMade ? limitedText(lhs) : id);
+}
 
 /** The side of a check that is a parameter or equation, as written. */
 const sideNames = (c: Pick<SheetCheck, 'lhs' | 'rhs'>): string[] => [c.lhs.trim(), c.rhs.trim()];

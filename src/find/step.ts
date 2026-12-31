@@ -19,6 +19,7 @@
 // Pure; zero DOM.
 
 import { marginOf, type CheckMargin } from '../sheet';
+import { limitMargins, nearerMargin } from '../sheet/checks';
 import { compareMisses, MARGIN_PCT_CAP, sameMargin } from '../sheet/quantity';
 import { isBelowError } from '../sheet/states';
 import type { TableError } from '../sheet/tableshift';
@@ -413,10 +414,11 @@ export class ChoiceSearch {
     return id === undefined ? undefined : this.readings.compared(set, point).errors.get(id);
   }
 
-  /** How far the two numbers of the requirement of `b` are apart at a value. */
-  #shortBy(n: number, b: Blocker): number {
-    const { lhsValue, rhsValue } = this.#requirementAt(n, b)!;
-    return Math.abs(lhsValue - rhsValue);
+  /** How far the requirement of `b` is past its limit at a value, and negative where it is inside. The limit is the
+   *  nearer one at the value `next`, because a requirement with `==` has two. */
+  #shortBy(n: number, b: Blocker, next = n): number {
+    const { op } = nearerMargin(this.#requirementAt(next, b)!);
+    return -limitMargins(this.#requirementAt(n, b)!).find((m) => m.op === op)!.margin;
   }
 
   /** Whether the requirement of `b` misses by less than the error of the table. */
@@ -483,7 +485,7 @@ export class ChoiceSearch {
       .filter((b) => b.id !== undefined && this.#nearestError(next, b) !== undefined)
       .sort((x, y) => size(y) - size(x));
     return b && this.#requirementAt(n, b)
-      ? -this.#shortBy(n, b) / this.#nearestError(next, b)!.error
+      ? this.#shortBy(n, b, next) / this.#nearestError(next, b)!.error
       : 0;
   }
 
@@ -796,12 +798,22 @@ export class ChoiceSearch {
       if (!x.answered || !y.answered) return undefined;
       for (const id of new Set([...x.margins.keys(), ...y.margins.keys()])) {
         if (this.#unmoved.some((u) => same(u, { id, point }))) continue;
-        const [f, g] = [x, y].map((r) => r.margins.get(id)?.marginPct ?? NaN);
-        if (f >= 0 && g >= 0) continue;
-        const part = f / (f - g);
-        if (!(f >= 0 || g >= 0) || !Number.isFinite(part)) return undefined;
-        if (f < 0) from = Math.max(from, part);
-        else to = Math.min(to, part);
+        const [here, there] = [x, y].map((r) => r.margins.get(id));
+        if (!here || !there) return undefined;
+        if (here.marginPct >= 0 && there.marginPct >= 0) continue;
+        // A requirement with `==` can miss one of its limits at `a` and the other one at `b`, and hold between them.
+        const [ofA, ofB] = [here, there].map((r) =>
+          // A margin on its own limit is zero, and passes.
+          limitMargins(r).map(({ margin }) => (r.marginPct === 0 ? Math.max(margin, 0) : margin)),
+        );
+        for (const [i, f] of ofA.entries()) {
+          const g = ofB[i];
+          if (f >= 0 && g >= 0) continue;
+          const part = f / (f - g);
+          if (!(f >= 0 || g >= 0) || !Number.isFinite(part)) return undefined;
+          if (f < 0) from = Math.max(from, part);
+          else to = Math.min(to, part);
+        }
       }
       if (from > to) return undefined;
     }

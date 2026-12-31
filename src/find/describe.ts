@@ -85,7 +85,7 @@ export const opening = (l: Line): Line => {
 
 /** A margin of a requirement that the length hardly moves, with the digit that shows how little. */
 const fineMargin = (m: CheckMargin): string =>
-  voltsOf(m) === undefined && Math.abs(m.marginPct) < 0.1
+  m.above === undefined && voltsOf(m) === undefined && Math.abs(m.marginPct) < 0.1
     ? `${m.marginPct < 0 ? '−' : '+'}${Math.abs(m.marginPct * 100).toFixed(1)}${UNIT_SPACE}%`
     : checkMarginText(m);
 
@@ -293,7 +293,7 @@ const nextLength = (l: LengthFound): string =>
 
 /** That the length hardly moves the margin of a requirement. */
 const hardly = (l: Limit, span: MarginSpan, w: FindWords): Line =>
-  t`Over all lengths, the margin of ${limitName(l, w)} moves only from ${fineMargin(span[1])} to ${fineMargin(span[0])}.`;
+  t`Over all lengths, ${span[0].above === undefined ? 'the margin of ' : ''}${limitName(l, w)} moves only from ${fineMargin(span[1])} to ${fineMargin(span[0])}.`;
 
 /** Why a search found nothing, in sentences that end with what to change. */
 function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
@@ -330,7 +330,7 @@ function whyNoLength(n: NoValue, l: LengthFound, w: FindWords): Line[] {
           : [
               ...(n.short && n.short.marginPct < 0 && at !== undefined
                 ? [
-                    t`At ${lengthText(at)}, the ${limitName(n.near, w)} misses its limit by ${checkMarginText(n.short).slice(1)} ${atPlace(n.near, w)}.`,
+                    t`At ${lengthText(at)}, the ${limitName(n.near, w)} ${n.short.above === undefined ? `misses its limit by ${checkMarginText(n.short).slice(1)}` : `is ${checkMarginText(n.short)}`} ${atPlace(n.near, w)}.`,
                   ]
                 : []),
               t`Change one of these two requirements, or another choice.`,
@@ -345,7 +345,9 @@ function whyNoLength(n: NoValue, l: LengthFound, w: FindWords): Line[] {
         ...(hardlyMoves(n.span)
           ? [hardly(n.by, n.span, w), t`Change another choice to raise that margin.`]
           : [
-              t`Its best margin is ${checkMarginText(n.best)}, at ${lengthText(n.best.at)}.`,
+              n.best.above === undefined
+                ? t`Its best margin is ${checkMarginText(n.best)}, at ${lengthText(n.best.at)}.`
+                : t`It is closest at ${lengthText(n.best.at)}, ${checkMarginText(n.best)}.`,
               t`Change this requirement, or another choice.`,
             ]),
       ];

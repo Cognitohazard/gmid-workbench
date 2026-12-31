@@ -81,6 +81,12 @@ export function freeName(wanted: string, taken: ReadonlySet<string>): string {
   return name;
 }
 
+/** Whether `name` is the one that a number gets from its field (`freeName`). */
+export const isNamedAfter = (name: unknown, field: Field): boolean =>
+  typeof name === 'string' &&
+  (name === field.name ||
+    (name.startsWith(field.name) && /^_\d+$/.test(name.slice(field.name.length))));
+
 // ---------------------------------------------------------------------------------------------
 // The text of a field
 // ---------------------------------------------------------------------------------------------
@@ -183,6 +189,8 @@ export interface RequirementLine {
   readonly lhs: string;
   readonly op: CheckOp;
   readonly limit?: string;
+  /** How far the result can be from the limit of a `==`, in percent of it. */
+  readonly tolPct?: number;
 }
 
 /** An equation as a line states it. */
@@ -202,14 +210,16 @@ const OPS: Readonly<Record<string, CheckOp>> = {
   '≤': '<=',
   '<': '<=',
   '==': '==',
+  '=': '==',
 };
 const TURNED: Readonly<Record<CheckOp, CheckOp>> = { '>=': '<=', '<=': '>=', '==': '==' };
 
 /** The same requirement with its two sides exchanged: `x <= y` is `y >= x`. */
-export const turned = ({ lhs, op, limit }: Required<RequirementLine>): RequirementLine => ({
-  lhs: limit,
-  op: TURNED[op],
-  limit: lhs,
+export const turned = <L extends RequirementLine & { readonly limit: string }>(line: L): L => ({
+  ...line,
+  lhs: line.limit,
+  op: TURNED[line.op],
+  limit: line.lhs,
 });
 
 /** The comparisons of a line that do not stand in brackets. */
@@ -219,22 +229,51 @@ const comparisonsOf = (line: string): RegExpExecArray[] =>
     return before.split('(').length === before.split(')').length;
   });
 
+const PERCENT = /^((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*%?$/;
+
+/** Reads how far a result can be from the limit of a `==`: `1 %` or `1`, in percent of the limit. */
+export function readTolerance(text: string): { readonly tolPct: number } | Refused {
+  const [, digits] = PERCENT.exec(text.trim()) ?? [];
+  if (digits !== undefined) return { tolPct: Number(digits) };
+  const typed = readTyped(text);
+  const { unit = '', displayUnit = unit } = ('value' in typed && typed.units) || {};
+  const spelled = spellUnit(displayUnit);
+  return {
+    refused: spelled
+      ? `± takes a percentage. Write one line with ≥ and one with ≤ for a range in ${spelled}.`
+      : '± takes a percentage, such as 1 %.',
+  };
+}
+
+/** A side of a line with a tolerance after it, such as `1.13 V ± 1 %`. It can be typed as `+-` or `+/-` too. */
+const WITH_TOLERANCE = /^(.*?)\s*(?:±|\+\/-|\+-(?=\s*[\d.]))(.*)$/s;
+
 /**
  * Reads a line as a requirement: `T0 >= 45 dB`, `45 dB <= T0`, or `T0` alone, which is at least a
- * value that is still to be typed. The signs `>` and `=>` are read as `>=`, and `<` and `=<` as `<=`.
+ * value that is still to be typed. The signs `>` and `=>` are read as `>=`, `<` and `=<` as `<=`, and `=` as `==`. The
+ * limit of a `==` can have a tolerance, as in `V(cas) = 1.13 V ± 1 %`.
  */
 export function readRequirement(line: string): RequirementLine | Refused {
   const isNumber = (text: string): boolean => 'value' in readTyped(text);
   const [found, second] = comparisonsOf(line);
   if (second) return { refused: 'A requirement has one limit. Write a line for each limit.' };
   const op = found ? OPS[found[0]] : '>=';
-  if (!op) return { refused: 'Write >= or <= between the result and its limit.' };
+  if (!op) return { refused: 'Write ≥, ≤ or = between the result and its limit.' };
   const at = found ? found.index : line.length;
-  const left = line.slice(0, at).trim();
-  const right = line.slice(at + (found?.[0].length ?? 0)).trim();
-  if (left && !isNumber(left)) return { lhs: left, op, ...(right ? { limit: right } : {}) };
+  const sides = [line.slice(0, at), line.slice(at + (found?.[0].length ?? 0))];
+  const [first, last] = sides.map((side) => WITH_TOLERANCE.exec(side) ?? [side, side]);
+  const [left, right] = [first[1].trim(), last[1].trim()];
+  const within = last[2] ?? first[2];
+  if (within !== undefined && op !== '==')
+    return { refused: 'Only = takes ±. Write one line with ≥ and one with ≤ for a range.' };
+  const tolerance = within === undefined ? undefined : readTolerance(within);
+  if (tolerance && 'refused' in tolerance) return tolerance;
+  if (left && !isNumber(left))
+    return { lhs: left, op, ...(right ? { limit: right } : {}), ...tolerance };
   if (right && !isNumber(right))
-    return left ? turned({ lhs: left, op, limit: right }) : { lhs: right, op: TURNED[op] };
+    return left
+      ? turned({ lhs: left, op, limit: right, ...tolerance })
+      : { lhs: right, op: TURNED[op], ...tolerance };
   return { refused: 'Write the name of a result, such as gain >= 40 dB.' };
 }
 

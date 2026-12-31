@@ -357,6 +357,7 @@
   view: FieldView,
   options: {
     hint?: string;
+    whyOff?: string;
     hasUnit?: boolean;
     size?: 'short';
     aboutHtml?: string;
@@ -370,6 +371,7 @@
         {view}
         {found}
         hint={options.hint}
+        whyOff={options.whyOff}
         size={options.size}
         isWrong={rows.messages.has(view.id)}
         messageId={messageIdOf(view.id)}
