@@ -1,24 +1,16 @@
-// The checks of a sheet as signed margins: the ones its author wrote, its least headrooms, and the ones
-// that the engine adds for the region a transistor must operate in and for the smallest width it can be
-// drawn at. Pure; zero DOM.
+// The result of a requirement whose two sides are numbers, as a signed margin. The requirements themselves are in
+// one list (requirements.ts). Pure; zero DOM.
 
 import { MARGIN_SNAP_REL } from '../constants';
-import type { DeviceTable, QAWarning, Scope } from '../types';
-import type { LinedSheet, HeadroomRequirement, TransistorLine } from './lines';
-import { evalScalar } from './scalar';
+import type { TransistorLine } from './lines';
 import type { Sized } from './transistor';
 import {
   CHECK_OPS,
-  MIN_WIDTH_CHECK_ID,
-  REGION_CHECK_ID,
-  engineChecks,
   regionRequirement,
   type CheckOp,
   type CheckResult,
   type CheckStatus,
   type Region,
-  type SizingReport,
-  type SourceCheck,
   type SourceRead,
 } from './types';
 
@@ -33,27 +25,39 @@ export const CURRENT_ROUNDING = 1e-9;
 /** Floor for the relative-margin denominator so a zero bound cannot divide by zero. */
 const TINY = 1e-300;
 
-/** Evaluate one check's two sides and classify into a signed-margin CheckResult; `nearMiss` is
- *  the margin below which a pass reads amber (Settings.nearMiss). */
-export function evalCheck(
-  check: LinedSheet['checks'][number],
-  values: Record<string, number>,
-  scope: Scope,
-  warn: (w: QAWarning) => void,
+/** What a result says of its requirement: which one it is, how it compares its two sides, and what it is about. */
+export type CheckHead = Pick<
+  CheckResult,
+  | 'id'
+  | 'kind'
+  | 'op'
+  | 'text'
+  | 'byDefault'
+  | 'region'
+  | 'minWidth'
+  | 'transistor'
+  | 'currentSource'
+>;
+
+/** The two sides of a requirement at a point. A side without a number is undefined. */
+export type Sides = readonly [lhs: number | undefined, rhs: number | undefined];
+
+/** The result of a requirement that the sheet states; `nearMiss` is the margin below which a pass reads
+ *  amber (Settings.nearMiss). */
+export function statedCheck(
+  check: CheckHead,
+  [lhs, rhs]: Sides,
   nearMiss: number,
+  tolPct?: number,
 ): CheckResult {
-  const text = `${check.lhs} ${check.op} ${check.rhs}`;
-  const lhs = evalScalar(check.lhs, values, scope, warn, `check "${check.id}" lhs`);
-  const rhs = evalScalar(check.rhs, values, scope, warn, `check "${check.id}" rhs`);
-  const said = { id: check.id, kind: check.kind, op: check.op, text };
   // A comparison the engine does not know has no meaning to judge the two sides by.
   if (!CHECK_OPS.has(check.op))
     return {
-      ...classify(said, undefined, undefined, nearMiss),
+      ...classify(check, undefined, undefined, nearMiss),
       lhsValue: lhs ?? NaN,
       rhsValue: rhs ?? NaN,
     };
-  return classify(said, lhs, rhs, nearMiss, check.tolPct);
+  return classify(check, lhs, rhs, nearMiss, tolPct);
 }
 
 /** The two sides of a check as the sheet writes them, read back from its text. */
@@ -67,23 +71,21 @@ export type SourceMiss = Omit<SourceRead, 'name'> & Pick<CheckResult, 'tableErro
 
 /**
  * The check that a current source has at least 0 V across it. `volts` is that voltage, undefined where it is
- * not known yet, and `writes` is how the sheet writes it. `missOf` gives what is known about a source that
- * misses 0 V. A source is ideal, so no voltage above 0 V is too narrow for it.
+ * not known yet. `missOf` gives what is known about a source that misses 0 V. A source is ideal, so no voltage
+ * above 0 V is too narrow for it.
  */
 export function sourceCheck(
-  { id, kind, op, currentSource: name }: SourceCheck,
-  writes: string,
-  volts: number | undefined,
-  missOf: (volts: number) => SourceMiss,
+  check: CheckHead,
+  [volts, least]: Sides,
+  missOf: () => SourceMiss,
 ): CheckResult {
   const isZero = volts !== undefined && Math.abs(volts) <= VOLTAGE_ROUNDING;
-  const said = { id, kind, op, text: `${writes} ${op} 0`, currentSource: { name } };
-  const result = classify(said, isZero ? 0 : volts, 0, 0);
+  const result = classify(check, isZero ? 0 : volts, least, 0);
   if (result.status !== 'fail') return result;
-  const { tableError, ...read } = missOf(result.margin);
+  const { tableError, ...read } = missOf();
   return {
     ...result,
-    currentSource: { name, ...read },
+    currentSource: { ...check.currentSource!, ...read },
     ...(tableError ? { tableError } : {}),
   };
 }
@@ -115,18 +117,7 @@ function signedMargin(
  *  comparison that authored checks and the engine's own checks share. A pass by a relative margin
  *  under `nearMiss` reads amber. */
 function classify(
-  check: Pick<
-    CheckResult,
-    | 'id'
-    | 'kind'
-    | 'op'
-    | 'text'
-    | 'byDefault'
-    | 'region'
-    | 'minWidth'
-    | 'transistor'
-    | 'currentSource'
-  >,
+  check: CheckHead,
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
@@ -177,7 +168,7 @@ function classify(
 }
 
 /** How the magnitude of the drain-source voltage compares with VDSAT in each region. */
-const REGION_OPS = { saturation: '>=', triode: '<=' } as const;
+export const REGION_OPS = { saturation: '>=', triode: '<=' } as const;
 
 /**
  * Whether a transistor is outside a region, at a drain-source voltage in the direction of its current. The
@@ -192,12 +183,37 @@ export const isOutsideRegion = (
   vdsat: number,
 ): boolean => vds < 0 || signedMargin(REGION_OPS[region], vds, vdsat).margin < 0;
 
+/** The two sides of the region requirement of a transistor that is sized. */
+interface RegionSides {
+  readonly vds: number;
+  readonly vdsat: number;
+}
+
+/** The point of a transistor against its region, where both sides have a number. */
+function regionSides({ report, point }: Partial<Sized>): RegionSides | undefined {
+  const { vds = NaN, vdsat = NaN } = (report?.ok && point) || {};
+  return Number.isFinite(vds) && Number.isFinite(vdsat) ? { vds: Math.abs(vds), vdsat } : undefined;
+}
+
+/** The headroom of a transistor that has to be in saturation, V_DS - V_DSAT. Undefined where it has no number. */
+export function headroomAt(line: TransistorLine, sized: Partial<Sized>): number | undefined {
+  const at = regionRequirement(line)?.region === 'saturation' ? regionSides(sized) : undefined;
+  return at && signedMargin(REGION_OPS.saturation, at.vds, at.vdsat).margin;
+}
+
+/** The stated region that a transistor is not in, by its drain-source voltage. Undefined where it is in it, and
+ *  where one of the two voltages has no number. */
+export function missedRegion(line: TransistorLine, sized: Partial<Sized>): Region | undefined {
+  const region = regionRequirement(line)?.region;
+  const at = region && Object.hasOwn(REGION_OPS, region) ? regionSides(sized) : undefined;
+  return at && isOutsideRegion(region!, at.vds, at.vdsat) ? region : undefined;
+}
+
 /**
- * The check of a device's region requirement (see regionRequirement): `abs(vds) >= vdsat` in
- * saturation, `abs(vds) <= vdsat` in triode, with the stated drain voltage and the sizing's vdsat.
- * A physical check like any authored one, so it decides a verdict, a sweep and a corner check the same
- * way. Everything that leaves it without two numbers — no vdsat column, a device that did not
- * size, a region the validator refuses — reads `na`, which a hard check fails closed on.
+ * The check of a device's region requirement (see regionRequirement), with the magnitude of its drain-source
+ * voltage and its V_DSAT as the two sides. A physical check like any authored one, so it decides a verdict, a
+ * sweep and a corner check the same way. Everything that leaves it without two numbers reads `na`, which a hard
+ * check fails closed on: no vdsat column, a device that did not size, a region the validator refuses.
  *
  * A stated voltage that points against the table's own vds axis is a device with its drain and source the
  * other way round (isOutsideRegion). Neither it nor a voltage beyond the sweep gets here, because the
@@ -206,88 +222,55 @@ export const isOutsideRegion = (
  * A transistor without a current has no drain-source voltage, so it isn't saturated, whatever its size and
  * its table are. `needsLoadAt` is then the node where the circuit has no load for it.
  */
-function regionCheck(
-  line: TransistorLine,
-  { report: sizing, point }: Partial<Sized>,
+export function regionCheck(
+  {
+    check,
+    line,
+    needsLoadAt,
+  }: { readonly check: CheckHead; readonly line: TransistorLine; readonly needsLoadAt?: string },
+  [vds, vdsat]: Sides,
   nearMiss: number,
-  needsLoadAt?: string,
+  isSized: boolean,
 ): CheckResult {
-  const required = regionRequirement(line);
-  const region = required?.region;
-  const op = region === 'triode' ? REGION_OPS.triode : REGION_OPS.saturation;
-  const check = {
-    id: REGION_CHECK_ID,
-    kind: 'physical' as const,
-    op,
-    text: `abs(vds) ${op} vdsat`,
-    ...(required?.byDefault ? { byDefault: true as const } : {}),
-    ...(region === 'saturation' || region === 'triode' ? { region } : {}),
-  };
-  // `vds` is the drain-source voltage where the check has one, so that the result shows which of
-  // its two sides is missing.
+  // `vds` is given where the check has one, so that the result shows which of its two sides is missing.
   const na = (detail: string, vds?: number): CheckResult => ({
     ...classify(check, vds, undefined, nearMiss),
     detail,
   });
-  if (region !== 'saturation' && region !== 'triode')
-    return na(`region "${String(region)}" is neither saturation nor triode`);
-  if (region === 'saturation' && needsLoadAt !== undefined)
-    return { ...classify(check, 0, point?.vdsat, nearMiss), status: 'fail', needsLoadAt };
-  if (!sizing?.ok) return na('the device was not sized');
-  if (point?.vds === undefined || !Number.isFinite(point.vds))
+  if (!check.region) return na(`region "${String(line.region)}" is neither saturation nor triode`);
+  if (needsLoadAt !== undefined)
+    return { ...classify(check, 0, vdsat, nearMiss), status: 'fail', needsLoadAt };
+  if (!isSized) return na('the device was not sized');
+  if (vds === undefined || !Number.isFinite(vds))
     return na('the drain-source voltage is not known');
-  if (point.vdsat === undefined || !Number.isFinite(point.vdsat))
-    return na('the table has no vdsat column', Math.abs(point.vds));
-  return classify(check, Math.abs(point.vds), point.vdsat, nearMiss);
+  if (vdsat === undefined || !Number.isFinite(vdsat))
+    return na('the table has no vdsat column', vds);
+  return classify(check, vds, vdsat, nearMiss);
 }
 
-/** The headroom of a transistor, V_DS - V_DSAT, as its region check gives it. Undefined where that check
- *  has no number. */
-export function headroomAt(line: TransistorLine, sized: Partial<Sized>): number | undefined {
-  const { region, margin } = regionCheck(line, sized, 0);
-  return region === 'saturation' && Number.isFinite(margin) ? margin : undefined;
-}
-
-/** The stated region that a transistor is not in, by its drain-source voltage. Undefined where it is in it, and
- *  where the region check has no number. */
-export function missedRegion(line: TransistorLine, sized: Partial<Sized>): Region | undefined {
-  const { region, status } = regionCheck(line, sized, 0);
-  return status === 'fail' ? region : undefined;
-}
+/** Whether a headroom is below its limit. */
+export const isShortOf = (headroom: number, limit: number): boolean =>
+  signedMargin('>=', headroom, limit).margin < 0;
 
 /**
  * The check of a least headroom: the least headroom of the transistors that it covers against its
  * limit. The result names the transistor that has it. One known transistor below the limit fails the
  * check. Else one whose headroom is not known leaves the check without an answer, and the result names
- * that one. Undefined where it covers none.
+ * that one.
  */
 export function headroomCheck(
-  { id, kind, min, of }: HeadroomRequirement,
-  covered: readonly { readonly device: string; readonly headroom: number | undefined }[],
+  covered: readonly { readonly check: CheckHead; readonly headroom: number | undefined }[],
   limit: number | undefined,
   nearMiss: number,
 ): CheckResult | undefined {
-  const known = covered.flatMap(({ device, headroom }) =>
-    headroom === undefined ? [] : [{ device, headroom }],
-  );
-  const least = known.reduce<(typeof known)[number] | undefined>(
-    (a, b) => (a && a.headroom <= b.headroom ? a : b),
+  const least = covered.reduce<(typeof covered)[number] | undefined>(
+    (a, b) =>
+      b.headroom === undefined || (a?.headroom !== undefined && a.headroom <= b.headroom) ? a : b,
     undefined,
   );
   const unknown = covered.find((c) => c.headroom === undefined);
-  const against = ({ device, headroom }: (typeof covered)[number]): CheckResult =>
-    classify(
-      {
-        id,
-        kind,
-        op: '>=',
-        text: `${of ? `${of.name}.` : ''}headroom >= ${min}`,
-        transistor: device,
-      },
-      headroom,
-      limit,
-      nearMiss,
-    );
+  const against = ({ check, headroom }: (typeof covered)[number]): CheckResult =>
+    classify(check, headroom, limit, nearMiss);
   const result = least && against(least);
   if (!unknown || result?.status === 'fail') return result;
   return { ...against(unknown), detail: 'the headroom of a transistor is not known' };
@@ -297,39 +280,13 @@ export function headroomCheck(
  * The check that a device is wide enough to be drawn: its width against the smallest width that its
  * table gives. A wide device is drawn as parallel copies, and none of them is narrower than that
  * (widthCopies). The operating region does not matter to the check, so a device in triode and a
- * diode-connected one have it too. Undefined where the table gives no smallest width:
- * there is then nothing to compare, and the run names the table (SheetResult.widthsNotChecked).
+ * diode-connected one have it too.
  */
-function widthCheck(
-  smallest: number | undefined,
-  sizing: SizingReport | undefined,
+export function widthCheck(
+  check: CheckHead,
+  [width, smallest]: Sides,
   nearMiss: number,
-): CheckResult | undefined {
-  if (smallest === undefined) return undefined;
-  const width = sizing?.ok && !Number.isNaN(sizing.W) ? sizing.W : undefined;
-  const check = {
-    id: MIN_WIDTH_CHECK_ID,
-    kind: 'physical' as const,
-    op: '>=' as const,
-    text: 'W >= W_min',
-    minWidth: true as const,
-  };
+): CheckResult {
   const result = classify(check, width, smallest, nearMiss);
   return width === undefined ? { ...result, detail: 'the device was not sized' } : result;
 }
-
-/** The checks that the engine adds to the device of a line (engineChecks), on its table. `needsLoadAt` is as
- *  for regionCheck. */
-export const addedChecks = (
-  line: TransistorLine,
-  table: DeviceTable | undefined,
-  sized: Partial<Sized>,
-  nearMiss: number,
-  needsLoadAt?: string,
-): CheckResult[] =>
-  engineChecks(line).flatMap(({ id }) => {
-    if (id !== REGION_CHECK_ID)
-      return widthCheck(table?.meta.minWidth, sized.report, nearMiss) ?? [];
-    // An open switch has a voltage across it, and no region describes it.
-    return sized.report?.off ? [] : regionCheck(line, sized, nearMiss, needsLoadAt);
-  });
