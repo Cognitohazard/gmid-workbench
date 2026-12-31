@@ -31,11 +31,11 @@ import {
   isToJudgeBeside,
   type FailsData,
   type HeldValue,
-  type InputEnd,
   type Item,
   type ItemRef,
   type OutsideRangeData,
 } from './states';
+import type { InputEnd } from './supplies';
 import { treeOf } from './structure';
 import {
   errorOver,

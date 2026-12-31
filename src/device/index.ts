@@ -58,6 +58,10 @@ interface SizeOptions {
   readonly L: number;
   /** The gate voltage of the transistor to take where several have both values: the one nearest to it is sized. */
   readonly near?: number;
+  /** The quantity that gives the transistor its width, where the query states another one in its place to read an
+   *  operating point alone. Of several transistors, the one with the smallest current times width at one value of this
+   *  quantity is then taken. */
+  readonly widthFrom?: string;
   /** Another number for one small-signal property of the sized device, with the operating point, the
    *  width and every other property held: each reported quantity that reads it moves with it, and
    *  nothing else does (see sizeDevice). It shows how the formulas of a sheet read the property, and
@@ -76,6 +80,7 @@ const OPTIONS: ReadonlySet<string> = new Set<keyof SizeOptions>([
   'table',
   'L',
   'near',
+  'widthFrom',
   'property',
   'isAtRest',
   'isExchanged',
@@ -363,7 +368,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   const found =
     typedVgs !== undefined
       ? [heldGateVoltage(q.table, typedVgs, warnings, outside)]
-      : gateVoltages(q.table, L, stated);
+      : gateVoltages(q.table, L, stated, q.widthFrom);
   const gate =
     near === undefined
       ? found[0]
