@@ -302,7 +302,7 @@ function ratioCurve(table: DeviceTable, slice: LengthSlice, stated: readonly Sta
   // No width gives a transistor its `a` where the table has it with the other sign.
   const curve =
     !first || isPositive(a) ? every : every.map((y, i) => (first[i] * valueA > 0 ? y : Infinity));
-  return { a, b, valueA, valueB, grows, power, first, scale, curve };
+  return { a, b, valueA, valueB, power, first, scale, curve };
 }
 
 /**
