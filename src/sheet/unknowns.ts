@@ -55,6 +55,9 @@ export interface Known {
   readonly nodeRange: (isGate: boolean) => Range;
   /** Between which numbers a current must be, by the typed values alone. */
   readonly currentIn?: (id: string) => Range;
+  /** The typed values that are open, by their ids. The caller gives them numbers, and the conditions hold for any of
+   *  them in its range. */
+  readonly opened?: ReadonlySet<string>;
   /** The relations that don't have to hold (relations.ts). */
   readonly without?: ReadonlySet<string>;
   /** The transistors that have to carry their current where another relation gives it. Without voltages for it, the
@@ -78,6 +81,9 @@ export const WIDTHS: Range = [1e-9, 1];
  *  proof removes only what lies in it. A table holds currents down to about 1e-26 A, and a transistor that is off carries
  *  less at a small V_DS. */
 const CURRENTS: Range = [1e-40, 1e6];
+
+/** An expression at a level of the sheet, with the unknowns that its names stand for. */
+export type SaidAt = Pick<Said, 'expr' | 'at' | 'binds'>;
 
 /** A coefficient below this part of the largest one of its row is what rounding leaves of zero. */
 const ROUNDING = 1e-9;
@@ -153,6 +159,14 @@ export function isVoltageIn({ levels }: Circuit, param: string): boolean {
   return nodeOfName(name) !== undefined || own?.unit === 'V';
 }
 
+/** The expression that a value, an equation or the current of a source is, by its id. */
+export const expressionsIn = ({ laws, algebra }: Relations): ReadonlyMap<string, Said> =>
+  new Map(
+    [...laws, ...algebra].flatMap(({ gives, said, across }): [string, Said][] =>
+      gives?.length === 1 && said?.length === 1 && !across ? [[gives[0], said[0]]] : [],
+    ),
+  );
+
 /** What gives each unknown, and the terms that read them. */
 export class Unknowns {
   /** What is known, with the number of each unknown worked out once. */
@@ -193,6 +207,7 @@ export class Unknowns {
   isComplete = false;
 
   readonly #all: Relations;
+  #expressions?: ReadonlyMap<string, Said>;
   readonly #termAt = new Map<string, number>();
   readonly #straights = new Map<Poly, Straight | null>();
   readonly #tables: DeviceTable[] = [];
@@ -378,7 +393,7 @@ export class Unknowns {
     )
       ? {
           k: form.get('') ?? 0,
-          of: own.map(([m, by]) => ({ place: this.#placeOf(factorsOf(m)[0]), by })),
+          of: own.map(([m, by]) => ({ place: this.placeFor(factorsOf(m)[0]), by })),
         }
       : null;
     this.#straights.set(form, at);
@@ -407,11 +422,16 @@ export class Unknowns {
     around?: Reading,
   ): Reading {
     const of = { low, high, isSloped, isClamped, known: new Map(), lacksSlope: false };
-    return around ? { ...of, around } : of;
+    return { ...of, isBeside: false, ...(around ? { around } : {}) };
+  }
+
+  /** One place, where expressions are read beside the conditions. */
+  readingBeside(place: Float64Array): Reading {
+    return { ...this.reading(place, place, true), isBeside: true };
   }
 
   /** The place of a value to find. */
-  #placeOf(id: string): number {
+  placeFor(id: string): number {
     const known = this.places.get(id);
     if (known !== undefined) return known;
     const { kind, path, name } = partsOf(id);
@@ -434,7 +454,10 @@ export class Unknowns {
           ? WIDTHS
           : kind === 'device' && name === 'id'
             ? this.#currents(id, isSigned)
-            : (this.#inTable(id) ?? stop(`${id} has no range`)));
+            : // Nothing searches the current of a component over its range (opensheet.ts).
+              kind === 'component' && this.known.opened
+              ? this.#currents(id, true)
+              : (this.#inTable(id) ?? stop(`${id} has no range`)));
     const [low, high] = isLog
       ? own.map((x) => PER_LOG * Math.log(x))
       : kind === 'node'
@@ -476,7 +499,7 @@ export class Unknowns {
 
   /** The logarithm of a value that is looked for by it. */
   #isLog(id: string): boolean {
-    return !this.lines.has(id) && this.values[this.#placeOf(id)].isLog;
+    return !this.lines.has(id) && this.values[this.placeFor(id)].isLog;
   }
 
   /** The value of an unknown as a relation names it. */
@@ -501,13 +524,36 @@ export class Unknowns {
     const given = this.given.get(id);
     if (given && !given.isLog) return given.of(r);
     if (given?.line && r.isClamped) return given.line(r);
+    if (this.#isBeside(id, r)) return this.#beside(id, r);
     if (given || this.logs.has(id) || this.#isLog(id)) return exp(this.ln(id, r));
     return this.#own(id, r);
   }
 
+  /** Whether only an expression reads an unknown, and no condition does. */
+  #isBeside(id: string, r: Reading): boolean {
+    return r.isBeside && !this.isGiven(id);
+  }
+
+  /** What an expression of the sheet or a table says of such an unknown. */
+  #beside(id: string, r: Reading): Tilted {
+    const { kind, path, name } = partsOf(id);
+    if (kind === 'device') return this.spans.quantity(this.device(path), name, r);
+    const by = (this.#expressions ??= expressionsIn(this.#all)).get(id);
+    return by ? this.expression(by, r) : this.capacitance(id, r);
+  }
+
+  /** The values to find where they have these numbers. */
+  placeOf(numberOf: (id: string) => number | undefined): Float64Array | undefined {
+    const at = [...this.places.keys()].map((id) => {
+      const x = numberOf(id) ?? NaN;
+      return this.#isLog(id) ? PER_LOG * Math.log(x) : x;
+    });
+    return at.every(Number.isFinite) ? Float64Array.from(at) : undefined;
+  }
+
   /** A value to find in its present range. */
   #own(id: string, r: Reading): Tilted {
-    const at = this.#placeOf(id);
+    const at = this.placeFor(id);
     const isLog = this.#isLog(id);
     const by = isLog ? 1 / PER_LOG : 1;
     const slope = r.isSloped ? new Array<number>(2 * at + 2).fill(0) : [];
@@ -526,7 +572,7 @@ export class Unknowns {
     if (v !== undefined) at = pointSpan(Math.log(v));
     else if (logs) at = this.#lnOf(logs, r);
     else if (given?.isLog) at = given.of(r);
-    else if (given || this.lines.has(id)) at = ln(this.#value(id, r));
+    else if (given || this.lines.has(id) || this.#isBeside(id, r)) at = ln(this.#value(id, r));
     else if (this.#isLog(id)) at = this.#own(id, r);
     else at = ln(this.#own(id, r));
     r.known.set(key, at);
@@ -582,7 +628,7 @@ export class Unknowns {
   }
 
   /** An expression of the sheet over ranges. */
-  expression({ expr, at, binds }: Pick<Said, 'expr' | 'at' | 'binds'>, r: Reading): Tilted {
+  expression({ expr, at, binds }: SaidAt, r: Reading): Tilted {
     const scalars = this.circuit.levels.get(at)?.scalars ?? {};
     const read = (name: string): Tilted | undefined => {
       if (Object.hasOwn(binds, name)) return this.read(binds[name], r);
@@ -616,7 +662,7 @@ export class Unknowns {
       !this.lines.has(id) &&
       !this.logs.has(id) &&
       !this.given.has(id);
-    return [...this.rootsOf(ids)].filter(isOpen).map((id) => this.#placeOf(id));
+    return [...this.rootsOf(ids)].filter(isOpen).map((id) => this.placeFor(id));
   }
 
   /** A term that is read as a whole. */
@@ -679,7 +725,7 @@ export class Unknowns {
 
   /** A value to find by itself, or its logarithm where that is what is found. */
   #alone(id: string): number {
-    const x = this.#placeOf(id);
+    const x = this.placeFor(id);
     const by = this.#isLog(id) ? 1 / PER_LOG : 1;
     return this.termOf(`= ${id}`, () => ({
       reads: [x],
@@ -701,7 +747,7 @@ export class Unknowns {
 
   /** A power of a value whose logarithm is found. */
   #power(id: string, n: number): number {
-    const x = this.#placeOf(id);
+    const x = this.placeFor(id);
     const by = n / PER_LOG;
     return this.termOf(`${id}^${n}`, () => ({
       reads: [x],
