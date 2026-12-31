@@ -46,7 +46,6 @@ import {
   childPath,
   devicesIn,
   splitProvide,
-  withAddresses,
   type CheckOp,
   type AgainstPath,
   type CurrentPath,
@@ -64,7 +63,32 @@ import {
   withDots,
   type VoltageFrom,
 } from './types';
-import { stepsSaid, type Field, type Worded, type Step } from './fields';
+import {
+  SIGNS,
+  briefLine,
+  placesLine,
+  stepsSaid,
+  type Brief,
+  type Field,
+  type Place,
+  type Step,
+  type Worded,
+} from './fields';
+import {
+  andLines,
+  capitalized,
+  clauseOf,
+  ex,
+  lineText,
+  lowerFirst,
+  nm,
+  orLines,
+  sym,
+  t,
+  upperFirst,
+  type Line,
+  type Segment,
+} from './line';
 import {
   isAtStart,
   outsideBy,
@@ -146,6 +170,21 @@ import type { NoMeanings } from './meaning';
 import { isRatio } from './laws';
 import { MOST_POINTS } from './severalpoints';
 import type { ErrorSource, MarginError, ReadBetween } from './tableshift';
+
+export { SIGNS, briefLine, placesLine, type Brief, type Place } from './fields';
+export {
+  andLines,
+  capitalized,
+  clauseOf,
+  lineText,
+  lowerFirst,
+  nm,
+  sym,
+  t,
+  upperFirst,
+  type Line,
+  type Segment,
+} from './line';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 
@@ -242,77 +281,6 @@ export const outsideMessage = (r: OutsideTable): string =>
 // prefix; a search line gives the value of the quantity the designer wrote, not the difference the
 // engine searches; the last line is an action only where a specific one exists, and begins with a
 // verb.
-//
-// A line is a list of segments: plain text, a name from the sheet, or an expression from the
-// sheet. The panel sets names and expressions in code font; `lineText` gives the plain string a
-// script or a test reads. The standard's checks read the text segments only, and a name or an
-// expression counts as one word.
-
-/** One piece of a line: the engine's own words, a name the sheet writes, or an expression the
- *  sheet writes. */
-export interface Segment {
-  /** `value`: a value as the sheet writes it (a number, a word, a reference), set apart from the
-   *  words of the sentence. `equation`: an expression of the calculation, and `symbol`: that of a quantity, such
-   *  as `V_GS`. A screen can typeset both. */
-  readonly kind: 'text' | 'name' | 'expr' | 'value' | 'equation' | 'symbol';
-  readonly text: string;
-  /** For a name that names an item of the result: that item, so a reader can link to it. */
-  readonly ref?: ItemRef;
-}
-
-/** A detail line, as segments. */
-export type Line = readonly Segment[];
-
-/** A name from the sheet, as a segment. A number of a design has its address in place of a name. */
-export const nm = (text: string, ref?: ItemRef): Segment => ({
-  kind: 'name',
-  text: addressOf(text),
-  ...(ref ? { ref } : {}),
-});
-/** An expression from the sheet, as a segment. */
-const ex = (text: string): Segment => ({ kind: 'expr', text: withAddresses(text.trim()) });
-/** The symbol of a quantity, as a segment. */
-export const sym = (text: string): Segment => ({ kind: 'symbol', text });
-
-type Part = string | Segment | Line;
-
-const isSegment = (p: Part): p is Segment => typeof p === 'object' && !Array.isArray(p);
-
-/** Builds a line: the template's own text is text, an interpolated string is text, and a segment
- *  or a line is spliced in as it is. Neighbouring text segments are joined. */
-export function t(strings: TemplateStringsArray, ...parts: Part[]): Line {
-  const out: Segment[] = [];
-  const push = (s: Segment): void => {
-    if (!s.text) return;
-    const last = out[out.length - 1];
-    if (s.kind === 'text' && last?.kind === 'text')
-      out[out.length - 1] = { kind: 'text', text: last.text + s.text };
-    else out.push(s);
-  };
-  strings.forEach((str, k) => {
-    push({ kind: 'text', text: str });
-    if (k < parts.length) {
-      const p = parts[k] as Part | undefined | null;
-      // A part the data left out (a word looked up for a value no table lists) adds nothing,
-      // rather than stopping the text.
-      if (p === undefined || p === null) return;
-      if (typeof p === 'string') push({ kind: 'text', text: p });
-      else if (isSegment(p)) push(p);
-      else p.forEach(push);
-    }
-  });
-  return out;
-}
-
-/** The plain string of a line, for a script, a log or a test. */
-export const lineText = (line: Line): string => line.map((s) => s.text).join('');
-
-/** Lines joined as a list reads: "a, b and c". */
-export const andLines = (ls: readonly Line[]): Line =>
-  ls.reduce<Line>(
-    (acc, l, k) => (k === 0 ? l : t`${acc}${k === ls.length - 1 ? ' and ' : ', '}${l}`),
-    [],
-  );
 
 /** What a detail line breaks of the message standard; empty for a line that keeps it. The checks
  *  read the text segments only, and a name or an expression counts as one word. The tests read
@@ -672,22 +640,6 @@ const writtenName = (r: ItemRef): Line => {
 };
 const inEach = (path: readonly string[]): Line =>
   path.length ? t`each transistor in block ${blockSegment(path)}` : t`each transistor`;
-
-/** The first letter of a sentence made capital where the engine's own word opens it ("Transistor in",
- *  "The device"); a name from the sheet keeps the case the sheet writes it in. */
-export const upperFirst = (l: Line): Line =>
-  l[0]?.kind === 'text' && /^(the|transistor|block|neither|no|more) /.test(l[0].text)
-    ? capitalized(l)
-    : l;
-
-/** A line with its first letter a capital, whatever the word. A name that opens it stays as it is
- *  written. */
-export const capitalized = (l: Line): Line => {
-  const [first, ...rest] = l;
-  return first?.kind === 'text'
-    ? [{ kind: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) }, ...rest]
-    : l;
-};
 
 /** Whether a side is a single name, which a sentence can quote; a longer expression is named by
  *  its place, and shown once in its own line. */
@@ -1335,15 +1287,6 @@ const stepsFix = (steps: readonly Step[]): Worded => {
   const { line, fields } = stepsSaid(steps);
   return { line: capitalized(t`${line}.`), fields };
 };
-
-/** A sentence as a part of a line: "Raise V(vinp)." reads "raise V(vinp)". */
-export function clauseOf(sentence: Line): Line {
-  const line = lowerFirst(sentence);
-  const last = line[line.length - 1];
-  return last?.kind === 'text'
-    ? [...line.slice(0, -1), { ...last, text: last.text.replace(/\.$/, '') }]
-    : line;
-}
 
 /** What to change, with its fields where it was written with them. Words without a number are one field. */
 const saidOf = (fix: Line | Worded): Worded =>
@@ -4227,49 +4170,6 @@ export function typedName({ path, name }: ItemRef): Line {
 const failsClause = (d: FailsData): string =>
   isBorderline(d) ? 'misses by less than the error of the table' : 'fails';
 
-/** A value that says where a finding was read. */
-export interface Place {
-  readonly name: Line;
-  readonly value: string;
-  /** Another quantity that is the same there, such as `this W`. */
-  readonly beside?: Line;
-}
-
-/** Such places as a line has them: `V(tail) = 0 V`. */
-export const placesLine = (places: readonly Place[]): Line =>
-  places.flatMap(({ name, value, beside }, k) => [
-    ...(k ? t`, ` : []),
-    ...t`${name} = ${value}${beside ? t` and ${beside}` : ''}`,
-  ]);
-
-/** A finding as values, for a reader that shows it in one line (briefLine) or as fields (fieldsOf): what has the value,
- *  the value, its limit and the difference of the two. */
-export interface Brief {
-  readonly name: Line;
-  /** The value, or in a few words that there is none, such as `carries no current`. */
-  readonly value: string;
-  readonly limit?: string;
-  /** What the limit is, such as `the lowest it can take`. Absent where the name of the finding says it. */
-  readonly limitIs?: string;
-  /** The words above the limit where it stands in a field, such as `current out of it`. Absent where they are those of
-   *  `limitIs`, and where the finding needs the limit. */
-  readonly limitName?: string;
-  /** For a requirement: its sign, such as `≥`, and whether it only advises. */
-  readonly required?: { readonly sign: string; readonly isAdvisory: boolean };
-  /** Absent for a typed value, which can be off to both sides, and against a limit of zero, of which no
-   *  percentage can be taken. */
-  readonly difference?: string | undefined;
-  /** The error of the tables, where the value misses its limit by less than it. */
-  readonly error?: string;
-  /** Where the value was read, such as `V(tail) = 0 V`. */
-  readonly at?: readonly Place[];
-  /** The part of a searched range that needs such a value, such as `V(out) below 1.08 V`. A bar of that range says it
-   *  too. */
-  readonly with?: Place;
-  /** For a value of a transistor or of a block: the path of the transistor or of the value, and the name for its row. */
-  readonly row?: { readonly device: string; readonly name: Line };
-}
-
 /** The values of a finding that has a value and a limit, and undefined for any other one. `side` writes the value
  *  and the limit of a requirement, because a reader can have a display unit for it. */
 export function briefOf(
@@ -4316,24 +4216,6 @@ export function briefOf(
     ...(d.at ? { at: [placeBeside(d.at)] } : {}),
   };
 }
-
-/** The sign of a requirement as a reader sees it. */
-export const SIGNS: Readonly<Record<CheckOp, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
-
-/** Such values as one line of text: "GBW 8.484 MHz / 100 MHz −92 %". No line break parts the numbers. */
-export const briefLine = (b: Brief): Line => {
-  const { name, value, limit, limitIs, difference, error, at } = b;
-  const against = [
-    limit && `/${UNIT_SPACE}${limit}`,
-    limit && difference,
-    error && `±${UNIT_SPACE}${error}`,
-  ]
-    .map((part) => (part ? `${UNIT_SPACE}${part}` : ''))
-    .join('');
-  const of = limitIs ? `, ${limitIs}` : '';
-  const part = b.with && t`, with ${b.with.name} ${b.with.value}`;
-  return t`${name} ${value}${against}${of}${at?.length ? t` at ${placesLine(at)}` : []}${part ?? []}`;
-};
 
 /** Why a device whose sheet states no region has a region check at all. */
 const defaultRegionLine = (part: Line): Line =>
@@ -4594,7 +4476,6 @@ function changeFix(helps: readonly Helps[] = [], source?: ErrorSource): Worded |
   });
   return stepsFix(ways.map((way, k) => (k ? { ...way, after: ' or' } : way)));
 }
-const orLines = (of: readonly Line[]): Line => of.reduce((a, b) => t`${a} or ${b}`);
 
 /** The same for typed quantities of the block that `ref` is about, where a larger value of each makes a V_GS smaller. */
 const raiseFix = (takes: SourceRead['takes'] = [], source?: ErrorSource, ref?: ItemRef) =>
@@ -5229,18 +5110,6 @@ export const noDesignClause = (design?: DesignRun): Line => {
   if (v === 'undetermined' || v === 'borderline') return t`the design point is ${VERDICT_WORDS[v]}`;
   // A verdict decided without every value (a requirement that fails decides it): name none.
   return t`the design point has values the engine could not calculate`;
-};
-
-/** A line as a clause after a name: its first word in lower case where it opens with plain text; a name keeps
- *  its case. */
-export const lowerFirst = (l: Line): Line => {
-  const [first, ...rest] = l;
-  // An abbreviation and a symbol keep their capital, as in "KCL has no solution" and "W of M1".
-  if (first?.kind !== 'text' || !/^(A |[A-Z][a-z])/.test(first.text)) return l;
-  return [
-    { kind: 'text', text: first.text.charAt(0).toLowerCase() + first.text.slice(1) },
-    ...rest,
-  ];
 };
 
 /** Whether a pointer in the list of a block names an item outside it, by its name in the list around it. */

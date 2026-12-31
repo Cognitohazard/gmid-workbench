@@ -1,7 +1,70 @@
 // A finding as fields: each number stands alone, with its name above it. A screen draws them in a row, and a script
 // reads the same ones. Pure; zero DOM.
 
-import type { Brief, Line } from './describe';
+import { UNIT_SPACE } from '../units';
+import { t, type Line } from './line';
+import type { CheckOp } from './types';
+
+/** A value that says where a finding was read. */
+export interface Place {
+  readonly name: Line;
+  readonly value: string;
+  /** Another quantity that is the same there, such as `this W`. */
+  readonly beside?: Line;
+}
+
+/** Such places as a line has them: `V(tail) = 0 V`. */
+export const placesLine = (places: readonly Place[]): Line =>
+  places.flatMap(({ name, value, beside }, k) => [
+    ...(k ? t`, ` : []),
+    ...t`${name} = ${value}${beside ? t` and ${beside}` : ''}`,
+  ]);
+
+/** A finding as values, for a reader that shows it in one line (briefLine) or as fields (fieldsOf): what has the value,
+ *  the value, its limit and the difference of the two. */
+export interface Brief {
+  readonly name: Line;
+  /** The value, or in a few words that there is none, such as `carries no current`. */
+  readonly value: string;
+  readonly limit?: string;
+  /** What the limit is, such as `the lowest it can take`. Absent where the name of the finding says it. */
+  readonly limitIs?: string;
+  /** The words above the limit where it stands in a field, such as `current out of it`. Absent where they are those of
+   *  `limitIs`, and where the finding needs the limit. */
+  readonly limitName?: string;
+  /** For a requirement: its sign, such as `≥`, and whether it only advises. */
+  readonly required?: { readonly sign: string; readonly isAdvisory: boolean };
+  /** Absent for a typed value, which can be off to both sides, and against a limit of zero, of which no
+   *  percentage can be taken. */
+  readonly difference?: string | undefined;
+  /** The error of the tables, where the value misses its limit by less than it. */
+  readonly error?: string;
+  /** Where the value was read, such as `V(tail) = 0 V`. */
+  readonly at?: readonly Place[];
+  /** The part of a searched range that needs such a value, such as `V(out) below 1.08 V`. A bar of that range says it
+   *  too. */
+  readonly with?: Place;
+  /** For a value of a transistor or of a block: the path of the transistor or of the value, and the name for its row. */
+  readonly row?: { readonly device: string; readonly name: Line };
+}
+
+/** The sign of a requirement as a reader sees it. */
+export const SIGNS: Readonly<Record<CheckOp, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
+
+/** Such values as one line of text: "GBW 8.484 MHz / 100 MHz −92 %". No line break parts the numbers. */
+export const briefLine = (b: Brief): Line => {
+  const { name, value, limit, limitIs, difference, error, at } = b;
+  const against = [
+    limit && `/${UNIT_SPACE}${limit}`,
+    limit && difference,
+    error && `±${UNIT_SPACE}${error}`,
+  ]
+    .map((part) => (part ? `${UNIT_SPACE}${part}` : ''))
+    .join('');
+  const of = limitIs ? `, ${limitIs}` : '';
+  const part = b.with && t`, with ${b.with.name} ${b.with.value}`;
+  return t`${name} ${value}${against}${of}${at?.length ? t` at ${placesLine(at)}` : []}${part ?? []}`;
+};
 
 /** One number, name or reason, with the words above it. */
 export interface Field {
