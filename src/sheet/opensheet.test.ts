@@ -124,7 +124,8 @@ function differences({ pass, doc }: { readonly pass: Pass; readonly doc: LinedSh
 /** The finished design that a sheet has on a table, with more exact values than a search leaves. */
 function finished(doc: LinedSheet, ...on: Tail<Parameters<typeof solveSheet>>) {
   const { solution } = solveSheet(doc, ...on);
-  return { doc, pass: besideOf(solution!)!({})! };
+  // A sheet without a search has nothing to make more exact.
+  return { doc, pass: besideOf(solution!)?.({}) ?? solution!.report.pass };
 }
 type Tail<T> = T extends [unknown, ...infer R] ? R : never;
 
@@ -178,5 +179,68 @@ describe('an amplifier with its typed values open', () => {
     expect(why('floor(M1__gm*1e5)')).toBe('floor(M1__gm*1e5) has no slope');
     expect(why('1/(M1__vds - 0.9)')).toBe('1/(M1__vds - 0.9) can jump there');
     expect(why('ln(-M1__gm)')).toBe('ln(-M1__gm) has no value there');
+  });
+});
+
+describe('a transistor of known size on its own', () => {
+  const between = (drain: number, source: number, bidirectional?: true): LinedSheet =>
+    linesOfFile({
+      formatVersion: 3,
+      title: 'A',
+      ports: ['d', 'g', 's'],
+      imposed: { d: drain, g: 'V_g', s: source },
+      params: [
+        { name: 'V_g', owner: 'choice', value: 1.2, unit: 'V' },
+        { name: 'W', owner: 'choice', value: 1e-5, unit: 'm' },
+      ],
+      transistors: [
+        {
+          ...{ name: 'M1', type: 'n', d: 'd', g: 'g', s: 's', b: 'gnd', region: 'none' },
+          ...{ L: 5e-7, W: 'W', bidirectional },
+        },
+      ],
+    });
+  const opened = new Map<string, Range>([
+    ['p:V_g', [0, 5]],
+    ['p:W', [1e-8, 1e-2]],
+  ]);
+  const readingOf = (doc: LinedSheet, names: readonly string[]) => {
+    const { pass } = finished(doc, table, undefined, {});
+    const { circuit } = pass.of;
+    const said = names.map((name): SaidAt => {
+      const expr = `M1__${name}`;
+      return { expr, at: '', binds: circuit.tree.reads(expr, '').binds };
+    });
+    const sheet = written(openSheet(circuit, said, opened));
+    const place = sheet.placeOf(pass.of.numbersIn(pass))!;
+    const at = (gate: number): Sloped[] => {
+      const to = Float64Array.from(place, (x, i) => (sheet.values[i] === 'p:V_g' ? gate : x));
+      const read = sheet.expressionsAt(to);
+      return said.map((one) => read(one) as Sloped);
+    };
+    return { at, gate: sheet.values.indexOf('p:V_g'), sized: pass.sized.get('M1.')!.quantities! };
+  };
+
+  it('has the slopes along its other voltages where one is past the end of its table', () => {
+    const drain = 2 * Math.max(...table.grid.axes.find(({ name }) => name === 'vds')!.values);
+    const { at, gate } = readingOf(between(drain, 0), ['gm', 'gds']);
+    const [above, own, below] = [1.0131, 1.013, 1.0129].map(at);
+    own.forEach(({ slopes }, i) => {
+      const step = (above[i].value - below[i].value) / 2e-4;
+      expect(step).not.toBe(0);
+      expect(slopes[gate] / step).toBeCloseTo(1, 6);
+    });
+  });
+
+  it('has the capacitances of its drawn ends where its current is turned round', () => {
+    // The table has the capacitances of the drain alone. They are at the drawn source where the current is turned round.
+    for (const [drain, source, names] of [
+      [0.6, 0.5, ['cdd', 'cgd', 'cdg', 'vstar']],
+      [0.5, 0.6, ['css', 'cgs', 'csg', 'vstar']],
+    ] as const) {
+      const { at, sized } = readingOf(between(drain, source, true), names);
+      const read = at(1.2);
+      names.forEach((name, i) => expect(read[i].value / sized[name], name).toBeCloseTo(1, 9));
+    }
   });
 });

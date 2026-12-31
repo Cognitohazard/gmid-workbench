@@ -454,7 +454,10 @@ export class Unknowns {
           ? WIDTHS
           : kind === 'device' && name === 'id'
             ? this.#currents(id, isSigned)
-            : (this.#inTable(id) ?? stop(`${id} has no range`)));
+            : // Nothing searches the current of a component over its range (opensheet.ts).
+              kind === 'component' && this.known.opened
+              ? this.#currents(id, true)
+              : (this.#inTable(id) ?? stop(`${id} has no range`)));
     const [low, high] = isLog
       ? own.map((x) => PER_LOG * Math.log(x))
       : kind === 'node'
