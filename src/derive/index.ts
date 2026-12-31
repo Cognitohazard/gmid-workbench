@@ -19,6 +19,7 @@ import {
   BASE_KEYS,
   DERIVED_QUANTITIES,
   OTHER_END,
+  ZERO_AT_REST_KEYS,
   columnAffixedAs,
   isPassthroughKey,
   passthroughName,
@@ -389,6 +390,10 @@ export function derivedFrom(roots: readonly string[]): (name: string) => boolean
 
 /** Whether a quantity is one of the drain or of the source, or is defined through one. */
 export const throughAnEnd = derivedFrom([...OTHER_END.keys()]);
+
+/** Whether a quantity comes from the current of a transistor, such as its gm or its gm/ID. Without a current it is zero
+ *  or has no value. The on-resistance and the capacitances don't need one. */
+export const needsCurrent = derivedFrom([...ZERO_AT_REST_KEYS]);
 
 const throughGamma = derivedFrom(['gamma']);
 

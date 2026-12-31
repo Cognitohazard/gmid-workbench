@@ -81,7 +81,7 @@ test('the line under the title counts the other misses, and "why" does not repea
 
 test('a sheet with no transistor in saturation has no headroom in its line', async ({ page }) => {
   const sp = await open(page, TT, 'Sampling switch');
-  await expect(lineOf(sp)).toContainText('charge injection');
+  await expect(lineOf(sp)).toContainText('tightest target');
   await expect(lineOf(sp)).not.toContainText('least headroom');
 });
 

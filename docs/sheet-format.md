@@ -193,7 +193,7 @@ A node inside a circuit, such as the tail of a pair, is not in `imposed`. Its vo
 
 The design can say which voltages you accept at a node to `find`. [The limit of an input](#the-limit-of-an-input) tells how.
 
-To calculate a circuit at one moment of a slow or stepped waveform, hold the moving node at its voltage of that moment. The library sheet `stages/sampling-switch` does this for a track-and-hold switch.
+To calculate a circuit at one moment of a slow or stepped waveform, hold the moving node at its voltage of that moment. For example, `"out": "V(in) + 0.05"` holds the output of a track-and-hold 50 mV above its input, while its capacitor still settles.
 
 ### The supplies (`supplies`)
 
@@ -281,7 +281,7 @@ If every current at a node flows in, or every current flows out, no value can ba
 
 ### Switches
 
-Set `"region": "triode"` on a switch, and give it a length and a width. In a track-and-hold, the switch is closed, and only a capacitor and gates are at its output. Nothing there can bring a current, so `V(out)` equals `V(in)`, and you state no voltage for it.
+Set `"region": "triode"` on a switch. Give it a length, and a width or its on-resistance `ro`. In a track-and-hold, the switch is closed, and only a capacitor and gates are at its output. Nothing there can bring a current, so `V(out)` equals `V(in)`, and you state no voltage for it.
 
 The tool applies this rule to each transistor and each resistor. It carries no current if nothing behind it can bring one, and then its two ends have one voltage. Two switches in series, a transmission gate, a switch with a resistor and a switch in a block all follow the rule. If you hold the output with an entry in `imposed`, your voltage counts, and a current can flow.
 
@@ -290,7 +290,8 @@ The table gives the values of a closed switch at `V_DS = 0`:
 - `ro` is the on-resistance. `gds` and the capacitances come from the table too.
 - `id` and `gm` are 0.
 - gm/ID, V* and the noise that follows from a current have no value. If an equation reads one of them, the result says that the transistor carries no current.
-- Only the width gives the size. A `gm` or a gm/ID needs a current, so the result asks for `W` instead.
+- The size follows from `W`, or from a quantity that needs no current, such as `ro`, `gds` or `cgg`. A `gm` or a gm/ID needs a current, so the result asks for `W` instead.
+- If the gate voltage is to `find`, two of these quantities give it, for example `W` and `ro`.
 
 A transistor that has to be in saturation needs a current. If nothing brings one, the design is non-compliant, and the result asks you to connect a load.
 
@@ -992,7 +993,7 @@ The design was calculated with exactly this `value`. The input is then inside it
 ### Other searches
 
 - A gm/ID is searched over the values in its table. If you type a range, it is searched first, and it sets the verdict in the same way as the range of a node voltage.
-- A length is always one that the table stores, because the numbers between two stored lengths are estimates. It meets a target if the two sides of the equation differ by at most 0.1 %. A gate voltage counts by the current that it gives, so it may differ by 0.1 % divided by gm/ID, for example 67 µV at 15 per volt. A typed range works as for a gm/ID.
+- A length is always one that the table stores, because the numbers between two stored lengths are estimates. At each stored length, the tool calculates what the target reads, as if you had typed this length. The length meets the target if the two sides of the equation differ by at most 0.1 %. A gate voltage counts by the current that it gives, so it may differ by 0.1 % divided by gm/ID, for example 67 µV at 15 per volt. A typed range works as for a gm/ID.
 - A voltage that no node limits, such as a supply, is searched from 0 V to the largest V_DS in the tables.
 - A current, a ratio or a resistance has no such limit. Give it a `range`, because the tool refuses to search it without one.
 
@@ -1047,7 +1048,7 @@ A solution can also need a transistor outside its table. The tool then counts it
 
 Two more things can leave a solution where the tool did not search. If only gates are at a node, no current keeps it between the supplies, so its voltage can lie past them. A transistor can also [conduct against its drawing](#a-transistor-that-conducts-both-ways-bidirectional). The verdict is then undetermined, and the reason names the node or the transistor.
 
-**A length among these values.** The tool finds the others together at each stored length. It takes the lengths at which the equation of the length holds too, as closely as [for a length alone](#other-searches). If there are none, the verdict is undetermined, because a length that the table does not store can be a solution.
+**A length with an exact target.** The target can depend on some of these values too. The tool then finds them at each stored length, and it takes the lengths [at which the target holds](#other-searches). If there are none, the verdict is undetermined, because a length that the table does not store can be a solution. Two open lengths need a target each. If each target depends on both lengths, the verdict is undetermined, and you type one of the two.
 
 In three cases, the search can stop without an answer. The verdict is then undetermined, and this never proves that the design has no operating point.
 

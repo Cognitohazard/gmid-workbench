@@ -41,13 +41,14 @@ function readAgain(
   name: string,
   { at, isDiode }: { at: Readonly<Record<string, number>>; isDiode?: true },
 ) {
-  const { L, W = 1e-6, vds, vsb, id_w, ...first } = at;
+  const { L, vds, vsb, id_w, ...set } = at;
+  const { W = 1e-6 } = set;
   const own = isDiode ? diodeFolded(table).table : fixTable(table, { vds });
   return sizeDevice({
     table: fixTable(own, { vsb }),
     L,
-    W,
-    ...first,
+    ...(Object.keys(set).length === 2 ? {} : { W }),
+    ...set,
     ...(id_w ? { id: id_w * W } : {}),
     isAtRest: vds === 0,
   }).quantities[name.split('.').at(-1)!];
@@ -290,9 +291,9 @@ describe('the record of a value', () => {
     expect(at('in.gm_id')).toBeUndefined();
     const typed = evaluateSheet(sheet('stages/sampling-switch.json'), table, undefined, asked);
     const [sw] = typed.transistors!;
-    expect(sw.values.W).toBeGreaterThan(0);
-    expect(calculatedAs(typed, `${sw.name}.W`)).toBeUndefined();
-    expect(calculatedAs(typed, `${sw.name}.id`)).toMatchObject({ kind: 'size' });
+    expect(sw.values.ro).toBeGreaterThan(0);
+    expect(calculatedAs(typed, `${sw.name}.ro`)).toBeUndefined();
+    expect(calculatedAs(typed, `${sw.name}.W`)).toMatchObject({ kind: 'table' });
   });
 
   it('is not there for a number that is withheld', () => {

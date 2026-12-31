@@ -149,7 +149,7 @@ const cases: readonly Case[] = [
     what: 'a gm/ID that stops a search everywhere, with a V_DS past the end too',
     file: (m1) => withLength({ gm_id: 3, id: 2e-5, ...m1 }, { 'M1.gds': 5e-6 }),
     from: { vds: 1, vgs: 1 },
-    line: 'gm/ID of M1 3 / 3.41, the start of its table at L1 = 180 nm',
+    line: 'gm/ID of M1 3 / 3.49, the start of its table at L1 = 500 nm',
     hint: 'Raise gm/ID of M1.',
     // The next line then asks for the V_DS.
     changes: [{ m1: { gm_id: 6 }, on: { vds: 1.2 } }],
@@ -177,7 +177,7 @@ const cases: readonly Case[] = [
     what: 'a V_GS that the sheet requires',
     file: (m1) => withLength({ id: 2e-5, ...m1 }, { 'M1.vgs': 1.5, 'M1.gm': 3.73e-5 }),
     from: { vgs: 1 },
-    line: 'V_GS of M1 1.5 V / 1 V, the end of its table at L1 = 590 nm',
+    line: 'V_GS of M1 1.5 V / 1 V, the end of its table at L1 = 500 nm',
     hint: 'Load a table to V_GS = 1.5 V.',
     changes: [{ on: { vgs: 1.8 } }],
   },

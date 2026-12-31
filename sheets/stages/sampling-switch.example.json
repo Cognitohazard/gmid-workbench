@@ -4,19 +4,21 @@
   "sheet": "stages/sampling-switch",
   "values": {
     "VDD": 1.8,
-    "V_in": 0.6,
     "C_s": 1e-12,
     "Ron_target": 2000,
     "BW_target": 1e8,
     "vn_target": 1e-4,
     "dv_inj_target": 0.005,
-    "vds_test": 0.05,
     "L": { "value": 1.8e-7, "range": { "min": 1.8e-7, "max": 2e-6 } },
-    "sw.W": {
-      "value": 1e-5,
-      "range": { "min": 1e-6, "max": 2e-4 },
-      "note": "switch width: wider lowers Ron but raises cgg (more charge injection and clock feedthrough)"
+    "V(in)": {
+      "value": 0.6,
+      "note": "the input voltage that the switch passes. A higher input leaves less gate drive, so the same on-resistance needs a wider switch. A lower input leaves more channel charge, so the charge injection rises. On sky130 at the typical corner and 27 °C, the example gives a width of 1.64 µm. A switch of this width meets every target up to an input of about 0.67 V"
+    },
+    "sw.ro": {
+      "value": 1250,
+      "range": { "min": 50, "max": 5000 },
+      "note": "on-resistance that sets the switch width: a lower one makes the switch wider and raises cgg (more charge injection and clock feedthrough)"
     }
   },
-  "metadata": { "sweeps": { "V_in": { "min": 0, "max": 1.8 } } }
+  "metadata": { "sweeps": { "V(in)": { "min": 0, "max": 1.8 } } }
 }

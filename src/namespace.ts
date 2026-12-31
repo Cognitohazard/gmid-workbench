@@ -20,24 +20,41 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     defaultBias: 0,
   },
   // required operating-point quantities
-  { key: 'id', label: 'Drain current', unit: 'A', required: true, perWidth: true, magnitude: true },
+  {
+    key: 'id',
+    label: 'Drain current',
+    unit: 'A',
+    required: true,
+    perWidth: true,
+    zeroAtRest: true,
+    magnitude: true,
+  },
   {
     key: 'gm',
     label: 'Transconductance',
     unit: 'S',
     required: true,
     perWidth: true,
+    zeroAtRest: true,
     magnitude: true,
   },
   // The slope of gm along vgs, and the slope of that slope, which distortion follows from. A stored
   // column wins. A table without one gives them from its points of gm and id (SLOPES_OF_GM).
-  { key: 'dgm', label: 'Slope of gm along VGS', unit: 'S/V', required: false, perWidth: true },
+  {
+    key: 'dgm',
+    label: 'Slope of gm along VGS',
+    unit: 'S/V',
+    required: false,
+    perWidth: true,
+    zeroAtRest: true,
+  },
   {
     key: 'd2gm',
     label: 'Second slope of gm along VGS',
     unit: 'S/V^2',
     required: false,
     perWidth: true,
+    zeroAtRest: true,
   },
   // recommended / optional
   {
@@ -54,6 +71,7 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     unit: 'S',
     required: false,
     perWidth: true,
+    zeroAtRest: true,
     magnitude: true,
   },
   // Capacitances, named c<i><j> for terminals g, d, s, b. C_ii = ∂Q_i/∂V_i is the total
@@ -276,6 +294,11 @@ export const SMALL_SIGNAL_KEYS: readonly string[] = BASE_QUANTITIES.filter(
 /** Base keys that scale with device width (see BaseQuantity.perWidth). */
 export const PER_WIDTH_KEYS: ReadonlySet<string> = new Set(
   BASE_QUANTITIES.filter((q) => q.perWidth).map((q) => q.key),
+);
+
+/** Base keys that are zero in a channel without a current (see BaseQuantity.zeroAtRest). */
+export const ZERO_AT_REST_KEYS: ReadonlySet<string> = new Set(
+  BASE_QUANTITIES.filter((q) => q.zeroAtRest).map((q) => q.key),
 );
 
 /** Value keys that are magnitudes whatever the polarity (see BaseQuantity.magnitude): folded

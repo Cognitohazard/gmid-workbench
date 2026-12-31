@@ -648,8 +648,8 @@ describe('the range of a node voltage that is found', () => {
     const at = (out: number) =>
       evaluateSheet(
         linesOfFile({
-          ...{ formatVersion: 3, title: 't', ports: ['in', 'c', 'out'] },
-          imposed: { out, in: 'find', c: 'find' },
+          ...{ formatVersion: 3, title: 't', ports: ['in', 'c', 'out', 'vdd'] },
+          imposed: { out, in: 'find', c: 'find', vdd: 1.8 },
           transistors: [
             {
               ...{ ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, region: 'none' },

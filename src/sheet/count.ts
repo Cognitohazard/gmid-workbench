@@ -39,10 +39,11 @@ import { flatCircuit, openSwitchesAt, wireAt, type FlatUnknown } from './flat';
 import { independentOf } from '../derive';
 import { oneTerminalNodes } from './nodes';
 import { withPointsRead } from './circuit';
+import { bestFirst, giversOf, isHeld, settledIn, type Settled } from './givers';
 import { decomposeGraph, reach } from './graph';
 import { partsOf, type Level, type SheetNames, type TableNames } from './meaning';
 import { SheetTree } from './structure';
-import { PATH_SEP, SIZING_QUANTITIES, isMadeName, isNeeded } from './types';
+import { PATH_SEP, SIZING_QUANTITIES, isMadeName } from './types';
 import { nodeId } from './voltages';
 
 export type { StatementPlace } from './relations';
@@ -467,29 +468,6 @@ const saidIn = (
   statements,
 });
 
-/** Which relation sets each unknown, and which ones are left over. */
-interface Settled {
-  readonly settledBy: (unknown: string) => Relation | undefined;
-  readonly isOver: (r: Relation) => boolean;
-  /** A relation, and then each one that what it reads follows from, the nearest first. Each of these can
-   *  be left over in the place of one that is. */
-  readonly wayFrom: (r: Relation) => Relation[];
-}
-
-function settledIn(relations: readonly Relation[]): Settled {
-  const { matching, left } = decomposeGraph(graphOf(relations));
-  const byId = new Map(relations.map((r) => [r.id, r]));
-  const over = new Set(left);
-  return {
-    settledBy: (u) => byId.get(matching.get(u) ?? ''),
-    isOver: ({ id }) => over.has(id),
-    wayFrom: (r) => {
-      const next = (id: string) => byId.get(id)!.reads.flatMap((u) => matching.get(u) ?? []);
-      return [...reach([r.id], next)].map((id) => byId.get(id)!);
-    },
-  };
-}
-
 /** The relations without a second one of the same name, for which the sheet is refused. */
 const distinct = (relations: readonly Relation[]): Relation[] => {
   const seen = new Set<string>();
@@ -620,14 +598,6 @@ function toFindIn(
     !reads.some((id) => ranged.has(id));
   return (own.find(({ id, across }) => across || ofResistors.has(id)) ?? own.find(isInput))?.at;
 }
-
-/** Whether a feedback loop holds the voltage that a statement requires. */
-const isHeld = ({ sheet, name }: StatementPlace, { regulated }: Relations): boolean =>
-  !sheet && regulated.has(name);
-
-/** Whether a statement takes its value from a transistor, as in `W = M1.W`. */
-const isTie = ({ reads, gives = [] }: Relation): boolean =>
-  reads.some((id) => partsOf(id).kind === 'device' && !gives.includes(id));
 
 /** Which statement to clear first: a typed current, one of a transistor that states more than two
  *  quantities, and then what the design must reach. A length and the drain and body voltages of a transistor
@@ -827,53 +797,6 @@ function foundIn(
     unpicked: marks.filter(({ id }) => !setBy.get(id)),
     byPart,
   };
-}
-
-/** A statement that can give a value which no field states. */
-interface Giver {
-  readonly r: Relation;
-  /** The lower, the sooner a designer calls it the one that sets the value. */
-  readonly rank: number;
-  /** How many relations are on the shortest way from the value to the statement. */
-  readonly far: number;
-}
-
-const bestFirst = (a: Giver, b: Giver): number => a.rank - b.rank || a.far - b.far;
-
-/** Whether a statement takes its number from a value, as a field that has only the name of the value does. A quantity
- *  of a transistor that follows from the value and another one, such as an I_D that is a share of a current, is what
- *  the design must reach. */
-const takes = ({ at, reads, said = [] }: Relation, id: string): boolean => {
-  if (at!.list === 'required' || !reads.includes(id)) return false;
-  const { expr, binds } = said.at(-1)!;
-  return (
-    at!.list !== 'transistors' || at!.key === 'L' || at!.key === 'W' || binds[expr.trim()] === id
-  );
-};
-
-/** The statements that can give a value, the best one first. What the design must reach comes first, also as a gm or
- *  another quantity of a transistor that grows with its width. The other quantities of a transistor come next, then a
- *  length and a tie to another transistor, and last a voltage that a feedback loop holds. */
-function giversOf(id: string, all: Relations, { settledBy, wayFrom }: Settled): Giver[] {
-  const rankFor = (r: Relation): number => {
-    const { list, key } = r.at!;
-    if (list === 'required') return isHeld(r.at!, all) ? 3 : 0;
-    if (r.reads.includes(id)) return 0;
-    if (list !== 'transistors' || key === 'L' || isTie(r)) return 2;
-    return isNeeded(key!) ? 0 : 1;
-  };
-  const by = settledBy(id);
-  const out: Giver[] = [];
-  let left = by ? wayFrom(by) : [];
-  let ends = new Set([id]);
-  for (let far = 1; left.length && ends.size; far++) {
-    const next = left.filter(({ reads }) => reads.some((u) => ends.has(u)));
-    left = left.filter((r) => !next.includes(r));
-    const giving = next.filter((r) => all.statements.includes(r) && !takes(r, id));
-    out.push(...giving.map((r) => ({ r, rank: rankFor(r), far })));
-    ends = new Set(next.flatMap(({ reads }) => reads));
-  }
-  return out.sort(bestFirst);
 }
 
 // ---------------------------------------------------------------------------------------------

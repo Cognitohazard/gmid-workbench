@@ -1,4 +1,4 @@
-// A length that depends on the voltages of the circuit, found together with them.
+// A length that is found from an exact target, with the voltages that depend on it.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signedMirrorDemo, withColumns } from '../demo';
@@ -7,7 +7,8 @@ import type { FileParam, FileSheet } from './file';
 import { linesOfFile } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { evaluateSheet } from './eval';
-import { table } from './library.fixtures';
+import { lineText, verdictReason } from './describe';
+import { libraryEntries, sheet as fromLibrary, table } from './library.fixtures';
 import type * as Together from './together';
 import type { SheetResult } from './types';
 
@@ -108,15 +109,17 @@ describe('a length that depends on the voltages of the circuit', () => {
     expect(r.values.L1).toBe(5e-7);
   });
 
-  // Two of the three operating points end between 0.6 and 0.7 µm, where the sum is 3.3 V and not 2 V.
+  // Two of the three operating points end between 0.6 and 0.7 µm, where the sum is 3.3 V and not 2 V. So the target does
+  // not hold between two stored lengths. Each transistor can be a switch that is off, so the sheet is calculated twice.
   it.each([
-    ['any length', undefined, 70],
-    ['0.5 to 1 µm', { min: 5e-7, max: 1e-6 }, 100],
-  ])('is not looked for on and on where no design comes near, from %s', (_, range, most) => {
+    ['any length', undefined],
+    ['0.5 to 1 µm', { min: 5e-7, max: 1e-6 }],
+  ])('is tried once at each stored length where no design comes near, from %s', (_, range) => {
     const params = [{ name: 'L1', owner: 'choice', unit: 'm', value: 'find', range }];
     const r = sheet({ ...latch, params }, 'V(a) + V(b)', 2);
     expect(r.verdict?.verdict).toBe('undetermined');
-    expect(tried.lengths).toBeLessThan(most);
+    expect(r.solve).not.toMatchObject({ because: 'between-lengths' });
+    expect(tried.lengths).toBe(2 * 4);
   });
 
   it('is not found where the line holds only between two stored lengths, and the reason says so', () => {
@@ -132,30 +135,18 @@ describe('a length that depends on the voltages of the circuit', () => {
     });
   });
 
-  // The table has four lengths, and two of them are in the range. Two lines are required. The gm/ID and the gm
-  // give the current, so the transistor is no switch that can be off, and the sheet is calculated once.
+  // The table has four lengths, and two of them are in the range, which come first. None gives a number, so the length
+  // in the middle is read once more for the reason.
   it.each([
-    ['both lines at each length', { id: 2e-5 }, undefined, false, 4 + 4],
-    ['these and the one of a stated gm', { gm: 2.6e-4 }, undefined, false, 4 + 4 + 4],
-    [
-      'both lines in the range, and then outside',
-      { id: 2e-5 },
-      { min: 3e-7, max: 1e-6 },
-      false,
-      2 + 2 + 4 + 4,
-    ],
-    [
-      'one line where a search gives up, and the other at one length',
-      { id: 2e-5 },
-      undefined,
-      true,
-      4 + 1,
-    ],
-  ])('is looked for with %s', (_, states, range, isGivenUp, lengths) => {
+    ['a current', { id: 2e-5 }, undefined, false],
+    ['a gm in place of the current', { gm: 2.6e-4 }, undefined, false],
+    ['a range that holds no length', { id: 2e-5 }, { min: 3e-7, max: 1e-6 }, false],
+    ['searches that give up', { id: 2e-5 }, undefined, true],
+  ])('is tried once at each stored length, with %s', (_, states, range, isGivenUp) => {
     tried.isGivenUp = isGivenUp;
     const r = amplifier({ gm_id: 13, ...states }, { 'M1.gmb': 8e-5, 'M1.vth': 0.4 }, range);
     expect(r.verdict?.verdict).toBe('undetermined');
-    expect(tried.lengths).toBe(lengths);
+    expect(tried.lengths).toBe(4 + 1);
   });
 
   it('is named where it lies outside its typed range and only a second line shows it', () => {
@@ -204,9 +195,12 @@ describe('a length that follows from a quantity of its transistor', () => {
     expect(values['V(s)']).toBeCloseTo(known['V(s)'], 3);
   };
 
-  it.each(['cgg', 'gds', 'gm_gds', 'ft'].flatMap((q) => ['gm_id', 'gm', 'W'].map((by) => [q, by])))(
-    'is found from %s beside %s, together with the voltage at its source',
-    (q, by) => isFound(follower({ [by]: known[`M1__${by}`] }, { [`M1.${q}`]: known[`M1__${q}`] })),
+  it.each([
+    ...['cgg', 'gds', 'gm_gds', 'ft'].flatMap((q) => ['gm_id', 'gm', 'W'].map((by) => [q, by])),
+    ['W', 'gm_id'],
+    ['vgs', 'gm_id'],
+  ])('is found from %s beside %s, together with the voltage at its source', (q, by) =>
+    isFound(follower({ [by]: known[`M1__${by}`] }, { [`M1.${q}`]: known[`M1__${q}`] })),
   );
 
   it.each([['gm'], ['W'], ['gm and W']])(
@@ -326,5 +320,208 @@ describe('a length that follows from a quantity of its transistor', () => {
     );
     expect(verdict?.verdict).toBe('compliant');
     expect(values.L1).toBe(5e-7);
+  });
+});
+
+describe('two lengths, or a length in a block', () => {
+  const lengths = (values: Record<string, number | 'find'>) =>
+    Object.entries(values).map(([name, value]) => ({ name, owner: 'choice', unit: 'm', value }));
+  const cascode = {
+    formatVersion: 3,
+    title: 't',
+    imposed: { cas: 1.3, out: 1.2, in: 'find' },
+    transistors: [
+      { ...wired('M1', 'n', 'x in gnd gnd'), L: 'L1', id: 2e-5, gm_id: 14 },
+      { ...wired('M2', 'n', 'out cas x gnd'), L: 'L2', gm_id: 14 },
+    ],
+  };
+  const run = (file: object): SheetResult =>
+    evaluateSheet(linesOfFile(file as unknown as FileSheet), table, devices, {
+      rangePoint: 'none',
+    });
+  const own = ['M1.gm_gds', 'M2.gm_gds'];
+  const typed = { L1: 1e-6, L2: 5e-7 };
+
+  it('are found from a target of each one', () => {
+    const { values: has } = run({ ...cascode, params: lengths(typed) });
+    const required = Object.fromEntries(own.map((q) => [q, has[q.replace('.', '__')]]));
+    const open = lengths({ L1: 'find', L2: 'find' });
+    const { values, verdict } = run({ ...cascode, params: open, required });
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values).toMatchObject(typed);
+  });
+
+  it('are not found where each target reads both, and the reason names them', () => {
+    const equations = [
+      { name: 'sum', expr: own.join(' + ') },
+      { name: 'product', expr: own.join(' * ') },
+    ];
+    const { sum, product } = run({ ...cascode, equations, params: lengths(typed) }).values;
+    const open = lengths({ L1: 'find', L2: 'find' });
+    const r = run({ ...cascode, equations, params: open, required: { sum, product } });
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.warnings[0].message.replaceAll('\u00a0', ' ')).toMatch(
+      / together\. Type a value for L1 or L2\.$/,
+    );
+  });
+
+  it.each([['its sheet'], ['the sheet above']])('is found from a target in %s', (where) => {
+    const { formatVersion, title, imposed, ...inner } = cascode;
+    const [got, ports] = ['M2.gm_gds', { out: 'out', cas: 'cas', in: 'in' }];
+    const outer = (value: number | 'find', target?: number): SheetResult => {
+      const isInside = where === 'its sheet';
+      const sheet = {
+        ...{ formatVersion, title, ports: Object.keys(ports), provides: [got] },
+        ...inner,
+        params: lengths({ L1: 1e-6, L2: value }),
+        ...(target !== undefined && isInside ? { required: { [got]: target } } : {}),
+      };
+      return run({
+        ...{ formatVersion, title, imposed },
+        blocks: [{ name: 'amp', ref: 'stage', ports }],
+        sheets: [{ name: 'stage', sheet }],
+        ...(target !== undefined && !isInside ? { required: { [`amp.${got}`]: target } } : {}),
+      });
+    };
+    const has = outer(5e-7).values;
+    const { values, verdict } = outer('find', has[`amp__${got.replace('.', '__')}`]);
+    expect(verdict?.verdict).toBe('compliant');
+    expect(values.amp__M2__L).toBe(5e-7);
+    expect(values['V(in)']).toBeCloseTo(has['V(in)'], 9);
+  });
+});
+
+describe('what is shown at a length that is found', () => {
+  type Run = (value: number | 'find', required?: Record<string, number>) => SheetResult;
+  /** A library sheet whose length `name` is open or typed, with other numbers in its design. */
+  const library =
+    (path: string, name: string, numbers: Readonly<Record<string, number>> = {}): Run =>
+    (value, required = {}) => {
+      const own = { ...numbers, [name]: value };
+      const change = (file: FileSheet): FileSheet => ({
+        ...file,
+        params: file.params!.map((p) => ({ ...p, value: own[p.name] ?? p.value }) as FileParam),
+        required: { ...file.required, ...required },
+      });
+      return evaluateSheet(fromLibrary(path, change), table, devices, { rangePoint: 'none' });
+    };
+  /** A source follower of a fixed width. A longer channel needs a larger V_GS. */
+  const follower =
+    (input: number): Run =>
+    (value, required = {}) =>
+      evaluateSheet(
+        linesOfFile({
+          formatVersion: 3,
+          title: 't',
+          params: [{ name: 'L1', owner: 'choice', unit: 'm', value }],
+          imposed: { vdd: 1.4, in: input },
+          transistors: [{ ...wired('M1', 'n', 'vdd in s gnd'), ...size, W: 5e-6 }],
+          elements: [{ name: 'I1', kind: 'I', between: ['s', 'gnd'], value: 2e-5 }],
+          required,
+        } as unknown as FileSheet),
+        table,
+        devices,
+        { rangePoint: 'none' },
+      );
+  const reasonOf = ({ verdict, items }: SheetResult): string =>
+    verdictReason(verdict!, items!).map(lineText).join(' ').replaceAll('\u00a0', ' ');
+
+  /** Finds the length from what `target` is at 0.5 µm, and compares all that is shown with the sheet in which this length is
+   *  typed. */
+  const isAsTyped = (run: Run, name: string, target: string): SheetResult => {
+    const typed = run(5e-7);
+    const found = run('find', { [target]: typed.values[target.replace('.', '__')] });
+    expect(found.values[name]).toBe(5e-7);
+    expect(found.verdict!.verdict).toBe(typed.verdict!.verdict);
+    expect(reasonOf(found)).toBe(reasonOf(typed));
+    expect(found.warnings.map((w) => w.message)).toEqual(typed.warnings.map((w) => w.message));
+    for (const [key, x] of Object.entries(typed.values))
+      expect(Math.abs(found.values[key] - x), key).toBeLessThanOrEqual(1e-9 * Math.abs(x));
+    return found;
+  };
+
+  const lengths = libraryEntries().flatMap(({ path, doc: { params = [], transistors = [] } }) =>
+    params.flatMap(({ name }): [string, string, string][] => {
+      const device = transistors.find((t) => 'L' in t && t.L === name);
+      // A switch can carry no current. Its gm is then zero at every length, but its C_gg still depends on the length.
+      const target = device && 'region' in device && device.region === 'triode' ? 'cgg' : 'gm_gds';
+      return device ? [[path, name, `${device.name}.${target}`]] : [];
+    }),
+  );
+  it.each([
+    ...lengths,
+    // V(mir) - V(xd) of this sheet is required too, and it gives a voltage at every length.
+    ['multistage/two-stage-cascode-comp-ota', 'L_casc', 'Av1'],
+    // The V_GS stays on the line of this transistor beside its width.
+    ['otas/folded-cascode-ota', 'L_in', 'inr.vgs'],
+    // A gm/ID beside a width is one more statement that the length has to meet.
+    ['otas/telescopic-cascode-ota', 'L_casc', 'casc_nr.gm_id'],
+    ['otas/telescopic-cascode-ota', 'L_casc', 'casc_pr.gm_id'],
+    ['otas/gain-boosted-cascode-ota', 'L_casc', 'casc_nr.gm_id'],
+    ['otas/folded-cascode-ota', 'L_casc', 'pcasc_r.gm_id'],
+  ])('is the sheet %s with %s typed, from %s', (path, name, target) => {
+    isAsTyped(library(path, name), name, target);
+  });
+
+  it('gives each of two lengths its own target', () => {
+    const run = (
+      lengths: Readonly<Record<string, number | 'find'>>,
+      required = {},
+    ): SheetResult => {
+      const change = (file: FileSheet): FileSheet => ({
+        ...file,
+        params: file.params!.map((p) => ({ ...p, value: lengths[p.name] ?? p.value }) as FileParam),
+        required: { ...file.required, ...required },
+      });
+      const lines = fromLibrary('otas/current-mirror-ota', change);
+      return evaluateSheet(lines, table, devices, { rangePoint: 'none' });
+    };
+    const typed = run({ L_mir: 5e-7, L_tail: 1e-6 });
+    const { mload_f__gm_gds, Av } = typed.values;
+    const found = run({ L_mir: 'find', L_tail: 'find' }, { 'mload_f.gm_gds': mload_f__gm_gds, Av });
+    expect(found.values.L_mir).toBe(5e-7);
+    expect(found.verdict!.verdict).toBe(typed.verdict!.verdict);
+  });
+
+  it('needs no search of a voltage that an entry of the sheet gives', () => {
+    const run = library('otas/inverter-based-ota', 'L_p');
+    isAsTyped(run, 'L_p', 'p.W');
+    // The sheet requires V(out), so the currents at this node say which length fits.
+    expect(tried.lengths).toBe(0);
+  });
+
+  it.each([
+    ['mirrors-bias/cascode-current-mirror', 'L', 'ref.gm_gds'],
+    ['mirrors-bias/cascode-current-mirror', 'L_c', 'ref_casc.gm_gds'],
+    ['multistage/two-stage-cascode-comp-ota', 'L_ld1', 'ld1.gm_gds'],
+    ['otas/telescopic-cascode-ota', 'L_casc', 'casc_n.gm_gds'],
+  ])('is the sheet %s with %s typed, below a supply that is too low', (path, name, target) => {
+    const { verdict } = isAsTyped(library(path, name, { VDD: 1.08 }), name, target);
+    expect(verdict!.verdict).toBe('no-operating-point');
+  });
+
+  it('is the sheet with this length typed where longer ones have no operating point', () => {
+    const run = follower(0.5);
+    expect(run(1e-6).verdict!.verdict).toBe('no-operating-point');
+    isAsTyped(run, 'L1', 'M1.gm_gds');
+  });
+
+  it('is the number of the target at the only length that has an operating point', () => {
+    const run = follower(0.4);
+    expect(run(5e-7).verdict!.verdict).toBe('no-operating-point');
+    const found = run('find', { 'M1.gm_gds': 60 });
+    expect(found.verdict!.verdict).toBe('undetermined');
+    expect(reasonOf(found)).toMatch(/ only at L1 = 180 nm, where M1\.gm_gds is 52\.8 V\/V\.$/);
+  });
+
+  it('is why the length in the middle has no operating point, where none has one', () => {
+    const run = follower(0.35);
+    const found = run('find', { 'M1.gm_gds': 60 });
+    // A length between two stored ones can still have one.
+    expect(found.verdict!.verdict).toBe('undetermined');
+    expect(reasonOf(found)).toBe(
+      'The tool could not calculate the circuit at any L1 that it tried, from 0.18 µm to 2 µm. ' +
+        `At L1 = 1 µm, ${reasonOf(run(1e-6))}`,
+    );
   });
 });

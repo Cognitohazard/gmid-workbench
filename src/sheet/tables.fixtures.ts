@@ -1,4 +1,5 @@
-// Parts of a table, for the tests of what lies past its ends, and a table with another current. Outside the vitest glob, and not exported from the package.
+// Parts of a table, for the tests of what lies past its ends, and a table with another current. Outside the vitest
+// glob, and not exported from the package.
 
 import { makeGrid, numbersOf } from '../grid';
 import { columnOf } from '../read';

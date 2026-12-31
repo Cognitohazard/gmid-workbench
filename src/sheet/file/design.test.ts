@@ -478,7 +478,9 @@ describe('a design for a sheet with blocks', () => {
       return typed.flatMap(([address]) => {
         const { [address]: _, ...others } = example.values!;
         const left = leftIn(readSheet(circuit, { ...example, values: others }).lines!);
-        return left.includes(wordsOf(address)) ? [] : [`${path}: ${address}`];
+        // A switch gets its W from its on-resistance, so without one its W is left to set.
+        const lacks = wordsOf(address.replace(/\.ro$/, '.W'));
+        return left.includes(lacks) ? [] : [`${path}: ${address}`];
       });
     });
     // This transistor states its gm, which reads the value to find, so its line is not without a statement.

@@ -665,14 +665,17 @@ function resultOfSolution(
   const opts: EvaluateOptions = run.options;
   const { doc } = asked;
   const simplified = simple
-    ? withRequired(withFullCircuit(run, simple, solution), circuit, true)
+    ? withRequired(withFullCircuit(run, simple, solution), () => circuit, true)
     : undefined;
   const solved = solution.report.at('').res;
   // A corner check asks a design that was sized elsewhere, so its design point is read as a range
   // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it.
   const top = ({ below: _below, ...of }: LevelResult): SheetResult => {
-    const r = withOtherPoints(withRequired(of, circuit, stands(of)), solution);
+    const r = withOtherPoints(
+      withRequired(of, () => solution.report.known, stands(of)),
+      solution,
+    );
     const { items: other } = simplified ?? {};
     const asked = { held: opts.cornerCheck === true, simplified: other };
     const lists = listedReports(r.items, r, asked);

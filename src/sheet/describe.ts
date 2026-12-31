@@ -2593,6 +2593,9 @@ function limitText(d: LimitData, ref?: ItemRef): Line[] {
               ...(d.expr === undefined
                 ? []
                 : [t`It can't calculate ${nm(d.expr)} over a range of values.`]),
+              ...(d.lengths
+                ? [advice(t`Type a value for ${orLines(shortened(d.lengths.map(unknownName)))}.`)]
+                : []),
             ]),
       ...(reason ? [reason, ...rest.map(upperFirst)] : []),
       ...separatingLines(undeclared(d.separatedBy ?? [], d.declared, ref)),

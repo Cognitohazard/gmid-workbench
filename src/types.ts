@@ -407,6 +407,8 @@ export interface BaseQuantity {
    * sized width, so author math over gds/cgg reads the SIZED device.
    */
   readonly perWidth?: boolean;
+  /** True for a quantity that is zero in a channel without a current, whatever a table holds at V_DS = 0. */
+  readonly zeroAtRest?: boolean;
   /**
    * True for value columns that are magnitudes whatever the device's polarity: currents,
    * conductances, and a node's total self-capacitance or a junction capacitance. A signed PMOS

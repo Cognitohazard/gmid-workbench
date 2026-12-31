@@ -50,11 +50,13 @@ import {
   type FlatElement,
 } from './flat';
 import { formsOf, signsOf, typedOf } from './forms';
+import { targetsOfLengths } from './givers';
 import { withOneHalf, type Same } from './halves';
 import { balanceLaws, lineLaw, quantityLaw } from './laws';
 import { add, atomPoly, factorsOf, mul, picked, scale, type Poly } from './linear';
 import {
   chooseWithSearches,
+  equalityOf,
   inOrder,
   isOne,
   isVoltage,
@@ -69,7 +71,7 @@ import { strongestPairs } from './pairs';
 import { ranksOf } from './place';
 import { productOf } from './products';
 import { finest } from './ratios';
-import { Relations } from './relations';
+import { Relations, type StatementPlace } from './relations';
 import type { Law } from './states';
 import {
   STATEMENT_KINDS,
@@ -155,6 +157,8 @@ class Builder {
   readonly laws = new Map<string, Law>();
   /** The voltages that no statement of a simplified circuit reads, by their unknowns. */
   readonly unread: string[] = [];
+  /** The entry of `required` that each length to find is found from, by the unknown of the length (targetsOfLengths). */
+  readonly targets = new Map<string, LengthTarget | undefined>();
   private readonly at: ReadonlyMap<string, Level>;
 
   constructor(
@@ -652,6 +656,24 @@ function openOf(
   flat: FlatCircuit,
 ): Pick<Netlist, 'voltages' | 'currents' | 'open'> {
   const equal: EqualStatement[] = [];
+  const targets = targetsOfLengths(relations);
+  const lengths = new Map<string, EqualStatement | undefined>();
+  for (const [id] of targets) {
+    lengths.set(id, undefined);
+    b.targets.set(id, undefined);
+  }
+  const lengthOf = new Map([...targets].map(([id, by]) => [by?.id, id]));
+  const held = new Set([
+    GROUND,
+    ...voltages.flatMap((s) => (s.kind === STATEMENT_KINDS.anchor ? [s.a] : [])),
+  ]);
+  /** The transistors with a gate or a source at an open node of a voltage. */
+  const gatesAt = (voltage: ReturnType<typeof voltageIn>): string[] => {
+    const nodes = [voltage?.a, voltage?.b].filter((w) => w !== undefined && !held.has(w));
+    return flat.devices.flatMap(({ at, on }) =>
+      nodes.some((w) => w === on.g || w === on.s) ? [at.path] : [],
+    );
+  };
   const required = { voltages: [...voltages], currents: [...currents] };
   for (const { id, said, at: place } of relations.statements) {
     // A requirement that reads an unknown name says nothing about the circuit.
@@ -659,8 +681,15 @@ function openOf(
     const [x, y] = said.map((s) => ({ ...s, lv: b.levelAt(s.at)! }));
     const [left, right] = [x, y].map((s) => b.bound(s.lv, s.expr, s.post));
     const form = add(...([x, y].map((s) => sym.srcIn(s.expr, s.lv)) as [Poly, Poly]), -1);
-    const label = place.name;
+    const law = lineLaw(left.expr, right.expr, x.at);
     const voltage = voltageIn(form, ids);
+    const length = lengthOf.get(id);
+    if (length !== undefined) {
+      lengths.set(length, { sides: [left, right], form, law });
+      b.targets.set(length, { at: place, gates: gatesAt(voltage) });
+      continue;
+    }
+    const label = place.name;
     const said_ = voltage && saidOf(voltage, [left, right], ids);
     const current = [x, y].findIndex((s, i) => {
       const { kind, name } = partsOf([left, right][i].binds[s.expr.trim()] ?? '');
@@ -689,7 +718,7 @@ function openOf(
         label,
         expr: { src, at },
       });
-    } else equal.push({ sides: [left, right], form, law: lineLaw(left.expr, right.expr, x.at) });
+    } else equal.push({ sides: [left, right], form, law });
   }
   const searchOf = (wire: string): Share => {
     const { sheet, name } = relations.nodes.get(wire) ?? { sheet: '', name: wire };
@@ -698,11 +727,11 @@ function openOf(
     ids.set(share.term, share.id);
     return share;
   };
-  const finds = relations.open.map((x) => {
+  const finds = relations.open.flatMap((x) => {
     const { id, p, lv } = x;
     const term = `${prefixAt(lv)}${p.name}`;
     ids.set(term, id);
-    return { id, term, hasRange: relations.isRanged(x) };
+    return lengths.has(id) ? [] : [{ id, term, hasRange: relations.isRanged(x) }];
   });
   const read = new Set(relations.laws.flatMap((law) => law.reads));
   const nodes = [...relations.nodes.keys()].filter((w) => read.has(nodeId(w)));
@@ -710,7 +739,7 @@ function openOf(
   const rankOf = placesIn(relations, flat, values);
   return {
     ...required,
-    open: { finds, equal, searchOf, nodes, waiting: relations.waiting(), rankOf, flat },
+    open: { finds, lengths, equal, searchOf, nodes, waiting: relations.waiting(), rankOf, flat },
   };
 }
 
@@ -942,6 +971,8 @@ interface ToMeet {
   readonly relations: readonly { readonly id: string; readonly reads: readonly string[] }[];
   /** Whether no statement is left out, because it reads a value that nothing gives. */
   readonly isWhole: boolean;
+  /** Whether everything that a statement follows from has a value. */
+  readonly isGiven: (how: Equality) => boolean;
 }
 
 /** What the searches of a choice have to meet, where `more` adds to what the choice leaves over. `readsOf`
@@ -966,10 +997,10 @@ function toMeet(
   // A statement can read a value that nothing gives: one that waits for the designer, or a current that only
   // an unsupported part would give. No search can meet it, and the count of the statements names what is
   // missing.
+  const isGiven = ({ binds }: Equality): boolean =>
+    [...behind(Object.values(binds))].every((id) => known.has(id));
   const every = [...plan.unmet, ...more];
-  const all = every.filter(({ binds }) =>
-    [...behind(Object.values(binds))].every((id) => known.has(id)),
-  );
+  const all = every.filter(isGiven);
   const others = all.filter((x) => !x.ratio);
   const ratios = finest(
     all.flatMap((x) => x.ratio ?? []),
@@ -986,7 +1017,7 @@ function toMeet(
     id,
     reads: [...behind(Object.values(binds))],
   }));
-  return { values, said, relations, isWhole: all.length === every.length };
+  return { values, said, relations, isWhole: all.length === every.length, isGiven };
 }
 
 /**
@@ -1009,29 +1040,39 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
-  const { values, said, relations, isWhole } = toMeet(netlist, chosen, b.unmet, (id) =>
+  const { values, said, relations, isWhole, isGiven } = toMeet(netlist, chosen, b.unmet, (id) =>
     reads.get(id),
   );
+  // At a stored length, the target of this length gives nothing. Where no entry of `required` is its target, one of the
+  // statements of the searches is. The other values come first, each with the statement that it moves most.
+  const { lengths } = netlist.open;
+  const withLengths = [...values, ...[...lengths.keys()].filter((id) => !lengths.get(id))];
   const movesOf = movedBy(netlist, plan, reads);
   const pairs = relations.flatMap(({ id, reads }) => {
     const by = Object.values(said.get(id)!.binds).map(movesOf);
-    return values.flatMap((value) => {
+    return withLengths.flatMap((value) => {
       if (!reads.includes(value)) return [];
-      const sum = by.reduce((all, x) => all + (x.get(value) ?? 0), 0);
+      const sum = lengths.has(value) ? 0 : by.reduce((all, x) => all + (x.get(value) ?? 0), 0);
       return [{ balance: id, value, moves: Math.max(sum / by.length, LEAST) }];
     });
   });
   // This only gives each value the statement that its search meets. Which values are found together follows
   // from the statements that are written here (CircuitGraph.searched).
   const { matching, left, over, under } = decomposeGraph(
-    { unknowns: values, relations },
+    { unknowns: withLengths, relations },
     strongestPairs(pairs),
   );
   // No current of a simplified circuit depends on some voltages, such as that of the output of an amplifier
   // without feedback. Each leaves one statement over, and the values that are found have to meet it as well.
-  if (b.opts.isSimplified && isWhole) b.unread.push(...under);
+  if (b.opts.isSimplified && isWhole) b.unread.push(...under.filter((id) => !lengths.has(id)));
   const free = b.unread.filter((id) => !matching.has(id));
   const met = new Map(matching);
+  for (const [id, target] of lengths) {
+    const how = target && equalityOf(target);
+    if (!how || !isGiven(how)) continue;
+    said.set(id, how);
+    met.set(id, id);
+  }
   if (left.length <= free.length) left.forEach((id, i) => met.set(free[i], id));
   // Where there are more statements than values to find, no search would meet one of them. None of these
   // values then has a number, because it could be one that the statement rules out.
@@ -1044,7 +1085,7 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
       pairs.flatMap((x) => (x.balance === id && x.moves > 2 * BY_VDS ? [x.value] : [])),
     ]),
   );
-  for (const id of tarjan(values, before).flat()) {
+  for (const id of [...tarjan(values, before).flat(), ...lengths.keys()]) {
     const { path, name } = partsOf(id);
     const how = said.get(met.get(id) ?? '');
     const isNode = nodeOfName(name) !== undefined;
@@ -1300,6 +1341,15 @@ interface Read {
   readonly searches: ReadonlyMap<string, readonly SheetVar[]>;
   readonly laws: ReadonlyMap<string, Law>;
   readonly unread: readonly string[];
+  readonly targets: ReadonlyMap<string, LengthTarget | undefined>;
+}
+
+/** An entry of `required` that a length is found from (targetsOfLengths). At each stored length, the length is known and
+ *  the entry is only read, so it gives nothing. */
+export interface LengthTarget {
+  readonly at: StatementPlace;
+  /** The transistors whose gate voltage it moves, by their paths, where it is a voltage. */
+  readonly gates: readonly string[];
 }
 
 /**
@@ -1343,6 +1393,11 @@ export class SheetTree extends SheetNames {
     return this.read().unread.map((id) => id.slice('p:'.length));
   }
 
+  /** What each length to find is found from, by its unknown (targetsOfLengths). */
+  get targets(): ReadonlyMap<string, LengthTarget | undefined> {
+    return this.read().targets;
+  }
+
   /** What a value of a sheet file that the tool finds has to meet, or what gives a current that the circuit
    *  gives, by its unknown. */
   lawOf(id: string): Law | undefined {
@@ -1363,8 +1418,8 @@ export class SheetTree extends SheetNames {
     if (this.known) return this.known;
     if (this.origin) return (this.known = this.origin.read());
     const b = build([...this.levels.values()], this.opts);
-    const { nodes, same, fromNodes: ends, searches, laws, unread } = b;
-    return (this.known = { graph: analyse(b), nodes, same, ends, searches, laws, unread });
+    const { nodes, same, fromNodes: ends, searches, laws, unread, targets } = b;
+    return (this.known = { graph: analyse(b), nodes, same, ends, searches, laws, unread, targets });
   }
 }
 

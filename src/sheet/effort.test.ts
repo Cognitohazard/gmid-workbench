@@ -13,12 +13,17 @@
 // the new counts here.
 
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { ekvTable, ekvTableP } from '../demo/ekv.fixtures';
 import type * as Read from '../read';
+import type { DeviceTable } from '../types';
 import { Calculation } from './calculate';
 import type * as CurrentSpan from './currentspan';
 import type * as Cut from './cut';
 import type * as Eval from './eval';
 import { solveSheet } from './eval';
+import { wired } from './file/circuits.fixtures';
+import { linesOfFile } from './file/file.fixtures';
+import type { FileSheet, FileTransistor } from './file';
 import { runSheet } from './index';
 import { sheet, table, withNumbers } from './library.fixtures';
 import { devicePropertySensitivities } from './properties';
@@ -29,6 +34,7 @@ import { withoutRange } from './types';
 const MOST = { passes: 1.2, reads: 1.2, limits: 1.5, terms: 1.5 };
 
 const count = vi.hoisted(() => ({ reads: 0, limits: 0, terms: 0 }));
+type Work = typeof count & { passes: number };
 /** The runs of a whole sheet that Sensitivity asks for. */
 const asked = vi.hoisted(() => ({ runs: 0 }));
 
@@ -96,11 +102,17 @@ vi.mock('./eval', async (original) => {
   return { ...real, solveSheet } satisfies typeof Eval;
 });
 
+/** A table that nothing has read yet, because a table keeps what was read from it. */
+const notRead = (t: DeviceTable): DeviceTable => ({ ...t, grid: { ...t.grid } });
+/** A transistor of any region on its nodes, with some of its quantities. */
+const part = (name: string, type: 'n' | 'p', nodes: string, typed: object): FileTransistor =>
+  ({ ...wired(name, type, nodes), L: 1.8e-7, region: 'none', ...typed }) as FileTransistor;
+
 describe('the work of one calculation', () => {
   const passes = vi.spyOn(Calculation.prototype, 'run');
   afterAll(() => passes.mockRestore());
 
-  it.each<[string, Record<string, number>, typeof count & { passes: number }]>([
+  it.each<[string, Record<string, number>, Work]>([
     // One search, with an operating range whose two ends are calculated at fixed sizes.
     ['otas/five-transistor-ota', {}, { passes: 241, reads: 2269, limits: 6735, terms: 6417 }],
     // More node voltages that depend on one another.
@@ -123,18 +135,55 @@ describe('the work of one calculation', () => {
     ],
   ])('stays near its recorded counts: %s %o', (path, typed, recorded) => {
     const doc = withNumbers(sheet(`${path}.json`), typed);
+    expectNear(recorded, () => runSheet(doc, notRead(table)));
+  });
+
+  it.each<[string, Record<string, unknown>, FileTransistor[], Work]>([
+    [
+      'an I_D and a gds are typed, and the gate is to find',
+      { vdd: 1.8, a: 0.8, b: 'find', c: 1.6 },
+      [
+        part('M1', 'n', 'x a gnd gnd', { W: '3*M2.W' }),
+        part('M2', 'n', 'y b x gnd', { id: 1e-5, gds: 3e-4 }),
+        part('M3', 'n', 'vdd c y gnd', { W: '1.3*M2.W' }),
+      ],
+      { passes: 22, reads: 57, limits: 8424, terms: 15997 },
+    ],
+    [
+      'two transistors with an open W share their current',
+      { vdd: 1.05, a: 0.626, b: 0.81 },
+      [
+        part('M1', 'n', 'x x gnd gnd', { W: 3e-5 }),
+        part('M2', 'n', 'y a x gnd', { gm_id: 16.6 }),
+        part('M3', 'p', 'y b z z', { gds: 1e-3 }),
+        part('M4', 'p', 'z b vdd vdd', { W: 3e-6 }),
+      ],
+      { passes: 11, reads: 79, limits: 1610, terms: 1999 },
+    ],
+  ])('stays near its recorded counts where %s', (_, imposed, transistors, recorded) => {
+    const [n, p] = [ekvTable(), ekvTableP()].map(notRead);
+    const resolve = Object.assign((id: string) => (id === 'p' ? p : n), {
+      byPolarity: (polarity: 'n' | 'p') => [polarity],
+    });
+    const doc = linesOfFile({
+      ...{ formatVersion: 3, title: 'stack', ports: Object.keys(imposed) },
+      ...{ imposed, transistors },
+    } as FileSheet);
+    expectNear(recorded, () => runSheet(doc, n, resolve));
+  });
+
+  /** Expects the counts of a run to be near the recorded ones. */
+  function expectNear(recorded: Work, run: () => void): void {
     passes.mockClear();
     Object.assign(count, { reads: 0, limits: 0, terms: 0 });
-    // A table keeps what was read from it, so each sheet gets one that nothing has read yet.
-    runSheet(doc, { ...table, grid: { ...table.grid } });
-
+    run();
     const now = { passes: passes.mock.calls.length, ...count };
     const near = Object.entries(recorded).map(([name, n]) => {
       const [is, most] = [now, MOST].map((of) => of[name as keyof typeof MOST]);
       return [name, is >= n / 2 && is <= most * n ? n : is];
     });
     expect(Object.fromEntries(near)).toEqual(recorded);
-  });
+  }
 
   it('is one run of the sheet for the numbers of Sensitivity, and a few passes for each choice', () => {
     const doc = sheet('otas/folded-cascode-ota.json');
