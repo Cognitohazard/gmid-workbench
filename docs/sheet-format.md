@@ -975,9 +975,12 @@ In the result, `inputs` lists each input that was found:
 
 ### Other searches
 
-- A length or a gm/ID is searched over the values in its table. If you type a range, it is searched first, and it sets the verdict in the same way as the range of a node voltage.
+- A gm/ID is searched over the values in its table. If you type a range, it is searched first, and it sets the verdict in the same way as the range of a node voltage.
+- A length is always one that the table stores, because the numbers between two stored lengths are estimates. It meets a target if the two sides of the equation differ by at most 0.1 %. A gate voltage counts by the current that it gives, so it may differ by 0.1 % divided by gm/ID, for example 67 µV at 15 per volt. A typed range works as for a gm/ID.
 - A voltage that no node limits, such as a supply, is searched from 0 V to the largest V_DS in the tables.
 - A current, a ratio or a resistance has no such limit. Give it a `range`, because the tool refuses to search it without one.
+
+An exact target often falls between two stored lengths. For example, a gm/gds of exactly 60 can need 265 nm, while the table stores 260 nm and 270 nm. The verdict is then undetermined, and the reason is `A found L comes in steps, so M1.gm_gds can't be exactly 60.` Write a critical requirement in place of the exact number, such as `M1.gm_gds >= 60`. The tool then finds [the shortest length that meets it](#a-length-found-from-the-requirements).
 
 ### Points inside a typed range
 
@@ -1026,7 +1029,7 @@ A solution can also need a transistor outside its table. The tool then counts it
 
 Two more things can leave a solution where the tool did not search. If only gates are at a node, no current keeps it between the supplies, so its voltage can lie past them. A transistor can also [conduct against its drawing](#a-transistor-that-conducts-both-ways-bidirectional). The verdict is then undetermined, and the reason names the node or the transistor.
 
-**A length among these values.** The tool finds the others together at the stored lengths, and then at lengths between two of them until the equation of the length holds. It finds each length at which the equation changes sign between two of the lengths that it tried. If it finds none, the verdict is undetermined, because a solution can lie between two lengths.
+**A length among these values.** The tool finds the others together at each stored length. It takes the lengths at which the equation of the length holds too, as closely as [for a length alone](#other-searches). If there are none, the verdict is undetermined, because a length that the table does not store can be a solution.
 
 In three cases, the search can stop without an answer. The verdict is then undetermined, and this never proves that the design has no operating point.
 

@@ -63,7 +63,7 @@ import {
   type Problem,
 } from './fivevalues';
 import { weakHint, type RowHint } from './hints';
-import { axisUnit, qLabel } from './labels';
+import { axisUnit, qLabel, stepsHtml } from './labels';
 import { lengthNote, storedLengths } from './lengthnote';
 import { isGivenBy } from './quantities';
 import { loadJSON, saveJSON, SIZER_KEY } from './storage';
@@ -534,8 +534,10 @@ export function createSizing(o: {
       case 'steps': {
         const q = problem.quantity;
         const text = saidValue(q, numbers[q]!);
-        const html = `A found L comes in steps, so ${qLabel(q)} can't be exactly ${text}.`;
-        return { outside: { key: q, html }, atLeast: { quantity: q, text } };
+        return {
+          outside: { key: q, html: stepsHtml(q, text) },
+          atLeast: { quantity: q, text },
+        };
       }
       case 'not-found': {
         const q = problem.axis;

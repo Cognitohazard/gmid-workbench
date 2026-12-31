@@ -263,3 +263,27 @@ describe('what leaves a value of a block inside a block without a number', () =>
     expect(on(nested(0, 1), 'a__M1__gm')).toBe('transistor a.M1');
   });
 });
+
+it('a sweep says that a found length comes in steps where no stored one gives an exact target', () => {
+  const doc = (over: object = {}): LinedSheet =>
+    linesOfFile(
+      oneTransistor(
+        { L: 'L', gm_id: 'gm_id', id: 20e-6, vds: 0.6, vsb: 0 },
+        {
+          params: [
+            { name: 'L', owner: 'choice', value: 'find', unit: 'm' },
+            { name: 'gm_id', owner: 'choice', value: 12, range: { min: 6, max: 18 } },
+          ],
+          ...over,
+        },
+      ),
+    );
+  // The gm/gds at 0.5 µm and a gm/ID of 12 per volt.
+  const { stops, x } = sweepSheet(doc({ required: { 'M1.gm_gds': 37.2 } }), 'gm_id', dev, 3);
+  expect(x).toEqual([6, 12, 18]);
+  expect(stops.map((s) => s && lineText(stopClause(s)!))).toEqual([
+    "a found L comes in steps, so M1.gm_gds can't be exactly 37.2",
+    null,
+    "a found L comes in steps, so M1.gm_gds can't be exactly 37.2",
+  ]);
+});

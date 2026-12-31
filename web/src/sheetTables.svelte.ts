@@ -10,6 +10,7 @@ import {
   isFingerProblem,
   lengthsBetween,
   namesOnTable,
+  targetsBetweenLengths,
   typedOutside,
   unloadedDevice,
   unresolvedDevice,
@@ -185,6 +186,7 @@ export function sheetTables(o: {
       return table && namesOnTable(table);
     },
     outside: toCorrect,
+    unmet: homeRun?.result && targetsBetweenLengths(homeRun.result),
     held: homeRun?.result && heldNodes(homeRun.result),
     directions: homeRun?.result && directionNotes(shownSheet, homeRun.result),
     lengths: primary && { lengths: betweenLengths, keys, conditionName: condText },
