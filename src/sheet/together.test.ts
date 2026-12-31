@@ -13,6 +13,7 @@ import { runSheet } from './index';
 import { linesOfFile, reversed } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { linesWithLibrary, table, wholeFile } from './library.fixtures';
+import { withLeakage } from './tables.fixtures';
 import type { FileParam, FileSheet, FileTransistor } from './file';
 import { inRegionsOf, type SearchData } from './states';
 import type { SheetResult } from './types';
@@ -685,6 +686,28 @@ describe('values of which the search can not try each one', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(verdictReason(r.verdict!, r.items).map(lineText)).toContain(
       'Not every value of V(ar), V(a) and gm_id_cbn was tried. Another design is possible.',
+    );
+  }, 30_000);
+
+  // Where a leakage current flows, two values of V_GS give the same gm/ID, so there are several designs to compare.
+  it('are named where only one of the designs leaves them open', () => {
+    const { params, ...file } = wholeFile('otas/five-transistor-ota');
+    const device = generateEkvDevice({
+      lengths: [5e-7, 7e-7, 1e-6],
+      vgs: { min: 0, max: 1.8, step: 0.1 },
+      vds: { min: 0, max: 1.8, step: 0.1 },
+      vsb: { min: 0, max: 1, step: 0.5 },
+    });
+    const r = runSheet(
+      linesWithLibrary({
+        ...file,
+        params: params!.map((q) => (q.name === 'VDD' ? { ...q, value: 1.08 } : q)) as FileParam[],
+      }),
+      withLeakage(device, 1e-10),
+    );
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(verdictReason(r.verdict!, r.items).map(lineText)).toContain(
+      'Not every value of V(tail) was tried. Another design is possible.',
     );
   }, 30_000);
 });
