@@ -58,6 +58,8 @@ interface Standing {
  *  in the order of the searches. */
 interface Tried extends Standing, Design {
   readonly parts: StartIn;
+  /** Which of the other solutions of each of these searches it is. */
+  readonly places: ReadonlyMap<string, number>;
   /** The params that the last change of it found together. */
   readonly together: readonly string[];
 }
@@ -191,7 +193,8 @@ export function chosenSolution(
   const amongPoints = ({ res, solution }: Design, isAsked: boolean): Design => {
     const { untried } = solution;
     const sized = isAsked || (untried && !isHeld) ? withSizes(res) : undefined;
-    if (sized) return atSizes({ res, solution }, choice, sized);
+    const own = sized && atSizes({ res, solution }, choice, sized);
+    if (own) return untried?.isOfSizes ? besideUntried(own, choice, { ...choice, untried }) : own;
     const isKnown = !untried || untried.names.some((x) => solution.valueOf(x) === undefined);
     return first.points || isKnown
       ? { res, solution }
@@ -207,14 +210,15 @@ export function chosenSolution(
 }
 
 /** A design at the only operating point that was found, where not every value of the voltages `untried` was tried.
- *  Another point can meet what misses at this one, except what misses without these voltages too. */
+ *  Another point can meet what misses at this one, except what misses without these voltages too. The same holds of
+ *  another design, where sizes follow from them. */
 function besideUntried(
   { res, solution }: Design,
   { resultOf, leaves }: Pick<Choice, 'resultOf' | 'leaves'>,
   of: Pick<Asked, 'first' | 'resultOf'> & Partial<Pick<Sized, 'isSize'>> & { untried: Untried },
 ): Design {
   const { misses, missed } = standingOf(res.items ?? [], of.isSize);
-  const isLeft = !misses.length && leaves(res);
+  const isLeft = !of.untried.isOfSizes && !misses.length && leaves(res);
   if (!missed.size && !isLeft) return { res, solution };
   const everywhere = missed.size
     ? missedIn(of.resultOf(of.first.withoutUntried()))
@@ -552,13 +556,13 @@ function solutionsOf({ first, resultOf, solve }: Pick<Choice, 'first' | 'resultO
   /** The searches that have values among the solutions that are left out. */
   more: ReadonlySet<string>;
 } {
-  const at = (solution: Solution, parts: StartIn, together: readonly string[]): Tried => {
+  const at = (solution: Solution, of: Pick<Tried, 'parts' | 'places' | 'together'>): Tried => {
     const res = resultOf(solution);
-    return { solution, res, parts, together, ...standingOf(res.items ?? []) };
+    return { solution, res, ...of, ...standingOf(res.items ?? []) };
   };
-  const all = [at(first, new Map(), [])];
+  const all = [at(first, { parts: new Map(), places: new Map(), together: [] })];
   // The list grows while the loop runs, so each solution gives those with one change more.
-  for (const { solution, parts } of all) {
+  for (const { solution, parts, places } of all) {
     const others = solution.otherParts([...parts.keys()].at(-1));
     for (const [i, change] of others.entries()) {
       if (all.length > MOST_OTHERS)
@@ -570,7 +574,10 @@ function solutionsOf({ first, resultOf, solve }: Pick<Choice, 'first' | 'resultO
       const isFound = together.every((param) => other.valueOf(param) !== undefined);
       const isOther = (param: string): boolean =>
         !isSameValue(other.valueOf(param)!, solution.valueOf(param)!);
-      if (isFound && together.some(isOther)) all.push(at(other, changed, together));
+      if (!isFound || !together.some(isOther)) continue;
+      const place = others.slice(0, i).filter((of) => of.has(together[0])).length;
+      const own = together.map((param) => [param, place] as const);
+      all.push(at(other, { parts: changed, places: new Map([...places, ...own]), together }));
     }
   }
   return { all, more: new Set() };
@@ -653,7 +660,7 @@ export function atValues(
     // The params that are found with it change with it, also where the design is not the first solution.
     const group = all.find(({ together }) => together.includes(param))?.together;
     const isBeside = (t: Tried): boolean =>
-      params.every((p) => p === param || group?.includes(p) || isSamePart(t, one, p));
+      params.every((p) => p === param || group?.includes(p) || isSamePlace(t, one, p));
     return all
       .filter((t) => t !== one && isBeside(t))
       .flatMap((t): OtherValue[] => {
@@ -682,9 +689,10 @@ export function atValues(
 const isSameValue = (a: number, b: number): boolean =>
   Math.abs(a - b) <= SAME_VALUE * Math.max(Math.abs(a), Math.abs(b));
 
-/** Whether the search of `param` was sent to the same part of its range for two solutions. */
-const isSamePart = (a: Tried, b: Tried, param: string): boolean =>
-  a.parts.get(param)?.[0] === b.parts.get(param)?.[0];
+/** Whether the search of `param` ended at the same one of its solutions. The solution itself moves with the values of
+ *  the other searches. */
+const isSamePlace = (a: Tried, b: Tried, param: string): boolean =>
+  a.places.get(param) === b.places.get(param);
 
 /** The solution with the lowest values of `params`, where the first param counts first. */
 const lowest = (of: readonly Tried[], params: readonly string[]): Tried | undefined =>

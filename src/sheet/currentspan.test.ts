@@ -16,6 +16,7 @@ import {
   type Range,
   type SizedTransistor,
 } from './currentspan';
+import { mostLeakage } from './off';
 import { columnOf } from '../read';
 import { numbersFrom } from './file/file.fixtures';
 import { shifted, shiftsAnywhere } from './tableshift';
@@ -222,6 +223,22 @@ describe('the limits of a current', () => {
     const all = limitsOf(true, [to(0.4), to(0.2), to(0, 1)]);
     expect(all.low).toBeLessThanOrEqual(-atEnd(0.6, 0.4) * 0.999);
     expect(all.high).toBeGreaterThan(atEnd(0.4, 0));
+  });
+
+  it('are the largest leakage of a switch below its table, at the V_SB of its source', () => {
+    const table = generateEkvDevice({ vsb: { min: 0, max: 0.9, step: 0.1 } });
+    const line = { region: 'triode', switchIs: 'leaks' } as const;
+    const limits = currentLimits({
+      ...{ polarity: 'n', table, W, L, ...APART, limitsBy: 'in-table', switch: line },
+    })!;
+    const to = (at: number): Range => ({ low: at, high: at });
+    const out = to(0);
+    for (const vsb of [0.1, 0.45, 0.8]) {
+      limits(to(1), to(vsb - 0.2), to(vsb), to(0), out);
+      const most = mostLeakage({ table, W, L, vsb, region: 'triode' }, -0.2, 1 - vsb);
+      expect(out.low / most).toBeCloseTo(1, 3);
+      expect(out.high / out.low).toBeCloseTo(1, 9);
+    }
   });
 
   it('stay the same when the numbers of a length leave the memory', () => {

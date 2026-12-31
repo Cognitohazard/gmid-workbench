@@ -855,6 +855,38 @@ export class Calculation {
   }
 }
 
+const MOVED = new WeakMap<Pass['of'], ReadonlySet<number>>();
+
+/** The place in the calculation of each quantity that moves with a searched value. */
+function movedIn(calculation: Pass['of']): ReadonlySet<number> {
+  const known = MOVED.get(calculation);
+  if (known) return known;
+  const moved = new Set<number>();
+  MOVED.set(calculation, moved);
+  const { order, held } = calculation;
+  for (const step of order.steps) {
+    const path = step.kind === 'transistor' ? '' : `${step.level}${step.name}`;
+    // A value that the circuit takes as given stays where it is (Run.imposed).
+    if (step.kind !== 'transistor' && Object.hasOwn(held.imposed ?? {}, path)) continue;
+    const isMoved =
+      step.kind === 'param'
+        ? order.sides.get(path)?.calculated === false
+        : [...(step.kind === 'transistor' ? step.states : step.reading.cells).values()].some((c) =>
+            moved.has(c),
+          );
+    if (!isMoved) continue;
+    for (const c of step.kind === 'transistor' ? step.gives.values() : [step.cell]) moved.add(c);
+    if (step.kind === 'statement' && step.also !== undefined) moved.add(step.also);
+  }
+  return moved;
+}
+
+/** A quantity of the circuit, by its id, where no searched value moves it. */
+export function stillValue(pass: Pass, id: string): number | undefined {
+  const c = pass.of.order.cell.get(id);
+  return c === undefined || movedIn(pass.of).has(c) ? undefined : pass.values[c];
+}
+
 /** The finite values typed for the params of a level, by name. */
 const typedIn = ({ place }: CircuitLevel): [string, number][] =>
   place.params.flatMap(

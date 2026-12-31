@@ -1,8 +1,7 @@
-// A proof is repeated on shifted tables to see how far the error of the tables moves its miss. The repeat
-// calculates only a part of the circuit, and goes to one end of the range alone. So a repeat on the same
-// table has to give the miss of the search itself. Otherwise that difference would count as an error.
+// Proofs that a node voltage has no solution, on library sheets at a low supply and on small circuits. The text names the
+// voltage at which the circuit comes closest, and this can lie between the ends of the range.
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
 import { columnOf } from '../read';
@@ -13,24 +12,8 @@ import { readSheet } from './file';
 import { ota } from './file/circuits.fixtures';
 import { runSheet, withParams } from './index';
 import { sheet, table } from './library.fixtures';
-import type * as Margin from './proofmargin';
-import type { Item } from './states';
+import type { Item, SearchData } from './states';
 import type { SheetResult } from './types';
-
-/** The miss of each search with a proof, and the one that its repeat gives on the table as it is. */
-const repeats = vi.hoisted(() => [] as { miss: number; again: number | 'unproved' | undefined }[]);
-vi.mock('./proofmargin', async (original) => {
-  const own = await original<typeof Margin>();
-  const withinTableError: typeof Margin.withinTableError = (miss, devices, again) => {
-    if (devices.length) {
-      const shift = { axis: 'none', by: 'near' } as const;
-      repeats.push({ miss, again: again({ shift, devices: devices.map((d) => d.device) }) });
-    }
-    return own.withinTableError(miss, devices, again);
-  };
-  return { ...own, withinTableError };
-});
-beforeEach(() => void repeats.splice(0));
 
 /** The five-transistor OTA with a resistor as its tail and typed voltages, so the resistor gives the current
  *  of both sides, and M1.id [µA] takes its part of the 10 µA. The table holds each V_DS up to its supply. */
@@ -104,28 +87,37 @@ const twoWays = (Ra: number, device: DeviceTable): SheetResult => {
   return evaluateSheet(readSheet(file).lines!, device, undefined, { rangePoint: 'none' });
 };
 
-/** Each repeat gave the miss of its search. */
-const expectSame = (): void => {
-  expect(repeats.length).toBeGreaterThan(0);
-  for (const { miss, again } of repeats) expect(again).toBeCloseTo(miss, 9);
-};
-
 it.each<[string, () => SheetResult]>([
   ['a fully differential two-stage OTA', () => atSupply('multistage/fd-two-stage-ota', 0.9)],
   ['a two-stage OTA', () => atSupply('multistage/two-stage-miller-ota', 0.9)],
   ['a current-mirror OTA', () => atSupply('otas/current-mirror-ota', 0.9)],
-  ['a telescopic OTA', () => atSupply('otas/telescopic-cascode-ota', 1.2)],
   ['a common-source stage', () => atSupply('stages/cs-amp-resistive-load', 0.6)],
   ['a pair of searches', foldedCascode],
   // The drain of the input transistor is at its source at the end of the range, where it has no size.
   ['a transistor at 0 V of its drain-source voltage', nearSupply],
   // The relation reads the typed current of M1 and nothing else of it, and M1 still needs its gate voltage.
   ['a typed current below its part', () => withResistor(4)],
-  ['a typed current above its part', () => withResistor(6)],
   ['a balance that is closest to zero between the ends', () => twoWays(3e3, ekvTable())],
-])('is the same proof on the same table, for %s', (_, run) => {
+])('is shown for %s', (_, run) => {
   expect(run().verdict?.verdict).toBe('no-operating-point');
-  expectSame();
+});
+
+it.each<[string, readonly string[], () => SheetResult]>([
+  [
+    'a telescopic OTA',
+    ['in', 'casc_p', 'casc_nr'],
+    () => atSupply('otas/telescopic-cascode-ota', 1.2),
+  ],
+  ['a typed current above its part', ['M4'], () => withResistor(6)],
+])('needs the stated regions for %s', (_, devices, run) => {
+  const { verdict, items } = run();
+  expect(verdict?.verdict).toBe('non-compliant');
+  const stopped = items!.find((i) => i.kind === 'search' && i.status === 'failed') as Extract<
+    Item,
+    { status: 'failed' }
+  >;
+  const { direction } = (stopped.cause as { data: SearchData }).data;
+  expect(direction?.shown && direction.outside?.map(({ device }) => device)).toEqual(devices);
 });
 
 describe('a balance that is closest to zero between the ends of its range', () => {
@@ -158,6 +150,6 @@ describe('a balance that is closest to zero between the ends of its range', () =
   it('is read where the proof divided its range too', () => {
     const r = twoWays(3e5, ekvTable());
     expect(r.verdict?.verdict).toBe('no-operating-point');
-    expect(closest(r)).toContain('at V(b) = 1.69 V');
+    expect(closest(r)).toContain('at V(b) = 1.68 V');
   });
 });

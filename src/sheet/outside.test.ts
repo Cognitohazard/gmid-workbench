@@ -176,11 +176,13 @@ describe('a sensitivity at the edge of the table', () => {
 describe('a search one end of whose range is beyond the table', () => {
   it('finds a root that lies on the table, and is undetermined when the root lies beyond it', () => {
     // The folded cascode at a low common mode: its tail node's root lies where the present table
-    // cannot read the input pair (beyond 1.2 V of drain voltage). The search steps in from that end
-    // and finds no crossing in what is left — not shown to be the design's failure, so undetermined.
-    // The full-range device reads that stretch and gives the design's own verdict.
+    // cannot read the input pair (beyond 1.2 V of drain voltage). The tail transistor is out of
+    // saturation there, so the design is non-compliant on either table. Without a region that the
+    // sheet states, nothing shows what the circuit does beyond the table.
     const doc = withParams(sheet('otas/folded-cascode-ota.json'), { CM_dc: 0.7 });
-    const short = runSheet(doc, shortTable);
+    expect(runSheet(doc, shortTable).verdict?.verdict).toBe('non-compliant');
+    const transistors = doc.transistors.map((t) => ({ ...t, region: 'none' as const }));
+    const short = runSheet({ ...doc, transistors }, shortTable);
     expect(short.verdict?.verdict).toBe('undetermined');
     expect(short.solve).toMatchObject({ kind: 'no-solution', endsRead: false });
     expect(whyUnmeasured(short)).toMatch(

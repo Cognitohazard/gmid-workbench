@@ -5,9 +5,10 @@
 //   passes  how often the quantities of the sheet are calculated at trial values of what is searched for
 //   reads   how often a table is read at a point, along a line or over a slice
 //   limits  how often the least and the most current of a transistor is read over a range of its voltages
+//   terms   how often the limits of a term of a condition are read over a part of the ranges
 //
 // A test fails where a count is above its limit in MOST or less than half of the recorded one. A change of the
-// last digit of an input moves the reads by up to 5 % and the limits by up to 19 %, so those two can also move
+// last digit of an input moves the reads by up to 5 % and the limits by up to 19 %, so those counts can also move
 // where a change only rounds in another way. Where a change makes more work on purpose, or saves much, write
 // the new counts here.
 
@@ -15,6 +16,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import type * as Read from '../read';
 import { Calculation } from './calculate';
 import type * as CurrentSpan from './currentspan';
+import type * as Cut from './cut';
 import type * as Eval from './eval';
 import { solveSheet } from './eval';
 import { runSheet } from './index';
@@ -24,9 +26,9 @@ import { sheetSensitivities } from './sensitivity';
 import { withoutRange } from './types';
 
 /** How many times its recorded value a count can be. */
-const MOST = { passes: 1.2, reads: 1.2, limits: 1.5 };
+const MOST = { passes: 1.2, reads: 1.2, limits: 1.5, terms: 1.5 };
 
-const count = vi.hoisted(() => ({ reads: 0, limits: 0 }));
+const count = vi.hoisted(() => ({ reads: 0, limits: 0, terms: 0 }));
 /** The runs of a whole sheet that Sensitivity asks for. */
 const asked = vi.hoisted(() => ({ runs: 0 }));
 
@@ -63,6 +65,28 @@ vi.mock('./currentspan', async (original) => {
   } satisfies typeof CurrentSpan;
 });
 
+vi.mock('./cut', async (original) => {
+  const real = await original<typeof Cut>();
+  const counted =
+    <A extends unknown[], R>(search: (problem: Cut.Problem, ...a: A) => R) =>
+    (problem: Cut.Problem, ...a: A): R => {
+      const terms = problem.terms.map((term): Cut.Term => {
+        const limits: Cut.Term['limits'] = (...over) => {
+          count.terms++;
+          term.limits(...over);
+        };
+        return { ...term, limits };
+      });
+      return search({ ...problem, terms }, ...a);
+    };
+  return {
+    ...real,
+    solutionsOf: counted(real.solutionsOf),
+    isSomeLeft: counted(real.isSomeLeft),
+    partsLeft: counted(real.partsLeft),
+  } satisfies typeof Cut;
+});
+
 vi.mock('./eval', async (original) => {
   const real = await original<typeof Eval>();
   const solveSheet: typeof real.solveSheet = (...a) => {
@@ -78,22 +102,29 @@ describe('the work of one calculation', () => {
 
   it.each<[string, Record<string, number>, typeof count & { passes: number }]>([
     // One search, with an operating range whose two ends are calculated at fixed sizes.
-    ['otas/five-transistor-ota', {}, { passes: 266, reads: 2696, limits: 6084 }],
+    ['otas/five-transistor-ota', {}, { passes: 241, reads: 2269, limits: 6735, terms: 6417 }],
     // More node voltages that depend on one another.
-    ['otas/folded-cascode-ota', {}, { passes: 259, reads: 4545, limits: 11819 }],
-    ['otas/current-mirror-ota', {}, { passes: 121, reads: 1504, limits: 7463 }],
-    // No operating range, so only the other operating points of the found sizes are calculated at fixed sizes. Most
-    // of the passes look for other values of its five node voltages.
-    ['multistage/fd-telescopic-ota', {}, { passes: 88, reads: 808, limits: 1030 }],
+    ['otas/folded-cascode-ota', {}, { passes: 137, reads: 2977, limits: 13114, terms: 11308 }],
+    ['otas/current-mirror-ota', {}, { passes: 103, reads: 1172, limits: 7438, terms: 6871 }],
+    // No operating range, so only the other operating points of the found sizes are calculated at fixed sizes.
+    ['multistage/fd-telescopic-ota', {}, { passes: 16, reads: 118, limits: 1018, terms: 932 }],
     // Little voltage is left for the tail, so the search leaves out many parts of its ranges.
-    ['otas/folded-cascode-ota', { CM_dc: 0.6 }, { passes: 193, reads: 4150, limits: 3605 }],
-    // No operating point, so the engine proves that there is none. Most of the passes compare the miss with the error
-    // of the tables at each voltage that the proof reads.
-    ['otas/five-transistor-ota', { CM_dc: 0.5 }, { passes: 390, reads: 5654, limits: 12 }],
+    [
+      'otas/folded-cascode-ota',
+      { CM_dc: 0.6 },
+      { passes: 57, reads: 1048, limits: 4828, terms: 4989 },
+    ],
+    // No V(tail) fits with every transistor in its region, so the engine proves this. Most of the passes read the
+    // relation of V(tail) for the text of the result.
+    [
+      'otas/five-transistor-ota',
+      { CM_dc: 0.5 },
+      { passes: 66, reads: 907, limits: 1698, terms: 3642 },
+    ],
   ])('stays near its recorded counts: %s %o', (path, typed, recorded) => {
     const doc = withNumbers(sheet(`${path}.json`), typed);
     passes.mockClear();
-    Object.assign(count, { reads: 0, limits: 0 });
+    Object.assign(count, { reads: 0, limits: 0, terms: 0 });
     // A table keeps what was read from it, so each sheet gets one that nothing has read yet.
     runSheet(doc, { ...table, grid: { ...table.grid } });
 

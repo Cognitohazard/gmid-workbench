@@ -8,7 +8,7 @@ import { runSheet, withParams } from './index';
 import { sheet, table, wideTable } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { describe as describeItem, fixOf, lineText, standardProblems, textOf } from './describe';
-import type { FileTransistor } from './file';
+import type { FileSheet, FileTransistor } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
 import { chain, constrained, follower, twoNodes } from './followers.fixtures';
@@ -98,7 +98,7 @@ describe('a full circuit proved to have no solution', () => {
     const c = searchCause(r.items, 'V(out)');
     expect(c).toMatchObject({
       kind: 'no-solution',
-      data: { stage: 'physical', direction: { shown: true, atLow: 'falling', atHigh: 'falling' } },
+      data: { stage: 'physical', direction: { shown: true, way: 'falling' } },
     });
     expect(expectStandard(c)).toEqual([
       'V_GS of M1 200 mV / 447 mV −247 mV at V(out) = 0 V.',
@@ -107,31 +107,18 @@ describe('a full circuit proved to have no solution', () => {
   });
 
   it('leaves out the part of the range where a transistor is outside its region', () => {
-    // On the realistic device, a follower has no size at the top end, where its drain is at its source. It is out
-    // of saturation there, so no design that satisfies the sheet has V(out) there. The width of this follower
-    // comes from a table, so its currents alone show nothing with the error of the table.
-    const L = 5e-7;
-    const doc = linesOfFile({
-      formatVersion: 3,
-      title: 'A follower as wide as another transistor',
-      imposed: { vdd: 0.9, in: 0.2, vb: 0.7 },
-      transistors: [
-        { ...wired('M1', 'n', 'vdd in out gnd'), L, W: 'M3.W', id: 2e-5 },
-        { ...wired('M2', 'n', 'out vb gnd gnd'), L },
-        { ...wired('M3', 'n', 'r r gnd gnd'), L, gm_id: 10 },
-      ],
-      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'r'], value: 2e-5 }],
-    });
-    const r = runSheet(doc, ekvTable());
+    // The relation takes V(out) up to the supply, where M1 has no V_DS and can need any V_GS. It is out of saturation
+    // there, so no design that satisfies the sheet has V(out) there.
+    const r = runSheet(constrained('V(out)', '5 - 2*V(out) - M1.vgs'), table);
     expect(r.verdict?.verdict).toBe('non-compliant');
     const c = searchCause(r.items, 'V(out)');
-    const at = [expect.closeTo(0.8864, 4), 0.9];
+    const at = [expect.closeTo(0.814, 3), 0.9];
     expect(c).toMatchObject({
       kind: 'no-solution',
       data: { direction: { shown: true, outside: [{ device: 'M1', at }] } },
     });
     expect(expectStandard(c)).toEqual([
-      'M1 leaves saturation above V(out) = 886 mV, and no lower V(out) fits.',
+      'M1 leaves saturation above V(out) = 814 mV, and no lower V(out) fits.',
     ]);
     // Where the width is typed, the currents alone show that no V(out) is left in any region.
     for (const region of ['saturation', 'none']) {
@@ -172,22 +159,22 @@ describe('a full circuit proved to have no solution', () => {
     const r = runSheet(follower(0.2, {}, { b: 'out' }), table);
     expect(searchCause(r.items, 'V(out)')).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { shown: true, atLow: 'falling', atHigh: 'falling' } },
+      data: { direction: { shown: true, way: 'falling' } },
     });
   });
 
   it('follows a name the sheet binds, though a constant has the same name', () => {
-    // An equation named k, after the Boltzmann constant. Its fall takes back the rise of the rest, so
-    // the relation both rises and falls, and it never meets the required value.
-    const doc = constrained('V(in) + k', 0.2, {
-      equations: [{ name: 'k', expr: '-1.2*V(out)', unit: 'V' }],
+    // An equation named k, after the Boltzmann constant. It takes back more than the rise of the rest at first and less
+    // later, so the relation both rises and falls, and it never meets the required value.
+    const doc = constrained('V(in) + k', 0.1, {
+      equations: [{ name: 'k', expr: '-2*V(out) + 1.2*V(out)^2', unit: 'V' }],
     });
     const c = searchCause(runSheet(doc, table).items, 'V(out)');
     expect(c).toMatchObject({ kind: 'no-solution', data: { direction: { shown: true } } });
     if (c.kind === 'no-solution')
-      expect(c.data.direction?.shown && c.data.direction.atLow).not.toBe('falling');
+      expect(c.data.direction?.shown && c.data.direction.way).toBeUndefined();
     expect(expectStandard(c)).toEqual([
-      'V_GS of M1 200 mV / 447 mV −247 mV at V(out) = 0 V.',
+      'V_GS of M1 299 mV / 517 mV −219 mV at V(out) = 326 mV.',
       'No V(out) gives M1 the V_GS that it needs.',
     ]);
   });
@@ -245,25 +232,21 @@ describe('a relation with a peak', () => {
 });
 
 describe('a search that proves nothing', () => {
-  it('says where the relation can jump', () => {
-    const c = searchCause(
-      runSheet(constrained('V(in) + (V(out) > 0.4 ? 0 : 0.001)'), table).items,
-      'V(out)',
-    );
-    expect(c).toMatchObject({
-      kind: 'no-crossing',
-      data: { direction: { shown: false, reason: { kind: 'jump', form: '>' } } },
-    });
-    const line = 'V(in) + (V(out) > 0.4 ? 0 : 0.001)';
+  it('says where the relation jumps over the required value', () => {
+    const line = 'V(in) + (V(out) > 0.4 ? 0.3 : 0)';
+    const c = searchCause(runSheet(constrained(line, 1), table).items, 'V(out)');
+    expect(c).toMatchObject({ kind: 'no-crossing', data: { ended: { kind: 'step' } } });
+    expect(c).not.toHaveProperty('data.direction');
     expect(expectStandard(c)).toEqual([
-      `${line} 448 mV / 200 mV +248 mV at V(out) = 0 V.`,
-      `The tool found no V(out) that meets ${line} = 0.2 V.`,
+      `${line} 447 mV / 1 V −553 mV at V(out) = 0 V.`,
+      `The tool found no V(out) that meets ${line} = 1 V.`,
+      'The difference changes its sign at V(out) = 0.4 V without reaching zero.',
     ]);
   });
 
-  it('proves nothing inside a block with an open width, whose inputs its parent may still be finding', () => {
+  it('proves something of a block with all that its parent sets, and nothing where the parent can set another value', () => {
     // The follower of the tests above, with its gate at 0.2 V, as a block.
-    const inBlock = (sizes: object): SheetResult => {
+    const inBlock = (sizes: object, more: Partial<FileSheet> = {}): SheetResult => {
       const M1 = { ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, id: 2e-5, ...sizes };
       const M2 = { ...wired('M2', 'n', 'out vb gnd gnd'), L: 5e-7 };
       const ports = ['vdd', 'in', 'vb'];
@@ -272,7 +255,8 @@ describe('a search that proves nothing', () => {
         linesOfFile({
           formatVersion: 3,
           title: 'Parent',
-          imposed: { vdd: 0.9, in: 0.2, vb: 0.7 },
+          ...more,
+          imposed: { vdd: 0.9, in: 0.2, vb: 0.7, ...more.imposed },
           sheets: [
             { name: 's', sheet: { formatVersion: 3, title: 'Follower', ports, transistors } },
           ],
@@ -285,19 +269,26 @@ describe('a search that proves nothing', () => {
       const c = (r.items ?? []).find((i) => i.kind === 'search' && i.path[0] === 'f');
       return c?.status === 'failed' && c.cause;
     };
-    const open = inBlock({ gm_id: 10 });
-    expect(open.verdict?.verdict).toBe('undetermined');
-    expect(causeOf(open)).toMatchObject({
-      kind: 'no-crossing',
-      data: { direction: { shown: false, reason: { kind: 'block' } } },
-    });
-    // With known sizes, the currents of the whole circuit show it.
-    const sized = inBlock({ W: 1e-5 });
-    expect(sized.verdict?.verdict).toBe('no-operating-point');
-    expect(causeOf(sized)).toMatchObject({
-      kind: 'no-solution',
-      data: { direction: { shown: true } },
-    });
+    // The parent finds 0.2 V, and 0.8 V meets its relation too.
+    const found: Partial<FileSheet> = {
+      imposed: { in: 'V_in' },
+      params: [sought('V_in', 0.1, 0.4)],
+      required: { '(V_in - 0.2)*(V_in - 0.8)': 0 },
+    };
+    for (const sizes of [{ gm_id: 10 }, { W: 1e-5 }]) {
+      const typed = inBlock(sizes);
+      expect(typed.verdict?.verdict).toBe('no-operating-point');
+      expect(causeOf(typed)).toMatchObject({
+        kind: 'no-solution',
+        data: { direction: { shown: true } },
+      });
+      const open = inBlock(sizes, found);
+      expect(open.verdict?.verdict).toBe('undetermined');
+      expect(causeOf(open)).toMatchObject({
+        kind: 'no-crossing',
+        data: { direction: { shown: false, reason: { kind: 'earlier', name: 'V_in' } } },
+      });
+    }
   });
 
   it('proves nothing on a sheet that does not determine one design', () => {
@@ -347,10 +338,11 @@ describe('a search whose node can go beyond a table', () => {
 
 describe('the sentences of a proof', () => {
   it('say what the circuit or a table leaves open, to the message standard', () => {
-    const c = searchCause(
-      runSheet(constrained('V(out) + (V(out) > 0.4 ? 2 : 3)'), table).items,
-      'V(out)',
-    );
+    const open = constrained('V(in) + 0.2*(3 - k)', 0.6, {
+      params: [sought('k', 0.5, 1.5)],
+      required: { '(k - 1)*(k - 3)': 0 },
+    });
+    const c = searchCause(runSheet(open, table).items, 'V(out)');
     if (c.kind !== 'no-crossing') throw new Error('expected no crossing');
     const reasons: ProofReason[] = [
       ...(['below', 'above'] as const).flatMap((side): ProofReason[] => [
@@ -385,7 +377,7 @@ describe('the sentences of a proof', () => {
     const linesOf = (reason: ProofReason): readonly string[] =>
       expectStandard({ ...c, data: { ...c.data, direction: { shown: false, reason } } });
     // A gap in the proof that the designer can do nothing about gets no words.
-    const without = linesOf({ kind: 'near-zero', at: 0.9 });
+    const without = linesOf({ kind: 'circuit' });
     for (const reason of reasons) {
       const lines = linesOf(reason);
       expect(lines, reason.kind).not.toEqual(without);
@@ -395,17 +387,17 @@ describe('the sentences of a proof', () => {
 
   it('says that a relation both of whose sides move is never met', () => {
     for (const [left, right, numbers] of [
-      ['V(in)', '3 - 0.5*V(out)', '1.54 V / 2.55 V −1.01 V'],
-      ['V(out)', '5 - 2*V(out) - M1.vgs', '900 mV / 1.45 V −552 mV'],
+      ['V(in)', '0.2 - 0.1*V(out)', '447 mV / 200 mV +247 mV'],
+      ['V(out)', '-0.1*V(in)', '0 V / −44.7 mV +45 mV'],
     ]) {
       const c = searchCause(runSheet(constrained(left, right), table).items, 'V(out)');
       expect(c).toMatchObject({
         kind: 'no-solution',
-        data: { direction: { shown: true, atLow: 'rising', atHigh: 'rising' } },
+        data: { direction: { shown: true, way: 'rising' } },
       });
       expect(expectStandard(c)).toEqual([
-        `${left} ${numbers} at V(out) = 900 mV.`,
-        `A lower V(out) takes ${left} further from ${right}, so no value fits.`,
+        `${left} ${numbers} at V(out) = 0 V.`,
+        `A higher V(out) takes ${left} further from ${right}, so no value fits.`,
       ]);
     }
   });
@@ -442,7 +434,7 @@ describe('a proof that rests on another value found first', () => {
     const c = searchCause(r.items, 'V(s)');
     expect(c).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { shown: true, atLow: 'falling', atHigh: 'falling' } },
+      data: { direction: { shown: true, way: 'falling' } },
     });
     expect(r.verdict?.verdict).toBe('no-operating-point');
     expectStandard(c);

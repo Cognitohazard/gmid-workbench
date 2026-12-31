@@ -265,7 +265,7 @@ test('where voltages are not found together, the reason offers to ignore drain e
     /^\s*With drain effects ignored, they no longer depend on each other\.\s+Ignore drain effects\s*$/,
   );
   // The line before it names them.
-  await expect(why).toContainText('V(tail), V(foldr) and V(fold)');
+  await expect(why).toContainText('V(tail), V(fold) and V(foldr)');
   await offer.getByRole('button').click();
   const section = sp.locator('[data-simplified-circuit]');
   await expect(section).toBeInViewport();
@@ -285,11 +285,11 @@ test('voltages that are not found together say why in the verdict line, and ther
 }) => {
   const { sp, reason, why } = await unsettled(page);
   await expect(reason.locator('.slead')).toHaveText(
-    /^Undetermined at tt · no value found for V\(tail\) · V\(foldr\) · V\(fold\)\s*! 3 warnings\s*$/,
+    /^Undetermined at tt · no value found for V\(tail\) · V\(fold\) · V\(foldr\)\s*! 3 warnings\s*$/,
   );
   // What stopped the search is the detail, behind "why".
   await expect(why).toContainText(
-    "The tool can't search for V(tail), V(foldr) and V(fold) together.",
+    "The tool can't search for V(tail), V(fold) and V(foldr) together.",
   );
   await expect(why).toContainText(/It can't calculate noise_rms\(.*\) over a range of values\./);
 

@@ -3,9 +3,7 @@
 
 import type { Range } from './span';
 import type { ErrorSource, ReadBetween, TableErrorGap } from './tableshift';
-import type { StretchReason } from './stretches';
 import type { AgainstPath, Region, SetsGate, SourceRead } from './types';
-import type { PastEnd } from './tablespan';
 
 /** That the error of the table leaves a proof open. */
 export type TableErrorReason = Extract<ProofReason, { kind: 'table-error' }>;
@@ -28,9 +26,14 @@ export type ProofGap =
 
 /** Why a search is not a proof. Each carries what a sentence about it needs. */
 export type ProofReason =
-  | StretchReason
-  /** The relation has a root in the part `at` of the range. */
-  | { readonly kind: 'root'; readonly at: Range }
+  /** A transistor `device` goes past the range `held` that its table has on `axis`. */
+  | {
+      readonly kind: 'table-reach';
+      readonly device: string;
+      readonly axis: string;
+      readonly asked: Range;
+      readonly held: Range;
+    }
   /** Nothing shows how the relation moves with the unknown. */
   | { readonly kind: 'circuit' }
   /** The circuit does not keep the node `wire` within the range that was searched on one side of it, so the
@@ -68,9 +71,7 @@ export type ProofReason =
   | { readonly kind: 'group'; readonly members: readonly string[] }
   /** The relation reads `name`, an unknown found earlier whose root is not shown to be the only
    *  one in its own range. */
-  | { readonly kind: 'earlier'; readonly name: string }
-  /** The search is of a block's param, and what its parent sets for the block may still be moving. */
-  | { readonly kind: 'block' };
+  | { readonly kind: 'earlier'; readonly name: string };
 
 /** A part of a range that a proof leaves out, because a transistor is outside its region there. */
 export interface LeftOut {
@@ -82,18 +83,33 @@ export interface LeftOut {
   readonly conducts?: number;
 }
 
+/** The transistors whose W a search finds together with its unknowns, and the range [m] that each W has there. */
+export interface SearchedWidths {
+  readonly devices: readonly string[];
+  readonly range: Range;
+}
+
+/** That a transistor goes past an end of its table in the range of a proof. */
+export interface PastEnd {
+  readonly device: string;
+  readonly axis: 'vgs' | 'vsb';
+  readonly end: number;
+  readonly side: 'below' | 'above';
+}
+
 /** Whether a search that found no crossing proves that its relation has no root in its range. */
 export type ProofDirection =
   | {
       readonly shown: true;
-      /** Which way the relation moves beside each end of the range, where this is shown. */
-      readonly atLow?: 'rising' | 'falling';
-      readonly atHigh?: 'rising' | 'falling';
+      /** Which way the relation moves with the unknown, where it moves one way over the whole range. */
+      readonly way?: 'rising' | 'falling';
       /** Each part of the range where a transistor is outside its region, with that transistor. */
       readonly outside?: readonly LeftOut[];
-      /** The transistors that go past an end of their table, where the proof takes the current or V_GS from its
+      /** The transistors that go past an end of their table, where the proof takes their current or their V_GS from the
        *  value at the end. */
       readonly past?: readonly PastEnd[];
+      /** The transistors whose W is found with the unknown, and the range that it was searched in. */
+      readonly widths?: SearchedWidths;
       /** The sheet also declares a simplification, and this proof is about its full circuit. */
       readonly fullCircuit?: true;
       /** Where most of the error of the tables comes from, where a transistor behind the proof is read between

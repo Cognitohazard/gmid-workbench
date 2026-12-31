@@ -107,6 +107,15 @@ const fallPastEnd = ({ table }: SwitchAt, { weak, next, conductance }: GateSweep
     ? Math.max(0, SLOPE_PAST_END * Math.log(conductance(next) / conductance(weak)))
     : 0;
 
+/** A current in weak inversion falls as V_GS goes further past the end of the table. The factor leaves room for the
+ *  error of the last stored current. */
+const MOST_PAST_WEAK_END = 2;
+
+/** The largest current of a transistor past the end of the sweep of V_GS where the current is smallest, as a multiple of
+ *  its value there. Infinite where the table says nothing of it. */
+export const mostPastWeakEnd = (table: DeviceTable): number =>
+  endsInWeakInversion(table) ? MOST_PAST_WEAK_END : Infinity;
+
 /** The largest part of the current at the end of its table that a switch can have, at a V_GS as the table writes
  *  it. It is 1 inside the table. */
 export function mostPastEnd(of: SwitchAt): (vgs: number) => number {

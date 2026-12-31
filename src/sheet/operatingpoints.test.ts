@@ -5,14 +5,7 @@ import { generateDemoDevice, signedMirrorDemo, withColumns, withoutColumns } fro
 import { generateEkvDevice } from '../demo/ekv';
 import { ekvTable, ekvTablesFrom0V6 } from '../demo/ekv.fixtures';
 import { openCircuit, withSearches, type Circuit } from './circuit';
-import {
-  describe as textOf,
-  lineText,
-  findingsOf,
-  nearProofLine,
-  noPointLine,
-  textOf as reasonOf,
-} from './describe';
+import { describe as textOf, lineText, findingsOf, nearProofLine, noPointLine } from './describe';
 import { evaluateSheet, type EvaluateOptions } from './eval';
 import { runSheet } from './index';
 import { listedReports, runVerdict } from './items';
@@ -151,7 +144,7 @@ describe('the operating points of a circuit with typed sizes', () => {
     expect(evaluateSheet(linesOf(file), n, byName).values['V(a)']).toBeCloseTo(0.3123, 3);
   });
 
-  it('are left to the searches where not every range could be tried', () => {
+  it('are not listed where not every range could be tried', () => {
     // The current is the same at each V_DS, so each output voltage holds the balance of the two transistors.
     const demo = generateDemoDevice({ vds: { min: 0, max: 1.8, step: 0.05 } });
     const { shape } = demo.grid;
@@ -175,35 +168,20 @@ describe('the operating points of a circuit with typed sizes', () => {
     const asked = { doc, table, resolveDevice: byItsName };
     const circuit = openCircuit({ ...asked, doc: withSearches(asked) });
     const found = sizedVoltages(circuit, ['V(out)']);
-    // No voltage is the only one, so none is taken. The search then finds one, and the result says it.
+    // No voltage is the only one, so none is taken.
     expect(found).toMatchObject({ isAll: false, points: [] });
-    const { values, warnings } = evaluateSheet(doc, table, byItsName);
-    expect(values['V(out)']).toBeDefined();
-    expect(warnings).toContainEqual({
-      rule: 'sheet-operating-points',
-      severity: 'info',
-      message: 'Not every value of V(out) was tried. Another operating point is possible.',
+    const { values, verdict } = evaluateSheet(doc, table, byItsName);
+    expect(values['V(out)']).toBeUndefined();
+    expect(verdict).toMatchObject({
+      verdict: 'undetermined',
+      failed: [{ name: 'V(out)', cause: { kind: 'limit' } }],
     });
-    // A voltage that was not tried can meet a requirement that the found one misses.
-    const required = (lhs: string, rhs: number) => {
-      const checks = [{ id: 'c', kind: 'critical' as const, lhs, op: '>=' as const, rhs }];
-      return evaluateSheet(linesOf({ ...inverter, checks }), table, byItsName);
-    };
-    expect(required('V(out)', values['V(out)'] - 1e-3).designPoint!.verdict).toBe('compliant');
-    const open = required('V(out)', 1);
-    expect(open.designPoint!.verdict).toBe('undetermined');
-    // The numbers are those of the closest point that was found.
-    expect(open.values['V(out)']).toBeGreaterThanOrEqual(values['V(out)']);
-    expect(open.values['M1__gm']).toBeDefined();
-    expect(open.nodes!.state).toBe('checked-clean');
-    expect(lineText(noPointLine(open.designPoint!)!)).toBe('another operating point is possible');
-    const [reason] = open.designPoint!.failed;
-    expect(reasonOf(reason.cause, reason).body.map(lineText)).toEqual([
-      'The tool found one operating point, and it misses a requirement or a typed range.',
-      'Not every value of V(out) was tried. Another operating point is possible.',
-    ]);
-    // It changes nothing that this requirement reads.
-    expect(required('V(in)', 1).designPoint!.verdict).toBe('non-compliant');
+    // The voltage changes nothing that this requirement reads.
+    const checks = [
+      { id: 'c', kind: 'critical' as const, lhs: 'V(in)', op: '>=' as const, rhs: 1 },
+    ];
+    const missed = evaluateSheet(linesOf({ ...inverter, checks }), table, byItsName);
+    expect(missed.designPoint!.verdict).toBe('non-compliant');
   });
 
   describe('of which another one can meet what the found one misses', () => {
@@ -1179,7 +1157,7 @@ describe('a circuit without an operating point', () => {
     expect(failed.map(({ name, cause }) => [name, cause.kind])).toEqual([['V(x)', 'no-solution']]);
     expect(verdict).toBe('non-compliant');
     expect(line).toBe('no V(vb) gives V(out) = 0.2 V');
-    expect(texts[0]).toContain('No V(x) balances the currents of I1 and M0.');
+    expect(texts[0]).toContain('A lower V(x) takes the currents further from balance');
     expect(at(2e-4, 0.9).verdict).toBe('compliant');
     // M0 can't carry this current at any output voltage.
     const none = at(3e-3, 0.9);

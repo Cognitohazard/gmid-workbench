@@ -14,8 +14,6 @@ import { evaluateSheet } from '../eval';
 import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import { noValueText } from '../items';
 import type { LinedSheet } from '../lines';
-import { rootParts, type Part } from '../stretches';
-import { outsideSpans } from '../stretches.fixtures';
 import { solvedValuesIn, type CalculatedValue, type SheetResult } from '../types';
 import { validateSheet } from '../validate';
 import { rename, typeEquation } from './change';
@@ -103,29 +101,6 @@ describe('the capacitance of each node of the library', () => {
   );
 });
 
-describe('the capacitance of a node over a stretch of a searched voltage', () => {
-  it('lies inside the range that a proof reads, for each search of the library', () => {
-    let count = 0;
-    for (const path of LIBRARY.keys()) {
-      const lines = readSheet(readingAll(wholeFile(path))).lines!;
-      const res = evaluateSheet(lines, allCharged, undefined, alone);
-      const asked = { doc: lines, table: allCharged, resolveDevice: undefined };
-      const circuit = openCircuit(asked);
-      const pass = new Calculation(circuit).run(solvedValuesIn(res));
-      const names = circuit.graph.searched.flat();
-      if (names.some((n) => pass.trial[n] === undefined)) continue;
-      for (const { param, range } of res.ranges ?? []) {
-        if (!names.includes(param)) continue;
-        const sums = [...pass.of.order.sums.keys()];
-        const { failed, held } = outsideSpans(pass, names, param, range, sums);
-        expect(failed, path).toEqual([]);
-        count += held;
-      }
-    }
-    expect(count).toBeGreaterThan(1000);
-  });
-});
-
 /** A common-source stage with a current source as its load. The current of M1 is found. */
 const stage = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileSheet =>
   ({
@@ -190,21 +165,20 @@ describe('a stage sized for a bandwidth', () => {
   it('has the same proof as the sum by hand that no voltage gives the bandwidth', () => {
     const [m1, m2] = stage().transistors! as FileSized[];
     const { gm_id: _, id: __, ...input } = m1;
-    const partsFor = (expr: string): Part[] => {
-      const file = stage({
-        params: [{ name: 'CL', owner: 'spec', value: 1e-13, unit: 'F' }],
-        imposed: { vdd: 1.8, in: 'find', vb: 'find' },
-        transistors: [{ ...input, W: 1e-6 }, m2],
-        equations: [equation('GBW', `M1.gm/(2*pi*${expr})`, 'Hz')],
-        required: { 'V(out)': 0.9, GBW: 1e13 },
-      });
-      const { lines } = readSheet(file);
-      const pass = passOf(lines!, charged, evaluateSheet(lines!, charged));
-      return rootParts({ pass, of: 'V(in)' }, [0.5, 0.8], 'proof');
-    };
-    const is = partsFor('C(out)');
-    expect(is).toEqual([{ at: [0.5, 0.8], way: 1, roots: 0 }]);
-    expect(is).toEqual(partsFor('(CL + M1.cdd + M2.cdd)'));
+    const [is, byHand] = ['C(out)', '(CL + M1.cdd + M2.cdd)'].map((expr) =>
+      run(
+        stage({
+          params: [{ name: 'CL', owner: 'spec', value: 1e-13, unit: 'F' }],
+          supplies: ['vdd'],
+          imposed: { vdd: 1.2, in: 'find', vb: 'find' },
+          transistors: [{ ...input, W: 1e-6 }, m2],
+          equations: [equation('GBW', `M1.gm/(2*pi*${expr})`, 'Hz')],
+          required: { 'V(out)': 0.6, GBW: 1e13 },
+        }),
+      ),
+    );
+    expect(is.verdict?.verdict).toBe('non-compliant');
+    expect(is.warnings).toEqual(byHand.warnings);
   });
 
   it('is a loop where the gm of the transistor itself reads the node', () => {

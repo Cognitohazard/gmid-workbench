@@ -72,13 +72,13 @@ describe('the hints about a node that only output resistances hold', () => {
   it('say nothing of a latch that is in its other state at the other condition', () => {
     const inverter = (n: string, p: string, on: string, W: string) => [
       { ...wired(n, 'n', `${on} gnd gnd`), L: 5e-7, W, region: 'none' },
-      { ...wired(p, 'p', `${on} vdd vdd`), L: 5e-7, W: 2e-6, region: 'none' },
+      { ...wired(p, 'p', `${on} vdd vdd`), L: 5e-7, W: 2e-3, region: 'none' },
     ];
     const latch = linesOfFile({
       formatVersion: 3,
       title: 'Latch',
-      // A width of 48 m has V(a) at 0.9 V too, with V(b) at 0 V.
-      params: [sought('Wn', 1e-10, 1e-6, 'm')],
+      // A width of 48 km has V(a) at 0.9 V too, with V(b) at 0 V.
+      params: [sought('Wn', 1e-7, 1e-3, 'm')],
       imposed: { vdd: 1.2 },
       transistors: [...inverter('M1', 'M3', 'a b', 'Wn'), ...inverter('M2', 'M4', 'b a', 'M1.W')],
       required: { 'V(a)': 0.9 },

@@ -12,6 +12,7 @@ import {
   wholeFile,
 } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
+import { wired } from './file/circuits.fixtures';
 import { linesOfFile, sought } from './file/file.fixtures';
 import type { FileSized } from './file';
 import type { LinedSheet } from './lines';
@@ -133,11 +134,11 @@ describe('evaluating under settings', () => {
   });
 
   it('lands a solved param within the looser tolerance it is given, not on the same value', () => {
-    const doc = sheet('otas/folded-cascode-ota.json');
+    const doc = sheet('applications/sc-settling-to-ota-spec.json');
     const tight = runSheet(doc, table);
     const loose = runSheet(doc, table, undefined, with_({ solveTolRel: 1e-3 }));
-    const [min, max] = tight.ranges!.find((r) => r.param === 'V(tail)')!.range!;
-    const at = [loose, tight].map((r) => r.values['V(tail)']);
+    const [min, max] = tight.ranges!.find((r) => r.param === 'beta')!.range!;
+    const at = [loose, tight].map((r) => r.values.beta);
     expect(at[0]).not.toBe(at[1]);
     // Both land within their tolerance of the root, so they agree to the looser one (with the
     // relation's slope, a few times it).
@@ -160,11 +161,19 @@ describe('evaluating under settings', () => {
   });
 
   it('reads the tolerance of a current balance from the settings', () => {
-    // A current-balance tolerance of zero raises the rounding residual the 0.1 % default leaves
-    // in the data unraised.
-    const comparator = sheet('applications/preamp-latch-comparator.json');
+    // The two currents differ by 0.05 %, and the default tolerance is 0.1 %.
+    const stage = linesOfFile({
+      formatVersion: 3,
+      title: 'Stage',
+      ports: ['in', 'bias', 'out', 'vdd'],
+      imposed: { vdd: 1.8, out: 0.9, in: 'find', bias: 'find' },
+      transistors: [
+        { ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, gm_id: 12, id: 1e-5 },
+        { ...wired('M2', 'n', 'vdd bias out gnd'), L: 5e-7, gm_id: 12, id: 1.0005e-5 },
+      ],
+    });
     const balance = (s?: Partial<Settings>): number =>
-      runSheet(comparator, table, undefined, s ? with_(s) : {}).warnings.filter((w) =>
+      runSheet(stage, table, undefined, s ? with_(s) : {}).warnings.filter((w) =>
         /do not balance/.test(w.message),
       ).length;
     expect(balance()).toBe(0);

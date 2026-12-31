@@ -137,6 +137,7 @@ import type {
   ProofDirection,
   ProofGap,
   ProofReason,
+  SearchedWidths,
   TableErrorReason,
   TurnedDevice,
 } from './proof';
@@ -1485,10 +1486,8 @@ function beyondOf(d: SearchData & NoSolutionRead, law: Law): 'below' | 'above' |
     return undefined;
   const best = closestPoint(law, d);
   const isTooMuch = best.lhs > best.rhs;
-  if (best === d.ends[0] && p.atLow === (isTooMuch ? 'rising' : 'falling')) return 'below';
-  return best === d.ends[1] && p.atHigh === (isTooMuch ? 'falling' : 'rising')
-    ? 'above'
-    : undefined;
+  if (best === d.ends[0] && p.way === (isTooMuch ? 'rising' : 'falling')) return 'below';
+  return best === d.ends[1] && p.way === (isTooMuch ? 'falling' : 'rising') ? 'above' : undefined;
 }
 
 /** The parts of the range that a proof leaves out, because a transistor is outside its region there. */
@@ -1775,11 +1774,19 @@ function rangeRow(d: SearchData): WhyRow {
     : { name: t`${U} searched`, words: t`its typed range`, value };
 }
 
+/** The range that each W was searched in with the voltages. */
+const widthRows = ({ devices, range }: SearchedWidths = { devices: [], range: [0, 0] }): WhyRow[] =>
+  devices.map((device) => ({
+    name: t`W of ${partLink(device)} searched`,
+    value: toText(...range, 'm'),
+  }));
+
 /** What a proof leaves out or takes from the end of a table. */
 const provedRows = (
   d: SearchData & NoSolutionRead,
-  { past = [] }: Extract<ProofDirection, { shown: true }>,
+  { past = [], widths }: Extract<ProofDirection, { shown: true }>,
 ): WhyRow[] => [
+  ...widthRows(widths),
   ...leftOut(d).map(({ device, region = 'saturation', at: [from, to] }) => ({
     name: t`${partLink(device)} is out of ${region}`,
     words: t`with ${unknownName(d)} from`,
@@ -2159,10 +2166,7 @@ function noPointWhy(d: NoPointData): Why {
         name: t`${unknownName(m)} searched`,
         value: toText(from, to, unit),
       })),
-      ...(widths?.devices ?? []).map((device) => ({
-        name: t`W of ${partLink(device)} searched`,
-        value: toText(...widths!.range, 'm'),
-      })),
+      ...widthRows(widths),
       ...(othersFound ? [{ name: t`the other nodes`, value: 'found' }] : []),
     ],
     ...(notes.length ? { notes } : {}),
@@ -2198,14 +2202,15 @@ export function nearestLines({ path, name, unit, value = NaN, ...of }: HeldValue
 export const besideText = ({ path, name, unit, value = NaN, nearest }: HeldValue): Line =>
   t`${unknownName({ path, unknown: name })} = ${apartText(nearest ?? value, value, unit)}`;
 
-/** That a circuit can have another operating point, because not every one of these voltages was tried. */
+/** That a circuit can have another operating point, or a sheet another design, because not every one of these values
+ *  was tried. */
 export const untriedLine = (
   names: readonly Pick<SearchData, 'path' | 'unknown'>[],
-  outside?: OutsideTable,
+  { outside, isOfSizes }: Pick<SeveralPointsData, 'outside' | 'isOfSizes'>,
 ): Line =>
   outside
     ? t`Another operating point is possible where ${outsideName(outside)} is ${beyondEnd(outside)}, outside its table.`
-    : t`Not every value of ${andLines(names.map(unknownName))} was tried. Another operating point is possible.`;
+    : t`Not every value of ${andLines(names.map(unknownName))} was tried. Another ${isOfSizes ? 'design' : 'operating point'} is possible.`;
 
 /** How many of the values that are found together a text names. */
 const MOST_TOGETHER = 4;
@@ -2232,7 +2237,7 @@ export const leftClause = ({ passing }: Pick<SeveralPointsData, 'passing'>): Lin
 /** How many operating points a circuit has, and why none of them is taken. */
 const severalPointsClause = (d: Omit<SeveralPointsData, 'members'>): Line =>
   d.points === 1
-    ? t`another operating point is possible`
+    ? t`another ${d.isOfSizes ? 'design' : 'operating point'} is possible`
     : t`${String(d.points)} operating points${notTakenClause(d)}`;
 
 /** What another operating point misses by less than the error of the tables. */
@@ -2268,6 +2273,11 @@ const severalPointsText = (d: SeveralPointsData): Line[] => {
   const at =
     onlyAt === undefined ? [] : t`, at ${unknownName(members[0])} = ${quantityText(onlyAt, 'V')}`;
   if (!d.untried) return [t`The circuit has ${severalPointsClause(d)}${at}.`];
+  if (d.isOfSizes)
+    return [
+      t`The design that the tool found misses a requirement or a typed range.`,
+      untriedLine(d.untried, d),
+    ];
   const found =
     d.points === 1
       ? t`one operating point, and ${d.isLeft ? 'the circuit can leave it' : 'it misses a requirement or a typed range'}`
@@ -2276,7 +2286,7 @@ const severalPointsText = (d: SeveralPointsData): Line[] => {
         : d.isLeft
           ? t`${String(d.points)} operating points. Only one of them ${leftClause(d)}`
           : t`${String(d.points)} operating points, and none of them passes`;
-  return [t`The tool found ${found}.`, untriedLine(d.untried, d.outside)];
+  return [t`The tool found ${found}.`, untriedLine(d.untried, d)];
 };
 
 /** Why none of several operating points is taken, as the end of a sentence. */
@@ -2508,6 +2518,7 @@ function limitText(d: LimitData, ref?: ItemRef): Line[] {
   const m = d.members[0];
   if (d.limit === 'ranges' || d.limit === 'statement' || d.limit === 'landing') {
     const all = andLines(shortened(d.members.map(unknownName)));
+    const how = d.members.length > 1 ? ' together' : '';
     const valuesAt = (at: readonly number[]): Line =>
       andLines(
         shortened(d.members.map((u, i) => t`${unknownName(u)} = ${quantityText(at[i], u.unit)}`)),
@@ -2518,13 +2529,13 @@ function limitText(d: LimitData, ref?: ItemRef): Line[] {
     return [
       ...(d.at
         ? [
-            t`The search found ${valuesAt(d.at)} together.`,
+            t`The search found ${valuesAt(d.at)}${how}.`,
             t`The sheet can't be calculated at these values.`,
           ]
         : d.limit === 'ranges'
-          ? [t`The search for ${all} together reached its limit before it had tried every value.`]
+          ? [t`The search for ${all}${how} reached its limit before it had tried every value.`]
           : [
-              t`The tool can't search for ${all} together.`,
+              t`The tool can't search for ${all}${how}.`,
               ...(d.expr === undefined
                 ? []
                 : [t`It can't calculate ${nm(d.expr)} over a range of values.`]),

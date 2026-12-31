@@ -30,7 +30,7 @@ import {
 } from './relations';
 import { helpsBalance, partOf } from './helps';
 import { acrossSource } from './requirements';
-import { sourceRange } from './sources';
+import { sourceRange, valueOfComponent } from './sources';
 import { inputLimits, type InputEnd } from './supplies';
 import type { ClosestBalance } from './proof';
 import type { OpenLoop } from './states';
@@ -322,12 +322,8 @@ function statedIn(circuit: Circuit): StatedCircuit {
     }),
   );
   /** The value of a component, where it is a number. */
-  const valueOf = (e: FlatElement): number | undefined => {
-    if (e.element.kind === 'I') return currentOf(e);
-    const expr = String(e.element.value);
-    const { binds } = tree.reads(expr, e.sheet.statedAt.path);
-    return constantOf(said({ expr, binds }));
-  };
+  const valueOf = (e: FlatElement): number | undefined =>
+    e.element.kind === 'I' ? currentOf(e) : valueOfComponent(circuit, e, numberOf);
   const isSized = !unsized.size && flat.elements.every((e) => valueOf(e) !== undefined);
   const isSizedByRequired: StatedCircuit['isSizedByRequired'] = (entries) => {
     if (isSized || !entries.length) return false;

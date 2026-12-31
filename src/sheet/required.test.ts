@@ -471,14 +471,14 @@ describe('the voltages that a proof goes through', () => {
   });
 });
 
-describe('what the question does not decide', () => {
-  it('is a required gm that no voltage gives, where one voltage is searched by itself', () => {
+describe('a circuit with one voltage to find', () => {
+  it('is non-compliant where no voltage gives the required gm', () => {
     const { verdict } = run({
       imposed: { vdd: 1.8, in: 'find' },
       transistors: [sized('M1', 'n', 'out in gnd gnd', 5e-6)],
       elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 1e4 }],
       required: { 'M1.gm': 0.1 },
     });
-    expect(verdict).toBe('undetermined');
+    expect(verdict).toBe('non-compliant');
   });
 });

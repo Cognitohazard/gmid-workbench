@@ -406,6 +406,35 @@ export class LengthTable {
     return this.whole.#tree('gm/id')?.levels.at(-1)!.high[0] ?? Infinity;
   }
 
+  /** The least and the greatest gm/ID over some ranges of V_SB and V_GS as V_DS goes to zero. The current is then V_DS
+   *  times the conductance of the channel, so gm/ID is the slope along V_GS of the logarithm of the gds that the table has
+   *  at 0 V. The slope over each step of V_GS lies between those of the steps beside it, so these count too. Undefined where the
+   *  table has no such gds. */
+  gmIdWithoutVds(v: Volts3): Range | undefined {
+    const { axes, whole } = this;
+    if (this !== whole) return whole.gmIdWithoutVds(v);
+    const [D, B, G] = axes;
+    if (D.values[0] !== 0 || !this.#table.grid.quantities.has('gds')) return undefined;
+    const around = ({ values, stored }: Volts, lo: number, hi: number, by: number): number[] => {
+      const places = [...stored.keys()];
+      const first = places.filter((k) => values[stored[k]] <= lo).length - 1 - by;
+      const last = places.filter((k) => values[stored[k]] < hi).length + by;
+      return places.filter((k) => k >= first && k <= last);
+    };
+    const gates = around(G, v[4], v[5], 1);
+    let [low, high] = [Infinity, -Infinity];
+    for (const j of around(B, v[2], v[3], 0))
+      for (const [i, k] of gates.entries()) {
+        if (!i) continue;
+        const [a, b] = [k - 1, k];
+        const rise = Math.log(this.#stored('gds', 0, j, b) / this.#stored('gds', 0, j, a));
+        const slope = rise / (G.values[G.stored[b]] - G.values[G.stored[a]]);
+        if (!Number.isFinite(slope)) return undefined;
+        [low, high] = [Math.min(low, slope), Math.max(high, slope)];
+      }
+    return low <= high ? [low, high] : undefined;
+  }
+
   /** The bounds of a column that the stored points around some ranges give. */
   #overWhole(name: string, v: Volts3): Sloping {
     const out = sloping();

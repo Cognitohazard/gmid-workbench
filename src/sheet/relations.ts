@@ -352,6 +352,21 @@ export class Relations {
     return { reads: [id, ...reads], form: sum, said: [said], gives: [id] };
   }
 
+  /** The laws of the circuit where each transistor of `drains`, by its path, is read at a V_DS that is not that of its
+   *  nodes: at the typed one, or else at its V_GS. */
+  lawsAt(drains: ReadonlyMap<string, Pick<Said, 'expr' | 'at'> | undefined>): readonly Relation[] {
+    if (!drains.size) return this.laws;
+    return this.laws.map((law): Relation => {
+      const [, path] = /^w:d:(.*?)vds$/.exec(law.id) ?? [];
+      if (path === undefined || !drains.has(path)) return law;
+      const [vds, vgs] = ['vds', 'vgs'].map((q) => `d:${path}${q}`);
+      const typed = drains.get(path);
+      return typed
+        ? { id: law.id, ...this.is(vds, typed.expr, typed.at) }
+        : { id: law.id, reads: [vds, vgs], form: add(atomPoly(vds), atomPoly(vgs), -1) };
+    });
+  }
+
   /** The relation that two expressions are equal. */
   private equal(left: string, right: string, path: string): Omit<Relation, 'id'> {
     const [a, b] = [left, right].map((x) => this.read(x, path));

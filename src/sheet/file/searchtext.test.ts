@@ -68,7 +68,7 @@ describe('the reason for a value that is not found', () => {
     const low = { vdd: 0.9, inp: 0.45, inn: 0.45, vb: 'find' };
     expect(reasonOf(run(ota({ imposed: low })))).toEqual([
       'V_GS of M1 450 mV / 517 mV −67 mV at V(tail) = 0 V.',
-      'M1 leaves saturation above V(tail) = 279 mV, and no lower V(tail) fits.',
+      'A higher V(tail) leaves less V_GS for M1, so no value fits.',
       'Raise V(inp) or gm/ID of M1.',
     ]);
   });
@@ -121,8 +121,7 @@ describe('the reason for a value that is not found', () => {
     // Three ports are on the node of the gate, and the reason names the one that the gate is on.
     expect(reasonOf(res)).toEqual([
       'V_GS of M1 450 mV / 517 mV −67 mV at V(tail) = 0 V.',
-      'The tool found no V(tail) that gives M1 the V_GS that it needs.',
-      expect.stringMatching(/, V_DS of M1 is below 0 V, and its table /) as string,
+      'A higher V(tail) leaves less V_GS for M1, so no value fits.',
     ]);
     const { ports: _ports, imposed: _imposed, ...stage } = loaded(0.45, 1e-3);
     const lines = reasonOf(

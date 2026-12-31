@@ -9,6 +9,7 @@ import { numbersOf } from '../grid/column';
 import { fixTable } from '../series';
 import { lineText, verdictReason } from './describe';
 import { evaluateSheet } from './eval';
+import { runSheet } from './index';
 import { linesOfFile } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { linesWithLibrary, table, wholeFile } from './library.fixtures';
@@ -204,10 +205,15 @@ describe('a gm that no width can give', () => {
   });
 
   it('proves nothing where the table does not show its error', () => {
-    // With this table, only a V_DS below its first one is left.
-    const lines = linesOfFile({ formatVersion: 3, title: 't', ...threeInSeries(2e-2) });
-    const { verdict, warnings } = evaluateSheet(lines, withStep(0.1));
+    // With this table, only a V_DS below its first one is left. Its gm/ID there still limits the gm.
+    const at = (gm: number) =>
+      evaluateSheet(
+        linesOfFile({ formatVersion: 3, title: 't', ...threeInSeries(gm) }),
+        withStep(0.1),
+      );
+    const { verdict, warnings } = at(9e-3);
     expect(verdict?.verdict).toBe('undetermined');
+    expect(at(2e-2).verdict?.verdict).toBe('no-operating-point');
     expect(warnings.map(({ message }) => message).join()).toContain(
       'is read below the first stored drain-source voltage of',
     );
@@ -655,4 +661,29 @@ describe('a ratio and a gm or a gds of a transistor with a current source', () =
     expect(values.M1__id / id).toBeCloseTo(1, 6);
     for (const q of pair) expect(values[`M1__${q}`] / has[q]).toBeCloseTo(1, 6);
   });
+});
+
+describe('values of which the search can not try each one', () => {
+  // The gm of the tail transistor hardly moves with the gm/ID of the bias, so nearly the same gm comes back at others.
+  it('come from the typed range of a gm/ID that follows from them, and leave a miss undetermined', () => {
+    const { params, ...file } = wholeFile('otas/telescopic-cascode-ota');
+    const typed = runSheet(linesWithLibrary({ ...file, params }), table);
+    const range = { min: 15, max: 18 };
+    const r = runSheet(
+      linesWithLibrary({
+        ...file,
+        params: params!.map((q) =>
+          q.name === 'gm_id_cbn' ? { ...q, value: 'find', range } : q,
+        ) as FileParam[],
+        required: { ...file.required, 'tail.gm': typed.values.tail__gm },
+      }),
+      table,
+    );
+    expect(r.values.gm_id_cbn).toBeGreaterThan(range.min);
+    expect(r.values.gm_id_cbn).toBeLessThan(range.max);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(verdictReason(r.verdict!, r.items).map(lineText)).toContain(
+      'Not every value of V(ar), V(a) and gm_id_cbn was tried. Another design is possible.',
+    );
+  }, 30_000);
 });

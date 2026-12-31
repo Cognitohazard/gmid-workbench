@@ -8,10 +8,11 @@ import { parse, type ExprNode } from '../expr';
 import { givesWidth } from '../lookup';
 import { BASE_KEYS, columnRead } from '../namespace';
 import type { DeviceTable } from '../types';
-import { currentLimits, currentOver, readAs, waysOf } from './currentspan';
+import { currentLimits, currentOver, EDGE, firstVdsOf, readAs, waysOf } from './currentspan';
 import type { Limits } from './cut';
 import { add, scale, type Poly } from './linear';
 import type { TransistorLine } from './lines';
+import { mostPastWeakEnd } from './off';
 import {
   hull,
   magnitude,
@@ -38,10 +39,10 @@ export interface ProofReading {
  *  as fast as the density of carriers over a barrier. A device whose table goes above this has another current too, for
  *  example the one that a floating body switches on, and then nothing limits it. Nor does anything where the table states
  *  no temperature. */
-const mostGmId = ({ table: { meta }, at }: Device): number => {
+const mostGmId = ({ table: { meta } }: Device, inTable: number): number => {
   if (meta.temp === undefined || meta.filled?.includes('temp')) return Infinity;
   const most = 1 / thermalScalars(meta.temp).UT;
-  return at.mostGmId <= most ? most : Infinity;
+  return inTable <= most ? most : Infinity;
 };
 
 /** The voltages at which a table is read. */
@@ -240,6 +241,20 @@ function eitherWay(
 function inOrder(out: Limits): void {
   if (out.low > out.high && Number.isFinite(out.low)) [out.low, out.high] = [out.high, out.low];
 }
+
+/** The slopes of the current along the voltages of a transistor. */
+const CONDUCTANCES: ReadonlySet<string> = new Set(['gm', 'gds', 'gmb']);
+const ANY: Range = [-Infinity, Infinity];
+/** What a conductance or V_DSAT can be past the last stored V_SB, as a multiple of its value there. Both mostly fall. In
+ *  strong inversion, more V_SB makes the vertical field smaller and the mobility larger, so gm can rise by some per
+ *  cent, and so can V_DSAT in weak inversion. */
+const MOST_BY_BODY = 2;
+
+/** Between which V_DS, V_SB and V_GS a table has values. One with a single value of a voltage counts at any. */
+const endsOf = ({ axes }: LengthTable): readonly Range[] =>
+  axes.map(({ values, ends: { low, high } }) =>
+    values.length === 1 ? ANY : [low - EDGE, high + EDGE],
+  );
 
 /** What gives the values of the sheet over ranges (conditions.ts). */
 interface ValuesOver {
@@ -536,21 +551,107 @@ export class DeviceSpans {
     const { hasError } = this.proof!;
     const error = hasError || at.reach(v) !== 'inside' ? at.errorOver(name, v) : 0;
     if (error === undefined) {
-      const most = name === 'gm:id' ? mostGmId(dev) : Infinity;
-      return { value: [at.isPositive(name, v) ? 0 : -Infinity, most], slope: [] };
+      const most = name === 'gm:id' ? mostGmId(dev, at.mostGmId) : Infinity;
+      const [low, high] = name === 'vdsat' ? this.#vdsatAtEnd(dev, v) : this.#beside(dev, name, v);
+      const least = at.isPositive(name, v) ? 0 : -Infinity;
+      return { value: [Math.max(least, low), Math.min(most, high)], slope: [] };
     }
     at.limits(name, v, out);
     const by = hasError ? error : 0;
     return { value: times([out[0], out[1]], [Math.exp(-by), Math.exp(by)]), slope: [] };
   }
 
+  /** What a table says of a column where it does not show its error, past an end or below the first stored V_DS. Below the
+   *  lowest V_GS, the current goes on to fall as in weak inversion, and each conductance falls with it. So gm/ID is there
+   *  at least what it is at that end. Above the highest V_GS, it is at most that. At one V_GS, more V_SB makes the
+   *  inversion weaker, and more V_DS too. A conductance then falls, or it rises a little (MOST_BY_BODY). */
+  #beside(dev: Device, name: string, v: Volts3): Range {
+    const { at, table } = dev;
+    const isRatio = name === 'gm/id' || name === 'gm:id';
+    const [D, B, G] = endsOf(at);
+    const isDiode = at !== at.whole;
+    const isBelow = v[4] < G[0];
+    const isUnknown =
+      !(isRatio || CONDUCTANCES.has(name)) ||
+      (!isDiode && (v[0] < D[0] || v[1] > D[1])) ||
+      v[2] < B[0] ||
+      (isBelow && mostPastWeakEnd(table) === Infinity);
+    if (isUnknown) return ANY;
+    const first = firstVdsOf(table);
+    const over = (of: Volts3): Range => {
+      const isFirst = of[isDiode ? 4 : 0] < first;
+      const start = isFirst && isRatio ? at.gmIdWithoutVds(of) : undefined;
+      if (isFirst && !start) return ANY;
+      const on = isFirst ? at.whole : at;
+      const by = isFirst
+        ? Float64Array.of(first, Math.max(first, of[isDiode ? 5 : 1]), ...of.slice(2))
+        : of;
+      const error = this.proof!.hasError ? on.errorOver(name, by) : 0;
+      if (error === undefined) return ANY;
+      const out = sloping();
+      on.limits(name, by, out);
+      const most: Range = [out[0], out[1]];
+      return times(start ? hull(start, most) : most, [Math.exp(-error), Math.exp(error)]);
+    };
+    const held = at.toInside(v);
+    const [low, high] = over(held);
+    const isAbove = v[5] > G[1];
+    const isPastBody = v[3] > B[1];
+    if (isRatio)
+      return [isAbove ? -Infinity : low, isBelow || isPastBody ? mostGmId(dev, high) : high];
+    if (isAbove) return ANY;
+    const most = (isPastBody ? MOST_BY_BODY : 1) * high;
+    if (!isBelow) return [-Infinity, most];
+    held[5] = held[4];
+    return [-Infinity, Math.max(most, mostPastWeakEnd(table) * over(held)[1])];
+  }
+
+  /** What a table says of V_DSAT past an end. It rises with the inversion, so with V_GS and with V_DS, and it falls with
+   *  V_SB or rises a little (MOST_BY_BODY). Below the first stored V_DS it has the error of that step. */
+  #vdsatAtEnd({ at, table }: Device, v: Volts3): Range {
+    if (at !== at.whole) return ANY;
+    const [D, B, G] = endsOf(at);
+    const held = at.toInside(v);
+    const first = firstVdsOf(table);
+    const from = Float64Array.of(
+      Math.max(held[0], first),
+      Math.max(held[1], first),
+      ...held.slice(2),
+    );
+    const error = this.proof!.hasError ? at.errorOver('vdsat', from) : 0;
+    if (error === undefined) return ANY;
+    const out = sloping();
+    at.limits('vdsat', held, out);
+    const [low, high] = times([out[0], out[1]], [Math.exp(-error), Math.exp(error)]);
+    const isPastBody = v[3] > B[1];
+    return [
+      v[4] < G[0] || isPastBody ? -Infinity : low,
+      v[1] > D[1] || v[2] < B[0] || v[5] > G[1] ? Infinity : (isPastBody ? MOST_BY_BODY : 1) * high,
+    ];
+  }
+
+  /** Whether a table gives a quantity, as a column or by a form that it holds. */
+  #hasQuantity({ table: { grid, meta } }: Device, name: string): boolean {
+    return grid.quantities.has(name) || !!derivedForm(name, tableHolds(grid, metaScalars(meta)));
+  }
+
+  /** What stands for a quantity where the calculation has no number for it. In a proof it can have any value. */
+  #withoutNumber(r: Reading): Tilted {
+    if (!this.proof) throw new NoValue();
+    r.lacksSlope = true;
+    return { value: ANY, slope: [] };
+  }
+
   /** A quantity of a transistor at its size. Where its current is turned round, a quantity of one end, such as C_gd, is
    *  that of the other end of its channel. */
   quantity(dev: Device, name: string, r: Reading): Tilted {
     if (dev.either && !SIGNED.has(name))
-      return this.#bothWays(dev, r, (of, isTurned) =>
-        this.quantity(of, columnRead(name, isTurned), r),
-      );
+      return this.#bothWays(dev, r, (of, isTurned) => {
+        const column = columnRead(name, isTurned);
+        return column === name || this.#hasQuantity(of, column)
+          ? this.quantity(of, column, r)
+          : this.#withoutNumber(r);
+      });
     if (name === dev.by?.quantity) {
       const { curve, times, beside } = dev.by;
       const at = product(this.column(dev, curve, r), pointSpan(times) as Tilted);

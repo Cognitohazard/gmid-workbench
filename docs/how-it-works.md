@@ -64,14 +64,14 @@ At the end, the tool adds up the currents at each node and reads every required 
 
 The voltage of the tail node depends on itself. It sets the V_DS of `tail`, and so the current that the pair has to carry. It also sets the V_GS, V_DS and V_SB of `inr`, and so the current that `inr` can carry. This current must equal the part of the tail current that `inr` gets.
 
-The tool finds the voltage with a bracketed search. It takes a trial value and calculates everything that depends on it. Then it reads how far the two currents are from balance. It narrows an interval in which the balance changes sign, until the voltage and the balance are both known to 1e-6.
+The tool finds the voltage by narrowing its range. Over a part of the range, the tables give the smallest and the largest value of each current, and how fast it changes. The tool removes each part in which the two currents can't balance, and it divides what is left. It ends when only the solutions are left. Then it calculates the sheet at each solution, and the currents must balance there to 1e-6.
 
 The circuit gives the range of the search. The tail node is between `gnd` and `out`, so the search covers 0 V to 0.9 V. You type no range for it. If you do, the tool searches your range first, and that chooses between several solutions. [The range a node voltage is searched in](sheet-format.md#the-range-a-node-voltage-is-searched-in) gives the rules.
 
 A search can end in three ways:
 
-- **It finds the value.** The balance changes sign inside the range, and the search closes on that point.
-- **It proves that no value exists.** The tool divides the range into parts. In each part, the table limits the balance and its slope. A part holds no solution where the balance stays on one side of zero. The same is true where the balance moves one way and has one sign at both ends. A part also holds no design where a transistor is outside its stated region in the whole part. The proof must also hold with the [error of the tables](#error-of-a-table-read). The design then has no operating point. If the proof needs a stated region, the design is non-compliant instead, because the circuit can still settle with that transistor outside its region.
+- **It finds the value.** One solution is left, or several. The tool then has all of them.
+- **It proves that no value exists.** Nothing is left, also with the [error of the tables](#error-of-a-table-read). The design then has no operating point. Sometimes a part is left, but a transistor is outside its stated region in all of it. The design is then non-compliant, because the circuit can still settle there.
 - **It finds nothing and proves nothing.** The verdict is undetermined, and the result gives the reason. For example, a part of the range can ask a transistor for a voltage beyond its table.
 
 Known currents alone can also prove that the design has no operating point. For example, you type 20 µA for one side of a pair and 10 µA for its tail source. The other side would then need −10 µA, and no search is necessary.
@@ -82,7 +82,7 @@ Two values can meet the same target, for example a small and a large width that 
 
 ## Values that depend on each other
 
-On the OTA, one search is enough at the design point, because the gm/ID of the load fixes the ratio of the mirror. In other circuits, several unknown values depend on one another, for example two node voltages and the width of a transistor. The tool then finds them together.
+On the OTA, one voltage is enough at the design point, because the gm/ID of the load fixes the ratio of the mirror. In other circuits, several unknown values depend on one another, for example two node voltages and the width of a transistor. The tool then finds them together, with the same steps as one voltage.
 
 It starts with a range for each value. A node voltage has the range that the circuit gives, and a width goes from 1 nm to 1 m if you type no range. Over these ranges, the tool writes each relation as a straight line, with the most that the relation can differ from it. The tables give both. A relation is, for example, that the currents at a node add up to zero, or that `M2.gm` is the value that you typed. The tool then repeats these steps:
 
@@ -102,15 +102,15 @@ A latch can have three. The tool then shows the only one at which every transist
 
 ## Advantages over a starting guess
 
-A circuit simulator and many solvers start from a guess and improve it. A bracketed search has these advantages:
+A circuit simulator and many solvers start from a guess and improve it. A search that narrows a range has these advantages:
 
-- **Convergence.** A solver such as the Newton–Raphson method follows the local slope. A kink in the data or a device that leaves saturation can make it jump, cycle or stall. A bracketed search needs only a balance that changes sign across the range.
-- **Proof.** A solver that fails cannot tell a bad guess from a circuit with no solution. A bracketed search can prove that none exists.
+- **Convergence.** A solver such as the Newton–Raphson method follows the local slope. A kink in the data or a device that leaves saturation can make it jump, cycle or stall. The limits of a table over a range hold with a kink too, so the search only divides that range further.
+- **Proof.** A solver that fails cannot tell a bad guess from a circuit with no solution. If each part of the range is removed, this proves that none exists.
 - **Corners and processes.** A guess that works at the typical corner can fail at a slow one. The range of a node voltage comes from the circuit, so you change nothing.
 - **Repeatability.** The sheet, the design and the tables alone decide the result. Each value of a sweep is calculated from them, and never from the result at the value before.
 - **Wrong operating points.** A solver can report the zero-current state of a self-biased reference without a warning. Here, each transistor that is not diode-connected must be in the region that the sheet states. That is saturation by default.
 
-The points on convergence and proof hold for one unknown value, or for two that depend on each other. They also hold for the node voltages of a circuit with known sizes.
+The point on proof holds for a node voltage and for values that depend on each other. If a gm/ID, a current, a ratio or a resistance depends on no other unknown, the tool searches for it in another way. That search needs a balance that changes sign, and without one the verdict is undetermined. A length is tried at each stored one, which proves nothing about the lengths between them.
 
 ## Verdicts
 

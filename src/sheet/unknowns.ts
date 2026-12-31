@@ -357,8 +357,7 @@ export class Unknowns {
     if (!table || !line || L === undefined || line.capacitor) return stop(`no table for ${path}`);
     if (W !== undefined && !(W > 0)) return stop(`${path} has no possible width`);
     const placed = [...this.#all.placed].find(([lv]) => lv.path === path)?.[1];
-    const isDiode = placed ? placed.d === placed.g : line.diode === true;
-    if (line.diode && placed && !isDiode) return stop(`${path} is read as a diode`);
+    const isDiode = line.diode === true || placed?.d === placed?.g;
     const volts = (['vds', 'vsb', 'vgs'] as const).map((q) => {
       const id = `d:${path}${q}`;
       return this.replaced(scale(this.atom(id), this.signOf(id)));

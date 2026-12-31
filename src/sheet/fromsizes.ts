@@ -37,6 +37,7 @@ import {
 } from './together';
 import { apartAt, isVoltage, voltagesOf, wantedPoint, type PointVoltages } from './severalpoints';
 import {
+  type FoundOfGroup,
   type SolveContext,
   type Unknown,
   calculationOf,
@@ -53,6 +54,7 @@ import {
   relationSides,
   severalValues,
   tolAt,
+  trialOf,
 } from './solvecontext';
 
 /** The searches that find some params, in their order, each by the paths of its params (searchPlan). */
@@ -101,9 +103,7 @@ export function findFromSizes(ctx: SolveContext, steps: Steps): Steps {
   if (!isAll && !points.length) return inParts();
   if (areDesigns(circuit, points)) {
     const landed = landFirst(ctx, points);
-    // The solutions are told from each other after everything that they depend on (otherParts).
-    const last = [...points[0].keys()].at(-1)!;
-    if (landed) ctx.several.set(last, { landed, points, isAll: isAll && isAllInside });
+    if (landed) keepGroup(ctx, { landed, points, isAll: isAll && isAllInside });
     return landed ? without((name) => landed.has(name)) : steps;
   }
   const { nearPoints = [] } = ctx.run.options;
@@ -235,7 +235,7 @@ function partsFromSizes(
       failTogether(ctx, of, { range, held, direction, past, outside, othersFound });
     } else if (!outside) {
       const isCompared = direction && (direction.shown || !direction.reason.gap);
-      ctx.noneFromSizes.set(first, {
+      ctx.none.set(first, {
         held: held([ctx.unknowns.get(first)!.path]),
         ...(isCompared ? { direction } : {}),
       });
@@ -248,8 +248,12 @@ function partsFromSizes(
 export interface NotTogether {
   /** Not every value was tried, or the sheet has no numbers at the values that were found. */
   readonly isOpen: boolean;
+  /** Every value was tried, and a relation of the sheet passes zero only where it jumps. */
+  readonly isInJump?: true;
   /** The values that were found, where the sheet has no numbers. */
   readonly at?: readonly number[];
+  /** What shows that there are none (noneTogether), where every value was tried. */
+  readonly none?: ReturnType<typeof noneTogether>;
   readonly causeOf: CauseOf;
 }
 
@@ -278,12 +282,22 @@ export function findGroup(
   const accepted = acceptedWith(ctx, names);
   const isTyped =
     !!accepted.calculated?.size || members.some((u) => u.lo > mostOf(u)[0] || u.hi < mostOf(u)[1]);
-  let found = foundIn(accepted);
-  const isInMore =
-    isTyped && !('why' in found) && (found.isAll || !!length) && !found.points.length;
+  // Almost the same sheet has a value outside its typed range, so this one is beside it.
+  const { near } = ctx.run.options;
+  let isInMore = members.some(({ id, lo, hi }) => near && (near[id] < lo || near[id] > hi));
+  let found = foundIn(isInMore ? { of: mostOf } : accepted);
+  if (!('why' in found) && !found.isAll && !length && landRanged(ctx, names, later))
+    return undefined;
+  const inputs = members.filter(({ beyond }) => beyond);
+  // The limits of the inputs say more than all that the tables hold.
+  const isOfLimits = inputs.length > 0 && inputs.every(({ range }) => range.wiring?.limit);
+  if (!isInMore && isTyped && !('why' in found) && !found.points.length) {
+    // Whether an input that is outside its limit can still be inside is asked once more (openInLimit).
+    isInMore = found.isAll || !!length || isOfLimits;
+    if (isInMore) found = foundIn({ of: mostOf });
+  }
   // A length that the tables do not store can still have values inside.
   const isOutside = isInMore && !length;
-  if (isInMore) found = foundIn({ of: mostOf });
   /** The params as they were searched for last. */
   const searchedFor = (of: readonly SearchData[]): readonly SearchData[] =>
     isInMore ? of.map((m, i) => ({ ...m, searched: mostOf(members[i]) })) : of;
@@ -304,7 +318,8 @@ export function findGroup(
     );
   const landed = landFirst(ctx, points, isOnly, by);
   if (landed) {
-    ctx.several.set(names[0], { landed, points, isAll, ...(isOutside ? { isOutside } : {}) });
+    keepGroup(ctx, { landed, points, isAll, ...(isOutside ? { isOutside } : {}) });
+    if (!isAll) leaveUntried(ctx, names);
     return undefined;
   }
   const relationOf = (of: readonly SearchData[]) => ({
@@ -326,6 +341,7 @@ export function findGroup(
     return {
       isOpen: true,
       ...(at ? { at } : {}),
+      ...(!points.length && found.isAllButJumps ? { isInJump: true } : {}),
       causeOf: (of) => ({
         kind: 'limit',
         data: {
@@ -351,20 +367,63 @@ export function findGroup(
         ),
     };
   }
-  const inputs = members.filter(({ beyond }) => beyond);
-  // The limits of the inputs say more than all that the tables hold.
-  const isOfLimits = inputs.length > 0 && inputs.every(({ range }) => range.wiring?.limit);
   // A table that is shifted already takes in its error.
   const shown = ctx.run.repeats
     ? {}
     : noneTogether(ctx, names, later, isOfLimits ? accepted : undefined);
   return {
     isOpen: false,
+    none: shown,
     causeOf: (of) => ({
       kind: 'no-point',
       data: { members: isOfLimits ? of : searchedFor(of), ...shown },
     }),
   };
+}
+
+/**
+ * Lands the params `names` together with those that follow from them alone and have a typed range. Where not every value
+ * of `names` can be tried, this range leads the search to the solution that is meant, and leaves far less to try. False
+ * where nothing is found in this way.
+ */
+function landRanged(
+  ctx: SolveContext,
+  names: readonly string[],
+  later: readonly string[],
+): boolean {
+  const open = later.filter((id) => !ctx.unfound.has(id));
+  const ranged = open.filter(
+    (id) =>
+      ctx.unknowns.get(id)?.range.author &&
+      readsSome(ctx, id, names) &&
+      !readsSome(
+        ctx,
+        id,
+        later.filter((other) => other !== id),
+      ),
+  );
+  if (!ranged.length) return false;
+  const all = [...names, ...ranged];
+  const after = later.filter((id) => !ranged.includes(id));
+  const found = valuesTogether(ctx, all, after, acceptedWith(ctx, all));
+  if ('why' in found) return false;
+  const { points, isAll } = found;
+  const landed = landFirst(ctx, points);
+  if (!landed) return false;
+  keepGroup(ctx, { landed, points, isAll });
+  if (!isAll) leaveUntried(ctx, all);
+  return true;
+}
+
+/** Keeps the sets of values of a group by its last param. They are told from each other after everything that they depend
+ *  on (otherParts). */
+function keepGroup(ctx: SolveContext, group: FoundOfGroup): void {
+  ctx.several.set([...group.landed.keys()].at(-1)!, group);
+}
+
+/** Notes that sizes follow from the params `names`, and that not every value of these was tried. */
+function leaveUntried(ctx: SolveContext, names: readonly string[]): void {
+  ctx.untried = { names: [...(ctx.untried?.names ?? []), ...names], isOfSizes: true };
 }
 
 /** All values that a param can have. */
@@ -396,21 +455,40 @@ export function landTogether(
 ): boolean {
   const { solveTolRel } = ctx.settings;
   const all = [...values.keys()].map((name) => ctx.unknowns.get(name)!);
-  const at = Object.fromEntries(
-    all.map((u) => {
-      const { at: x } = values.get(u.id)!;
-      return [u.id, isOneValue(u) && Math.abs(x - u.lo) <= FOUND_TO ? u.lo : x];
-    }),
-  );
-  const pass = evaluate(ctx, { ...ctx.at, ...at });
+  const at = all.map((u) => {
+    const { at: x } = values.get(u.id)!;
+    return isOneValue(u) && Math.abs(x - u.lo) <= FOUND_TO ? u.lo : x;
+  });
+  const tolerances = tolerancesAt(ctx, all, at, line);
+  if (!tolerances) return false;
+  for (const [i, u] of all.entries()) {
+    const { low, high } = values.get(u.id)!;
+    ctx.at[u.id] = at[i];
+    if (isOnly) ctx.fromSizes.set(u.id, [low, high]);
+    ctx.seeded.delete(u.id);
+    ctx.slope[u.id] = tolerances[i] / tolAt(u, at[i], solveTolRel);
+  }
+  return true;
+}
+
+/** By how much the relation of each of some params can miss at the values `at`. Undefined where one misses by more than
+ *  the tolerance of a search and more than the rounding of these values explains. `line` is as in landTogether. */
+function tolerancesAt(
+  ctx: SolveContext,
+  all: readonly Unknown[],
+  at: readonly number[],
+  line?: Unknown,
+): readonly number[] | undefined {
+  const { solveTolRel } = ctx.settings;
+  const own = { ...ctx.at, ...trialOf(all, at) };
+  const pass = evaluate(ctx, own);
   let beside: Pass[][] | undefined;
   /** Whether the two sides of a relation are as close as the rounding of these voltages lets them be. */
   const isRounding = (u: Unknown): boolean => {
-    beside ??= [...values.keys()].map((name) =>
-      [FOUND_TO, -FOUND_TO].map((by) => {
-        const moved = at[name] + by * (isVoltage(name) ? 1 : Math.abs(at[name]));
-        return evaluate(ctx, { ...ctx.at, ...at, [name]: moved });
-      }),
+    beside ??= all.map(({ id }, i) =>
+      [FOUND_TO, -FOUND_TO].map((by) =>
+        evaluate(ctx, { ...own, [id]: at[i] + by * (isVoltage(id) ? 1 : Math.abs(at[i])) }),
+      ),
     );
     const { lhs = NaN, rhs = NaN } = relationSides(pass, u);
     const moves = beside.map((both) =>
@@ -421,25 +499,19 @@ export function landTogether(
     );
     return farApart(lhs, rhs) <= moves.reduce((sum, both) => sum + Math.max(...both), 0);
   };
-  const open = [...ctx.unknowns.keys()].filter((id) => !values.has(id) && !(id in ctx.slope));
-  const tolerances = all.map((u) => {
-    if (isWithoutCurrent(pass, u)) return 0;
+  const isOne = (id: string): boolean => all.some((u) => u.id === id);
+  const open = [...ctx.unknowns.keys()].filter((id) => !isOne(id) && !(id in ctx.slope));
+  const tolerances: number[] = [];
+  for (const u of all) {
     // The tolerance of a relation. A search takes it from the slope instead.
-    const tolerance =
-      u === line ? toleranceAtLength(pass, u, REACHED) : solveTolRel * largestIn(pass, u);
-    if (Math.abs(relationAt(pass, u) ?? NaN) <= (tolerance ?? NaN) || readsSome(ctx, u.id, open))
-      return tolerance ?? 0;
-    return isRounding(u) ? 2 * Math.abs(relationAt(pass, u)!) : undefined;
-  });
-  if (tolerances.includes(undefined)) return false;
-  Object.assign(ctx.at, at);
-  all.forEach((u, i) => {
-    const { low, high } = values.get(u.id)!;
-    if (isOnly) ctx.fromSizes.set(u.id, [low, high]);
-    ctx.seeded.delete(u.id);
-    ctx.slope[u.id] = tolerances[i]! / tolAt(u, at[u.id], solveTolRel);
-  });
-  return true;
+    const own = u === line ? toleranceAtLength(pass, u, REACHED) : solveTolRel * largestIn(pass, u);
+    const isMet = Math.abs(relationAt(pass, u) ?? NaN) <= (own ?? NaN);
+    if (isWithoutCurrent(pass, u)) tolerances.push(0);
+    else if (isMet || readsSome(ctx, u.id, open)) tolerances.push(own ?? 0);
+    else if (isRounding(u)) tolerances.push(2 * Math.abs(relationAt(pass, u)!));
+    else return undefined;
+  }
+  return tolerances;
 }
 
 /** How far two values are apart, as a part of them. Two of the same sign go by their ratio, because a current near zero

@@ -253,7 +253,9 @@ describe('a transistor outside its table', () => {
   it('has no hint where a table that goes further gives no solution', () => {
     // The transistor carries more than the source down to 0 V.
     const stage = (vdd: number) =>
-      circuit({ vdd, in: 0.6 }, 'out in gnd gnd', { W: 2e-6 }, [source('vdd', 'out', 2e-5)]);
+      circuit({ vdd, in: 0.6 }, 'out in gnd gnd', { W: 2e-6, region: 'none' }, [
+        source('vdd', 'out', 2e-5),
+      ]);
     const miss = findingOf(stage(2.4));
     expect(miss?.line).toBe('current into node out 20 µA / 28.1 µA −29 % at V(out) = 0 V');
     expect(miss?.lines.join(' ')).toContain('Above');
