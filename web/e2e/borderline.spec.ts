@@ -6,25 +6,25 @@
 
 import { test, expect, type Locator } from '@playwright/test';
 import { whole, table, N, P, type Opened } from './circuit';
-import { open } from './helpers';
+import { open, says } from './helpers';
 
 const badge = ({ panel }: Opened) => panel.locator('[data-feasibility]');
 
 const LIMITS = [
-  { limit: '10', verdict: 'compliant', word: '✓ compliant', mark: '✓', line: /^Compliant/ },
+  { limit: '10', verdict: 'compliant', word: '✓ compliant', mark: '✓', line: /^at tt: Compliant/ },
   {
     limit: '23.75',
     verdict: 'borderline',
     word: '◐ borderline',
     mark: '◐',
-    line: /^Borderline\sat\stt\s*◐\sAv\s23\.69\sdB\s±\s[\d.]+\sdB\s\/\s23\.75\sdB\s−1\s%\s*simulate\sM1\sat\sL\s=\s300\snm\sto\sfind\sout\s*! 4 warnings$/,
+    line: /^at tt: Borderline \| target missed: Av ≥ 23\.75 dB \| calculated: ◐ 23\.69 dB −1 % ± [\d.]+ % \| simulate: M1 at L = 300 nm$/,
   },
   {
     limit: '30',
     verdict: 'non-compliant',
     word: '✗ non-compliant',
     mark: '✗',
-    line: /^Non-compliant\sat\stt\s*✗\sAv\s23\.69\sdB/,
+    line: /^at tt: Non-compliant \| target missed: Av ≥ 30 dB \| calculated: ✗ 23\.69 dB −\d+ %/,
   },
 ];
 
@@ -56,7 +56,7 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
     await type('Av', limit);
     await expect(badge(sheet)).toHaveText(word);
     await expect(badge(sheet)).toHaveAttribute('data-verdict', verdict);
-    await expect(line).toHaveText(text, { useInnerText: true });
+    await says(line, text);
     await expect(row('checks.1')).toContainText(mark);
     expect(await seen()).toEqual(verdict === 'compliant' ? [] : [verdict]);
   }
@@ -65,11 +65,9 @@ test('borderline: one gain at three limits has three verdicts, and no word chang
   await type('Av', '23.75');
   await expect(badge(sheet)).toHaveText('— calculating');
   await expect(badge(sheet)).toHaveAttribute('aria-busy', 'true');
-  await expect(line).toHaveText(
-    /^Calculating\sat\stt\s*✗\sAv\s23\.69\sdB\s\/\s23\.75\sdB\s−1\s%\s*! 4 warnings$/,
-    {
-      useInnerText: true,
-    },
+  await says(
+    line,
+    /^at tt: Calculating \| target missed: Av ≥ 23\.75 dB \| calculated: ✗ 23\.69 dB −1 %$/,
   );
   await expect(panel).toContainText('calculating table error');
   await expect(badge(sheet)).toHaveText('◐ borderline');
@@ -87,17 +85,18 @@ test('borderline: a value that misses its typed range by less than the table err
   const { line, field, type } = sheet;
   // At a stored length, the table shows the miss.
   await expect(badge(sheet)).toHaveText('✗ non-compliant');
-  const miss = String.raw`gm/ID of M1\s12\.\d\s/\s12\.3`;
-  await expect(line).toHaveText(
-    new RegExp(
-      String.raw`^\s*Non-compliant at tt ✗\s${miss}, the end of its range\s*widen its range`,
-    ),
+  const miss = String.raw`gm/ID of M1: . 12\.\d`;
+  const end = String.raw`end of its range: 12\.3`;
+  await says(
+    line,
+    new RegExp(`^at tt: Non-compliant \\| ${miss} \\| ${end} \\| widen its range \\| why$`),
   );
   await type('L of M1', '300n');
   await expect(badge(sheet)).toHaveText('◐ borderline');
-  await expect(line).toHaveText(
+  await says(
+    line,
     new RegExp(
-      String.raw`^\s*Borderline at tt ◐\s${miss}\s−\d\s%\s±\s[\d.]+\s%, the end of its range\s*simulate M1 at L = 300\snm to find out`,
+      String.raw`^at tt: Borderline \| ${miss} −\d % ± [\d.]+ % \| ${end} \| simulate: M1 at L = 300 nm`,
     ),
   );
   await expect(field('gm/ID of M1')).toHaveValue(/^12\.6/);
@@ -116,11 +115,12 @@ test('borderline: a value has one error in the line, in its row and in its equat
     (await of.innerText()).replace(/\u00a0/g, ' ').match(/± ?([\d.]+)/)?.[1] ?? 'none';
   const inLine = await errorIn(line);
   const inRow = await errorIn(row('checks.1'));
-  expect(inLine).toMatch(/^[\d.]+$/);
-  expect(inRow).toBe(inLine);
-  // The equation has the gain as a ratio, so its error is in percent: 5 % is 0.42 dB.
-  const share = Number(await errorIn(row('equations.2')));
-  expect(20 * Math.log10(1 + share / 100)).toBeCloseTo(Number(inLine), 1);
+  expect(inRow).toMatch(/^[\d.]+$/);
+  // The line has the error beside the margin, and the equation has the gain as a ratio, so both are in percent.
+  // At the gain in the row, 5 % is 0.42 dB.
+  const share = await errorIn(row('equations.2'));
+  expect(inLine).toBe(share);
+  expect(20 * Math.log10(1 + Number(share) / 100)).toBeCloseTo(Number(inRow), 1);
   await expect(row('checks.1')).toContainText(
     /margin −1\s% is within its table error of [\d.]+\s%/,
   );
@@ -180,19 +180,19 @@ test('borderline: a requirement that clearly fails beside a voltage that is just
   );
   const { panel, design, line, row, type } = sheet;
   await expect(badge(sheet)).toHaveText('◐ borderline');
-  await expect(line).toHaveText(
-    /^Borderline\sat\stt\s*◐\sno\soperating\spoint\sfound\swith\sV\(out\)\s=\s0\.33\sV,\sbut\sthe\stable\serror\sallows\sone/,
-    { useInnerText: true },
+  await says(
+    line,
+    /^at tt: Borderline \| no operating point found with V\(out\): ◐ 0\.33 V \| the table error allows one/,
   );
   await expect(row('checks.0')).toContainText('?');
   await expect(row('checks.0')).not.toContainText('V(out)');
 
   await type('gm1', '1m');
   await expect(badge(sheet)).toHaveText('✗ non-compliant');
-  const miss = String.raw`✗\sgm1\s[\d.]+\s[a-zµ]?S\s/\s1\smS\s−100\s%\sat\sV\(out\)\s=\s0\.337\sV`;
-  await expect(line).toHaveText(new RegExp(String.raw`^Non-compliant\sat\stt\s*${miss}`), {
-    useInnerText: true,
-  });
+  await says(
+    line,
+    /^at tt: Non-compliant \| target missed: gm1 ≥ 1 mS \| calculated: ✗ [\d.]+ [a-zµ]?S −100 % \| at V\(out\): 0\.337 V/,
+  );
   // The number stands only at the requirement, with the voltage beside it.
   await expect(row('checks.0').locator('[data-beside]')).toHaveText('at V(out) = 0.337 V');
   await expect(row('equations.0')).not.toContainText(/\dS|\d\s[a-zµ]?S/);

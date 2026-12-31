@@ -155,6 +155,7 @@ interface Plan {
   readonly changes: SizedFrom['changes'][number][];
   /** Whether a stated width or length follows from a voltage or a current of the circuit. */
   readonly hasSizeOfPoint: boolean;
+  readonly ownNames: boolean;
   /** The values that move and that each stated size, current or component would follow, if it did not keep
    *  its number: by the path of its sheet with its name. */
   readonly kept: Map<string, readonly string[]>;
@@ -180,6 +181,8 @@ export interface HoldOptions {
   /** Each gate that nothing in the sheet drives stays at its voltage of the design point. Without it, the gate
    *  moves so that its transistor keeps its current. */
   readonly gatesStay?: boolean;
+  /** Each number has a name of its own, also where two are equal. Then each of them can move alone (numbersHeld). */
+  readonly ownNames?: boolean;
 }
 
 /** The sized design that `base` reports for `sheet`: for another condition, for an end of its range, or for
@@ -247,7 +250,11 @@ const NOT_A_SIZE: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
 
 const isSizeKey = (key: string | undefined): boolean => key === 'W' || key === 'L';
 
-function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: HoldOptions): Plan {
+function planOf(
+  sheet: LinedSheet,
+  base: DesignPoint,
+  { moves, gatesStay, ownNames = false }: HoldOptions,
+): Plan {
   const all = new Relations(sheet);
   const { tree, nodes, driven, placed } = all;
   const levels = [...tree.levels.values()];
@@ -277,6 +284,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
           return kind !== 'param' && kind !== 'equation' && !isSizeKey(name);
         }),
     ),
+    ownNames,
     kept: new Map(),
     designs: new Map(),
   };
@@ -695,26 +703,51 @@ export const isNumberName = (name: string): boolean => name.startsWith('$');
 const nameOfNumber = (expr: string): string =>
   `$${expr.replace(/\W/g, (c) => `$${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}`;
 
+/** What each number of a sized design is at its design point, by the id of its value: an expression at a level of the
+ *  sheet that was sized. So these numbers can move with the choices of the designer. Where several numbers share a name,
+ *  they can't move apart, and it gives this reason (HoldOptions.ownNames). */
+export function numbersHeld(
+  { params, blocks }: LinedSheet,
+  at = '',
+): ReadonlyMap<string, Pick<Said, 'expr' | 'at'> | { readonly why: string }> {
+  return new Map([
+    ...params.flatMap(({ name, numberOf: [expr, ...others] = [] }) => {
+      if (expr === undefined) return [];
+      const why = `${[expr, ...others].join(' and ')} share one number`;
+      return [[`p:${at}${name}`, others.length ? { why } : { expr, at }] as const];
+    }),
+    ...blocks.flatMap(({ name, doc }) =>
+      doc ? [...numbersHeld(doc, `${at}${name}${PATH_SEP}`)] : [],
+    ),
+  ]);
+}
+
 /** The numbers of the design point that the lines of one sheet read, each as a value of that sheet. Another
  *  design of the sheet then has other values and the same expressions. */
 class Numbers {
   readonly values: SheetVar[] = [];
 
-  /** The name of a number, which `expr` has at the design point. Equal voltages, currents and components
-   *  have one name, because two halves of a circuit are equal where they read the same. A size has its own,
-   *  so an edit of one length doesn't change what a line reads. */
-  name(expr: string, value: number, unit?: string): string {
-    const own = nameOfNumber(expr);
+  constructor(readonly ownNames: boolean) {}
+
+  /** The name of a number, which `expr` has at the design point. The name is made from `as`. Equal voltages,
+   *  currents and components have one name, because two halves of a circuit are equal where they read the same.
+   *  A size has its own, so an edit of one length doesn't change what a line reads. */
+  name(expr: string, value: number, unit?: string, as = expr): string {
+    const own = nameOfNumber(as);
     const known = this.values.find(
       (p) =>
         // The width of a second copy can differ from that of the first one by the rounding of a search.
         (p.name === own && !isApart(p.value, value)) ||
-        (p.value === value && p.unit === unit && unit !== 'm'),
+        (!this.ownNames && p.value === value && p.unit === unit && unit !== 'm'),
     );
-    if (known) return known.name;
+    if (known) {
+      const { numberOf = [] } = known;
+      if (!numberOf.includes(expr)) known.numberOf = [...numberOf, expr];
+      return known.name;
+    }
     const isTaken = this.values.some((p) => p.name === own);
     const name = isTaken ? `${own}$${this.values.length}` : own;
-    this.values.push({ name, value, unit, isNumber: true });
+    this.values.push({ name, value, unit, numberOf: [expr] });
     return name;
   }
 
@@ -792,7 +825,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     const scope = scalarScope(stated);
     const numberOf = (expr: string): number | undefined =>
       evalFinite(expr, stated, scope, NO_WARN, expr);
-    const numbers = new Numbers();
+    const numbers = new Numbers(plan.ownNames);
     const below = mapMembers(s, (m) => {
       const under = `${path}${m.name}${PATH_SEP}`;
       if (isLine(m)) {
@@ -804,8 +837,8 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
       const given = Object.entries(m.params ?? {}).map(([name, expr]) => {
         const value = plan.fixed.has(`p:${under}${name}`) ? report.values?.[name] : undefined;
         const unit = m.doc!.params.find((p) => p.name === name)?.unit;
-        const said = joinProvide(m.name, name);
-        return [name, value === undefined ? expr : numbers.name(said, value, unit)];
+        const as = joinProvide(m.name, name);
+        return [name, value === undefined ? expr : numbers.name(String(expr), value, unit, as)];
       });
       return { ...m, params: Object.fromEntries(given), doc: sheetOf(m.doc, report, under) };
     });
@@ -1007,7 +1040,10 @@ export function withInputTyped(
       if (path !== own.sheet) return s;
       return {
         ...s,
-        params: [...s.params, { name: TYPED_INPUT, value, unit: 'V', isNumber: true }],
+        params: [
+          ...s.params,
+          { name: TYPED_INPUT, value, unit: 'V', numberOf: [nodeVoltageName(own.name)] },
+        ],
         levels: { ...(s.levels as Record<string, string>), [own.name]: TYPED_INPUT },
         toFind: s.toFind?.filter((w) => w !== own.name),
       };

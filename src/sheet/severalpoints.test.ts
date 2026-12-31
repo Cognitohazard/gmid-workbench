@@ -11,6 +11,7 @@ import {
   lineText,
   nearPointText,
   noPointLine,
+  placesLine,
   textOf,
   typedName,
   verdictReason,
@@ -941,7 +942,7 @@ describe('a circuit with several operating points', () => {
       expect(passing).toMatchObject({ fits: 1 });
     }
     const text = pointsText(runs[0].result!.operatingPoints!);
-    expect(textIn(text.rest)).toBe(': V(a) = 26.87 mV or 1.2 V');
+    expect(textIn(placesLine([text.apart!]))).toBe('V(a) = 26.87 mV or 1.2 V');
     // At each outer point, one transistor is out of its region.
     const { points } = runs[0].result!.operatingPoints!;
     const outOf = points.flatMap(({ misses }) =>
@@ -1010,7 +1011,7 @@ describe('the words for several operating points', () => {
   it('name the node with the largest difference, and its voltage at the others', () => {
     const text = pointsText({ shown: 1, passing, points: [right, balanced, left] }, true);
     expect(text.count).toBe(2);
-    expect(textIn(text.rest)).toBe(': V(outn) = 684.8 mV or 1.654 V');
+    expect(textIn(placesLine([text.apart!]))).toBe('V(outn) = 684.8 mV or 1.654 V');
     expect(textsOf(text.sentences)).toEqual([
       'KCL holds at each of them.',
       'The sheet shows the one with every transistor in its stated region.',
@@ -1027,7 +1028,7 @@ describe('the words for several operating points', () => {
   it('leave out a node that moves by less than 1 mV, and add a supply current that is far apart', () => {
     const off = point({ outp: 0.01, outn: 0.768, tail: 0.3985 }, 1e-9);
     const text = pointsText({ shown: 0, passing, points: [balanced, off] });
-    expect(textIn(text.rest)).toBe(': V(outp) = 10 mV');
+    expect(textIn(placesLine([text.apart!]))).toBe('V(outp) = 10 mV');
     expect(rowsOf(text)).toEqual([
       { name: 'outp', values: ['768 mV', '10 mV'] },
       { name: 'supply current', values: ['10 µA', '1 nA'] },
@@ -1039,18 +1040,21 @@ describe('the words for several operating points', () => {
     const points = [0.2, 0.4, 0.6, 0.8, 1].map((outp) => point({ outp }));
     const text = pointsText({ shown: 0, passing, points });
     expect(text.count).toBe(4);
-    expect(textIn(text.rest)).toBe(': V(outp) = 400 mV, 600 mV, 800 mV …');
+    expect(textIn(placesLine([text.apart!]))).toBe('V(outp) = 400 mV, 600 mV, 800 mV …');
   });
 
   it('say what chooses one, where nothing does', () => {
     const several = { fits: 2, by: 'region' } as const;
     const text = pointsText({ passing: several, points: [left, balanced, right] });
     expect(text.count).toBe(3);
-    expect(textIn(text.rest)).toBe(', and 2 have every transistor in its stated region');
+    expect(textIn(text.standing!)).toBe('2 have every transistor in its stated region');
     expect(textsOf(text.sentences)).toEqual([
       'KCL holds at each of them.',
       'Add a requirement on V(outn) to choose one.',
     ]);
+    const [{ name, value }] = text.choice!;
+    expect(lineText(name!)).toBe('choose one with a requirement on');
+    expect(lineText(value)).toBe('V(outn)');
   });
 
   it('say that the shown one misses something too', () => {
@@ -1067,7 +1071,7 @@ describe('the words for several operating points', () => {
     );
     // A requirement would not choose one of these.
     const none = pointsText({ passing, unknown: 1, points: [left, balanced, right] });
-    expect(textIn(none.rest)).toBe(', and 1 could not be calculated');
+    expect(textIn(none.standing!)).toBe('1 could not be calculated');
     expect(textsOf(none.sentences)).toEqual(['KCL holds at each of them.']);
   });
 
@@ -1075,7 +1079,7 @@ describe('the words for several operating points', () => {
     const { voltages } = balanced;
     const text = pointsText({ points: Array.from({ length: 81 }, () => ({ voltages })) });
     expect(text.count).toBe(81);
-    expect(textIn(text.rest)).toBe(', and the tool compares at most 32');
+    expect(textIn(text.standing!)).toBe('the tool compares at most 32');
     expect(textsOf(text.sentences)).toEqual(['KCL holds at each of them.']);
   });
 });

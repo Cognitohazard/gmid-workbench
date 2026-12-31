@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { lineText, type Cause, type Line, type Why } from '@gmid/mostab-core';
-import { clauseOf, markOf, warningList, whyLabel, whyList } from './finding';
+import { type Cause, type Line, type Why } from '@gmid/mostab-core';
+import { markOf, warningList, whyLabel, whyList } from './finding';
 
 const text = (words: string) => ({ kind: 'text', text: words }) as const;
 const name = (words: string) => ({ kind: 'name', text: words }) as const;
@@ -12,12 +12,6 @@ describe('a finding on the screen', () => {
     const open = (kind: string) => ({ direction: { shown: false, reason: { kind } } });
     expect(markOf(cause('no-crossing', open('not-monotonic')))[1]).toBe('?');
     expect(markOf(cause('no-crossing', open('table-error')))[1]).toBe('◐');
-  });
-
-  it('gives its hint as a part of the line', () => {
-    const hint: Line = [text('Raise '), name('V(in)'), text(' or W of '), name('M1'), text('.')];
-    expect(lineText(clauseOf(hint))).toBe('raise V(in) or W of M1');
-    expect(lineText(clauseOf([text('Raise '), name('V(in)')]))).toBe('raise V(in)');
   });
 
   it('has the link of a warning on the name in its sentence', () => {

@@ -153,7 +153,7 @@ test('the example of the library never changes, and its numbers fill the design 
   await trigger.click();
   await expect(line('example')).toHaveText('example');
   await page.keyboard.press('Escape');
-  await shown(page).locator('[data-use-example]').click();
+  await shown(page).locator('[data-do="example"]').click();
   await expect(trigger).toHaveText(/^design 1/);
   await expect(field).not.toHaveValue('');
   const ofExample = await field.inputValue();

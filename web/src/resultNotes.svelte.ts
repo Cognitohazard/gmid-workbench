@@ -6,6 +6,7 @@
 import {
   sameCondition,
   briefLine,
+  clauseOf,
   lineText,
   nodeVoltageName,
   isFingerProblem,
@@ -35,7 +36,7 @@ import type { ErrorPoint } from './errorHost.svelte';
 import { gapText } from './errortext';
 import type { FileHost } from './fileHost.svelte';
 import type { FileValues } from './filevalues';
-import { clauseOf } from './finding';
+
 import type { SheetReport } from './opensheet';
 import { toldInFull, type ResultWords } from './resultWords.svelte';
 import type { SheetTables } from './sheetTables.svelte';
@@ -243,12 +244,14 @@ export function resultNotes(o: {
     if (kind === 'checks') return [];
     const where =
       noPointAt && kind === 'no-point-at'
-        ? `${noPointAt.text ? lineText(noPointAt.text) : VERDICT_WORDS['no-operating-point']}${atPoint(noPointAt.at)}`
+        ? `${noPointAt.said ? lineText(noPointAt.said.line) : VERDICT_WORDS['no-operating-point']}${atPoint(noPointAt.at)}`
         : undefined;
     const fix = finding?.text.fix;
     const { because } = (kind === 'no-value' && finding?.text) || {};
-    const said = line ? [line, ...(because ? [because] : [])] : verdictParts.lead;
-    const hint = nearHint ? 'text' in nearHint && nearHint.text : fix && lineText(clauseOf(fix));
+    const said = line ? [line, ...(because ? [because.line] : [])] : verdictParts.lead;
+    const hint = nearHint
+      ? !nearHint.isChoice && lineText(nearHint.said.line)
+      : fix && lineText(clauseOf(fix));
     return [...(where ? [where] : []), ...said.map(lineText), ...(hint ? [hint] : [])];
   });
   /** The results as text: the values under comment lines carrying what the panel says beside

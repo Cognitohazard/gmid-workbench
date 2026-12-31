@@ -1,5 +1,6 @@
-// The table errors of the result on a sheet panel: calculated in the background after the result is
-// on the screen, and dropped as soon as anything the result depends on changes.
+// What a sheet panel calculates in the background after the result is on the screen, and drops as soon as anything
+// the result depends on changes: the table errors of the result, and then the nearest values that bring an input inside
+// the limit that it misses.
 //
 // They run in the panel's second worker. An estimate takes seconds on a large sheet, and in the first
 // worker (sheetEvaluator.svelte.ts) it would hold up the next result, or stop that worker and its
@@ -14,6 +15,7 @@
 import {
   conditionKeyId,
   hasDesign,
+  missedInputs,
   noErrors,
   sameCondition,
   tableErrorMarked,
@@ -23,6 +25,8 @@ import {
   type CheckResult,
   type ConditionKey,
   type ConditionRun,
+  type MovedNode,
+  type NearestValues,
   type PointTableErrors,
   type ReadBetween,
   type TableError,
@@ -51,6 +55,8 @@ export interface ErrorHostOpts {
   evaluator: SheetEvaluator;
   /** Undefined while there is no result, or none for the inputs as they are now. */
   question: () => ErrorQuestion | undefined;
+  /** The runs on the screen, which can be of older inputs. */
+  shown: () => readonly ConditionRun[] | undefined;
   /** The condition whose numbers are on the screen: its errors come first. */
   first: () => ConditionKey | undefined;
   /** While true nothing starts, for example while the numbers wait for a length. */
@@ -117,6 +123,8 @@ interface Answer {
   readonly points: ReadonlyMap<string, PointTableErrors>;
   /** The device that causes most of an error, by the number and its point; null where none does. */
   readonly devices: ReadonlyMap<string, ReadBetween | null>;
+  /** Absent before it is looked for. */
+  readonly nearest?: readonly NearestValues[];
   readonly failed?: string;
 }
 
@@ -135,6 +143,8 @@ export interface ErrorHost {
   readonly state: ErrorState;
   /** The errors of one point, where they are known. */
   at(point: ErrorPoint): PointTableErrors | undefined;
+  /** The required voltages that have moved at a point (movedNodes). */
+  movedAt(point: ErrorPoint): readonly MovedNode[];
   /** What the verdict of a point of `runs` takes: its errors, or none where the calculation of them failed.
    *  Undefined while they are not known yet. A result that is older than the inputs keeps the ones it had, so
    *  its verdict doesn't change before the next one comes. */
@@ -142,6 +152,9 @@ export interface ErrorHost {
   /** How many conditions have all their errors, and how many there are. */
   readonly progress: { readonly ready: number; readonly of: number };
   readonly failed: string | undefined;
+  /** The typed values that bring each missed input inside its limit. Undefined while they are not known yet, and
+   *  empty where no input misses its limit or no single value does it. */
+  readonly nearest: readonly NearestValues[] | undefined;
   /** What each point says its errors leave out. */
   readonly points: readonly (ErrorPoint & { readonly errors: PointTableErrors })[];
   /** The mark of one value of a point, by its name in PointTableErrors. `place` tells the places
@@ -171,6 +184,8 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
   const question = $derived(o.question());
   /** The errors that belong to the numbers on the screen. */
   const now = $derived(question && answer?.to === question ? answer : undefined);
+  /** The same for the row of a verdict. A result that is older than the inputs keeps its row until the next one comes. */
+  const ofRow = $derived(now ?? (!question && answer?.to.runs === o.shown() ? answer : undefined));
   const open = new SvelteMap<string, Asked>();
 
   const baseOf = ({ job }: ErrorQuestion): ConditionKey => job.base ?? job.keys[0];
@@ -224,6 +239,12 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     }),
   );
 
+  /** Whether an input misses its limit at a point. */
+  const missesLimit = $derived.by(() => {
+    const of = question ?? ofRow?.to;
+    return !!of && !o.missesOnly && missedInputs(of.runs).length > 0;
+  });
+
   // A new question: the errors, the open reasons and the job of the one before end here. While there is no
   // question, the last answer stays for the verdict of its result.
   $effect(() => {
@@ -231,6 +252,7 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     untrack(() => {
       estimator.cancel('errors');
       estimator.cancel('errordevice');
+      estimator.cancel('nearest');
       open.clear();
       if (to) answer = { to, done: new Set(), points: new Map(), devices: new Map() };
     });
@@ -288,7 +310,15 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
           })),
         fail,
       );
-    if (!asked && !part) estimator.release();
+    const isNearestOpen = missesLimit && a.nearest === undefined;
+    if (!part && isNearestOpen)
+      estimator.request(
+        { ...job, kind: 'nearest' },
+        ctx,
+        (nearest) => add(() => ({ nearest })),
+        () => add(() => ({ nearest: [] })),
+      );
+    if (!asked && !part && !isNearestOpen) estimator.release();
   });
 
   const errorsAt = (point: ErrorPoint | undefined): PointTableErrors | undefined => {
@@ -330,10 +360,14 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     get failed() {
       return now?.failed;
     },
+    get nearest() {
+      return missesLimit ? ofRow?.nearest : [];
+    },
     get points() {
       return points;
     },
     at: errorsAt,
+    movedAt: (point) => ofRow?.points.get(pointId(point))?.moved ?? [],
     forVerdict: (runs, point) =>
       answer?.to.runs !== runs
         ? undefined

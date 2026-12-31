@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { toMostabCsv } from '../../src/demo/index';
 import { generateEkvDevice } from '../../src/demo/ekv';
 import { slow } from './circuit';
-import { open } from './helpers';
+import { open, says } from './helpers';
 
 // A circuit with fixed sizes that has several operating points. The line under the title says which one the sheet
 // shows, names the others, and says where the circuit leaves the one that is shown.
@@ -50,34 +50,39 @@ test('the line names the other operating points, and says that the circuit leave
   page,
 }) => {
   const { line, panel, row } = await open(page, latch(), [tableOf()]);
-  await expect(line).toContainText('Compliant at tt');
-  await expect(line.locator('[data-leaves-point]')).toHaveText(LEAVES);
-  await expect(line.locator('[data-least-headroom]')).toHaveCount(0);
-  const others = line.locator('[data-operating-points]');
-  await expect(others).toHaveText(/^2 more: V\(a\) = \d+\.\d+\smV or 1\.2\sV$/);
+  await says(line, 'at tt: Compliant');
+  await says(
+    line,
+    new RegExp(`\\| ${LEAVES} \\| 2 more operating points, V\\(a\\): \\d+\\.\\d+ mV or 1\\.2 V$`),
+  );
+  await expect(line).not.toContainText('least headroom');
   await expect(row('node.a')).toContainText(/5\d\d\.\d+\smV/);
 
   // The list opens from the count.
   const list = panel.locator('[data-operating-points-list]');
   await expect(list).toHaveCount(0);
-  await others.locator('[aria-expanded]').click();
+  const others = line.locator('[data-do="points"]');
+  await others.click();
   await expect(list.locator('p')).toHaveText(
     'KCL holds at each of them. The sheet shows the one with every transistor in its stated region. ' +
       'There, any disturbance grows.',
   );
   await expect(list.getByRole('columnheader')).toHaveText(['node', 'shown', '2nd', '3rd']);
   await expect(list.getByRole('rowheader')).toHaveText(['a', 'b']);
-  await others.locator('[aria-expanded]').click();
+  await others.click();
   await expect(list).toHaveCount(0);
 });
 
 test('where nothing chooses a point, the line says what does', async ({ page }) => {
   const { line, panel, row } = await open(page, latch('none'), [tableOf()]);
-  await expect(line).toContainText(/Undetermined at tt\s·\s?3 operating points, and each passes/);
+  await says(
+    line,
+    /^at tt: Undetermined \| 3 operating points, V\(a\): [\d.]+ mV, 5\d\d\.\d+ mV or 1\.2 V \| choose one with a requirement on: V\([ab]\)$/,
+  );
   await expect(row('node.a')).not.toContainText('V');
   await expect(panel.locator('[data-warnings]')).toHaveCount(0);
   await expect(line.locator('[data-why]')).toHaveCount(0);
-  await line.locator('[data-operating-points] [aria-expanded]').click();
+  await line.locator('[data-do="points"]').click();
   const list = panel.locator('[data-operating-points-list]');
   await expect(list).toContainText(/Add a requirement on V\([ab]\) to choose one\./);
   await expect(list.getByRole('columnheader')).toHaveText(['node', '1st', '2nd', '3rd']);
@@ -86,8 +91,8 @@ test('where nothing chooses a point, the line says what does', async ({ page }) 
 test('a requirement chooses the point, and the circuit stays there', async ({ page }) => {
   const chosen = [{ id: 'a', label: 'V(a)', kind: 'critical', lhs: 'V(a)', op: '>=', rhs: '1' }];
   const { line } = await open(page, latch('none', chosen), [tableOf()]);
-  await expect(line).toContainText('Compliant at tt');
-  await expect(line).toContainText('2 more operating points: V(');
+  await says(line, 'at tt: Compliant');
+  await says(line, '2 more operating points, V(');
   await expect(line).not.toContainText(LEAVES);
 });
 
@@ -109,18 +114,15 @@ const between = (more: object[] = []) => {
 test('another point within the table error leaves the verdict borderline', async ({ page }) => {
   const { sheet, table } = between();
   const { line, panel, row } = await open(page, sheet, [table()]);
-  await expect(line).toContainText('Borderline at tt');
-  await expect(line.locator('[data-missed]')).toHaveText(
-    /V\(b\) 17\.\d+\smV ±\s\d+\s% \/ 22\smV −2\d\s% at another operating point, V\(a\) = 1\.2\sV$/,
+  await says(line, 'at tt: Borderline');
+  await says(
+    line,
+    /target missed: V\(b\) ≥ 22 mV \| calculated: ◐ 17\.\d+ mV −2\d % ± \d+ % \| at another operating point, V\(a\): 1\.2 V \| choose one with a requirement on: V\(a\)$/,
   );
-  await expect(line.locator('[data-near-hint]')).toHaveText(
-    /^add a requirement on V\(a\) to choose one$/,
-  );
-  await expect(line.locator('[data-operating-points]')).toHaveText(/^2 more operating points$/);
   await expect(line.locator('[data-why]')).toHaveCount(0);
   // The row has the numbers of the point that passes.
   await expect(row('node.b')).toContainText(/1\.2\sV/);
-  await line.locator('[data-operating-points] [aria-expanded]').click();
+  await line.getByRole('button', { name: 'another operating point' }).click();
   const list = panel.locator('[data-operating-points-list]');
   await expect(list).toContainText('The sheet shows the one that passes.');
 });
@@ -129,9 +131,9 @@ test('the corner table says that another point has the miss', async ({ page }) =
   const { sheet, table } = between();
   const { line, design } = await open(page, sheet, [table(), { ...table(slow), name: 'slow.csv' }]);
   await design.getByRole('button', { name: /^all conditions/ }).click();
-  await expect(line).toContainText('Borderline at');
-  await expect(line.locator('[data-missed]')).toHaveText(
-    /at another operating point, V\(a\) = 1\.2\sV, at (tt|ss, −40\s°C)$/,
+  await says(
+    line,
+    /^at 2 of 2 conditions: Borderline .* \| at another operating point, V\(a\): 1\.2 V \| worst at: (tt|ss, −40 °C) \|/,
   );
   const rows = design.locator('[data-corner-row]');
   await expect(rows.first()).toContainText(/V\(b\) −2\d\s% at another of 3 operating points/);
@@ -142,7 +144,7 @@ test('a requirement on the voltage that the hint names settles it', async ({ pag
   const chosen = { id: 'chosen', kind: 'critical', lhs: 'V(a)', op: '<=', rhs: 0.6 };
   const { sheet, table } = between([chosen]);
   const { line } = await open(page, sheet, [table()]);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
 });
 
 /** The latch with the width that a statement gives. */
@@ -165,11 +167,10 @@ test('the line names the other operating points of the sizes that the tool found
     { id: 'c2', kind: 'critical', lhs: 'V(a)', op: '>=', rhs: 0.4 },
   ];
   const { line, panel, row } = await open(page, free(14, { checks }), [tableOf()]);
-  await expect(line).toContainText('Compliant at tt');
-  await expect(line.locator('[data-leaves-point]')).toHaveText(LEAVES);
-  await expect(line.locator('[data-operating-points]')).toHaveText(/^2 more: V\(a\) = /);
+  await says(line, 'at tt: Compliant');
+  await says(line, `| ${LEAVES} | 2 more operating points, V(a): `);
   await expect(row('node.a')).toContainText('528 mV');
-  await line.locator('[data-operating-points] [aria-expanded]').click();
+  await line.locator('[data-do="points"]').click();
   const list = panel.locator('[data-operating-points-list]');
   await expect(list.locator('p')).toHaveText(
     'KCL holds at each of them. The sheet shows the one at which the tool found the sizes. ' +
@@ -198,17 +199,15 @@ test('a typed value within the table error at another point leaves the verdict b
     ],
   };
   const { line, design } = await open(page, sheet, [table(), { ...table(slow), name: 'slow.csv' }]);
-  await expect(line).toContainText('Borderline at tt');
-  await expect(line.locator('[data-missed]')).toHaveText(
-    /gm\/ID of M6 11\.99 ±\s\d+(\.\d+)?\s% \/ typed 12 at another operating point, V\([ab]\) = 1\.17\sV$/,
-  );
-  await expect(line.locator('[data-near-hint]')).toHaveText(
-    /^add a requirement on V\([ab]\) to choose one$/,
+  await says(line, 'at tt: Borderline');
+  await says(
+    line,
+    /gm\/ID of M6: ◐ 11\.99 −0\.05 % ± [\d.]+ % \| typed: 12 \| at another operating point, V\([ab]\): 1\.17 V \| choose one with a requirement on: V\([ab]\)/,
   );
   await design.getByRole('button', { name: /^all conditions/ }).click();
   const rows = design.locator('[data-corner-row]');
   await expect(rows.first()).toContainText(
-    /gm\/ID of M6 11\.99\s\/\styped 12 at another of 3 operating points/,
+    /gm\/ID of M6 11\.99\s\/\s12, the typed value at another of 3 operating points/,
   );
 });
 
@@ -225,9 +224,12 @@ test('where several points of found sizes pass, the sheet keeps its numbers', as
     required: { 'M3.gm': 1e-4 },
   });
   const { line, panel, row } = await open(page, sheet, [tableOf()]);
-  await expect(line).toContainText(/Undetermined at tt\s·\s?3 operating points, and each passes/);
+  await says(
+    line,
+    /at tt: Undetermined \| 3 operating points, V\(a\): .* \| choose one with a requirement on: V\(a\)$/,
+  );
   await expect(row('node.a')).toContainText('V');
-  await line.locator('[data-operating-points] [aria-expanded]').click();
+  await line.locator('[data-do="points"]').click();
   const list = panel.locator('[data-operating-points-list]');
   await expect(list.locator('p')).toHaveText(
     'KCL holds at each of them. The sheet shows the one at which the tool found the sizes. ' +
@@ -239,9 +241,9 @@ test('where several points of found sizes pass, the sheet keeps its numbers', as
 test('each condition has its own points', async ({ page }) => {
   const { line, panel, design } = await open(page, latch(), [tableOf(), tableOf(slow)]);
   await design.getByRole('button', { name: /^all conditions/ }).click();
-  await expect(line).toContainText('Compliant at 2 of 2 conditions');
-  await expect(line).toContainText(/2 more: V\(a\) = .* at tt/);
-  await line.locator('[data-operating-points] [aria-expanded]').click();
+  await says(line, 'at 2 of 2 conditions: Compliant');
+  await says(line, /\| 2 more operating points, tt, V\(a\): [\d.]+ mV or 1\.2 V$/);
+  await line.locator('[data-do="points"]').click();
   await expect(panel.locator('[data-operating-points-list]')).toContainText('At tt, KCL holds');
   for (const condition of ['tt', 'ss'])
     await expect(design.locator('tr', { hasText: condition }).last()).toContainText(
@@ -256,7 +258,7 @@ test('where another point is possible, the sheet keeps the numbers of the one th
   const low = [{ id: 'a', label: 'V(a)', kind: 'critical', lhs: 'V(a)', op: '<=', rhs: '0.5' }];
   const table = tableOf(undefined, 0.4);
   const { line, panel, row } = await open(page, latch('none', low), [table]);
-  await expect(line).toContainText('Undetermined at tt another operating point is possible');
+  await says(line, 'at tt: Undetermined | another operating point is possible');
   await panel.locator('[data-why] > summary').first().click();
   await expect(panel.locator('[data-why]').first()).toContainText(
     /possible where V.?GS of M\d is below 0\.4\sV, outside its table\./,

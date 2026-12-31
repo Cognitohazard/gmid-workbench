@@ -1023,7 +1023,9 @@ export class Report {
     };
     const res = this.withReport(level, at, this.withOutcome(level, pass));
     // The numbers of a sized design are read until here, and they are no values of its result.
-    const numbers = new Set(place.params.flatMap((p) => (p.isNumber ? [p.name] : [])));
+    const numbers = new Set(
+      place.params.flatMap((p) => (p.numberOf === undefined ? [] : [p.name])),
+    );
     const values = Object.entries(res.values).filter(([name]) => !numbers.has(name));
     const out = {
       pass,

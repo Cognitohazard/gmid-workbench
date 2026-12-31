@@ -3,7 +3,7 @@
 
 import { test, expect } from '@playwright/test';
 import { whole } from './circuit';
-import { drawMap, open, pickSweep, sheetTab } from './helpers';
+import { drawMap, open, pickSweep, sheetTab, says } from './helpers';
 
 const STAYS =
   'L of M3 stays at 500\u00a0nm here, the length found for the design as set. After an edit, it is found again.';
@@ -66,7 +66,10 @@ test('a length that misses by less than the table error is taken, and its list s
   await type('Av', '29.35');
   await type('L of M3', 'find');
   await expect(field('L of M3')).toHaveValue('2 µ');
-  await expect(panel).toContainText('Borderline at tt');
+  await says(
+    panel.locator('[data-verdict-sentence]'),
+    /^at tt: Borderline \| target missed: Av ≥ 29\.35 dB \| calculated: ◐ 29\.34 dB/,
+  );
   const why = row('transistors.2').locator('[data-found] button').first();
   await expect(why).toHaveText(/^◐\sAv sets it$/);
   await why.click();

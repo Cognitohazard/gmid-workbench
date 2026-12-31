@@ -11,6 +11,7 @@ import {
   sheetTab,
   setPickerBound,
   withoutFolders,
+  says,
 } from './helpers';
 
 // The process switch in the header. Every table here is the synthetic demo device, declared under
@@ -267,8 +268,9 @@ test('a value outside the new tables is one to correct; a missing polarity leave
   // The two transistors name the device that is not loaded, and the sheet cannot be decided.
   await expectTable(sp, 'ld', 'pmos_demo · demo_c (not loaded)');
   // The lengths to correct come before the missing table.
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'Undetermined at tt · 2 to correct: L of tail, in',
+  await says(
+    sp.locator('[data-verdict-sentence]'),
+    'at tt: Undetermined | to correct, 2: L of tail, in',
   );
   expect(await sp.innerText()).not.toContain('family:');
   // The name of a device is read whole: the menu is at least as wide as the name that it shows, at
@@ -313,9 +315,7 @@ test('a value outside the new tables is one to correct; a missing polarity leave
   // With nothing left to correct, the line under the title names the missing device the way the app
   // names a device, never by its stored key.
   await typeValue(sp, 'L of tail', '2u');
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'no table for pmos_demo · demo_c',
-  );
+  await says(sp.locator('[data-verdict-sentence]'), 'no table for: pmos_demo · demo_c');
   expect(await sp.innerText()).not.toContain('family:');
 });
 
@@ -335,19 +335,19 @@ test('transistors whose device is not loaded: the sheet asks for it, and runs ag
   const badge = sp.locator('[data-feasibility]').first();
   await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
   const verdict = sp.locator('[data-verdict-sentence]');
-  await expect(verdict).toContainText('Undetermined at tt');
-  await expect(verdict).toContainText('no table for pmos_demo · demo_c');
+  await says(verdict, 'at tt: Undetermined');
+  await says(verdict, 'no table for: pmos_demo · demo_c');
   await expect(verdict).not.toContainText('cannot read');
   await expect(verdict).not.toContainText('Define');
   expect(await sp.innerText()).not.toContain('family:');
 
   // The name of the table opens the menu of the header. Loaded, the sheet runs again.
   const chooser = page.waitForEvent('filechooser');
-  await verdict.locator('[data-load-missing]').click();
+  await verdict.locator('[data-do="load"]').click();
   await page.getByRole('menuitem', { name: 'Files' }).click();
   await (await chooser).setFiles(`${FIX}/proc-c-pmos.gmid`);
   await confirmImport(page);
-  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
+  await expect(sp.locator('[data-verdict-sentence] [data-do="load"]')).toHaveCount(0);
   await expect(verdict).not.toContainText('no table');
 });
 
@@ -383,10 +383,8 @@ test('a transistor whose device is not loaded, beside a requirement that fails: 
   // The verdict comes first: non-compliant, as a script gets it. The same line names the table.
   const badge = sp.locator('[data-feasibility]').first();
   await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'no table for pmos_demo · demo_c',
-  );
-  await expect(sp.locator('[data-verdict-sentence] [data-load-missing]')).toBeVisible();
+  await says(sp.locator('[data-verdict-sentence]'), 'no table for: pmos_demo · demo_c');
+  await expect(sp.locator('[data-verdict-sentence] [data-do="load"]')).toBeVisible();
   await expect(badge).toHaveClass(/\bv-fail\b/);
 
   // Over several conditions the badge and the sized row take the verdict's look too, never the
@@ -433,14 +431,15 @@ test('with several p-channel devices the sheet asks which, and with none it asks
   const sp = page.locator('.grid .panel').last();
   // Two candidates: the transistors are sized on neither. The line under the title offers both, and one
   // click gives the choice to every transistor that is open.
-  const choice = sp.locator('[data-verdict-sentence] [data-bind-type]');
-  await expect(choice).toHaveText(
-    / · choose the table of transistors ldr and ld: pmos_demo · demo_a, pmos_demo_lvt · demo_a$/,
+  const choice = sp.locator('[data-verdict-sentence]');
+  await says(
+    choice,
+    '| choose the table of transistors ldr and ld: pmos_demo · demo_a, pmos_demo_lvt · demo_a',
   );
-  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
-  await choice.locator('[data-bind-candidate]', { hasText: 'pmos_demo_lvt' }).click();
+  await expect(sp.locator('[data-verdict-sentence] [data-do="load"]')).toHaveCount(0);
+  await choice.getByRole('button', { name: 'pmos_demo_lvt' }).click();
   for (const name of ['ldr', 'ld']) await expectTable(sp, name, 'pmos_demo_lvt · demo_a');
-  await expect(sp.locator('[data-bind-type]')).toHaveCount(0);
+  await expect(choice).not.toContainText('choose the table');
 
   // None: only the NMOS loaded. The plain load prompt asks for a p-channel table.
   await page.goto('/');
@@ -451,8 +450,8 @@ test('with several p-channel devices the sheet asks which, and with none it asks
   await load(page, 'proc-a-nmos');
   await addSheet(page, '5T OTA');
   const sp2 = page.locator('.grid .panel').last();
-  await expect(sp2.locator('[data-verdict-sentence]')).toContainText('no p-channel table');
-  await expect(sp2.locator('[data-load-missing]')).toBeVisible();
+  await says(sp2.locator('[data-verdict-sentence]'), 'no table for: p-channel');
+  await expect(sp2.locator('[data-verdict-sentence] [data-do="load"]')).toBeVisible();
 });
 
 test('before the switch: listed in the popover; no device to move to: refused with why', async ({
@@ -678,7 +677,7 @@ test('the transistors of a sheet file move to the other process and back', async
   await loadSheetFile(page, FILE_OTA);
   const { line, row, field } = inPanel(page);
   const width = (id: string) => row(id).locator('.value.W .number');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const before = [
     await width('transistors.0').innerText(),
     await width('transistors.2').innerText(),
@@ -690,7 +689,7 @@ test('the transistors of a sheet file move to the other process and back', async
   );
   await expect(banner(page)).toContainText("Typed lengths and bias voltages fit demo_b's tables.");
   // The devices of demo_b carry half the current, so each width is another one.
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   for (const [i, id] of ['transistors.0', 'transistors.2'].entries())
     await expect(width(id)).not.toHaveText(before[i]);
   await expect(field('gm/ID of M3')).toHaveValue('8');
@@ -745,14 +744,14 @@ test('the lengths and the transistors of a sheet file that the other process has
   await load(page, ...A, 'proc-c-nmos');
   await loadSheetFile(page, FILE_OTA);
   const { line, field, type } = inPanel(page);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
 
   await process(page, 'demo_c').click();
   await expect(banner(page)).toContainText('demo_c has no PMOS, so M3 and M4 have no table');
   await expect(banner(page)).toContainText('2 typed values lie outside demo_c');
   await expect(banner(page)).toContainText('L of M1 500\u00a0nm');
   await expect(field('L of M1')).toHaveValue('500 n');
-  await expect(line).toContainText('2 to correct: L of M1, M6');
+  await says(line, 'to correct, 2: L of M1, M6');
   for (const name of ['L of M1', 'L of M6']) await type(name, '2u');
-  await expect(line).toContainText('no table for pmos_demo');
+  await says(line, 'no table for: pmos_demo');
 });

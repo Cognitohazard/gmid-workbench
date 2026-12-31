@@ -6,7 +6,7 @@
 import { widthPower } from '../derive';
 import { asStated, type Circuit } from './circuit';
 import { conditionsOf, type Conditions, type NoConditions } from './conditions';
-import type { Problem, Terms } from './cut';
+import { linesOf } from './cut';
 import { VOLTAGES } from './devicespan';
 import type { LinedSheet } from './lines';
 import { partsOf } from './meaning';
@@ -33,7 +33,7 @@ export interface OpenSheet extends Pick<Conditions, 'placeOf' | 'valueAt'> {
   /** The values of a place, by their ids: first the typed values that are open, and then what the equations give. */
   readonly values: readonly string[];
   /** What each equation misses at a place, one for each value that the equations give. All are zero at an operating
-   *  point. Undefined where a table gives no number or no slope. */
+   *  point. Undefined where a table gives no number. */
   readonly missesAt: (place: Float64Array) => readonly Sloped[] | undefined;
   /** Reads expressions of the sheet at a place. */
   readonly expressionsAt: (place: Float64Array) => (said: SaidAt) => Sloped | NoConditions;
@@ -62,12 +62,15 @@ export function openSheet(
   });
   if ('why' in conditions) return conditions;
   const { names, problem, placeOf, valueAt } = conditions;
-  const setBy = problem.setBy.slice(opened.size);
-  const free = setBy.indexOf(-1);
-  if (free >= 0) return { why: `nothing gives ${names[opened.size + free]}` };
+  const free = problem.setBy.indexOf(-1, opened.size);
+  if (free >= 0) return { why: `nothing gives ${names[free]}` };
+  const linesAt = linesOf(problem);
   return {
     ...{ values: names, placeOf, valueAt },
-    missesAt: (place) => missesAt(problem, setBy, place),
+    missesAt: (place) => {
+      const lines = linesAt(place);
+      return lines?.misses.map((value, i) => ({ value, slopes: lines.slopes[i] }));
+    },
     expressionsAt: (place) => {
       const read = conditions.expressionsAt(place);
       return (one) => {
@@ -113,36 +116,6 @@ function behind(
     for (const x of by ?? []) reads.add(x);
   }
   return roots;
-}
-
-/** What each equation misses, by its place among the sums of a problem. */
-function missesAt(
-  { sums, terms, values }: Problem,
-  equations: readonly number[],
-  place: Float64Array,
-): readonly Sloped[] | undefined {
-  const known = new Map<number, Float64Array | undefined>();
-  const termAt = (i: number): Float64Array | undefined => {
-    if (!known.has(i)) {
-      const out = new Float64Array(2 * terms[i].reads.length + 2);
-      known.set(i, terms[i].line(place, place, out) ? out : undefined);
-    }
-    return known.get(i);
-  };
-  const missOf = (of: Terms): Sloped | undefined => {
-    const slopes = new Float64Array(values.length);
-    let value = 0;
-    for (const { term, times } of of) {
-      const at = termAt(term);
-      if (!at) return undefined;
-      value += (times * (at[0] + at[1])) / 2;
-      for (const [i, x] of terms[term].reads.entries())
-        slopes[x] += (times * (at[2 * i + 2] + at[2 * i + 3])) / 2;
-    }
-    return { value, slopes };
-  };
-  const all = equations.map((i) => missOf(sums[i].terms) ?? missOf(sums[i].other ?? []));
-  return all.every((x) => x !== undefined) ? all : undefined;
 }
 
 /** A middle of two limits, with the slopes from the least and the greatest one along each value. */
