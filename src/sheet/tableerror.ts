@@ -9,7 +9,6 @@
 import { nodeVoltageName } from '../expr';
 import { isAlwaysNegative } from '../smallsignal/leaves';
 import type { Shift } from '../read';
-import type { DeviceTable } from '../types';
 import { marginChange, sidesOf, type Compares } from './checks';
 import { conductancesOf } from './foundpoint';
 import { answered, evaluatePartly, type HeldDesign, type Tables } from './held';
@@ -21,19 +20,23 @@ import type { InputMoves } from './limithint';
 import type { WeakValue } from './weak';
 import { withOwnLength } from './proofmargin';
 import { statedBy } from './setters';
-import { numberAt, withInputsMoving } from './sized';
+import { numberAt, withInputsMoving, withInputTyped, type InputsMoving } from './sized';
+import type { FoundInput, RequiredSides } from './lines';
 import { foundAs } from './supplies';
 import {
   decidesNothing,
   hasNumber,
+  isBelowError,
   isFoundOutside,
   isOpenBeside,
   isToJudgeBeside,
+  type Cause,
   type FailsData,
   type HeldValue,
   type Item,
   type ItemRef,
   type OutsideRangeData,
+  type PastLimit,
 } from './states';
 import type { InputEnd } from './supplies';
 import { treeOf } from './structure';
@@ -84,6 +87,9 @@ export interface PointTableErrors {
   /** By the same names, for each value that is found outside its range: the error of the quantity that it stands
    *  for (placesOf). */
   readonly ranges: Readonly<Record<string, TableError>>;
+  /** By the same names, for each input outside its limit that can have another voltage inside where the tables are off by
+   *  their error: why it can. */
+  readonly inside?: Readonly<Record<string, Cause>>;
   readonly reads: readonly ReadBetween[];
   /** What the error of any number here leaves out. */
   readonly gaps: readonly TableErrorGap[];
@@ -415,10 +421,7 @@ function errorsOf(design: HeldDesign, point: PointRun, ofMisses = false): PointT
     devices,
     runs: [...(isJudged ? verdict : marks)].map((by) => ({
       by,
-      numbers: numbersIn(
-        solve((device, t) => (devices.includes(device) ? shifted(t, { axis, by }) : t)),
-        typed,
-      ),
+      numbers: numbersIn(solve(withShift(devices, { axis, by })), typed),
     })),
   }));
   const marked = judged.map((a, i) => ({
@@ -475,6 +478,7 @@ function errorsOf(design: HeldDesign, point: PointRun, ofMisses = false): PointT
       ...Object.fromEntries([...compared.ranges].flatMap(rangeError)),
       ...inputs?.errors.ranges,
     },
+    ...(inputs?.errors.inside && { inside: inputs.errors.inside }),
     reads,
     gaps: [...(isJudged ? gaps.verdict : gaps.marks), ...lost.values()],
   };
@@ -493,6 +497,12 @@ function errorsOf(design: HeldDesign, point: PointRun, ofMisses = false): PointT
   };
 }
 
+/** The key of an input among the values of a sheet. */
+const keyOfInput = (input: FoundInput): string => {
+  const { sheet, name } = foundAs(input);
+  return sheet + name;
+};
+
 /** The errors where the inputs move, and the keys of the items of the inputs that are found outside their limits. The sized
  *  design keeps the voltages of these gates, and what gave them these voltages moves with the tables instead. So the gates
  *  move here, and those statements hold. */
@@ -501,21 +511,169 @@ function inputErrors(
   { leavesPoint: _, ...point }: PointRun,
 ): { readonly errors: PointTableErrors; readonly keys: ReadonlySet<string> } | undefined {
   const missed = (point.items ?? []).filter(rangeMissOf);
-  const sheet = missed.length ? withInputsMoving(design.sheet) : undefined;
-  if (!sheet) return undefined;
+  const moving = missed.length ? withInputsMoving(design.sheet) : undefined;
+  if (!moving) return undefined;
+  const { sheet, back } = moving;
+  const canTurn = back.some((r) => r.canTurn);
   const missedAt = new Set(missed.map(checkKey));
   const keys = new Set<string>();
   const solved = { ...point.solved };
   for (const input of sheet.sized!.inputs) {
-    const at = foundAs(input);
-    const key = at.sheet + at.name;
+    const key = keyOfInput(input);
     if (missedAt.has(key)) keys.add(key);
     // The held design has this voltage as a number. Here it is found again.
     const now = point.nodes?.levels[input.wire]?.level;
     if (now !== undefined) solved[key] = now;
   }
-  return { errors: errorsOf({ ...design, sheet }, { ...point, solved, items: missed }), keys };
+  const again = { ...design, sheet };
+  const errors = errorsOf(again, { ...point, solved, items: missed });
+  if (!canTurn || errors === NO_ANSWER) return { errors, keys };
+  const clear = missed.filter((i) => {
+    const { value, limit } = rangeMissOf(i)!;
+    return keys.has(checkKey(i)) && !isBelowError(value - limit, errors.ranges[checkKey(i)]);
+  });
+  const inside = clear.length ? insideWithError(design, back, point, clear) : {};
+  return { errors: { ...errors, inside }, keys };
 }
+
+/** Why the inputs `missed` can have another voltage inside their limits where the tables are off by their error, by the
+ *  keys of those that can. The sizes stay. With a typed voltage inside the limit, the design misses what gives the inputs
+ *  their voltages. The error allows this voltage where it is larger than the miss, as for each other requirement. */
+function insideWithError(
+  design: HeldDesign,
+  back: InputsMoving['back'],
+  point: PointRun,
+  missed: readonly Item[],
+): Readonly<Record<string, Cause>> {
+  return Object.fromEntries(
+    missed.flatMap((i): [string, Cause][] => {
+      const key = checkKey(i);
+      const gate = back.map((r) => r.gate).find((input) => keyOfInput(input) === key);
+      const { within: { min, max } = {}, searched } = rangeMissOf(i)!;
+      const range = [min ?? searched?.[0] ?? NaN, max ?? searched?.[1] ?? NaN] as const;
+      // A typed minimum above the supply leaves no voltage inside.
+      if (!gate || !(range[0] <= range[1])) return [];
+      for (const { misses, at } of withInputTyped(design.sheet, back, gate)) {
+        const missAt = (volts: number) => missOf({ ...design, sheet: at(volts) }, point, misses);
+        const near = allowedIn(range, missAt);
+        if (near) return [[key, allowedInside(i, near)]];
+      }
+      return [];
+    }),
+  );
+}
+
+/** How far a design misses the statement `sides`, and what the error of this miss is. Undefined where it has no number
+ *  there. */
+function missOf(
+  design: HeldDesign,
+  { set }: PointRun,
+  { sheet, left, right }: RequiredSides,
+): Miss | undefined {
+  const res = evaluatePartly(design, set);
+  const [lhs, rhs] = [left, right].map((side) => numberAt(res, sheet, side));
+  const margin = lhs - rhs;
+  if (!Number.isFinite(margin)) return undefined;
+  const text = { lhs: left, op: '==', rhs: right } as const;
+  const path = sheet.split(PATH_SEP).slice(0, -1);
+  const data: FailsData = { text, lhs, rhs, margin, marginPct: NaN, hard: true };
+  const item: Item = {
+    ...{ kind: 'value', path, name: left, status: 'failed' },
+    cause: { kind: 'fails', data },
+  };
+  const at = { ...res, set, items: [item] };
+  return { data, error: () => errorsOf(design, at).checks[checkKey(item)]?.margin };
+}
+
+interface Miss {
+  readonly data: FailsData;
+  readonly error: () => TableError | undefined;
+}
+type AllowedAt = NonNullable<PastLimit['near']>;
+
+/** How many voltages inside a limit are read first. The error is read at the last one and at each one of `error`. */
+const READ_FIRST = { misses: 25, error: 6 };
+/** The most voltages after those at which the error is read, and the closest that two of them are [V]. */
+const READ_MORE = { most: 8, apart: 1e-3 };
+
+/** A voltage of `range` at which the error of the tables reaches the miss. The error takes many calculations and changes
+ *  slowly over the voltage. So after the first voltages it is read where the errors around say that it is the largest part
+ *  of the miss. */
+function allowedIn(
+  [low, high]: readonly [number, number],
+  missAt: (volts: number) => Miss | undefined,
+): AllowedAt | undefined {
+  interface Read extends Miss {
+    readonly volts: number;
+    tableError?: TableError;
+  }
+  const read = (volts: number): Read[] => {
+    const miss = missAt(volts);
+    return miss ? [{ ...miss, volts }] : [];
+  };
+  const allowedAt = (at: Read): AllowedAt | undefined => {
+    const tableError = (at.tableError = at.error() ?? { error: 0 });
+    const isAllowed = Math.abs(at.data.margin) <= tableError.error;
+    return isAllowed ? { volts: at.volts, ...at.data, tableError } : undefined;
+  };
+  const last = READ_FIRST.misses - 1;
+  const between = (from: number, to: number): Read[] =>
+    Array.from({ length: last + 1 }, (_, k) => from + ((to - from) * k) / last).flatMap(read);
+  let reads = between(low, high);
+  // The tables can hold only a part of the limit. All of the voltages are then in that part.
+  if (reads.length && reads.length <= last) {
+    const step = (high - low) / last;
+    const [from, to] = [reads[0].volts - step, reads.at(-1)!.volts + step];
+    reads = between(Math.max(low, from), Math.min(high, to));
+  }
+  for (const [k, at] of reads.entries())
+    if (k % READ_FIRST.error === 0 || k === reads.length - 1) {
+      const allowed = allowedAt(at);
+      if (allowed) return allowed;
+    }
+  /** The part of its miss that the error is at a voltage, along a straight line between the errors that are known. */
+  const partAt = ({ volts, data }: Read): number => {
+    const known = reads.filter((x) => x.tableError);
+    const [a = known[0], b = known.at(-1)!] = [
+      known.filter((x) => x.volts <= volts).at(-1),
+      known.find((x) => x.volts >= volts),
+    ];
+    const share = a === b ? 0 : (volts - a.volts) / (b.volts - a.volts);
+    const [from, to] = [a, b].map((x) => x.tableError!.error);
+    return (from * (1 - share) + to * share) / Math.abs(data.margin);
+  };
+  for (let i = 0; i < READ_MORE.most && reads.length; i++) {
+    const k = reads.map(partAt).reduce((best, part, j, all) => (part > all[best] ? j : best), 0);
+    if (!reads[k].tableError) {
+      const allowed = allowedAt(reads[k]);
+      if (allowed) return allowed;
+      continue;
+    }
+    // The error doesn't reach the miss there. It can between this voltage and the next ones.
+    const beside = [reads[k - 1], reads[k + 1]].flatMap((next) =>
+      next && Math.abs(next.volts - reads[k].volts) > 2 * READ_MORE.apart
+        ? read((next.volts + reads[k].volts) / 2)
+        : [],
+    );
+    if (!beside.length) return undefined;
+    reads = [...reads, ...beside].sort((x, y) => x.volts - y.volts);
+  }
+  return undefined;
+}
+
+/** That an input has no voltage inside its limit, and that the error of the tables allows the one `near`. */
+function allowedInside(i: Item, near: AllowedAt): Cause {
+  const { value, within: limit = {}, law } = rangeMissOf(i)!;
+  const members = [{ path: i.path, unknown: i.name }];
+  const pastLimit = { volts: value, limit, law, near };
+  return { kind: 'several-points', data: { members, points: 1, hasNumbers: true, pastLimit } };
+}
+
+/** The tables of a design where some of its devices read theirs with a shift. */
+const withShift =
+  (devices: readonly string[], shift: Shift): Tables =>
+  (device, table) =>
+    devices.includes(device) ? shifted(table, shift) : table;
 
 /** Whether a held design leaves its operating point with every error that the tables allow. The error of a
  *  conductance is the largest change that a shift of one table makes, once the node voltages are found again. The
@@ -587,9 +745,7 @@ export function changeWith(
     if ('check' in of) return changeOf(of.side, from.checks.get(of.check), to.checks.get(of.check));
     return (to.values.get(of.value) ?? NaN) - (from.values.get(of.value) ?? NaN);
   };
-  const moved = (devices: readonly string[], device: string, table: DeviceTable): DeviceTable =>
-    devices.includes(device) ? shifted(table, shift) : table;
-  return (devices) => changeTo(solve((device, table) => moved(devices, device, table)));
+  return (devices) => changeTo(solve(withShift(devices, shift)));
 }
 
 /** Where most of the error of a miss comes from: undefined where its error is 0. */

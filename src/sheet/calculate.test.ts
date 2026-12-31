@@ -9,33 +9,14 @@ import { Calculation, orderOf } from './calculate';
 import { openCircuit, withSearches } from './circuit';
 import { evaluateSheet } from './index';
 import { runTrial as runSheet } from './trial.fixtures';
-import type { FileParam, FileSheet } from './file';
-import { linesOfFile, m1Of, oneTransistor, sought } from './file/file.fixtures';
+import type { FileParam } from './file';
+import { linesOfFile, m1Of, oneTransistor, reversed, sought } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import { linesWithLibrary, loadLibrary, sheet, table, wholeFile } from './library.fixtures';
 import { operatingPoint, sizeTransistor, tableNames } from './transistor';
 import { withParams, type SheetResult } from './types';
 
 const LOADED = loadLibrary();
-
-/** A sheet file with the entries of each of its lists in the reverse order, and those of its blocks. */
-const reversed = (file: FileSheet): FileSheet => ({
-  ...Object.fromEntries(
-    Object.entries(file).map(([key, entries]) => [
-      key,
-      Array.isArray(entries)
-        ? [...entries].reverse()
-        : key === 'imposed' || key === 'required'
-          ? Object.fromEntries(Object.entries(entries as object).reverse())
-          : entries,
-    ]),
-  ),
-  ...(file.sheets
-    ? { sheets: file.sheets.map((copy) => ({ ...copy, sheet: reversed(copy.sheet) })) }
-    : {}),
-  formatVersion: file.formatVersion,
-  title: file.title,
-});
 
 /** How far two values are apart, as a share of the larger one. Two values without a number agree. */
 const shift = (a: number, b: number): number =>

@@ -2,7 +2,8 @@
 // Pure; zero DOM.
 
 import { againstDrawing } from './lines';
-import { partOfItem, type Cause, type ItemRef, type TurnedDevice } from './states';
+import { partOfItem, type Cause, type ItemRef } from './states';
+import type { TurnedDevice } from './proof';
 import type { SheetTree } from './structure';
 import { PATH_SEP, type AgainstPath } from './types';
 

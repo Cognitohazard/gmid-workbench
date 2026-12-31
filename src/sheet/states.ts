@@ -19,6 +19,7 @@ import type {
   MissingEnd,
   AgainstPath,
   CurrentPath,
+  Limits,
 } from './types';
 import type { OutsideTableData, SetOutside } from './outsidetable';
 import type {
@@ -27,6 +28,7 @@ import type {
   Helps,
   ProofDirection,
   TableErrorReason,
+  TurnedDevice,
   UntriedReason,
 } from './proof';
 import type { NoRoom } from './ranges';
@@ -34,7 +36,7 @@ import type { InputEnd } from './supplies';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
 import type { NoMeanings } from './meaning';
-import type { ErrorSource, TableError } from './tableshift';
+import type { ErrorSource, MarginError, TableError } from './tableshift';
 import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
@@ -153,12 +155,6 @@ export interface NotReadData {
   /** Set where the finding came from validating the document before it was evaluated, rather
    *  than from the evaluation. */
   readonly stage?: 'validation';
-}
-
-/** A transistor whose current may flow against the way that the sheet draws it, between the nodes `flows`. */
-export interface TurnedDevice {
-  readonly device: string;
-  readonly flows?: AgainstPath;
 }
 
 /** Why the voltage `name` has no range, where two nodes leave it no room. */
@@ -641,9 +637,13 @@ export interface SeveralPointsData extends PointsStanding {
 /** The voltage of an input outside its limit [V], with what gives it. */
 export interface PastLimit extends Pick<OutsideRangeData, 'law'> {
   readonly volts: number;
-  readonly limit: { readonly min?: number; readonly max?: number };
-  /** The tables hold no voltage inside, and their error allows one. */
-  readonly isNear?: true;
+  readonly limit: Limits;
+  /** The tables hold no voltage inside, and their error allows this one [V]: what the design then misses, by less than
+   *  the error. */
+  readonly near?: { readonly volts: number } & Pick<
+    FailsData,
+    'text' | 'rhs' | 'margin' | 'tableError'
+  >;
 }
 
 /** Several operating points of which one is a near one. */
@@ -766,6 +766,8 @@ export interface OutsideRangeData {
   readonly limit: number;
   /** The node that gives the limit of an input, a supply or ground. Absent where the designer typed the limit. */
   readonly supply?: string;
+  /** Each end of the limit of an input that is stated. Absent for any other value. */
+  readonly within?: Limits;
   /** The range from this limit to the end of the tables, where no other value was found. Absent where the other end of
    *  the range is stated too. */
   readonly searched?: readonly [number, number];
@@ -869,12 +871,6 @@ export interface FailsData {
   readonly at?: HeldValue;
   /** The circuit that it is about, where that is not the full circuit (SearchData.circuit). */
   readonly circuit?: 'simplified';
-}
-
-/** The table error of the margin of a requirement. */
-export interface MarginError extends TableError {
-  /** Where most of it comes from, on the first requirement that a borderline verdict names. */
-  readonly source?: ErrorSource;
 }
 
 /** A transistor whose current has the other direction at an end of an operating range than at the design point. The
@@ -1351,7 +1347,7 @@ export function isWithinTableError(c: Cause): boolean {
   if (c.kind === 'fails') return isBelowError(c.data.margin, c.data.tableError);
   if (isFoundOutside(c)) return isBelowError(c.data.value - c.data.limit, c.data.tableError);
   if (c.kind === 'impossible') return c.data.why === 'wiring' && !!c.data.tableError;
-  if (c.kind === 'several-points') return !!c.data.near || !!c.data.pastLimit?.isNear;
+  if (c.kind === 'several-points') return !!c.data.near || !!c.data.pastLimit?.near;
   const reason = openBy(c);
   return !!reason && !reason.gap && !setOf(c);
 }

@@ -22,7 +22,6 @@ import {
   pointerTo,
   withHeld,
   type Item,
-  type MarginError,
   type SeveralPointsData,
 } from './states';
 import {
@@ -34,7 +33,7 @@ import {
   type PointRun,
   type PointTableErrors,
 } from './tableerror';
-import type { TableError } from './tableshift';
+import type { MarginError, TableError } from './tableshift';
 import { PATH_SEP, type SheetResult } from './types';
 import { failedItems } from './verdict';
 
@@ -111,7 +110,10 @@ interface Compared extends Pick<PointTableErrors, 'leavesPoint'> {
 }
 
 /** The items of a point with its error on each miss. */
-function withMargins(items: readonly Item[], { checks, ranges, source }: PointTableErrors): Item[] {
+function withMargins(
+  items: readonly Item[],
+  { checks, ranges, inside, source }: PointTableErrors,
+): Item[] {
   const first = items.find((i) => failsOf(i)?.hard || rangeMissOf(i));
   const errorOf = (i: Item, error: TableError = NOT_KNOWN): MarginError =>
     i === first && source ? { ...error, source } : error;
@@ -123,7 +125,11 @@ function withMargins(items: readonly Item[], { checks, ranges, source }: PointTa
     }
     if (!range) return i;
     const data = { ...range, tableError: errorOf(i, ranges[checkKey(i)]) };
-    return { ...i, status: 'failed', cause: { kind: 'outside-range', data } };
+    const openBy = inside?.[checkKey(i)];
+    return {
+      ...{ ...i, status: 'failed', cause: { kind: 'outside-range', data } },
+      ...(openBy && { openBy }),
+    };
   });
 }
 

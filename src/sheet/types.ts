@@ -10,7 +10,6 @@ import type {
   Item,
   ItemRef,
   Law,
-  MarginError,
   SampleStop,
   SheetVerdict,
   UnresolvedDevice,
@@ -18,7 +17,7 @@ import type {
   WithheldOn,
 } from './states';
 import type { Blocker, StructureFinding } from './gate';
-import type { ErrorSource } from './tableshift';
+import type { ErrorSource, MarginError } from './tableshift';
 import type { LinedSheet, OffSwitch, Place, TransistorLine } from './lines';
 import {
   compileExpr,
