@@ -514,6 +514,27 @@ describe('an input that misses its limit by less than the error of the table', (
     expectOneError(ways.map((sizes) => cascode(V_1 - 1e-3, ...sizes)));
   });
 
+  it('has the same error with a typed width, where the lower transistor of a cascode sets the current', () => {
+    const cascode = (max: number, upper: Sizes) =>
+      at({
+        params: [
+          { name: 'V_1', owner: 'choice', value: 'find', unit: 'V', range: { max } },
+        ] as FileSheet['params'],
+        supplies: [],
+        imposed: { d: 1.2, a: 'V_1', b: 0.7 },
+        required: { 'V(x)': 0.25 },
+        transistors: [placed('M1', 'x b gnd gnd', {}), placed('M2', 'd a x gnd', upper)],
+      });
+    const far = cascode(1.8, { gm_id: 12, id: 2e-5 });
+    const { M2__W: W, V_1 } = far.values;
+    const ways: Sizes[] = [
+      { gm_id: 12, id: 2e-5 },
+      { W, id: 2e-5 },
+      { W, gm_id: 12 },
+    ];
+    expectOneError(ways.map((sizes) => cascode(V_1 - 1e-3, sizes)));
+  });
+
   it('has the error of the transistor whose size gives the voltage, where the input drives two gates', () => {
     const pair = (vdd: number, sizes: Sizes) =>
       at({

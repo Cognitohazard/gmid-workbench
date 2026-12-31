@@ -571,15 +571,16 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
   }
 
   // --- what gives the inputs their voltages ---
-  // A gm/ID, a gm or a current beside a stated width is the first, because it holds on every table.
+  // What a transistor states beside its width, such as a gm/ID, a gm or a current. It holds on every table.
   const besideWidths = all.statements.flatMap(({ at, reads, said = [] }) => {
     if (!at || !isBesideWidth(at)) return [];
     const [gm, id, own] = ['gm', 'id', at.key!].map((key) => joinProvide(at.name!, key));
     const left = at.key === 'gm_id' ? `${gm}/${id}` : own;
     return [{ sheet: at.sheet, left, right: said[0]?.expr, ...turning(reads) }];
   });
-  // Then what gave an input its voltage. Where a size gave it, a required voltage at that transistor comes first, because it
-  // holds however the sheet states the size. Another one can belong to a transistor with a smaller error.
+  // What gave an input its voltage is the first. Where a transistor gave it, a required voltage at that transistor comes
+  // before what the transistor states, because it holds however the sheet states the size. The gate of a cascode holds
+  // V(x), and another transistor sets the current. Another voltage can belong to a transistor with a smaller error.
   const near = new Set(gaveInputs.flatMap(({ wires = [] }) => wires));
   const voltages = all.statements.flatMap(({ at, reads, said = [] }) => {
     const parts = [...reads].map(partsOf);
@@ -596,7 +597,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
   const [first, then] = [true, false].map((x) =>
     voltages.flatMap(({ isNear, sides }) => (isNear === x ? [sides] : [])),
   );
-  plan.givesInputs.push(...besideWidths, ...others, ...first, ...then, ...currents);
+  plan.givesInputs.push(...others, ...first, ...besideWidths, ...then, ...currents);
   for (const path of plan.currents) {
     const wire = placed.get(tree.levels.get(path)!)!.g;
     if (plan.inputs.some((input) => input.wire === wire)) plan.onInputs.push({ path, wire });
