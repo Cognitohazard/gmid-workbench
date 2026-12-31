@@ -1,14 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import {
-  outcome,
-  requirement,
-  stage,
-  transistorRow,
-  typeValue,
-  valueField,
-  says,
-  rowText,
-} from './circuit';
+import { outcome, requirement, stage, transistorRow, typeValue, valueField } from './circuit';
 import {
   addSheet,
   chartMenu,
@@ -36,6 +27,8 @@ import {
   tablesChecked,
   takeExample,
   openList,
+  says,
+  rowText,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';

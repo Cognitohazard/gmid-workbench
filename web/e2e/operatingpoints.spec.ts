@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { toMostabCsv } from '../../src/demo/index';
 import { generateEkvDevice } from '../../src/demo/ekv';
-import { slow, says } from './circuit';
-import { open } from './helpers';
+import { slow } from './circuit';
+import { open, says } from './helpers';
 
 // A circuit with fixed sizes that has several operating points. The line under the title says which one the sheet
 // shows, names the others, and says where the circuit leaves the one that is shown.
@@ -117,12 +117,12 @@ test('another point within the table error leaves the verdict borderline', async
   await says(line, 'at tt: Borderline');
   await says(
     line,
-    /target missed: V\(b\) ≥ 22 mV \| calculated: ◐ 17\.\d+ mV −2\d % ± \d+ % \| at another operating point, V\(a\): 1\.2 V \| choose one with a requirement on: V\(a\) \| more operating points: 2$/,
+    /target missed: V\(b\) ≥ 22 mV \| calculated: ◐ 17\.\d+ mV −2\d % ± \d+ % \| at another operating point, V\(a\): 1\.2 V \| choose one with a requirement on: V\(a\)$/,
   );
   await expect(line.locator('[data-why]')).toHaveCount(0);
   // The row has the numbers of the point that passes.
   await expect(row('node.b')).toContainText(/1\.2\sV/);
-  await line.locator('[data-do="points"]').click();
+  await line.getByRole('button', { name: 'another operating point' }).click();
   const list = panel.locator('[data-operating-points-list]');
   await expect(list).toContainText('The sheet shows the one that passes.');
 });

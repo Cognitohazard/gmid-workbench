@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
-import { whole, says } from './circuit';
-import { open, pickSweep, sheetTab } from './helpers';
+import { whole } from './circuit';
+import { open, pickSweep, sheetTab, says } from './helpers';
 
 // The results of a sheet that has its circuit, in the lists that pick one or show all of them.
 

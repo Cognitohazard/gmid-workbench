@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { whole, says } from './circuit';
+import { whole } from './circuit';
 import {
   addSheet,
   confirmImport,
@@ -8,6 +8,7 @@ import {
   open,
   pickSweep,
   sheetTab,
+  says,
 } from './helpers';
 
 // Drain effects ignored in a sheet that has its circuit: where the setting covers the circuit, the V_DS that

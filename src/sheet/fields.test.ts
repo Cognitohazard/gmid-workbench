@@ -66,6 +66,15 @@ describe('the fields of a finding', () => {
     expect(lineText(line)).toBe('raise W of M1 to 2 µm, or widen its range');
     expect(shown(fields)).toEqual(['raise W of M1 | 2 µm', 'or | widen its range']);
   });
+
+  it('give a second clause without the word that joins it', () => {
+    const { line, fields } = stepsSaid([
+      { value: text('no V(x) found'), isMiss: true },
+      { after: ', but', value: text('the table error allows one') },
+    ]);
+    expect(lineText(line)).toBe('no V(x) found, but the table error allows one');
+    expect(shown(fields)).toEqual(['misses | no V(x) found', 'the table error allows one']);
+  });
 });
 
 it('a sentence becomes a part of a line without its capital and its full stop', () => {
@@ -90,8 +99,7 @@ describe('typed values that contradict each other', () => {
       'M2 would need | misses | −10 µA',
     ]);
     expect(shown(change!)).toEqual([
-      'change one of the two',
-      'or | swap the drain and the source of M2',
+      'change one of the two, or swap the drain and the source of M2',
     ]);
   });
 });

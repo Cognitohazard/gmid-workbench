@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { inPanel, whole, says } from './circuit';
-import { open } from './helpers';
+import { inPanel, whole } from './circuit';
+import { open, says } from './helpers';
 
 // Whole fingers: a panel under the heading of the transistors shows the design with a whole number of fingers in
 // each transistor beside the present one. Its button puts these numbers into the design.

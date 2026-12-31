@@ -4,7 +4,7 @@
 // the verdict at its two ends.
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { requirement, typeValue, valueField, says } from './circuit';
+import { requirement, typeValue, valueField } from './circuit';
 import {
   addSheet,
   confirmImport,
@@ -14,6 +14,7 @@ import {
   open,
   openList,
   sheetTab,
+  says,
 } from './helpers';
 
 const row = (sp: Locator, name: string) => sp.locator(`[data-choices] tr[data-choice="${name}"]`);

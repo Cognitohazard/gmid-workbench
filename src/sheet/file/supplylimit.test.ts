@@ -1191,6 +1191,45 @@ describe('the hint at an input that misses its limit', () => {
     expect(hints(single, typed)).toEqual([['M1.W', 1.1e-5]]);
   });
 
+  it('names the same ones of equal transistors in each order of the sheet', () => {
+    const three = ['M2', 'M3', 'M4'].map((name) => wired(name, 'n', 'out cas x gnd'));
+    const { 'M2.L': L, 'M2.W': _, ...others } = numbers;
+    const typed = Object.fromEntries(
+      three.flatMap(({ name }) => [
+        [`${name}.L`, L],
+        [`${name}.W`, 3e-7],
+      ]),
+    );
+    for (const parallel of [three, [...three].reverse()]) {
+      const sheet = { ...stack, transistors: [stack.transistors![0], ...parallel] };
+      const named = hints(sheet, { ...others, ...typed });
+      expect(named.map(([name]) => name)).toEqual(['M2.W', 'M3.W']);
+    }
+  });
+
+  it('names a value that holds at each end of the operating range and at each condition that is checked', () => {
+    const supply = { value: 0.9, operatingRange: { min: 0.85, max: 0.95 } };
+    const doc = (typed = {}) => linesWith(stack, { ...numbers, 'V(vdd)': supply, ...typed });
+    const [both] = groupDevices([at('tt', 1), at('ss', 0.9)]);
+    const runs = (lines: ReturnType<typeof linesOfFile>) =>
+      runConditions(lines, both, both.keys, () => both, both.keys[0]);
+    const written = doc();
+    const [{ by }] = nearestInLimit(written, both, both.keys[0], () => both, {
+      runs: runs(written),
+    });
+    expect(by).toHaveLength(2);
+    for (const { typed, value } of by)
+      expect(runs(doc({ [typed]: value })).map((r) => r.result?.verdict?.verdict)).toEqual([
+        'compliant',
+        'compliant',
+      ]);
+  });
+
+  it('is there for a miss at an end of the operating range alone', () => {
+    const supply = { value: 1.2, operatingRange: { min: 0.9, max: 1.25 } };
+    expect(hints(stack, { ...numbers, 'V(vdd)': supply })).toHaveLength(2);
+  });
+
   it('is absent where every input is inside its limit', () => {
     expect(hints(stack, { ...numbers, 'V(vdd)': 1.2 })).toEqual([]);
   });

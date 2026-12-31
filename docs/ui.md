@@ -276,9 +276,13 @@ grey (`FieldRow.svelte`). A designer looks for one number at a time, and a sente
 of a sheet has this form. The list behind `why` is an explanation, so it can have sentences with numbers.
 
 - A name uses `--t-note` in `--muted`, and it is a link where the name leads to a row. A value uses `--mono`.
-- A thin line parts two fields. A field that belongs to the one before it, such as `and W`, has no line.
+- A thin line parts two fields. A field that belongs to the one before it, such as `and W`, has no line, and the two
+  stay side by side where the row breaks.
 - A number that a press types into the design is blue.
-- A reason without a number is text, with nothing above it.
+- A reason without a number is text, with nothing above it. It stays one field, for example `change one of the two, or
+  swap the drain and the source of M2`.
+- A value in words has the font of text, for example `simulate: the design`. A value with a number or the name of a
+  node uses `--mono`.
 
 In this file, `limit: 0.9 V` stands for a field with the name `limit` above `0.9 V`, and `|` for the line between two
 fields.
@@ -454,10 +458,12 @@ row of what it names. `reason` in `verdictWords.svelte.ts` chooses the fields, a
   designer typed it. The list has what gives the value, as in `ID of M1 = 20 µA needs ID of M5 = 40 µA.`, with the
   equation. Where the typed values only show how large it is at least, it reads `at least 20 µA` and has no hint. If a
   requirement also fails, the row shows the requirement.
-- **An input that misses its limit** gets a number that brings it inside, as `passes with W of M2: 2.03 µm`. The number is
-  a typed value of the design, and every critical requirement, stated region and typed range holds with it. At most two
-  such values follow, each by itself. Where a typed gm/ID gives a new width, `and W` follows it. A press types exactly
-  the number that is shown, and Undo takes it back.
+- **An input that misses its limit** gets a number that brings it inside, as `passes with W of M2: 2.03 µm`. The
+  number is a typed value of the design. With it, the input is inside its limit at every point that is checked, and
+  the design misses nothing that it did not miss before. At most two such values follow, each by itself. Where a typed
+  gm/ID gives a new width, `and W` follows it. A press types exactly the number that is shown, and Undo takes it back.
+  The press removes its own button, so the keyboard focus goes to Undo. In the Viewer, it goes to the `undo` beside
+  the row.
   - The verdict doesn't wait for this number. A search that takes more than one second reads `working on: the nearest
     design`.
   - Where no single value brings the input inside, the row says nothing about it.
@@ -477,7 +483,8 @@ row of what it names. `reason` in `verdictWords.svelte.ts` chooses the fields, a
   undetermined. The two hints never stand together. `Add feedback` leads to the field `feedback to` of the node.
 - **A required voltage that has moved at the point of the first miss** has fields after the miss, for
   example `V(out) moves to: 1.669 V | Add feedback`. It shows only where output resistances alone hold the
-  node, because the loop that is missing is then the reason for the miss. Its link is the same.
+  node, because the loop that is missing is then the reason for the miss. Its link is the same. If the missed
+  requirement is on this voltage, only the link follows, because the row has its number already.
 - **A typed value outside its table** is counted as `to correct`, for example
   `at tt: Undetermined | to correct, 2: L of in · L of ld`. The count and the names come from the engine
   (`typedOutside`). Each name leads to its field and puts the cursor there. A value that a block holds
@@ -490,7 +497,7 @@ row of what it names. `reason` in `verdictWords.svelte.ts` chooses the fields, a
   sizes gets the point to add to the table instead. A miss at another operating point gets a requirement that chooses
   one of the points (see [several operating points](#several-operating-points)). Where the tool found no
   node voltage or no operating point, the row says so, for example
-  `at tt: Borderline | ◐ no V(tail) found | but the table error: allows one`.
+  `at tt: Borderline | ◐ no V(tail) found | the table error allows one`.
 - **A required voltage that is just missed** leaves the design without an operating point, so its numbers are hatched.
   Under `why`, two lines say how far the circuit goes: `The circuit gives V(out) down to 0.28 V. The table error
   allows 0.25 V.` The first line names an input where a nearer voltage would need it beyond a supply, for example `The
@@ -1191,8 +1198,8 @@ at V(in) = 500 mV.` It has no button, because the mark belongs to the sheet of t
 - A transistor with its gate on its drain or on its source can't have the mark, because it is off in the other
   direction. `swap drain and source` is then the only button.
 - A transistor with the mark and its body on one end can need a V_SB below its table. It has no note, because its row
-  has the mark `? V_SB −24 mV / 0 V, the start of its table`. The fields of the hint are `connect the body of M1 to
-another node | or load a table to V_SB: −24 mV`.
+  has the mark `? V_SB −24 mV / 0 V, the start of its table`. The fields of the hint are
+  `connect the body of M1 to: another node | or load a table to V_SB: −24 mV`.
 
 **A transistor that conducts both ways keeps the signs of its drawing.** If the current flows against the
 drawing, I_D and V_DS have a minus sign for an n-channel transistor. The numbers keep their normal colour,
@@ -1534,11 +1541,11 @@ Where another point misses by less than its table error, the verdict is borderli
 point with its numbers, and the voltage that names the point:
 
 `at tt: Borderline | target missed: V(b) ≥ 22 mV | calculated: ◐ 17.19 mV −22 % ± 57 % | at another operating point,
-V(a): 1.2 V | choose one with a requirement on: V(a) | more operating points: 2`
+V(a): 1.2 V | choose one with a requirement on: V(a)`
 
 - The hint names no simulation, because a simulation can also show that both points pass. The sheet is then
   undetermined. A requirement settles it in each case.
-- The count has no voltages here, because the miss names the point. The list under the row has them.
+- The row has no count here, because the miss names the point. A press on `another operating point` opens the list.
 - With several conditions, the condition has its own field, for example `worst at: ss, −40 °C`.
 - The row of the requirement shows ✓, because the numbers in the panel are of the point that passes.
 
@@ -2014,8 +2021,8 @@ The cursor of the keyboard goes with the view. From the name it goes to the list
 sheet` brings it to the name again. On the canvas, `back to sheet` opens the row of the transistor under the
 drawing. Beside the voltages there are no rows, so the switch goes to `Rows`.
 
-On a phone the line of the sheet stands between the list and the links, and the fields come before the
-charts.
+The row of the verdict stands on a line of its own under the list and the links. The charts then stay in place when the
+verdict changes. On a phone the row stands between the list and the links, and the fields come before the charts.
 
 ### Viewer charts
 
@@ -3197,9 +3204,9 @@ A block with an input that the sheet gives no number is told in the verdict, bec
 the sheet.
 
 Typed values that contradict each other each have a field in the row under the title of the top sheet, because they
-can be in different blocks. The next field gives what the transistor between them would need, and the last ones say what to
-change. An example is `typed ID of M1: 20 µA | typed ID of M5: 10 µA | M2 would need: ✗ −10 µA | change one of the two |
-or: swap the drain and the source of M2`.
+can be in different blocks. The next field gives what the transistor between them would need, and the last one says what
+to change. An example is `typed ID of M1: 20 µA | typed ID of M5: 10 µA | M2 would need: ✗ −10 µA | change one of the
+two, or swap the drain and the source of M2`.
 
 An ideal current source that would need less than 0 V across it has no row. So only the row under the title gives the miss, for
 example `voltage across I1: ✗ −211 mV | lowest it can take: 0 V | raise: gm/ID of M3`. Its `why` lists the

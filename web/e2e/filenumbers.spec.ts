@@ -1,6 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test';
-import { N, OTA, P, changed, slow, table, whole, withColumn, withoutColumn, says } from './circuit';
-import { confirmImport, open, openList, sheetTab } from './helpers';
+import { N, OTA, P, changed, slow, table, whole, withColumn, withoutColumn } from './circuit';
+import { confirmImport, open, openList, sheetTab, says } from './helpers';
 
 // The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
 // the title says what stops the ones that are missing.
@@ -385,7 +385,7 @@ test('a circuit that only the table error gives an operating point is borderline
   const reason = 'no operating point found, but the table error allows one';
   await says(
     line,
-    'at tt: Borderline | ◐ no operating point found | but the table error: allows one | simulate: the design | why',
+    'at tt: Borderline | ◐ no operating point found | the table error allows one | simulate: the design | why',
   );
   await panel.getByText('why', { exact: true }).first().click();
   await expect(panel).toContainText('The error of the tables allows a solution.');
@@ -632,7 +632,7 @@ test('two typed currents that contradict each other are named with the transisto
   const { line, row } = await open(page, withTail({ value: 1e-5 }, M2));
   await says(
     line,
-    'at tt: No operating point | typed ID of M1: 20 µA | typed ID of M5: 10 µA | M2 would need: ✗ −10 µA | change one of the two | or: swap the drain and the source of M2',
+    'at tt: No operating point | typed ID of M1: 20 µA | typed ID of M5: 10 µA | M2 would need: ✗ −10 µA | change one of the two, or swap the drain and the source of M2',
   );
   // The search of V(out) fails too, and what it says to change would not help.
   await expect(page.locator('.sheet [data-warnings]')).toHaveCount(0);

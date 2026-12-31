@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { copyResults, loadDemo, loadDemoNoVsb, loadSheetFile, onDesign, openList } from './helpers';
-import { says } from './circuit';
+import {
+  copyResults,
+  loadDemo,
+  loadDemoNoVsb,
+  loadSheetFile,
+  onDesign,
+  openList,
+  says,
+} from './helpers';
 
 // A node for which no voltage is found: the miss as values, the change that helps, the range that was searched, the
 // same values at the transistor, and the list behind "why".

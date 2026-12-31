@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { inPanel, N, P, slow, table, whole, says } from './circuit';
+import { inPanel, N, P, slow, table, whole } from './circuit';
 import {
   designList,
   loadSheetFile,
@@ -8,6 +8,7 @@ import {
   pickQuantity,
   sheetList,
   storedTables,
+  says,
 } from './helpers';
 
 // Two designs side by side: `Keep` stores the present design, and `Compare` shows another one beside it.

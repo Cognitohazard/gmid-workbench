@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { transistorRow, typeValue, says } from './circuit';
-import { addSheet, confirmImport, selectCondition } from './helpers';
+import { transistorRow, typeValue } from './circuit';
+import { addSheet, confirmImport, selectCondition, says } from './helpers';
 
 // The line under the title: the verdict, the tightest requirement and the transistor that is closest to
 // leaving saturation, or the first requirement that fails.

@@ -56,7 +56,7 @@ export interface RowField {
   };
   /** The value is words, which can take several lines. */
   readonly isWords?: true;
-  /** It belongs to the field before it, so no line parts the two. */
+  /** It belongs to the field before it, so nothing parts the two. */
   readonly isSame?: true;
   /** A narrow window breaks the row before it. */
   readonly startsGroup?: true;
@@ -78,11 +78,14 @@ export const wordsField = (line: MarkedLine, spoken = 'reason'): RowField =>
 export const group = (fields: readonly RowField[]): RowField[] =>
   fields.map((field, k) => (k ? field : { ...field, startsGroup: true }));
 
-/** The groups of a row, which begin where a field says so. */
-export function groupsOf(fields: readonly RowField[]): RowField[][] {
-  const groups: RowField[][] = [];
-  for (const field of fields)
-    if (field.startsGroup || !groups.length) groups.push([field]);
-    else groups[groups.length - 1].push(field);
+/** The groups of a row, which begin where a field says so. The fields of one cell stay side by side. */
+export function groupsOf(fields: readonly RowField[]): [RowField, ...RowField[]][][] {
+  const groups: [RowField, ...RowField[]][][] = [];
+  for (const field of fields) {
+    const group = groups.at(-1);
+    if (!group || field.startsGroup) groups.push([[field]]);
+    else if (field.isSame) group.at(-1)!.push(field);
+    else group.push([field]);
+  }
   return groups;
 }

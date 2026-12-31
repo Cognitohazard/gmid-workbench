@@ -2,8 +2,8 @@
 // the map that takes it back from the search. The search itself is tested in filenumbers.spec.ts.
 
 import { test, expect } from '@playwright/test';
-import { whole, says } from './circuit';
-import { drawMap, open, pickSweep, sheetTab } from './helpers';
+import { whole } from './circuit';
+import { drawMap, open, pickSweep, sheetTab, says } from './helpers';
 
 const STAYS =
   'L of M3 stays at 500\u00a0nm here, the length found for the design as set. After an edit, it is found again.';

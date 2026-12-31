@@ -3584,10 +3584,18 @@
   .viewbar .sel {
     min-width: 0;
   }
-  /* The line of the sheet has the room that the others leave, and takes a second line where it needs one. */
+  /* The row of the verdict stands on its own line, so the charts stay in place when it changes. */
+  .viewbar.ofsheet {
+    flex-wrap: wrap;
+    gap: var(--s-1) 1rem;
+  }
   .vline {
-    flex: 1 1 0;
+    order: 1;
+    flex: 0 0 100%;
     min-width: 0;
+  }
+  .ofsheet .vlinks {
+    margin-left: auto;
   }
   .ofsheet > :is(.vdev, .vline, .vlinks),
   .vline :global(.slead) {
@@ -3628,18 +3636,13 @@
     text-decoration: none;
     cursor: default;
   }
-  /* On a phone the line stands on its own, between the transistor and the links. */
+  /* On a phone the row stands between the transistor and the links. */
   @media (max-width: 760px) {
     .viewbar.ofsheet {
-      flex-wrap: wrap;
-      gap: var(--s-1) var(--s-3);
+      column-gap: var(--s-3);
     }
     .ofsheet > .vfld {
       flex: 1;
-    }
-    .ofsheet .vline {
-      order: 1;
-      flex-basis: 100%;
     }
     .ofsheet .vdev {
       order: 2;

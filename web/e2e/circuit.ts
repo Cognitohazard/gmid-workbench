@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 // A sheet with its circuit, and its parts in the panel.
 
@@ -105,25 +105,6 @@ export const requirement = (panel: Locator, name: string) =>
     .filter({
       has: panel.page().locator('.name', { hasText: new RegExp(`^${name}$`) }),
     });
-
-/** The fields of the row under the title as text, `name: value | name: value`. A value without a name stands alone. */
-export const rowText = (row: Locator): Promise<string> =>
-  row.locator('.cell').evaluateAll((cells) =>
-    cells
-      .map((cell) => {
-        const [name, value] = ['dt', 'dd'].map((part) =>
-          (cell.querySelector(part)!.textContent ?? '').replace(/\s+/g, ' ').trim(),
-        );
-        return cell.classList.contains('bare') ? value : `${name}: ${value}`;
-      })
-      .join(' | '),
-  );
-
-/** Waits until the row under the title has these fields. */
-export const says = (row: Locator, fields: string | RegExp) => {
-  const text = expect.poll(() => rowText(row));
-  return typeof fields === 'string' ? text.toContain(fields) : text.toMatch(fields);
-};
 
 /** The outcome that the row of a requirement shows. */
 export const outcome = (row: Locator) => row.locator('.g');

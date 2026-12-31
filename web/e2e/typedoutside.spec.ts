@@ -11,9 +11,8 @@ import {
   transistorRow,
   typeValue,
   valueField,
-  says,
 } from './circuit';
-import { addSheet, loadDemoPair, open } from './helpers';
+import { addSheet, loadDemoPair, open, says } from './helpers';
 
 /** The five-transistor OTA in the first sheet panel, calculated. */
 async function ota(page: Page): Promise<Locator> {

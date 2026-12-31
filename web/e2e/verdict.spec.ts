@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { N, requirement, stage, table, says } from './circuit';
-import { loadDemo, open, addSheet, openList } from './helpers';
+import { N, requirement, stage, table } from './circuit';
+import { loadDemo, open, addSheet, openList, says } from './helpers';
 
 // The verdict words live in one place, the core's VERDICT_WORDS. A file of the app that spells one
 // as text it shows would be a second place, free to drift from the first. A literal that IS the

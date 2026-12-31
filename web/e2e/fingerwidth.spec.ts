@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { generateDemoDevice, toMostabCsv } from '../../src/demo/index';
-import { inPanel, valueField, whole, says } from './circuit';
+import { inPanel, valueField, whole } from './circuit';
 import {
   addSheet,
   chartMenu,
@@ -22,6 +22,7 @@ import {
   storedTables,
   typeSizing,
   openList,
+  says,
 } from './helpers';
 
 // A device with tables of two finger widths. The app shows one finger width at a time, and names it

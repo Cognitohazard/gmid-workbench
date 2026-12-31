@@ -63,8 +63,8 @@
     onLoad: () => void;
     /** Binds the transistors at these paths to one device. */
     onBind: (paths: readonly string[], binding: string) => void;
-    /** Types a number for a value of the design, by its name. */
-    onType: (name: string, value: number) => void;
+    /** Types a number for a value of the design, by its name. The change removes the button `from`. */
+    onType: (name: string, value: number, from: HTMLElement) => void;
     /** How many warnings there are, at the end of the row. */
     warnings: Snippet;
   } = $props();
@@ -119,7 +119,7 @@
       case 'feedback':
         return onFeedback(action.node);
       case 'type':
-        return onType(action.name, action.value);
+        return onType(action.name, action.value, from);
       case 'check':
         return links.openCheck(action.id)?.();
       case 'bind':

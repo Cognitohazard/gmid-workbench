@@ -984,7 +984,7 @@ for (const { name, by } of nearestInLimit(lines, device, key, deviceOf))
 // V(cas) M2.W 0.0000025
 ```
 
-The design was calculated with exactly this `value`, and it then meets each critical requirement, each stated region and each typed range. Where the design types no width for that transistor, `W` is its new width. An input that no single value brings inside is not in the list.
+The design was calculated with exactly this `value`. The input is then inside its limit at the condition `key` and at each end of the operating range, and the design misses nothing that it did not miss before. For more conditions, give the runs of all of them as `{ runs }`, and the value then holds at each one. Where the design types no width for that transistor, `W` is its new width. An input that no single value brings inside is not in the list.
 
 ### Other searches
 

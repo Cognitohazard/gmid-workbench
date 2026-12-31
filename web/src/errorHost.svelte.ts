@@ -15,6 +15,7 @@
 import {
   conditionKeyId,
   hasDesign,
+  missedInputs,
   noErrors,
   sameCondition,
   tableErrorMarked,
@@ -24,6 +25,7 @@ import {
   type CheckResult,
   type ConditionKey,
   type ConditionRun,
+  type MovedNode,
   type NearestValues,
   type PointTableErrors,
   type ReadBetween,
@@ -53,6 +55,8 @@ export interface ErrorHostOpts {
   evaluator: SheetEvaluator;
   /** Undefined while there is no result, or none for the inputs as they are now. */
   question: () => ErrorQuestion | undefined;
+  /** The runs on the screen, which can be of older inputs. */
+  shown: () => readonly ConditionRun[] | undefined;
   /** The condition whose numbers are on the screen: its errors come first. */
   first: () => ConditionKey | undefined;
   /** While true nothing starts, for example while the numbers wait for a length. */
@@ -139,6 +143,8 @@ export interface ErrorHost {
   readonly state: ErrorState;
   /** The errors of one point, where they are known. */
   at(point: ErrorPoint): PointTableErrors | undefined;
+  /** The required voltages that have moved at a point (movedNodes). */
+  movedAt(point: ErrorPoint): readonly MovedNode[];
   /** What the verdict of a point of `runs` takes: its errors, or none where the calculation of them failed.
    *  Undefined while they are not known yet. A result that is older than the inputs keeps the ones it had, so
    *  its verdict doesn't change before the next one comes. */
@@ -178,6 +184,8 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
   const question = $derived(o.question());
   /** The errors that belong to the numbers on the screen. */
   const now = $derived(question && answer?.to === question ? answer : undefined);
+  /** The same for the row of a verdict. A result that is older than the inputs keeps its row until the next one comes. */
+  const ofRow = $derived(now ?? (!question && answer?.to.runs === o.shown() ? answer : undefined));
   const open = new SvelteMap<string, Asked>();
 
   const baseOf = ({ job }: ErrorQuestion): ConditionKey => job.base ?? job.keys[0];
@@ -231,11 +239,10 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     }),
   );
 
-  /** Whether an input misses its limit where the design is sized. */
+  /** Whether an input misses its limit at a point. */
   const missesLimit = $derived.by(() => {
-    if (!question || o.missesOnly) return false;
-    const sized = question.runs.find((r) => sameCondition(r.key, baseOf(question)));
-    return !!sized?.result?.inputs?.some(({ missed }) => missed);
+    const of = question ?? ofRow?.to;
+    return !!of && !o.missesOnly && missedInputs(of.runs).length > 0;
   });
 
   // A new question: the errors, the open reasons and the job of the one before end here. While there is no
@@ -306,7 +313,7 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     const isNearestOpen = missesLimit && a.nearest === undefined;
     if (!part && isNearestOpen)
       estimator.request(
-        { kind: 'nearest', doc: job.doc, at: baseOf(a.to), settings: job.settings },
+        { ...job, kind: 'nearest' },
         ctx,
         (nearest) => add(() => ({ nearest })),
         () => add(() => ({ nearest: [] })),
@@ -354,12 +361,13 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
       return now?.failed;
     },
     get nearest() {
-      return missesLimit ? now?.nearest : [];
+      return missesLimit ? ofRow?.nearest : [];
     },
     get points() {
       return points;
     },
     at: errorsAt,
+    movedAt: (point) => ofRow?.points.get(pointId(point))?.moved ?? [],
     forVerdict: (runs, point) =>
       answer?.to.runs !== runs
         ? undefined

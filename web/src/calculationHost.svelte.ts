@@ -474,6 +474,7 @@ export function calculationHost({
   const errors = errorHost({
     evaluator: background,
     question: () => answeredRun,
+    shown: () => calculatedRuns,
     first: () => refKey,
     paused: () => waiting,
     pointName,

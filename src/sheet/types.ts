@@ -1102,6 +1102,8 @@ export interface RangeEndReport {
   transistors?: TransistorReport[];
   blocks?: SheetBlockReport[];
   solved: Record<string, number>;
+  /** The inputs whose voltages the tool finds, each with its limit at this end. Absent where there is none. */
+  inputs?: readonly InputVoltage[];
   /** The range each of the sheet's own solved params may be searched in at this end (see
    *  SolveRange). Absent where the end was not run. */
   ranges?: SolveRange[];

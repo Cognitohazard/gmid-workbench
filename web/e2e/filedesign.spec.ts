@@ -1,6 +1,14 @@
 import { test, expect, type Page } from '@playwright/test';
-import { inPanel, OTA, type Opened, says } from './circuit';
-import { loadDemo, loadSheetFile, onDesign, openAddMenu, openList, pickQuantity } from './helpers';
+import { inPanel, OTA, type Opened } from './circuit';
+import {
+  loadDemo,
+  loadSheetFile,
+  onDesign,
+  openAddMenu,
+  openList,
+  pickQuantity,
+  says,
+} from './helpers';
 
 // The Design tab of a sheet that has its circuit: each value has a field in the row of its part, and the
 // line under the title names what is left to set and what is wrong.

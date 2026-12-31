@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { outcome, requirement, transistorRow, typeValue, valueField, says } from './circuit';
+import { outcome, requirement, transistorRow, typeValue, valueField } from './circuit';
 import {
   addSheet,
   confirmImport,
@@ -16,6 +16,7 @@ import {
   setBias,
   sizingFields,
   typeSizing,
+  says,
 } from './helpers';
 
 const FEW_STEPS = readFileSync('e2e/fixtures/demo-few-steps.mostab.csv', 'utf8');

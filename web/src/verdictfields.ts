@@ -4,13 +4,16 @@
 import {
   lineText,
   nm,
+  nodeOfName,
   nodeVoltageName,
   quantityText,
+  unknownName,
   type Field,
   type Line,
   type MovedNode,
   type NearestValues,
   type PointsText,
+  type WithNearPoint,
 } from '@gmid/mostab-core';
 import type { FindingMark } from './finding';
 import { named, wordsField, type RowAction, type RowField, type RowPart } from './fieldrow';
@@ -23,6 +26,11 @@ const actionOf = ({ action }: Field, node?: string): RowAction | undefined => {
   if (action !== 'feedback') return action && { do: action };
   return node === undefined ? undefined : { do: action, node };
 };
+
+/** Whether a value has no number. The voltage of a node reads as one, because it stands in place of its number. */
+const isInWords = (value: Line): boolean =>
+  !value.some(({ kind, text }) => kind !== 'name' && /\d/.test(text)) &&
+  !(value.length === 1 && nodeOfName(value[0].text));
 
 /** Fields of the core in the row. `mark` stands before the value that misses. */
 export const rowFields = (
@@ -38,6 +46,7 @@ export const rowFields = (
     return {
       ...(name ? { name: [{ line: name }] } : { ...wordsField(value) }),
       value: [part],
+      ...(isInWords(value) ? { isWords: true } : {}),
       ...(isMiss && mark ? { mark } : {}),
       ...(difference ? { small: difference } : {}),
       ...(error ? { error: { text: `±\u00a0${error}`, about: lineText(name ?? value) } } : {}),
@@ -51,7 +60,8 @@ const EXACT = 6;
 export const nearestFields = ({ by }: NearestValues, itemFor: (name: string) => Item): RowField[] =>
   by.flatMap(({ typed, value, unit, W }, k): RowField[] => {
     const nameHtml = inWords(itemFor(typed));
-    const number = quantityText(value, unit, EXACT);
+    // As in a requirement, gm/ID has no unit.
+    const number = quantityText(value, unit === '1/V' ? undefined : unit, EXACT);
     const press: RowPart = {
       html: number,
       action: { do: 'type', name: typed, value },
@@ -76,9 +86,10 @@ export const LOOKING: RowField = named('◌ working on', {
   isWords: true,
 });
 
-/** A required voltage that has moved at another condition, and the loop that would hold it. */
-export const movedFields = ({ node, to }: MovedNode, isNamed: boolean): RowField[] => [
-  ...(isNamed
+/** A required voltage that has moved at another condition, and the loop that would hold it. `isSaid` says that the miss is
+ *  about this voltage, so its value is there already. */
+export const movedFields = ({ node, to }: MovedNode, isSaid: boolean): RowField[] => [
+  ...(isSaid
     ? []
     : [
         {
@@ -99,27 +110,37 @@ export const wordsAction = (html: string, action: RowAction, isButton?: true): R
     value: [{ html, action, ...(isButton ? { isButton } : {}) }],
   });
 
+/** What a press on it opens the list of the operating points by. */
+const pointsPart = (html: string): RowPart => ({ html, action: { do: 'points' } });
+
+/** The operating point that misses a requirement, where it is not the one that the sheet shows. */
+export const otherPointField = ({ near, members }: WithNearPoint): RowField => {
+  const voltage: Line = [{ kind: 'text', text: ', ' }, ...unknownName(members[0])];
+  return {
+    name: [{ html: 'at ' }, pointsPart('another operating point'), { line: voltage }],
+    value: [{ html: quantityText(near.at, 'V') }],
+  };
+};
+
 /** The operating points of the design. The count opens their list. `where` is the condition of them, where the row has
- *  not named it yet, and `isNamed` says that the miss names one of them. */
+ *  not named it yet. */
 export function pointsFields(
   { count, apart, standing }: PointsText,
-  { isShown, isNamed, where }: { isShown: boolean; isNamed: boolean; where?: string | undefined },
+  { isShown, where }: { isShown: boolean; where?: string | undefined },
 ): RowField[] {
   const place = where ? `, ${where}` : '';
   const many = count === 1 ? 'operating point' : 'operating points';
-  const press = (html: string): RowPart => ({ html, action: { do: 'points' } });
-  if (isNamed) return [named(`more operating points${place}`, { value: [press(String(count))] })];
   const title = `${count}${isShown ? ' more' : ''} ${many}`;
   if (!apart)
     return [
       {
         name: [{ html: `${title}${place}` }],
-        value: [standing ? { line: standing } : press('list')],
+        value: [standing ? { line: standing } : pointsPart('list')],
         isWords: true,
       },
     ];
   const at: Line = [{ kind: 'text', text: `${place}, ` }, ...apart.name];
-  return [{ name: [press(title), { line: at }], value: [{ html: apart.value }] }];
+  return [{ name: [pointsPart(title), { line: at }], value: [{ html: apart.value }] }];
 }
 
 /** Names of fields or rows that stop the numbers, with how many there are. */

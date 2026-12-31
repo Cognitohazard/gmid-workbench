@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { inPanel, N, OTA, P, table, whole, type Opened, says } from './circuit';
+import { inPanel, N, OTA, P, table, whole, type Opened } from './circuit';
 import {
   confirmImport,
   dashMenu,
@@ -9,6 +9,7 @@ import {
   sizingFields,
   sweepAlong,
   open,
+  says,
 } from './helpers';
 
 // A transistor of an open sheet in the Viewer. Its name in the sheet leads there. The numbers are the

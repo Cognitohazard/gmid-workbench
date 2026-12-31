@@ -108,7 +108,8 @@ export const stepsSaid = (steps: readonly Step[]): Worded => ({
     ...said,
   ]),
   fields: steps.map(({ after = '', name = [], is: _is, said: _said, ...field }) => {
-    const join = after.replace(',', '').trim();
+    // A clause with `but` stands alone in its field.
+    const join = after === ', but' ? '' : after.replace(',', '').trim();
     const own = [...words(name.length && join ? `${join} ` : join), ...name];
     return { ...field, ...(own.length ? { name: own } : {}) };
   }),

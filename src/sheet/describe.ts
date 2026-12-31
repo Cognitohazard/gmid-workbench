@@ -2004,11 +2004,7 @@ const separatingLines = (names: readonly string[]): Line[] =>
 const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
   separatingLines(undeclared(d.simplifications, d.declared, ref));
 
-const ALLOWS_ONE: Step = {
-  after: ', but',
-  name: t`the table error`,
-  value: t`allows one`,
-};
+const ALLOWS_ONE: Step = { after: ', but', value: t`the table error allows one` };
 
 /** Words without a number, as a clause. */
 const wordsSaid = (line: Line): Worded => ({ line, fields: [{ value: line }] });
@@ -4656,11 +4652,8 @@ function changeOf(c: Cause, ref?: ItemRef): Line | Worded | undefined {
       if (d.why === 'negative') {
         const one =
           d.typed.length > 1 ? t`one of ${d.typed.length > 2 ? 'them' : 'the two'}` : t`it`;
-        const swap = t`swap the drain and the source of ${transistorOf(ref)}`;
-        return stepsFix([
-          { value: t`change ${one}` },
-          ...(d.flows ? [] : [{ after: ', or', value: swap } as const]),
-        ]);
+        const swap = d.flows ? '' : t`, or swap the drain and the source of ${transistorOf(ref)}`;
+        return stepsFix([{ value: t`change ${one}${swap}` }]);
       }
       const { node, tableError } = d;
       if (node.exchanged)

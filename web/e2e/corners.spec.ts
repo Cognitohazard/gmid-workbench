@@ -29,8 +29,9 @@ import {
   storedRows,
   tablesChecked,
   typeSizing,
+  says,
 } from './helpers';
-import { outcome, requirement, valueField, says } from './circuit';
+import { outcome, requirement, valueField } from './circuit';
 
 const SCREENS = 'e2e/__screens__';
 const FIX = 'e2e/fixtures';

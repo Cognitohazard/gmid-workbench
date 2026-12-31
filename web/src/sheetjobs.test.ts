@@ -159,7 +159,7 @@ const ANSWERS: Record<JobKind, () => void> = {
         values: { 'V(vdd)': 0.6, 'M1.id': 2e-5, 'M1.L': 5e-7, 'M1.W': 1e-6 },
       },
     );
-    const [{ name, by }] = ask<'nearest'>({ kind: 'nearest', doc, at, settings });
+    const [{ name, by }] = ask<'nearest'>({ kind: 'nearest', doc, keys: [at], settings });
     expect(name).toBe('V(in)');
     expect(by.find(({ typed }) => typed === 'M1.W')?.value).toBeGreaterThan(1e-6);
   },

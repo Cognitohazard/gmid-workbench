@@ -4,7 +4,7 @@
 // naming every corner the count counts over several conditions.
 
 import { test, expect, type Page } from '@playwright/test';
-import { partRow, requirement, typeValue, valueField, rowText, says } from './circuit';
+import { partRow, requirement, typeValue, valueField } from './circuit';
 import {
   addSheet,
   confirmImport,
@@ -15,6 +15,8 @@ import {
   selectTable,
   splitAcrossLines,
   sheetTab,
+  rowText,
+  says,
 } from './helpers';
 
 async function fiveT(page: Page) {

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { transistorRow, typeValue, says } from './circuit';
+import { transistorRow, typeValue } from './circuit';
 import {
   addSheet,
   confirmImport,
@@ -10,6 +10,7 @@ import {
   showView,
   sizingFields,
   typeSizing,
+  says,
 } from './helpers';
 
 // The smallest width that a table gives, where the app says what follows from it: the line under

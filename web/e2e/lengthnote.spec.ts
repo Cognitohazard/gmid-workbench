@@ -2,8 +2,8 @@
 // tables store 180 nm, 500 nm, 1 µm and 2 µm.
 
 import { test, expect, type Locator } from '@playwright/test';
-import { N, P, slow, table, whole, says } from './circuit';
-import { open, sheetTab, sizingFields } from './helpers';
+import { N, P, slow, table, whole } from './circuit';
+import { open, sheetTab, sizingFields, says } from './helpers';
 
 const notes = (within: Locator): Locator => within.locator('[data-file-note]');
 const SAYS = '300 nm is not in the table, so its values are estimated.';

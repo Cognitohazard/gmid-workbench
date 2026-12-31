@@ -1,8 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { toMostabCsv } from '../../src/demo/index';
 import { generateEkvDevice } from '../../src/demo/ekv';
-import { open } from './helpers';
-import { says } from './circuit';
+import { open, says } from './helpers';
 
 // A switch in the Design tab: closed without a current, off, and a transistor whose load is forgotten.
 

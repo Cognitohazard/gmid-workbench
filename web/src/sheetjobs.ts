@@ -101,7 +101,8 @@ interface RunJob<K> {
  *  - `errors`: how far the results at one condition can be off because of the spacing of the table
  *    points (`tableErrors`), at the centre of the condition or at the ends of the operating range;
  *  - `errordevice`: the device that causes most of one of those errors (`tableErrorDevice`);
- *  - `nearest`: the typed values that bring an input inside the limit that it misses (`nearestInLimit`).
+ *  - `nearest`: the typed values that bring an input inside the limit that it misses, at every one of those
+ *    conditions (`nearestInLimit`).
  * The last three are about the result of a `run`, which they take from the bench (JobBench.runs).
  * A condition is always read off the primary device, and every other binding is projected to it.
  * Every job carries the solver settings it runs under, so a changed setting is a different job.
@@ -164,7 +165,7 @@ export type SheetJob =
       of: TableErrorOf;
       settings: Settings;
     }
-  | { kind: 'nearest'; doc: LinedSheet; at: ConditionKey; settings: Settings };
+  | RunJob<'nearest'>;
 
 /** A requirement by its key, and a point of a run. */
 export type RequirementAt = PointAt & { readonly id: string };
@@ -182,6 +183,7 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'worksover':
     case 'map':
     case 'place':
+    case 'nearest':
       return job.base ? [...job.keys, job.base] : [...job.keys];
     case 'sweep':
     case 'errors':
@@ -191,7 +193,6 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'reason':
       return [job.at, ...job.points.map(({ key }) => key)];
     case 'props':
-    case 'nearest':
       return [job.at];
   }
 }
@@ -328,7 +329,10 @@ export function runJob(
       );
     }
     case 'nearest':
-      return nearestInLimit(job.doc, primary, job.at, deviceOf, { settings, runs });
+      return nearestInLimit(job.doc, primary, job.base ?? job.keys[0], deviceOf, {
+        settings,
+        runs,
+      });
     case 'props': {
       const here = at(job.at);
       return here

@@ -2,8 +2,8 @@
 // ranges of its choices. The numbers are the synthetic device's.
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { inPanel, typeValue, valueField, whole, says } from './circuit';
-import { addSheet, designList, loadDemoPair, loadSheetFile, open, sideTab } from './helpers';
+import { inPanel, typeValue, valueField, whole } from './circuit';
+import { addSheet, designList, loadDemoPair, loadSheetFile, open, sideTab, says } from './helpers';
 
 const verdict = (sp: Locator) => sp.locator('[data-topology-verdict]');
 const line = (sp: Locator) => sp.locator('[data-topology-line]');

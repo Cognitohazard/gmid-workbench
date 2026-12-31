@@ -27,6 +27,7 @@ import {
   nearestLines,
   findingsOf,
   findingLines,
+  missedInputs,
   missedTarget,
   judgedLines,
   chooseHint,
@@ -78,6 +79,7 @@ import {
   LOOKING,
   movedFields,
   nearestFields,
+  otherPointField,
   pointsFields,
   rowFields,
   wordsAction,
@@ -428,13 +430,12 @@ export function verdictWords(o: {
       : findings[0],
   );
   /** The typed values that bring the input that the reason names inside its limit, or undefined while they are not known
-   *  yet. Nothing is looked for where the reason is about another point. */
+   *  yet. The design with such a value has the input inside its limit at every point that is checked. */
   const nearestOfInput = $derived.by((): readonly RowField[] | undefined => {
     if (finding?.cause.kind !== 'outside-range' || isComparing || openPoints.length) return [];
     const { nearest } = o.calculation.errors;
     const own = addressOf(finding.name);
-    const isInput = homeRun?.result?.inputs?.some((x) => x.missed && addressOf(x.name) === own);
-    if (!isInput) return [];
+    if (!missedInputs(runs).some((name) => addressOf(name) === own)) return [];
     const hint = nearest?.find(({ name }) => addressOf(name) === own);
     return nearest && (hint ? nearestFields(hint, files.rows.itemFor) : []);
   });
@@ -505,7 +506,8 @@ export function verdictWords(o: {
         }),
       ];
     }
-    const own = words.briefOfMiss(first);
+    const { otherPoint, ...ofPoint } = first;
+    const own = words.briefOfMiss(ofPoint);
     const brief = { ...own, ...(own.required ? { name: label } : {}) };
     const mark = marks.within ? MARKS.borderline : MARKS.fail;
     const fields = rowFields(fieldsOf(brief), mark).map((field): RowField => {
@@ -516,13 +518,16 @@ export function verdictWords(o: {
       return { ...field, small: margin, error: { text: `±\u00a0${error}`, of, about } };
     });
     const [head, ...rest] = fields;
-    const [moved] = (where !== undefined && o.calculation.errors.at(at)?.moved) || [];
-    const isNamed = moved && ref.kind === 'value' && nodeVoltageName(moved.node) === ref.name;
+    const [moved] = where === undefined ? [] : o.calculation.errors.movedAt(at);
+    const check = words.shownSheet?.checks.find((c) => c.id === ref.name);
+    const judged = ref.kind === 'value' ? ref.name : check && addressOf(check.lhs);
+    const isSaid = moved && judged === nodeVoltageName(moved.node);
     return [
       { ...head, name: [...head.name, ...count] },
       ...rest,
+      ...(otherPoint ? [otherPointField(otherPoint)] : []),
       ...place,
-      ...(moved ? movedFields(moved, !!isNamed) : []),
+      ...(moved ? movedFields(moved, !!isSaid) : []),
     ];
   });
   /** What a design that misses nothing has the least room in. */
@@ -571,18 +576,14 @@ export function verdictWords(o: {
   /** That the circuit leaves the operating point by itself, and the other points that it has. */
   const pointsTail = $derived.by((): RowField[] => {
     const { leftAt, several: others, isSame } = points;
-    const missedAt = byValues && missed[0]?.otherPoint ? words.lineAt(missed[0].at) : null;
-    const where = others && words.lineAt(others.at);
+    // The miss at another operating point opens the list by itself.
+    const isNamed = byValues && !!missed[0]?.otherPoint;
     const place = isSame || !leftAt ? '' : words.atPoint(leftAt);
     const left = `the circuit leaves this operating point${place}`;
     return [
       ...(leftAt ? [wordsField([{ kind: 'text', text: left }])] : []),
-      ...(others?.isShown
-        ? pointsFields(others.text, {
-            isShown: true,
-            isNamed: missedAt !== null,
-            where: missedAt === where ? undefined : where,
-          })
+      ...(others?.isShown && !isNamed
+        ? pointsFields(others.text, { isShown: true, where: words.lineAt(others.at) })
         : []),
     ];
   });
@@ -659,7 +660,7 @@ export function verdictWords(o: {
       const all =
         several && !several.isShown
           ? [
-              ...pointsFields(several.text, { isShown: false, isNamed: false, where: undefined }),
+              ...pointsFields(several.text, { isShown: false }),
               ...(several.text.choice
                 ? rowFields(several.text.choice)
                 : several.text.apart && several.text.standing

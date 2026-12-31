@@ -1,13 +1,14 @@
 // The nearest design with an input inside the limit that it misses: "V(cas) passes with V(x) = 0.221 V, or with W of M2 =
 // 2.03 µm." Each typed value behind the voltage is moved by itself, and the design is calculated with each number that is
-// tried. A value is named only where the design then has the voltage inside its limit and misses nothing else. No verdict
-// changes. Pure; zero DOM.
+// tried. A value is named only where the design then has the voltage inside its limit at every point where it is judged,
+// and misses nothing that it did not miss before. No verdict changes. Pure; zero DOM.
 
 import { widthInvariant } from '../derive';
+import { largestFirst } from '../smallsignal/moves';
 import type { Order, Pass } from './calculate';
 import { aloneIn, sumOf } from './calculated';
 import { flatCircuit } from './flat';
-import { lengthsIn } from './lengths';
+import { lengthsTriedIn } from './lengths';
 import { lineSizedFrom, type LinedSheet, type TransistorLine } from './lines';
 import { nameInFile, partsOf } from './meaning';
 import type { Solution } from './search';
@@ -30,7 +31,7 @@ const typedForVgs = (line: TransistorLine): string[] => {
   return ['W', ...by.filter(isOfVgs), ...by.filter((q) => q === 'gm'), 'L'];
 };
 
-/** A typed value with its nearest number for which the design has an input inside its limit and misses nothing else. The
+/** A typed value with its nearest number for which the design has an input inside its limit and misses nothing new. The
  *  design was calculated with exactly this number. */
 export interface NearestValue {
   /** The value, as the design writes it. */
@@ -43,39 +44,72 @@ export interface NearestValue {
 
 /** An input that misses its limit, with the typed values that bring it inside, each by itself. */
 export interface NearestValues extends Pick<InputVoltage, 'name'> {
-  /** The value that changes least comes first. */
+  /** The value that changes least comes first, and equal ones are in the order of their names. */
   readonly by: readonly [NearestValue, ...NearestValue[]];
 }
 
-/** The nearest values for each missed input of a sheet that has some. `res` and `solution` are of the design as it is
+type Point = Pick<SheetResult, 'inputs' | 'items' | 'transistors' | 'blocks'>;
+/** A design at each point where it is judged. The same place in the list is the same point. */
+export type Points = readonly Point[];
+
+/** An input with the end of its limit that it misses. */
+interface Missed {
+  readonly name: string;
+  readonly node: string;
+  readonly end: 'min' | 'max';
+}
+
+/** Each input that misses a limit at some point, once. */
+const inputsMissedIn = (points: Points): Missed[] => [
+  ...new Map(
+    points.flatMap(({ inputs = [] }) =>
+      inputs.flatMap(({ name, node, missed }): [string, Missed][] =>
+        missed ? [[name, { name, node, end: missed }]] : [],
+      ),
+    ),
+  ).values(),
+];
+
+/** The nearest values for each missed input of a sheet that has some. `points` and `solution` are of the design as it is
  *  `written`, and `designWith` calculates it again with other numbers for typed values. */
 export function nearestValues(
   written: LinedSheet,
-  { res, solution }: { readonly res: SheetResult; readonly solution?: Solution },
-  designWith: (typed: Readonly<Record<string, number>>) => SheetResult,
+  { points, solution }: { readonly points: Points; readonly solution?: Solution },
+  designWith: (typed: Readonly<Record<string, number>>) => Points,
 ): NearestValues[] {
-  const missed = res.inputs?.filter((one) => one.missed) ?? [];
+  const missed = inputsMissedIn(points);
   if (!missed.length || !solution) return [];
   const { pass } = solution.report;
   const typed = new Map(typedNumbers(written).map((p) => [p.name, p]));
-  const tried = new Map<string, SheetResult>();
-  const at = (name: string, value: number): SheetResult => {
+  const tried = new Map<string, Points>();
+  const at = (name: string, value: number): Points => {
     const key = `${name} ${value}`;
     let design = tried.get(key);
     if (!design) tried.set(key, (design = designWith({ [name]: value })));
     return design;
   };
-  return missed.flatMap(({ name: input, node, volts, limit, missed: end }): NearestValues[] => {
-    const pastBy = (v: number): number => (v - limit[end!]!.volts) * (end === 'max' ? 1 : -1);
-    const past = pastBy(volts!);
+  return missed.flatMap(({ name: input, node, end }): NearestValues[] => {
+    const inputIn = ({ inputs }: Point) => inputs?.find((other) => other.name === input);
+    // How far the voltage is past its limit at the point where this is the most.
+    const pastIn = (design: Points): number =>
+      Math.max(
+        ...design.map((point) => {
+          const { volts = NaN, limit } = inputIn(point) ?? {};
+          return (volts - (limit?.[end]?.volts ?? NaN)) * (end === 'max' ? 1 : -1);
+        }),
+      );
+    const past = pastIn(points);
     const nearestOf = (one: Candidate): (NearestValue & { change: number }) | undefined => {
       const { name, widthOf, lengths } = one;
       const p = typed.get(name);
       if (!p) return undefined;
       const tryAt = (x: number): Tried => {
         const design = at(name, x);
-        const there = design.inputs?.find((other) => other.name === input);
-        return { x, past: pastBy(there?.volts ?? NaN), isInside: !!there && !there.missed, design };
+        const isInside = design.every((point) => {
+          const there = inputIn(point);
+          return there?.volts !== undefined && !there.missed;
+        });
+        return { x, past: pastIn(design), isInside, design };
       };
       const isVoltage = p.unit === 'V';
       const share = FIRST_STEP * Math.abs(p.value);
@@ -93,8 +127,8 @@ export function nearestValues(
         typedAt: (x) => (lengths ? nextIn(lengths, x, side) : roundedTo(x, side, isVoltage)),
         isIn: (x) => (p.range?.min ?? -Infinity) <= x && x <= (p.range?.max ?? Infinity),
       });
-      if (!found || missesMore(found.design, res)) return undefined;
-      const W = widthOf && reportAt(found.design, widthOf)?.values?.W;
+      if (!found || found.design.some((point, i) => missesMore(point, points[i]))) return undefined;
+      const W = widthOf && reportAt(found.design[0], widthOf)?.values?.W;
       return {
         ...{ typed: addressOf(name), value: found.x },
         ...(p.unit && { unit: p.unit }),
@@ -110,8 +144,11 @@ export function nearestValues(
       return [];
     });
     // One value can stand behind two parts of the sum.
-    const [first, ...more] = [...new Map(found.map((one) => [one.typed, one])).values()]
-      .sort((a, b) => a.change - b.change)
+    const [first, ...more] = largestFirst(
+      [...new Map(found.map((one) => [one.typed, one])).values()],
+      ({ change }) => 1 / change,
+      ({ typed }) => typed,
+    )
       .slice(0, MOST_NAMED)
       .map(({ change: _, ...one }): NearestValue => one);
     return first ? [{ name: input, by: [first, ...more] }] : [];
@@ -124,7 +161,7 @@ interface Tried {
   readonly x: number;
   readonly past: number;
   readonly isInside: boolean;
-  readonly design: SheetResult;
+  readonly design: Points;
 }
 
 /** The nearest number that brings the voltage inside its limit, from the typed one towards `first` and on. The straight
@@ -195,7 +232,7 @@ const nextIn = (lengths: readonly number[], x: number, side: 1 | -1): number | u
   side > 0 ? lengths.find((l) => l >= x) : lengths.filter((l) => l <= x).at(-1);
 
 /** Whether a design misses something that `known` does not miss. */
-function missesMore({ items = [] }: SheetResult, known: SheetResult): boolean {
+function missesMore({ items = [] }: Point, known: Point): boolean {
   const idOf = ({ kind, path, name }: Item): string => [kind, ...path, name].join(PATH_SEP);
   const missedBefore = new Set(
     known.items?.flatMap((item) => (item.status === 'ok' ? [] : [idOf(item)])),
@@ -208,7 +245,7 @@ interface Candidate {
   readonly name: string;
   /** The transistor whose width follows from it, because the design doesn't type that width. */
   readonly widthOf?: string;
-  /** The lengths that a length can have, which are those that the table stores. */
+  /** The lengths that a length can have. The tables of all transistors that follow from it store them. */
   readonly lengths?: readonly number[];
   readonly isOnlyLarger?: true;
 }
@@ -220,13 +257,14 @@ function valuesBehind(pass: Pass, wire: string): Candidate[][] {
   const { order, circuit } = pass.of;
   const { devices, supplies } = flatCircuit(circuit.tree.levels.values());
   const ofTransistor = (path: string): Candidate[] => {
-    const { line, table } = circuit.levels.get(path)!;
+    const { line } = circuit.levels.get(path)!;
     const typedFor = (q: string): string | undefined => typedAs(order, `d:${path}${q}`);
     const follows = typedFor('W') === undefined ? { widthOf: path } : {};
     return typedForVgs(line!).flatMap((q): Candidate[] => {
       const name = typedFor(q);
       if (name === undefined) return [];
-      if (q === 'L') return [{ name, ...follows, lengths: table ? lengthsIn(table) : [] }];
+      if (q === 'L')
+        return [{ name, ...follows, lengths: lengthsTriedIn(circuit, name, [0, Infinity]) }];
       return [{ name, ...follows, ...(q === 'gm' && { isOnlyLarger: true }) }];
     });
   };

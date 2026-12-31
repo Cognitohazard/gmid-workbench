@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { whole, says } from './circuit';
-import { open, openList, sheetTab } from './helpers';
+import { whole } from './circuit';
+import { open, openList, sheetTab, says } from './helpers';
 
 // How a number of a sheet was calculated. A press on the number opens a list with the equation that gave it
 // and the number of each part.

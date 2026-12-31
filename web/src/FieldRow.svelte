@@ -58,37 +58,35 @@
   ><div class="fields" data-fields>
     <div class="line">
       {#each groups as group, g (g)}<dl>
-          {#each group as field, k (k)}
-            {@const { mark, small, error } = field}
-            <div
-              class="cell"
-              class:same={field.isSame}
-              class:bare={field.isNameHidden}
-              title={field.title}
-            >
-              <dt class:unseen={field.isNameHidden}>
-                {#each field.name as p, i (i)}{@render part(p)}{/each}
-              </dt>
-              <dd class:words={field.isWords}>
-                {#if mark}<span class="g {mark[0]}" aria-hidden="true">{mark[1]}</span>{/if}
-                {#if field.isOpen}<span class="hatch" aria-hidden="true"></span>{/if}
-                {#if field.items}<span><OpenNames items={field.items} {onGo} /></span>{/if}
-                {#if field.value}<span
-                    >{#each field.value as p, i (i)}{@render part(p)}{/each}</span
-                  >{/if}
-                {#if small}<small>{small}</small>{/if}
-                {#if error}{#if error.of}<button
-                      type="button"
-                      class="within"
-                      title={CONTROL_HELP.withinTableError}
-                      aria-label="table error of {error.about}, {error.text}"
-                      aria-expanded={error.of.open}
-                      data-table-error="within"
-                      onclick={error.of.toggle}>{error.text}</button
-                    >{:else}<small class="within" title={CONTROL_HELP.withinTableError}
-                      >{error.text}</small
-                    >{/if}{/if}
-              </dd>
+          {#each group as cell, c (c)}
+            <div class="cell" class:bare={cell[0].isNameHidden} title={cell[0].title}>
+              {#each cell as { name, isNameHidden }, k (k)}
+                <dt class:unseen={isNameHidden}>
+                  {#each name as p, i (i)}{@render part(p)}{/each}
+                </dt>
+              {/each}
+              {#each cell as { mark, small, error, ...field }, k (k)}
+                <dd class:words={field.isWords}>
+                  {#if mark}<span class="g {mark[0]}" aria-hidden="true">{mark[1]}</span>{/if}
+                  {#if field.isOpen}<span class="hatch" aria-hidden="true"></span>{/if}
+                  {#if field.items}<span><OpenNames items={field.items} {onGo} /></span>{/if}
+                  {#if field.value}<span
+                      >{#each field.value as p, i (i)}{@render part(p)}{/each}</span
+                    >{/if}
+                  {#if small}<small>{small}</small>{/if}
+                  {#if error}{#if error.of}<button
+                        type="button"
+                        class="within"
+                        title={CONTROL_HELP.withinTableError}
+                        aria-label="table error of {error.about}, {error.text}"
+                        aria-expanded={error.of.open}
+                        data-table-error="within"
+                        onclick={error.of.toggle}>{error.text}</button
+                      >{:else}<small class="within" title={CONTROL_HELP.withinTableError}
+                        >{error.text}</small
+                      >{/if}{/if}
+                </dd>
+              {/each}
             </div>
           {/each}
         </dl>{/each}
@@ -120,23 +118,20 @@
   .cell,
   .tail {
     box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
+    display: grid;
+    align-content: end;
+    column-gap: var(--pad);
     max-width: 100%;
     min-height: 2.375rem;
     padding: 0 var(--pad);
     border-left: 1px solid var(--rule);
   }
-  .same,
   .tail,
   .bare {
     border-left-color: transparent;
   }
-  .same {
-    padding-left: 0;
-  }
   dt {
+    grid-row: 1;
     min-height: 1rem;
     font: var(--t-note);
     line-height: 1rem;
@@ -160,6 +155,7 @@
     width: 0;
   }
   dd {
+    grid-row: 2;
     display: flex;
     align-items: baseline;
     gap: 0.375rem;

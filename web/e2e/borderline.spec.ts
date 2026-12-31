@@ -5,8 +5,8 @@
 // percent.
 
 import { test, expect, type Locator } from '@playwright/test';
-import { says, whole, table, N, P, type Opened } from './circuit';
-import { open } from './helpers';
+import { whole, table, N, P, type Opened } from './circuit';
+import { open, says } from './helpers';
 
 const badge = ({ panel }: Opened) => panel.locator('[data-feasibility]');
 
@@ -182,7 +182,7 @@ test('borderline: a requirement that clearly fails beside a voltage that is just
   await expect(badge(sheet)).toHaveText('◐ borderline');
   await says(
     line,
-    /^at tt: Borderline \| no operating point found with V\(out\): ◐ 0\.33 V \| but the table error: allows one/,
+    /^at tt: Borderline \| no operating point found with V\(out\): ◐ 0\.33 V \| the table error allows one/,
   );
   await expect(row('checks.0')).toContainText('?');
   await expect(row('checks.0')).not.toContainText('V(out)');

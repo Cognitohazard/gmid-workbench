@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { stage, typeValue, says } from './circuit';
+import { stage, typeValue } from './circuit';
 import {
   loadDemo,
   loadDemoPair,
@@ -9,6 +9,7 @@ import {
   confirmImport,
   deviceDetails,
   openAddMenu,
+  says,
 } from './helpers';
 
 // The netlist export: the run on screen written as a netlist with its verdict in the header, offered

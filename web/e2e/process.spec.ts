@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { inPanel, OTA, typeValue, valueField, says } from './circuit';
+import { inPanel, OTA, typeValue, valueField } from './circuit';
 import {
   closeSettings,
   confirmImport,
@@ -11,6 +11,7 @@ import {
   sheetTab,
   setPickerBound,
   withoutFolders,
+  says,
 } from './helpers';
 
 // The process switch in the header. Every table here is the synthetic demo device, declared under

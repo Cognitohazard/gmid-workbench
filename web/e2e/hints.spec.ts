@@ -1,8 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { projectOf } from '../../src/sheet/file';
 import { ratioMirror } from '../../src/sheet/file/file.fixtures';
-import { libraryFile, open, openList } from './helpers';
-import { says } from './circuit';
+import { libraryFile, open, openList, says } from './helpers';
 
 // The grey lines that say how far a small error moves a value: a node that only output resistances hold, and
 // typed values that fix a node only weakly. Each has a list and advice that a press follows.
@@ -44,7 +43,7 @@ test('a node that only output resistances hold leads to its feedback', async ({ 
   // The row under the title says where the voltage has gone, and its link opens the same field.
   await says(
     line,
-    /^at tt: Non-compliant \| target missed: swing ≥ 550 mV \| calculated: ✗ [\d.]+ mV −\d+ % \| worst at: VDD = 1\.19 V \| V\(out\) moves to: 0\.\d+ V \| Add feedback$/,
+    /^at tt: Non-compliant \| target missed: swing ≥ 550 mV \| calculated: ✗ [\d.]+ mV −\d+ % \| worst at: VDD = 1\.19 V \| Add feedback$/,
   );
   await line.getByRole('button', { name: 'Add feedback' }).click();
   const field = out.getByLabel('feedback to');

@@ -1,8 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { toMostabCsv } from '../../src/demo/index';
 import { generateEkvDevice } from '../../src/demo/ekv';
-import { open } from './helpers';
-import { says } from './circuit';
+import { open, says } from './helpers';
 
 // Switches whose current turns round: the note with its buttons, the form of a transistor, and the numbers of a
 // current against the drawing.
