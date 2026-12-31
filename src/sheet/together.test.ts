@@ -1,7 +1,7 @@
 // Values of a sheet that depend on one another, found all at once.
 
 import { describe, expect, it } from 'vitest';
-import { signedMirrorDemo, withColumns } from '../demo';
+import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { compileExpr, evalColumn } from '../derive';
 import { sizeDevice } from '../device';
@@ -686,4 +686,58 @@ describe('values of which the search can not try each one', () => {
       'Not every value of V(ar), V(a) and gm_id_cbn was tried. Another design is possible.',
     );
   }, 30_000);
+});
+
+/** The two halves of a pair have the same width and current. A gm/ID of 2.8 leaves the first one almost no V_DS, because
+ *  the gate of the other one is far lower. Its gate voltage is then past the end of a table that ends at 1.2 V. */
+const pairWithLowInput = (region?: 'none'): Partial<FileSheet> => {
+  const half = { L: 5e-7, ...(region ? { region } : {}) };
+  return {
+    imposed: { in1: 'find', in2: 0.95, d1: 0.55, d2: 1.8, bias: 0.7 },
+    transistors: [
+      { ...wired('M1', 'n', 'd1 in1 tail gnd'), ...half, gm_id: 2.8, id: 'M2.id' },
+      { ...wired('M2', 'n', 'd2 in2 tail gnd'), ...half, W: 'M1.W' },
+      { ...wired('M3', 'n', 'tail bias gnd gnd'), ...half, W: 6e-6 },
+    ],
+  };
+};
+
+describe('one voltage without a value', () => {
+  const upTo = (max: number) =>
+    generateDemoDevice({
+      vgs: { min: 0, max, step: 0.01 },
+      vds: { min: 0, max: 1.8, step: 0.05 },
+      vsb: { min: 0, max: 0.9, step: 0.05 },
+    });
+  const verdictOf = (sheet: Partial<FileSheet>, max: number) =>
+    evaluateSheet(linesOfFile({ formatVersion: 3, title: 't', ...sheet }), upTo(max));
+  const read = (max: number, region?: 'none') => {
+    const { verdict, items } = verdictOf(pairWithLowInput(region), max);
+    return [verdict!.verdict, lineText(verdictReason(verdict!, items)[0])];
+  };
+
+  it.each([1.2, 1.8])('rests on the regions with a table up to %d V', (max) => {
+    const why = 'Where every transistor is in its region, no V(tail) fits.';
+    expect(read(max)).toEqual(['non-compliant', why]);
+  });
+
+  it('can have one where a gate is past the end of its table', () => {
+    const [verdict] = read(1.2, 'none');
+    expect(verdict).toBe('undetermined');
+  });
+
+  it.each([
+    [1.8, 'undetermined'],
+    [3, 'compliant'],
+  ])('can have one where a gate lies above the supply, with a table up to %d V', (max, verdict) => {
+    const own = { L: 5e-7, region: 'none' as const };
+    const sheet: Partial<FileSheet> = {
+      imposed: { gate: 'find', supply: 1.4, bias: 0.7 },
+      transistors: [
+        { ...wired('M1', 'n', 'supply gate low gnd'), ...own, gm_id: 1.5, W: 2e-7 },
+        { ...wired('M2', 'n', 'low bias gnd gnd'), ...own, W: 6e-6 },
+      ],
+    };
+    expect(verdictOf(sheet, max).verdict!.verdict).toBe(verdict);
+  });
 });

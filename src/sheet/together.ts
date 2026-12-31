@@ -19,7 +19,7 @@ import {
 } from './conditions';
 import { WIDTHS } from './unknowns';
 import { firstVdsOf, largestIn } from './currentspan';
-import { partsLeft, solutionsOf, type Box, type CutOptions } from './cut';
+import { partsLeft, solutionsOf, type Box } from './cut';
 import { boundsIn } from './directions';
 import { flatCircuit } from './flat';
 import type { PastInput } from './foundinputs';
@@ -51,6 +51,9 @@ const AROUND = 1e-9;
 
 /** How far inside the sources a voltage lies that the error of a table takes past none of them [V]. */
 const INSIDE = 0.05;
+
+/** The proof that reads the stated regions alone (noneTogether). It takes up to about 2,500 readings where it succeeds. */
+const IN_REGIONS = { ...PROOF, most: 5_000 };
 
 /** How far past the sources a node can lie that only gates connect to, because no current keeps it between them [V].
  *  Further out, each of its transistors is far outside its table. */
@@ -231,10 +234,8 @@ export interface NoneShown extends Pick<
   'direction' | 'outside' | 'notSearched' | 'widths' | 'unreached'
 > {
   /** The values of the first of the params where the error of the tables leaves a solution possible, or where one is
-   *  possible with a transistor outside its region (`inRegions`). */
+   *  possible with a transistor outside its region. */
   readonly near?: readonly number[];
-  /** The proof holds only with each transistor in its stated region. */
-  readonly inRegions?: true;
   /** A param that was found before. With another value of it, the tables as they are leave a solution possible. */
   readonly earlier?: string;
 }
@@ -307,17 +308,18 @@ export function isNoneInLimit(
  *
  * Everything that a table gave is open again here, with its error. So the voltages that were found before are among
  * the values to find. The direction of a current counts only where the typed values show it. Empty where a param is no
- * node voltage, because only its typed range was tried. With `ranges`, it is the same about these ranges. `most` limits
- * the readings of each of its searches.
+ * node voltage, because only its typed range was tried. With `ranges`, it is the same about these ranges. After a
+ * search that stopped at its limit (`isCutShort`), only the stated regions are asked, because they can rule out
+ * everything within a few readings where the tables alone can't.
  */
 export function noneTogether(
   ctx: SolveContext,
   names: readonly string[],
   later: readonly string[],
   ranges?: SearchRanges,
-  { most = PROOF.most }: Partial<Pick<CutOptions, 'most'>> = {},
+  isCutShort = false,
 ): NoneShown {
-  const proof = { ...PROOF, most };
+  const proof = isCutShort ? IN_REGIONS : PROOF;
   const opened = openedWith(ctx, names, later, ranges);
   const { circuit, members, bounds, numberOf, isOpenAt, problemWith } = opened;
   if (!ranges && [...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
@@ -338,16 +340,17 @@ export function noneTogether(
     isSized,
     gap: () => gap,
     allows: () => {
-      const all = partsLeft(conditions.problem, proof, SOME);
-      if (!all.parts.length) return all.isAll ? false : undefined;
+      const all = isCutShort ? undefined : partsLeft(conditions.problem, proof, SOME);
+      if (all && !all.parts.length) return all.isAll ? false : undefined;
       const [first] = members.keys();
-      near = all.parts.flatMap((part) => conditions.valueAt(first, middleOf(part)) ?? []);
+      near = (all?.parts ?? []).flatMap((part) => conditions.valueAt(first, middleOf(part)) ?? []);
       const regions = members.size === 1 ? regionsIn(circuit) : undefined;
       if (regions?.size) {
         const { parts, isAll } = partsLeft(conditions.inRegions(regions), proof, 1);
         inRegions = !parts.length && isAll;
         if (inRegions) return false;
       }
+      if (!all) return undefined;
       // The search showed that the tables as they are hold nothing where each transistor is inside its table and conducts
       // as it is drawn. They can already hold a solution elsewhere.
       const asTheyAre = problemWith(true, false);
@@ -378,9 +381,8 @@ export function noneTogether(
     return kind === 'device' && name === 'W' ? [blockPath(path)] : [];
   });
   return {
-    direction,
+    direction: inRegions && direction?.shown ? { ...direction, inRegions } : direction,
     ...(near.length ? { near } : {}),
-    ...(inRegions ? { inRegions } : {}),
     ...(widths.length ? { widths: { devices: widths, range: WIDTHS } } : {}),
   };
 }

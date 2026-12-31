@@ -1470,6 +1470,7 @@ function searchSentence(c: NotFoundCause, law: Law): Line {
   if (!isShown) return t`The tool found no ${U} that ${verb}s ${what}.`;
   if (isInLimit(d)) return capitalized(t`${noneInLimit(d)}.`);
   if (leftOut(d).length) return leftOutText(d);
+  if (isInRegions(d)) return t`Where every transistor is in its region, no ${U} fits.`;
   const away = beyondOf(d, law);
   const source = currentSourceOf(d.direction);
   const end = source && t`, and the source ${nm(source.name)} needs at least 0 V.`;
@@ -1482,7 +1483,13 @@ function searchSentence(c: NotFoundCause, law: Law): Line {
  *  end of the range, and into the range the relation moves away. */
 function beyondOf(d: SearchData & NoSolutionRead, law: Law): 'below' | 'above' | undefined {
   const { direction: p, ended } = d;
-  if (!p?.shown || ended.kind !== 'sign' || d.range.wiring?.limit || leftOut(d).length)
+  if (
+    !p?.shown ||
+    ended.kind !== 'sign' ||
+    d.range.wiring?.limit ||
+    leftOut(d).length ||
+    isInRegions(d)
+  )
     return undefined;
   const best = closestPoint(law, d);
   const isTooMuch = best.lhs > best.rhs;
@@ -2136,10 +2143,12 @@ function noPointNotes(d: NoPointData): Line[] {
 }
 
 /** The one sentence of it. */
-function noPointSentence({ members, held = [], outside, range }: NoPointData): Line {
+function noPointSentence({ members, held = [], direction, outside, range }: NoPointData): Line {
   const reached = held.length === 1 ? atEndsLine(held[0]) : undefined;
   if (reached && !outside) return reached;
   const names = shortened(members.map(unknownName));
+  if (direction?.shown && direction.inRegions)
+    return t`Where every transistor is in its region, no ${andLines(names)} fits.`;
   const together = names.length > 1 ? ' together' : '';
   const what = held.length ? t`with ${heldText(held)}` : t`for ${andLines(names)}${together}`;
   return outside

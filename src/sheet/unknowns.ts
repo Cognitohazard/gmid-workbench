@@ -21,6 +21,7 @@ import {
   type ProofReading,
   type Reading,
 } from './devicespan';
+import { flatCircuit } from './flat';
 import { atomPoly, constPoly, factorsOf, replaced, scale, type Poly } from './linear';
 import { waysOf } from './currentspan';
 import { insteadOf, type Same } from './halves';
@@ -488,12 +489,25 @@ export class Unknowns {
     return [Math.max(isSigned ? -highest : lowest, least), Math.min(highest, most)];
   }
 
-  /** The voltages of a transistor that its table holds. */
+  /** The voltages of a transistor that its table holds. Where a transistor can be outside its table, they go on to what
+   *  the sources of the circuit can give. */
   #inTable(id: string): Range | undefined {
     const { kind, path, name } = partsOf(id);
     const table = kind === 'device' ? this.circuit.levels.get(path)?.table : undefined;
     const values = table?.grid.axes.find((a) => a.name === name)?.values;
-    return values?.length ? [Math.min(...values), Math.max(...values)] : undefined;
+    if (!values?.length) return undefined;
+    const [low, high] = [Math.min(...values), Math.max(...values)];
+    if (!this.known.proof?.hasOutside) return [low, high];
+    const [least, most] = this.known.nodeRange(name === 'vgs' && this.#isOnGates(path));
+    const [lowest, highest] = this.known.nodeRange(false);
+    return [Math.min(low, least - highest), Math.max(high, most - lowest)];
+  }
+
+  /** Whether only gates connect to the gate of a transistor. It can then lie past the sources. */
+  #isOnGates(path: string): boolean {
+    const { devices } = flatCircuit(this.circuit.tree.levels.values());
+    const gate = devices.find(({ at }) => at.path === path)?.on.g;
+    return gate !== undefined && this.#all.nodes.get(gate)?.kind === 'gates';
   }
 
   /** The logarithm of a value that is looked for by it. */

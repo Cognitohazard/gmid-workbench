@@ -335,6 +335,25 @@ export function findGroup(
           true,
         ),
     };
+  // A table that is shifted already takes in its error.
+  const none = (isCutShort = false): ReturnType<typeof noneTogether> =>
+    ctx.run.repeats
+      ? {}
+      : noneTogether(ctx, names, later, isOfLimits ? accepted : undefined, isCutShort);
+  const isNone = (shown: ReturnType<typeof noneTogether>): NotTogether => ({
+    isOpen: false,
+    none: shown,
+    causeOf: (of) => ({
+      kind: 'no-point',
+      data: { members: isOfLimits ? of : searchedFor(of), ...shown },
+    }),
+  });
+  // Where the search can't tell whether a place holds a solution, the stated regions can still rule out all of them. A
+  // proof reads the regions for one value alone (noneTogether).
+  if (names.length === 1 && !points.length && !isAll && !tried?.length) {
+    const shown = none(true);
+    if (shown.direction?.shown) return isNone(shown);
+  }
   if (points.length || (!isAll && !tried?.length)) {
     const [point] = points;
     const at = isAll ? names.map((name) => point.get(name)!.at) : undefined;
@@ -367,18 +386,7 @@ export function findGroup(
         ),
     };
   }
-  // A table that is shifted already takes in its error.
-  const shown = ctx.run.repeats
-    ? {}
-    : noneTogether(ctx, names, later, isOfLimits ? accepted : undefined);
-  return {
-    isOpen: false,
-    none: shown,
-    causeOf: (of) => ({
-      kind: 'no-point',
-      data: { members: isOfLimits ? of : searchedFor(of), ...shown },
-    }),
-  };
+  return isNone(none());
 }
 
 /**

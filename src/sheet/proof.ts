@@ -103,7 +103,10 @@ export type ProofDirection =
       readonly shown: true;
       /** Which way the relation moves with the unknown, where it moves one way over the whole range. */
       readonly way?: 'rising' | 'falling';
-      /** Each part of the range where a transistor is outside its region, with that transistor. */
+      /** It holds only with each transistor in its stated region. */
+      readonly inRegions?: true;
+      /** Each part of the range where a transistor is outside its region, with that transistor. There is none where the
+       *  tool can't read the sheet at the places that are left. */
       readonly outside?: readonly LeftOut[];
       /** The transistors that go past an end of their table, where the proof takes their current or their V_GS from the
        *  value at the end. */

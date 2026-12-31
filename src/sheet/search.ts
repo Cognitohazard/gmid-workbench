@@ -430,7 +430,7 @@ function proofOf(
   if (earlier !== undefined) return { shown: false, reason: { kind: 'earlier', name: earlier } };
   if (!direction) return { shown: false, reason: { kind: 'circuit' } };
   if (direction.shown) {
-    const outside = none.inRegions ? leftOutOf(ctx, u, none.near ?? []) : [];
+    const outside = direction.inRegions ? leftOutOf(ctx, u, none.near ?? []) : [];
     const left = { ...(outside.length ? { outside } : {}), ...(widths ? { widths } : {}) };
     return aboutFull(ctx, { ...direction, ...seenOver(ctx, u, data), ...left, ...bySource });
   }
@@ -2434,8 +2434,8 @@ function findAlone(ctx: SolveContext, u: Unknown, later: readonly string[]): Not
   const isLimited = isOpen && !isInJump && cause.kind === 'limit' && cause.data.limit === 'ranges';
   if (none.unreached) return failedWith(ctx, u, cause);
   const kept = cause.kind === 'no-point' ? ifKept(ctx, [u], cause).data : {};
-  const { near, inRegions, earlier } = none;
-  ctx.none.set(u.id, { ...ctx.none.get(u.id), ...(kept as NoneAlone), near, inRegions, earlier });
+  const { near, earlier } = none;
+  ctx.none.set(u.id, { ...ctx.none.get(u.id), ...(kept as NoneAlone), near, earlier });
   // The ends of the range say how far the circuit is from a solution.
   const [lo, hi] = u.range.range;
   const read = search(ctx, { ...u, lo, hi }, []);

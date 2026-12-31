@@ -166,9 +166,8 @@ export interface NoneAlone extends Pick<
   'direction' | 'outside' | 'notSearched' | 'unreached' | 'widths'
 > {
   readonly held?: readonly HeldValue[];
-  /** The voltages where a solution is possible (NoneShown.near), and whether only the regions leave these out. */
+  /** The voltages where a solution is possible (NoneShown.near). */
   readonly near?: readonly number[] | undefined;
-  readonly inRegions?: true | undefined;
   /** Another value of this param, which was found before, leaves a solution possible (NoneShown.earlier). */
   readonly earlier?: string | undefined;
 }

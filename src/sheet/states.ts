@@ -573,8 +573,10 @@ export const isInRegions = ({
   direction,
 }: Pick<NoSolutionData, 'searched' | 'range' | 'direction'>): boolean => {
   if (!direction?.shown) return false;
+  const { inRegions, outside } = direction;
   const [from, to] = range.wiring?.range ?? searched;
-  return !!direction.outside?.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from));
+  if (outside?.length) return outside.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from));
+  return !!inRegions;
 };
 /** The part of a range that reads as its end. */
 export const ALMOST_NONE = 1e-3;
