@@ -10,6 +10,7 @@ import {
   plainNumber,
   UNIT_SPACE,
   spellUnit,
+  stepsText,
   quantityAvailability,
   type TableStart,
 } from '@gmid/mostab-core';
@@ -138,6 +139,12 @@ export function namesHtml(names: readonly string[]): string {
   const devices = others.map((name) => escapeHtml(name.slice(0, -quantity.length - 1)));
   return [nameHtml(first), ...devices].join(', ');
 }
+
+/** That no stored length gives the quantity `name` its typed value exactly, as safe HTML. */
+export const stepsHtml = (name: string, text: string, labelOf = qLabel): string =>
+  stepsText(name, text)
+    .map((part) => (part.kind === 'expr' ? labelOf(part.text) : escapeHtml(part.text)))
+    .join('');
 
 /** The two parts of such a name: the quantity, and "of M1" or "in amp" as safe HTML. */
 export function nameParts(name: string): { readonly quantity: string; readonly of?: string } {

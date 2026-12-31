@@ -4,15 +4,17 @@
 import { describe, expect, it } from 'vitest';
 import { runConditions } from '../../corners';
 import { findLength, foundFor, foundIsCurrent, searchLength, withFindResult } from '../../find';
-import { lineText, standardProblems, verdictReason } from '../describe';
+import { lineText, standardProblems, targetsBetweenLengths, verdictReason } from '../describe';
 import { runSheet } from '../index';
 import { table, wholeFile } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import type { SheetResult } from '../types';
+import { requireAtLeast } from './change';
 import { amplifier } from './file.fixtures';
 import type { FileParam, FileSheet } from './form';
 import { readSheet } from './read';
 import { device } from './sized.fixtures';
+import { split } from './split';
 
 const [TT, SS] = device.keys;
 const noOther = (): undefined => undefined;
@@ -269,5 +271,69 @@ describe('the search on a sheet file', () => {
     expect(() => runSheet(file, table)).toThrow(reason);
     for (const f of [searchLength, findLength, foundFor])
       expect(() => f(file, device, [TT], noOther)).toThrow(reason);
+  });
+});
+
+describe('an exact target with an open length', () => {
+  // The gain is 14.1, 20.4, 25.9 and 31.1 at the four stored lengths.
+  const exactly = (A0: number): FileSheet => open(['L_in'], { checks: [], required: { A0 } });
+
+  it.each([20.4, 20.41])('takes the stored length that gives it to 0.1 %%: %s', (gain) => {
+    const { verdict, values } = run(linesOf(exactly(gain)));
+    expect(verdict!.verdict).toBe('compliant');
+    expect(values.L_in).toBe(5e-7);
+    expect(values.A0).toBeCloseTo(20.4, 9);
+  });
+
+  it('is not met between two stored lengths, and "at least" takes the next one that meets it', () => {
+    const { sheet, design } = split(exactly(24));
+    const { lines } = readSheet(sheet, design);
+    const result = run(lines!);
+    expect(result.values.L_in).toBeUndefined();
+    expect(result.verdict!.verdict).toBe('undetermined');
+    const reason = verdictReason(result.verdict!, result.items).map(lineText);
+    expect(reason).toEqual([
+      "A found L comes in steps, so A0 can't be exactly 24.",
+      'Require at least 24.',
+    ]);
+    expect(reason.flatMap((said) => standardProblems(said))).toEqual([]);
+    const [target, ...others] = targetsBetweenLengths(result);
+    expect([target, others]).toEqual([{ name: 'A0', value: 24, text: '24' }, []]);
+
+    const change = requireAtLeast({ sheet, design }, target.name);
+    const { lines: after } =
+      'pair' in change ? readSheet(change.pair.sheet, change.pair.design) : {};
+    const { verdict, values } = run(withFindResult(after!, search(after!)));
+    expect(verdict!.verdict).toBe('compliant');
+    expect(values.L_in).toBe(1e-6);
+  });
+
+  it('with a name in the sheet is said as its number, and "at least" keeps the name', () => {
+    const { params = [] } = open(['L_in']);
+    const { sheet, design } = split(
+      open(['L_in'], {
+        params: [...params, { name: 'A_t', owner: 'spec', value: 24, unit: 'V/V' }],
+        checks: [],
+        required: { A0: 'A_t' },
+      }),
+    );
+    const result = run(readSheet(sheet, design).lines!);
+    const [reason] = verdictReason(result.verdict!, result.items).map(lineText);
+    expect(reason).toBe("A found L comes in steps, so A0 can't be exactly 24.");
+    const change = requireAtLeast({ sheet, design }, targetsBetweenLengths(result)[0].name);
+    expect('pair' in change && change.pair.sheet).toMatchObject({
+      params: expect.arrayContaining([expect.objectContaining({ name: 'A_t' })]) as unknown,
+      checks: [{ kind: 'critical', lhs: 'A0', op: '>=', rhs: 'A_t' }],
+    });
+    expect('pair' in change && change.pair.sheet.required).toBeUndefined();
+    expect('pair' in change && change.pair.design.values).toHaveProperty('A_t', 24);
+  });
+
+  it('that no length reaches keeps the reason that a longer one is needed', () => {
+    const result = run(linesOf(exactly(1000)));
+    expect(targetsBetweenLengths(result)).toEqual([]);
+    expect(verdictReason(result.verdict!, result.items).map(lineText).join(' ')).toContain(
+      'Load a table that holds a wider range of lengths.',
+    );
   });
 });

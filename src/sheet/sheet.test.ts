@@ -4263,17 +4263,28 @@ describe('solving a length for a width', () => {
       devBias,
     );
 
-  it('re-solves the length when the drop moves, with the width held', () => {
-    const lo = bias(0.45);
-    const hi = bias(0.55);
-    for (const r of [lo, hi]) {
-      expect(r.verdict?.verdict).toBe('compliant');
-      expect(r.solve).toEqual({ kind: 'settled' });
-      expect(Math.abs(r.values.M1__W / 0.5e-6 - 1)).toBeLessThan(1e-4);
-      expect(r.values.M1__L).toBe(r.values.L_d);
-    }
-    // A larger drop at the same current and width needs a longer device.
-    expect(hi.values.L_d).toBeGreaterThan(lo.values.L_d);
+  // The gate-source voltages of this diode at two of the lengths that the table stores.
+  it.each([
+    [0.47915, 5e-7],
+    [0.53831, 1e-6],
+  ])('re-solves the length when the drop moves, with the width held: %s V', (drop, L) => {
+    const r = bias(drop);
+    expect(r.verdict?.verdict).toBe('compliant');
+    expect(r.solve).toEqual({ kind: 'settled' });
+    expect(r.values.M1__W).toBeCloseTo(0.5e-6, 15);
+    expect(r.values.L_d).toBe(L);
+    expect(r.values.M1__L).toBe(L);
+  });
+
+  it('says so when the length that the drop needs lies between two stored ones', () => {
+    const r = bias(0.51);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.values.L_d).toBeUndefined();
+    expect(r.solve).toMatchObject({
+      ...{ kind: 'no-solution', unknown: 'L_d', because: 'between-lengths', range: [5e-7, 1e-6] },
+      message:
+        'A found L comes in steps, so no length in the table gives M1 the V_GS that it needs.',
+    });
   });
 
   it('says so when the length the drop needs lies past the table', () => {

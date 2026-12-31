@@ -58,7 +58,7 @@ import { freeNodesWithSources } from './sources';
 import { valueIn, voltageIn } from './readings';
 import { nodeId } from './voltages';
 import type { InLimit, PastInput } from './foundinputs';
-import { Report, stoppedBy, type Failed, type Untried, unknownBlock } from './report';
+import { REACHED, Report, stoppedBy, type Failed, type Untried, unknownBlock } from './report';
 import { valueText, type Solving } from './solved';
 import { type Origin, undeterminedBy, type StructureGates } from './gate';
 import type { LeftOut, UntriedReason, ProofDirection, ProofReason } from './proof';
@@ -92,6 +92,7 @@ import { problemAt } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings } from './items';
 import { isRatio, namesAt } from './laws';
+import { lengthsTriedIn } from './lengths';
 import { isLine, membersOf, type LinedSheet } from './lines';
 import { rangeOf, type Range, type Span } from './span';
 import {
@@ -146,6 +147,8 @@ import {
   failAll,
   isOneValue,
   agreesAt,
+  agreesAtLength,
+  toleranceAtLength,
   isWithoutCurrent,
   largestIn,
   leaveOpen,
@@ -1217,6 +1220,7 @@ const besideSimplified = ({ asked }: Run): boolean =>
  */
 function searchStaged(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found {
   ctx.parts.delete(u.id);
+  if (u.range.quantity === 'l') return searchLengths(ctx, u, also);
   const part = ctx.run.options.parts?.get(u.id);
   if (part) return search(ctx, { ...u, lo: part[0], hi: part[1] }, also);
   const near =
@@ -1279,6 +1283,41 @@ function aroundOf({ range: { range, from } }: Unknown, x: number): Range {
   const step = (hi - lo) / EQUAL_PARTS;
   const [a, b] = lo > 0 ? [x / ratio, x * ratio] : [x - step, x + step];
   return [Math.max(lo, a), Math.min(hi, b)];
+}
+
+/**
+ * Search a length among those that its tables store (lengthsTriedIn), because a number between two of them is an
+ * estimate. The first one at which the two sides of the relation agree to REACHED is found: the shortest one, or the one
+ * closest to the value of almost the same sheet. Where none is found, a search over the whole range says why. A target
+ * that lies between two stored lengths can't be met exactly, and any other one is out of reach.
+ */
+function searchLengths(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found {
+  const { parts, near } = ctx.run.options;
+  const beside = near?.[u.id] ?? u.p.inDesign ?? 0;
+  const s = searcher(ctx, u, also);
+  const stored = lengthsTriedIn(ctx.run.circuit, u.id, parts?.get(u.id) ?? [u.lo, u.hi]);
+  const read: Probe[] = [];
+  for (const x of stored) {
+    const p = s.probe(x);
+    if (!p) return s.exhausted();
+    read.push(p);
+  }
+  const isFound = ({ pass }: Probe): boolean => agreesAtLength(pass, u, REACHED);
+  const [p] = read.filter(isFound).sort((a, b) => Math.abs(a.x - beside) - Math.abs(b.x - beside));
+  if (p) {
+    ctx.searchedEnds.set(u.id, { u, lo: p, hi: p, alone: !also.length });
+    const slope = toleranceAtLength(p.pass, u, REACHED)! / tolAt(u, p.x, ctx.settings.solveTolRel);
+    return landedOn(p, slope, [p.x, p.x]);
+  }
+  const found = searchTyped(ctx, u, also);
+  if (!found.ok) return found;
+  const numbered = read.filter(({ g }) => g !== undefined);
+  const below = numbered.filter(({ x }) => x < found.x).at(-1);
+  const above = numbered.find(({ x }) => x > found.x);
+  const { lhs = NaN, rhs = NaN } = relationSides(found.pass, u);
+  const at: SearchEnd = { x: found.x, lhs, rhs };
+  const ends = [below, above].map((end) => (end ? s.endOf(end) : at)) as [SearchEnd, SearchEnd];
+  return s.fail(noSolutionCause({ ...s.data(), ends, ended: { kind: 'between-lengths' } }, true));
 }
 
 /**
@@ -3152,6 +3191,11 @@ function otherParts(solved: SolveContext, steps: Steps, after?: string): StartIn
     if (!u || names.length > 1 || ctx.unfound.has(u.id) || ctx.fromSizes.has(u.id)) return [];
     const s = searcher(ctx, u, []);
     const x = solved.at[u.id];
+    if (u.range.quantity === 'l')
+      return lengthsTriedIn(ctx.run.circuit, u.id, [u.lo, u.hi]).flatMap((l): StartIn[] => {
+        const pass = l === x ? undefined : s.probe(l)?.pass;
+        return pass && agreesAtLength(pass, u, REACHED) ? [new Map([[u.id, [l, l]]])] : [];
+      });
     const isIn = (p?: Probe): boolean => p?.g !== undefined && !missedRegionsIn(p.pass).length;
     // A design has each transistor in its region. If this holds here, a voltage is read as far as it holds.
     const isBounded = u.range.from === 'wiring' && isIn(s.probe(x));

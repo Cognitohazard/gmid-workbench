@@ -1343,6 +1343,10 @@ export function nodeWithoutLoop({ failed }: Verdict): string | undefined {
  *  transistor past the end of its table, so a wider table is no advice. */
 function fileFix(d: SearchData & NoSolutionRead, law: Law, ref?: ItemRef): Line | undefined {
   if (d.ended.kind === 'flat') return undefined;
+  if (d.ended.kind === 'between-lengths') {
+    const target = targetIn(d);
+    return target && t`Require at least ${target.text}.`;
+  }
   if (d.direction?.shown)
     return isInRegions(d) ? undefined : changeFix(d.helps, d.direction.source);
   if (d.given?.length) return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, ref));
@@ -1412,12 +1416,55 @@ const openLines = (c: NotFoundCause): Line[] => {
   ];
 };
 
+/** That no stored length gives the quantity or the equation `name` its target exactly. */
+const stepsClause = (name: string, target: string | Line): Line =>
+  t`a found ${sym('L')} comes in steps, so ${ex(name)} can't be exactly ${target}`;
+export const stepsText = (name: string, target: string | Line): Line =>
+  t`${capitalized(stepsClause(name, target))}.`;
+
+/** A number that no stored length gives a quantity or an equation exactly. */
+export interface ExactTarget {
+  readonly name: string;
+  readonly value: number;
+  /** The number with its unit. */
+  readonly text: string;
+}
+
+/** The target of a search, if it is a number above zero that stays the same at each length, as in `M1.gm_gds = 60`. The
+ *  number can have a name in the sheet. */
+function targetIn({ relation: { law }, ends }: SearchData & NoSolutionRead) {
+  const [value, other] = ends.map(({ rhs }) => rhs);
+  if (law.kind !== 'line' || value !== other || !(value > 0)) return undefined;
+  return { name: law.left, value, text: numberText(value, law.unit, 6) };
+}
+
+/** The number of the top sheet that a search misses only because a length comes in steps. */
+export function missedTarget(
+  f: Pick<ItemRef, 'path'> & { readonly cause: Cause },
+): ExactTarget | undefined {
+  if (f.path.length || !isNotFound(f.cause)) return undefined;
+  const { data } = f.cause;
+  return data.ended.kind === 'between-lengths' ? targetIn(data) : undefined;
+}
+
+/** These numbers in a result, each once. */
+export function targetsBetweenLengths({ items = [] }: Pick<SheetResult, 'items'>): ExactTarget[] {
+  const targets = items.flatMap((i) => (i.status === 'failed' && missedTarget(i)) || []);
+  // Values that depend on one another have one reason.
+  return targets.filter(({ name }, i) => targets.findIndex((of) => of.name === name) === i);
+}
+
 /** Why no value fits, or that none was found where nothing proves that there is none. */
 function searchSentence(c: NotFoundCause, law: Law): Line {
   const d = c.data;
   const U = unknownName(d);
   const { verb, what } = taskOf(law);
   const isShown = c.kind === 'no-solution';
+  if (d.ended.kind === 'between-lengths') {
+    if (law.kind !== 'line')
+      return t`A found ${sym('L')} comes in steps, so no length in the table ${verb}s ${what}.`;
+    return stepsText(law.left, targetIn(d)?.text ?? [ex(law.right)]);
+  }
   if (d.ended.kind === 'flat')
     return isShown ? t`${U} does not change it, so no value fits.` : t`${U} does not change it.`;
   if (!isShown) return t`The tool found no ${U} that ${verb}s ${what}.`;
@@ -1515,6 +1562,7 @@ const pairText = (a: number, b: number, unit: string | undefined): [string, stri
 function searchBrief(c: NotFoundCause): Brief | undefined {
   const d = c.data;
   const { law } = d.relation;
+  if (d.ended.kind === 'between-lengths') return undefined;
   if (d.given?.length || d.needsFeedback || heldIn(c).length) return undefined;
   if (isInRegions(d) || d.range.wiring?.limit) return undefined;
   const p = closestPoint(law, d);
@@ -5180,6 +5228,8 @@ const stopRoots = (s: SampleStop): SampleStop['failed'] => rootsFirst(s.failed);
 export function stopClause(s: SampleStop): Line | undefined {
   const [f] = stopRoots(s);
   if (!f) return undefined;
+  const missed = missedTarget(f);
+  if (missed) return stepsClause(missed.name, missed.text);
   const d = unresolvedDevice(f);
   return d ? UNRESOLVED_TEXT[d.problem](nm(d.name), d)[0] : failedClause(f);
 }

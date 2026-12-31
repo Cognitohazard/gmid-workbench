@@ -356,11 +356,12 @@ describe('the hint at an end of the operating range', () => {
   it('is absent where a larger gm/ID also moves the length', () => {
     const at = (L: number | string) => ranged(follower({ gm_id: 12, input: 'VG', L }), 0.9, 0.45);
     expect(missAtEnd(at(5e-7))).toMatchObject({ fixText: 'Raise gm/ID of M1.' });
+    const { M1__gm, M1__gds } = evaluateSheet(linesOfFile(at(5e-7) as FileSheet), table).values;
     const file = at('L1');
     const miss = missAtEnd({
       ...file,
       params: [...file.params, sought('L1', 1.8e-7, 1e-6, 'm')],
-      required: { 'M1.gm/M1.gds': 60 },
+      required: { 'M1.gm/M1.gds': M1__gm / M1__gds },
     })!;
     expect(miss.kind).toBe('no-solution');
     expect(miss.fixText).toBeUndefined();

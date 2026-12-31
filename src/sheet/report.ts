@@ -289,8 +289,9 @@ interface NoValue {
   readonly values: Readonly<Record<string, number>>;
 }
 
-/** How far apart the two sides of a statement in `required` can be, as a part of the larger one. */
-const REACHED = 1e-3;
+/** How far apart the two sides of a statement can be where nothing is left to adjust, as a part of the larger one. This is
+ *  so in a circuit with fixed sizes, and at a length that a table stores. */
+export const REACHED = 1e-3;
 
 export class Report {
   private readonly origins = new Map<number, Origin | undefined>();

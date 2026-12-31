@@ -10,6 +10,7 @@ export {
   remove,
   rename,
   replaceMissing,
+  requireAtLeast,
   setBothWays,
   setKey,
   setTable,
@@ -46,6 +47,7 @@ export {
   type LineEntry,
   type LinedSheet,
 } from '../lines';
+export { fieldPath } from './address';
 export { at, entryOf, listOf, nodesOf, readsOf, withEntry } from './entries';
 export { fieldAt, fieldsOf, isFinger, ownName, unitsIn, unitsOfNumber } from './fields';
 export {

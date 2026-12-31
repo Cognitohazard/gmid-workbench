@@ -11,13 +11,12 @@ import {
   lengthText,
   nodeVoltageName,
   sheetFile,
-  structureMessage,
   type CurrentPath,
   type DirectionNote,
+  type ExactTarget,
   type FingerAsked,
   type LengthBetween,
   type Mistake,
-  type SheetResult,
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { outsideText } from './correct';
@@ -43,7 +42,16 @@ import {
   isFingerOpen,
   type FingerView,
 } from './fingerrows';
-import { escapeHtml, htmlPlain, nodeName, qLabel, quantityWords, voltageHtml } from './labels';
+import type { HeldNode } from './heldnodes';
+import {
+  escapeHtml,
+  htmlPlain,
+  nodeName,
+  qLabel,
+  quantityWords,
+  stepsHtml,
+  voltageHtml,
+} from './labels';
 import { blockNote, lengthNote, storedLengths, storedNote, type LengthsRead } from './lengthnote';
 import {
   authorNotesOf,
@@ -456,6 +464,8 @@ export interface Known {
   readonly columnsOf?: sheetFile.ColumnsOf;
   /** The typed values that the calculation found outside a table. */
   readonly outside?: readonly TypedOutside[];
+  /** The typed numbers that no stored length gives exactly. */
+  readonly unmet?: readonly ExactTarget[];
   /** The lengths that a table doesn't store. */
   readonly lengths?: LengthsRead;
   /** The nodes that only switches which are off reach. */
@@ -465,19 +475,6 @@ export interface Known {
   /** The finger width of each transistor, beside those that are loaded for it. */
   readonly fingers?: readonly FingerAsked[];
 }
-
-/** A node that holds its charge, so the designer types its voltage. */
-export interface HeldNode {
-  readonly at: Place;
-  /** Which switches are off, and what to do. */
-  readonly says: string;
-}
-
-/** The nodes of a result that only switches which are off reach. */
-export const heldNodes = ({ structure = [] }: Pick<SheetResult, 'structure'>): HeldNode[] =>
-  structure.flatMap((f) =>
-    f.off ? (f.statements ?? []).map((at) => ({ at, says: structureMessage([f]) })) : [],
-  );
 
 /** The place of the finger width of the sheet. The count of the statements doesn't name it, because only the
  *  loaded tables tell whether a sheet needs one. */
@@ -549,6 +546,7 @@ export function fileRows(
     outside: outsideTable = [],
     lengths,
     held = [],
+    unmet = [],
     directions = [],
     fingers = [],
   }: Known = {},
@@ -696,6 +694,7 @@ export function fileRows(
     count,
     (view) => (limits.includes(view.id) ? undefined : reader.mistakeAt(view.path)),
     outsideTable,
+    unmet,
     fingers,
   );
   const expressions = [
@@ -1207,6 +1206,7 @@ function corrections(
   { tooMany, unread }: StatementCount,
   mistakeAt: (view: FieldView) => Mistake | undefined,
   outside: readonly TypedOutside[],
+  unmet: readonly ExactTarget[],
   fingers: readonly FingerAsked[],
 ): Pick<FileRows, 'toCorrect' | 'messages'> {
   const messages = new Map<string, Message>();
@@ -1319,6 +1319,22 @@ function corrections(
             },
           ]
         : [],
+    });
+  }
+  for (const { name, value, text } of unmet) {
+    const path = sheetFile.fieldPath(pair.sheet, name);
+    const view = path && fields.at(path);
+    if (!view || at(file, valueOf(file, path) ?? path) !== value) continue;
+    // The row of a transistor has its name already.
+    const isOwn = path[0] === 'transistors';
+    add(itemFor(file, view), {
+      html: isOwn ? stepsHtml(String(path[2]), text) : stepsHtml(name, text, limitedHtml),
+      fixes: [
+        {
+          html: `require at least ${escapeHtml(text)}`,
+          change: () => sheetFile.requireAtLeast(pair, name),
+        },
+      ],
     });
   }
   return { toCorrect, messages };
