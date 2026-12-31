@@ -458,7 +458,7 @@ interface Way<P = FlatDevice | FlatElement> {
 export const nodesOf = (ways: readonly Way[]): string[] => ways.flatMap(({ between }) => between);
 
 /** Every node that some parts join to a node, with that node. */
-function joinedTo(w: string, ways: readonly Way[]): ReadonlySet<string> {
+export function joinedTo(w: string, ways: readonly Way[]): ReadonlySet<string> {
   const joined = new Set([w]);
   // A set gives what is added to it while it is read.
   for (const x of joined)

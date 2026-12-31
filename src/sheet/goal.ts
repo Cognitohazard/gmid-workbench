@@ -1,8 +1,9 @@
 // What a sheet has to make small, where several designs meet every target. By default it is the supply current
 // times the gate area. Pure; zero DOM.
 
-import { nodeRules } from './balances';
-import { flatCircuit, supplyTest } from './flat';
+import { nodeRules, type NodeCurrent } from './balances';
+import { flatCircuit, joinedTo, supplyTest, type FlatElement } from './flat';
+import { typedNumber } from './forms';
 import { transistorsIn, type LinedSheet } from './lines';
 import { currentId, type Said } from './relations';
 import { evalBound } from './scalar';
@@ -19,7 +20,7 @@ export interface Measures {
   readonly area?: Measure;
   /** The current that the supplies deliver together. Absent where the sheet has no supply. */
   readonly supply?: Measure;
-  /** The current that the parts bring to ground. */
+  /** The current that the parts bring to ground, also through a voltage source. */
   readonly ground?: Measure;
 }
 
@@ -33,47 +34,93 @@ function areaOf(doc: LinedSheet): Measure | undefined {
   };
 }
 
-/** The current that the supplies deliver together, from what the parts bring to each of them. What the parts take
- *  from a node is what its source delivers. A supply that only takes current back, as ground does, adds nothing. */
-const delivered = (brought: readonly Measure[]): Measure => ({
-  expr: brought.map(({ expr }) => `max(0, -(${expr}))`).join(' + '),
-  binds: Object.assign({}, ...brought.map(({ binds }) => binds)) as Measure['binds'],
-});
+/** The nodes whose currents pass the sources of a circuit, in one list for each source. */
+interface SourceNodes {
+  /** One list for each supply of the circuit without ground. */
+  readonly supplies: readonly (readonly string[])[];
+  /** Ground itself, and each node that a source holds against it. */
+  readonly grounds: readonly (readonly string[])[];
+  /** The direct currents at a node, those of the parts between them left out. Undefined where one of them is not known. */
+  readonly currentsAt: (node: string) => readonly NodeCurrent[] | undefined;
+}
 
-/** The supplies of a circuit without ground. */
-function suppliesOf(doc: LinedSheet): string[] {
-  const isSupply = supplyTest(flatCircuit(treeOf(doc).levels.values()));
-  const sources = (doc.elements ?? []).filter(
-    ({ kind, between }) => kind === 'V' && between[1] === GROUND,
-  );
+/** Whether a part only passes current on, whatever the current is: a voltage source, and a resistor of 0 Ω. */
+const passesOn = ({ element: { kind, value }, sheet }: FlatElement): boolean =>
+  kind === 'V' || (kind === 'R' && typedNumber(value, sheet.at) === 0);
+
+/** Where the current of a circuit comes from, and where it goes. A voltage source between two nodes passes on what
+ *  reaches it, so the two count as one node. An example is a source of 0 V that measures the current of a branch. */
+function sourceNodes(doc: LinedSheet): SourceNodes {
+  const flat = flatCircuit(treeOf(doc).levels.values());
+  const rules = nodeRules(flat, () => undefined);
+  const isSupply = supplyTest(flat);
+  const currentsAt = (node: string): readonly NodeCurrent[] | undefined => {
+    const { rule, currents = [] } = rules.get(node) ?? {};
+    if (rule === 'fed' || rule === 'part') return undefined;
+    return currents.filter((c) => !('element' in c && passesOn(c.element)));
+  };
+  const withCurrent = (nodes: Iterable<string>): string[] =>
+    [...nodes].filter((node) => currentsAt(node)?.length !== 0);
+
+  const sources = flat.elements
+    .filter(passesOn)
+    .map((part) => ({ part, between: [part.from, part.to] as const }));
+  const grounded = sources.flatMap(({ between }) => (between.includes(GROUND) ? between : []));
+  const joining = sources.filter(({ between }) => !between.includes(GROUND));
+  /** The groups of nodes that these nodes are in, each one time. */
+  const groupsOf = (nodes: readonly string[]): ReadonlySet<string>[] => {
+    const groups: ReadonlySet<string>[] = [];
+    for (const node of nodes)
+      if (node !== GROUND && !groups.some((g) => g.has(node))) groups.push(joinedTo(node, joining));
+    return groups;
+  };
+  const isFeeding = (nodes: ReadonlySet<string>): boolean => [...nodes].some(isSupply);
   const { levels = {}, toFind = [] } = doc;
-  const held = [...Object.keys(levels), ...toFind, ...sources.map(({ between }) => between[0])];
-  return [...new Set(held)].filter((node) => node !== GROUND && isSupply(node));
+  const held = groupsOf([...Object.keys(levels), ...toFind, ...grounded]);
+  return {
+    supplies: held.filter(isFeeding).map(withCurrent),
+    grounds: [[GROUND], ...groupsOf(grounded)].map(withCurrent).filter((nodes) => nodes.length),
+    currentsAt,
+  };
+}
+
+/** A current with its sign, by the unknown that gives it. */
+type Term = Pick<NodeCurrent, 'into'> & { readonly id: string };
+
+/** The current that some sources deliver together, or that they take, from what the parts bring to the nodes of each
+ *  one. What the parts take from a node is what its source delivers. A source that only takes current back adds nothing
+ *  to what is delivered. Undefined where the currents at a node are not known. */
+function currentOf(
+  way: 'delivered' | 'taken',
+  sources: readonly (readonly string[])[],
+  termsAt: (node: string) => readonly Term[],
+): Measure | undefined {
+  const isKnown = (nodes: readonly string[]): boolean =>
+    nodes.length > 0 && nodes.every((node) => termsAt(node).length);
+  if (!sources.length || !sources.every(isKnown)) return undefined;
+  const binds: Record<string, string> = {};
+  const parts = sources.map((nodes, i) => {
+    const terms = nodes.flatMap(termsAt).map(({ into, id }, k) => {
+      const name = `I${i}_${k}`;
+      binds[name] = id;
+      return `${into > 0 === (way === 'taken') ? '+' : '-'}${name}`;
+    });
+    return `max(0, ${terms.join(' ')})`;
+  });
+  return { expr: parts.join(' + '), binds: binds as Measure['binds'] };
 }
 
 /** The measures of a design of a sheet with its blocks resolved. */
 export function measuresOf(doc: LinedSheet): Measures {
-  const rules = nodeRules(flatCircuit(treeOf(doc).levels.values()), () => undefined);
-  /** What the parts bring to a node together, where all of it is known. A voltage source there only passes it on. */
-  const broughtTo = (node: string, i: number): Measure[] => {
-    const { rule, currents = [] } = rules.get(node) ?? {};
-    const all = currents.filter((c) => !('element' in c && c.element.element.kind === 'V'));
-    if (!all.length || rule === 'fed' || rule === 'part') return [];
-    const names = all.map((_, k) => `I${i}_${k}`);
-    return [
-      {
-        expr: names.map((name, k) => `${all[k].into > 0 ? '+' : '-'}${name}`).join(' '),
-        binds: Object.fromEntries(names.map((name, k) => [name, currentId(all[k])])),
-      },
-    ];
-  };
-  const supplies = suppliesOf(doc);
-  const brought = supplies.flatMap(broughtTo);
+  const { supplies, grounds, currentsAt } = sourceNodes(doc);
+  const termsAt = (node: string): Term[] =>
+    (currentsAt(node) ?? []).map((c) => ({ into: c.into, id: currentId(c) }));
   const area = areaOf(doc);
-  const [ground] = broughtTo(GROUND, supplies.length);
+  const supply = currentOf('delivered', supplies, termsAt);
+  const ground = currentOf('taken', grounds, termsAt);
   return {
     ...(area ? { area } : {}),
-    ...(brought.length && brought.length === supplies.length ? { supply: delivered(brought) } : {}),
+    ...(supply ? { supply } : {}),
     ...(ground ? { ground } : {}),
   };
 }
@@ -93,26 +140,34 @@ export function gateArea(doc: LinedSheet, result: SheetResult): number | undefin
   return area !== undefined && area > 0 ? area : undefined;
 }
 
-/** What the parts of a circuit bring to a node together [A], where that is known. */
-const residualAt = ({ nodes }: SheetResult, node: string): number | undefined =>
-  nodes?.balance.find((b) => b.wire === node)?.residual;
+/** The current that the supplies of a circuit deliver together [A], or the current that goes to ground. The result has
+ *  the sum of the currents at each node. Undefined where the currents at one of the nodes are not known. */
+function currentIn(
+  doc: LinedSheet,
+  { nodes }: SheetResult,
+  way: 'delivered' | 'taken',
+): number | undefined {
+  const { supplies, grounds } = sourceNodes(doc);
+  const of = way === 'delivered' ? supplies : grounds;
+  const sum = currentOf(way, of, (id) => [{ into: 1, id }]);
+  return sum && evalBound(sum, (node) => nodes?.balance.find((b) => b.wire === node)?.residual);
+}
 
 /** The current that the supplies of a circuit deliver together [A], with the currents of its loads.
  *  Undefined where the sheet has no supply, or where the currents at one of them are not known. */
-export function supplyCurrent(doc: LinedSheet, result: SheetResult): number | undefined {
-  // The result has the sum of the currents at each node.
-  const brought = suppliesOf(doc).map((node, i) => ({ expr: `I${i}`, binds: { [`I${i}`]: node } }));
-  return brought.length
-    ? evalBound(delivered(brought), (node) => residualAt(result, node))
-    : undefined;
-}
+export const supplyCurrent = (doc: LinedSheet, result: SheetResult): number | undefined =>
+  currentIn(doc, result, 'delivered');
 
-/** What a design costs. Without a supply, its current is the one into ground. */
+/** The current that goes to ground [A]. It stands for the supply current of a sheet without a supply. */
+const groundCurrent = (doc: LinedSheet, result: SheetResult): number | undefined =>
+  currentIn(doc, result, 'taken');
+
+/** What a design costs. Without a supply that delivers current, its current is the one into ground. */
 export function costOf(doc: LinedSheet, result: SheetResult): DesignCost {
-  const current = supplyCurrent(doc, result) ?? residualAt(result, GROUND);
+  const current = supplyCurrent(doc, result) || groundCurrent(doc, result);
   const area = gateArea(doc, result);
   return {
-    ...(current !== undefined && current > 0 ? { current } : {}),
+    ...(current ? { current } : {}),
     ...(area === undefined ? {} : { area }),
   };
 }
@@ -133,8 +188,7 @@ const SAME_COST = 1e-4;
 export function preferredOf(doc: LinedSheet, designs: readonly SheetResult[]): number[] {
   const all = designs.map((_, i) => i);
   if (doc.goal === 'none') return all;
-  const measures = [supplyCurrent, (_: LinedSheet, res: SheetResult) => residualAt(res, GROUND)];
-  const currents = measures
+  const currents = [supplyCurrent, groundCurrent]
     .map((of) => designs.map((res) => of(doc, res) ?? NaN))
     .find((of) => of.every((i) => i > 0));
   const costs = designs.map((res, i) => (gateArea(doc, res) ?? NaN) * (currents?.[i] ?? 1));
