@@ -287,15 +287,16 @@ const ofChoice = (path: string, { name, range = {} }: SheetVar): AcceptedRequire
 
 const VOLTAGES = ['vgs', 'vds', 'vsb'] as const;
 
-/** The voltages that a transistor reads its table at, by their axes. `vds` is the drawn one. Where the current flows
- *  against the line of a transistor that conducts both ways, the drain and the source are exchanged. */
+/** The voltages that a transistor reads its table at, by their axes. `vds` is the drawn one. Where it points against
+ *  the line of a transistor that can have it of either sign, the drain and the source are exchanged. */
 function voltagesRead(
-  { polarity, bothWays }: TransistorLine,
+  { polarity }: TransistorLine,
   table: DeviceTable,
   vds: number | undefined,
+  isEitherWay: boolean,
 ): Readonly<Record<(typeof VOLTAGES)[number], string>> | undefined {
   const drawn = { vgs: 'vgs', vds: 'vds', vsb: 'vsb' };
-  if (!bothWays) return drawn;
+  if (!isEitherWay) return drawn;
   const signs = signsOf(polarity, axesOf(table));
   if (vds === undefined || typeof signs === 'string') return undefined;
   if (vds * (axisDirection(table, 'vds') ?? 1) >= 0) return drawn;
@@ -308,7 +309,10 @@ function ofTable(
   { path, table, place: { line } }: CircuitLevel,
   { isOff, numberOf }: KnownAt,
 ): TableRequirement[] {
-  const read = line && table && voltagesRead(line, table, numberOf(deviceId(path, 'vds')));
+  if (!line || !table) return [];
+  // A switch that is off can have a voltage of either sign across it.
+  const isEitherWay = !!line.bothWays || isOff(path);
+  const read = voltagesRead(line, table, numberOf(deviceId(path, 'vds')), isEitherWay);
   if (!read) return [];
   return VOLTAGES.flatMap((id) => {
     const { values = [] } = table.grid.axes.find((a) => a.name === id) ?? {};

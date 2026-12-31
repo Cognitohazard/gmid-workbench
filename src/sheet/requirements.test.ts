@@ -205,6 +205,7 @@ describe('the requirements that keep a transistor inside its table', () => {
       false,
     ],
     ['a switch that is off', 'n', magnitudes, { region: 'triode' }, true],
+    ['a p-channel switch that is off', 'p', signed, { region: 'triode' }, true],
   ] as const)(
     'agree with the voltage that is farthest outside: %s',
     (_, type, own, more, isOff) => {
@@ -225,7 +226,7 @@ describe('the requirements that keep a transistor inside its table', () => {
         const volts = (): number => 2.4 * next() - 0.3;
         const [d, g, s, b] = [volts(), volts(), volts(), volts()];
         const bothWays = 'bidirectional' in more;
-        if (!bothWays && (type === 'p' ? d > s : d < s)) continue;
+        if (!bothWays && !isOff && (type === 'p' ? d > s : d < s)) continue;
         const numbers = {
           'd:M1.vgs': m * (g - s),
           'd:M1.vds': m * (d - s),
@@ -245,10 +246,11 @@ describe('the requirements that keep a transistor inside its table', () => {
         );
         const of = { polarity: type, table: own, W: 1e-5, L: 5e-7, bothWays } as const;
         const far = farthestOutside(
-          { ...of, ...(isOff ? { switch: { region: 'triode' } as const } : {}) },
+          // A switch that is off can have a voltage of either sign across it.
+          { ...of, ...(isOff ? { bothWays: true, switch: { region: 'triode' } as const } : {}) },
           { d, g, s, b },
         );
-        if (isOff && g - s > 0) continue;
+        if (isOff && (type === 'p' ? g < Math.max(d, s) : g > Math.min(d, s))) continue;
         counts[far ? 'outside' : 'inside']++;
         expect(missed.length > 0).toBe(!!far);
         if (far) expect(missed.map(({ quantity }) => quantity)).toContain(far.quantity);
