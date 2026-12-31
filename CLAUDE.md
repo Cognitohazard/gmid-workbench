@@ -139,7 +139,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
 - **The designer's intuition guides the solver.** Sometimes the engine must simplify a circuit, put its searches in order, or prove that a design exists. Then it does what an analog designer does by hand, and it tells what it did. These are the methods of the designer:
   - Prove the design on a circuit with a stated simplification, for example ideal mirrors or no channel-length modulation. Then solve the full circuit from that point.
-  - Select the voltage of one node, and calculate what follows from it. Do not solve two nodes together.
+  - Select the voltage of one node, and calculate what follows from it.
   - Search first where the designer expects the root.
 
   Do not add a mechanism that a designer does not recognize.
