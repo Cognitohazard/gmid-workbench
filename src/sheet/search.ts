@@ -65,7 +65,6 @@ import type { LeftOut, UntriedReason, ProofDirection, ProofReason } from './proo
 import {
   ALMOST_NONE,
   isInRegions,
-  isWithinTableError,
   noSolutionCause,
   type Cause,
   type NoPointDirection,
@@ -411,7 +410,6 @@ function proofOf(
   also: readonly Unknown[],
   data: SearchData,
 ): ProofDirection | undefined {
-  if (ctx.asksError) return allowedByError(ctx, u, data);
   const proof = proofOfSearch(ctx, u, also, data);
   const known = data.stage === 'physical' && ctx.noneFromSizes.get(u.id)?.direction;
   if (!known) return proof;
@@ -580,19 +578,6 @@ interface ReadAt {
   readonly relation: RelationData;
   /** The same search on each shifted table. */
   readonly onShift: (shift: TableShift) => ShiftedSearch | undefined;
-}
-
-/** That the error of the tables gives the search of `u` a solution where its relation has a number. */
-function allowedByError(
-  ctx: SolveContext,
-  u: Unknown,
-  { relation }: SearchData,
-): ProofDirection | undefined {
-  const ends = ctx.searchedEnds.get(u.id) as SearchedEnds;
-  const between = weakestBetween(ctx, { u, relation, onShift: shiftedSearches(ctx, u.id) }, ends);
-  if (between?.closest) ends.between = between.closest;
-  const open = between?.margin.open;
-  return open?.kind === 'table-error' && !open.gap ? { shown: false, reason: open } : undefined;
 }
 
 /** How much larger than the error of the tables a miss can be where a point beside it is still read. The proof divides
@@ -776,15 +761,9 @@ function openInLimit(ctx: SolveContext, steps: Steps, id: string, at: PastInput)
   const u = ctx.unknowns.get(id);
   const searched = u?.range.wiring ? { searched: u.range.wiring.range } : {};
   const inside = ctx.insideLimit.get(id);
-  // Of a design with known sizes, the question is what the error of the tables allows (insideWithError). The runs that
-  // measure this error don't ask it.
-  if (!isLine(top.at) && top.at.sized) {
-    const isAlone = steps.some((of) => of.length === 1 && of[0] === id && !readBefore(ctx, of)[0]);
-    if (!u || !isAlone || ctx.run.options.cornerCheck) return { open };
-    const on = { ...ctx, asksError: true as const, searchedEnds: new Map(), parts: new Map() };
-    const found = search(on, u, []);
-    return !found.ok && isWithinTableError(found.cause) ? { open: found.cause } : searched;
-  }
+  // A design with known sizes has an input to find only where the error of the tables is asked for (inputErrors), and
+  // that one tells what is inside (insideWithError).
+  if (!isLine(top.at) && top.at.sized) return { open };
   if (inside && isNoneOnTable(withOthersTried(ctx, steps, inside))) return searched;
   const isBehind = (name: string): boolean => name === id || behind.includes(name);
   const place = steps.reduce((last, of, i) => (of.some(isBehind) ? i : last), -1);

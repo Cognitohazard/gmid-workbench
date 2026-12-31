@@ -473,11 +473,32 @@ describe('an input that misses its limit by less than the error of the table', (
       ['its highest value', 86, 'borderline', { min: 0.42, max: 1.8 }],
       ['its highest value', 89, 'non-compliant', { min: 0.42, max: 1.8 }],
     ])('compares %s inside the limit with %d V/V: %s', (_, gm_gds, verdict, range) => {
+      expect(verdictAt(gm_gds, range)).toBe(verdict);
+    });
+
+    it.each([
+      ['its lowest value', 80, 'borderline', { min: 0, max: 0.5 }],
+      ['its lowest value', 62, 'non-compliant', { min: 0, max: 0.5 }],
+    ])('compares %s with %d V/V where a resistor sets V_DS: %s', (_, gm_gds, verdict, range) => {
+      // With this resistor, the lowest value is 82.8 at 0.4 V.
+      const ofResistor = {
+        imposed: { vh: 1.8, s: 0.1, in: 'V_in' },
+        elements: [{ name: 'R1', kind: 'R', between: ['vh', 'd'], value: 2e4 }],
+      } as Partial<FileSheet>;
+      expect(verdictAt(gm_gds, range, ofResistor)).toBe(verdict);
+    });
+
+    const verdictAt = (
+      gm_gds: number,
+      range: { min: number; max: number },
+      over: Partial<FileSheet> = {},
+    ): string | undefined => {
       const sheet = {
         ...{ formatVersion: 3, title: 'folded', supplies: [] },
         params: [{ name: 'V_in', owner: 'choice', value: 'find', unit: 'V', range }],
         imposed: { d: 1, s: 0.1, in: 'V_in' },
         transistors: [placed('M1', 'd in s gnd', { W: 1e-5, gm_gds })],
+        ...over,
       } as FileSheet;
       const [{ result }] = runConditions(linesOfFile(sheet), folded, folded.keys, () => folded);
       const item = result!.items!.find(({ name }) => name === 'V_in')!;
@@ -486,8 +507,8 @@ describe('an input that misses its limit by less than the error of the table', (
       const { value, limit, tableError } = item.cause.data;
       // The voltage that was found is far outside.
       expect(Math.abs(value! - limit)).toBeGreaterThan(3 * tableError!.error);
-      expect(verdictOf(result!)).toBe(verdict);
-    });
+      return verdictOf(result!);
+    };
   });
 
   it('has the same error however the sizes are stated, where another input is inside its limit', () => {
@@ -758,15 +779,21 @@ describe('an input that a requirement sets', () => {
       nameOf: (name: string) => name,
     });
     /** Two transistors with a table each, whose gates are at the node `gate`. */
-    const at = (gate: string, K: number, expr: string): SheetResult => {
-      const sheet = one({ K }, 0.6, {
+    const at = (
+      gate: string,
+      K: number,
+      expr: string,
+      { equations = [], required, ...over }: Partial<FileSheet> = {},
+    ): SheetResult => {
+      const sheet = one({ K, ...required }, 0.6, {
         imposed: { vdd: 0.6, bias: 0.5, in: 'find' },
         transistors: [
           { ...wired('M1', 'n', `vdd ${gate} gnd gnd`), L: 5e-7, W: 5e-6 },
           { ...wired('M2', 'n', `vdd ${gate} gnd gnd`), device: 'second', L: 5e-7, W: 5e-6 },
           { ...wired('M3', 'n', 'vdd in gnd gnd'), L: 5e-7, W: 1e-6, region: 'none' },
         ],
-        equations: [{ name: 'K', expr }],
+        equations: [{ name: 'K', expr }, ...equations],
+        ...over,
       });
       return runConditions(linesOfFile(sheet), first, first.keys, resolve)[0].result!;
     };
@@ -790,6 +817,32 @@ describe('an input that a requirement sets', () => {
       expect(inputOf(near, 'V(in)')?.volts).toBeCloseTo(0.887, 3);
       expect(verdictOf(near)).toBe('borderline');
       expect(verdictOf(at('bias', 2, expr))).toBe('non-compliant');
+    });
+
+    it('has the same verdict where the voltage is found together with another value', () => {
+      const exprOf = (v: string) => `2 + 1000*(M1.gm + M2.gm) - 3*${v}^2 - (1.1*${v})^60`;
+      // A is V(in) and a little more, which follows from K.
+      const together = {
+        params: [
+          {
+            ...{ name: 'A', owner: 'choice', value: 'find', unit: '' },
+            range: { min: 0, max: 1.5 },
+          },
+        ],
+        equations: [{ name: 'B', expr: 'A - V(in) - 0.001*(K - 1.6)' }],
+        required: { B: 0 },
+      } as Partial<FileSheet>;
+      for (const [K, verdict] of [
+        [1.63, 'borderline'],
+        [1.59, 'borderline'],
+        [0.8, 'non-compliant'],
+      ] as const) {
+        const [alone, both] = [at('in', K, exprOf('V(in)')), at('in', K, exprOf('A'), together)];
+        for (const res of [alone, both]) {
+          expect(inputOf(res, 'V(in)')?.missed).toBe('max');
+          expect(verdictOf(res)).toBe(verdict);
+        }
+      }
     });
   });
 });

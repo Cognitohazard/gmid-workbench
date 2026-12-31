@@ -921,7 +921,16 @@ const AT_ENDS = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
 export function atRangeEnd(sheet: LinedSheet, set: Readonly<Record<string, number>>): LinedSheet {
   const { sized } = sheet;
   const back = sized?.atEnds.filter(({ param }) => Object.hasOwn(set, param)) ?? [];
-  const at = withParams(back.length ? withRequired(sheet, back) : sheet, set);
+  const at = withParams(
+    back.length
+      ? withRequired(
+          sheet,
+          back.map(({ gate }) => gate),
+          back,
+        )
+      : sheet,
+    set,
+  );
   if (!sized) return at;
   const out: LinedSheet = {
     ...at,
@@ -931,20 +940,29 @@ export function atRangeEnd(sheet: LinedSheet, set: Readonly<Record<string, numbe
   return out;
 }
 
-/** A sized design in which its inputs move again, so that what gave them their voltages at the design point holds. An
- *  input that nothing gives a voltage while the sizes stay keeps its number. Undefined where every input keeps it. */
-export function withInputsMoving(
-  sheet: LinedSheet,
-): { readonly sheet: LinedSheet; readonly canTurn: boolean } | undefined {
+/** A statement that gives the inputs their voltages, with an input that it can give one. */
+type GivesAgain = GivesInput & { readonly gate: FoundInput };
+
+/** A sized design in which its inputs move again, so that what gave them their voltages at the design point holds. */
+export interface InputsMoving {
+  readonly sheet: LinedSheet;
+  /** Those statements, one for each input that moves. */
+  readonly back: readonly GivesAgain[];
+}
+
+/** The inputs of a sized design moving again. An input that nothing gives a voltage while the sizes stay keeps its number.
+ *  Undefined where every input keeps it. */
+export function withInputsMoving(sheet: LinedSheet): InputsMoving | undefined {
   const { inputs = [], givesInputs = [] } = sheet.sized ?? {};
   const held = countStatements(sheet);
   let moved: LinedSheet | undefined;
-  let back: (GivesInput & Parameters<typeof withRequired>[1][number])[] = [];
+  const gatesOf = (of: readonly GivesAgain[]): FoundInput[] => of.map(({ gate }) => gate);
+  let back: GivesAgain[] = [];
   for (const gate of inputs)
     for (const sides of givesInputs) {
       if (back.some((r) => r.sheet === sides.sheet && r.left === sides.left)) continue;
       const more = [...back, { ...sides, gate }];
-      const trial = withRequired(sheet, more);
+      const trial = withRequired(sheet, gatesOf(more), more);
       const count = countStatements(trial);
       if (count.choices > held.choices || count.tooMany.length > held.tooMany.length) continue;
       [moved, back] = [trial, more];
@@ -954,22 +972,74 @@ export function withInputsMoving(
   // Without what gave them their voltages, the inputs of the new design don't move once more.
   const out: LinedSheet = { ...moved, sized: { ...moved.sized!, givesInputs: [] } };
   sameStructure(out, moved);
-  return { sheet: out, canTurn: back.some(({ canTurn }) => canTurn) };
+  return { sheet: out, back };
 }
 
-/** The same sized design where the voltages of `back` are required again, and not the voltages of the gates
- *  that took them. */
+/** A sized design with a typed voltage at one of its inputs, and the statement that it can then miss. */
+export interface InputTyped {
+  readonly misses: RequiredSides;
+  readonly at: (volts: number) => LinedSheet;
+}
+
+/** The name of that voltage, where the input is no choice. */
+const TYPED_INPUT = '$typed';
+
+/** The sized design with a typed voltage at the input `own`, once for each statement of `back` that can have the same value
+ *  at two voltages. This statement is left over then, and the other ones hold. */
+export function withInputTyped(
+  sheet: LinedSheet,
+  back: readonly GivesAgain[],
+  own: FoundInput,
+): InputTyped[] {
+  const held = countStatements(sheet);
+  const gates = back.map(({ gate }) => gate);
+  /** The choice that is the voltage of the node. Where a requirement says so instead, the node has the number. */
+  const choice = own.isRequired ? undefined : own.choice;
+  const typedAt = (of: LinedSheet, value: number): LinedSheet =>
+    mapSheets(of, (s, path) => {
+      if (choice) {
+        const params = s.params.map((p): SheetVar => {
+          const { open: _open, inDesign: _inDesign, ...typed } = p;
+          return path + p.name === placeKey(choice) ? { ...typed, value } : p;
+        });
+        return { ...s, params };
+      }
+      if (path !== own.sheet) return s;
+      return {
+        ...s,
+        params: [...s.params, { name: TYPED_INPUT, value, unit: 'V', isNumber: true }],
+        levels: { ...(s.levels as Record<string, string>), [own.name]: TYPED_INPUT },
+        toFind: s.toFind?.filter((w) => w !== own.name),
+      };
+    });
+  return back.flatMap((misses): InputTyped[] => {
+    if (!misses.canTurn) return [];
+    const others = back.filter((r) => r !== misses);
+    const free = withRequired(sheet, gates, others);
+    const first = typedAt(free, 0);
+    const count = countStatements(first);
+    if (count.choices > held.choices || count.tooMany.length > held.tooMany.length) return [];
+    const at = (volts: number): LinedSheet => {
+      const out = typedAt(free, volts);
+      sameStructure(out, first);
+      return out;
+    };
+    return [{ misses, at }];
+  });
+}
+
+/** The same sized design where the statements `back` are required again, and not the voltages of the `gates` that follow
+ *  from them. */
 function withRequired(
   sheet: LinedSheet,
-  back: readonly (RequiredSides & {
-    readonly gate: NamePlace & Partial<Pick<FoundInput, 'wire' | 'choice' | 'isRequired'>>;
-  })[],
+  gates: readonly (NamePlace & Partial<Pick<FoundInput, 'wire' | 'choice' | 'isRequired'>>)[],
+  back: readonly RequiredSides[],
 ): LinedSheet {
-  const choices = new Set(back.flatMap(({ gate }) => (gate.choice ? [placeKey(gate.choice)] : [])));
+  const choices = new Set(gates.flatMap(({ choice }) => (choice ? [placeKey(choice)] : [])));
   const moves = new Set(
-    back.flatMap(({ gate }) => (gate.choice && !gate.isRequired ? [] : [placeKey(gate)])),
+    gates.flatMap((gate) => (gate.choice && !gate.isRequired ? [] : [placeKey(gate)])),
   );
-  const wires = new Set(back.map(({ gate }) => gate.wire));
+  const wires = new Set(gates.map(({ wire }) => wire));
   const free = new Set(sheet.sized!.onInputs.flatMap((x) => (wires.has(x.wire) ? [x.path] : [])));
   const withoutCurrent = (line: TransistorLine): TransistorLine => {
     const { id: _, ...states } = line.states;

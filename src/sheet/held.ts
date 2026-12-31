@@ -5,7 +5,7 @@
 // Pure; zero DOM.
 
 import type { DeviceTable } from '../types';
-import { boundTo, evaluateSheet, type EvaluateOptions } from './eval';
+import { boundTo, evaluateSheet } from './eval';
 import { devicesOf } from './devices';
 import {
   openCircuit,
@@ -15,6 +15,7 @@ import {
   type DeviceResolver,
 } from './circuit';
 import { isLine, mapMembers, type LinedSheet } from './lines';
+import type { SolveOptions } from './solvecontext';
 import type { Settings } from './settings';
 import { atRangeEnd, sizedDesign, type HoldOptions } from './sized';
 import { hasDesign } from './states';
@@ -119,7 +120,7 @@ export function evaluatePartly(
   design: HeldDesign,
   set: Readonly<Record<string, number>>,
   tables?: Tables,
-  beside: Pick<EvaluateOptions, 'near' | 'nearPoints' | 'notFound' | 'cornerCheck' | 'hasOne'> = {},
+  beside: Pick<SolveOptions, 'near' | 'nearPoints' | 'notFound'> = {},
 ): SheetResult {
   const { doc, table, resolveDevice } = askedAt(design, set, tables);
   return evaluateSheet(doc, table, resolveDevice, {

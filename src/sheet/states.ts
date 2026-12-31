@@ -649,8 +649,12 @@ export interface SeveralPointsData extends PointsStanding {
 export interface PastLimit extends Pick<OutsideRangeData, 'law'> {
   readonly volts: number;
   readonly limit: { readonly min?: number; readonly max?: number };
-  /** The tables hold no voltage inside, and their error allows one. */
-  readonly isNear?: true;
+  /** The tables hold no voltage inside, and their error allows this one [V]: what the design then misses, by less than
+   *  the error. */
+  readonly near?: { readonly volts: number } & Pick<
+    FailsData,
+    'text' | 'rhs' | 'margin' | 'tableError'
+  >;
 }
 
 /** Several operating points of which one is a near one. */
@@ -1355,7 +1359,7 @@ export function isWithinTableError(c: Cause): boolean {
   if (c.kind === 'fails') return isBelowError(c.data.margin, c.data.tableError);
   if (isFoundOutside(c)) return isBelowError(c.data.value - c.data.limit, c.data.tableError);
   if (c.kind === 'impossible') return c.data.why === 'wiring' && !!c.data.tableError;
-  if (c.kind === 'several-points') return !!c.data.near || !!c.data.pastLimit?.isNear;
+  if (c.kind === 'several-points') return !!c.data.near || !!c.data.pastLimit?.near;
   const reason = openBy(c);
   return !!reason && !reason.gap && !setOf(c);
 }
