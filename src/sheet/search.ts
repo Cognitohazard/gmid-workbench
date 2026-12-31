@@ -2488,7 +2488,7 @@ export interface Solution {
   /** The same solution, where a run with its sizes held says which values were not tried. */
   withUntried(untried: Untried | undefined): Solution;
   /** The circuit without the voltages `untried`. What it says holds at every operating point. */
-  withoutUntried(): Solution;
+  withoutUntried(untried: Untried): Solution;
   /** The same solution, as one of several that the circuit can have. */
   asOneOf(of: OneOf): Solution;
   /** The items that miss at this operating point and that another one can meet, by their key, and why that is not
@@ -2729,9 +2729,9 @@ export function solveTree(run: Run): Solution {
       withStanding: (of) => solutionOf({ ...on, failed: on.failed.map(withStanding(of)) }, at),
       ...(untried ? { untried } : {}),
       withUntried: (of) => solutionOf({ ...on, untried: of }, at),
-      withoutUntried: () => {
+      withoutUntried: (of) => {
         const apart = { ...on, unfound: new Map(on.unfound), failed: [...on.failed] };
-        leaveOpen(apart, names, severalValues(names, { points: 1, untried }));
+        leaveOpen(apart, of.names, severalValues(of.names, { points: 1, untried: of }));
         return solutionOf(apart, without(apart));
       },
       asOneOf: ({ voltages, open: items, found }) => {

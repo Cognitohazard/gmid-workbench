@@ -13,6 +13,7 @@ import { runSheet } from './index';
 import { linesOfFile, reversed } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { linesWithLibrary, table, wholeFile } from './library.fixtures';
+import { withLeakage } from './tables.fixtures';
 import type { FileParam, FileSheet, FileTransistor } from './file';
 import { inRegionsOf, type SearchData } from './states';
 import type { SheetResult } from './types';
@@ -621,6 +622,55 @@ describe('a node voltage that a circuit with an open width has to have', () => {
   });
 });
 
+describe('the range of a node voltage that is found', () => {
+  it('is still found where the other node of that transistor lies below ground', () => {
+    const at = (vdd: number) =>
+      evaluateSheet(
+        linesOfFile({
+          ...{ formatVersion: 3, title: 't', imposed: { vdd, x: 0.45, in: 0.7, g: 0.9 } },
+          transistors: [
+            { ...wired('ML', 'p', 'mir mir vdd vdd'), L: 5e-7, W: 1e-5, region: 'none' },
+            { ...wired('M1', 'n', 'mir g s gnd'), L: 5e-7, id: 1e-4, region: 'none' },
+            { ...wired('M2', 'n', 'x in s gnd'), L: 5e-7, gm_id: 14, region: 'none' },
+          ],
+          elements: [{ name: 'I0', kind: 'I', between: ['s', 'gnd'], value: 1.2e-4 }],
+        }),
+        narrow,
+      );
+    const [inside, below] = [at(1.8), at(0.5)];
+    expect(inside.verdict?.verdict).toBe('compliant');
+    expect(below.verdict?.verdict).toBe('no-operating-point');
+    expect(below.values['V(mir)']).toBeLessThan(0);
+    expect(below.values['V(s)']).toBeCloseTo(inside.values['V(s)'], 9);
+  });
+
+  it('stays below a typed drain voltage where the gate of that transistor is found later', () => {
+    const at = (out: number) =>
+      evaluateSheet(
+        linesOfFile({
+          ...{ formatVersion: 3, title: 't', ports: ['in', 'c', 'out'] },
+          imposed: { out, in: 'find', c: 'find' },
+          transistors: [
+            {
+              ...{ ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, region: 'none' },
+              ...{ gm_id: 12, gm_gds: 20, id: 1e-5 },
+            },
+            { ...wired('M2', 'n', 'out c x gnd'), L: 5e-7, gm_id: 14, region: 'none' },
+          ],
+        }),
+        narrow,
+      );
+    const above = at(0.2);
+    expect(above.verdict?.verdict).toBe('compliant');
+    expect(above.values['V(x)']).toBeCloseTo(0.1801, 4);
+    const below = at(0.15);
+    const failed = below.items?.filter(({ status }) => status === 'failed');
+    expect(failed).toMatchObject([
+      { name: 'V(x)', cause: { kind: 'no-crossing', data: { range: { range: [0, 0.15] } } } },
+    ]);
+  });
+});
+
 describe('a ratio and a gm or a gds of a transistor with a current source', () => {
   // The two columns move with the drain voltage, as those of a real transistor do.
   const bent = withColumns(
@@ -685,6 +735,28 @@ describe('values of which the search can not try each one', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(verdictReason(r.verdict!, r.items).map(lineText)).toContain(
       'Not every value of V(ar), V(a) and gm_id_cbn was tried. Another design is possible.',
+    );
+  }, 30_000);
+
+  // Where a leakage current flows, two values of V_GS give the same gm/ID, so there are several designs to compare.
+  it('are named where only one of the designs leaves them open', () => {
+    const { params, ...file } = wholeFile('otas/five-transistor-ota');
+    const device = generateEkvDevice({
+      lengths: [5e-7, 7e-7, 1e-6],
+      vgs: { min: 0, max: 1.8, step: 0.1 },
+      vds: { min: 0, max: 1.8, step: 0.1 },
+      vsb: { min: 0, max: 1, step: 0.5 },
+    });
+    const r = runSheet(
+      linesWithLibrary({
+        ...file,
+        params: params!.map((q) => (q.name === 'VDD' ? { ...q, value: 1.08 } : q)) as FileParam[],
+      }),
+      withLeakage(device, 1e-10),
+    );
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(verdictReason(r.verdict!, r.items).map(lineText)).toContain(
+      'Not every value of V(tail) was tried. Another design is possible.',
     );
   }, 30_000);
 });
