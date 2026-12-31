@@ -567,26 +567,26 @@ test('margin chart: lines styled by check kind, and the span the engine could no
     /border-top: 1\.5px solid var\(--ink\)/,
   );
 
-  // On the coarse demo pair the design is not calculated at either end of the sweep: both spans
-  // are hatched, the upper one reaching the end of the range. No value between them passes, so the
-  // range under the chart names the requirement that fails, and a sentence gives the reason of the hatch.
+  // On the coarse demo pair, two spans of the sweep are not calculated, and both are hatched. The upper
+  // one reaches the end of the range. Below the lower one, the tool proves that no V(tail) puts every
+  // transistor in its region, so that part has a verdict and no hatch. No value between them passes, so
+  // the range under the chart names the requirement that fails, and a sentence gives the reason of the hatch.
   const chart = sp.locator('.pchart');
-  await expect(chart).toHaveAttribute('data-uncalculated', /^450m–\S+ \S+–1\.45$/);
+  await expect(chart).toHaveAttribute('data-uncalculated', /^650m–\S+ \S+–1\.45$/);
   await expect(sp.locator('[data-sweep-range-of="CM_dc"] [role="img"]')).toHaveAccessibleName(
     'input CM, none found, offset',
   );
   const hatch = sp.locator('[data-uncalculated-note]');
   await expect(hatch).toContainText(
-    /^The chart is hatched from 450\smV to \S+\sm?V and from \S+\sV to 1\.45\sV, because no value was found for V\(tail\)\./,
+    /^The chart is hatched from 650\smV to \S+\sm?V and from \S+\sV to 1\.45\sV, because no value was found for V\(tail\)\./,
   );
-  await expect(hatch).toContainText('because transistor tail is outside its table.');
   // "why" opens the text of the search that failed at one value there, with the table that ends it.
   const why = hatch.locator('[data-stop-why]').first();
   await why.locator('summary').click();
-  await expect(why).toContainText(/This is the reason at input CM\s=\s450\smV\./);
-  await expect(why).toContainText('The tool found no V(tail) that balances the currents of');
+  await expect(why).toContainText(/This is the reason at input CM\s=\s675\smV\./);
   // The subscript of V_DS has no underscore in the text of the page.
-  await expect(why).toContainText(/VDS of inr is above 1\.2\sV, and its table ends there\./);
+  await expect(why).toContainText(/VDS of tail below 0\.3\sV, the start of its table\./);
+  await expect(why).toContainText('there is no solution for V(tail).');
 
   // One named result plotted instead of the margins: a single requirement-style line in s1,
   // and the same span hatched.
