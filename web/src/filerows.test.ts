@@ -6,7 +6,7 @@ import { designOf, fileOf, LIBRARY } from '../../src/sheet/library.fixtures';
 import { htmlPlain } from './labels';
 import { idOf, type FieldView, type Item } from './filefields';
 import { itemLine, passedHtml } from './fileitems';
-import { shown, switches, triodeTable, withSpaces } from './filevalues.fixtures';
+import { linesOf, shown, switches, triodeTable, withSpaces } from './filevalues.fixtures';
 import { countedOf, fileRows, lineValue, type FileRows, type Opened } from './filerows';
 import { made, pairOf } from './pairs.fixtures';
 import { setByOptions } from './setbyoptions';
@@ -332,13 +332,13 @@ describe('the lines of the requirements and the equations', () => {
     const at = [...checks, 'tolPct'];
     const rowOf = (pair: FileSheet | Pair) => {
       const { op, line, sign, tolerance } = rowsOf(pair).requirements[0];
-      const { field, hint, isStated, isOfZero } = tolerance ?? {};
-      return { op, line, sign: sign?.op, ...{ typed: field?.text, hint, isStated, isOfZero } };
+      const { field, hint, isStated } = tolerance ?? {};
+      return { op, line, sign: sign?.op, ...{ typed: field?.text, hint, isStated } };
     };
     const exact = lined('Rout = MP.ro', 'Rout == 1 kohm');
 
     it('has a field for the tolerance, with the one that counts in grey', () => {
-      const none = { op: '=', line: 'Rout = 1 kohm', sign: '==', isOfZero: false };
+      const none = { op: '=', line: 'Rout = 1 kohm', sign: '==' };
       const HINT = '0.1\u00a0%';
       expect(rowOf(exact)).toEqual({ ...none, typed: '', hint: HINT, isStated: false });
       const within = typed(exact, [at, '1']);
@@ -351,8 +351,42 @@ describe('the lines of the requirements and the equations', () => {
       expect(rowOf(ofSheet)).toEqual({ ...none, typed: '', hint: '2\u00a0%', isStated: true });
     });
 
+    const listOf = (pair: FileSheet | Pair): string[] | undefined => {
+      const list = rowsOf(pair).requirements[0].tolerance?.list;
+      return list && linesOf(list);
+    };
+    const PASSES = 'A result between these two passes.';
+
+    it('says which results pass, with the tolerance that counts', () => {
+      const head = 'tolerance | of Rout';
+      expect(listOf(exact)).toEqual([
+        ...[`${head} | ± 0.1 %`, 'lowest | 999 Ω', 'highest | 1.001 kΩ', PASSES],
+      ]);
+      const ends = (pct: string) => listOf(typed(exact, [at, pct]))?.slice(0, 3);
+      expect(ends('2')).toEqual([`${head} | ± 2 %`, 'lowest | 980 Ω', 'highest | 1.02 kΩ']);
+      // Neither of them reads as the limit.
+      expect(ends('0.01')?.slice(1)).toEqual(['lowest | 999.9 Ω', 'highest | 1.0001 kΩ']);
+      const ofSheet = { ...exact, sheet: sheetFile.withEntry(exact.sheet, at, 2) };
+      expect(listOf(ofSheet)?.[0]).toBe(`${head} | ± 2 %`);
+    });
+
+    it('gives the results that pass in the unit of the limit', () => {
+      const gain = lined('Av = M1.gm*M1.ro', 'Av == 40 dB ± 1 %');
+      expect(listOf(gain)?.slice(1)).toEqual(['lowest | 39.91 dB', 'highest | 40.09 dB', PASSES]);
+      const near = lined('Av = M1.gm*M1.ro', 'Av == 40 dB ± 0.01 %');
+      expect(listOf(near)?.slice(1, 3)).toEqual(['lowest | 39.999 dB', 'highest | 40.001 dB']);
+      const level = lined('x = V(out) - 1', 'x == -0.5 V ± 10 %');
+      expect(listOf(level)?.slice(1, 3)).toEqual(['lowest | −550 mV', 'highest | −450 mV']);
+    });
+
+    it('has no numbers for a limit that is an expression', () => {
+      expect(listOf(lined('Rout = MP.ro', 'Rout == 2*M1.ro ± 1 %'))).toEqual([
+        ...['tolerance | of Rout | ± 1 %', 'A result within 1 % of 2*M1.ro passes.'],
+      ]);
+    });
+
     it('has no tolerance around zero, and none with another sign', () => {
-      expect(rowOf(lined('Rout = MP.ro', 'Rout == 0'))).toMatchObject({ isOfZero: true });
+      expect(listOf(lined('Rout = MP.ro', 'Rout == 0'))).toBeUndefined();
       const least = made(sheetFile.setSign(typed(exact, [at, '1']), checks, '>='));
       expect(rowOf(least)).toEqual({ op: '≥', line: 'Rout >= 1 kohm', sign: '>=' });
       const headroom = rowsOf(exact).requirements.at(-1)!;

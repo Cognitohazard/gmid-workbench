@@ -65,7 +65,7 @@ import {
 } from './rownotes';
 import { heldPathOf, statedPlaces, type CoveredPlace } from './simplifications';
 import { mistakeWords } from './typingwords';
-import type { SumList } from './sumlist';
+import { toleranceList, type SumList } from './sumlist';
 import { NEAR_MISS, type CheckMark } from './verdict';
 
 const {
@@ -240,8 +240,8 @@ export interface ToleranceView {
   readonly hint: string;
   /** Whether the sheet or the design states it. */
   readonly isStated: boolean;
-  /** Whether the limit is 0, which has no percentage. */
-  readonly isOfZero: boolean;
+  /** What its ± opens. Absent for a limit of 0, because a percentage of 0 has no size. */
+  readonly list?: SumList;
 }
 
 export interface EquationRow {
@@ -1051,7 +1051,7 @@ export const SIGNS: Readonly<Record<string, string>> = { '>=': '≥', '<=': '≤
 export const SIGN_WORDS = {
   '>=': 'at least',
   '<=': 'at most',
-  '==': 'equal, within ±',
+  '==': 'equal, within a tolerance',
 } as const satisfies Record<CheckOp, string>;
 const isSign = (op: string): op is CheckOp => Object.hasOwn(SIGN_WORDS, op);
 /** The signs that a missed `=` can have in its place. */
@@ -1124,17 +1124,19 @@ function toleranceOf(
   file: FileSheet,
   fields: Fields,
   path: Path,
-  nameHtml: string,
+  limitView: FieldView,
 ): ToleranceView {
   const ofSheet = at(pair.sheet, [...path, 'tolPct']);
   const limit = at(file, [...path, 'rhs']);
   const named = entryOf(file, 'value', limit);
-  const field = fields.toleranceAt(path, `± of ${nameHtml}`);
+  const number = named ? at(file, [...named, 'value']) : limit;
+  const field = fields.toleranceAt(path, `± of ${limitView.labelHtml}`);
+  const tolPct = Number(at(file, [...path, 'tolPct']) ?? TOL_PCT_DEFAULT);
   return {
     field,
     hint: toleranceText(typeof ofSheet === 'number' ? ofSheet : TOL_PCT_DEFAULT),
     isStated: ofSheet !== undefined || field.text !== '',
-    isOfZero: (named ? at(file, [...named, 'value']) : limit) === 0,
+    ...(number === 0 ? {} : { list: toleranceList(limitView, tolPct, number) }),
   };
 }
 
@@ -1205,7 +1207,7 @@ function requirementRows(
       const nameHtml = requirementHtml(check);
       const field = fields.add(limit, nameHtml);
       const isEqual = op === '==';
-      const tolerance = isEqual ? toleranceOf(pair, file, fields, path, nameHtml) : undefined;
+      const tolerance = isEqual ? toleranceOf(pair, file, fields, path, field) : undefined;
       return {
         path,
         nameHtml,

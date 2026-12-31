@@ -35,7 +35,7 @@ test('the sign of a requirement has a list, which the keyboard moves in too', as
   await expect(entries).toHaveText([
     /≥\s*at least/,
     /≤\s*at most/,
-    /=\s*equal, within ±/,
+    /=\s*equal, within a tolerance/,
     'edit the line',
   ]);
   await expect(entries.first()).toBeFocused();
@@ -60,7 +60,7 @@ test('the sign of a requirement has a list, which the keyboard moves in too', as
 test('an exact limit has a ± field, and a miss offers the two limits', async ({ page }) => {
   const sheet = await open(page, whole());
   const { gain, sign, limit, within, margin, instead } = parts(sheet);
-  await pick(sign, 'equal, within ±');
+  await pick(sign, 'equal, within a tolerance');
   await expect(within).toHaveAttribute('placeholder', '0.1\u00a0%');
   await expect(within).toHaveValue('');
   await expect(margin).toHaveText('91 % above');
@@ -103,6 +103,57 @@ test('an exact limit has a ± field, and a miss offers the two limits', async ({
   await expect(sheet.line).toContainText('Compliant');
 });
 
+test('the ± says that it is a tolerance, and which results pass', async ({ page }) => {
+  const sheet = await open(page, whole());
+  const { gain, sign, limit, within } = parts(sheet);
+  await pick(sign, 'equal, within a tolerance');
+  const plusMinus = gain.getByRole('button', { name: 'tolerance of Av, ± 0.1 %' });
+  const box = page.getByRole('group', { name: 'tolerance of Av' });
+  await plusMinus.hover();
+  await expect(box.locator('tr')).toHaveText([
+    /tolerance\s*of Av\s*± 0\.1\s%/,
+    /lowest\s*19\.99\sdB/,
+    /highest\s*20\.01\sdB/,
+  ]);
+  await expect(box).toContainText('A result between these two passes.');
+  await limit.hover();
+  await expect(box).toHaveCount(0);
+
+  // The key before the field reaches it, and the next one goes on to the field.
+  await within.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(plusMinus).toBeFocused();
+  await expect(box).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(within).toBeFocused();
+  await expect(box).toHaveCount(0);
+
+  // A text that states no tolerance has no box.
+  await within.fill('10 mV');
+  await within.press('Enter');
+  await expect(page.getByRole('alert')).toBeVisible();
+  await plusMinus.click();
+  await expect(box).toHaveCount(0);
+  await within.fill('5');
+  await within.press('Enter');
+  await gain.getByRole('button', { name: 'tolerance of Av, ± 5 %' }).click();
+  await expect(box.locator('tr').nth(1)).toHaveText(/lowest\s*19\.55\sdB/);
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 400, height: 800 }, hasTouch: true });
+  test('a tap on the ± opens its box inside the window', async ({ page }) => {
+    const sheet = await open(page, whole());
+    const { gain, sign, limit } = parts(sheet);
+    await pick(sign, 'equal, within a tolerance');
+    await gain.getByRole('button', { name: /^tolerance of Av/ }).tap();
+    const box = page.getByRole('group', { name: 'tolerance of Av' });
+    await expect(box).toBeInViewport({ ratio: 1 });
+    await limit.tap();
+    await expect(box).toHaveCount(0);
+  });
+});
+
 test('a line states an exact limit with its ±', async ({ page }) => {
   const { panel, design, row, field } = await open(page, whole());
   /** What stands behind the limit on the side `This topology`. */
@@ -120,8 +171,12 @@ test('a line states an exact limit with its ±', async ({ page }) => {
   await expect(added.locator('.margin')).toHaveText(/^[\d.]+\s% (above|below)$/);
   await expect(added.getByRole('img', { name: 'met', exact: true })).toBeVisible();
   await inTopology('V ± 60 %');
+  await sideTab(panel, 'topology').click();
+  await panel.getByRole('button', { name: 'tolerance of V(out), ± 60 %' }).click();
+  await expect(page.getByRole('group', { name: 'tolerance of V(out)' })).toContainText('1.44 V');
+  await sideTab(panel, 'design').click();
   await pick(
-    added.getByRole('button', { name: 'sign of V(out): equal, within ±' }),
+    added.getByRole('button', { name: 'sign of V(out): equal, within a tolerance' }),
     'edit the line',
   );
   const text = design.getByRole('combobox', { name: 'requirement on V(out)' });
@@ -143,7 +198,7 @@ test('a range that is missed by less than the table error is borderline', async 
   // Between two stored lengths, the gain of 23.69 dB has a table error of a few percent.
   await sheet.type('L of M1', '300n');
   await sheet.type('Av', '23.6');
-  await pick(sign, 'equal, within ±');
+  await pick(sign, 'equal, within a tolerance');
   await expect(sheet.line).toContainText('Borderline');
   await expect(gain.getByRole('img', { name: /less than the table error/ })).toBeVisible();
   await expect(margin).toHaveText(/^1(\.\d)?\s% above$/);

@@ -5,12 +5,14 @@ import { MARGIN_SNAP_REL, TOL_PCT_DEFAULT } from '../constants';
 import {
   BARE_UNITS,
   UNIT_SPACE,
+  displayConversion,
   formatDisplay,
   formatQuantity,
   plainNumber,
   spellUnit,
   withMinus,
 } from '../units';
+import { toleranceAround } from './checks';
 import { voltsOf, type CheckMargin } from './types';
 
 /** A number with its unit, as a reader reads one: three significant digits, and an SI prefix
@@ -264,6 +266,26 @@ export const limitWithin = (limit: string, tolPct = TOL_PCT_DEFAULT): string =>
 
 /** A tolerance as it is typed, with every digit: `1 %`. */
 export const toleranceText = (tolPct: number): string => `${tolPct}${UNIT_SPACE}%`;
+
+/** The lowest and the highest result that a `==` accepts, `49.5` and `50.5`, with the digits that tell each from the
+ *  limit. */
+export function acceptedTexts(
+  limit: number,
+  tolPct: number,
+  { unit, displayUnit }: { readonly unit?: string; readonly displayUnit?: string },
+): [lowest: string, highest: string] {
+  const shown = displayConversion(unit, displayUnit);
+  const write = (v: number, digits: number): string => {
+    if (digits === 4) return formatDisplay(v, unit, displayUnit, false, true);
+    const to = shown?.to(v) ?? NaN;
+    return Number.isFinite(to)
+      ? `${plainNumber(to, digits)}${UNIT_SPACE}${spellUnit(shown!.unit)}`
+      : numberText(v, unit, digits);
+  };
+  const by = toleranceAround(limit, tolPct);
+  const end = (v: number): string => apartTexts(v, limit, 4, write)[0];
+  return [end(limit - by), end(limit + by)];
+}
 
 /** The two as a reader sees them, `+0.4 %` and `1.1 %`, or `+4 mV` and `6 mV` for the headroom of a
  *  transistor, with the digits that keep the margin the smaller of them. Against a limit of 0

@@ -2286,21 +2286,45 @@ only that name changes, it changes everywhere in the sheet. If the expression ch
 another equation, and the old name keeps an empty line while something reads it.
 
 **The sign of a requirement is a list** in front of its limit, in the form of `W ▾` in the row of a transistor
-(`QuantityPicker.svelte`). It holds `≥ at least`, `≤ at most` and `= equal, within ±`. The last entry, `edit the line`,
-opens the text of the row. A line that gives only a name, such as `Av`, starts with ≥. A screen reader gets `sign of
-Av: at least`, so it says which sign is chosen. The name in the row leads to the equation or the field that gives the
-result. These rules hold:
+(`QuantityPicker.svelte`). It holds `≥ at least`, `≤ at most` and `= equal, within a tolerance`. The last entry, `edit
+the line`, opens the text of the row. A line that gives only a name, such as `Av`, starts with ≥. A screen reader gets
+`sign of Av: at least`, so it says which sign is chosen. The name in the row leads to the equation or the field that
+gives the result. These rules hold:
 
 - The tool never guesses the sign from the name, because only the designer can tell which quantity must be large.
 - The row of a headroom has no list, because a headroom has only a lower limit. A press on its sign opens the text.
-- With `=`, a second field takes the tolerance, as in `V(cas) = 1.13 V ± 1 %`. This requirement holds from 1.119 V to
-  1.141 V. The line takes the same text, also with `+-` in place of `±`.
+- With `=`, a second field takes the tolerance, as in `gain = 50 ± 2 %`. This requirement holds from 49 to 51. The line
+  takes the same text, also with `+-` in place of `±`.
 - An empty field means 0.1 %, or the tolerance that the sheet states. It shows this number in grey.
 - The tolerance is a percentage of the limit as a plain number. So 1 % of 40 dB is 1 % of 100, and not 0.4 dB. A range
   in dB or in volts takes two lines, one with ≥ and one with ≤.
 - A percentage of 0 has no size, so the field is off where the limit is 0. The side `This topology` shows the tolerance
   behind the unit of the target, and nothing for a target of 0.
 - Another sign takes the tolerance away. One `Undo` brings both back.
+
+**The ± of a target opens which results pass** (`Tolerance.svelte`), because a ± can also be read as an error of the
+result. It has a dotted underline. For `gain = 50 ± 2 %`, its box reads:
+
+| tolerance of gain                  | ± 2 % |
+| ---------------------------------- | ----- |
+| lowest                             | 49    |
+| highest                            | 51    |
+| A result between these two passes. |       |
+
+These rules hold:
+
+- The box opens as the one of a capacitance in an equation does: after 150 ms under the pointer, with the focus, and on
+  a click or a tap, which keep it open. On a phone, a tap is the only way. So the ± is at least 24 px wide and high.
+- The two numbers have the unit of the limit. For `Av = 40 dB ± 1 %` they read `39.91 dB` and `40.09 dB`, so you see that
+  1 % is not 0.4 dB. They have as many digits as tell them from the limit.
+- An empty field has the same box, with the tolerance that counts.
+- A limit that is an expression has no number of its own. The box then says `A result within 1 % of 2*M1.ro passes.`
+- While the field has a mistake, the ± has no underline and opens nothing, because the text states no tolerance. It is
+  plain text beside a limit of 0.
+- On the side `This topology`, the underlined text `± 2 %` opens the same box.
+- The ± of a table error is another mark. It stands beside the result and is grey, or in the warning colour where the
+  error is larger than the margin. A press on it opens its reason under the row. The ± of a tolerance stands beside the
+  target, in the colour of the text.
 
 **An exact target is accepted and never suggested.** A length or a number of fingers changes in steps, so a design
 almost never has exactly one number. So `Av = 40 dB` is a requirement like any other, and its row has the buttons `at
@@ -2336,8 +2360,8 @@ The list offers `headroom` only on a requirement line. These messages occur only
 | `headroom <= 50 mV`                          | Headroom needs a lower limit.                 | `use headroom >= 50 mV`   |
 | `M2.headroom >= 0.1`, and M2 is placed as M1 | M2 has the headroom of M1. Write M1.headroom. | `use M1.headroom >= 0.1`  |
 
-A tolerance that is no percentage has a message too, on the line and in its field. For `V(cas) = 1.13 V ± 10 mV` it is `±
-takes a percentage. Write one line with ≥ and one with ≤ for a range in V.`
+A tolerance that is no percentage has a message too, on the line and in its field. For `Av = 40 dB ± 0.5 dB` it is `±
+takes a percentage. Write one line with ≥ and one with ≤ for a range in dB.`
 
 **Equations that read each other have one message,** at the first of them. Each of them has the red
 field, and `to correct` counts them once. If the loop goes through a transistor, there is no message,

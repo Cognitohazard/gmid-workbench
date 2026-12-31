@@ -27,6 +27,7 @@
   import QuantityPicker from './QuantityPicker.svelte';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type NumberFor } from './sheetnames';
+  import Tolerance from './Tolerance.svelte';
 
   let {
     counted,
@@ -191,12 +192,11 @@
               onclick={() => (open = lineId(row))}>{row.op}</button
             >{:else}<span class="sign">{row.op}</span>{/if}
           {@render field(row.field)}
-          {#if row.tolerance}{@const { field: within, hint, isOfZero } = row.tolerance}<span
-              class="tolerance"
-              >± {@render field(within, {
-                hint: isOfZero ? undefined : hint,
-                whyOff: isOfZero ? 'A percentage of 0 has no size.' : undefined,
-              })}</span
+          {#if row.tolerance}{@const { field: within, hint, list } = row.tolerance}<Tolerance {list}
+              >{@render field(within, {
+                hint: list && hint,
+                whyOff: list ? undefined : 'A percentage of 0 has no size.',
+              })}</Tolerance
             >{/if}
         </span>
         <span class="value"
@@ -382,13 +382,6 @@
   .limit.equal {
     grid-template-columns: 2.75rem auto 1fr;
     --field-width: 3.75rem;
-  }
-  .tolerance {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-1);
-    margin-left: var(--s-1);
-    --field-width: 3.5rem;
   }
   .instead {
     grid-column: 3 / -1;

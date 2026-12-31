@@ -96,8 +96,13 @@ export interface LimitMargin {
   readonly margin: number;
 }
 
+/** How far a result can be from the limit of a `==` on each side. It is a part of the limit, so there is none around
+ *  zero. */
+export const toleranceAround = (limit: number, tolPct: number): number =>
+  (tolPct / 100) * Math.abs(limit);
+
 /** The margins of a comparison to its limits. One with `==` has two limits, because its left side can be above and below
- *  the right one by the tolerance. The tolerance is a part of the right side, so there is none around zero. */
+ *  the right one by the tolerance. */
 export function limitMargins({
   op,
   lhsValue,
@@ -106,7 +111,7 @@ export function limitMargins({
 }: Compares): readonly LimitMargin[] {
   const [above, below] = [lhsValue - rhsValue, rhsValue - lhsValue];
   if (op !== '==') return [{ op, margin: op === '>=' ? above : below }];
-  const tolerance = (tolPct / 100) * Math.abs(rhsValue);
+  const tolerance = toleranceAround(rhsValue, tolPct);
   return [
     { op: '>=', margin: tolerance + above },
     { op: '<=', margin: tolerance + below },

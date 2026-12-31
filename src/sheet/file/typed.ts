@@ -245,13 +245,13 @@ export function readTolerance(text: string): { readonly tolPct: number } | Refus
   };
 }
 
-/** A side of a line with a tolerance after it, such as `1.13 V ± 1 %`. It can be typed as `+-` or `+/-` too. */
+/** A side of a line with a tolerance after it, such as `50 ± 2 %`. It can be typed as `+-` or `+/-` too. */
 const WITH_TOLERANCE = /^(.*?)\s*(?:±|\+\/-|\+-(?=\s*[\d.]))(.*)$/s;
 
 /**
  * Reads a line as a requirement: `T0 >= 45 dB`, `45 dB <= T0`, or `T0` alone, which is at least a
  * value that is still to be typed. The signs `>` and `=>` are read as `>=`, `<` and `=<` as `<=`, and `=` as `==`. The
- * limit of a `==` can have a tolerance, as in `V(cas) = 1.13 V ± 1 %`.
+ * limit of a `==` can have a tolerance, as in `gain = 50 ± 2 %`.
  */
 export function readRequirement(line: string): RequirementLine | Refused {
   const isNumber = (text: string): boolean => 'value' in readTyped(text);

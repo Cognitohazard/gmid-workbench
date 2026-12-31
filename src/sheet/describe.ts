@@ -24,6 +24,7 @@ import {
 } from './quantity';
 
 export {
+  acceptedTexts,
   checkMarginText,
   marginText,
   millivoltText,

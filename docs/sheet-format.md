@@ -628,7 +628,7 @@ The margin of a requirement is the distance to its limit, and it is positive whe
 
 A difference below 0.001 % of the larger side counts as a margin of 0. The status is then `amber`, because rounding alone can put a result on either side of its limit.
 
-A requirement with `==` holds where the left side differs from the limit by at most `tolPct` percent of the limit. For example, `V_cas == 1.13` with `"tolPct": 1` holds from 1.119 V to 1.141 V. Such a requirement has two limits, 1.119 V and 1.141 V, and its margin is the distance to the nearer one. Its status is never `amber` because of a small margin. A percentage of 0 is 0, so a limit of 0 has no tolerance. `above` of the result says how far the left side is above the limit, as a part of the limit, and it is negative below it.
+A requirement with `==` holds where the left side differs from the limit by at most `tolPct` percent of the limit. For example, `gain == 50` with `"tolPct": 2` holds from 49 to 51. Such a requirement has two limits, 49 and 51, and its margin is the distance to the nearer one. Its status is never `amber` because of a small margin. A percentage of 0 is 0, so a limit of 0 has no tolerance. `above` of the result says how far the left side is above the limit, as a part of the limit, and it is negative below it.
 
 ### The least headroom (`headroom`)
 
@@ -857,7 +857,7 @@ The key is the id of the requirement, with the block before it for one in a bloc
 | `"critical"` or `"advisory"` | the kind in this design, in place of the one in the sheet |
 | `"none"` | the requirement does not apply to this design |
 | `{ "limit": 20, "kind": "advisory" }` | a limit and a kind |
-| `{ "limit": 1.13, "tolPct": 1 }` | a limit and the tolerance of `==`, in percent. Each of the two can stand alone. |
+| `{ "limit": 50, "tolPct": 2 }` | a limit and the tolerance of `==`, in percent. Each of the two can stand alone. |
 
 The tolerance of the design replaces the one of the sheet, so two designs of one sheet can differ in it. A requirement with `>=` or `<=` has no tolerance, and the tool then warns you that it does not use the key. A tolerance that is not a number of 0 or more is a mistake, and the requirement then has no outcome.
 

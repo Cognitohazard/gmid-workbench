@@ -164,7 +164,7 @@ test('an exact gm/gds that no length of the table gives is offered as a limit', 
   await expect(field('gm/gds of M1')).toHaveValue('60');
   await message.getByRole('button', { name: 'at most 60' }).click();
   await expect(message).toHaveCount(0);
-  await expect(row('checks.0').getByRole('button', { name: 'change' })).toContainText('≤');
+  await expect(row('checks.0').getByRole('button', { name: /^sign of / })).toContainText('≤');
   await expect(line).toContainText('Compliant at tt');
 
   await design.locator('[data-file-undo]').click();
