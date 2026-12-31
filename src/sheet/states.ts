@@ -726,6 +726,8 @@ export interface LimitData {
   readonly count?: number;
   /** For `statement`: the expression that can't be read over a range, where it is one. */
   readonly expr?: string;
+  /** For `statement`: the lengths among the members, where there are several. The tool finds one length at a time. */
+  readonly lengths?: readonly SearchData[];
   /** For `landing`: the value of each member that was found. */
   readonly at?: readonly number[];
   /** For values that are found together: what stops the calculation of the circuit at some values in

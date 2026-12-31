@@ -128,6 +128,9 @@ export interface Open {
    *  a range. */
   readonly finds: readonly (Share & { readonly hasRange: boolean })[];
   readonly equal: readonly EqualStatement[];
+  /** The lengths that are found among the stored ones, each with its target (targetsOfLengths). They count as known
+   *  here, and a target gives nothing. */
+  readonly lengths: ReadonlyMap<string, EqualStatement | undefined>;
   /** The value that a search gives a node. */
   readonly searchOf: (wire: string) => Share;
   /** The nodes that something in the circuit reads. */
@@ -737,11 +740,9 @@ export function chooseGivers(
       ...over.map((s) => {
         const said = saidBy(s, read);
         const expr = s.sign === 1 ? said.expr : `-(${said.expr})`;
-        return { ...equalityOf(differenceOf(s, said), { ...said, expr }), law: lawOf(s) };
+        return equalityOf({ sides: [differenceOf(s, said), { ...said, expr }], law: lawOf(s) });
       }),
-      ...equalities.flatMap(({ s, sides, law }) =>
-        used.has(s) ? [] : [{ ...equalityOf(...sides), law }],
-      ),
+      ...equalities.flatMap((x) => (used.has(x.s) ? [] : [equalityOf(x)])),
       ...flows.unmet(known, amounts, said, tabled).flatMap((x) => balanced(x) ?? []),
     ],
     sums,
@@ -777,12 +778,13 @@ const namesIn = ({ binds, scalars = {} }: Written): string[] => [
 ];
 
 /** Two expressions as one equality, where no name stands for two unknowns. */
-const equalityOf = (x: Written, y: Written): Equality => ({
+export const equalityOf = ({ sides: [x, y], law }: Omit<EqualStatement, 'form'>): Equality => ({
   lhs: x.expr,
   rhs: y.expr,
   at: y.at || x.at,
   binds: { ...y.binds, ...x.binds },
   scalars: { ...y.scalars, ...x.scalars },
+  law,
 });
 
 /**

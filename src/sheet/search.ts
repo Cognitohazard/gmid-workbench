@@ -6,7 +6,6 @@
 // found. Pure, deterministic, never throws. Zero DOM.
 
 import type { OutsideTable } from '../types';
-import { REACHED } from '../constants';
 import { scalarScope } from '../expr';
 import {
   missingEnd,
@@ -89,7 +88,6 @@ import { problemAt } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings } from './items';
 import { isRatio, namesAt } from './laws';
-import { lengthsTriedIn } from './lengths';
 import { isLine, membersOf, type LinedSheet } from './lines';
 import { type Range } from './span';
 import {
@@ -131,10 +129,10 @@ import {
   calculationOf,
   evaluate,
   failAll,
+  type CauseOf,
   isOneValue,
-  agreesAtLength,
-  toleranceAtLength,
   isWithoutCurrent,
+  knownLengths,
   largestIn,
   leaveOpen,
   readsSome,
@@ -147,7 +145,7 @@ import {
   steppedWith,
   trialOf,
 } from './solvecontext';
-import { findFromSizes, findGroup, type Steps } from './fromsizes';
+import { findFromSizes, findGroup, type NotTogether, type Steps } from './fromsizes';
 import { isNoneInLimit } from './together';
 
 /** Whether a run takes `name` at a given value (Run.imposed). */
@@ -694,7 +692,7 @@ function marginOfSign(
   read: (valueOf: (id: string) => number) => number,
 ): ProofMargin | undefined {
   const { run } = ctx;
-  const { circuit } = run;
+  const circuit = knownLengths(ctx).circuit();
   const searched = searchedBehind(circuit.graph, ids);
   if (searched.some((name) => !ctx.fromSizes.has(name))) return undefined;
   const numberIn = ({ of, values }: Pass): number =>
@@ -919,7 +917,6 @@ const besideSimplified = ({ asked }: Run): boolean =>
  * (SolveOptions.near), a stretch around it comes before both stages.
  */
 function searchStaged(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found {
-  if (u.range.quantity === 'l') return searchLengths(ctx, u, also);
   const part = ctx.run.options.parts?.get(u.id);
   if (part) return search(ctx, { ...u, lo: part[0], hi: part[1] }, also);
   const near =
@@ -971,42 +968,7 @@ function aroundOf({ range: { range, from } }: Unknown, x: number): Range {
 }
 
 /**
- * Search a length among those that its tables store (lengthsTriedIn), because a number between two of them is an
- * estimate. The first one at which the two sides of the relation agree to REACHED is found: the shortest one, or the one
- * closest to the value of almost the same sheet. Where none is found, a search over the whole range says why. A target
- * that lies between two stored lengths can't be met exactly, and any other one is out of reach.
- */
-function searchLengths(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found {
-  const { parts, near } = ctx.run.options;
-  const beside = near?.[u.id] ?? u.p.inDesign ?? 0;
-  const s = searcher(ctx, u, also);
-  const stored = lengthsTriedIn(ctx.run.circuit, u.id, parts?.get(u.id) ?? [u.lo, u.hi]);
-  const read: Probe[] = [];
-  for (const x of stored) {
-    const p = s.probe(x);
-    if (!p) return s.exhausted();
-    read.push(p);
-  }
-  const isFound = ({ pass }: Probe): boolean => agreesAtLength(pass, u, REACHED);
-  const [p] = read.filter(isFound).sort((a, b) => Math.abs(a.x - beside) - Math.abs(b.x - beside));
-  if (p) {
-    ctx.searchedEnds.set(u.id, { u, lo: p, hi: p, alone: !also.length });
-    const slope = toleranceAtLength(p.pass, u, REACHED)! / tolAt(u, p.x, ctx.settings.solveTolRel);
-    return landedOn(p, slope, [p.x, p.x]);
-  }
-  const found = searchTyped(ctx, u, also);
-  if (!found.ok) return found;
-  const numbered = read.filter(({ g }) => g !== undefined);
-  const below = numbered.filter(({ x }) => x < found.x).at(-1);
-  const above = numbered.find(({ x }) => x > found.x);
-  const { lhs = NaN, rhs = NaN } = relationSides(found.pass, u);
-  const at: SearchEnd = { x: found.x, lhs, rhs };
-  const ends = [below, above].map((end) => (end ? s.endOf(end) : at)) as [SearchEnd, SearchEnd];
-  return s.fail(noSolutionCause({ ...s.data(), ends, ended: { kind: 'between-lengths' } }, true));
-}
-
-/**
- * Search one unknown over a range that its author typed, or over the lengths of a table. Nothing of the
+ * Search one unknown over a range that its author typed, or over the gm/ID values of a table. Nothing of the
  * circuit says that a relation moves one way there, so it can cross its target twice between the two ends.
  * Where the two ends bracket no solution, or the search closes on a jump, the relation is read at a fixed
  * number of points between them (equalPoints). The parts that it crosses in are searched, from the low end
@@ -1266,6 +1228,7 @@ export function search(
 /** What stands at the point where a search of the top sheet came closest: the currents at the node of its law and,
  *  where the miss is explained, what makes it smaller. */
 function atClosest(
+  ctx: SolveContext,
   u: Unknown,
   { relation, range }: SearchData,
   points: readonly Probe[],
@@ -1278,7 +1241,8 @@ function atClosest(
   const at = points.reduce((best, p) => (missOf(p) < missOf(best) ? p : best));
   const end = at === points[0] ? range.wiring?.below : range.wiring?.above;
   const { pass, lhs = NaN, rhs = NaN } = at;
-  const helps = isExplained ? helpsAt({ pass, law, lhs, rhs, end, searched: `p:${u.id}` }) : [];
+  const of = { law, pass, lhs, rhs, end, searched: `p:${u.id}` };
+  const helps = isExplained ? helpsAt({ ...of, circuit: knownLengths(ctx).circuit() }) : [];
   const flows = law.kind === 'currents' && law.node ? flowsAt(pass, law.node) : undefined;
   return { ...(helps.length ? { helps } : {}), ...(flows ? { flows } : {}) };
 }
@@ -1352,7 +1316,7 @@ function searchWith(ctx: SolveContext, s: Searcher, also: readonly Unknown[]): F
           ...(held?.length ? { held } : {}),
           ends: stretch(),
           ...(between ? { between: [s.endOf(between)] } : {}),
-          ...atClosest(u, data, tried, isPastVgs || !!proof?.shown),
+          ...atClosest(ctx, u, data, tried, isPastVgs || !!proof?.shown),
           ended: { kind: 'sign' },
         },
         endsRead,
@@ -2346,12 +2310,15 @@ function runSteps(ctx: SolveContext, steps: Steps): Pass {
       last = undefined;
       if (!found) return;
       outcome = found;
-    } else if (members.length > 1) {
+    } else if (members.length > 1 || u.range.quantity === 'l') {
       const later = [...ctx.unfound.keys(), ...steps.slice(place + 1).flat()];
       const missed = findGroup(ctx, names, later);
       last = undefined;
       if (!missed) return;
-      if (!missed.isOpen || !names.some((id) => ctx.seeded.has(id))) {
+      if (missed.atLengths)
+        return failAll(ctx, names, noTargetAt(ctx, names, later, missed.atLengths));
+      const hasLength = members.some(({ range }) => range.quantity === 'l');
+      if (!missed.isOpen || hasLength || !names.some((id) => ctx.seeded.has(id))) {
         const stop = missed.isOpen ? stopInRanges(ctx, members, missed.at) : undefined;
         return failAll(ctx, names, (...of): Cause => {
           const cause = missed.causeOf(...of);
@@ -2393,6 +2360,54 @@ function runSteps(ctx: SolveContext, steps: Steps): Pass {
   };
   steps.forEach(run);
   return last ?? evaluate(ctx);
+}
+
+/** Why the target of the length among the params `names` has a number at one of the stored `lengths` at most. Where it
+ *  has none, the length in the middle says what stops the sheet with this length typed. */
+function noTargetAt(
+  ctx: SolveContext,
+  names: readonly string[],
+  later: readonly string[],
+  { tried: [only], lengths }: NonNullable<NotTogether['atLengths']>,
+): CauseOf {
+  const place = names.findIndex((name) => ctx.unknowns.get(name)!.range.quantity === 'l');
+  const u = ctx.unknowns.get(names[place])!;
+  const searchedFor = (of: readonly SearchData[]): SearchData => ({
+    ...of[place],
+    searched: [lengths[0], lengths.at(-1)!],
+  });
+  if (only)
+    return (of) =>
+      unevaluableCause(searchedFor(of), { where: 'one-point', end: only, stepped: [] });
+  const x = lengths[Math.floor(lengths.length / 2)];
+  const typed: SolveContext = {
+    ...ctx,
+    at: { ...ctx.at, [u.id]: x },
+    slope: { ...ctx.slope },
+    unfound: new Map(later.map((id) => [id, { level: '', name: id }])),
+    failed: [],
+    several: new Map(),
+    fromSizes: new Map(ctx.fromSizes),
+    none: new Map(),
+    searchedEnds: new Map(ctx.searchedEnds),
+    seeded: new Set(ctx.seeded),
+    inTurn: new Set(ctx.inTurn),
+  };
+  const pass = runSteps(
+    typed,
+    searchPlan(
+      ctx.run.circuit.graph,
+      names.filter((name) => name !== u.id),
+    ),
+  );
+  const failed = typed.failed.length
+    ? typed.failed.map(({ path, failure, cause }): Stopped => {
+        const [name = ''] = failedParams(failure);
+        return { ref: { kind: 'search', path: path.split(PATH_SEP).slice(0, -1), name }, cause };
+      })
+    : stoppedAt(pass, typed, u);
+  const point = { x, reason: whyNot(pass, u, failed), failed };
+  return (of) => unevaluableCause(searchedFor(of), { where: 'nowhere', points: [point] }, point);
 }
 
 /** Finds the node voltage `u` that depends on no other one that is still open, or says why it has no value. */
@@ -2693,6 +2708,7 @@ export function solveTree(run: Run): Solution {
   const solutionOf = (on: SolveContext, at = pass): Solution => {
     const report = new Report(at, {
       ...on,
+      known: knownLengths(on),
       marginBetween: (...of) => marginBetween(on, ...of),
       marginOfDirection: (...of) => marginOfDirection(on, ...of),
       openInLimit: (...of) => openInLimit(on, steps, ...of),
@@ -2790,11 +2806,6 @@ function otherParts(solved: SolveContext, steps: Steps, after?: string): StartIn
     if (!u || names.length > 1 || ctx.unfound.has(u.id) || ctx.fromSizes.has(u.id)) return [];
     const s = searcher(ctx, u, []);
     const x = solved.at[u.id];
-    if (u.range.quantity === 'l')
-      return lengthsTriedIn(ctx.run.circuit, u.id, [u.lo, u.hi]).flatMap((l): StartIn[] => {
-        const pass = l === x ? undefined : s.probe(l)?.pass;
-        return pass && agreesAtLength(pass, u, REACHED) ? [new Map([[u.id, [l, l]]])] : [];
-      });
     return crossedParts(equalPoints(s, u, x) ?? [])
       .filter(([lo, hi]) => x < lo || x > hi)
       .map((at) => new Map([[u.id, at]]));

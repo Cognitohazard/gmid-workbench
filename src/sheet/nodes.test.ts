@@ -62,6 +62,7 @@ const NO_FORMS = formsOf({ meaning: () => ({ kind: 'nothing' }) as never });
 const NOTHING_OPEN: Open = {
   finds: [],
   equal: [],
+  lengths: new Map(),
   searchOf: (wire) => ({ id: `n:${wire}`, term: wire }),
   nodes: [],
   waiting: new Set(),
