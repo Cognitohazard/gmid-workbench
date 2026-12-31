@@ -5,6 +5,7 @@ import { compileExpr } from '../derive';
 import { refusal, scalarScope, namesOf } from '../expr';
 import type { QAWarning, Scope, Value } from '../types';
 import type { CircuitLevel } from './circuit';
+import type { Said } from './relations';
 import type { SheetTree } from './structure';
 import { isConstantName } from './types';
 import { refusalAt } from './units';
@@ -134,4 +135,18 @@ export function evalFinite(
 ): number | undefined {
   const v = evalScalar(src, values, scope, warn, where);
   return v !== undefined && Number.isFinite(v) ? v : undefined;
+}
+
+/** The value of an expression whose names stand for unknowns, or undefined where one of them has no number. */
+export function evalBound(
+  { expr, binds }: Pick<Said, 'expr' | 'binds'>,
+  numberOf: (id: string) => number | undefined,
+): number | undefined {
+  const values = Object.fromEntries(
+    Object.entries(binds).flatMap(([name, id]) => {
+      const x = numberOf(id);
+      return x === undefined ? [] : [[name, x]];
+    }),
+  );
+  return evalScalar(expr, values, scalarScope(values), NO_WARN, '');
 }
