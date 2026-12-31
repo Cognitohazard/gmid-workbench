@@ -2,9 +2,11 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../demo';
-import { amplifier } from './file/file.fixtures';
+import { amplifier, linesOfFile } from './file/file.fixtures';
 import { evaluateSheet, sheetFile } from '.';
-import { preferredOf, supplyCurrent } from './goal';
+import { solveSheet } from './eval';
+import { costOf, measuresOf, preferredOf, supplyCurrent } from './goal';
+import { evalBound } from './scalar';
 
 type FileSheet = sheetFile.FileSheet;
 
@@ -13,12 +15,19 @@ const table = generateDemoDevice({
   vsb: { min: 0, max: 0.9, step: 0.1 },
 });
 
+/** The supply current of a design, from its result. The form that a search reads has to give the same number. */
 const currentOf = (file: FileSheet): number | undefined => {
-  const lines = sheetFile.readSheet(file).lines!;
-  return supplyCurrent(lines, evaluateSheet(lines, table));
+  const lines = linesOfFile(file);
+  const { res, solution } = solveSheet(lines, table, undefined, {});
+  const current = supplyCurrent(lines, res);
+  const { supply } = measuresOf(lines);
+  const { pass } = solution!.report;
+  const read = supply && evalBound(supply, pass.of.numbersIn(pass));
+  expect((read ?? -1) / (current ?? -1)).toBeCloseTo(1, 9);
+  return current;
 };
-const { transistors, imposed } = amplifier() as Required<FileSheet>;
-const [M1] = transistors as Record<string, unknown>[];
+const { params, transistors, imposed } = amplifier() as Required<FileSheet>;
+const [M1, M2] = transistors as Record<string, unknown>[];
 
 describe('the supply current', () => {
   it('is what the parts take from the supply', () => {
@@ -33,6 +42,32 @@ describe('the supply current', () => {
     const source = { name: 'V1', kind: 'V', between: ['vdd', 'gnd'], value: 'VDD' };
     const current = currentOf(amplifier({ imposed: rest, elements: [source] }));
     expect(current! / 2e-5).toBeCloseTo(1, 6);
+  });
+
+  it('counts the branches behind a voltage source or a resistor of 0 Ω', () => {
+    const load = { name: 'I2', kind: 'I', between: ['vdd', 'out'], value: 5e-6 };
+    const behind = [M1, { ...M2, s: 'x', b: 'x' }];
+    const meter = { name: 'V1', kind: 'V', between: ['vdd', 'x'], value: 0 };
+    const beside = amplifier({ transistors: behind, elements: [meter, load] });
+    expect(currentOf(beside)! / 2.5e-5).toBeCloseTo(1, 6);
+    // Nothing but the source is on the supply here.
+    const alone = amplifier({ transistors: behind, elements: [meter] });
+    expect(currentOf(alone)! / 2e-5).toBeCloseTo(1, 6);
+
+    const wire = { name: 'R1', kind: 'R', between: ['vdd', 'x'], value: 'R_wire' };
+    const withWire = [...params, { name: 'R_wire', owner: 'choice', value: 0, unit: 'Ω' }];
+    const wired = amplifier({ params: withWire, transistors: behind, elements: [wire, load] });
+    expect(currentOf(wired)! / 2.5e-5).toBeCloseTo(1, 6);
+  });
+
+  it('counts a branch between two sources in series', () => {
+    const { vdd: _, ...rest } = imposed;
+    const elements = [
+      { name: 'V1', kind: 'V', between: ['vdd', 'half'], value: 0.9 },
+      { name: 'V2', kind: 'V', between: ['half', 'gnd'], value: 0.9 },
+      { name: 'R1', kind: 'R', between: ['half', 'gnd'], value: 9e4 },
+    ];
+    expect(currentOf(amplifier({ imposed: rest, elements }))! / 3e-5).toBeCloseTo(1, 6);
   });
 
   it('is not known without a supply', () => {
@@ -69,5 +104,14 @@ describe('the designs that the goal prefers', () => {
       transistors: [{ ...M1, d: 'out', gm_id: value }],
     });
     expect(preferred([one(16), one(10)])).toEqual([1]);
+    // The current can pass a voltage source on its way to ground.
+    const lines = linesOfFile(
+      amplifier({
+        ...NO_SUPPLY,
+        transistors: [{ ...M1, s: 'x', b: 'x' }],
+        elements: [{ name: 'V1', kind: 'V', between: ['x', 'gnd'], value: 0 }],
+      }),
+    );
+    expect(costOf(lines, evaluateSheet(lines, table)).current! / 2e-5).toBeCloseTo(1, 6);
   });
 });

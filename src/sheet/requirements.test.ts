@@ -120,7 +120,7 @@ describe('the requirements of a library sheet', () => {
     );
     const cost = costOf(doc, res);
     expectSame(ofArea, cost.area, 'gate area');
-    const current = ofSupply ?? ofGround ?? 0;
+    const current = ofSupply || ofGround || 0;
     // A sum of large currents that cancel is known no better than its terms.
     expect(Math.abs(current - (cost.current ?? 0))).toBeLessThan(1e-6 * current + 1e-15);
   });
