@@ -187,11 +187,12 @@ function sideIn(
 export function checksAt(pass: Pass, level: CircuitLevel, read: CheckedWith): CheckResult[] {
   const all = requirementsAt(pass.of.circuit, level, knownIn(pass));
   const headrooms = all.filter((r) => r.of === 'headroom');
-  const ids = new Set(headrooms.map(({ check }) => check.id));
+  // Two transistors can have one name by mistake, and then the checks of their headrooms have one id.
+  const asked = new Set(headrooms.map(({ least }) => least));
   return [
     ...all.flatMap((r) => (r.of === 'headroom' ? [] : (checkOf(pass, r, read) ?? []))),
-    ...[...ids].flatMap((id) => {
-      const covered = headrooms.filter(({ check }) => check.id === id);
+    ...[...asked].flatMap((least) => {
+      const covered = headrooms.filter((r) => r.least === least);
       return leastHeadroomOf(pass, covered, read) ?? [];
     }),
   ];

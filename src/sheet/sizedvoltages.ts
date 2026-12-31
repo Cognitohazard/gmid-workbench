@@ -461,7 +461,8 @@ function fixedOf(circuit: Circuit): Fixed {
   return fixed;
 }
 
-function fixedIn(circuit: Circuit): Fixed {
+/** The same where some typed values are open too, by their ids. */
+export function fixedIn(circuit: Circuit, opened: readonly string[] = []): Fixed {
   const { graph, tree } = circuit;
   const readers = readersIn(graph);
   const searched = graph.relations.filter((r) => r.determines === null).map(givenBy);
@@ -469,7 +470,7 @@ function fixedIn(circuit: Circuit): Fixed {
     reach([...ids, ...ids.map((id) => countedAs(circuit, id.slice('p:'.length)))], (id) =>
       readers.get(id),
     );
-  const moves = readBy(searched);
+  const moves = readBy([...searched, ...opened]);
   const calculation = new Calculation(circuit, { withheld: new Set(searched) });
   const numbers = calculation.numbersIn(calculation.run({}));
   const numberOf = (id: string): number | undefined => (moves.has(id) ? undefined : numbers(id));
