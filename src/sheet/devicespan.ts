@@ -596,7 +596,8 @@ export class DeviceSpans {
       on.limits(name, by, out);
       const rise = isFirst && isRatio ? Math.exp(on.riseBelowFirst(of)) : 1;
       const most: Range = [out[0], out[1] * rise];
-      return times(start ? hull(start, most) : most, [Math.exp(-error), Math.exp(error)]);
+      const limits = start ? on.withCurrentAtZero(of, hull(start, most)) : most;
+      return limits ? times(limits, [Math.exp(-error), Math.exp(error)]) : ANY;
     };
     const held = at.toInside(v);
     const [low, high] = over(held);
