@@ -4,16 +4,19 @@
 import { pathOfItem } from './states';
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
+import { ekvTable } from '../demo/ekv.fixtures';
 import { groupDevices, sweepAtCondition } from '../corners';
 import { choiceMap } from '../find';
 import { namedResults, runSheet, sweepSheet, withParams } from './index';
 import { gapGroups, lineText, sampleReason, stopClause } from './describe';
 import { noValueOn } from './items';
 import { sheet, table } from './library.fixtures';
+import { readSheet, type FileSheet } from './file';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import { withEnds, type SheetSweep } from './types';
 
+const ekv = ekvTable();
 const dev = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
   vsb: { min: 0, max: 0.4, step: 0.05 },
@@ -348,7 +351,7 @@ describe('the short reason of a sample', () => {
   it('is the same at every sample with the same cause, and the numbers of a sample follow in its lines', () => {
     const s = sweep('VG', 0.3, 0.9);
     expect([...new Set(told(s))]).toEqual([
-      'no-operating-point: No V(x) gives M1 the V_GS that it needs.',
+      'no-operating-point: No V(x) gives M1 the V_GS that it needs with at least 0 V across IB.',
       'compliant',
     ]);
     const lines = [0, 1].map((i) =>
@@ -391,5 +394,58 @@ describe('the short reason of a sample', () => {
       /^non-compliant: tail is out of saturation at every V\(tail\) that balances .*\.$/,
     );
     expect(told(s)[0]).not.toMatch(/\d (m?V|µ?A)/);
+  });
+
+  /** A diode below a current source, whose voltage the supply sets. */
+  const below = linesOfFile({
+    formatVersion: 3,
+    title: 'diode',
+    params: [
+      { name: 'VDD', owner: 'spec', value: 1.2, unit: 'V' },
+      { name: 'I0', owner: 'spec', value: 10e-6, unit: 'A' },
+    ],
+    ports: ['vdd'],
+    imposed: { vdd: 'VDD' },
+    transistors: [
+      { name: 'M1', type: 'n', d: 'x', g: 'x', s: 'gnd', b: 'gnd', L: 0.6e-6, gm_id: 10 },
+    ],
+    elements: [{ name: 'I0', kind: 'I', between: ['vdd', 'x'], value: 'I0' }],
+  });
+
+  it('claims no proof where a current source misses 0 V by less than the error of the table', () => {
+    const at = runSheet(below, ekv).values['V(x)'];
+    const ends = { min: at - 0.02, max: at + 0.02 };
+    const s = sweepSheet(below, 'VDD', ekv, 41, undefined, { ends });
+    expect([...new Set(told(s))]).toEqual([
+      'no-operating-point: The source I0 would need less than 0 V across it.',
+      'borderline: The voltage across I0 misses 0 V by less than the error of the table.',
+      'compliant',
+    ]);
+  });
+
+  it('holds no number where the sweep moves the value that no voltage gives in the region', () => {
+    const file: FileSheet = {
+      formatVersion: 3,
+      title: 'one transistor',
+      params: [
+        { name: 'VDD', owner: 'spec', unit: 'V' },
+        { name: 'I0', owner: 'spec', unit: 'A' },
+      ],
+      ports: ['vdd', 'b'],
+      imposed: { vdd: 'VDD', b: 'find' },
+      transistors: [
+        { name: 'M1', type: 'n', d: 'x', g: 'b', s: 'gnd', b: 'gnd', region: 'saturation' },
+      ],
+      elements: [{ name: 'I0', kind: 'I', between: ['vdd', 'x'], value: 'I0' }],
+    };
+    const values = { VDD: 1.2, I0: 10e-6, 'M1.L': 0.5e-6, 'M1.W': 10e-6, 'M1.gds': 0.1e-6 };
+    const { lines } = readSheet(file, { formatVersion: 3, title: 'd', sheet: file.title, values });
+    const s = sweepSheet(lines!, 'M1.gds', ekv, 4, undefined, {
+      ends: { min: 0.01e-6, max: 0.3e-6 },
+    });
+    expect([...new Set(told(s))]).toEqual([
+      'non-compliant: M1 is out of saturation at every V(x) that gives M1.gds the value that it needs.',
+    ]);
+    expect(plain(lineText(sampleReason(s, 0).lines[0]))).toContain('M1.gds = 10 nS');
   });
 });

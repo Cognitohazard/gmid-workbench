@@ -1444,13 +1444,18 @@ function beyondOf(d: SearchData & NoSolutionRead, law: Law): 'below' | 'above' |
 }
 
 /** That some transistors are out of their region at every value at which the law holds, with `most` of them named. Where
- *  only several regions together leave no value, it names no transistor. */
-function outOfRegionText(d: SearchData, { outside }: InRegions, most = Infinity): Line {
+ *  only several regions together leave no value, it names no transistor. `task` says what the law asks. */
+function outOfRegionText(
+  d: SearchData,
+  { outside }: InRegions,
+  most = Infinity,
+  task = taskOf(d.relation.law),
+): Line {
   const U = unknownName(d);
   if (!outside.length) return t`where every transistor is in its region, no ${U} fits`;
   const { law } = d.relation;
   const isShort = most < Infinity && law.kind === 'currents';
-  const { verb, what } = isShort ? { verb: 'meet', what: kclLine(law.node) } : taskOf(law);
+  const { verb, what } = isShort ? { verb: 'meet', what: kclLine(law.node) } : task;
   const each = (['saturation', 'triode'] as const).flatMap((region) => {
     const of = outside.filter((o) => o.region === region).map(({ device }) => [partLink(device)]);
     const areOut = `${of.length > 1 ? 'are' : 'is'} out of ${region}`;
@@ -5329,7 +5334,8 @@ const stopText = (f: SampleStop['failed'][number]): FindingText =>
 
 /** Why the sample `i` of a sweep fails or has no design. `reason` is one sentence without the numbers of the
  *  sample, so samples next to each other can share it. It names a corner by its values. `lines` give the rest
- *  with the numbers. There is no reason where the verdict of the sample names no item. */
+ *  with the numbers. There is no reason where the verdict of the sample names no item. Where the stop of the sample
+ *  is `unsized`, the reason is about the condition where the design gets its sizes. */
 export function sampleReason(
   s: Pick<SheetSweep, 'checks' | 'failed' | 'stops'>,
   i: number,
@@ -5354,12 +5360,18 @@ export function sampleReason(
 
 /** Why a sample fails, as a clause without a number and without its corner. */
 function shortClause(f: FailedAt): Line {
-  const proved = isProof(f.cause) && !isOfSimplified(f.cause) ? provedClause(f) : undefined;
-  if (proved) return proved;
+  const proved = isProof(f.cause) ? provedClause(f) : undefined;
+  if (proved)
+    return isOfSimplified(f.cause)
+      ? t`${lowerFirst([{ kind: 'text', text: WITH_IGNORED }])}, ${proved}`
+      : proved;
   const target = missedTarget(f);
   if (target) return t`no length in the table gives ${ex(target.name)} its exact target`;
   const source = f.cause.kind === 'fails' && f.cause.data.currentSource;
-  if (source) return sourceClause(source, f);
+  if (source)
+    return isWithinTableError(f.cause)
+      ? t`${sourceVoltage(source, f)} by less than the error of the table`
+      : sourceClause(source, f);
   return stopClause({ failed: [isEndEntry(f) ? f : { ...f, end: undefined }] }) ?? [];
 }
 
@@ -5374,10 +5386,14 @@ function provedClause({ cause: c, ...ref }: FailedAt): Line | undefined {
   }
   if (c.kind === 'no-solution') {
     const inRegions = inRegionsOf(c.data);
-    if (inRegions) return outOfRegionText(c.data, inRegions);
-    const { verb, what } = taskWithoutNumber(c.data.relation.law);
+    const task = taskWithoutNumber(c.data.relation.law);
+    if (inRegions) return outOfRegionText(c.data, inRegions, Infinity, task);
+    const { verb, what } = task;
     const within = isInLimit(c.data) ? ' inside its limit' : '';
-    return t`no ${unknownName(c.data)}${within} ${verb}s ${what}`;
+    // A node can take voltages beyond the search where a source lets it, so the proof rests on the source too.
+    const source = currentSourceOf(c.data.direction);
+    const and = source ? t` with at least 0 V across ${nm(source.name)}` : '';
+    return t`no ${unknownName(c.data)}${within} ${verb}s ${what}${and}`;
   }
   if (c.kind !== 'no-point') return undefined;
   // A required value without its number reads as "the required V(out)".
@@ -5399,6 +5415,12 @@ const sourceClause = ({ name, range }: SourceRead, ref: ItemRef): Line =>
   range
     ? t`node ${nm(nameIn(range.node, ref))} cannot take its voltage`
     : t`${lowerFirst(sourceName(name, ref))} would need less than 0 V across it`;
+
+/** That the same voltage misses, without a number: the words before "by less than the error of the table". */
+const sourceVoltage = ({ name, range }: SourceRead, ref: ItemRef): Line =>
+  range
+    ? t`${nm(voltageOf(nameIn(range.node, ref)))} misses its range`
+    : t`the ${acrossName({ name }, ref)} misses 0 V`;
 
 /** Why samples of a sweep have no value: the different reasons as clauses, each with its number of
  *  samples and the first of them, the most common reason first. A sample is named

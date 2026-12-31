@@ -145,7 +145,8 @@ export function partRows(
     if (!reason) return textLine(noReason);
     return s.stops[i]?.unsized ? [...textLine(`At ${sizedAt}, `), ...lowerFirst(reason)] : reason;
   };
-  const designs = s.x.filter((_, i) => s.designed[i]);
+  // The voltages of a sample can be known where a source below 0 V leaves it no operating point.
+  const designs = s.x.filter((_, i) => s.designed[i] && !s.stops[i]);
   /** The end of a row that is nearest to a design outside it, or its first sample. */
   const nearestOf = (from: number, to: number): number => {
     const [lo, hi] = [s.x[from], s.x[to]];

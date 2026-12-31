@@ -715,7 +715,9 @@ test('margin chart: a proof at one value of the sweep has a mark that shows, and
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('no operating point');
   await expect(row).toContainText(/560\smV/);
-  await expect(row).toContainText('No V(x) gives M1 the VGS that it needs.');
+  await expect(row).toContainText(
+    'No V(x) gives M1 the VGS that it needs with at least 0 V across IB.',
+  );
   await row.locator('summary').click();
   await expect(row).toContainText(/VGS of M1 560\smV\s\/\s567\smV/);
 

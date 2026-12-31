@@ -80,6 +80,7 @@ import {
   type SampleStop,
   type Verdict,
   hasDesign,
+  incompleteOn,
 } from './states';
 import { endMeasured, ownChecks, readableIn, type RunChecks } from './readable';
 import { namedResults } from './sensitivity';
@@ -649,7 +650,7 @@ export function sweepOf(
     complete.push(s.complete);
     beyond.push(res ? outsideIn(res) : []);
     stops.push(s.stop ?? null);
-    designed.push(!!res?.items && hasDesign(res.items));
+    designed.push(!!res?.items && incompleteOn(res.items).every((i) => i.kind === 'value'));
     failed.push(res?.verdict?.failed ?? []);
 
     itemsAt.push(res?.items ?? []);
