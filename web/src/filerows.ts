@@ -11,14 +11,12 @@ import {
   lengthText,
   nodeVoltageName,
   sheetFile,
-  structureMessage,
   type CurrentPath,
   type DirectionNote,
   type ExactTarget,
   type FingerAsked,
   type LengthBetween,
   type Mistake,
-  type SheetResult,
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { outsideText } from './correct';
@@ -44,6 +42,7 @@ import {
   isFingerOpen,
   type FingerView,
 } from './fingerrows';
+import type { HeldNode } from './heldnodes';
 import {
   escapeHtml,
   htmlPlain,
@@ -476,19 +475,6 @@ export interface Known {
   /** The finger width of each transistor, beside those that are loaded for it. */
   readonly fingers?: readonly FingerAsked[];
 }
-
-/** A node that holds its charge, so the designer types its voltage. */
-export interface HeldNode {
-  readonly at: Place;
-  /** Which switches are off, and what to do. */
-  readonly says: string;
-}
-
-/** The nodes of a result that only switches which are off reach. */
-export const heldNodes = ({ structure = [] }: Pick<SheetResult, 'structure'>): HeldNode[] =>
-  structure.flatMap((f) =>
-    f.off ? (f.statements ?? []).map((at) => ({ at, says: structureMessage([f]) })) : [],
-  );
 
 /** The place of the finger width of the sheet. The count of the statements doesn't name it, because only the
  *  loaded tables tell whether a sheet needs one. */

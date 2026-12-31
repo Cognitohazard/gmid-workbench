@@ -24,7 +24,8 @@ import type { Calculation } from './calculationHost.svelte';
 import { closedIn } from './designresults';
 import { bindingModelName, describeBinding, shownAt, type Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
-import { heldNodes, isTypedStill, type Known } from './filerows';
+import { isTypedStill, type Known } from './filerows';
+import { heldNodes } from './heldnodes';
 import { exportTable, type ExportTable } from './netlistrows';
 import { andWords } from './words';
 

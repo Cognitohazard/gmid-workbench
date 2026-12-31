@@ -14,14 +14,8 @@ import {
 } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
 import { generateEkvDevice } from '../../src/demo/ekv';
-import {
-  countedOf,
-  fileRows,
-  heldNodes,
-  noValueWords,
-  type Known,
-  type ShownValue,
-} from './filerows';
+import { countedOf, fileRows, noValueWords, type Known, type ShownValue } from './filerows';
+import { heldNodes } from './heldnodes';
 import { fileValues } from './filevalues';
 import { htmlPlain } from './labels';
 import { pairOf } from './pairs.fixtures';
