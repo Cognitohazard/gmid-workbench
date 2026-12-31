@@ -419,25 +419,53 @@ export class LengthTable {
 
   /** The least and the greatest gm/ID over some ranges of V_SB and V_GS as V_DS goes to zero. The current is then V_DS
    *  times the conductance of the channel, so gm/ID is the slope along V_GS of the logarithm of the gds that the table has
-   *  at 0 V. The slope over each step of V_GS lies between those of the steps beside it, so these count too. Undefined where the
-   *  table has no such gds. */
+   *  at 0 V. The slope over each step of V_GS lies between those of the steps beside it, so these count too. Past an end
+   *  of the table, a step counts in which the slope goes on to change as it does before. Undefined where the table has no
+   *  such gds. */
   gmIdWithoutVds(v: Volts3): Range | undefined {
     const { axes, whole } = this;
     if (this !== whole) return whole.gmIdWithoutVds(v);
     const [D, B, G] = axes;
     if (D.values[0] !== 0 || !this.#table.grid.quantities.has('gds')) return undefined;
     const gates = storedAround(G, v[4], v[5], 1);
+    const [isFirst, isLast] = [v[4] < G.values[G.stored[1]], v[5] > G.values[G.stored.at(-2)!]];
     let [low, high] = [Infinity, -Infinity];
-    for (const j of storedAround(B, v[2], v[3]))
-      for (const [i, k] of gates.entries()) {
-        if (!i) continue;
-        const [a, b] = [k - 1, k];
-        const rise = Math.log(this.#stored('gds', 0, j, b) / this.#stored('gds', 0, j, a));
-        const slope = rise / (G.values[G.stored[b]] - G.values[G.stored[a]]);
-        if (!Number.isFinite(slope)) return undefined;
-        [low, high] = [Math.min(low, slope), Math.max(high, slope)];
+    for (const j of storedAround(B, v[2], v[3])) {
+      const slopes = gates.slice(1).map((k) => {
+        const rise = Math.log(this.#stored('gds', 0, j, k) / this.#stored('gds', 0, j, k - 1));
+        return rise / (G.values[G.stored[k]] - G.values[G.stored[k - 1]]);
+      });
+      if (slopes.length > 1) {
+        if (isFirst) slopes.unshift(2 * slopes[0] - slopes[1]);
+        if (isLast) slopes.push(2 * slopes.at(-1)! - slopes.at(-2)!);
       }
+      if (!slopes.every(Number.isFinite)) return undefined;
+      [low, high] = [Math.min(low, ...slopes), Math.max(high, ...slopes)];
+    }
     return low <= high ? [low, high] : undefined;
+  }
+
+  /** The limits of gm/ID below the first stored V_DS, where the table holds a current at a V_DS of 0 V too, such as the
+   *  current of a junction. gm/ID is then a mean of its value at 0 V and of the gm/ID of the current that V_DS adds, which
+   *  has the limits `of`. The current at 0 V counts by its share, which is largest at the lowest V_DS. The current rises
+   *  less and less with V_DS, so it is there at least what a straight line to the first stored V_DS gives. Undefined where
+   *  it can be zero. */
+  withCurrentAtZero(v: Volts3, of: Range): Range | undefined {
+    if (this !== this.whole) return this.whole.withCurrentAtZero(this.#asWhole(v), of);
+    const [D, B, G] = this.axes;
+    const part = v[0] / D.values[D.stored[1]];
+    let [low, high] = of;
+    for (const j of storedAround(B, v[2], v[3]))
+      for (const k of storedAround(G, v[4], v[5])) {
+        const [id, gm] = [this.#stored('id', 0, j, k), this.#stored('gm', 0, j, k)];
+        if (id === 0 && gm === 0) continue;
+        const all = id + part * (this.#stored('id', 1, j, k) - id);
+        if (!(all > 0)) return undefined;
+        const added = 1 - id / all;
+        low = Math.min(low, gm / all + added * of[0]);
+        high = Math.max(high, gm / all + added * of[1]);
+      }
+    return [low, high];
   }
 
   /** By how much the logarithm of gm/ID can be higher below the first stored V_DS than it is there. It has a small
@@ -460,10 +488,15 @@ export class LengthTable {
     return (MOST_TO_PEAK * most * at[0]) / (at[1] - at[0]);
   }
 
+  /** The voltages with those of a diode as the whole table has them: V_DS is V_GS there. */
+  #asWhole(v: Volts3): Volts3 {
+    return this.#isDiode ? Float64Array.of(v[4], v[5], v[2], v[3], v[4], v[5]) : v;
+  }
+
   /** The bounds of a column that the stored points around some ranges give. */
   #overWhole(name: string, v: Volts3): Sloping {
     const out = sloping();
-    const at = this.#isDiode ? Float64Array.of(v[4], v[5], v[2], v[3], v[4], v[5]) : v;
+    const at = this.#asWhole(v);
     this.whole.#around(name, at, out);
     return out;
   }
@@ -492,7 +525,7 @@ export class LengthTable {
     const [d, b, g] = this.axes.map((axis, a) => piecesOf(axis, v[2 * a], v[2 * a + 1]));
     if ((d.count + 1) * (b.count + 1) * (g.count + 1) > MOST) {
       const wide = this.whole;
-      const at = this.#isDiode ? Float64Array.of(v[4], v[5], v[2], v[3], v[4], v[5]) : v;
+      const at = this.#asWhole(v);
       wide.#bounds(name, at, out);
       return false;
     }
