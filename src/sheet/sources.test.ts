@@ -107,6 +107,28 @@ describe('the voltage across an ideal current source', () => {
     expect(res.items!.filter((i) => i.status === 'failed')).toHaveLength(1);
   });
 
+  it('names only a quantity that takes the two voltages of the source apart', () => {
+    const hintOf = (f: object): string | undefined =>
+      said(calculated(f), 'voltage across iref').find((l) => l.startsWith('Raise'));
+    /** A source from one diode to another one that needs a higher voltage. */
+    const between = (gm_id: unknown) => ({
+      ...diode(1.8, { gm_id: 12 }),
+      transistors: [
+        { ...wired('M1', 'n', 'g1 g1 gnd gnd'), L: 5e-7, gm_id: 12 },
+        { ...wired('M2', 'n', 'g2 g2 gnd gnd'), L: 5e-7, gm_id },
+      ],
+      elements: [source('i1', 'vdd', 'g1', 4e-5), source('iref', 'g1', 'g2', 2e-5)],
+    });
+    expect(hintOf(between(6))).toBe('Raise gm/ID of M2.');
+    // A change of this gm/ID moves both ends of the source.
+    expect(hintOf(between('M1.gm_id/2'))).toBeUndefined();
+    // A larger gm/ID of M1 makes V_GS of M2 smaller only where the two go the same way.
+    const [M1, M2] = stack(1).transistors;
+    const with2 = (gm_id: unknown) => stack(1, { transistors: [M1, { ...M2, gm_id }] });
+    expect(hintOf(with2('M1.gm_id'))).toBe('Raise gm/ID of M1 or gm/ID of M2.');
+    expect(hintOf(with2('16 - M1.gm_id'))).toBeUndefined();
+  });
+
   it('counts in the direction of the current, also where the current is negative', () => {
     const at = (from: string, to: string, value: number) => {
       const res = beside(from, to, value);
@@ -491,6 +513,29 @@ describe('a node whose voltage follows from other values', () => {
       'Raise gm/ID of M3.',
     ]);
     expect(res.values['V(tail)']).toBeUndefined();
+  });
+
+  it('names the gm/ID of each transistor of a stack that a resistor feeds', () => {
+    /** The two diodes set V(g2), and the resistor gives the current that follows from it. */
+    const fed = (M1: number, M2: number) => {
+      const f = stack(1.2);
+      const [m1, m2] = f.transistors;
+      return calculated({
+        ...f,
+        transistors: [
+          { ...m1, gm_id: M1 },
+          { ...m2, gm_id: M2 },
+        ],
+        elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'g2'], value: 2e4 }],
+      });
+    };
+    const needs = (res: SheetResult) => Number(/V\(g2\) (\S+) V/.exec(said(res, 'V(g2)')[0])![1]);
+    const res = fed(8, 8);
+    expect(verdictOf(res)).toBe('no-operating-point');
+    expect(said(res, 'V(g2)').at(-1)).toBe('Raise gm/ID of M1 or gm/ID of M2.');
+    // Each of the two changes lowers what the stack needs.
+    expect(needs(fed(9, 8))).toBeLessThan(needs(res));
+    expect(needs(fed(8, 9))).toBeLessThan(needs(res));
   });
 
   it('names one end where the supply is below what the node needs at least', () => {

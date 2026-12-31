@@ -755,6 +755,13 @@ export class Unknowns {
     return this.#current(dev, false);
   }
 
+  /** Its limits with each value to find at one place. */
+  densityAt(dev: Device, at: Float64Array): Range {
+    const out = { low: 0, high: 0 };
+    this.terms[this.density(dev)].limits(at, at, out);
+    return [out.low, out.high];
+  }
+
   /** The current of a transistor for each metre of its width, or its logarithm. Most of the work of a search is here. So
    *  it is read from the ranges of the voltages, without the steps between, where these are straight lines of the values
    *  to find. */

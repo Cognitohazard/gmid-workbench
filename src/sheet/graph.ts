@@ -342,6 +342,13 @@ export function typedBehind(
   return [...reach([id], readBy)].filter((x) => readBy(x).every((y) => y === x));
 }
 
+/** The unknown whose number a value takes, through each name that stands alone, as in `gm_id = M1.gm_id`. */
+export function sameAs(graph: CircuitGraph, id: string): string {
+  const { expr, binds } = relationsOf(graph).get(id) ?? {};
+  const next = expr === undefined ? undefined : binds?.[expr.trim()];
+  return next === undefined ? id : sameAs(graph, next);
+}
+
 /** What other numbers for the unknowns `from` move, with these. An unknown that `isKnown` says is known keeps its
  *  number. */
 export function movedBy(

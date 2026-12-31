@@ -27,7 +27,14 @@ import {
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { offHull } from '../grid';
-import { beyondHeld, reportsDerived, storedKeys, turnBetween, type Between } from '../lookup';
+import {
+  beyondHeld,
+  givesWidth,
+  reportsDerived,
+  storedKeys,
+  turnBetween,
+  type Between,
+} from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
 import { fingerWidthOf } from '../finger';
@@ -497,6 +504,7 @@ function readOn(
   line: TransistorLine,
   { table, property, near, unresolved, isIdle, isExchanged, ...bias }: TransistorInput,
   bound: () => Quantities | Refusal,
+  widthFrom?: string,
 ): OnTable | Sized {
   if (!table)
     return refuse(
@@ -526,6 +534,7 @@ function readOn(
       ...(property ? { property } : {}),
       ...(isExchanged ? { isExchanged } : {}),
       ...(near === undefined ? {} : { near }),
+      ...(widthFrom === undefined ? {} : { widthFrom }),
     });
   } catch (e) {
     // A target the inverse lookup cannot reach on this slice — a gm/ID past the ceiling, a
@@ -1029,12 +1038,18 @@ function pointAsStated(
   // Any width gives the same point: the width that the table was taken at reads its columns as they
   // stand.
   const W = input.table?.meta.W ?? 1e-6;
-  const read = readOn(line, input, () => {
-    if (second) return at;
-    return quantity.endsWith('_w')
-      ? { W, [quantity.slice(0, -'_w'.length)]: value * W }
-      : { W, [quantity]: value };
-  });
+  const read = readOn(
+    line,
+    input,
+    () => {
+      if (second) return at;
+      return quantity.endsWith('_w')
+        ? { W, [quantity.slice(0, -'_w'.length)]: value * W }
+        : { W, [quantity]: value };
+    },
+    // Where several gate voltages give the point, it is the one at which the transistor is sized later.
+    givesWidth(sizedFrom(input.states.keys()).map((q) => columnRead(q, !!input.isExchanged))),
+  );
   if (!('res' in read)) return offCurrent(line, input) ?? read;
   const { quantities, ceiling, feasible } = read.res;
   return {
