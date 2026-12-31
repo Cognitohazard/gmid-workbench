@@ -66,6 +66,17 @@ function piecesOf({ values }: Volts, lo: number, hi: number): Pieces {
   return { from, count: to - from + 1, start: part(a, from), end: part(b, to) };
 }
 
+/** The places of the stored points around a range, with `by` more of them at each end. */
+function storedAround({ values, stored }: Volts, lo: number, hi: number, by = 0): number[] {
+  const places = [...stored.keys()];
+  const first = places.filter((k) => values[stored[k]] <= lo).length - 1 - by;
+  const last = places.filter((k) => values[stored[k]] < hi).length + by;
+  return places.filter((k) => k >= first && k <= last);
+}
+
+/** How far gm/ID can rise below the first stored V_DS, as a multiple of what a straight line gives (riseBelowFirst). */
+const MOST_TO_PEAK = 3;
+
 /** Whether a range lies in a table, partly in it, or past an end of it. */
 type Reach = 'inside' | 'partly' | 'outside';
 
@@ -415,15 +426,9 @@ export class LengthTable {
     if (this !== whole) return whole.gmIdWithoutVds(v);
     const [D, B, G] = axes;
     if (D.values[0] !== 0 || !this.#table.grid.quantities.has('gds')) return undefined;
-    const around = ({ values, stored }: Volts, lo: number, hi: number, by: number): number[] => {
-      const places = [...stored.keys()];
-      const first = places.filter((k) => values[stored[k]] <= lo).length - 1 - by;
-      const last = places.filter((k) => values[stored[k]] < hi).length + by;
-      return places.filter((k) => k >= first && k <= last);
-    };
-    const gates = around(G, v[4], v[5], 1);
+    const gates = storedAround(G, v[4], v[5], 1);
     let [low, high] = [Infinity, -Infinity];
-    for (const j of around(B, v[2], v[3], 0))
+    for (const j of storedAround(B, v[2], v[3]))
       for (const [i, k] of gates.entries()) {
         if (!i) continue;
         const [a, b] = [k - 1, k];
@@ -433,6 +438,26 @@ export class LengthTable {
         [low, high] = [Math.min(low, slope), Math.max(high, slope)];
       }
     return low <= high ? [low, high] : undefined;
+  }
+
+  /** By how much the logarithm of gm/ID can be higher below the first stored V_DS than it is there. It has a small
+   *  maximum where the transistor saturates. From there on, V_DS lowers the threshold, so gm/ID falls, and it falls
+   *  most just after the maximum. On the tables of sky130 and gf180mcu, the maximum is at most MOST_TO_PEAK times as
+   *  high as a line through the first two stored points gives at 0 V. */
+  riseBelowFirst(v: Volts3): number {
+    if (this !== this.whole) return this.whole.riseBelowFirst(v);
+    const [D, B, G] = this.axes;
+    const at = [1, 2].map((i) => D.values[D.stored[i]]);
+    if (at[1] === undefined) return Infinity;
+    const ln = (i: number, j: number, k: number): number =>
+      Math.log(this.#stored('gm', i, j, k) / this.#stored('id', i, j, k));
+    let most = 0;
+    for (const j of storedAround(B, v[2], v[3]))
+      for (const k of storedAround(G, v[4], v[5])) {
+        const fall = ln(1, j, k) - ln(2, j, k);
+        if (fall > most) most = fall;
+      }
+    return (MOST_TO_PEAK * most * at[0]) / (at[1] - at[0]);
   }
 
   /** The bounds of a column that the stored points around some ranges give. */

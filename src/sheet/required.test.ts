@@ -101,8 +101,12 @@ describe('a required value that a circuit of known sizes can not give', () => {
     expect(said.join()).toContain('KCL has no solution with V(mir) = V(tail).');
   });
 
-  it('can be a gm', () => {
-    const { verdict, said, line } = run(ota({ 'M5.gm': 0.1 }));
+  // Without a named supply, the gate of M5 can lie above its table. KCL still limits its current, and so its gm.
+  it.each([
+    ['without a named supply', {}],
+    ['with a named supply', { supplies: ['vdd'] }],
+  ])('can be a gm, %s', (_, over) => {
+    const { verdict, said, line } = run(ota({ 'M5.gm': 0.1 }, over));
     expect(verdict).toBe('non-compliant');
     expect(line).toBe('no operating point with M5.gm = 0.1 S');
     expect(said.join()).toContain('the lines of the sheet have no solution with M5.gm = 0.1 S.');

@@ -120,7 +120,8 @@ describe('a node that is held at an expression', () => {
     // With the error of the table, `out` can be above the node, and M1 then has a V_DS of less than 1 mV.
     expect(above(1e-4, byTable, 'out', 'none').verdict?.verdict).toBe('borderline');
     expect(verdictAt(1e-4, byTable)).toBe('non-compliant');
-    expect(verdictAt(1e-2, byTable)).toBe('no-operating-point');
+    // M1 could carry the current only turned round, at a V_GS above the end of its table, so outside its region.
+    expect(verdictAt(1e-2, byTable)).toBe('non-compliant');
     // M1 can take a current from another node to `out`, against its line, and then the node is above `out`.
     const fromSupply = above(1e-2, byTable, 'vdd');
     expect(fromSupply.verdict?.verdict).toBe('undetermined');

@@ -589,7 +589,27 @@ export class Unknowns {
     else if (this.#isLog(id)) at = this.#own(id, r);
     else at = ln(this.#own(id, r));
     r.known.set(key, at);
+    if (at.value[1] === Infinity && this.known.proof) {
+      const [low] = at.value;
+      const high = Math.log(this.#mostByNodes(id, r));
+      if (high < Infinity)
+        r.known.set(key, (at = { value: [Math.min(low, high), high], slope: [] }));
+    }
     return at;
+  }
+
+  /** The largest current that the balances at its nodes allow a transistor. Past the highest V_GS, its table gives none. */
+  #mostByNodes(id: string, r: Reading): number {
+    let most = Infinity;
+    for (const { node, form } of this.#all.laws) {
+      const by = node === undefined ? undefined : form?.get(id);
+      if (!by) continue;
+      const others = scale(form!, -1 / by);
+      others.delete(id);
+      if ([...others.keys()].every((x) => x === '' || this.isGiven(x)))
+        most = Math.min(most, Math.max(0, this.poly(others, r).value[1]));
+    }
+    return most;
   }
 
   #lnOf({ k, of }: Logs, r: Reading): Tilted {
