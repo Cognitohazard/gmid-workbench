@@ -42,6 +42,7 @@ import {
   type KeptNumber,
   type LinedSheet,
   type NamePlace,
+  type GivesInput,
   type RequiredSides,
   type SizedFrom,
   type Statement,
@@ -149,7 +150,7 @@ interface Plan {
   readonly typedReads: SizedFrom['typedReads'];
   readonly inputs: readonly FoundInput[];
   /** What can give the inputs their voltages while the sizes stay. Without `right`, it is the number of the design point. */
-  readonly givesInputs: (Omit<RequiredSides, 'right'> & { readonly right?: string })[];
+  readonly givesInputs: (Omit<GivesInput, 'right'> & { readonly right?: string })[];
   readonly onInputs: SizedFrom['onInputs'][number][];
   readonly changes: SizedFrom['changes'][number][];
   /** Whether a stated width or length follows from a voltage or a current of the circuit. */
@@ -397,12 +398,29 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
       const on = level && placed.get(level);
       return on ? ENDS[name as keyof typeof ENDS].map((end) => on[end]) : [];
     });
-  /** Whether a statement is about a transistor whose width the sheet states too. It then says nothing about the width. */
-  const isBesideWidth = ({ sheet: path, list, name, key = '' }: StatementPlace): boolean =>
-    list === 'transistors' &&
-    !isSizeKey(key) &&
-    !isVoltage(key) &&
-    Object.hasOwn(tree.levels.get(`${path}${name}${PATH_SEP}`)?.line?.states ?? {}, 'W');
+  /** Whether a statement is about a transistor whose width the sheet states too. It then says nothing about the width. A
+   *  width that is a value to find follows from the statement, as one that the sheet leaves out does. */
+  const isBesideWidth = ({ sheet: path, list, name, key = '' }: StatementPlace): boolean => {
+    if (list !== 'transistors' || isSizeKey(key) || isVoltage(key)) return false;
+    const W = all.statements.find(
+      ({ at }) => at?.list === list && at.sheet === path && at.name === name && at.key === 'W',
+    );
+    return !!W?.said?.every(({ binds }) =>
+      [...all.behind(Object.values(binds))].every((id) => !open.has(id)),
+    );
+  };
+  /** Whether what a statement reads can rise and fall again over a gate voltage, as a gm/gds does. A current of a
+   *  transistor and the voltage of a node only go one way. */
+  const turning = (reads: Iterable<string>): Pick<GivesInput, 'canTurn'> =>
+    [...all.behind(reads)].some((id) => {
+      const { kind, name } = partsOf(id);
+      return (
+        kind === 'equation' ||
+        (kind === 'device' && !['id', 'W', 'L'].includes(name) && !isVoltage(name))
+      );
+    })
+      ? { canTurn: true }
+      : {};
   /** The statement that gave each input its voltage. A gm/ID or a gm gave the width with it. The width stays, so the drain
    *  current of the design point stands in for it. */
   type Gives = Plan['givesInputs'][number] & {
@@ -426,7 +444,7 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
     const [right, left = joinProvide(line, key)] = (by.said ?? [])
       .map(({ expr }) => expr)
       .reverse();
-    return [{ isOfSize, sheet: from, left, right }];
+    return [{ isOfSize, sheet: from, left, right, ...turning(by.reads) }];
   });
   /** The requirements between currents. They stay while the circuit doesn't give them already. */
   const loose = new Set<string>();
@@ -554,11 +572,11 @@ function planOf(sheet: LinedSheet, base: DesignPoint, { moves, gatesStay }: Hold
 
   // --- what gives the inputs their voltages ---
   // A gm/ID, a gm or a current beside a stated width is the first, because it holds on every table.
-  const besideWidths = all.statements.flatMap(({ at, said = [] }) => {
+  const besideWidths = all.statements.flatMap(({ at, reads, said = [] }) => {
     if (!at || !isBesideWidth(at)) return [];
     const [gm, id, own] = ['gm', 'id', at.key!].map((key) => joinProvide(at.name!, key));
     const left = at.key === 'gm_id' ? `${gm}/${id}` : own;
-    return [{ sheet: at.sheet, left, right: said[0]?.expr }];
+    return [{ sheet: at.sheet, left, right: said[0]?.expr, ...turning(reads) }];
   });
   // Then what gave an input its voltage. Where a size gave it, a required voltage at that transistor comes first, because it
   // holds however the sheet states the size. Another one can belong to a transistor with a smaller error.
@@ -716,7 +734,7 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
   const assumedSource: string[] = [];
   const unrecorded: string[] = [];
   const gates: SizedFrom['gates'][number][] = [];
-  const givesInputs: RequiredSides[] = [];
+  const givesInputs: GivesInput[] = [];
   const kept: KeptNumber[] = [];
   const keep = (sheet: string, name: string, value: number | undefined, unit: string): void => {
     const by = plan.kept.get(`${sheet}${name}`);
@@ -827,8 +845,9 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
           : [],
       ),
     );
-    for (const { left, right = numberedInputs.get(left)!, sheet } of plan.givesInputs)
-      if (sheet === path) givesInputs.push({ sheet, left, right });
+    for (const { right, ...sides } of plan.givesInputs)
+      if (sides.sheet === path)
+        givesInputs.push({ ...sides, right: right ?? numberedInputs.get(sides.left)! });
     const required = Object.entries(s.required ?? {}).flatMap(([left, right]) => {
       if (plan.gone.has(`${path}${left}`)) return [];
       const now = plan.numbered.has(`${path}${left}`) ? numberOf(right) : undefined;
@@ -913,11 +932,13 @@ export function atRangeEnd(sheet: LinedSheet, set: Readonly<Record<string, numbe
 
 /** A sized design in which its inputs move again, so that what gave them their voltages at the design point holds. An
  *  input that nothing gives a voltage while the sizes stay keeps its number. Undefined where every input keeps it. */
-export function withInputsMoving(sheet: LinedSheet): LinedSheet | undefined {
+export function withInputsMoving(
+  sheet: LinedSheet,
+): { readonly sheet: LinedSheet; readonly canTurn: boolean } | undefined {
   const { inputs = [], givesInputs = [] } = sheet.sized ?? {};
   const held = countStatements(sheet);
   let moved: LinedSheet | undefined;
-  let back: Parameters<typeof withRequired>[1] = [];
+  let back: (GivesInput & Parameters<typeof withRequired>[1][number])[] = [];
   for (const gate of inputs)
     for (const sides of givesInputs) {
       if (back.some((r) => r.sheet === sides.sheet && r.left === sides.left)) continue;
@@ -932,7 +953,7 @@ export function withInputsMoving(sheet: LinedSheet): LinedSheet | undefined {
   // Without what gave them their voltages, the inputs of the new design don't move once more.
   const out: LinedSheet = { ...moved, sized: { ...moved.sized!, givesInputs: [] } };
   sameStructure(out, moved);
-  return out;
+  return { sheet: out, canTurn: back.some(({ canTurn }) => canTurn) };
 }
 
 /** The same sized design where the voltages of `back` are required again, and not the voltages of the gates

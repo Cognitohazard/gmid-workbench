@@ -21,14 +21,19 @@ export interface MissedValue {
   readonly openBy?: Cause;
 }
 
+/** The voltage of an input that was found outside its limit. */
+export interface PastInput {
+  readonly wire: string;
+  readonly volts: number;
+  readonly limit: Limits;
+}
+
 /** What the search inside the limit of an input shows, where its voltage was found outside. */
 export interface InLimit {
   /** Why the input can still have a voltage inside. Absent where it cannot. */
   readonly open?: Cause;
   /** The range that was searched. It goes on as far as the tables where nothing states an end of the limit. */
   readonly searched?: readonly [number, number];
-  /** The error of the tables alone allows a voltage inside. */
-  readonly isNear?: true;
 }
 
 /** The inputs that a sheet names, each with the end of its limit as the sheet names the supply there. */
@@ -51,7 +56,7 @@ export function inputsOf(pass: Pass, { path }: CircuitLevel): InputVoltage[] {
 export function inputsMissed(
   pass: Pass,
   level: CircuitLevel,
-  openInLimit?: (id: string, wire: string, limit: Limits) => InLimit,
+  openInLimit?: (id: string, at: PastInput) => InLimit,
 ): MissedValue[] {
   const { path, place } = level;
   const wires = named(pass, path).map(({ input }) => input.wire);
@@ -64,8 +69,8 @@ export function inputsMissed(
       const limit = { ...(min && { min: min.volts }), ...(max && { max: max.volts }) };
       // A typed minimum above the supply leaves no voltage inside.
       const isEmpty = min && max && min.volts > max.volts;
-      const { open, searched, isNear } =
-        (!isEmpty && openInLimit?.(path + name, wires[i], limit)) || {};
+      const { open, searched } =
+        (!isEmpty && openInLimit?.(path + name, { wire: wires[i], volts, limit })) || {};
       const beyond = searched && !(min && max) ? { searched } : {};
       const parts = sumOf(pass, nodeId(wires[i]))?.parts;
       const data = {
@@ -81,10 +86,7 @@ export function inputsMissed(
       };
       const openBy =
         open?.kind === 'several-points'
-          ? {
-              ...open,
-              data: { ...open.data, pastLimit: { volts, limit, law, ...(isNear && { isNear }) } },
-            }
+          ? { ...open, data: { ...open.data, pastLimit: { volts, limit, law } } }
           : open;
       return [
         {

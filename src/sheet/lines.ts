@@ -292,7 +292,7 @@ export interface SizedFrom {
   /** The inputs of the design that it comes from, whose voltages the tool found there (foundInputs). */
   readonly inputs: readonly FoundInput[];
   /** What can give these inputs their voltages while the sizes stay. The first ones that determine them count. */
-  readonly givesInputs: readonly RequiredSides[];
+  readonly givesInputs: readonly GivesInput[];
   /** The transistors that keep their drain current, with the input at their gate, whose voltage follows from it. */
   readonly onInputs: readonly { readonly path: string; readonly wire: string }[];
   /** What the designer can change in the design that it comes from, to help at another point. */
@@ -317,6 +317,12 @@ export interface RequiredSides {
   readonly sheet: string;
   readonly left: string;
   readonly right: string;
+}
+
+/** What gives an input its voltage. */
+export interface GivesInput extends RequiredSides {
+  /** It can rise and fall again over the voltage, so that a second voltage gives the same. */
+  readonly canTurn?: true;
 }
 
 /** A node whose voltage something outside the circuit gives, and which the tool finds. */

@@ -247,6 +247,8 @@ export interface SolveContext extends Standing {
   /** The two ends each search read, by its param, kept so that a later search's proof can ask
    *  whether a param it reads has only one root (see proofOf). */
   readonly searchedEnds: Map<string, SearchedEnds>;
+  /** The searches ask only whether the error of the tables gives a solution, and prove nothing (allowedByError). */
+  readonly asksError?: true;
   /** The search inside the limit of each input whose voltage was then found outside. */
   readonly insideLimit: Map<string, InsideLimit>;
   /** What the last search of each param shows of its physical range, where something asked (partsIn). */
