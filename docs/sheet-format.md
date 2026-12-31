@@ -1328,6 +1328,16 @@ If the sheet has an operating range, the verdicts are those of the design point 
 
 Each sample has the verdict of the finished design with that number. A sample that misses by less than its [table error](#table-error) is therefore borderline. On the library sheets, this comparison takes about a quarter more time. Write `trial: true` to leave it out. Such a sample then reads non-compliant.
 
+`sampleReason(s, i)` says why the sample `i` fails or has no design:
+
+```js
+const { reason, lines } = sampleReason(s, 0);
+reason && lineText(reason); // 'No V(tail) balances the currents of in, inr, ld and ldr.'
+lines.map(lineText); // the numbers of this sample, and the hint
+```
+
+`reason` has no number, so samples next to each other can share it. It names the corner where only a corner fails. A sample that passes has no `reason`.
+
 A sweep does not say between which values the design passes. [The feasible range](#the-feasible-range-of-a-choice) gives that.
 
 A search can end at [several values](#several-values-that-meet-a-target), and to look for them takes time. So a sweep looks for them first at samples that are about a tenth of its range apart. Between two of these samples with one solution each, it calculates only the first one, and it looks for others where this one misses a target. If a second solution exists only between them, the sweep does not compare it where the first one passes or reads undetermined. It then does not show a second solution that the goal prefers.

@@ -1139,6 +1139,10 @@ export interface RangeEndReport {
   leavesPoint?: SheetResult['leavesPoint'];
 }
 
+/** Which end of each axis a corner takes: "low VDD, high CL". */
+export const rangeEndSides = (corner: RangePoint['corner']): string =>
+  corner.map((k) => `${k.end === 'lo' ? 'low' : 'high'} ${addressOf(k.param)}`).join(', ');
+
 /**
  * Every corner of the operating axes, named the way a reader is told it: the value of each axis param
  * there (`VDD = 1.62 V, CL = 4 pF`), and the end of each axis it takes only when one of those values is
@@ -1174,9 +1178,7 @@ export function rangeEndNames(
           : formatQuantity(value, params.get(param)?.unit);
       return `${addressOf(param)}${UNIT_SPACE}=${UNIT_SPACE}${is}`;
     });
-    const which = corner
-      .map((k) => `${k.end === 'lo' ? 'low' : 'high'} ${addressOf(k.param)}`)
-      .join(', ');
+    const which = rangeEndSides(corner);
     const known = values.every((v) => v !== undefined);
     return { name, values: quantities.join(', '), which, known };
   });
@@ -2381,6 +2383,9 @@ export interface SheetSweepCheck {
    *  range-end run's WORST hard-check margin, not a single authored check — consumers label it as
    *  a range end rather than parsing the trailing separator out of the id. */
   rangeEnd?: string;
+  /** That range end in words, present with `rangeEnd`: its values (rangeEndNames), or only its sides, such
+   *  as "low VG", where the sweep moves a value of it. */
+  endName?: string;
 }
 
 /**
@@ -2416,6 +2421,11 @@ export interface SheetSweep {
   outside: OutsideTable[][];
   /** Why each sample has no design to measure, parallel to `x`; null where it has one. */
   stops: (SampleStop | null)[];
+  /** Whether each sample has the voltages and sizes of a design, parallel to `x`. Without them, a part of the
+   *  circuit that does not wait for the missing value can still have its margins. */
+  designed: boolean[];
+  /** What each sample's verdict rests on (Verdict.failed), parallel to `x`. sampleReason puts it into words. */
+  failed: Verdict['failed'][];
   /** The hard checks that fail at each sample, by tree path, parallel to `x`. One that fails only at
    *  a range end is named `end@check` (RANGE_END_SEP). */
   failing: string[][];

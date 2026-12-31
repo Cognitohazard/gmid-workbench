@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { segmentHitsBox } from '../src/labelgeom';
 import {
   confirmImport,
@@ -489,7 +489,14 @@ test('viewer: a ticked table with no curve at the lengths that are on is named',
   await expect(note).toHaveText('! nmos_demo has no curve at the L values that are on.');
 });
 
-test('margin chart: lines styled by check kind, and the span the engine could not calculate is hatched', async ({
+/** The marks on a margin chart as they are drawn: the pattern, and its box in CSS pixels as left, top, right
+ *  and bottom. */
+const drawnMarks = async (
+  chart: Locator,
+): Promise<{ mark: string; box: [number, number, number, number] }[]> =>
+  JSON.parse((await chart.getAttribute('data-spans')) ?? '[]');
+
+test('margin chart: lines styled by check kind, and each part without a design is marked with its reason', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -498,7 +505,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   await loadTwinPair(page);
   const title = 'OTA over a wide input range';
   const ota = libraryFile('otas/five-transistor-ota', title, ({ design }) => {
-    design.metadata = { sweeps: { CM_dc: { min: 0.45, max: 1.45 } } };
+    design.metadata = { sweeps: { CM_dc: { min: 0.45, max: 1.75 } } };
   });
   await loadSheetFile(page, ota);
   await addSheet(page, title);
@@ -567,40 +574,58 @@ test('margin chart: lines styled by check kind, and the span the engine could no
     /border-top: 1\.5px solid var\(--ink\)/,
   );
 
-  // On the coarse demo pair, two spans of the sweep are not calculated, and both are hatched. The upper
-  // one reaches the end of the range. Below the lower one, the tool proves that no V(tail) puts every
-  // transistor in its region, so that part has a verdict and no hatch. No value between them passes, so
-  // the range under the chart names the requirement that fails, and a sentence gives the reason of the hatch.
+  // On the coarse demo pair, no V(tail) puts every transistor in its region at a low and at a high input, so
+  // these parts are non-compliant. No line shows it, so dots mark them. Beside them the tool found no value,
+  // which proves nothing, so these parts have the hatch.
   const chart = sp.locator('.pchart');
-  await expect(chart).toHaveAttribute('data-uncalculated', /^650m–\S+ \S+–1\.45$/);
+  await expect(chart).toHaveAttribute(
+    'data-marks',
+    /^dots 450m–\S+, hatch \S+, hatch \S+, dots \S+–1\.75$/,
+  );
   await expect(sp.locator('[data-sweep-range-of="CM_dc"] [role="img"]')).toHaveAccessibleName(
     'input CM, none found, offset',
   );
-  const hatch = sp.locator('[data-uncalculated-note]');
-  await expect(hatch).toContainText(
-    /^The chart is hatched from 650\smV to \S+\sm?V and from \S+\sV to 1\.45\sV, because no value was found for V\(tail\)\./,
-  );
-  // "why" opens the text of the search that failed at one value there, with the table that ends it.
-  const why = hatch.locator('[data-stop-why]').first();
-  await why.locator('summary').click();
-  await expect(why).toContainText(/This is the reason at input CM\s=\s675\smV\./);
-  // The subscript of V_DS has no underscore in the text of the page.
-  await expect(why).toContainText(/VDS of tail below 0\.3\sV, the start of its table\./);
-  await expect(why).toContainText('there is no solution for V(tail).');
+  // The dots fill the part below the pass line, and the hatch the whole height.
+  const boxes = await drawnMarks(chart);
+  const heights = (mark: string) =>
+    boxes.filter((m) => m.mark === mark).map(({ box }) => box[3] - box[1]);
+  expect(Math.max(...heights('dots'))).toBeLessThan(0.6 * Math.min(...heights('hatch')));
+
+  // Each marked part has a row in the order of the axis, or one for each reason.
+  const rows = sp.locator('[data-marked-parts] [data-part]');
+  const marks = await rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-part')));
+  expect(marks.filter((m, i) => m !== marks[i - 1])).toEqual(['dots', 'hatch', 'dots']);
+  await expect(rows.first()).toContainText('non-compliant');
+  await expect(rows.first()).toContainText(/450 to \S+\smV/);
+  await expect(rows.first()).toContainText(/tail is out of saturation at every V\(tail\)/);
+  const open = sp.locator('[data-part="hatch"]').first();
+  await expect(open).toContainText('not calculated');
+  await expect(open).toContainText('No value was found for V(tail).');
+  // "why" opens the numbers at the value beside the nearest design, with the table that ends the search.
+  await open.locator('[data-stop-why] summary').click();
+  await expect(open).toContainText(/At 840\smV: VDS of in below 0\.3\sV, the start of its table\./);
+  await expect(open).toContainText('there is no solution for V(tail).');
 
   // One named result plotted instead of the margins: a single requirement-style line in s1,
-  // and the same span hatched.
+  // and the same parts marked.
   const plot = sp.locator('[data-plot]');
   const name = await plot.locator('option').nth(1).getAttribute('value');
   await plot.selectOption(name!);
   await expect(sp.locator('[data-plot-curve]')).toHaveAttribute('data-plot-curve', name!);
   await expect(key.locator('.kitem')).toHaveCount(1);
   await expect(key.locator('.kitem i')).toHaveAttribute('style', /2px solid var\(--s1\)/);
-  await expect(chart).toHaveAttribute('data-uncalculated', /–1\.45$/);
+  await expect(chart).toHaveAttribute(
+    'data-marks',
+    /^dots 450m–\S+, hatch \S+, hatch \S+, dots \S+–1\.75$/,
+  );
+  // The dots then have the whole height, as the hatch has.
+  await expect
+    .poll(async () => new Set((await drawnMarks(chart)).map(({ box }) => box[3] - box[1])).size)
+    .toBe(1);
   expect(errors).toEqual([]);
 });
 
-test('margin chart: a sweep the engine calculates throughout has no hatched span', async ({
+test('margin chart: a sweep the engine calculates throughout has no marked part', async ({
   page,
 }) => {
   await page.goto('/');
@@ -612,8 +637,130 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   await pickSweep(sp, 'gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(sp.locator('[data-sweep-range-of] [data-range]')).toHaveText(/^[\d.]+ to [\d.]+$/);
-  await expect(sp.locator('.pchart')).toHaveAttribute('data-uncalculated', '');
-  await expect(sp.locator('[data-uncalculated-note]')).toHaveCount(0);
+  await expect(sp.locator('.pchart')).toHaveAttribute('data-marks', '');
+  await expect(sp.locator('[data-marked-parts]')).toHaveCount(0);
+});
+
+test('margin chart: two parts whose rows start at the same value both show', async ({ page }) => {
+  await page.goto('/');
+  await loadTwinPair(page);
+  const title = 'OTA from the last value that fails';
+  const ota = libraryFile('otas/five-transistor-ota', title, ({ design }) => {
+    design.metadata = { sweeps: { CM_dc: { min: 0.665, max: 1.2 } } };
+  });
+  await loadSheetFile(page, ota);
+  await addSheet(page, title);
+  const sp = page.locator('.grid .panel').last();
+  await sheetTab(sp, 'sweep');
+  await pickSweep(sp, 'CM_dc');
+  // Only the first value is non-compliant. The next one is not calculated, and its hatch starts at the first one.
+  await expect(sp.locator('.pchart')).toHaveAttribute(
+    'data-marks',
+    /^dots 665m–665m, hatch 665m–\S+$/,
+  );
+  await expect(sp.locator('[data-marked-parts] [data-part]')).toHaveCount(2);
+});
+
+/** A source follower with an ideal current source at its output, and a diode apart from it that has its own
+ *  requirement. An input below the V_GS of M1 leaves the source less than 0 V, so no operating point exists. */
+const follower = (sweeps: object, input: object = {}, more: object[] = []) => ({
+  formatVersion: 3,
+  title: 'follower',
+  metadata: { sweeps },
+  params: [
+    { name: 'VDD', owner: 'spec', value: 1.2, unit: 'V' },
+    { name: 'VG', label: 'input', owner: 'spec', value: 0.8, unit: 'V', ...input },
+    { name: 'IB', owner: 'spec', value: 1e-5, unit: 'A' },
+    { name: 'gm_id_M1', owner: 'choice', value: 12, unit: '1/V', range: { min: 5, max: 20 } },
+    ...more,
+  ],
+  ports: ['vdd', 'g'],
+  imposed: { vdd: 'VDD', g: 'VG' },
+  transistors: [
+    { name: 'M1', type: 'n', d: 'vdd', g: 'g', s: 'x', b: 'gnd', L: 5e-7, gm_id: 'gm_id_M1' },
+    { name: 'M2', type: 'n', d: 'y', g: 'y', s: 'gnd', b: 'gnd', L: 5e-7, gm_id: 10 },
+  ],
+  elements: [
+    { name: 'IB', kind: 'I', between: ['x', 'gnd'], value: 'IB' },
+    { name: 'IB2', kind: 'I', between: ['vdd', 'y'], value: 'IB' },
+  ],
+  equations: [
+    { name: 'gain', expr: 'M1.gm/(M1.gm + M1.gds)' },
+    { name: 'own', expr: 'M2.gm/M2.gds' },
+  ],
+  checks: [
+    { id: 'gain-spec', label: 'gain', kind: 'critical', lhs: 'gain', op: '>=', rhs: 0.8 },
+    { id: 'own-spec', label: 'gain of M2', kind: 'critical', lhs: 'own', op: '>=', rhs: 20 },
+  ],
+});
+
+test('margin chart: a proof at one value of the sweep has a mark that shows, and a line that goes on runs across it', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.gmid');
+  await confirmImport(page);
+  // V_GS of M1 is 567 mV, so of the 41 values from 0.56 V to 0.96 V only the first one has no operating point.
+  await loadSheetFile(page, follower({ VG: { min: 0.56, max: 0.96 } }));
+  const sp = page.locator('.grid .panel').last();
+  await sheetTab(sp, 'sweep');
+  await pickSweep(sp, 'VG');
+  const chart = sp.locator('.pchart');
+  await expect(chart).toHaveAttribute('data-marks', 'cross 560m–560m');
+  const [mark, ...others] = await drawnMarks(chart);
+  expect(others).toEqual([]);
+  expect(mark.mark).toBe('cross');
+  expect(mark.box[2] - mark.box[0]).toBe(6);
+  const row = sp.locator('[data-part="cross"]');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('no operating point');
+  await expect(row).toContainText(/560\smV/);
+  await expect(row).toContainText(
+    'No V(x) gives M1 the VGS that it needs with at least 0 V across IB.',
+  );
+  await row.locator('summary').click();
+  await expect(row).toContainText(/VGS of M1 560\smV\s\/\s567\smV/);
+
+  // M2 has its own bias, so its requirement has a margin there too, and its line starts at the first value.
+  await expect(sp.locator('.kitem[data-check="own-spec"]')).toBeVisible();
+  const colored = await chart.locator('canvas').evaluate((c: HTMLCanvasElement, x) => {
+    const probe = document.createElement('i');
+    probe.style.color = 'var(--s2)';
+    document.body.append(probe);
+    const want = getComputedStyle(probe).color.match(/\d+/g)!.slice(0, 3).map(Number);
+    probe.remove();
+    const scale = c.width / c.clientWidth;
+    const { data } = c.getContext('2d')!.getImageData(Math.round(x * scale), 0, 1, c.height);
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4)
+      if (want.every((v, k) => Math.abs(data[i + k] - v) < 12)) n++;
+    return n;
+  }, mark.box[0] + 4);
+  expect(colored).toBeGreaterThan(0);
+});
+
+test('margin chart: a design that fails only at a corner has dots, and its row names the corner', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.gmid');
+  await confirmImport(page);
+  await loadSheetFile(
+    page,
+    follower({}, { value: 1.1, operatingRange: { min: 'VG_lo', max: 'VG_hi' } }, [
+      { name: 'VG_lo', owner: 'spec', value: 0.6, unit: 'V' },
+      { name: 'VG_hi', owner: 'spec', value: 1.2, unit: 'V' },
+    ]),
+  );
+  const sp = page.locator('.grid .panel').last();
+  await sheetTab(sp, 'sweep');
+  await pickSweep(sp, 'M1.gm_id');
+  await sp.locator('[data-sweep-range]').check();
+  await expect(sp.locator('.pchart')).toHaveAttribute('data-marks', /^dots 5–\S+$/);
+  const row = sp.locator('[data-marked-parts] [data-part]');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('non-compliant');
+  await expect(row).toContainText(/No operating point at VG\s=\s600\smV\./);
 });
 
 for (const scheme of ['light', 'dark'] as const) {

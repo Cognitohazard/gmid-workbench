@@ -111,11 +111,22 @@ export interface ChartData {
   };
 }
 
+/** A part of the plot behind the lines, with a mark over it. */
 export interface ChartSpan {
   lo: number;
   hi: number;
-  label?: string;
+  /** Lines one way, lines both ways, or dots in the fail colour. */
+  mark: 'hatch' | 'cross' | 'dots';
+  /** The y that the mark goes down from. Without it, the mark covers the whole height. */
+  top?: number;
+  label: string;
 }
+
+/** The least width of a mark, for a part with one sample (CSS px). */
+const MIN_MARK = 6;
+/** The marks that are drawn as 45° lines: how far apart the lines are, and how wide each is (CSS px). */
+const HATCH = { gap: 6, width: 2 };
+const CROSS = { gap: 8, width: 1, alpha: 0.45 };
 
 export interface CursorInfo {
   /** X value under the pointer. */
@@ -1261,60 +1272,109 @@ export class ChartAdapter {
     return `${v < 0 ? '−' : '+'}${n}${unit}`;
   }
 
-  /** Each span hatched at 45° in the rule colour, with its label at the top where it fits. */
+  /** The mark of each span, behind the lines, with its label where it fits. A test reads the marks from the
+   *  chart's element. */
   private drawSpans(self: uPlot): void {
+    this.el.dataset.spans = '';
     if (!this.spans.length) return;
     const { ctx, bbox } = self;
     const sx = self.scales.x;
     if (sx.min == null || sx.max == null) return;
     const dpr = devicePixelRatio;
+    const right = bbox.left + bbox.width;
+    const bottom = bbox.top + bbox.height;
+    const paths = this.drawnPaths(self);
+    const drawn: { mark: string; box: number[]; label?: 'top' | 'bottom' }[] = [];
     ctx.save();
     for (const sp of this.spans) {
-      const lo = Math.max(sp.lo, sx.min);
-      const hi = Math.min(sp.hi, sx.max);
-      if (!(hi > lo)) continue;
-      const x0 = self.valToPos(lo, 'x', true);
-      const x1 = self.valToPos(hi, 'x', true);
-      const left = Math.min(x0, x1);
-      const w = Math.abs(x1 - x0);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(left, bbox.top, w, bbox.height);
-      ctx.clip();
-      ctx.strokeStyle = this.tok.rule;
-      ctx.lineWidth = 2 * dpr;
-      const step = 6 * Math.SQRT2 * dpr; // 6 px between the 45° lines
-      ctx.beginPath();
-      for (let d = -bbox.height; d < w + bbox.height; d += step) {
-        ctx.moveTo(left + d, bbox.top + bbox.height);
-        ctx.lineTo(left + d + bbox.height, bbox.top);
-      }
-      ctx.stroke();
-      ctx.restore();
-      if (sp.label) {
-        ctx.font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
-        const tw = ctx.measureText(sp.label).width;
-        if (tw + 8 * dpr <= w) {
-          // A ground-coloured plate under the words, so the hatch does not run through them.
-          const cx = left + w / 2;
-          const ty = bbox.top + 6 * dpr;
-          const th = END_LABEL_FONT_PX * dpr * 1.3;
-          ctx.fillStyle = this.tok.bg;
-          ctx.fillRect(cx - tw / 2 - 3 * dpr, ty, tw + 6 * dpr, th);
-          this.reserved.push({
-            x0: cx - tw / 2 - 3 * dpr,
-            x1: cx + tw / 2 + 3 * dpr,
-            y0: ty,
-            y1: ty + th,
-          });
-          ctx.fillStyle = this.tok.muted;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          ctx.fillText(sp.label, cx, ty + 1.5 * dpr);
-        }
-      }
+      if (sp.hi < sx.min || sp.lo > sx.max) continue;
+      const [a, b] = [Math.max(sp.lo, sx.min), Math.min(sp.hi, sx.max)]
+        .map((v) => self.valToPos(v, 'x', true))
+        .sort((p, q) => p - q);
+      const w = Math.min(bbox.width, Math.max(b - a, MIN_MARK * dpr));
+      const left = Math.min(right - w, Math.max(bbox.left, (a + b - w) / 2));
+      const top = sp.top === undefined ? bbox.top : self.valToPos(sp.top, 'y', true);
+      if (sp.mark === 'dots')
+        drawDots(ctx, left, top, w, bottom - top, this.tok.fail, 4 * dpr, 1.5 * dpr);
+      else this.drawHatch(ctx, { left, top, w, h: bottom - top }, sp.mark === 'cross');
+      const label = this.drawSpanLabel(ctx, sp.label, { left, w, top: bbox.top, bottom }, paths);
+      drawn.push({
+        mark: sp.mark,
+        box: [left, top, left + w, bottom].map((v) => Math.round(v / dpr)),
+        ...(label ? { label } : {}),
+      });
     }
     ctx.restore();
+    this.el.dataset.spans = JSON.stringify(drawn);
+  }
+
+  /** Lines at 45° over a box, one way or both ways. */
+  private drawHatch(
+    ctx: CanvasRenderingContext2D,
+    { left, top, w, h }: { left: number; top: number; w: number; h: number },
+    isCross: boolean,
+  ): void {
+    const dpr = devicePixelRatio;
+    const { gap, width } = isCross ? CROSS : HATCH;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, w, h);
+    ctx.clip();
+    ctx.strokeStyle = isCross ? this.tok.muted : this.tok.rule;
+    if (isCross) ctx.globalAlpha = CROSS.alpha;
+    ctx.lineWidth = width * dpr;
+    ctx.beginPath();
+    const pitch = gap * Math.SQRT2 * dpr;
+    // The lines of a cross-hatch meet in the middle of the box, so a narrow one shows whole crosses too.
+    const first = isCross ? (w - h) / 2 - Math.ceil((w + h) / 2 / pitch) * pitch : -h;
+    for (let d = first; d < w + h; d += pitch) {
+      ctx.moveTo(left + d, top + h);
+      ctx.lineTo(left + d + h, top);
+      if (!isCross) continue;
+      ctx.moveTo(left + d, top);
+      ctx.lineTo(left + d + h, top + h);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** The words of a mark at the top of the plot, or at its bottom where a line runs through that place. A mark that
+   *  is too narrow for them, or that has lines in both places, has none. */
+  private drawSpanLabel(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    { left, w, top, bottom }: { left: number; w: number; top: number; bottom: number },
+    paths: ReturnType<ChartAdapter['drawnPaths']>,
+  ): 'top' | 'bottom' | undefined {
+    const dpr = devicePixelRatio;
+    ctx.font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
+    const tw = ctx.measureText(text).width;
+    if (tw + 8 * dpr > w) return undefined;
+    const cx = left + w / 2;
+    const th = END_LABEL_FONT_PX * dpr * 1.3;
+    const boxAt = (y0: number): LabelBox => ({
+      x0: cx - tw / 2 - 3 * dpr,
+      x1: cx + tw / 2 + 3 * dpr,
+      y0,
+      y1: y0 + th,
+    });
+    const place = (
+      [
+        ['top', boxAt(top + 6 * dpr)],
+        ['bottom', boxAt(bottom - 6 * dpr - th)],
+      ] as const
+    ).find(([, box]) => !paths.some((p) => pathHitsBox(p, box)));
+    if (!place) return undefined;
+    const [side, box] = place;
+    // A ground-coloured plate under the words, so the mark does not run through them.
+    ctx.fillStyle = this.tok.bg;
+    ctx.fillRect(box.x0, box.y0, box.x1 - box.x0, th);
+    this.reserved.push(box);
+    ctx.fillStyle = this.tok.muted;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(text, cx, box.y0 + 1.5 * dpr);
+    return side;
   }
 
   /** Each line's marker about every MARKER_SPACING px along x, hollow on the ground, in the line's
