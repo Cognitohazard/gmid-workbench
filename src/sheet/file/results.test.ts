@@ -36,12 +36,12 @@ const withBias = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileShe
     ...over,
   });
 
-/** The sheet where the tool finds the length of M1 for a gain. */
+/** The sheet where the tool finds the length of M1, 0.5 µm, for a gain. */
 const foundLength = (): FileSheet => {
   const { params } = amplifier() as { params: { name: string }[] };
   return amplifier({
     params: params.map((p) => (p.name === 'L_in' ? { ...p, value: 'find' } : p)),
-    required: { A0: 20 },
+    required: { A0: 20.4 },
   });
 };
 

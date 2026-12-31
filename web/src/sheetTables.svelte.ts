@@ -10,6 +10,7 @@ import {
   isFingerProblem,
   lengthsBetween,
   namesOnTable,
+  targetsBetweenLengths,
   typedOutside,
   unloadedDevice,
   unresolvedDevice,
@@ -23,7 +24,8 @@ import type { Calculation } from './calculationHost.svelte';
 import { closedIn } from './designresults';
 import { bindingModelName, describeBinding, shownAt, type Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
-import { heldNodes, isTypedStill, type Known } from './filerows';
+import { isTypedStill, type Known } from './filerows';
+import { heldNodes } from './heldnodes';
 import { exportTable, type ExportTable } from './netlistrows';
 import { andWords } from './words';
 
@@ -185,6 +187,7 @@ export function sheetTables(o: {
       return table && namesOnTable(table);
     },
     outside: toCorrect,
+    unmet: homeRun?.result && targetsBetweenLengths(homeRun.result),
     held: homeRun?.result && heldNodes(homeRun.result),
     directions: homeRun?.result && directionNotes(shownSheet, homeRun.result),
     lengths: primary && { lengths: betweenLengths, keys, conditionName: condText },

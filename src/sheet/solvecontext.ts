@@ -346,6 +346,29 @@ export function agreesAt(pass: Pass, u: Pick<Unknown, 'id'>, tolRel: number): bo
   return Math.abs(lhs - rhs) <= tolRel * largestIn(pass, u);
 }
 
+/**
+ * How far apart the two sides of a relation can be at a length that a table stores, where nothing is left to adjust: the
+ * part `tolRel` of the largest thing in it. A gate voltage that follows from a current moves far less than that current,
+ * by gm/ID, so its two sides can be as far apart as changes the current by `tolRel`. Undefined where the transistor has
+ * no gm/ID.
+ */
+export function toleranceAtLength(
+  pass: Pass,
+  u: Pick<Unknown, 'id'>,
+  tolRel: number,
+): number | undefined {
+  const law = pass.of.circuit.tree.lawOf(`p:${u.id}`);
+  if (law?.kind !== 'gate') return tolRel * largestIn(pass, u);
+  const gmId = pass.sized.get(law.part + PATH_SEP)?.quantities?.gm_id;
+  return gmId ? tolRel / Math.abs(gmId) : undefined;
+}
+
+/** Whether the two sides of a relation are as close as a stored length lets them be (toleranceAtLength). */
+export function agreesAtLength(pass: Pass, u: Pick<Unknown, 'id'>, tolRel: number): boolean {
+  const { lhs = NaN, rhs = NaN } = relationSides(pass, u);
+  return Math.abs(lhs - rhs) <= (toleranceAtLength(pass, u, tolRel) ?? NaN);
+}
+
 /** Whether the range of an unknown is a single value: the voltage of a node between two others at one voltage. */
 export const isOneValue = ({ lo, hi }: Pick<Unknown, 'lo' | 'hi'>): boolean => lo === hi;
 

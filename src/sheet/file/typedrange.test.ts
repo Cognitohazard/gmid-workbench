@@ -133,7 +133,7 @@ const loaded = (P1: number, m1: object = {}): FileSheet => ({
 
 describe('the typed range of a quantity of a transistor', () => {
   // The gate is above each source of the circuit, so only the gm/ID of the table limits it. The table has
-  // gm/IDs on both sides of 8 and 16, and lengths on both sides of 0.6 µm.
+  // gm/IDs on both sides of 8 and 16, and 0.5 µm is one of its lengths.
   const amplifier = (name: string, unit: string, range: object, over: object): FileSheet => ({
     formatVersion: 3,
     title: 'one transistor',
@@ -176,13 +176,13 @@ describe('the typed range of a quantity of a transistor', () => {
   });
 
   it.each([
-    [{ min: 1.5e-6 }, /^L1 600\snm\s\/\s1\.5\s.m, the start of its range\.$/],
-    [{ min: 1.5e-6, max: 2e-6 }, /^L1 600\snm\s\/\s1\.5\s.m, the start of its range\.$/],
-    [{ min: 3e-6, max: 5e-6 }, /^L1 600\snm\s\/\s3\s.m, the start of its range\.$/],
+    [{ min: 1.5e-6 }, /^L1 500\snm\s\/\s1\.5\s.m, the start of its range\.$/],
+    [{ min: 1.5e-6, max: 2e-6 }, /^L1 500\snm\s\/\s1\.5\s.m, the start of its range\.$/],
+    [{ min: 3e-6, max: 5e-6 }, /^L1 500\snm\s\/\s3\s.m, the start of its range\.$/],
   ])('of a length goes on across the table where %j holds no solution', (range, text) => {
-    const res = run(amplifier('L1', 'm', range, { required: { 'L1*L1': 3.6e-13 } }));
+    const res = run(amplifier('L1', 'm', range, { required: { 'L1*L1': 2.5e-13 } }));
     expect(res.verdict?.verdict).toBe('non-compliant');
-    expect(res.values.L1).toBeCloseTo(6e-7, 12);
+    expect(res.values.L1).toBe(5e-7);
     expect(reason(res)[0]).toMatch(text);
   });
 

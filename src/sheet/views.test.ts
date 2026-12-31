@@ -359,7 +359,7 @@ describe('the device-property view on a composed sheet', () => {
             },
           ],
           equations: [{ name: 'a0', expr: 'M1.gm/M1.gds' }],
-          required: { a0: 40 },
+          required: { a0: 37.2 },
         },
       ),
     );

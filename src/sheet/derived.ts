@@ -7,8 +7,13 @@ import { setOf, withoutSet, type Cause, type NoSolutionRead } from './states';
 import type { NoSolutionWhy, SolveFailure } from './types';
 
 /** How a search that found no solution ended, in the words of the record (NoSolutionWhy). */
-const becauseOf = (d: NoSolutionRead): NoSolutionWhy =>
-  d.ended.kind === 'sign' ? 'no-crossing' : d.ended.kind === 'step' ? 'step' : 'undetermined';
+const BECAUSE: Record<NoSolutionRead['ended']['kind'], NoSolutionWhy> = {
+  sign: 'no-crossing',
+  step: 'step',
+  'between-lengths': 'between-lengths',
+  flat: 'undetermined',
+};
+const becauseOf = (d: NoSolutionRead): NoSolutionWhy => BECAUSE[d.ended.kind];
 
 /** A failed search as the engine carries it: its record, and the cause it was derived from, side by
  *  side, so a reader of the cause never looks it up from the record. */

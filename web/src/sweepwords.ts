@@ -3,11 +3,11 @@
 // a single run does.
 import {
   UNIT_SPACE,
+  capitalized,
   gapGroups,
   lengthText,
   lineText,
   stopLines,
-  upperFirst,
   type ConditionSweep,
   type Line,
   type SampleStop,
@@ -66,7 +66,7 @@ const textLine = (text: string): Line => [{ kind: 'text', text }];
 /** The text that opens with a sentence's "why": the one of its item, less the line that repeats the
  *  sentence's reason. A sentence about several samples first names the one that the text describes. */
 export const whyLines = (s: Sentence): readonly Line[] => {
-  const said = s.clause && `${lineText(upperFirst(s.clause))}.`;
+  const said = s.clause && `${lineText(capitalized(s.clause))}.`;
   const lines = s.stop ? stopLines(s.stop).filter((l) => lineText(l) !== said) : [];
   return s.at && lines.length ? [textLine(`This is the reason at ${s.at}.`), ...lines] : lines;
 };
