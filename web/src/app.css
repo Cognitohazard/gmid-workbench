@@ -575,8 +575,8 @@ math mtd {
 math .cases mtd + mtd {
   padding-left: 1em;
 }
-/* A name that opens the list of what adds up to it. */
-.eqn .opens {
+/* A name that opens the list of what adds up to it, and the ± of a tolerance. */
+.opens {
   padding: 0;
   font: inherit;
   color: inherit;
@@ -586,7 +586,7 @@ math .cases mtd + mtd {
   text-underline-offset: 0.2em;
   cursor: pointer;
 }
-.eqn .opens[aria-expanded='true'] {
+.opens[aria-expanded='true'] {
   background: var(--accent-tint);
 }
 /* Text that is no expression, as typed. */

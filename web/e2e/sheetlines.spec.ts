@@ -288,22 +288,25 @@ test('a requirement says which way its limit goes, and headroom has only a lower
   await expect(line).toHaveValue('');
   await expect(limit('headroom of M0')).toHaveValue('50 m');
 
-  // The sign opens the text, with the cursor in it.
-  await page.getByRole('button', { name: 'change gain' }).click();
+  // The list of the sign opens the text, with the cursor in it.
+  const editLine = page.getByRole('option', { name: 'edit the line' });
+  await page.getByRole('button', { name: 'sign of gain: at least' }).click();
+  await editLine.click();
   const text = field(page, 'requirement on gain');
   await expect(text).toBeFocused();
   await expect(text).toHaveValue('gain >= 40 dB');
   await text.fill('gain <= 60 dB');
   await text.press('Enter');
-  const sign = page.getByRole('button', { name: 'change gain' });
+  const sign = page.getByRole('button', { name: 'sign of gain: at most' });
   await expect(sign).toBeFocused();
-  await expect(sign).toHaveText('≤');
+  await expect(sign).toContainText('≤');
   await expect(limit('gain')).toHaveValue('60');
 
   // Its name leads to the line that gives it, and an empty text removes it.
   await requirements(page).getByRole('button', { name: 'gain', exact: true }).click();
   await expect(field(page, 'equation of gain')).toBeFocused();
   await sign.click();
+  await editLine.click();
   await text.fill('');
   await text.press('Enter');
   await expect(limit('gain')).toHaveCount(0);
@@ -389,7 +392,7 @@ for (const width of [1280, 400])
     await page.goto('/e2e/example/');
     const row = (name: string): Locator =>
       requirements(page).locator('.requirement', {
-        has: page.getByRole('button', { name: `change ${name}` }),
+        has: page.getByTitle(`change ${name}`, { exact: true }),
       });
     // T0 holds at the design point and fails elsewhere, so the row shows the point where it fails.
     await expect(row('T0').getByRole('img', { name: 'not met' })).toBeVisible();

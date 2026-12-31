@@ -11,6 +11,7 @@ import {
   apartText,
   checkMarginText,
   differenceText,
+  limitWithin,
   marginText,
   meantLength,
   millivoltText,
@@ -23,7 +24,9 @@ import {
 } from './quantity';
 
 export {
+  acceptedTexts,
   checkMarginText,
+  limitWithin,
   marginText,
   millivoltText,
   quantityText,
@@ -31,6 +34,7 @@ export {
   residualText,
   sharePercentText,
   shortNumber,
+  toleranceText,
   withinTexts,
   type WithinError,
 } from './quantity';
@@ -96,6 +100,7 @@ import {
   type OutsideTableData,
   type SetOutside,
 } from './outsidetable';
+import { QUANTITY_WORDS, quantityWords, type QuantityWords } from './quantitywords';
 import type {
   CannotEvaluateData,
   CurrentTurn,
@@ -553,44 +558,6 @@ export function notSupportedLine(v: Verdict): Line | undefined {
 /** An unknown as a reader reads it. */
 export const unknownName = (d: Pick<SearchData, 'path' | 'unknown'>): Line =>
   inBlock(d.unknown, d.path, { kind: 'search', path: d.path, name: d.unknown });
-
-interface QuantityWords {
-  readonly one: string;
-  readonly many: string;
-  readonly unit?: string;
-  readonly symbol?: string;
-}
-
-/** The plain words and the unit for each quantity a table is read at or a device is sized by:
- *  one table, so a sentence can say "a length of 5 µm" and "the table holds lengths". The reasons of
- *  a sheet file have the symbol, where it differs from the words. */
-const QUANTITY_WORDS: Record<string, QuantityWords> = {
-  vgs: { one: 'gate-source voltage', many: 'gate-source voltages', unit: 'V', symbol: 'V_GS' },
-  vds: { one: 'drain-source voltage', many: 'drain-source voltages', unit: 'V', symbol: 'V_DS' },
-  vsb: { one: 'source-body voltage', many: 'source-body voltages', unit: 'V', symbol: 'V_SB' },
-  l: { one: 'length', many: 'lengths', unit: 'm', symbol: 'L' },
-  W: { one: 'width', many: 'widths', unit: 'm', symbol: 'W' },
-  id: { one: 'drain current', many: 'drain currents', unit: 'A', symbol: 'I_D' },
-  gm: { one: 'transconductance', many: 'transconductances', unit: 'S', symbol: 'gm' },
-  gm_id: { one: 'gm/ID', many: 'values of gm/ID', symbol: 'gm/ID' },
-  vstar: { one: 'V*', many: 'values of V*', unit: 'V' },
-};
-const quantityWords = (q: string): QuantityWords =>
-  QUANTITY_WORDS[q] ?? {
-    ...{ one: q, many: `values of ${q}`, unit: namespaceUnit(q) },
-    ...(SYMBOLS.has(q) ? { symbol: SYMBOLS.get(q) } : {}),
-  };
-/** The symbols of the quantities that have no plain words. */
-const SYMBOLS: ReadonlyMap<string, string> = new Map([
-  // A capacitance or a charge, such as C_gd.
-  ...BASE_QUANTITIES.filter(({ unit }) => unit === 'F' || unit === 'C').map(
-    ({ key }) => [key, `${key[0].toUpperCase()}_${key.slice(1)}`] as const,
-  ),
-  ['id_w', 'I_D/W'],
-  ['gm_gds', 'gm/gds'],
-  ['ft', 'f_T'],
-  ['ro', 'r_o'],
-]);
 
 /** The device quantities a table holds or the namespace derives, by key. */
 const DEVICE_KEYS = new Set([...BASE_QUANTITIES, ...DERIVED_QUANTITIES].map((q) => q.key));
@@ -2750,13 +2717,6 @@ function fieldLine(
   const key = nm(f.key ?? '');
   switch (f.problem) {
     case 'not-a-number':
-      if (entry === 'tolerance') {
-        if (!has) return undefined;
-        // A number below zero: what it is, and what a tolerance must be. Anything else: not a number.
-        return typeof f.value === 'number' && Number.isFinite(f.value)
-          ? t`The tolerance of check ${n} is ${quantityText(f.value)}${UNIT_SPACE}%, and a tolerance must be zero or more.`
-          : t`The engine cannot read the tolerance of check ${n}, because its value ${v} is not a number.`;
-      }
       if (entry === 'param')
         return has
           ? t`The engine cannot read ${n}, because its ${PARAM_FIELD[f.name] ?? f.name} ${v} is not a number.`
@@ -2829,8 +2789,6 @@ function entryLine(entry: NonNullable<NotReadData['entry']>, where: string): Lin
       return t`The entry of ${n} is not well formed.`;
     case 'check':
       return t`The entry of check ${n} is not well formed.`;
-    case 'tolerance':
-      return t`The tolerance of check ${n} is not a number of zero or more.`;
     case 'device':
       return t`The entry of ${partName(where)} is not well formed.`;
     case 'block':
@@ -4132,7 +4090,8 @@ const REQUIRES: Record<CheckOp, string> = {
 function marginLine(d: FailsData): Line[] {
   const { tableError } = d;
   if (tableError && isBorderline(d)) return [withinLine({ ...d, limit: d.rhs, tableError })];
-  return Math.abs(d.rhs) > 0 ? [t`The margin is ${checkMarginText(d)}.`] : [];
+  if (!(Math.abs(d.rhs) > 0)) return [];
+  return [t`${d.above === undefined ? 'The margin' : 'It'} is ${checkMarginText(d)}.`];
 }
 
 /** A margin that is smaller than its table error, and that error. */
@@ -4140,9 +4099,11 @@ function withinLine({
   tableError,
   ...of
 }: Omit<Parameters<typeof withinTexts>[0], 'error'> & { readonly tableError: MarginError }): Line {
-  const { margin, error } = withinTexts({ ...of, error: tableError });
+  const { margin, error, past } = withinTexts({ ...of, error: tableError });
   const isPart = tableError.gaps?.some((g) => g.why === 'no-result');
-  return t`The margin is ${margin}, and its table error is ${isPart ? 'at least ' : ''}${error}.`;
+  const by =
+    past === undefined ? `The margin is ${margin}` : `It is ${margin}, ${past} its tolerance`;
+  return t`${by}, and its table error is ${isPart ? 'at least ' : ''}${error}.`;
 }
 
 /** Whether a requirement that fails misses by less than the error of the table. */
@@ -4206,7 +4167,7 @@ export function briefOf(
   return {
     name: itemName(ref),
     value: written(d.lhs, 'value'),
-    limit: written(d.rhs, 'limit'),
+    limit: limitWithin(written(d.rhs, 'limit'), d.tolPct),
     difference: differenceText(d),
     required: { sign: SIGNS[d.text.op], isAdvisory: !d.hard },
     ...(d.at ? { at: [placeBeside(d.at)] } : {}),
@@ -4320,7 +4281,7 @@ function failedLines(d: FailsData, ref?: ItemRef): Line[] {
   const left = isName(d.text.lhs) ? nameText(d.text.lhs) : t`the left side of ${check}`;
   return [
     t`${check} ${failsClause(d)}.`,
-    t`${left} is ${quantityText(d.lhs, d.unit)}, and ${check} requires ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}.`,
+    t`${left} is ${quantityText(d.lhs, d.unit)}, and ${check} requires ${requires(d.text.op)} ${limitWithin(quantityText(d.rhs, d.unit), d.tolPct)}.`,
     ...marginLine(d),
   ];
 }
@@ -4777,8 +4738,6 @@ function notReadFix(d: NotReadData): Line | undefined {
       default:
         return undefined;
     }
-  if (d.entry === 'tolerance' && f.problem === 'not-a-number')
-    return t`Give check ${n} a tolerance of zero or more.`;
   if (d.entry === 'param' && f.problem === 'not-a-number')
     return t`Give ${n} a number as its ${PARAM_FIELD[f.name] ?? f.name}.`;
   if (d.entry === 'block' && f.key !== undefined && f.problem === 'unknown-name')

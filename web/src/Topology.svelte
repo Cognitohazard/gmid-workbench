@@ -10,6 +10,7 @@
   import type { FileHost } from './fileHost.svelte';
   import FileMessage from './FileMessage.svelte';
   import { htmlPlain } from './labels';
+  import Tolerance from './Tolerance.svelte';
   import type { TopologyHost } from './topologyHost.svelte';
   import type { ChoiceRow } from './topologyrows';
   import UndoButton from './UndoButton.svelte';
@@ -77,7 +78,12 @@
         <span class="name">{@html row.nameHtml}</span>
         <span class="u">{row.op}</span>
         {@render field(row.field)}
-        <span class="u">{row.field.unit}</span>
+        <span class="u"
+          >{`${row.field.unit} `}{#if row.tolerance?.list}<Tolerance
+              list={row.tolerance.list}
+              text={row.tolerance.list.totalHtml}
+            />{/if}</span
+        >
         {@render under(row.field)}
       </div>
     {:else}

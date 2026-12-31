@@ -19,6 +19,7 @@
     messageId,
     size = 'full',
     hint,
+    whyOff,
     onType,
     offersNow,
     onPick,
@@ -36,6 +37,8 @@
     size?: 'full' | 'short';
     /** What an empty field that is not left to set means, in grey inside it. */
     hint?: string;
+    /** Why nothing can be typed in it. */
+    whyOff?: string;
     /** Takes the typed text, or gives the reason why it can't be there. */
     onType: (text: string) => string | undefined;
     /** Works out what can be done about the empty field. */
@@ -141,7 +144,8 @@
     aria-label={htmlPlain(view.labelHtml)}
     data-field={view.id}
     placeholder={hint}
-    title={found?.title ?? text}
+    disabled={whyOff !== undefined}
+    title={whyOff ?? found?.title ?? text}
     bind:this={input}
     onchange={() => void accept()}
     oninput={closeList}
@@ -184,6 +188,10 @@
   /* The tool gives this value, so the field reads as a result. */
   .find {
     color: var(--muted);
+    background: var(--sunk);
+    border-color: transparent;
+  }
+  input:disabled {
     background: var(--sunk);
     border-color: transparent;
   }

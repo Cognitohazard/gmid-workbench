@@ -313,8 +313,9 @@ export const CHECK_OPS: ReadonlySet<string> = new Set<CheckOp>(['>=', '<=', '=='
 
 /**
  * A named comparison the design must satisfy. `lhs`/`rhs` are expression strings
- * (structured — the comparison itself is never parsed out of a string). `tolPct`
- * applies only to '=='; `justification` is an advisory note for a relaxed advisory check.
+ * (structured — the comparison itself is never parsed out of a string). `tolPct` applies only to '==': how far the
+ * left side can be from the right one, in percent of the right one, and TOL_PCT_DEFAULT where none is stated.
+ * `justification` is an advisory note for a relaxed advisory check.
  */
 export interface SheetCheck {
   id: string;
@@ -1213,11 +1214,15 @@ export interface CheckResult {
    *  consumer that must treat '==' differently (its margin has a CUSP at agreement, so a
    *  central derivative across it is meaningless) needs the operator, not a rendering of it. */
   op: CheckOp;
+  /** The tolerance of a '==' (SheetCheck.tolPct). */
+  tolPct?: number;
   text: string; // human-readable "lhs op rhs"
   lhsValue: number;
   rhsValue: number;
   margin: number;
   marginPct: number;
+  /** For '==', how far the left side is above the right one (CheckMargin.above). */
+  above?: number;
   /**
    * The margin BEFORE the near-zero snap (see MARGIN_SNAP_REL) — the honest signed distance,
    * whatever its size. `margin` deliberately reads 0 on a check parked on its own boundary so a
@@ -1331,9 +1336,13 @@ export interface VoltageFrom {
 
 /** The margin of a check as text reads it: relative to its limit, and, for a check that compares
  *  the headroom of a transistor (`region`, `transistor`) or the voltage across a source (`currentSource`),
- *  also the margin in volts. */
+ *  also the margin in volts. For '==', it also has how far the left side is above its limit, as a part of the limit and
+ *  negative below it. A reader wants that, because the margin does not say the direction. The tolerance, in percent,
+ *  stands beside it. */
 export interface CheckMargin {
   marginPct: number;
+  above?: number;
+  tolPct?: number;
   margin?: number;
   region?: Region;
   transistor?: string;
@@ -1352,6 +1361,7 @@ export interface NamedMargin extends CheckMargin {
 /** The margin of an outcome as text reads it. */
 export const marginOf = (c: CheckMargin): CheckMargin => ({
   marginPct: c.marginPct,
+  ...(c.above !== undefined ? { above: c.above, tolPct: c.tolPct } : {}),
   ...(c.region ? { region: c.region } : {}),
   ...(c.transistor !== undefined ? { transistor: c.transistor } : {}),
   ...(c.currentSource !== undefined ? { currentSource: c.currentSource } : {}),

@@ -51,6 +51,13 @@ export const FLICKER_SLOPE_DEFAULT = 1;
  */
 export const MARGIN_SNAP_REL = 1e-5;
 
+/** How far apart the two sides of a statement can be where nothing is left to adjust, as a part of the larger one. This is
+ *  so in a circuit with fixed sizes, and at a length that a table stores. */
+export const REACHED = 1e-3;
+
+/** The tolerance of a requirement with `==` that states none, in percent of its limit. */
+export const TOL_PCT_DEFAULT: number = REACHED * 100;
+
 /** Named constants available to every expression (pi, k, q, T, eps, UT, gamma). */
 export const CONSTANTS: Readonly<Record<string, number>> = {
   ...PHYS,

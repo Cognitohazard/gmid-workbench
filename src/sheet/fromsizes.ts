@@ -9,7 +9,7 @@ import { missedRegion } from './checks';
 import type { FlatElement } from './flat';
 import type { Circuit } from './circuit';
 import { heldBy, isOfCircuit } from './required';
-import { REACHED } from './report';
+import { REACHED } from '../constants';
 import type { Range } from './span';
 import { statedCircuit } from './statedcircuit';
 import { noSolutionCause, type HeldValue, type NoPointDirection, type SearchData } from './states';

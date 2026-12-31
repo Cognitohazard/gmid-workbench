@@ -98,6 +98,54 @@ describe('a requirement that fails', () => {
     expect([1.001, 2].map(verdict)).toEqual(['non-compliant', 'non-compliant']);
   });
 
+  /** The limit of a `==` that the current misses by `part` of the error, `side` 1 above it and -1 below it. */
+  const missedBy = (part: number, side: 1 | -1, tolPct = 0.1): number =>
+    (id - side * part * error) / (1 + (side * tolPct) / 100);
+
+  it.each([
+    ['without a tolerance', undefined],
+    ['with ± 1 %', 1],
+    ['with an exact match', 0],
+  ])('has the same edge above and below the limit of a ==, %s', (_, tolPct) => {
+    const verdict = (part: number, side: 1 | -1): string | undefined =>
+      run(device([atMost(missedBy(part, side, tolPct), { op: '==', tolPct })])).verdict?.verdict;
+    for (const side of [1, -1] as const) {
+      expect([0.05, 0.95, 0.999].map((part) => verdict(part, side))).toEqual(
+        Array.from({ length: 3 }, () => 'borderline'),
+      );
+      expect([1.001, 1.05].map((part) => verdict(part, side))).toEqual([
+        'non-compliant',
+        'non-compliant',
+      ]);
+    }
+  });
+
+  it('says how far the value is from the limit of a ==, and how far outside its tolerance', () => {
+    const limit = missedBy(0.5, 1, 1);
+    const above = ((id - limit) / limit) * 100;
+    const lines = reason(run(device([atMost(limit, { op: '==', tolPct: 1 })])));
+    expect(lines[1]).toMatch(
+      /^I is [\d.]+ µA, and I_max requires a value equal to [\d.]+ µA ± 1 %\.$/,
+    );
+    expect(lines[2]).toMatch(
+      /^It is [\d.]+ % above, [\d.]+ % outside its tolerance, and its table error is [\d.]+ %\.$/,
+    );
+    expect(parseFloat(lines[2].slice(6))).toBeCloseTo(above, 0);
+    const below = reason(run(device([atMost(missedBy(3, -1), { op: '==' })])));
+    expect(below[2]).toMatch(/^It is [\d.]+ % below\.$/);
+  });
+
+  it('judges a == with zero by the error of the table alone', () => {
+    const missed = (part: number): SheetResult =>
+      run(device([atMost(0, { lhs: `I - ${id - part * error}`, op: '==', tolPct: 1 })]));
+    for (const side of [1, -1]) {
+      expect(missed(side * 0.95).verdict?.verdict).toBe('borderline');
+      expect(missed(side * 1.05).verdict?.verdict).toBe('non-compliant');
+    }
+    expect(reason(missed(0.5))[2]).toMatch(/^The margin is /);
+    expect(reason(missed(3))[2]).toBe(undefined);
+  });
+
   it('says by how much, and what to simulate', () => {
     const r = run(device([atMost(id - 0.5 * error)]));
     const lines = reason(r);

@@ -9,7 +9,7 @@ import { runSheet } from '../index';
 import { table, wholeFile } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import type { SheetResult } from '../types';
-import { requireAtLeast } from './change';
+import { requireInstead } from './change';
 import { amplifier } from './file.fixtures';
 import type { FileParam, FileSheet } from './form';
 import { readSheet } from './read';
@@ -300,10 +300,12 @@ describe('an exact target with an open length', () => {
     const [target, ...others] = targetsBetweenLengths(result);
     expect([target, others]).toEqual([{ name: 'A0', value: 24, text: '24' }, []]);
 
-    const change = requireAtLeast({ sheet, design }, target.name);
+    const change = requireInstead({ sheet, design }, target.name, '>=');
     const { lines: after } =
       'pair' in change ? readSheet(change.pair.sheet, change.pair.design) : {};
     const { verdict, values } = run(withFindResult(after!, search(after!)));
+    const most = requireInstead({ sheet, design }, target.name, '<=');
+    expect('pair' in most && most.pair.design.requirements).toEqual({ A0_max: 24 });
     expect(verdict!.verdict).toBe('compliant');
     expect(values.L_in).toBe(1e-6);
   });
@@ -320,7 +322,7 @@ describe('an exact target with an open length', () => {
     const result = run(readSheet(sheet, design).lines!);
     const [reason] = verdictReason(result.verdict!, result.items).map(lineText);
     expect(reason).toBe("A found L comes in steps, so A0 can't be exactly 24.");
-    const change = requireAtLeast({ sheet, design }, targetsBetweenLengths(result)[0].name);
+    const change = requireInstead({ sheet, design }, targetsBetweenLengths(result)[0].name, '>=');
     expect('pair' in change && change.pair.sheet).toMatchObject({
       params: expect.arrayContaining([expect.objectContaining({ name: 'A_t' })]) as unknown,
       checks: [{ kind: 'critical', lhs: 'A0', op: '>=', rhs: 'A_t' }],

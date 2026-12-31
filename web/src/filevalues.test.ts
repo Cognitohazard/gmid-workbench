@@ -625,7 +625,7 @@ describe('a sheet file with something missing', () => {
     ['gm/gds of M1', { gm_gds: 'A_t' }, {}, 'gm/gds'],
     ['Av', {}, { Av: 60 }, 'Av'],
   ])(
-    'offers "at least" for a number that no stored length gives exactly: %s',
+    'offers "at least" and "at most" for a number that no stored length gives exactly: %s',
     (at, sizes, required, name) => {
       const stage = {
         formatVersion: 3,
@@ -646,13 +646,20 @@ describe('a sheet file with something missing', () => {
       const { html, fixes } = rows.messages.get(rows.toCorrect[0].to)!;
       expect([html, ...fixes.map((f) => f.html)].map(htmlPlain)).toEqual([
         `A found L comes in steps, so ${name} can't be exactly 60.`,
-        'require at least 60',
+        'at least 60',
+        'at most 60',
       ]);
-      const change = fixes[0].change();
-      const { sheet, design } = 'pair' in change ? change.pair : counted.pair;
-      const after = shown({ sheet, design });
-      expect(after.rows.toCorrect).toEqual([]);
-      expect(after.rows.requirements.map((r) => r.field.text)).toEqual(['60']);
+      const [least, most] = fixes.map(({ change }) => {
+        const next = change();
+        const { sheet, design } = 'pair' in next ? next.pair : counted.pair;
+        return shown({ sheet, design });
+      });
+      expect([...least.rows.toCorrect, ...most.rows.toCorrect]).toEqual([]);
+      const said = ({ rows: { requirements } }: typeof least) =>
+        requirements.map((r) => [htmlPlain(r.nameHtml), r.op, r.field.text]);
+      const nameOf = name === 'Av' ? 'Av' : 'gm/gds,M1';
+      expect(said(least)).toEqual([[nameOf, '≥', '60']]);
+      expect(said(most)).toEqual([[nameOf, '≤', '60']]);
     },
   );
 

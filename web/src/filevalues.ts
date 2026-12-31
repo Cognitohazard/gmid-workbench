@@ -69,7 +69,6 @@ import {
   type MissedValue,
   type RequirementPoint,
   type RequirementResult,
-  type RequirementRow,
   type ShownValue,
 } from './filerows';
 import { asTool, escapeHtml, nameHtml, nameParts, qLabel } from './labels';
@@ -84,6 +83,7 @@ import {
   type PointVoltages,
   type RangeMiss,
 } from './outsidevoltages';
+import type { RequirementRow } from './requirementrows';
 import type { NumberFor, ValueFor } from './sheetnames';
 import {
   calculatedList,

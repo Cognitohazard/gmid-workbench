@@ -7,7 +7,7 @@ import { numbersOf } from '../../grid';
 import type { DeviceTable } from '../../types';
 import { lineText, nearProofLine, noPointLine, runSheet, textOf, verdictReason } from '..';
 import { nearestInLimit } from '../../corners/limithint';
-import { rangeMissOf } from '../tableerror';
+import { failsOf, rangeMissOf } from '../tableerror';
 import { shifted, shiftsOf } from '../tableshift';
 import type { InputVoltage, SheetResult } from '../types';
 import { wired } from './circuits.fixtures';
@@ -460,18 +460,20 @@ describe('an input that misses its limit by less than the error of the table', (
   });
 
   describe('where a typed width gives several voltages for one gm/gds', () => {
+    const foldedAt = (lengths: number[]) =>
+      groupDevices([
+        {
+          ...foldedDemo(0.3, {
+            lengths,
+            vds: { min: 0, max: 1.8, step: 0.1 },
+            vsb: { min: 0, max: 1, step: 0.1 },
+          }),
+          id: { device: 'folded', condition: { corner: 'tt', temp: 27 } },
+        },
+      ])[0];
     /** Over V_GS, this gm/gds falls to 67.1 at 0.3 V and rises to 82.3 at 0.38 V. The error of the table there is up to
      *  4.0 and up to 5.0. */
-    const folded = groupDevices([
-      {
-        ...foldedDemo(0.3, {
-          lengths: [1.8e-7, 4e-7, 4.6e-7, 5.4e-7, 6e-7, 8e-7],
-          vds: { min: 0, max: 1.8, step: 0.1 },
-          vsb: { min: 0, max: 1, step: 0.1 },
-        }),
-        id: { device: 'folded', condition: { corner: 'tt', temp: 27 } },
-      },
-    ])[0];
+    const folded = foldedAt([1.8e-7, 4e-7, 4.6e-7, 5.4e-7, 6e-7, 8e-7]);
 
     it.each([
       ['its lowest value', 64, 'borderline', { min: 0, max: 0.5 }],
@@ -509,6 +511,38 @@ describe('an input that misses its limit by less than the error of the table', (
       } as Partial<FileSheet>;
       expect(verdictAt(gm_gds, range, inBlock)).toBe(verdict);
       expect(verdictAt(gm_gds, range, (sheet) => ({ ...inBlock(sheet), ...above }))).toBe(verdict);
+    });
+
+    it('counts the whole error, also where a shift of the table takes gm/gds past the typed number', () => {
+      const device = foldedAt([1.8e-7, 3.5e-7, 8e-7]);
+      const resultOf = (sheet: Partial<FileSheet>, sizes: Sizes = {}): SheetResult => {
+        const lines = linesOfFile({
+          ...{ formatVersion: 3, title: 'folded', supplies: [], ...sheet },
+          transistors: [placed('M1', 'd in s gnd', { W: 1e-5, ...sizes })],
+        } as FileSheet);
+        return runConditions(lines, device, device.keys, () => device)[0].result!;
+      };
+      const typed = resultOf(
+        {
+          params: [{ ...V_in, range: { min: 0.42, max: 1.8 } }],
+          imposed: { d: 1, s: 0.1, in: 'V_in' },
+        },
+        { gm_gds: 101 },
+      );
+      const [{ cause }] = typed.verdict!.failed;
+      const near = cause.kind === 'several-points' ? cause.data.pastLimit?.near : undefined;
+      if (!near?.tableError) throw new Error('no voltage inside');
+      // gm/gds is 82.3 at this voltage. The largest shift takes it to 119.9.
+      expect(near.margin).toBeCloseTo(82.3 - 101, 1);
+      expect(near.tableError.error).toBeCloseTo(37.6, 1);
+      // A requirement with one limit has the same error there.
+      const limited = resultOf({
+        imposed: { d: 1, s: 0.1, in: near.volts },
+        checks: [{ id: 'ratio', kind: 'critical', lhs: 'M1.gm_gds', op: '>=', rhs: 101 }],
+      });
+      expect(limited.verdict?.verdict).toBe('borderline');
+      const { tableError } = failsOf(limited.items!.find(failsOf)!)!;
+      expect(near.tableError.error).toBeCloseTo(tableError!.error, 9);
     });
 
     const V_in = { name: 'V_in', owner: 'choice', value: 'find', unit: 'V' } as const;

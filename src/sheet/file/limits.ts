@@ -6,9 +6,9 @@
 import { at, entryOf, listOf, readsOf } from './entries';
 import { RATIO, fieldAt, isRatioIn, resultsOf, unitsIn } from './fields';
 import type { FileParam } from './form';
-import { inDesign, inSheet, isNamedAfter, named, statedAt, withParam, type Pair } from './pair';
+import { inDesign, inSheet, named, statedAt, withParam, type Pair } from './pair';
 import { rescaled } from './scale';
-import type { Refused, UnitOf } from './typed';
+import { isNamedAfter, type Refused, type UnitOf } from './typed';
 
 /**
  * The pair after a change, with each typed limit on the scale of its result, or why a limit has no number

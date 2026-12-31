@@ -474,6 +474,7 @@ export function checkCalculated(
   check: CheckResult,
 ): CheckResult['calculated'] {
   const { op, lhsValue, rhsValue, margin, marginPct, region, transistor, currentSource } = check;
+  const { tolPct = 0 } = check;
   if (!Number.isFinite(margin)) return undefined;
   const as = (value: number, unit: string, equation: string, parts: CalculatedPart[]) => ({
     margin: { name: 'margin', unit, value, kind: 'margin', equation, parts } as const,
@@ -500,8 +501,7 @@ export function checkCalculated(
   if (voltsOf(check) !== undefined) return { ...own, ...as(margin, 'V', difference, parts) };
   const size = rhsValue < 0 ? `abs(${b})` : b;
   if (op !== '==') return { ...own, ...as(marginPct, '1', `(${difference})/${size}`, parts) };
-  const { checks } = pass.of.circuit.levels.get(path)!.place;
-  const tolerance = (checks.find((c) => c.id === check.id)?.tolPct ?? 0) / 100;
+  const tolerance = tolPct / 100;
   return {
     ...own,
     ...as(marginPct, '1', `tolerance - abs(${difference})/${size}`, [

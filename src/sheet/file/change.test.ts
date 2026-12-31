@@ -13,6 +13,7 @@ import {
   setBothWays,
   setKey,
   setNumbers,
+  setSign,
   setTable,
   swapEnds,
   takeExample,
@@ -796,6 +797,82 @@ describe('a line', () => {
     expect(filled(out).checks).toMatchObject([{ kind: 'none', rhs: 45 }]);
     expect(made(typeValue(out, rhs, '45'))).toEqual(first);
     expect(limits(made(typeRequirement(out, 'T0 <= 60', ['checks', 0])))).toEqual({ T0_max: 60 });
+  });
+
+  describe('with =', () => {
+    const T0_equal = { ...T0_min, id: 'T0_equal', op: '==' } as const;
+    const row = ['checks', 0];
+    const ofDesign = ({ design }: Pair) => design.requirements;
+
+    it('is a requirement, and the design has its tolerance', () => {
+      const exact = made(typeRequirement(p, 'T0 = 45'));
+      expect(exact).toEqual(
+        pair({ equations: [T0], checks: [T0_equal] }, { requirements: { T0_equal: 45 } }),
+      );
+      const within = made(typeRequirement(exact, 'T0 = 45 ± 1 %', row));
+      expect(within.sheet).toEqual(exact.sheet);
+      expect(ofDesign(within)).toEqual({ T0_equal: { limit: 45, tolPct: 1 } });
+      expect(made(typeRequirement(p, 'T0 = 45 +- 1 %'))).toEqual(within);
+      // The line says everything, so one without a tolerance takes it away.
+      expect(made(typeRequirement(within, 'T0 = 45', row))).toEqual(exact);
+      const open = made(typeRequirement(p, 'T0 = 2*A ± 2 %'));
+      expect([open.sheet.checks![0].rhs, ofDesign(open)]).toEqual([
+        '2*A',
+        { T0_equal: { tolPct: 2 } },
+      ]);
+    });
+
+    it('takes the tolerance in its own field', () => {
+      const exact = made(typeRequirement(p, 'T0 = 45'));
+      const at = [...row, 'tolPct'];
+      const within = made(typeValue(exact, at, '1'));
+      expect(ofDesign(within)).toEqual({ T0_equal: { limit: 45, tolPct: 1 } });
+      expect(made(typeValue(exact, at, '1 %'))).toEqual(within);
+      expect(made(typeValue(within, at, ''))).toEqual(exact);
+      expect(refused(typeValue(within, at, '10 mV'))).toMatch(/^± takes a percentage\. Write one/);
+      // The tolerance of the sheet is that of each design that has none.
+      const ofSheet = saying(within, { checks: [{ ...T0_equal, tolPct: 3 }] });
+      expect(filled(ofSheet).checks).toMatchObject([{ tolPct: 1 }]);
+      expect(filled(made(typeValue(ofSheet, at, ''))).checks).toMatchObject([{ tolPct: 3 }]);
+    });
+
+    it('gets another sign, and keeps its limit, its kind and its label', () => {
+      const typed = made(typeRequirement(p, 'T0 = 45.123456789 ± 1 %'));
+      const labelled = made(setKey(typed, [...row, 'label'], 'loop gain'));
+      const advisory = made(setKey(labelled, [...row, 'kind'], 'advisory'));
+      const least = made(setSign(advisory, row, '>='));
+      expect(least).toEqual(
+        pair(
+          { equations: [T0], checks: [{ ...T0_min, label: 'loop gain' }] },
+          { requirements: { T0_min: { limit: 45.123456789, kind: 'advisory' } } },
+        ),
+      );
+      const most = made(setSign(least, row, '<='));
+      expect(ofDesign(most)).toEqual({ T0_max: { limit: 45.123456789, kind: 'advisory' } });
+      expect(made(setSign(most, row, '<='))).toEqual(most);
+      // A name that the designer gave stays, and so does the limit of the sheet.
+      const own = pair({ equations: [T0], checks: [{ ...T0_min, id: 'loop', rhs: '2*A' }] });
+      expect(made(setSign(own, row, '==')).sheet.checks).toEqual([
+        { ...T0_equal, id: 'loop', rhs: '2*A' },
+      ]);
+      const second = made(typeRequirement(made(typeRequirement(p, 'T0 >= 1')), 'T0 <= 9'));
+      expect(ofDesign(made(setSign(second, ['checks', 1], '>=')))).toEqual({
+        T0_min: 1,
+        T0_min_2: 9,
+      });
+      expect(refused(setSign(p, row, '<='))).toBe('This entry is no longer in the sheet.');
+    });
+
+    it('gives the name of its limit in the sheet the new sign too', () => {
+      const T0_target = { name: 'T0_min', owner: 'spec', label: 'target' } as const;
+      const named = pair(
+        { params: [T0_target], equations: [T0], checks: [{ ...T0_min, rhs: 'T0_min' }] },
+        { values: { T0_min: 45 } },
+      );
+      const most = made(setSign(named, row, '<='));
+      expect(most.sheet.checks).toMatchObject([{ id: 'T0_max', op: '<=', rhs: 'T0_max' }]);
+      expect(most.design.values).toEqual({ T0_max: 45 });
+    });
   });
 
   it('says why a line is no requirement', () => {

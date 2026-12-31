@@ -9,7 +9,7 @@
 import { nodeVoltageName } from '../expr';
 import { isAlwaysNegative } from '../smallsignal/leaves';
 import type { Shift } from '../read';
-import { sidesOf } from './checks';
+import { marginChange, sidesOf, type Compares } from './checks';
 import { conductancesOf } from './foundpoint';
 import { answered, evaluatePartly, type HeldDesign, type Tables } from './held';
 import type { HeldNodes, MovedNode } from './loose';
@@ -132,7 +132,18 @@ export interface PointNumbers {
 }
 
 /** What is compared of a check. */
-type Sides = Pick<CheckResult, 'id' | 'text' | 'op' | 'lhsValue' | 'rhsValue' | 'rawMargin'>;
+type Sides = Compares & Pick<CheckResult, 'id' | 'text'>;
+
+type CheckSide = keyof CheckTableError;
+
+/** How much a side of a check, or its margin, changes between two calculations. NaN where one of them doesn't have the
+ *  check. */
+function changeOf(side: CheckSide, from?: Sides, to?: Sides): number {
+  if (!from || !to) return NaN;
+  if (side === 'margin') return marginChange(from, to);
+  const key = `${side}Value` as const;
+  return to[key] - from[key];
+}
 
 /** The numbers of a result, with those of the typed values `typed`. */
 function numbersIn(res: SheetResult, typed: readonly Item[]): PointNumbers {
@@ -172,7 +183,7 @@ function typedIn(res: SheetResult, i: Item): Sides {
   const [l, r] = [numberAt(res, path, text.lhs), numberAt(res, path, text.rhs)];
   const [lhsValue, rhsValue] = [Number.isNaN(l) ? lhs : l, Number.isNaN(r) ? rhs : r];
   const said = { text: `${text.lhs} ${text.op} ${text.rhs}`, op: text.op };
-  return { id: i.name, ...said, lhsValue, rhsValue, rawMargin: lhsValue - rhsValue };
+  return { id: i.name, ...said, lhsValue, rhsValue };
 }
 
 /** The key of an item among the checks, the ranges and the values of PointTableErrors. */
@@ -335,8 +346,7 @@ function besideRequired(design: HeldDesign, { set, items = [] }: PointRun): Besi
   const all = isPart ? [own, marginsOf(further[0])] : [own];
   /** How far a margin can be from the one at the end, and undefined where that is not known. */
   const errorOf = (key: string): TableError | undefined => {
-    const margin = atEnd.get(key)?.rawMargin ?? NaN;
-    const changes = inside.map((of) => Math.abs((of.get(key)?.rawMargin ?? NaN) - margin));
+    const changes = inside.map((of) => Math.abs(changeOf('margin', atEnd.get(key), of.get(key))));
     const errors = all.flatMap((of) => of[key]?.margin ?? []);
     if (errors.length < all.length || !changes.every(Number.isFinite)) return undefined;
     const most = largest(errors);
@@ -360,7 +370,8 @@ function besideRequired(design: HeldDesign, { set, items = [] }: PointRun): Besi
     const key = checkKey(i);
     const error = errorOf(key);
     if (!error) return [];
-    const apart = Math.abs(failsOf(i)!.margin - atEnd.get(key)!.rawMargin);
+    const [end, { lhs: lhsValue, rhs: rhsValue }] = [atEnd.get(key)!, failsOf(i)!];
+    const apart = Math.abs(changeOf('margin', { ...end, lhsValue, rhsValue }, end));
     return [[key, { ...error, error: error.error + apart }]];
   });
   return { nearest: value, inputs, fails, errors: Object.fromEntries(errors) };
@@ -430,18 +441,18 @@ function errorsOf(design: HeldDesign, point: PointRun, ofMisses = false): PointT
   const checkError = ([key, c]: [string, Sides]): [string, CheckTableError] => {
     const [path, isWide] = [key.slice(0, -c.id.length - 1), compared.checks.has(key)];
     const [lhs, rhs] = sidesOf(c).map((side) => compared.sides.has(sideName(path, side)));
-    const of = (field: 'lhsValue' | 'rhsValue' | 'rawMargin', wide: boolean, scale: number) =>
+    const of = (side: CheckSide, wide: boolean, scale: number) =>
       error(wide, scale, (n) => {
         const moved = n.checks.get(key);
-        return moved && moved[field] - c[field];
+        return moved && changeOf(side, c, moved);
       });
     const [l, r] = [Math.abs(c.lhsValue), Math.abs(c.rhsValue)];
     return [
       key,
       {
-        lhs: of('lhsValue', lhs, l),
-        rhs: of('rhsValue', rhs, r),
-        margin: of('rawMargin', isWide, Math.max(l, r)),
+        lhs: of('lhs', lhs, l),
+        rhs: of('rhs', rhs, r),
+        margin: of('margin', isWide, Math.max(l, r)),
       },
     ];
   };
@@ -709,7 +720,7 @@ const NO_ANSWER = noErrors('no-answer');
 
 /** One number of a point, by its name in PointTableErrors. */
 export type TableErrorOf =
-  { readonly value: string } | { readonly check: string; readonly side: 'lhs' | 'rhs' | 'margin' };
+  { readonly value: string } | { readonly check: string; readonly side: CheckSide };
 
 /** The error of one number of a point. */
 export const errorOf = ({ values, checks }: PointTableErrors, of: TableErrorOf): TableError =>
@@ -725,14 +736,13 @@ export function changeWith(
 ): (devices: readonly string[]) => number {
   const { stored, solve } = solvedAt(design, point);
   const typed = typedAt(point, numbersIn(stored, []));
-  const read = (res: SheetResult): number => {
-    const { values, checks } = numbersIn(res, typed);
-    if ('value' in of) return values.get(of.value) ?? NaN;
-    const c = checks.get(of.check);
-    return c ? { lhs: c.lhsValue, rhs: c.rhsValue, margin: c.rawMargin }[of.side] : NaN;
+  const from = numbersIn(stored, typed);
+  const changeTo = (res: SheetResult): number => {
+    const to = numbersIn(res, typed);
+    if ('check' in of) return changeOf(of.side, from.checks.get(of.check), to.checks.get(of.check));
+    return (to.values.get(of.value) ?? NaN) - (from.values.get(of.value) ?? NaN);
   };
-  const from = read(stored);
-  return (devices) => read(solve(withShift(devices, shift))) - from;
+  return (devices) => changeTo(solve(withShift(devices, shift)));
 }
 
 /** Where most of the error of a miss comes from: undefined where its error is 0. */

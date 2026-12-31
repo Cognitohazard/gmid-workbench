@@ -19,6 +19,8 @@
     detailHtml?: string;
     /** Whether a line separates it from the entry before it. */
     isApart?: boolean;
+    /** Whether it does something, and is no value to pick. */
+    isAction?: boolean;
     /** The name of the group that starts with it. */
     group?: string;
   }
@@ -35,6 +37,8 @@
     isInHead = false,
     hasFilter = false,
     isLink = false,
+    name,
+    id,
     onPick,
   }: {
     value: string;
@@ -59,6 +63,10 @@
     hasFilter?: boolean;
     /** Whether the closed list is only words, as `+ quantity` is. The open one is as wide as its place. */
     isLink?: boolean;
+    /** What the list is about, for a list of signs, whose symbols say little to a screen reader. */
+    name?: string;
+    /** The id that a link to the closed list has (`data-field`). */
+    id?: string;
     onPick: (v: string) => void; // receives an option value, or '__custom__' for the escape hatch
   } = $props();
 
@@ -178,6 +186,7 @@
   class:wide={isWide}
   class:inline={isLink}
   class:head={isInHead}
+  class:signs={name !== undefined}
   bind:this={root}
   data-value={value}
   onfocusout={(e) => {
@@ -191,6 +200,8 @@
     class="qtrigger"
     class:link={isLink}
     {title}
+    aria-label={name}
+    data-field={id}
     aria-haspopup="listbox"
     aria-expanded={open}
     bind:this={trigger}
@@ -209,7 +220,13 @@
     {#if !isLink}<span class="qcar" aria-hidden="true">▾</span>{/if}
   </button>
   {#if open}
-    <ul class="qmenu" role="listbox" aria-label={heading} bind:this={menu} onkeydown={onKey}>
+    <ul
+      class="qmenu"
+      role="listbox"
+      aria-label={heading ?? name}
+      bind:this={menu}
+      onkeydown={onKey}
+    >
       {#if heading && !isWide && !isInHead}<li class="qhead" role="presentation">{heading}</li>{/if}
       {#if hasFilter}<li class="qfilter" role="presentation">
           <input
@@ -242,7 +259,7 @@
             <span class="qsym">{@html o.nameHtml ?? qLabel(o.value)}</span>
             {#if o.unavailableHtml}<span class="qwhy">{@html o.unavailableHtml}</span>
             {:else if o.detailHtml}<span class="qdetail">{@html o.detailHtml}</span>
-            {:else if o.meaning}<span class="qmeaning">{o.meaning}</span>
+            {:else if o.meaning}<span class="qmeaning" class:action={o.isAction}>{o.meaning}</span>
             {:else if o.formula}<span class="qeq">= {@html equationHtml(o.formula)}</span>{/if}
           </button>
         </li>
@@ -362,6 +379,15 @@
   .qopt .qmeaning {
     font-weight: 400;
     color: var(--muted);
+  }
+  .signs .qmenu .qsym {
+    min-width: 1rem;
+  }
+  .signs .qmeaning {
+    color: inherit;
+  }
+  .qopt .qmeaning.action {
+    color: var(--accent);
   }
   .qopt .qwhy {
     color: var(--muted);

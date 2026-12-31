@@ -116,6 +116,8 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 
 **A value that was not found has no number.** A script reads `undefined` for it and for everything that depends on it. A requirement that reads it is `na`. The items of the result say what each one waits for.
 
+**A requirement with `==` has a tolerance of 0.1 % where the file states no `tolPct`.** The two sides had to agree to 0.001 % before, so a design that missed such a requirement can now meet it. State a `tolPct` for another tolerance.
+
 **A transistor outside its table is not sized.** `outside` in its `sizing` lists each record as `{ device, quantity, asked, held }`. `outsideIn` collects these records from a result.
 
 **Read a transistor in `transistors`.** A result and the report of each block list their transistors there, and `blocks` has only blocks. [A transistor in the result](sheet-format.md#a-transistor-in-the-result) describes an entry.

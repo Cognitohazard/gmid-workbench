@@ -153,6 +153,34 @@ describe('numbers in finding text', () => {
     expect(checkMarginText({ marginPct: 0.7, margin: 0.111 })).toBe('+70\u00a0%');
   });
 
+  it('writes how far the value of an equality is from its limit, with the direction', () => {
+    const text = (above: number): string =>
+      checkMarginText({ marginPct: 0.7, margin: 0.111, above }).replaceAll('\u00a0', ' ');
+    expect([0.27, -0.03, 0.0004, -1.5, 1e-9, 0].map(text)).toEqual([
+      ...['27 % above', '3 % below', '0.04 % above', '150 % below', '0 %', '0 %'],
+    ]);
+    // Against a limit of zero there is no percentage.
+    expect(text(1e30)).toBe('—');
+  });
+
+  it('writes a miss of an equality as more than its tolerance, and what holds as no more', () => {
+    const text = (pct: number, tolPct: number): string =>
+      checkMarginText({
+        marginPct: (tolPct - Math.abs(pct)) / 100,
+        ...{ above: pct / 100, tolPct },
+      }).replaceAll('\u00a0', ' ');
+    expect([
+      ...[text(1.0302, 1), text(-0.12, 0.1), text(0.1004, 0.1), text(100.3, 100)],
+      ...[text(3.2, 1), text(27.4, 0.1)],
+    ]).toEqual([
+      ...['1.03 % above', '0.12 % below', '0.1004 % above', '100.3 % above'],
+      ...['3.2 % above', '27 % above'],
+    ]);
+    expect([text(0.996, 1), text(0.249, 0.24999), text(-0.4, 1)]).toEqual([
+      ...['1 % above', '0.249 % above', '0.4 % below'],
+    ]);
+  });
+
   it('carries no raw float over every library sheet on both devices, at the design point and the range ends', () => {
     const hits: string[] = [];
     for (const { what, res } of RUNS) {

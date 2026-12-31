@@ -19,6 +19,7 @@ import {
   type NodesReport,
   type SheetBlockReport,
 } from '../sheet';
+import { limitMargins, nearerMargin, relativeTo, type LimitMargin } from '../sheet/checks';
 import { checkKey } from '../sheet/tableerror';
 import type { TableError } from '../sheet/tableshift';
 import type { RequirementRead } from './result';
@@ -27,8 +28,8 @@ import type { RequirementRead } from './result';
 export type Values = Readonly<Record<string, number>>;
 
 /** What a search is asked for, which says when a point passes. A `design` passes only where its verdict
- *  is compliant. A `length` is a value for the sheet and has no verdict. So an equality does
- *  not limit it, and a mistake that no requirement reads does not stop the search. */
+ *  is compliant. A `length` is a value for the sheet and has no verdict. So a mistake that no requirement
+ *  reads does not stop the search. */
 export type Searched = 'design' | 'length';
 
 /** What a point gives at one set of values: whether it has an answer, and the margin of every hard
@@ -52,6 +53,13 @@ export type DesignState = 'passes' | 'fails' | 'open';
 const passes = ({ answered, margins }: Reading): boolean =>
   answered && [...margins.values()].every((m) => m.marginPct >= 0);
 
+/** The margin of a requirement to one of its limits, as a part of its right side. The nearer limit has the margin of
+ *  the verdict, which is zero on the limit itself. */
+export const marginTo = (read: RequirementRead, limit?: LimitMargin['op']): number =>
+  limit === undefined || nearerMargin(read).op === limit
+    ? read.marginPct
+    : limitMargins(read).find((m) => m.op === limit)!.margin / relativeTo(read.rhsValue);
+
 /** The voltage of every node at one point, or undefined where the wiring does not give them all. */
 function nodesOf(report: {
   readonly nodes?: NodesReport;
@@ -67,12 +75,12 @@ function readingOf(got: ProbedPoint, atRangeEnd: boolean, of: Searched): Reading
   const margins = new Map<string, RequirementRead>();
   let answered = of === 'design' ? got.decided : got.answered;
   for (const [id, c] of got.checks) {
-    if (!isHardCheck(c.kind) || (of === 'length' && c.op === '==')) continue;
+    if (!isHardCheck(c.kind)) continue;
     if (c.status === 'na') answered = false;
     // The margin the verdict reads: one on its own limit is zero, and passes.
     else {
-      const { op, lhsValue, rhsValue } = c;
-      margins.set(id, { ...marginOf(c), op, lhsValue, rhsValue });
+      const { op, lhsValue, rhsValue, tolPct } = c;
+      margins.set(id, { ...marginOf(c), op, lhsValue, rhsValue, tolPct });
     }
   }
   const errors = (got.report?.items ?? []).flatMap((i): [string, TableError][] => {
@@ -116,12 +124,15 @@ export class Readings {
     private readonly of: Searched = 'design',
   ) {
     const all = probe.points.map((_, p) => p);
-    // A requirement by its key, or '' for having an answer: its least margin, and the point of it.
+    // A limit by the key of its requirement, or '' for having an answer: its least margin, and the point of it. The two
+    // limits of a `==` are the strictest at different points.
     const least = new Map<string, { margin: number; point: number }>();
     for (const point of all.length > 1 ? all : []) {
       const { answered, margins } = this.at(middle, point);
       const here: [string, number][] = answered
-        ? [...margins].map(([id, m]) => [id, m.marginPct])
+        ? [...margins].flatMap(([id, m]) =>
+            limitMargins(m).map(({ op }): [string, number] => [`${id} ${op}`, marginTo(m, op)]),
+          )
         : [['', -Infinity]];
       for (const [id, margin] of here)
         if (!(margin >= (least.get(id)?.margin ?? Infinity))) least.set(id, { margin, point });
