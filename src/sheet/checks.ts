@@ -113,6 +113,9 @@ export function limitMargins({
   ];
 }
 
+/** What a margin is a part of: the right side of its comparison. */
+export const relativeTo = (rhsValue: number): number => Math.max(Math.abs(rhsValue), TINY);
+
 /** The margin of a comparison to the limit that is nearer to its left side, or that the left side is past. Its sign is
  *  that of the requirement. */
 export const nearerMargin = (c: Compares): LimitMargin =>
@@ -174,7 +177,7 @@ function classify(
       detail: 'margin did not compute to a finite number (check tolPct)',
     };
   }
-  const limit = Math.max(Math.abs(rhs), TINY);
+  const limit = relativeTo(rhs);
   const marginPct = margin / limit;
 
   let status: CheckStatus;

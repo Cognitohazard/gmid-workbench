@@ -19,7 +19,7 @@
 // Pure; zero DOM.
 
 import { marginOf, type CheckMargin } from '../sheet';
-import { limitMargins, nearerMargin } from '../sheet/checks';
+import { limitMargins, nearerMargin, type LimitMargin } from '../sheet/checks';
 import { compareMisses, MARGIN_PCT_CAP, sameMargin } from '../sheet/quantity';
 import { isBelowError } from '../sheet/states';
 import type { TableError } from '../sheet/tableshift';
@@ -35,16 +35,19 @@ import {
 } from './fade';
 import type { LengthFound, LengthRead, LengthReasons } from './lengths';
 import type { Steps } from './places';
-import type { Reading, Readings, Values } from './readings';
+import { marginTo, type Reading, type Readings, type Values } from './readings';
 import type { AllowedBy, Limit, MarginSpan, NoValue, RequirementRead } from './result';
 
 /** What fails at a value: a requirement at the point of that index, or that the point has no answer
- *  (no `id`). */
+ *  (no `id`). A requirement with `==` has two limits, and `limit` says which of them. The search goes to each one as
+ *  it goes to that of a requirement with one limit, so it finds values between the two that no stop shows. */
 export interface Blocker {
   readonly id?: string;
   readonly point: number;
+  readonly limit?: LimitMargin['op'];
 }
 
+/** Whether two are the same requirement at the same point, whichever limit of it. */
 const same = (a: Blocker, b: Blocker): boolean => a.id === b.id && a.point === b.point;
 
 /** Two node voltages closer than this are the same [V]. */
@@ -173,7 +176,8 @@ export class ChoiceSearch {
   #margin(n: number, b: Blocker): number | undefined {
     const r = this.#read(n, b.point);
     if (b.id === undefined) return r.answered ? 1 : -1;
-    return this.#marginAt(n, b)?.marginPct;
+    const read = this.#requirementAt(n, b);
+    return read && marginTo(read, b.limit);
   }
 
   /** The requirement of `b` at a value. */
@@ -197,7 +201,7 @@ export class ChoiceSearch {
     return [...r.margins]
       .filter(([id, m]) => m.marginPct < 0 && !this.#unmoved.some((u) => same(u, { id, point })))
       .sort(([, a], [, b]) => a.marginPct - b.marginPct)
-      .map(([id]) => ({ id, point }));
+      .map(([id, m]) => ({ id, point, ...(m.op === '==' ? { limit: nearerMargin(m).op } : {}) }));
   }
 
   /** What fails at a value, at the points that decide, or undefined where it passes at all of them. */
@@ -414,11 +418,11 @@ export class ChoiceSearch {
     return id === undefined ? undefined : this.readings.compared(set, point).errors.get(id);
   }
 
-  /** How far the requirement of `b` is past its limit at a value, and negative where it is inside. The limit is the
-   *  nearer one at the value `next`, because a requirement with `==` has two. */
-  #shortBy(n: number, b: Blocker, next = n): number {
-    const { op } = nearerMargin(this.#requirementAt(next, b)!);
-    return -limitMargins(this.#requirementAt(n, b)!).find((m) => m.op === op)!.margin;
+  /** How far the requirement of `b` is past its limit at a value, and negative where it is inside. */
+  #shortBy(n: number, b: Blocker): number {
+    const read = this.#requirementAt(n, b)!;
+    const { limit = nearerMargin(read).op } = b;
+    return -limitMargins(read).find((m) => m.op === limit)!.margin;
   }
 
   /** Whether the requirement of `b` misses by less than the error of the table. */
@@ -485,7 +489,7 @@ export class ChoiceSearch {
       .filter((b) => b.id !== undefined && this.#nearestError(next, b) !== undefined)
       .sort((x, y) => size(y) - size(x));
     return b && this.#requirementAt(n, b)
-      ? this.#shortBy(n, b, next) / this.#nearestError(next, b)!.error
+      ? this.#shortBy(n, b) / this.#nearestError(next, b)!.error
       : 0;
   }
 
@@ -730,6 +734,11 @@ export class ChoiceSearch {
       const allows = closer.find((n) => this.#before(n, far) && this.#passes(n, b));
       if (allows !== undefined) [far, by] = [this.#edge(far, allows, b), b];
     }
+    // The two limits of a `==` can leave no value between them at one point. It then fails there at every value.
+    const isAlone = ({ id, point }: Blocker, at: number): boolean =>
+      !this.#passes(at, { id, point });
+    if (isAlone(near, needs)) return this.#never(near);
+    if (isAlone(by, far)) return this.#never(by);
     const short = this.#marginAt(far, near);
     return {
       why: 'conflict',
@@ -798,16 +807,8 @@ export class ChoiceSearch {
       if (!x.answered || !y.answered) return undefined;
       for (const id of new Set([...x.margins.keys(), ...y.margins.keys()])) {
         if (this.#unmoved.some((u) => same(u, { id, point }))) continue;
-        const [here, there] = [x, y].map((r) => r.margins.get(id));
-        if (!here || !there) return undefined;
-        if (here.marginPct >= 0 && there.marginPct >= 0) continue;
-        // A requirement with `==` can miss one of its limits at `a` and the other one at `b`, and hold between them.
-        const [ofA, ofB] = [here, there].map((r) =>
-          // A margin on its own limit is zero, and passes.
-          limitMargins(r).map(({ margin }) => (r.marginPct === 0 ? Math.max(margin, 0) : margin)),
-        );
-        for (const [i, f] of ofA.entries()) {
-          const g = ofB[i];
+        for (const { op: limit } of limitMargins((x.margins.get(id) ?? y.margins.get(id))!)) {
+          const [f, g] = [a, b].map((n) => this.#margin(n, { id, point, limit }) ?? NaN);
           if (f >= 0 && g >= 0) continue;
           const part = f / (f - g);
           if (!(f >= 0 || g >= 0) || !Number.isFinite(part)) return undefined;
