@@ -78,6 +78,8 @@ test('an exact limit has a ± field, and a miss offers the two limits', async ({
   await within.press('Enter');
   await expect(gain.getByRole('img', { name: 'not met', exact: true })).toBeVisible();
   await expect(instead).toHaveCount(0);
+  await expect(sheet.line).toContainText(/Av = 20\sdB ± 50\s%/);
+  await expect(sheet.line).toContainText(/25\.61\sdB\s*91\s% above/);
   await within.fill('10 mV');
   await within.press('Enter');
   await expect(page.getByRole('alert')).toContainText(

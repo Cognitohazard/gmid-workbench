@@ -224,7 +224,7 @@ describe('a transistor outside its table', () => {
   ])('says that a table without V_SB stops the search of a source, at $vdd V', (x) => {
     const file = follower({ d: x.vdd, in: 1.2 }, {});
     const miss = findingOf(file, { vsb: null });
-    expect([miss?.because && lineText(miss.because), miss?.fixText].map(plain)).toEqual([
+    expect([miss?.because && lineText(miss.because.line), miss?.fixText].map(plain)).toEqual([
       'the table of M1 holds only V_SB = 0 V',
       x.hint,
     ]);

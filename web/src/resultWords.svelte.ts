@@ -35,7 +35,7 @@ import {
   checkDisplayUnit,
   checkSideText,
   lineText,
-  nearPointText,
+  nearPointPlace,
   isTypedMiss,
   typedName,
   waitsForPoint,
@@ -132,6 +132,12 @@ export const SAME_WIDTH = ', the same at every corner';
 
 /** The tree key of a check that an item names. */
 export const keyOf = (ref: ItemRef): string => [...ref.path, ref.name].join(PATH_SEP);
+/** The requirement that such a key names. */
+export const requirementAt = (key: string): ItemRef => {
+  const path = key.split(PATH_SEP);
+  const name = path.pop()!;
+  return { kind: 'requirement', path, name };
+};
 
 /** A condition inside the line, whose values have the dots between them. */
 export const inLine = (text: string): string => text.replace(/\s·\s/g, ', ');
@@ -414,11 +420,7 @@ export function resultWords(o: {
   /** Every requirement and advisory target that is missed, the one to name first at the front. */
   const missed = $derived(missedChecks(runs));
   /** A check by its tree key, as a name in a text links to its row or to the card of its block. */
-  const checkRef = (id: string): ItemRef => {
-    const path = id.split(PATH_SEP);
-    const name = path.pop() ?? id;
-    return sharedRowOf(id) ?? { kind: 'requirement', path, name };
-  };
+  const checkRef = (id: string): ItemRef => sharedRowOf(id) ?? requirementAt(id);
   /** Where a value of the line was read. The one condition on the page is not repeated. */
   const lineAt = ({ key, rangeEnd }: ErrorPoint): string | undefined =>
     several
@@ -448,27 +450,22 @@ export function resultWords(o: {
       at && of === 'value' ? limitedText(id, v, at) : checkSideText(shownSheet, id, v),
     )!;
   };
-  /** A miss as values, by the label of its check. `place` names the corner where a reader gives it. The other
-   *  operating point that misses it stands before the corner, and the value beside a required one after it. */
-  const briefOfMiss = ({ ref, fails, at, otherPoint }: MissedCheck, place?: string): Brief => {
+  /** A miss as values, by the label of its check. */
+  const briefOfMiss = ({ ref, fails, at, otherPoint }: MissedCheck): Brief => {
     const own = fails
       ? briefIn(ref, fails, at)
       : { name: [], value: VERDICT_WORDS['not-calculated'] };
     const isByLabel = !fails || (fails.needsLoadAt === undefined && !isTypedMiss(ref));
-    const places: Line[] = [
-      ...(otherPoint ? [nearPointText(otherPoint)] : []),
-      ...(place === undefined
-        ? []
-        : [[{ kind: 'text', text: otherPoint ? `at ${place}` : place } as const]]),
-      ...('at' in own && own.at ? [own.at] : []),
+    const places = [
+      ...(otherPoint ? [nearPointPlace(otherPoint)] : []),
+      ...(('at' in own && own.at) || []),
     ];
-    const comma = { kind: 'text', text: ', ' } as const;
     return {
       ...own,
       ...(isByLabel
         ? { name: [{ kind: 'text', text: checkLabelOf(shownSheet, keyOf(ref)) }] }
         : {}),
-      ...(places.length ? { at: places.flatMap((p, k) => (k ? [comma, ...p] : p)) } : {}),
+      ...(places.length ? { at: places } : {}),
     };
   };
   /** The critical check that a corner misses. Where it misses several, the core tells which one binds. Without an

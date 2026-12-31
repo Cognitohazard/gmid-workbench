@@ -5,12 +5,12 @@
 // It is data, as the rows of the Design tab are (`filerows.ts`), so a test reads it without a browser.
 // Every entry that differs has a row. So there is no row only where the two have the same sheet and numbers.
 
-import { formatDisplay, sheetFile, toleranceText } from '@gmid/mostab-core';
+import { SIGNS, formatDisplay, sheetFile, toleranceText } from '@gmid/mostab-core';
 import { differenceText } from './eng';
 import { describeBinding } from './families';
 import { numberText, type Item } from './filefields';
-import { SIGNS, requirementHtml } from './filerows';
 import { escapeHtml, nodeName, qLabel, quantityWords, voltageHtml } from './labels';
+import { requirementHtml } from './requirementrows';
 
 const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, placeInSheet, unitsIn } =
   sheetFile;

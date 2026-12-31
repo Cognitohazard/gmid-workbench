@@ -2,25 +2,22 @@
   // The requirements of a sheet file. Each one has a row with its limit, its result and its margin, and
   // the empty line at the end takes a new one. The sign of a requirement opens the list of the signs, which
   // leads to its text too.
-  import { sheetFile, VERDICT_WORDS, WITHHELD_NAME, type CheckOp } from '@gmid/mostab-core';
+  import { SIGNS, sheetFile, VERDICT_WORDS, WITHHELD_NAME, type CheckOp } from '@gmid/mostab-core';
   import { tick, type Snippet } from 'svelte';
   import FileValue from './FileValue.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import { idOf, type FieldView } from './filefields';
   import {
-    INSTEAD,
     MARKS,
-    SIGNS,
-    SIGN_WORDS,
     firstNames,
     lineValue,
     type CountedFile,
     type FileRows,
     type RequirementPoint,
     type RequirementResult,
-    type RequirementRow,
     type ShownValue,
   } from './filerows';
+  import { INSTEAD, SIGN_WORDS, type RequirementRow } from './requirementrows';
   import { notesText } from './rownotes';
   import type { ResultFor } from './filevalues';
   import { escapeHtml, htmlPlain } from './labels';
@@ -84,7 +81,7 @@
   const SIGN_OPTIONS = [
     ...Object.entries(SIGN_WORDS).map(([value, meaning]) => ({
       ...{ value, meaning, label: meaning },
-      nameHtml: escapeHtml(SIGNS[value]),
+      nameHtml: escapeHtml(SIGNS[value as CheckOp]),
     })),
     {
       ...{ value: EDIT, meaning: 'edit the line', label: 'edit the line', nameHtml: '' },

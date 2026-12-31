@@ -1,7 +1,7 @@
 <script lang="ts">
   // A finding as values: what has the value, the value and its limit, the difference, and where the value was read.
   // The word `advisory` stands in place of the difference of an advisory requirement.
-  import { lineText, type Brief } from '@gmid/mostab-core';
+  import { lineText, placesLine, type Brief } from '@gmid/mostab-core';
   import CheckName from './CheckName.svelte';
   import type { CheckMarks } from './errorHost.svelte';
   import ErrorMark from './ErrorMark.svelte';
@@ -54,8 +54,10 @@
       >{` ±\u00a0${brief.error}`}</span
     >{/if}</span
 >{#if brief.limitIs}, {brief.limitIs}{/if}{#if brief.at}&#32;at
-  <span class="place"><ItemLine line={brief.at} {links} /></span>{/if}{#if brief.with}, with
-  <span class="place"><ItemLine line={brief.with} {links} /></span>{/if}{#if isAdvisory}, advisory{/if}
+  <span class="place"><ItemLine line={placesLine(brief.at)} {links} /></span
+  >{/if}{#if brief.with},&#32;with <span class="place"
+    ><ItemLine line={brief.with.name} {links} /> {brief.with.value}</span
+  >{/if}{#if isAdvisory}, advisory{/if}
 
 <style>
   /* A value stays beside its limit, and a voltage beside its node. */

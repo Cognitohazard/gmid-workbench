@@ -21,10 +21,11 @@
   import { commitEng, fieldMark, fieldText, unitBeside } from './eng';
   import { typeset } from './errortext';
   import { copyText } from './export';
-  import { INSTEAD, SIGN_WORDS, flowsText, markOf, noValueWords } from './filerows';
+  import { flowsText, markOf, noValueWords } from './filerows';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, qPlain, unavailableNames } from './labels';
   import { quantityOptions } from './quantities';
+  import { INSTEAD, SIGN_WORDS } from './requirementrows';
   import type { ViewedPoint } from './sheetviewer.svelte';
   import {
     ABETA_UNIT,

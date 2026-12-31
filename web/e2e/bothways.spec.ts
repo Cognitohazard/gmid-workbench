@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { toMostabCsv } from '../../src/demo/index';
 import { generateEkvDevice } from '../../src/demo/ekv';
-import { open } from './helpers';
+import { open, says } from './helpers';
 
 // Switches whose current turns round: the note with its buttons, the form of a transistor, and the numbers of a
 // current against the drawing.
@@ -42,9 +42,7 @@ test('a current that turns round inside a range has its note and the mark at the
   page,
 }) => {
   const { design, line, row } = await open(page, sampler(0.6), [TABLE]);
-  await expect(line).toHaveText(
-    /^\s*Undetermined at V\(in\)\s=\s400\smV\s+the currents of M1 and M2 turn round/,
-  );
+  await says(line, 'at V(in) = 400 mV: Undetermined | the currents of M1 and M2 turn round');
   const [M1, M2] = ['transistors.0', 'transistors.1'].map(row);
   await expect(M1).toContainText(/Its current turns round at V\(in\)\s=\s500\smV\./);
   await expect(M2).toContainText(/Its current turns round at V\(in\)\s=\s500\smV\./);
@@ -64,7 +62,7 @@ test('a current that turns round inside a range has its note and the mark at the
   await expect(M1.getByRole('button', mark)).toHaveCount(0);
   await expect(line).toContainText('the current of M2 turns round');
   await M2.getByRole('button', mark).click();
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(design).not.toContainText('turns round');
 
   // Each button is one step back.
@@ -122,7 +120,7 @@ test('a current against the drawing has a minus sign, and each view names its no
   page,
 }) => {
   const { design, line, row } = await open(page, sampler(0.45, { bidirectional: true }), [TABLE]);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const M1 = row('transistors.0');
   await expect(M1.locator('.value.id .number')).toHaveText(/^−[\d.]+\sµA$/);
 

@@ -1274,6 +1274,7 @@ function runRangeEnd(
     ...(res.blocks ? { blocks: res.blocks } : {}),
     // A run with an error leaves values that are no solution at this end.
     solved: err === undefined ? { ...res.solved } : {},
+    ...(res.inputs ? { inputs: res.inputs } : {}),
     ...(res.ranges ? { ranges: res.ranges } : {}),
     warnings: res.warnings,
     ...(items ? { items: [...items] } : {}),

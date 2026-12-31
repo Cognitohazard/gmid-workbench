@@ -435,7 +435,7 @@ describe('the lengths that the tables store', () => {
     expect(said(conflict)[0]).toBe(
       'Gain fails at 350 nm, and area fails at 500 nm, the next length that was tried.',
     );
-    expect(lineText(simulateClause(one(conflict)) ?? [])).toBe(
+    expect(lineText(simulateClause(one(conflict))?.line ?? [])).toBe(
       'simulate M1 at L = 420 nm and tail at L = 840 nm to find out',
     );
   });

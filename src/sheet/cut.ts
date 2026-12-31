@@ -268,11 +268,18 @@ interface Line {
   readonly size: number;
 }
 
-/** What some sums miss at one point, with the size of their terms and their slopes there. */
-interface LinesAt {
+/** What some sums miss at one point, with the size of their terms and their slopes along every value there. */
+export interface LinesAt {
   readonly misses: readonly number[];
   readonly sizes: readonly number[];
   readonly slopes: readonly Float64Array[];
+}
+
+/** Reads each sum that sets a value at a point, in the order of these values. It gives nothing where a term has no limits
+ *  there. */
+export function linesOf(problem: Problem): (at: Float64Array) => LinesAt | undefined {
+  const cutter = new Cutter(problem);
+  return (at) => cutter.linesAt(at);
 }
 
 /** Each sum whose slopes are known as a straight line, with the line of each of their terms (Term.line). */
@@ -405,7 +412,7 @@ class Cutter {
   solutionIn(box: Box): Placed {
     const inMiddle = this.at(box);
     const { values: middle, error } = inMiddle;
-    const lines = this.#linesAt(middle);
+    const lines = this.#squareAt(middle);
     const step = lines && slopesOf(lines.slopes)?.movesFor(lines.misses);
     if (!step) return inMiddle;
     const values = middle.map((v, x) => v + step[x]);
@@ -479,7 +486,7 @@ class Cutter {
       const terms = this.#readAt(Float64Array.from(values));
       return setBy.map((sum) => middleOf(sums[sum], terms));
     };
-    const lines = this.#linesAt(start);
+    const lines = this.#squareAt(start);
     const slopes = lines && slopesOf(lines.slopes);
     if (!slopes) return { sign: 0 };
     const from = Array.from(start);
@@ -505,19 +512,19 @@ class Cutter {
     return { sign, solution: this.#placed(values) };
   }
 
-  /** The sums that set the values at one point. Undefined where a value has no such sum, or where a slope is not
-   *  known. */
-  #linesAt(at: Float64Array): LinesAt | undefined {
+  /** The sums that set the values at one point, where each value has one. */
+  #squareAt(at: Float64Array): LinesAt | undefined {
+    return this.#problem.setBy.some((s) => s < 0) ? undefined : this.linesAt(at);
+  }
+
+  /** The sums that set values at one point (linesOf). */
+  linesAt(at: Float64Array): LinesAt | undefined {
     const { terms, sums, setBy } = this.#problem;
     terms.forEach((_, t) => this.#read(t, at, at, this.#low, this.#high));
-    const lines = this.#linesIn(
-      setBy.flatMap((s) => sums[s] ?? []),
-      at,
-      at,
-      new Float64Array(at.length),
-    );
-    const own = setBy.flatMap((s) => lines.of.get(sums[s]) ?? []);
-    if (own.length < at.length) return undefined;
+    const setting = setBy.flatMap((s) => sums[s] ?? []);
+    const lines = this.#linesIn(setting, at, at, new Float64Array(at.length));
+    const own = setting.flatMap((sum) => lines.of.get(sum) ?? []);
+    if (own.length < setting.length) return undefined;
     return {
       misses: own.map(({ miss }) => middle(miss)),
       sizes: own.map(({ size }) => size),

@@ -16,7 +16,6 @@ import type { HeldNodes, MovedNode } from './loose';
 import { nearestDesigns, type DesignBeside } from './nearest';
 import { levelOf } from './required';
 import { blockFor } from './solvecontext';
-import type { InputMoves } from './limithint';
 import type { WeakValue } from './weak';
 import { withOwnLength } from './proofmargin';
 import { statedBy } from './setters';
@@ -103,8 +102,6 @@ export interface PointTableErrors {
   readonly held?: HeldNodes;
   /** The nodes and the widths that the typed values fix only weakly. Only at the design point too. */
   readonly weak?: readonly WeakValue[];
-  /** The inputs that miss their limits, with what moves them towards it. Only at the design point too. */
-  readonly inputs?: readonly InputMoves[];
   /** The required voltages that have moved here, because only output resistances hold them. */
   readonly moved?: readonly MovedNode[];
   /** The place of the operating point in its list, where it is not the one that the sheet shows. */

@@ -3,14 +3,16 @@
 import { nodeOfName, nodeVoltageName } from '../expr';
 import { formatQuantity, withMinus } from '../units';
 import {
-  choosesText,
+  chooseFix,
   isOtherNeeded,
   leftClause,
-  notTakenClause,
+  standingOf,
   t,
   unknownName,
   type Line,
+  type Place,
 } from './describe';
+import type { Field } from './fields';
 import { mostApartFirst } from './severalpoints';
 import {
   PATH_SEP,
@@ -31,8 +33,13 @@ const MOST_NAMED = 3;
 export interface PointsText {
   /** How many there are beside the one that the sheet shows, or how many in all where it shows none. */
   readonly count: number;
-  /** What follows this count in a line: a voltage at each other point, or how many points the sheet permits. */
-  readonly rest: Line;
+  /** The node voltage that tells the points apart most, with its value at each of the `count` points. Absent where the
+   *  sheet was not calculated at each point. */
+  readonly apart?: Place;
+  /** Why the sheet shows none of them, as a clause: "only one passes". */
+  readonly standing?: Line;
+  /** The voltage on which one more requirement chooses a point, where that is all that is missing. */
+  readonly choice?: readonly Field[];
   /** The first point of the list is the one that the numbers of the sheet are of. */
   readonly isFirstShown: boolean;
   /** The sentences above the list. */
@@ -74,6 +81,7 @@ export function pointsText(
   const listed = [first, ...others];
   const onlyOther =
     ofSizes && standing.passing?.fits === 1 && !standing.unknown ? passing : undefined;
+  const choice = own ? undefined : chooseFix(all, nameOfParam(found));
   const reason = own
     ? !ofSizes && shownSentence(standing)
     : isOtherNeeded(all)
@@ -82,13 +90,16 @@ export function pointsText(
         : t`${NONE_PASSES}.`
       : onlyOther
         ? t`Only the one at ${nameOfParam(found)} = ${voltageText(onlyOther.voltages[found])} passes.`
-        : choosesText(all, nameOfParam(found));
+        : choice?.line;
   // Where the circuit can leave the only one that passes, the sentence calls that one the first.
   const showsSizes = !!ofSizes && !standing.isLeft;
+  const clause = standingOf(all);
   const currents = listed.map((p) => p.supplyCurrent ?? NaN);
   return {
     count: own ? others.length : points.length,
-    rest: own ? othersClause(others, named) : notTakenClause(all),
+    ...(own || !clause ? {} : { standing: clause }),
+    ...(choice ? { choice: choice.fields } : {}),
+    ...(named === undefined ? {} : { apart: apartPlace(own ? others : points, named) }),
     isFirstShown: !!own || showsSizes,
     sentences: [
       t`KCL holds at each of them.`,
@@ -134,15 +145,16 @@ function nodeOfParam(name: string): string | undefined {
   return node && [...path, node].join(PROVIDE_SEP);
 }
 
-/** The voltage of one node at the points that the sheet doesn't show. */
-function othersClause(others: readonly ListedPoint[], node: string | undefined): Line {
-  if (node === undefined) return [];
-  const values = [...new Set(others.map((p) => voltageText(p.nodes![node])))];
-  const text =
-    values.length > MOST_NAMED
-      ? `${values.slice(0, MOST_NAMED).join(', ')} …`
-      : values.join(', ').replace(/, ([^,]*)$/, ' or $1');
-  return t`: ${nameOf(node)} = ${text}`;
+/** The voltage of one node at some points. */
+function apartPlace(points: readonly ListedPoint[], node: string): Place {
+  const values = [...new Set(points.map((p) => voltageText(p.nodes![node])))];
+  return {
+    name: nameOf(node),
+    value:
+      values.length > MOST_NAMED
+        ? `${values.slice(0, MOST_NAMED).join(', ')} …`
+        : values.join(', ').replace(/, ([^,]*)$/, ' or $1'),
+  };
 }
 
 const NONE_PASSES = 'None of them passes';

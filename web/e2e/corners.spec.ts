@@ -29,6 +29,7 @@ import {
   storedRows,
   tablesChecked,
   typeSizing,
+  says,
 } from './helpers';
 import { outcome, requirement, valueField } from './circuit';
 
@@ -247,7 +248,7 @@ test('device conditions: two tables claiming one condition are an ambiguity a sh
   );
 
   // A button to load a table is for one that is missing.
-  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
+  await expect(sp.locator('[data-verdict-sentence] [data-do="load"]')).toHaveCount(0);
 
   // Removing one settles it, and the design evaluates again.
   await openSettings(page, 'stored');
@@ -278,7 +279,7 @@ test('a transistor whose device more than one table claims at the sizing conditi
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
     'claims this condition, and transistor ld is sized on it. Remove all but one of them.',
   );
-  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
+  await expect(sp.locator('[data-verdict-sentence] [data-do="load"]')).toHaveCount(0);
 
   // Over both conditions, the sized row reads its centre's own word.
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
@@ -409,8 +410,9 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(outcome(gain)).toHaveAccessibleName('not met');
   await expect(gain).toContainText(/at ss\s·\s−40\s°C/);
   // The line under the title counts the conditions that fail, and names the worst miss with its own.
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /^\s*Non-compliant at 1 of 2 conditions\s+✗ gain [\d.]+\u00a0dB \/ [\d.]+\u00a0dB −\d+\u00a0% at ss, −40\u00a0°C/,
+  await says(
+    sp.locator('[data-verdict-sentence]'),
+    /^at 1 of 2 conditions: Non-compliant \| target missed: gain ≥ [\d.]+ dB \| calculated: ✗ [\d.]+ dB −\d+ % \| worst at: ss, −40 °C/,
   );
   await gain.screenshot({ path: `${SCREENS}/corner-worst-per-check.png` });
 
@@ -481,7 +483,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
  *  under the title, the header of the netlist export and the first line of the copied results. */
 async function verdictPlaces(page: Page, sp: Locator) {
   const badge = (await sp.locator('[data-feasibility]').getAttribute('data-verdict'))!;
-  const word = await sp.locator('[data-verdict-sentence] .slead .vw').first().innerText();
+  const word = await sp.locator('[data-verdict-sentence] .vw').first().innerText();
   await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();
   const text = await page.locator('[data-spice-text]').innerText();
@@ -544,12 +546,13 @@ test('sheet panel: a corner with no operating point makes the sheet non-complian
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
   // The highest end that nobody states is the value itself, so it complies too.
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 2 of 3 corners');
-  await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
-    /^\s*Non-compliant at tt\s+✗\s+no operating point at VG\s=\s400\smV\s+VGS of M1\s+400\smV\s\/\s604\smV\s−204\smV\s+at\s+V\(x\) = 0\sV\s*raise gm\/ID of M1\s*why\s*$/,
+  await says(
+    sp.locator('[data-verdict-sentence]'),
+    'at tt: Non-compliant | no operating point at: ✗ VG = 400 mV | VGS of M1: 400 mV −204 mV | needs: 604 mV | at V(x): 0 V | raise: gm/ID of M1 | why',
   );
   const chip = sp.locator('.sedge[data-range-end="VG=lo"]');
   await expect(chip).toHaveAttribute('data-verdict', 'no-operating-point');
-  await sp.locator('[data-finding-why] button').click();
+  await sp.getByRole('button', { name: /^why: / }).click();
   await expect(openList(page)).toContainText('and the source I1 needs at least 0 V.');
   await sp.screenshot({ path: `${SCREENS}/sheet-no-operating-point.png` });
 });

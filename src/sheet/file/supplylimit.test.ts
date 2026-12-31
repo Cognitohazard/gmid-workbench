@@ -3,11 +3,10 @@ import { generateDemoDevice } from '../../demo';
 import { generateEkvDevice } from '../../demo/ekv';
 import { foldedDemo } from '../../lookup/fold.fixtures';
 import { groupDevices, runConditions } from '../../corners';
-import { tableErrors } from '../../corners/tableerror';
 import { numbersOf } from '../../grid';
 import type { DeviceTable } from '../../types';
 import { lineText, nearProofLine, noPointLine, runSheet, textOf, verdictReason } from '..';
-import { limitText } from '../hinttext';
+import { nearestInLimit } from '../../corners/limithint';
 import { failsOf, rangeMissOf } from '../tableerror';
 import { shifted, shiftsOf } from '../tableshift';
 import type { InputVoltage, SheetResult } from '../types';
@@ -89,13 +88,15 @@ const one = (required: FileSheet['required'], supply: number, over: Partial<File
 
 describe('an input that the tool finds above the supply', () => {
   it.each([
-    ['as a node to find', cascode(), 'V(cas) = 0.3 + M2.vgs'],
-    ['as a named choice', named(), 'V_cas = M2.vgs + V(x)'],
-  ])('is shown, and the design is non-compliant, written %s', (_, file, sum) => {
+    ['as a node to find', cascode(), 'V(cas)', '0.3 + M2.vgs'],
+    ['as a named choice', named(), 'V_cas', 'M2.vgs + V(x)'],
+  ])('is shown, and the design is non-compliant, written %s', (_, file, name, sum) => {
     const res = run(file);
     expect(verdictOf(res)).toBe('non-compliant');
     expect(res.nodes?.levels.cas?.level).toBeCloseTo(0.98, 3);
-    expect(reason(res)).toBe(`${sum} = 0.98 V, but the supply vdd is 0.9 V.`);
+    expect(reason(res)).toBe(
+      `${name} 0.98 V / 0.9 V, the supply vdd. ${name} = ${sum} = 0.98 V, but the supply vdd is 0.9 V.`,
+    );
   });
 
   it.each([
@@ -119,7 +120,8 @@ describe('an input that the tool finds above the supply', () => {
           }),
         ),
       );
-    const missed = 'V(cas) = 0.3 + M2.vgs = 0.98 V, but the supply avdd is 0.9 V.';
+    const missed =
+      'V(cas) 0.98 V / 0.9 V, the supply avdd. V(cas) = 0.3 + M2.vgs = 0.98 V, but the supply avdd is 0.9 V.';
     expect(on(['avdd'])).toBe(missed);
     expect(on(['avdd', 'vio'])).toBe('');
     expect(on(['vio', 'avdd'])).toBe('');
@@ -141,7 +143,9 @@ describe('an input that the tool finds above the supply', () => {
     for (const inKid of [{}, { supplies: [] }]) {
       const res = parent(VDD, inKid);
       expect(verdictOf(res)).toBe('non-compliant');
-      expect(reason(res)).toBe('V(vc) = 0.3 + u.M2.vgs = 0.98 V, but the supply vdd is 0.9 V.');
+      expect(reason(res)).toBe(
+        'V(vc) 0.98 V / 0.9 V, the supply vdd. V(vc) = 0.3 + u.M2.vgs = 0.98 V, but the supply vdd is 0.9 V.',
+      );
     }
     expect(verdictOf(parent({ supplies: undefined }, { supplies: undefined }))).toBe('compliant');
   });
@@ -183,7 +187,9 @@ describe('an input that the tool finds above the supply', () => {
       } as FileSheet);
     const res = gate(VDD);
     expect(verdictOf(res)).toBe('non-compliant');
-    expect(reason(res)).toBe('V(in) = V(vg) - M1.vgs = −39.8 mV, which is below ground.');
+    expect(reason(res)).toBe(
+      'V(in) −39.8 mV / 0 V, ground. V(in) = V(vg) - M1.vgs = −39.8 mV, which is below ground.',
+    );
     expect(inputOf(gate({}), 'V(in)')).toMatchObject({ beyondTyped: 'min', limit: {} });
   });
 });
@@ -708,7 +714,7 @@ describe('an input that a requirement sets', () => {
     const res = run(one({ gm_all: 2.6e-3 }, 0.62, { equations: pushPull }));
     expect(verdictOf(res)).toBe('non-compliant');
     expect(reason(res)).toBe(
-      'gm_all = 2.6 mS needs V(in) = 0.629 V, but the supply vdd is 0.62 V.',
+      'V(in) 0.629 V / 0.62 V, the supply vdd. gm_all = 2.6 mS needs V(in) = 0.629 V, but the supply vdd is 0.62 V.',
     );
     expect(inputOf(res, 'V(in)')).not.toHaveProperty('equation');
   });
@@ -984,7 +990,9 @@ describe('an input that follows from another value to find', () => {
     // The other width is 61 µm.
     const res = run(wide(1e-5, 4e9));
     expect(verdictOf(res)).toBe('non-compliant');
-    expect(reason(res)).toBe('V(in) = M1.vgs = 0.643 V, but the supply vdd is 0.5 V.');
+    expect(reason(res)).toBe(
+      'V(in) 0.643 V / 0.5 V, the supply vdd. V(in) = M1.vgs = 0.643 V, but the supply vdd is 0.5 V.',
+    );
   });
 
   it('is missed where the error of the table gives only another width a voltage inside', () => {
@@ -1121,7 +1129,9 @@ describe('the limit of an input at a condition', () => {
     const [typical, slow] = runConditions(lines, device, [tt, ss], () => device, tt);
     expect(typical.points[0].verdict?.verdict).toBe('compliant');
     expect(slow.points[0].verdict?.verdict).toBe('non-compliant');
-    expect(reason(slow.result!)).toBe('V(in) = M1.vgs = 0.473 V, but the supply vdd is 0.47 V.');
+    expect(reason(slow.result!)).toBe(
+      'V(in) 0.473 V / 0.47 V, the supply vdd. V(in) = M1.vgs = 0.473 V, but the supply vdd is 0.47 V.',
+    );
   });
 
   it('is that of the supply there', () => {
@@ -1157,15 +1167,16 @@ describe('the limit of an input at a condition', () => {
 
 describe('the hint at an input that misses its limit', () => {
   const [device] = groupDevices([at('tt', 1)]);
-  /** The hints of a sheet whose numbers are typed in its design. */
-  const hints = (sheet: Partial<FileSheet>, values: FileDesign['values']): string[] => {
-    const lines = linesOfFile(
+  const linesWith = (sheet: Partial<FileSheet>, values: FileDesign['values']) =>
+    linesOfFile(
       { formatVersion: 3, title: 'hinted', ...VDD, ...sheet },
       { formatVersion: 3, title: 'one', sheet: 'hinted', values },
     );
-    const [centre] = tableErrors(lines, device, device.keys[0], () => device);
-    return centre.inputs?.map((of) => lineText(limitText(of))) ?? [];
-  };
+  /** The values that the hint names for a sheet whose numbers are typed in its design. */
+  const hints = (sheet: Partial<FileSheet>, values: FileDesign['values']) =>
+    nearestInLimit(linesWith(sheet, values), device, device.keys[0], () => device).flatMap(
+      ({ by }) => by.map(({ typed, value, W }) => [typed, value, ...(W ? [W] : [])]),
+    );
   const stack: Partial<FileSheet> = {
     imposed: { vdd: null, in: 'find', cas: 'find' },
     transistors: [wired('M1', 'n', 'x in gnd gnd'), wired('M2', 'n', 'out cas x gnd')],
@@ -1176,8 +1187,23 @@ describe('the hint at an input that misses its limit', () => {
     ...{ 'M1.L': 5e-7, 'M1.W': 1e-5, 'M2.L': 5e-7, 'M2.W': 1e-6 },
   };
 
-  it('names what is typed for each part of the sum, on the side that lowers the voltage', () => {
-    expect(hints(stack, numbers)).toEqual(['A lower V(x) or a larger W of M2 lowers it.']);
+  it('names what is typed for each part of the sum, and the design with that number is compliant', () => {
+    const named = hints(stack, numbers);
+    expect(named).toEqual([
+      ['V(x)', 0.234],
+      ['M2.W', 2.5e-6],
+    ]);
+    for (const [typed, value] of named)
+      expect(verdictOf(runSheet(linesWith(stack, { ...numbers, [typed]: value }), table))).toBe(
+        'compliant',
+      );
+  });
+
+  it('gives the width that follows from the named value where the design types none', () => {
+    const { 'M2.W': _, ...others } = numbers;
+    const [first, second] = hints(stack, { ...others, 'M2.gm_id': 9 });
+    expect(first[0]).toBe('V(x)');
+    expect(second).toEqual(['M2.gm_id', expect.any(Number), expect.any(Number)]);
   });
 
   it('names no value whose change misses a requirement', () => {
@@ -1185,7 +1211,7 @@ describe('the hint at an input that misses its limit', () => {
     const params = [{ name: 'least', owner: 'spec', unit: 'V' }];
     expect(
       hints({ ...stack, params, checks } as Partial<FileSheet>, { ...numbers, least: 0.29 }),
-    ).toEqual(['A larger W of M2 lowers it.']);
+    ).toEqual([['M2.W', 2.5e-6]]);
   });
 
   it('names what is typed for the transistor where a requirement sets the voltage, and not the requirement', () => {
@@ -1196,7 +1222,46 @@ describe('the hint at an input that misses its limit', () => {
       required: { 'M1.gm': 'gm_min' },
     } as Partial<FileSheet>;
     const typed = { 'V(vdd)': 0.6, 'M1.L': 5e-7, 'M1.W': 1e-5, gm_min: 2e-3 };
-    expect(hints(single, typed)).toEqual(['A larger W of M1 lowers it.']);
+    expect(hints(single, typed)).toEqual([['M1.W', 1.1e-5]]);
+  });
+
+  it('names the same ones of equal transistors in each order of the sheet', () => {
+    const three = ['M2', 'M3', 'M4'].map((name) => wired(name, 'n', 'out cas x gnd'));
+    const { 'M2.L': L, 'M2.W': _, ...others } = numbers;
+    const typed = Object.fromEntries(
+      three.flatMap(({ name }) => [
+        [`${name}.L`, L],
+        [`${name}.W`, 3e-7],
+      ]),
+    );
+    for (const parallel of [three, [...three].reverse()]) {
+      const sheet = { ...stack, transistors: [stack.transistors![0], ...parallel] };
+      const named = hints(sheet, { ...others, ...typed });
+      expect(named.map(([name]) => name)).toEqual(['M2.W', 'M3.W']);
+    }
+  });
+
+  it('names a value that holds at each end of the operating range and at each condition that is checked', () => {
+    const supply = { value: 0.9, operatingRange: { min: 0.85, max: 0.95 } };
+    const doc = (typed = {}) => linesWith(stack, { ...numbers, 'V(vdd)': supply, ...typed });
+    const [both] = groupDevices([at('tt', 1), at('ss', 0.9)]);
+    const runs = (lines: ReturnType<typeof linesOfFile>) =>
+      runConditions(lines, both, both.keys, () => both, both.keys[0]);
+    const written = doc();
+    const [{ by }] = nearestInLimit(written, both, both.keys[0], () => both, {
+      runs: runs(written),
+    });
+    expect(by).toHaveLength(2);
+    for (const { typed, value } of by)
+      expect(runs(doc({ [typed]: value })).map((r) => r.result?.verdict?.verdict)).toEqual([
+        'compliant',
+        'compliant',
+      ]);
+  });
+
+  it('is there for a miss at an end of the operating range alone', () => {
+    const supply = { value: 1.2, operatingRange: { min: 0.9, max: 1.25 } };
+    expect(hints(stack, { ...numbers, 'V(vdd)': supply })).toHaveLength(2);
   });
 
   it('is absent where every input is inside its limit', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ADD_FEEDBACK, lineText, standardProblems } from './describe';
-import { lineOfHint, looseText, movedText, weakAdvice, weakText } from './hinttext';
+import { lineOfHint, looseText, weakAdvice, weakText } from './hinttext';
 import type { TypedMove } from './weak';
 import { UNIT_SPACE } from '../units';
 
@@ -25,11 +25,6 @@ describe('the hint at a node that only output resistances hold', () => {
     expect(textOf(lineOfHint(looseText({ node: 'out', leaves }, far)))).toBe(
       '0.2 % of mir.id takes casc_n out of saturation.',
     );
-  });
-
-  it('says where the voltage is at another condition', () => {
-    const moved = { node: 'out', from: 0.9, to: 1.6691 };
-    expect(textOf(movedText(moved, 'at ff'))).toBe('V(out) is 1.669 V at ff, not 0.9 V.');
   });
 });
 

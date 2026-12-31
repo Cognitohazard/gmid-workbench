@@ -146,6 +146,23 @@ const ANSWERS: Record<JobKind, () => void> = {
     const [error] = ask<'errors'>({ kind: 'errors', ...one, points: 'centre' }, runs);
     expect(error.values.A0.error).toBeGreaterThanOrEqual(0);
   },
+  nearest: () => {
+    // One transistor whose gate needs more than the supply, with a current and a width.
+    const doc = linesOfFile(
+      {
+        ...{ formatVersion: 3, title: 'one transistor', supplies: ['vdd'] },
+        imposed: { vdd: null, in: 'find' },
+        transistors: [{ name: 'M1', type: 'n', d: 'vdd', g: 'in', s: 'gnd', b: 'gnd' }],
+      },
+      {
+        ...{ formatVersion: 3, title: 'weak', sheet: 'one transistor' },
+        values: { 'V(vdd)': 0.6, 'M1.id': 2e-5, 'M1.L': 5e-7, 'M1.W': 1e-6 },
+      },
+    );
+    const [{ name, by }] = ask<'nearest'>({ kind: 'nearest', doc, keys: [at], settings });
+    expect(name).toBe('V(in)');
+    expect(by.find(({ typed }) => typed === 'M1.W')?.value).toBeGreaterThan(1e-6);
+  },
   errordevice: () => {
     const [errors] = ask<'errors'>({ kind: 'errors', ...one, points: 'centre' }, runs);
     const job = { kind: 'errordevice', ...one, errors: errors as PointTableErrors } as const;

@@ -37,6 +37,7 @@ import {
   incompleteMessage,
   incompleteText,
   notSupportedLine,
+  placesLine,
   rowReason,
   withheldClause,
   lineText,
@@ -1609,7 +1610,7 @@ group('the texts the audit of the item data asked for', () => {
     const t2 = describe(failed('search', 'x', { kind: 'no-crossing', data: tiny }));
     expect(t2.lines.some((l) => /^(Above|Below)/.test(l))).toBe(false);
     expect(t2.searched).toMatchObject({ range: [0, 0.9], open: [] });
-    expect(lineText(t2.brief!.at!)).toMatch(/^x = 0\sV$/);
+    expect(lineText(placesLine(t2.brief!.at!))).toMatch(/^x = 0\sV$/);
     for (const l of t2.segments) expect(standardProblems(l)).toEqual([]);
   });
 

@@ -4,6 +4,7 @@
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
 import {
+  SIGNS,
   ELEMENT_UNITS,
   GROUND,
   PATH_SEP,
@@ -61,7 +62,6 @@ import type { ErrorHost, ErrorMark, ErrorPoint } from './errorHost.svelte';
 import { errorText } from './errortext';
 import { idOf, numberText, type FieldView } from './filefields';
 import {
-  SIGNS,
   markOf,
   noValueWords,
   type CountedFile,
@@ -69,7 +69,6 @@ import {
   type MissedValue,
   type RequirementPoint,
   type RequirementResult,
-  type RequirementRow,
   type ShownValue,
 } from './filerows';
 import { asTool, escapeHtml, nameHtml, nameParts, qLabel } from './labels';
@@ -84,6 +83,7 @@ import {
   type PointVoltages,
   type RangeMiss,
 } from './outsidevoltages';
+import type { RequirementRow } from './requirementrows';
 import type { NumberFor, ValueFor } from './sheetnames';
 import {
   calculatedList,

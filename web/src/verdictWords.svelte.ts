@@ -6,7 +6,6 @@
 import {
   addressOf,
   briefLine,
-  limitText,
   sameCondition,
   lengthText,
   claimLines,
@@ -18,47 +17,74 @@ import {
   stopOf,
   PREFERRED,
   heldIn,
-  noPointLine,
+  noPointSaid,
   nodeWithoutLoop,
   VERDICT_WORDS,
   paramLabel,
+  paramLabelOf,
+  limitWithin,
   lineText,
-  nearProofLine,
+  nearProofSaid,
   nearestLines,
   findingsOf,
   findingLines,
+  missedInputs,
   missedTarget,
   judgedLines,
   chooseHint,
   unknownName,
+  fieldsOf,
+  checkLabelOf,
+  checkMarginText,
+  checkSideText,
+  clauseOf,
+  millivoltText,
+  nm,
+  PATH_SEP,
+  SIGNS,
   type ConditionRun,
   type MissedCheck,
   type CompliancePoint,
   type ItemRef,
   type Line,
   type Verdict,
+  type Worded,
 } from '@gmid/mostab-core';
 import type { Calculation } from './calculationHost.svelte';
 import { closedIn, decidesVerdict } from './designresults';
-import { clauseOf, markOf } from './finding';
+import { group, named, wordsField, type RowField, type RowPart } from './fieldrow';
+import { markOf, whyLabel } from './finding';
 import type { CheckMarks, ErrorPoint } from './errorHost.svelte';
-import type { Bench } from './families';
+import { describeBinding, type Bench } from './families';
 import type { FileHost } from './fileHost.svelte';
-import type { OpenEntries } from './filerows';
+import { MARKS, type OpenEntries } from './filerows';
+import { escapeHtml } from './labels';
 import { pointsShown } from './operatingpoints';
 import {
   detailOf,
   distinct,
+  itemKey,
   keyOf,
   inLine,
   notOpen,
+  requirementAt,
   devicesOf,
   type ReasonLine,
   type ResultWords,
   type MarkedLine,
 } from './resultWords.svelte';
-import type { SheetTables } from './sheetTables.svelte';
+import { partWords, type SheetTables } from './sheetTables.svelte';
 import { passes, fails, isNear, noAnswer } from './verdict';
+import {
+  itemsField,
+  LOOKING,
+  movedFields,
+  nearestFields,
+  otherPointField,
+  pointsFields,
+  rowFields,
+  wordsAction,
+} from './verdictfields';
 import { andWords, capital } from './words';
 
 /** The longest opening of a reason, about two lines of text. */
@@ -81,11 +107,15 @@ const leadCount = (lines: readonly ReasonLine[]): number => {
 /** How long the last verdict stays as it is after a change. A result that arrives sooner replaces it
  *  directly, so the badge doesn't flicker while a number is typed or dragged. */
 const OLD_VERDICT_MS = 200;
+/** How long the nearest design is looked for before the row says so. */
+const LONG_SEARCH_MS = 1000;
 
-/** What settles a borderline verdict. */
-type NearHint =
-  | { readonly text: string; readonly isDesign: boolean; readonly choose?: undefined }
-  | { readonly choose: Line };
+/** What settles a borderline verdict: a simulation or another table point, or a requirement that chooses one of several
+ *  operating points. */
+interface NearHint {
+  readonly said: Worded;
+  readonly isChoice?: true;
+}
 
 /** The voltage that names one of several operating points, by its path and name. */
 const idOfFirst = ({ members: [{ path, unknown }] }: NonNullable<MissedCheck['otherPoint']>) =>
@@ -93,9 +123,12 @@ const idOfFirst = ({ members: [{ path, unknown }] }: NonNullable<MissedCheck['ot
 
 export type VerdictWords = ReturnType<typeof verdictWords>;
 
-/** The reason in the line under the title. `line` is its words, where they are not the parts of the whole reason. */
+/** The reason in the row under the title. `line` is its words, where they are not the parts of the whole reason, and
+ *  `fields` are what the row shows after the verdict. */
 interface VerdictReason {
   readonly kind:
+    /** Something is left to set or to correct. */
+    | 'items'
     | 'finding'
     | 'no-point'
     | 'no-value'
@@ -110,6 +143,7 @@ interface VerdictReason {
     | 'open'
     | 'words';
   readonly line?: Line | undefined;
+  readonly fields: readonly RowField[];
 }
 
 export function verdictWords(o: {
@@ -151,13 +185,19 @@ export function verdictWords(o: {
       (!f.path.length || sharedRowOf(id) !== undefined)
     );
   };
+  /** That no length of the table passes, where only this keeps the verdict undetermined, and what to simulate. */
+  const noLength = $derived(
+    unfound?.none && unfoundText && shownVerdict?.verdict === 'undetermined'
+      ? { found: unfound, text: unfoundText, simulate: simulateClause(unfound) }
+      : undefined,
+  );
   const reasonLines = $derived.by((): readonly ReasonLine[] => {
-    if (unfound?.none && unfoundText && shownVerdict?.verdict === 'undetermined') {
-      const simulate = simulateClause(unfound);
-      const lead = simulate ? `${unfoundText} · ${lineText(simulate)}` : `${unfoundText}.`;
+    if (noLength) {
+      const { found, text, simulate } = noLength;
+      const lead = simulate ? `${text} · ${lineText(simulate.line)}` : `${text}.`;
       return [
         { line: [{ kind: 'text', text: lead }] },
-        ...claimLines(unfound, findWords).map(detailOf),
+        ...claimLines(found, findWords).map(detailOf),
       ];
     }
     const { items, rangeEnds } = homeRun?.result ?? {};
@@ -232,7 +272,7 @@ export function verdictWords(o: {
     ():
       | {
           at: ErrorPoint;
-          text?: Line;
+          said?: Worded;
           isOfSizes: boolean;
           lines: readonly Line[];
           verdict: CompliancePoint['verdict'];
@@ -242,13 +282,13 @@ export function verdictWords(o: {
         for (const pt of r.points) {
           const { verdict, rangeEnd } = pt;
           if (!fails(pt) || !stopOf(verdict)) continue;
-          const text = noPointLine(verdict!);
+          const said = noPointSaid(verdict!);
           const isOfSizes = verdict!.failed.some(({ cause }) =>
             heldIn(cause).some(({ by }) => by === undefined),
           );
           const lines = pointLines(r, pt);
-          if (text || verdict?.verdict === 'no-operating-point')
-            return { at: { key: r.key, rangeEnd }, text, isOfSizes, lines, verdict };
+          if (said || verdict?.verdict === 'no-operating-point')
+            return { at: { key: r.key, rangeEnd }, said, isOfSizes, lines, verdict };
         }
       return undefined;
     },
@@ -268,7 +308,7 @@ export function verdictWords(o: {
       return [text('Other sizes, another supply or another input voltage may give one.')];
     // The other input of a differential pair has a name that says enough. Other voltages have none.
     const [input, ...others] = files.rows.outside.filter((row) => row.use === 'input' && row.nodes);
-    if (!noPointAt.text || !input || others.length)
+    if (!noPointAt.said || !input || others.length)
       return [text('Another supply or input voltage may give one.')];
     const name = { kind: 'name', text: nodeVoltageName(input.nodes![0]) } as const;
     return [text('Another supply or '), name, text(' may give one.')];
@@ -280,7 +320,7 @@ export function verdictWords(o: {
   const nearProof = $derived.by(
     ():
       | {
-          text: Line;
+          said: Worded;
           place: string;
           lines: readonly Line[];
           verdict: CompliancePoint['verdict'];
@@ -293,7 +333,7 @@ export function verdictWords(o: {
           const where = several ? inLine(worstAt(r.key, pt.rangeEnd)) : endName(pt.rangeEnd ?? '');
           const isSized = r.design === 'sized' && pt.rangeEnd === undefined;
           return {
-            text: nearProofLine(pt.verdict!, isSized ? undefined : where),
+            said: nearProofSaid(pt.verdict!, isSized ? undefined : where),
             place: isSized ? '' : ` at ${where}`,
             lines: pointLines(r, pt),
             verdict: pt.verdict,
@@ -303,12 +343,11 @@ export function verdictWords(o: {
     },
   );
   /** What settles a borderline verdict: a transistor to simulate at its length, the whole design, or a point
-   *  that the table needs. Where another operating point misses a requirement, one more requirement settles it
-   *  (`choose`). */
+   *  that the table needs. Where another operating point misses a requirement, one more requirement settles it. */
   const nearHint = $derived.by((): NearHint | undefined => {
     if (sheetVerdict !== 'borderline' || isComparing) return undefined;
     const other = byValues ? missed[0].otherPoint : undefined;
-    if (other) return { choose: chooseHint(unknownName(other.members[0])) };
+    if (other) return { said: chooseHint(unknownName(other.members[0])), isChoice: true };
     const at = byValues ? missed[0].at : undefined;
     const points = runs.flatMap((r) =>
       r.points.filter(
@@ -317,9 +356,7 @@ export function verdictWords(o: {
       ),
     );
     const source = points.map((pt) => sourceOfMiss(pt.verdict!)).find((x) => x);
-    return (
-      source && { text: lineText(simulateHint(source)), isDesign: source.simulate === 'design' }
-    );
+    return source && { said: simulateHint(source) };
   });
   /** Where the verdict was asked, after its word: at how many of several conditions, else the one
    *  condition, or the corners that leave it open. */
@@ -351,7 +388,7 @@ export function verdictWords(o: {
         : shownVerdict,
   );
   /** That a circuit with fixed sizes has no operating point, where only this keeps the verdict undetermined. */
-  const noPoint = $derived(openVerdict && noPointLine(openVerdict));
+  const noPoint = $derived(openVerdict && noPointSaid(openVerdict));
   /** The values of a sheet file for which no search has a result, where only they keep the verdict
    *  undetermined. One that was found outside its range has a number, and the reason names both. */
   const noValueFor = $derived.by((): OpenEntries['items'] => {
@@ -393,22 +430,305 @@ export function verdictWords(o: {
       ? undefined
       : findings[0],
   );
-  /** Which reason the line gives after the word of the verdict and its place, and its words. The copied results give the
-   *  same one. */
+  /** The typed values that bring the input that the reason names inside its limit, or undefined while they are not known
+   *  yet. The design with such a value has the input inside its limit at every point that is checked. */
+  const nearestOfInput = $derived.by((): readonly RowField[] | undefined => {
+    if (finding?.cause.kind !== 'outside-range' || isComparing || openPoints.length) return [];
+    const { nearest } = o.calculation.errors;
+    const own = addressOf(finding.name);
+    if (!missedInputs(runs).some((name) => addressOf(name) === own)) return [];
+    const hint = nearest?.find(({ name }) => addressOf(name) === own);
+    return nearest && (hint ? nearestFields(hint, files.rows.itemFor) : []);
+  });
+  /** What to change or to simulate, after the numbers of the reason. A number to type takes the place of other advice. */
+  const helpFields = $derived.by((): RowField[] => {
+    if (nearestOfInput === undefined) return isLongSearch ? [LOOKING] : [];
+    if (nearestOfInput.length) return [...nearestOfInput];
+    return rowFields(nearHint?.said.fields ?? finding?.text.change ?? [], undefined, nodeToLoop);
+  });
+  /** The list behind the reason. */
+  const whyField = $derived.by((): RowField[] =>
+    finding?.text.why
+      ? [
+          named('reason', {
+            isNameHidden: true,
+            isWords: true,
+            value: [{ html: 'why', list: 'why', spoken: whyLabel(finding.text.why) }],
+          }),
+        ]
+      : [],
+  );
+  /** The numbers of the reason. The name of an input opens the list too, because its equation stands there. */
+  const findingFields = (isMarked = true): RowField[] => {
+    const { brief } = finding?.text ?? {};
+    if (!finding || !brief) return [];
+    const [first, ...rest] = rowFields(fieldsOf(brief), isMarked ? finding.mark : undefined);
+    const isListed = finding.cause.kind === 'outside-range' && finding.text.why;
+    const name = isListed ? first.name.map((part) => ({ ...part, list: 'why' })) : first.name;
+    return [{ ...first, name }, ...rest];
+  };
+  /** The requirement that is missed, and how many there are. */
+  const missedFields = $derived.by((): RowField[] => {
+    const [first, second] = missed;
+    if (!first) return [];
+    const { ref, critical, fails, at } = first;
+    const id = keyOf(ref);
+    const marks = lineMarks(first);
+    const count: RowPart[] = second
+      ? [
+          { html: ', ' },
+          {
+            html: `1 of ${missed.length}`,
+            action: { do: 'check', id: keyOf(second.ref) },
+            title: 'Go to the next one',
+          },
+        ]
+      : [];
+    const where = words.ofWidth(id) ? undefined : words.lineAt(at);
+    const place = where === undefined ? [] : [named('worst at', { value: [{ html: where }] })];
+    const label: Line = [
+      { ...nm(checkLabelOf(words.shownSheet, id), requirementAt(id)), kind: 'name' },
+    ];
+    if (!fails) {
+      const check = words.checkAt(at, id);
+      const limit =
+        check && Number.isFinite(check.rhsValue)
+          ? ` ${SIGNS[check.op]} ${limitWithin(checkSideText(words.shownSheet, id, check.rhsValue), check.tolPct)}`
+          : '';
+      return [
+        {
+          name: [{ html: critical ? 'target' : 'advisory target' }, ...count],
+          value: [{ line: [...label, { kind: 'text', text: limit }] }],
+        },
+        named('calculated', {
+          isOpen: true,
+          isWords: true,
+          value: [{ html: VERDICT_WORDS['not-calculated'] }],
+        }),
+      ];
+    }
+    const { otherPoint, ...ofPoint } = first;
+    const own = words.briefOfMiss(ofPoint);
+    const brief = { ...own, ...(own.required ? { name: label } : {}) };
+    const mark = marks.within ? MARKS.borderline : MARKS.fail;
+    const fields = rowFields(fieldsOf(brief), mark).map((field): RowField => {
+      if (!field.mark || !marks.within) return field;
+      const { margin, error } = marks.within;
+      const about = lineText(own.name);
+      const of = marks.lhs ?? marks.rhs;
+      return { ...field, small: margin, error: { text: `±\u00a0${error}`, of, about } };
+    });
+    const [head, ...rest] = fields;
+    const [moved] = where === undefined ? [] : o.calculation.errors.movedAt(at);
+    const check = words.shownSheet?.checks.find((c) => c.id === ref.name);
+    const judged = ref.kind === 'value' ? ref.name : check && addressOf(check.lhs);
+    const isSaid = moved && judged === nodeVoltageName(moved.node);
+    return [
+      { ...head, name: [...head.name, ...count] },
+      ...rest,
+      ...(otherPoint ? [otherPointField(otherPoint)] : []),
+      ...place,
+      ...(moved ? movedFields(moved, !!isSaid) : []),
+    ];
+  });
+  /** What a design that misses nothing has the least room in. */
+  const roomFields = $derived.by((): RowField[] => {
+    const roomAt = (
+      title: string,
+      at: ErrorPoint,
+      { id, name, room }: { id: string; name: string; room: string },
+    ): RowField => {
+      const where = several ? words.lineAt(at) : undefined;
+      const within = words.withinAt(at, id);
+      return {
+        name: [{ html: where ? `${title}, ${where}` : title }],
+        title: worstAt(at.key, at.rangeEnd),
+        value: [{ line: [nm(name, requirementAt(id))] }],
+        // The margin of a target has its sign, and a headroom has none.
+        small:
+          within && room.startsWith('+')
+            ? within.margin
+            : (within?.margin.replace('+', '') ?? room),
+        ...(within ? { error: { text: `±\u00a0${within.error}`, about: name } } : {}),
+      };
+    };
+    const { worst, id = '', device = '' } = leastHeadroom ?? {};
+    return [
+      ...(tightest
+        ? [
+            roomAt('tightest target', tightest, {
+              id: tightest.id,
+              name: checkLabelOf(words.shownSheet, tightest.id),
+              room: checkMarginText(tightest),
+            }),
+          ]
+        : []),
+      ...(worst && !points.leftAt
+        ? [
+            roomAt('least headroom', worst.at, {
+              id,
+              name: device,
+              room: millivoltText(worst.headroom),
+            }),
+          ]
+        : []),
+    ];
+  });
+  /** That the circuit leaves the operating point by itself, and the other points that it has. */
+  const pointsTail = $derived.by((): RowField[] => {
+    const { leftAt, several: others, isSame } = points;
+    // The miss at another operating point opens the list by itself.
+    const isNamed = byValues && !!missed[0]?.otherPoint;
+    const place = isSame || !leftAt ? '' : words.atPoint(leftAt);
+    const left = `the circuit leaves this operating point${place}`;
+    return [
+      ...(leftAt ? [wordsField([{ kind: 'text', text: left }])] : []),
+      ...(others?.isShown && !isNamed
+        ? pointsFields(others.text, { isShown: true, where: words.lineAt(others.at) })
+        : []),
+    ];
+  });
+  /** What stops the numbers where nothing is left to set: a table that is not open or not there, a choice of tables, or a
+   *  part without a law. */
+  const stopFields = $derived.by((): RowField[] => {
+    const load = (html: string, blocks: readonly string[]): RowPart => ({
+      html: escapeHtml(html),
+      action: { do: 'load' },
+      title: `Load a table for ${partWords(blocks)}`,
+    });
+    const listed = (parts: readonly RowPart[]): RowPart[] =>
+      parts.flatMap((part, k) => (k ? [{ html: ', ' }, part] : [part]));
+    const absent = [
+      ...missingDevices.map((m) => load(m.name, m.blocks)),
+      ...missingTypes.map((m) => load(m.type, m.blocks)),
+    ];
+    const { unsupported } = files.rows;
+    return [
+      ...(isClosed ? [wordsField([{ kind: 'text', text: 'tables not open' }])] : []),
+      ...(absent.length ? [named('no table for', { isWords: true, value: listed(absent) })] : []),
+      ...unchosenTypes.map(({ blocks, candidates }) =>
+        named(`choose the table of ${partWords(blocks)}`, {
+          isWords: true,
+          value: listed(
+            candidates.map((binding) => ({
+              html: escapeHtml(describeBinding(binding)),
+              action: { do: 'bind', paths: blocks, binding },
+            })),
+          ),
+        }),
+      ),
+      ...(unsupported.length
+        ? [named('not supported', { items: unsupported, isWords: true })]
+        : []),
+    ];
+  });
+  /** The typed values that lie outside their tables, each a link to its field, or to the row of the block that has it. */
+  const corrections = $derived(
+    toCorrect.length
+      ? [
+          itemsField({
+            kind: 'to correct',
+            items: toCorrect.map(({ path, param }) =>
+              path.length
+                ? {
+                    nameHtml: escapeHtml(`${param} in ${path.join(PATH_SEP)}`),
+                    to: files.rows.rowOf(path[0]) ?? '',
+                  }
+                : {
+                    nameHtml: escapeHtml(paramLabelOf(files.counted.lines, param)),
+                    to: itemKey({ kind: 'value', path: [], name: param }),
+                  },
+            ),
+          }),
+        ]
+      : [],
+  );
+  /** Which reason stands after the word of the verdict and its place, with its fields and with its words for the copied
+   *  results. */
   const reason = $derived.by((): VerdictReason => {
-    const { brief, why } = finding?.text ?? {};
-    const sentence = why && clauseOf(why.sentence);
+    const { brief, why, because } = finding?.text ?? {};
+    const said = why?.sentence ?? because?.line;
+    const sentence = said && clauseOf(said);
     const values = brief && briefLine(brief);
     const isElsewhere = noPointAt && sheetVerdict === 'non-compliant';
-    if (values && !isElsewhere) return { kind: 'finding', line: values };
-    if (noPoint) return { kind: 'no-point', line: noPoint };
-    if (noValueFor.length) return { kind: 'no-value', line: sentence };
-    if (byValues) return { kind: 'checks' };
-    if (isStopped) return { kind: 'stopped' };
-    if (isElsewhere) return { kind: 'no-point-at', line: values ?? sentence };
-    if (nearProof) return { kind: 'near', line: nearProof.text };
-    if (sentence) return { kind: 'sentence', line: sentence };
-    return { kind: openPoints.length ? 'open' : 'words' };
+    const help = [...group(helpFields), ...whyField];
+    const asWords = (lines: readonly Line[]) => lines.map((line) => wordsField(line));
+    if (openItems) return { kind: 'items', fields: group([itemsField(openItems)]) };
+    if (values && !isElsewhere)
+      return { kind: 'finding', line: values, fields: [...group(findingFields()), ...help] };
+    if (noPoint) {
+      const { several } = points;
+      const all =
+        several && !several.isShown
+          ? [
+              ...pointsFields(several.text, { isShown: false }),
+              ...(several.text.choice
+                ? rowFields(several.text.choice)
+                : several.text.apart && several.text.standing
+                  ? [wordsField(several.text.standing)]
+                  : []),
+            ]
+          : rowFields(noPoint.fields, finding?.mark);
+      return { kind: 'no-point', line: noPoint.line, fields: [...group(all), ...help] };
+    }
+    if (noValueFor.length) {
+      const names = named('no value found for', { items: noValueFor, isWords: true });
+      const fields = [...group([names, ...rowFields(because?.fields ?? [])]), ...help];
+      return { kind: 'no-value', line: sentence, fields };
+    }
+    if (byValues) {
+      const own = missed.length ? missedFields : roomFields;
+      const settles = rowFields(nearHint?.said.fields ?? []);
+      const stops = isStopped ? stopFields : [];
+      const fields = [
+        ...group(own),
+        ...group([...settles, ...pointsTail, ...stops, ...corrections]),
+      ];
+      return { kind: 'checks', fields };
+    }
+    if (isStopped) return { kind: 'stopped', fields: group(stopFields) };
+    if (isElsewhere) {
+      const where = words.lineAt(noPointAt.at);
+      const at = where === undefined ? [] : [named('worst at', { value: [{ html: where }] })];
+      const none = noPointAt.said
+        ? [...rowFields(noPointAt.said.fields, MARKS.fail), ...at]
+        : where === undefined
+          ? asWords([[{ kind: 'text', text: VERDICT_WORDS['no-operating-point'] }]])
+          : [
+              named(`${VERDICT_WORDS['no-operating-point']} at`, {
+                mark: MARKS.fail,
+                value: [{ html: where }],
+              }),
+            ];
+      return {
+        kind: 'no-point-at',
+        line: values ?? sentence,
+        fields: [...group(none), ...group(findingFields(false)), ...help, ...pointsTail],
+      };
+    }
+    if (nearProof)
+      return {
+        kind: 'near',
+        line: nearProof.said.line,
+        fields: [...group(rowFields(nearProof.said.fields, MARKS.borderline)), ...help],
+      };
+    if (sentence) {
+      const own = because ? rowFields(because.fields, finding?.mark) : asWords([sentence]);
+      return { kind: 'sentence', line: sentence, fields: [...group(own), ...help] };
+    }
+    const { lead } = verdictParts;
+    const settles = nearHint && !nearHint.isChoice ? rowFields(nearHint.said.fields) : [];
+    if (noLength && !openPoints.length && !corrections.length) {
+      const { text, simulate } = noLength;
+      const fields = [...asWords([[{ kind: 'text', text }]]), ...rowFields(simulate?.fields ?? [])];
+      return { kind: 'words', fields: group(fields) };
+    }
+    return openPoints.length
+      ? { kind: 'open', fields: group(asWords(lead)) }
+      : {
+          kind: 'words',
+          fields: group([...(corrections.length ? corrections : asWords(lead)), ...settles]),
+        };
   });
   /** What the line, or the list behind its "why", already says of it. */
   const isSaid = $derived.by(() => {
@@ -456,7 +776,7 @@ export function verdictWords(o: {
     // The values to correct take the place of the reason in the line.
     const isNamed = toCorrect.length > 0 || !!noPoint || noValueFor.length > 0;
     // The line itself says what to simulate.
-    const told = nearHint && 'text' in nearHint && `${capital(nearHint.text)}.`;
+    const told = nearHint && !nearHint.isChoice && `${capital(lineText(nearHint.said.line))}.`;
     const reasons = reasonLines.filter(({ line }) => lineText(line) !== told);
     const n = isNamed || finding ? 0 : leadCount(reasons);
     const lines = reasons.map(({ line }) => line);
@@ -464,15 +784,6 @@ export function verdictWords(o: {
       lead: marked(lines.slice(0, n), home, '0'),
       rest: marked(lines.slice(n), home, '1'),
     };
-  });
-  /** What moves an input towards its limit, where the line names that input. */
-  const limitHint = $derived.by((): Line | undefined => {
-    const [line] = verdictParts.lead;
-    if (!line || !homeRun || isComparing) return undefined;
-    const names = line.flatMap((part) => (part.kind === 'name' ? [addressOf(part.text)] : []));
-    const { inputs = [] } = o.calculation.errors.at({ key: homeRun.key }) ?? {};
-    const moves = inputs.find(({ name }) => names[0] === addressOf(name));
-    return moves && limitText(moves);
   });
   /** The requirement that is closest to its limit, and the least headroom, over every corner
    *  measured. The line gives them where nothing is missed. */
@@ -509,6 +820,30 @@ export function verdictWords(o: {
       ? `${capital(wanted.length)} was not found, because the search stopped. The design is at ${wanted.earlier}.`
       : undefined,
   );
+
+  /** The open length by its name, and the one on the screen, which is not that of the present values. */
+  const oldLength = $derived.by((): RowField => {
+    const p = openLength(files.counted.lines);
+    return named(`${p ? paramLabel(p) : 'L'}, out of date`, {
+      value: [{ html: lengthText(search.before ?? NaN) }],
+    });
+  });
+  /** What the row shows while the numbers wait for a length, and after the designer stopped the search for it. */
+  const waitingFields = $derived([
+    named('working on', { value: [{ html: escapeHtml(wanted.length) }], isWords: true }),
+    ...(search.state === 'found' ? [] : [oldLength]),
+  ]);
+  const outdatedFields = $derived(
+    search.state === 'stopped' ? group([oldLength, wordsAction('find again', { do: 'find' })]) : [],
+  );
+
+  let isLongSearch = $state(false);
+  $effect(() => {
+    isLongSearch = false;
+    if (nearestOfInput !== undefined) return;
+    const timer = setTimeout(() => (isLongSearch = true), LONG_SEARCH_MS);
+    return () => clearTimeout(timer);
+  });
 
   let isLate = $state(false);
   $effect(() => {
@@ -582,9 +917,6 @@ export function verdictWords(o: {
     get verdictParts() {
       return verdictParts;
     },
-    get limitHint() {
-      return limitHint;
-    },
     get tightest() {
       return tightest;
     },
@@ -599,6 +931,12 @@ export function verdictWords(o: {
     },
     get outdatedText() {
       return outdatedText;
+    },
+    get waitingFields() {
+      return waitingFields;
+    },
+    get outdatedFields() {
+      return outdatedFields;
     },
     get isUpdating() {
       return isUpdating;

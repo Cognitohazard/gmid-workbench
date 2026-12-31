@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { toMostabCsv } from '../../src/demo/index';
 import { generateEkvDevice } from '../../src/demo/ekv';
-import { open } from './helpers';
+import { open, says } from './helpers';
 
 // A switch in the Design tab: closed without a current, off, and a transistor whose load is forgotten.
 
@@ -39,7 +39,7 @@ test('a closed switch gives its output the voltage of its input, and an off swit
   page,
 }) => {
   const { design, line, row, type } = await open(page, trackAndHold('triode'), [TABLE]);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const out = row('node.out');
   await expect(out).toContainText(/300\smV/);
   await expect(out.locator('.gives')).toHaveText('V(in), no current');
@@ -53,7 +53,7 @@ test('a closed switch gives its output the voltage of its input, and an off swit
 
   // With the clock low, nothing gives the voltage of the capacitor.
   await type('V(ck)', '0');
-  await expect(line).toContainText('1 left to set: V(out)');
+  await says(line, 'left to set, 1: V(out)');
   await expect(design.locator('[data-held-note]')).toHaveText(
     /^\s*M1 is off.*, so V\(out\) holds its charge\. Type its voltage\.\s*$/,
   );
@@ -69,8 +69,8 @@ test('a closed switch gives its output the voltage of its input, and an off swit
 
 test('a transistor that has to be saturated asks for its load', async ({ page }) => {
   const { line, row } = await open(page, trackAndHold(), [TABLE]);
-  await expect(line).toContainText('Non-compliant at tt');
-  await expect(line).toContainText('M1 carries no current');
+  await says(line, 'at tt: Non-compliant');
+  await says(line, 'M1: ✗ carries no current');
   await expect(row('transistors.0').locator('[data-miss]')).toHaveText(
     /^\s*M1 carries no current\. Connect a load to V\(out\), or set the region of M1 to triode\.\s*$/,
   );

@@ -77,6 +77,7 @@ export function otherDesign({ pair, primary, corners, bench }: OtherDesignOpts):
   const errors = errorHost({
     evaluator,
     question: () => (runs ? answer?.question : undefined),
+    shown: () => runs,
     first: () => asked?.base,
     paused: () => false,
     pointName: () => '',

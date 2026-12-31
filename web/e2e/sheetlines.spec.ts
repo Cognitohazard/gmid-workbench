@@ -70,7 +70,7 @@ test('a design is written from the top down, and the cursor goes to what is stil
 
   // The line under the title counts the empty lines, and a name there leads to its line.
   await page.locator('[data-more]').click();
-  await page.locator('[data-left-to-set] [data-to="equations.err"]').click();
+  await page.locator('[data-verdict-sentence] [data-to="equations.err"]').click();
   await expect(field(page, 'equation of err')).toBeFocused();
 
   // An equation opens the names that it reads, under it.
@@ -218,7 +218,7 @@ test('equations that read each other have one message, at the first one', async 
   await expect(message(page)).toHaveText('a1 and b1 read each other.');
   for (const name of ['a1', 'b1'])
     await expect(field(page, `equation of ${name}`)).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.locator('[data-to-correct] [data-to]')).toHaveText(['a1']);
+  await expect(page.locator('[data-verdict-sentence] [data-to]')).toHaveText(['a1']);
   // An equation that only reads them waits.
   await expect(typeset(page, 'c1')).toBeVisible();
   await expect(equations(page).getByRole('button', { name: 'c1 waits for a1' })).toBeVisible();

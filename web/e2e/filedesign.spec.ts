@@ -1,6 +1,14 @@
 import { test, expect, type Page } from '@playwright/test';
 import { inPanel, OTA, type Opened } from './circuit';
-import { loadDemo, loadSheetFile, onDesign, openAddMenu, openList, pickQuantity } from './helpers';
+import {
+  loadDemo,
+  loadSheetFile,
+  onDesign,
+  openAddMenu,
+  openList,
+  pickQuantity,
+  says,
+} from './helpers';
 
 // The Design tab of a sheet that has its circuit: each value has a field in the row of its part, and the
 // line under the title names what is left to set and what is wrong.
@@ -45,7 +53,7 @@ test('each part has a row, and a typed value goes into the sheet', async ({ page
   await undo.click();
   await expect(field('L of M1')).toHaveValue('500 n');
   await expect(undo).toHaveAttribute('aria-disabled', 'true');
-  await expect(line).toContainText('1 left to set: V(vinn)');
+  await says(line, 'left to set, 1: V(vinn)');
 });
 
 test('a value from outside gets the range that the design must work over', async ({ page }) => {
@@ -103,7 +111,7 @@ test('a range that can not be right is to correct, and an empty one goes', async
   await type('Lowest V(vdd)', '0.9');
   await expect(highest).toHaveClass(/wrong/);
   await expect(message).toHaveText(/1\.8.V is outside this range\./);
-  await expect(line).toContainText('1 to correct: Highest V(vdd)');
+  await says(line, 'to correct, 1: Highest V(vdd)');
   await type('Highest V(vdd)', '');
   await expect(line).not.toContainText('to correct');
   await lowest.fill('');
@@ -116,7 +124,7 @@ test('Enter goes on to the next field that is left to set', async ({ page }) => 
   // The other side of a pair follows a length that is empty.
   await field('L of M1').fill('');
   await field('L of M1').press('Enter');
-  await expect(line).toContainText('2 left to set: L of M1');
+  await says(line, 'left to set, 2: L of M1');
   await expect(row('transistors.1')).toContainText('as M1');
   await page.keyboard.type('180n');
   await page.keyboard.press('Enter');
@@ -163,7 +171,7 @@ test('the list at a bias port without a source brings a current to it', async ({
   await expect(line).toContainText('bias current');
   await page.keyboard.type('10u');
   await page.keyboard.press('Enter');
-  await expect(line).toContainText('1 left to set: V(vinn)');
+  await says(line, 'left to set, 1: V(vinn)');
 });
 
 test('the name of an empty field opens the list of what else can set it', async ({ page }) => {
@@ -407,7 +415,7 @@ test('a statement that is one too many has its corrections beside it', async ({ 
   await row('node.out').getByRole('button').last().click();
   await openList(page).getByRole('button', { name: 'type a value' }).click();
   await type('V(out)', '0.9');
-  await expect(line).toContainText('1 to correct: V(out)');
+  await says(line, 'to correct, 1: V(out)');
   const message = row('node.out').locator('[data-file-message]');
   await expect(message).toContainText('KCL already gives V(out).');
   await expect(message.getByRole('button').first()).toHaveText('clear');
