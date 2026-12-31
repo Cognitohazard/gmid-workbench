@@ -4,22 +4,22 @@
 import { describe, expect, it } from 'vitest';
 import { scaleQuantities } from '../demo';
 import { besideOf } from './beside';
-import type { Pass } from './calculate';
+import type { Pass, Trial } from './calculate';
 import type { Circuit } from './circuit';
 import { countedAs } from './conditions';
 import { solveSheet } from './eval';
+import type { FileSheet } from './file';
 import { amplifier, linesOfFile, reversed } from './file/file.fixtures';
 import { measuresOf } from './goal';
-import { holdDesign } from './held';
+import { linesHeld } from './held';
 import { loadLibrary, table, wholeFile } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { openSheet, type OpenSheet, type Sloped } from './opensheet';
 import { readerOf, requirementsIn } from './requirements.fixtures';
-import { setAt } from './rangeset';
-import { atRangeEnd } from './sized';
+import { designPointOf, numbersApart, numbersHeld, sizedDesign } from './sized';
 import type { Range } from './span';
 import { slopesOf } from './step';
-import { rangePoints } from './types';
+import { rangePoints, withoutRange, withParams, type RangePoint } from './types';
 import type { SaidAt } from './unknowns';
 
 /** The typed values of a sheet that are no lengths and no targets, and that give no node its voltage, each with a wide
@@ -61,10 +61,10 @@ const written = (made: ReturnType<typeof openSheet>): OpenSheet => {
 /** What a small step of each open value changes, as a part of this value. */
 const STEP = 1e-5;
 
-/** Compares a sheet with open values with a finished design of it, and gives what differs. */
-function differences({ pass, doc }: { readonly pass: Pass; readonly doc: LinedSheet }): string[] {
+/** A sheet with open values at a finished design of it, while its equations go on to hold. */
+function openedAt(pass: Pass, said: readonly SaidAt[], opened: ReadonlyMap<string, Range>) {
   const { circuit } = pass.of;
-  const [opened, said, numberOf] = [openedIn(circuit), saidIn(pass, doc), pass.of.numbersIn(pass)];
+  const numberOf = pass.of.numbersIn(pass);
   const sheet = written(openSheet(circuit, said, opened));
   expect(sheet.values.slice(0, opened.size)).toEqual([...opened.keys()]);
   const place = sheet.placeOf(numberOf)!;
@@ -74,48 +74,66 @@ function differences({ pass, doc }: { readonly pass: Pass; readonly doc: LinedSh
     ? slopesOf(misses.map((m) => given.map((i) => m.slopes[i])))
     : undefined;
   const movesFor = slopes?.movesFor ?? (() => []);
-  const out = misses.flatMap(({ value }, i) =>
-    Math.abs(value) < 1e-9 ? [] : [`${sheet.values[given[i]]} misses ${value}`],
-  );
+  const moves = [...opened.keys()].map((id, i) => {
+    const step = sheet.placeOf((x) => numberOf(x)! * (x === id ? 1 + STEP : 1))!;
+    return { i, size: (step[i] - place[i]) / STEP, by: movesFor(misses.map((m) => m.slopes[i])) };
+  });
+  return {
+    missed: misses.flatMap(({ value }, i) =>
+      Math.abs(value) < 1e-9 ? [] : [`${sheet.values[given[i]]} misses ${value}`],
+    ),
+    read: sheet.expressionsAt(place),
+    /** By how much an expression changes with the whole of each open value. */
+    along: ({ slopes: own }: Sloped): number[] =>
+      moves.map(({ i, size, by }) => size * by.reduce((s, x, j) => s + x * own[given[j]], own[i])),
+    /** The calculation where some values have other numbers, and each equation holds again. */
+    movedTo: (typed: Trial): Pass => {
+      const to = sheet.placeOf((id) => typed[id.slice('p:'.length)] ?? numberOf(id))!;
+      for (let steps = 0; steps < 6; steps++)
+        movesFor(sheet.missesAt(to)!.map(({ value }) => value)).forEach((by, i) => {
+          to[given[i]] += by;
+        });
+      const trial = Object.entries(pass.trial).map(([name, v]) => [
+        name,
+        sheet.valueAt(countedAs(circuit, name), to) ?? v,
+      ]);
+      return pass.of.run(Object.fromEntries(trial), pass, typed);
+    },
+  };
+}
 
-  const read = sheet.expressionsAt(place);
+/** Whether a change agrees with those of a small step up and down. A table bends at each of its points, and the slope is
+ *  then that on one side. `most` is the size of what the change adds up. */
+const isBetween = (change: number, [up, down]: readonly number[], most: number): boolean => {
+  const margin = 1e-3 * Math.max(Math.abs(up), Math.abs(down), most);
+  return change >= Math.min(up, down) - margin && change <= Math.max(up, down) + margin;
+};
+
+/** Compares a sheet with open values with a finished design of it, and gives what differs. */
+function differences({ pass, doc }: { readonly pass: Pass; readonly doc: LinedSheet }): string[] {
+  const [opened, said] = [openedIn(pass.of.circuit), saidIn(pass, doc)];
+  const { missed, read, along, movedTo } = openedAt(pass, said, opened);
+  const out = [...missed];
   const own = readerOf(pass);
-  const known = said.flatMap((one): { one: SaidAt; at: Sloped; value: number }[] => {
+  const known = said.flatMap((one): { one: SaidAt; changes: number[]; value: number }[] => {
     const [at, value] = [read(one), own(one)];
     if (value === undefined) return [];
     if ('why' in at) out.push(at.why);
     else if (Math.abs(at.value - value) > 1e-9 * Math.abs(value) + 1e-12)
       out.push(`${one.at}${one.expr} is ${at.value} in place of ${value}`);
-    return 'why' in at ? [] : [{ one, at, value }];
+    return 'why' in at ? [] : [{ one, changes: along(at), value }];
   });
-
-  /** The calculation where an open value has another number, and each equation holds again. */
-  const movedTo = (id: string, x: number): Pass => {
-    const to = sheet.placeOf((other) => (other === id ? x : numberOf(other)))!;
-    for (let steps = 0; steps < 6; steps++)
-      movesFor(sheet.missesAt(to)!.map(({ value }) => value)).forEach((by, i) => {
-        to[given[i]] += by;
-      });
-    const trial = Object.entries(pass.trial).map(([name, v]) => [
-      name,
-      sheet.valueAt(countedAs(circuit, name), to) ?? v,
-    ]);
-    return pass.of.run(Object.fromEntries(trial), pass, { [id.slice('p:'.length)]: x });
-  };
   for (const [i, id] of [...opened.keys()].entries()) {
-    const x = numberOf(id)!;
-    const [above, below] = [1 + STEP, 1 - STEP].map((by) => readerOf(movedTo(id, x * by)));
-    const step = sheet.placeOf((other) => (other === id ? x * (1 + STEP) : numberOf(other)))!;
-    const moves = movesFor(misses.map((m) => m.slopes[i]));
-    for (const { one, at, value } of known) {
-      const along = moves.reduce((sum, by, j) => sum + by * at.slopes[given[j]], at.slopes[i]);
-      const slope = (along * (step[i] - place[i])) / STEP;
-      // A table bends at each of its points, and the slope is then that on one side.
+    const x = pass.of.numbersIn(pass)(id)!;
+    const [above, below] = [1 + STEP, 1 - STEP].map((by) =>
+      readerOf(movedTo({ [id.slice('p:'.length)]: x * by })),
+    );
+    for (const { one, changes, value } of known) {
       const sides = [above(one)! - value, value - below(one)!].map((by) => by / STEP);
-      const size = Math.max(...sides.map(Math.abs), 0.01 * Math.abs(value));
-      const [least, most] = [Math.min(...sides), Math.max(...sides)];
-      if (!(slope >= least - 1e-3 * size && slope <= most + 1e-3 * size))
-        out.push(`${one.at}${one.expr} along ${id}: ${slope} in place of ${sides.join(' or ')}`);
+      if (!isBetween(changes[i], sides, 0.01 * Math.abs(value)))
+        out.push(
+          `${one.at}${one.expr} along ${id}: ${changes[i]} in place of ${sides.join(' or ')}`,
+        );
     }
   }
   return out;
@@ -139,24 +157,206 @@ describe('a library sheet with its typed values open', () => {
     expect(differences(finished(other, table, undefined, {}))).toEqual([]);
   });
 
-  // The same circuit where every transistor carries less current and has another gm/ID.
-  const slow = scaleQuantities(table, { id: 0.8, gm: 0.85, gds: 0.8 });
   it.each(loadLibrary())('has them with its widths open, on another table: $file', ({ doc }) => {
-    const design = holdDesign(
-      doc,
-      solveSheet(doc, table, undefined, {}).res,
-      slow,
-      () => undefined,
-      undefined,
-    );
-    for (const end of [undefined, ...rangePoints(doc)]) {
-      const set = end ? setAt(end, doc, design.sized.values).set : {};
-      const tables = Object.assign((path: string) => design.tables.get(path), {
-        wasSized: true as const,
-      });
-      const at = finished(atRangeEnd(design.sheet, set), tables(''), tables, { cornerCheck: true });
-      expect(differences(at), end?.name).toEqual([]);
+    const { pass } = finished(withoutRange(doc), table, undefined, {});
+    for (const end of [undefined, ...rangePoints(doc)])
+      expect(differences(heldAt(doc, pass, end)), end?.name).toEqual([]);
+  });
+});
+
+/** The same circuit where every transistor carries less current and has another gm/ID. */
+const slow = scaleQuantities(table, { id: 0.8, gm: 0.85, gds: 0.8 });
+
+/** The lines that a design has at its own point or at an end of its operating range, with its sizes. */
+function linesFrom(doc: LinedSheet, pass: Pass, end?: RangePoint): LinedSheet {
+  const at = designPointOf(pass);
+  const { doc: held, unrecorded } = sizedDesign(doc, at, { ownNames: true });
+  expect(unrecorded).toEqual([]);
+  return linesHeld(held, at, end)!;
+}
+const heldAt = (...of: Parameters<typeof linesFrom>) =>
+  finished(linesFrom(...of), slow, undefined, { cornerCheck: true });
+
+/** Compares what the choices of a sized design change at another point, through the sizes that follow from them, with the
+ *  designs beside it at that point. */
+function differencesAt(doc: LinedSheet, pass: Pass, end?: RangePoint): string[] {
+  const { circuit } = pass.of;
+  const opened = openedIn(circuit);
+  const held = heldAt(doc, pass, end);
+  const saidOf = new Map(
+    [...numbersHeld(held.doc)].flatMap(([id, side]): [string, SaidAt][] => {
+      if ('why' in side) throw new Error(side.why);
+      if (side.expr.endsWith('__L')) return [];
+      return [[id, { ...side, binds: circuit.tree.reads(side.expr, side.at).binds }]];
+    }),
+  );
+  const design = openedAt(pass, [...saidOf.values()], opened);
+
+  // The choices that the held lines read themselves, and the numbers that follow from the choices.
+  const numberOf = held.pass.of.numbersIn(held.pass);
+  const moving = [...opened.keys(), ...saidOf.keys()].filter((id) => numberOf(id) !== undefined);
+  const wide = (x: number): Range => (x < 0 ? [x * 1e3, x / 1e3] : [x / 1e3, x * 1e3]);
+  const out: string[] = [];
+  const changes = moving.map((id) => {
+    const said = saidOf.get(id);
+    if (!said) return [...opened.keys()].map((own) => (own === id ? 1 : 0));
+    const [at, x] = [design.read(said), numberOf(id)!];
+    if ('why' in at) return [out.push(at.why)];
+    if (Math.abs(at.value / x - 1) > 1e-9) out.push(`${id} is ${at.value} in place of ${x}`);
+    return design.along(at).map((by) => by / x);
+  });
+  const said = saidIn(held.pass, held.doc);
+  const there = openedAt(held.pass, said, new Map(moving.map((id) => [id, wide(numberOf(id)!)])));
+  out.push(...there.missed);
+  if (out.length) return out;
+
+  const own = readerOf(held.pass);
+  for (const [i, id] of [...opened.keys()].entries()) {
+    const x = pass.of.numbersIn(pass)(id)!;
+    const [above, below] = [1 + STEP, 1 - STEP].map((by) => {
+      const typed = { [id.slice('p:'.length)]: x * by };
+      const beside = linesFrom(withParams(doc, typed), design.movedTo(typed), end);
+      return readerOf(there.movedTo(numbersApart(beside, held.doc)));
+    });
+    for (const one of said) {
+      const [at, value] = [there.read(one), own(one)];
+      if ('why' in at || value === undefined) continue;
+      const parts = there.along(at).map((by, j) => by * changes[j][i]);
+      const change = parts.reduce((sum, by) => sum + by, 0);
+      const sides = [above(one)! - value, value - below(one)!].map((by) => by / STEP);
+      if (!isBetween(change, sides, Math.max(0.01 * Math.abs(value), ...parts.map(Math.abs))))
+        out.push(`${one.at}${one.expr} along ${id}: ${change} in place of ${sides.join(' or ')}`);
     }
+  }
+  return out;
+}
+
+describe('a sized design at other points', () => {
+  it.each(loadLibrary())('moves with the choices of its design point: $file', ({ doc }) => {
+    const { pass } = finished(withoutRange(doc), table, undefined, {});
+    for (const end of [undefined, ...rangePoints(doc)])
+      expect(differencesAt(doc, pass, end), end?.name).toEqual([]);
+  });
+
+  const line = (name: string, states: object) => ({
+    ...{ name, type: 'n', d: 'out', g: `in${name}`, s: 'gnd', b: 'gnd', L: 5e-7, ...states },
+  });
+  const choice = (name: string, value: number, unit?: string) => ({
+    ...{ name, owner: 'choice', value, unit },
+  });
+  const out = {
+    ...{ name: 'V_out', owner: 'spec', value: 0.9, unit: 'V' },
+    operatingRange: { min: 0.6, max: 1.2 },
+  };
+  /** The design of a sheet with an output voltage, compared at another corner and at each end of its range. */
+  const everywhere = (sheet: object) => {
+    const file = { formatVersion: 3, title: 'test', ...sheet } as unknown as FileSheet;
+    const doc = linesOfFile(file);
+    const { pass } = finished(withoutRange(doc), table, undefined, {});
+    const ends = rangePoints(doc);
+    expect(ends).toHaveLength(2);
+    return {
+      ...{ doc, pass },
+      held: [...numbersHeld(linesFrom(doc, pass)).values()].map((n) =>
+        'expr' in n ? n.expr : n.why,
+      ),
+      wrong: [undefined, ...ends].flatMap((end) => differencesAt(doc, pass, end)),
+    };
+  };
+
+  it('moves with each of two choices that have the same number', () => {
+    const { doc, pass, held, wrong } = everywhere({
+      params: [out, choice('gm1', 2e-4, 'S'), choice('gm2', 2e-4, 'S')],
+      imposed: { out: 'V_out', inM1: 'find', inM2: 'find' },
+      transistors: [line('M1', { gm: 'gm1', gm_id: 12 }), line('M2', { gm: 'gm2', gm_id: 12 })],
+      checks: [{ id: 'ratio', kind: 'critical', lhs: 'M1.gm/M2.gm', op: '>=', rhs: 0.5 }],
+    });
+    expect(held).toEqual(expect.arrayContaining(['M1__W', 'M2__W', 'M1__id', 'M2__id']));
+    expect(wrong).toEqual([]);
+    // Without names of their own, the two currents share one, and this is said.
+    const shared = [...numbersHeld(sizedDesign(doc, designPointOf(pass)).doc).values()];
+    expect(shared).toContainEqual({ why: 'M1__id and M2__id share one number' });
+  });
+
+  it('moves with a width that several widths follow from', () => {
+    const { held, wrong } = everywhere({
+      params: [out, choice('W1', 1e-5, 'm'), choice('k', 3)],
+      imposed: { out: 'V_out', inM1: 0.7, inM2: 0.7 },
+      transistors: [line('M1', { W: 'W1' }), line('M2', { W: 'k*M1.W' })],
+      checks: [{ id: 'gm', kind: 'critical', lhs: 'M1.gm + M2.gm', op: '>=', rhs: 1e-5 }],
+    });
+    expect(held).toEqual(expect.arrayContaining(['M1__W', 'M2__W']));
+    expect(wrong).toEqual([]);
+  });
+
+  it('moves with the ratio of a mirror in a block', () => {
+    const { held, wrong } = everywhere({
+      params: [out, choice('I', 2e-5, 'A'), choice('ratio', 3)],
+      imposed: { out: 'V_out' },
+      blocks: [
+        { name: 'a', ref: 'mirror', params: { I1: 'I', k: 'ratio' }, ports: { out: 'out' } },
+      ],
+      checks: [{ id: 'gm', kind: 'critical', lhs: 'a.gm', op: '>=', rhs: 1e-5 }],
+      sheets: [
+        {
+          name: 'mirror',
+          sheet: {
+            ...{ formatVersion: 3, title: 'mirror', ports: ['out'] },
+            params: [choice('I1', 2e-5, 'A'), choice('k', 2)],
+            elements: [{ name: 'Iref', kind: 'I', between: ['vdd', 'g'], value: 'I1' }],
+            imposed: { vdd: 1.8 },
+            transistors: [
+              line('M1', { d: 'g', g: 'g', gm_id: 12 }),
+              line('M2', { g: 'g', W: 'k*M1.W' }),
+            ],
+            equations: [{ name: 'gm', expr: 'M2.gm', unit: 'S' }],
+          },
+        },
+      ],
+    });
+    expect(held).toEqual(expect.arrayContaining(['M1__W', 'M2__W']));
+    expect(wrong).toEqual([]);
+  });
+
+  it('moves with them in both copies of a block', () => {
+    const doc = linesOfFile({
+      formatVersion: 3,
+      title: 'two references',
+      params: [
+        { name: 'VDD', owner: 'spec', value: 1.8, unit: 'V' },
+        { name: 'I', owner: 'choice', value: 2e-5, unit: 'A' },
+        { name: 'gm_id', owner: 'choice', value: 12, unit: 'S/A' },
+      ],
+      imposed: { vdd: 'VDD' },
+      blocks: [
+        { name: 'a', ref: 'ref', params: { I1: 'I', gm_id1: 'gm_id' }, ports: { vdd: 'vdd' } },
+        { name: 'b', placed: 'a', ports: { vdd: 'vdd' } },
+      ],
+      checks: [{ id: 'gm', kind: 'critical', lhs: 'a.gm + b.gm', op: '>=', rhs: 1e-5 }],
+      sheets: [
+        {
+          name: 'ref',
+          sheet: {
+            formatVersion: 3,
+            title: 'reference',
+            ports: ['vdd'],
+            params: [
+              { name: 'I1', owner: 'choice', value: 2e-5, unit: 'A' },
+              { name: 'gm_id1', owner: 'choice', value: 12, unit: 'S/A' },
+            ],
+            elements: [{ name: 'Iref', kind: 'I', between: ['vdd', 'g'], value: 'I1' }],
+            transistors: [
+              {
+                ...{ name: 'M1', type: 'n', d: 'g', g: 'g', s: 'gnd', b: 'gnd' },
+                ...{ L: 5e-7, gm_id: 'gm_id1' },
+              },
+            ],
+            equations: [{ name: 'gm', expr: 'M1.gm', unit: 'S' }],
+          },
+        },
+      ],
+    } as unknown as FileSheet);
+    expect(differencesAt(doc, finished(doc, table, undefined, {}).pass)).toEqual([]);
   });
 });
 
