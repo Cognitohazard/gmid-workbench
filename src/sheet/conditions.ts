@@ -110,8 +110,8 @@ export interface ConditionDevice {
   readonly voltsAt: (at: Float64Array) => readonly [vds: number, vsb: number, vgs: number];
   /** The limits of its current for each metre of width there. The table gives one number where it holds the voltages. */
   readonly densityAt: (at: Float64Array) => Range;
-  /** The limits of its V_DSAT there. */
-  readonly vdsatAt: (at: Float64Array) => Range;
+  /** The limits of its V_DSAT with the values in some ranges. */
+  readonly vdsatIn: (box: Box) => Range;
 }
 
 /** A node voltage is narrow at 20 µV, and a W or a current at the same part of its logarithm. A search stops at a number
@@ -330,7 +330,7 @@ class Writer {
           return [(v[0] + v[1]) / 2, (v[2] + v[3]) / 2, (v[4] + v[5]) / 2];
         },
         densityAt: (at) => this.#unknowns.densityAt(dev, at),
-        vdsatAt: (at) => this.#unknowns.limitsAt(this.#vdsat(dev), at),
+        vdsatIn: (box) => this.#unknowns.limitsIn(this.#vdsat(dev), box),
       })),
       valueAt: (id, at) => {
         if (!this.#unknowns.isGiven(this.#unknowns.ofHalf(id).id)) return undefined;

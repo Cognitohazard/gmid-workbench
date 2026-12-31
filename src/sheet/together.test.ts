@@ -14,6 +14,7 @@ import { linesOfFile, reversed } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { linesWithLibrary, table, wholeFile } from './library.fixtures';
 import type { FileParam, FileSheet, FileTransistor } from './file';
+import { inRegionsOf, type SearchData } from './states';
 import type { SheetResult } from './types';
 
 const run = (sheet: Partial<FileSheet>): SheetResult =>
@@ -701,6 +702,41 @@ const pairWithLowInput = (region?: 'none'): Partial<FileSheet> => {
     ],
   };
 };
+
+describe('a transistor that is out of saturation with almost no current', () => {
+  // Below its first V_DS, this table has no numbers, and the proof takes in what they can be.
+  const late = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0.05, max: 1.8, step: 0.05 },
+    vsb: { min: 0, max: 0.9, step: 0.3 },
+  });
+  const outAt = (source: string, below: FileTransistor[]) => {
+    const { items } = evaluateSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 't', imposed: { vdd: 1.8, in: 1.5 } },
+        transistors: [{ ...wired('M1', 'n', `out in ${source} gnd`), L: 5e-7, W: 1e-5 }, ...below],
+        elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 1e-9 }],
+      }),
+      late,
+    );
+    return items!.flatMap((i) => {
+      const { data } = i.status === 'failed' ? (i.cause as { data: SearchData }) : {};
+      return (data?.direction && inRegionsOf(data)) || [];
+    });
+  };
+
+  it('has a V_DS of 0 V in the reason, with its V_DSAT', () => {
+    const diode = { ...wired('M2', 'n', 's s gnd gnd'), L: 5e-7, W: 1e-6, region: 'none' as const };
+    const M1 = { device: 'M1', region: 'saturation', vds: 0 };
+    expect(outAt('s', [diode])).toEqual([
+      { at: expect.closeTo(0.169, 3), outside: [{ ...M1, vdsat: expect.closeTo(0.735, 2) }] },
+    ]);
+    // Node out is then as close to ground as the V_DS is to zero.
+    expect(outAt('gnd', [])).toEqual([
+      { at: 0, outside: [{ ...M1, vdsat: expect.closeTo(0.904, 2) }] },
+    ]);
+  });
+});
 
 describe('one voltage without a value', () => {
   const upTo = (max: number) =>

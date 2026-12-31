@@ -404,18 +404,22 @@ function onlyInRegions(
     return parts.every((part) => isNoneIn(within(part))) && isNoneIn(problem.values);
   };
   const enough = new Map([...regions].filter(([path, region]) => isEnough(path, region)));
+  // The place is known to this width. So a voltage that is closer to zero is 0 V, and V_DSAT is read across the width.
+  const by = PROOF.narrow;
+  const knownPart = (volts: number): number => (Math.abs(volts) < by ? 0 : volts);
   const [at] = parts.map(middleOf);
-  const outside = devices.flatMap(({ path, device, voltsAt, vdsatAt }): OutOfRegion[] => {
+  const outside = devices.flatMap(({ path, device, voltsAt, vdsatIn }): OutOfRegion[] => {
     const region = enough.get(path);
     if (!region) return [];
     if (!at) return [{ device, region }];
-    const [vds] = voltsAt(at);
-    const [least, most] = vdsatAt(at);
+    const vds = knownPart(voltsAt(at)[0]);
+    const [least, most] = vdsatIn({ low: at.map((x) => x - by), high: at.map((x) => x + by) });
     const vdsat = (least + most) / 2;
     return [{ device, region, vds, ...(Number.isFinite(vdsat) ? { vdsat } : {}) }];
   });
   const x = at && conditions.valueAt(first, at);
-  return { outside, ...(x === undefined ? {} : { at: x }) };
+  const isNode = partsOf(first).kind === 'node';
+  return { outside, ...(x === undefined ? {} : { at: isNode ? knownPart(x) : x }) };
 }
 
 /** The range that the sources leave the nodes (StatedCircuit). A node can be held at a voltage that a table gives. Its
