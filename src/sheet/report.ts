@@ -17,7 +17,14 @@ import { statedAt, valuesAt, type Pass, type Reading } from './calculate';
 import { calculatedAt, sumOf, checkCalculated } from './calculated';
 import { capacitancesIn } from './capacitance';
 import { VOLTAGE_ROUNDING, type SourceMiss } from './checks';
-import { providesOf, type Circuit, type CircuitLevel, type UnreadMember } from './circuit';
+import {
+  asStated,
+  providesOf,
+  type Circuit,
+  type CircuitLevel,
+  type KnownLengths,
+  type UnreadMember,
+} from './circuit';
 import {
   lineText,
   otherTransistorLines,
@@ -26,7 +33,7 @@ import {
   textOf,
   untriedLine,
 } from './describe';
-import { boundsIn, type SheetBounds } from './directions';
+import { boundsIn, boundsOf, type SheetBounds } from './directions';
 import { gatesTo, lawBehind, namesAt } from './laws';
 import { turnedAt } from './against';
 import { isOfPoint } from './relations';
@@ -185,6 +192,8 @@ export interface Standing {
   readonly marginOfDirection?: (pass: Pass, source: FlatElement) => ProofMargin | undefined;
   /** That an input whose voltage was found outside its limit can still have one inside (openInLimit). */
   readonly openInLimit?: (id: string, at: PastInput) => InLimit;
+  /** The sheet with each length typed that was found (knownLengths). */
+  readonly known?: KnownLengths;
 }
 
 /** Values that are found together, by their paths, for which not every value could be tried. */
@@ -298,6 +307,11 @@ export class Report {
     readonly pass: Pass,
     private readonly on: Standing,
   ) {}
+
+  /** The circuit for what follows from its statements alone. */
+  get known(): Circuit {
+    return this.on.known?.circuit() ?? this.pass.of.circuit;
+  }
 
   /** The report of the level at `path`. One that is not evaluated says nothing. */
   at(path: string): LevelReport {
@@ -723,7 +737,7 @@ export class Report {
       gates: isStack ? gates : [],
     };
     const gatesOf = isStack && stack ? stack.gates : [];
-    const takes = helpsStack(this.pass.of.circuit, gatesOf, [start, ...against]).map((by) => ({
+    const takes = helpsStack(this.known, gatesOf, [start, ...against]).map((by) => ({
       ...by,
       part: part(by.part),
     }));
@@ -1470,10 +1484,11 @@ export class Report {
         return volts === undefined ? [] : [[w, volts] as const];
       }),
     );
-    const { directionOf } = this.bounds;
-    const exchanged = [...this.bounds.exchanged.keys()].find(
-      (path) => (this.value(`d:${path}id`) ?? 0) > 0,
-    );
+    // Only the direction of a current is read here, and a known length can only add one.
+    const open = boundsIn(circuit);
+    const isKnown = flat.devices.every(({ at }) => open.directionOf(at.path));
+    const { directionOf, exchanged: turned } = isKnown ? open : this.bounds;
+    const exchanged = [...turned.keys()].find((path) => (this.value(`d:${path}id`) ?? 0) > 0);
     if (!nodesBeyond(flat, currentOf, known, directionOf).length) return [];
     const beyond = nodesBeyond(flat, knownCurrentOf, known, directionOf);
     for (const { wire, volts, side, limit, least, most } of beyond) {
@@ -1524,7 +1539,13 @@ export class Report {
 
   /** What the typed values of the sheet file and Kirchhoff's current law alone say about its values. */
   private get bounds(): SheetBounds {
-    return boundsIn(this.pass.of.circuit);
+    const { circuit } = this.pass.of;
+    const open = boundsIn(circuit);
+    const { sheet = circuit.top.at } = this.on.known ?? {};
+    // A known length can only add the direction of a current.
+    return sheet === circuit.top.at
+      ? open
+      : boundsOf(asStated(sheet as LinedSheet), open.directions);
   }
 
   /** A level's result with its items, its verdict and the values that the engine

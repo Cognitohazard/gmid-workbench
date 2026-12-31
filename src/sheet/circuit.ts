@@ -31,7 +31,7 @@ import { axesOf, typedNumber, type Placed } from './forms';
 import { statesWiring } from './flat';
 import { docExpressions } from './sites';
 import { hasEnd, hasRange } from './relations';
-import { type CircuitGraph, reach, searchedBehind } from './graph';
+import { type CircuitGraph, reach, restsOn, searchedBehind } from './graph';
 import { SheetTree, treeOf } from './structure';
 import type { NotReadData, UnresolvedDevice } from './states';
 import { tableNames, type TableNames } from './transistor';
@@ -551,7 +551,7 @@ type MetByCircuit = ReadonlyMap<string, readonly string[]>;
 /** The quantities that withCurrentsRead takes from the lines of a tree. */
 function metInstead(doc: LinedSheet): MetByCircuit {
   const lines = [...treeOf(doc).levels.values()].flatMap(({ path, line }) => {
-    const all = line ? atSeveralGates(line) : [];
+    const all = line ? atSeveralGates(line, isLengthOpen(treeOf(doc), path)) : [];
     // Whether a width or a quantity such as a gm/ID stays on the line, which then places the transistor by its current.
     const isPlacedBeside = (met: readonly string[]): boolean =>
       lineSizedFrom(line!).some((q) => q !== 'id' && !met.includes(q));
@@ -564,7 +564,7 @@ function metInstead(doc: LinedSheet): MetByCircuit {
   for (const { path, all, isPlacedBeside } of lines) {
     // A length is searched for around the voltages. At each length, one gate voltage gives a gm beside a current, so
     // the gm stays on the line where no node gives this voltage.
-    const isAtLengths = isSearched(doc, [`d:${path}L`]) && !isGiven(treeOf(doc).graph, path, 'vgs');
+    const isAtLengths = isLengthOpen(treeOf(doc), path) && !isGiven(treeOf(doc).graph, path, 'vgs');
     const isOne = all.length > 1 && isAtLengths;
     const met = isOne ? all.filter((q) => !AT_ONE_GATE_BY_CURRENT.has(q)) : all;
     if (!met.length || !isPlacedBeside(met)) continue;
@@ -586,6 +586,10 @@ function metInstead(doc: LinedSheet): MetByCircuit {
   return chosen;
 }
 
+/** Whether the length of the transistor at `path` is found among the stored ones, or follows from one that is. */
+const isLengthOpen = ({ graph, targets }: SheetTree, path: string): boolean =>
+  [...restsOn(graph, { reads: [`d:${path}L`] })].some((id) => targets.has(id));
+
 /** Whether an open gate voltage of a transistor follows from its line: where nothing else is open, and where the line
  *  states a gm at a known length, which grows with the gate voltage up to its peak. */
 function isGateFromLine(graph: CircuitGraph, path: string, met: readonly string[]): boolean {
@@ -599,14 +603,16 @@ const isGiven = ({ relations }: CircuitGraph, path: string, q = 'id'): boolean =
   relations.some(({ kind, determines }) => kind === 'given' && determines === `d:${path}${q}`);
 
 /** The quantities that set a transistor beside its width or its current, where several gate voltages can give them: one,
- *  or two that give the width too. */
-function atSeveralGates(line: TransistorLine): string[] {
+ *  or two that give the width too. Where its length is searched for, a gm/ID beside a width is one more, because the
+ *  length has to give it. */
+function atSeveralGates(line: TransistorLine, isLengthSearched: boolean): string[] {
   const set = lineSizedFrom(line);
   const others = set.filter((q) => q !== 'W' && q !== 'id');
   if (others.some((q) => line.states[q]?.at !== undefined)) return [];
   const isByCurrent = others.length === 1 && !set.includes('W');
   const atOne = isByCurrent ? AT_ONE_GATE_BY_CURRENT : AT_ONE_GATE;
-  return others.filter((q) => !atOne.has(q));
+  const isMet = (q: string): boolean => q === 'gm_id' && isLengthSearched && set.includes('W');
+  return others.filter((q) => !atOne.has(q) || isMet(q));
 }
 
 /** A sheet where the circuit has to meet the quantities `met` of its transistors. */
@@ -677,9 +683,54 @@ export function withSearches(asked: Asked): LinedSheet {
   const out = within(asked.doc, '');
   if (out !== asked.doc) {
     STATED.set(out, asStated(asked.doc));
+    UNSEARCHED.set(out, asked.doc);
     sameStructure(out, asked.doc);
   }
   return out;
+}
+
+/** Each sheet from withSearches, without its searches. */
+const UNSEARCHED = new WeakMap<LinedSheet, LinedSheet>();
+
+/** A sheet with the lengths that are known, for what follows from its statements alone. */
+export interface KnownLengths {
+  readonly sheet: LinedSheet;
+  /** Its circuit, which is opened at the first call. */
+  readonly circuit: () => Circuit;
+}
+
+/** The sheet of `asked` where some of the lengths that it finds from exact targets are typed, by their paths. A target
+ *  says nothing of the circuit at its length. */
+export function withLengths(asked: Asked, lengths: ReadonlyMap<string, number>): KnownLengths {
+  const doc = UNSEARCHED.get(asked.doc) ?? asked.doc;
+  const { targets } = openCircuit(asked).tree;
+  const met = new Set(
+    [...lengths.keys()].flatMap((name) => {
+      const at = targets.get(`p:${name}`)?.at;
+      return at ? [`${at.sheet}${at.name}`] : [];
+    }),
+  );
+  const within = (sheet: LinedSheet, path: string): LinedSheet => {
+    const below = mapMembers(sheet, (b) =>
+      isLine(b) || !b.doc ? b : { ...b, doc: within(b.doc, `${path}${b.name}${PATH_SEP}`) },
+    );
+    const params = sheet.params.map((p): SheetVar => {
+      const value = lengths.get(`${path}${p.name}`);
+      const { open: _open, relation: _relation, ...typed } = p;
+      return value === undefined ? p : { ...typed, value };
+    });
+    const required = Object.entries(sheet.required ?? {}).filter(([k]) => !met.has(`${path}${k}`));
+    return { ...below, params, required: Object.fromEntries(required) };
+  };
+  const sheet = within(doc, '');
+  const stated = asStated(doc);
+  if (stated !== doc) STATED.set(sheet, within(stated, ''));
+  const typed = { ...asked, doc: sheet };
+  let opened: Circuit | undefined;
+  return {
+    sheet,
+    circuit: () => (opened ??= openCircuit({ ...typed, doc: withSearches(typed) })),
+  };
 }
 
 const OPENED = new WeakMap<LinedSheet, Map<string, LinedSheet>>();

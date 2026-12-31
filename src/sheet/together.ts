@@ -37,7 +37,7 @@ import {
   outsideAt,
   type NamedDevice,
 } from './sizedvoltages';
-import { evaluate, readsSome, type SolveContext, type Unknown } from './solvecontext';
+import { evaluate, knownLengths, readsSome, type SolveContext, type Unknown } from './solvecontext';
 import { sourceRange, type SourceRange } from './sources';
 import type { Range } from './span';
 import { statedCircuit, type StatedCircuit } from './statedcircuit';
@@ -202,14 +202,13 @@ export function typedWith(ctx: SolveContext, names: readonly string[]): Readonly
 /**
  * Every set of values of the params `names` at which the sheet holds, with each param in its range. The params `later`
  * are still to be found, so nothing is known of what depends on them. Gives the reason instead, where a statement of
- * these params can't be written as a condition. The relations `without` (relations.ts) don't have to hold.
+ * these params can't be written as a condition.
  */
 export function valuesTogether(
   ctx: SolveContext,
   names: readonly string[],
   later: readonly string[],
   ranges: SearchRanges,
-  without?: ReadonlySet<string>,
 ): Searched | NoConditions {
   const { circuit } = ctx.run;
   const pass = evaluate(ctx);
@@ -222,7 +221,7 @@ export function valuesTogether(
   if (!before) SEARCHED.set(circuit, (before = new Map()));
   const rangesOf = [...members.values()].flatMap((u) => [ranges.of(u), u.range.range]);
   const searched = [...rangesOf, ...(ranges.calculated ?? [])];
-  const key = [names, later, [...(without ?? [])], searched, numbers.map(([, x]) => x)].join('|');
+  const key = [names, later, searched, numbers.map(([, x]) => x)].join('|');
   const known = before.get(key);
   if (known) return known;
   const { low, high } = sourcesAround(circuit, numberOf);
@@ -236,7 +235,6 @@ export function valuesTogether(
       return ranges.of(u) ?? besideStated(circuit, id, aroundOf(u, [low, high]));
     },
     nodeRange: (isGate) => (isGate ? [low - past, high + past] : [low, high]),
-    ...(without ? { without } : {}),
   });
   if ('why' in conditions) return conditions;
   const { found, ...all } = solutionsOf(conditions.problem, CUT);
@@ -280,7 +278,7 @@ function openedWith(
   ranges: SearchRanges | undefined,
   limits?: ReadonlyMap<string, Limits>,
 ) {
-  const { circuit } = ctx.run;
+  const circuit = knownLengths(ctx, [...names, ...later]).circuit();
   const { members, waits } = groupOf(ctx, names, later);
   const past = pastSources(circuit);
   const bounds = boundsIn(circuit);
@@ -288,7 +286,7 @@ function openedWith(
     const [least, most] = bounds.of(id);
     return least === most ? least : undefined;
   };
-  const { range, isOpenAt } = rangeWithCalculated(ctx, numberOf);
+  const { range, isOpenAt } = rangeWithCalculated(ctx, circuit, numberOf);
   const problemWith = (hasOutside: boolean, hasError = true) =>
     conditionsOf(circuit, [...members.keys(), ...(limits?.keys() ?? [])], {
       numberOf,
@@ -455,9 +453,9 @@ function onlyInRegions(
  *  value counts as known where it lies inside the other sources by more than any table is off. */
 function rangeWithCalculated(
   ctx: SolveContext,
+  circuit: Circuit,
   numberOf: (id: string) => number | undefined,
 ): Pick<StatedCircuit, 'range' | 'isOpenAt'> {
-  const { circuit } = ctx.run;
   const stated = statedCircuit(circuit);
   const flat = flatCircuit(circuit.tree.levels.values());
   const held = new Map<string, number>();

@@ -24,6 +24,8 @@ import { nodeId } from './voltages';
 export interface SheetBounds extends Bounds {
   /** Which way the current of a transistor flows, where that is known. */
   readonly directionOf: DirectionOf;
+  /** Each current whose direction is known, by its unknown. */
+  readonly directions: Directions;
   /** Each transistor whose current is known to flow against its line, by its path, with the nodes that the
    *  current flows between. The line of a switch that is off says no direction. */
   readonly exchanged: ReadonlyMap<string, readonly [from: string, to: string]>;
@@ -33,22 +35,22 @@ export interface SheetBounds extends Bounds {
 
 const KNOWN = new WeakMap<LinedSheet, Map<string, SheetBounds>>();
 
-/** The bounds of the values of a sheet. `sources` says which way the current of a source flows, where the
- *  tables give that current. */
-export function boundsOf(sheet: LinedSheet, sources: Directions = new Map()): SheetBounds {
+/** The bounds of the values of a sheet. `flows` says which way some currents flow. An example is the current of a source
+ *  where the tables give it. */
+export function boundsOf(sheet: LinedSheet, flows: Directions = new Map()): SheetBounds {
   const known = KNOWN.get(sheet) ?? new Map<string, SheetBounds>();
   KNOWN.set(sheet, known);
-  const key = [...sources].join();
+  const key = [...flows].join();
   let bounds = known.get(key);
-  if (!bounds) known.set(key, (bounds = made(sheet, sources)));
+  if (!bounds) known.set(key, (bounds = made(sheet, flows)));
   return bounds;
 }
 
 /** The bounds of the values of a circuit, as its file states them, without the searches (boundsOf). */
-export const boundsIn = ({ top }: Circuit, sources?: Directions): SheetBounds =>
-  boundsOf(asStated(top.at as LinedSheet), sources);
+export const boundsIn = ({ top }: Circuit, flows?: Directions): SheetBounds =>
+  boundsOf(asStated(top.at as LinedSheet), flows);
 
-function made(sheet: LinedSheet, sources: Directions): SheetBounds {
+function made(sheet: LinedSheet, flows: Directions): SheetBounds {
   const all = relationsIn(sheet);
   const flat = flatCircuit(all.tree.levels.values());
   /** The nodes that each current flows from and to, where it flows as it is drawn. */
@@ -60,7 +62,7 @@ function made(sheet: LinedSheet, sources: Directions): SheetBounds {
       const to = 'device' in c ? c.device.on[c.end === 'd' ? 's' : 'd'] : c.element.to;
       places.set(id, [...(places.get(id) ?? []), [w, to]]);
     }
-  const directions = new Map<string, Direction>(sources);
+  const directions = new Map<string, Direction>(flows);
   const directionOf: DirectionOf = (path) => directions.get(currentOf(path));
   const learned = (id: string, isForward: boolean, isBackward: boolean): boolean => {
     if (isForward === isBackward) return false;
@@ -124,11 +126,15 @@ function made(sheet: LinedSheet, sources: Directions): SheetBounds {
     rounding = Math.max(rounding, ...ends.map((x) => CURRENT_ROUNDING * Math.abs(x)));
     return bounds;
   };
+  /** The last bounds, where the rounding that they rest on is the last one too. */
+  let bounds: Bounds | undefined;
   for (const isWiring of [true, false])
     for (let isNew = true; isNew;) {
-      const bounds = boundsNow(isWiring);
-      isNew = learnFromCurrents(bounds, rounding);
-      if (!isNew) isNew = learnFromVoltages(bounds);
+      const before = rounding;
+      const now = boundsNow(isWiring);
+      bounds = rounding === before ? now : undefined;
+      isNew = learnFromCurrents(now, rounding);
+      if (!isNew) isNew = learnFromVoltages(now);
     }
   const drawnBetween: SheetBounds['drawnBetween'] = (path) => places.get(currentOf(path))?.[0];
   const exchanged = new Map(
@@ -138,7 +144,7 @@ function made(sheet: LinedSheet, sources: Directions): SheetBounds {
       return isKnown ? [[path, [to, from] as const] as const] : [];
     }),
   );
-  return { ...boundsNow(false), directionOf, exchanged, drawnBetween };
+  return { ...(bounds ?? boundsNow(false)), directionOf, directions, exchanged, drawnBetween };
 }
 
 /** The unknown that stands for the current of a transistor. */

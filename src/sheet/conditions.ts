@@ -39,7 +39,7 @@ import { COORDINATES, partsOf } from './meaning';
 import { axisDirection } from './forms';
 import { VOLTAGE_ROUNDING } from './checks';
 import { firstVdsOf } from './currentspan';
-import type { Region } from './types';
+import { PATH_SEP, splitProvide, type Region } from './types';
 import { nodeId } from './voltages';
 import { relationsIn, type Relation, type Relations, type Said } from './relations';
 import {
@@ -186,6 +186,18 @@ export function countedAs({ tree }: Circuit, param: string): string {
   return node !== undefined && level ? nodeId(wireAt(level, node)) : `p:${param}`;
 }
 
+/** The statements that a length is found from (SheetTree.targets), by their ids in the sheet as it is stated. That one has
+ *  a quantity that the circuit meets on the line of its transistor. */
+const targetsIn = ({ tree, levels }: Circuit): string[] =>
+  [...tree.targets.values()].flatMap((target) => {
+    if (!target) return [];
+    const { sheet, name } = target.at;
+    const { required = {} } = asStated(levels.get(sheet)!.at as LinedSheet);
+    if (Object.hasOwn(required, name)) return `r:${sheet}${name}`;
+    const [device, q] = splitProvide(name)!;
+    return `g:${sheet}${device}${PATH_SEP}${q}`;
+  });
+
 /** The conditions on the unknowns `asked`, with everything that they depend on. Undefined where one of them does not
  *  follow from the sheet, or where a relation of them can't be written. */
 export function conditionsOf(
@@ -195,7 +207,7 @@ export function conditionsOf(
 ): Conditions | NoConditions {
   // A relation can say nothing new where some values are already found, and one that can't be written can be left out.
   // The others are then matched again without it.
-  const without = new Set(known.without);
+  const without = new Set([...(known.without ?? []), ...targetsIn(circuit)]);
   for (;;)
     try {
       return new Writer(circuit, asked, known, without).conditions();

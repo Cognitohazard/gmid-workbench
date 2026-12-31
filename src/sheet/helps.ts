@@ -21,6 +21,8 @@ import { nodeId } from './voltages';
 /** Where a search came closest to its law. */
 interface Closest {
   readonly pass: Pass;
+  /** The circuit with each found length typed, because a change helps at these lengths. */
+  readonly circuit: Circuit;
   readonly law: Law;
   readonly lhs: number;
   readonly rhs: number;
@@ -32,20 +34,19 @@ interface Closest {
 
 /** The changes that make the miss of a law smaller. */
 export function helpsAt(at: Closest): Helps[] {
-  const { law, pass, searched } = at;
+  const { law, pass, circuit, searched } = at;
   if (law.kind === 'gate') return helpsGate(at, law);
   const flows = law.kind === 'currents' && law.node !== undefined && flowsAt(pass, law.node);
-  return flows ? helpsBalance(pass.of.circuit, law.node!, flows, searched) : [];
+  return flows ? helpsBalance(circuit, law.node!, flows, searched) : [];
 }
 
 /** For the V_GS of a transistor, between a voltage that the circuit gives it and the one that it needs. A larger W,
  *  gm or gm/ID always needs a smaller V_GS: where a table has several V_GS for one gm/ID, the one nearest strong
  *  inversion is read (orientBias). This holds at one length, because the threshold voltage differs between lengths. */
 function helpsGate(
-  { pass, lhs, rhs, end, searched }: Closest,
+  { circuit, lhs, rhs, end, searched }: Closest,
   { part, nodes, sign }: Extract<Law, { nodes: unknown }>,
 ): Helps[] {
-  const { circuit } = pass.of;
   const flat = flatCircuit(circuit.tree.levels.values());
   const device = flat.devices.find(({ name }) => name === part);
   if (!device) return [];

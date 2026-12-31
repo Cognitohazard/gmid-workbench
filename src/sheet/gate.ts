@@ -456,12 +456,15 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   // does not read its param.
   const unseen = (x: StructureRelation): boolean => !!x.unplaced || !readable(x.expr);
   const by = relationsOf(r);
+  // The target of a length can rest on voltages alone that depend on this length.
+  const inGroup = new Set(r.searched.flatMap((names) => (names.length > 1 ? names : [])));
   const unread = new Set(
     r.relations
       .filter(
         (x) =>
           x.determines === null &&
           !(r.depends[x.id] ?? []).includes(`p:${x.about}`) &&
+          !inGroup.has(x.about) &&
           !unseen(x) &&
           ![...restsOn(r, x)].some((id) => by.get(id)?.determines && unseen(by.get(id)!)),
       )

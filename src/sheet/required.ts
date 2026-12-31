@@ -64,14 +64,16 @@ export const heldBy = (
  */
 export function withRequired<R extends { readonly items?: readonly Item[] }>(
   res: R,
-  circuit: Circuit,
+  circuitOf: () => Circuit,
   hasNumbers: boolean,
 ): R {
   const { items = [] } = res;
   const isProved = (i: Item): boolean => i.status === 'failed' && isProof(i.cause);
   const hasProof = items.some(isProved);
-  if ((hasNumbers && !hasProof) || isLine(circuit.top.at)) return res;
+  if (hasNumbers && !hasProof) return res;
   if (isContradicted(items.flatMap((i) => (i.status === 'failed' ? [i] : [])))) return res;
+  const circuit = circuitOf();
+  if (isLine(circuit.top.at)) return res;
   const stated = statedCircuit(circuit);
   const { required, isKnown, canHaveOne } = stated;
   const entries = required.filter(isOfCircuit);

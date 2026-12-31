@@ -2,6 +2,7 @@
 // these values (evaluate), and the failure of a search with what it reports (failAll). The one-unknown searches
 // (search.ts) and the voltages that follow from known sizes (fromsizes.ts) both read and change it. Zero DOM.
 
+import { REACHED } from '../constants';
 import { isTyped } from './depends';
 import { namesOf, nodeOfName } from '../expr';
 import { flatCircuit, isDrainsOnly, wireAt } from './flat';
@@ -9,7 +10,7 @@ import { PATH_SEP, type PointsStanding, type RegionMiss, type SolveFailure } fro
 import type { SheetTree } from './structure';
 import { relationsOf, restsOn } from './graph';
 import { Calculation, valueOf, type Pass, type Reading, type Trial } from './calculate';
-import type { Asked, Circuit } from './circuit';
+import { withLengths, type Asked, type Circuit, type KnownLengths } from './circuit';
 import type { Failed, Standing, Untried } from './report';
 import type { Solved, Solving } from './solved';
 import type { Origin, StructureGates } from './gate';
@@ -326,28 +327,54 @@ export function agreesAt(pass: Pass, u: Pick<Unknown, 'id'>, tolRel: number): bo
 }
 
 /**
- * How far apart the two sides of a relation can be at a length that a table stores, where nothing is left to adjust: the
- * part `tolRel` of the largest thing in it. A gate voltage that follows from a current moves far less than that current,
- * by gm/ID, so its two sides can be as far apart as changes the current by `tolRel`. In a transistor without a current,
- * the same holds for its gds. Undefined where the transistor has neither.
+ * How far apart the two sides of the target of a length can be at a length that a table stores, where nothing is left to
+ * adjust: the part REACHED of the largest thing in it. A gate voltage that follows from a current moves far less than
+ * that current, by gm/ID, so its two sides can be as far apart as changes the current by this part. In a transistor
+ * without a current, the same holds for its gds. Undefined where such a transistor has neither.
  */
-export function toleranceAtLength(
-  pass: Pass,
-  u: Pick<Unknown, 'id'>,
-  tolRel: number,
-): number | undefined {
-  const law = pass.of.circuit.tree.lawOf(`p:${u.id}`);
-  if (law?.kind !== 'gate') return tolRel * largestIn(pass, u);
-  const { quantities, gdsPerVolt } = pass.sized.get(law.part + PATH_SEP) ?? {};
-  const perVolt = quantities?.gm_id ?? gdsPerVolt;
-  return perVolt ? tolRel / Math.abs(perVolt) : undefined;
+export function toleranceAtLength(pass: Pass, u: Pick<Unknown, 'id'>): number | undefined {
+  const { tree } = pass.of.circuit;
+  const law = tree.lawOf(`p:${u.id}`);
+  const gates =
+    law?.kind === 'gate' ? [law.part + PATH_SEP] : (tree.targets.get(`p:${u.id}`)?.gates ?? []);
+  if (!gates.length) return REACHED * largestIn(pass, u);
+  const perVolt = gates.map((path) => {
+    const { quantities, gdsPerVolt } = pass.sized.get(path) ?? {};
+    return Math.abs(quantities?.gm_id ?? gdsPerVolt ?? NaN);
+  });
+  const most = Math.max(...perVolt);
+  return most > 0 ? REACHED / most : undefined;
 }
 
-/** Whether the two sides of a relation are as close as a stored length lets them be (toleranceAtLength). */
-export function agreesAtLength(pass: Pass, u: Pick<Unknown, 'id'>, tolRel: number): boolean {
+/** Whether the two sides of the target of a length are as close as a stored length lets them be (toleranceAtLength). */
+export function agreesAtLength(pass: Pass, u: Pick<Unknown, 'id'>): boolean {
   const { lhs = NaN, rhs = NaN } = relationSides(pass, u);
-  return Math.abs(lhs - rhs) <= (toleranceAtLength(pass, u, tolRel) ?? NaN);
+  return Math.abs(lhs - rhs) <= (toleranceAtLength(pass, u) ?? NaN);
 }
+
+/** The sheet of a run with each length typed that is found by now. The params `open` are still to be found. */
+export function knownLengths(
+  { run, at, unfound }: Pick<SolveContext, 'run' | 'at' | 'unfound'>,
+  open: Iterable<string> = [],
+): KnownLengths {
+  const { circuit, asked } = run;
+  const waits = new Set([...open, ...unfound.keys()]);
+  const lengths = new Map(
+    [...circuit.tree.targets.keys()].flatMap((id) => {
+      const name = id.slice('p:'.length);
+      return waits.has(name) || at[name] === undefined ? [] : [[name, at[name]] as const];
+    }),
+  );
+  if (!lengths.size) return { sheet: circuit.top.at as LinedSheet, circuit: () => circuit };
+  let known = TYPED.get(circuit);
+  if (!known) TYPED.set(circuit, (known = new Map()));
+  const key = [...lengths].join();
+  let typed = known.get(key);
+  if (!typed) known.set(key, (typed = withLengths(asked, lengths)));
+  return typed;
+}
+
+const TYPED = new WeakMap<Circuit, Map<string, KnownLengths>>();
 
 /** Whether the range of an unknown is a single value: the voltage of a node between two others at one voltage. */
 export const isOneValue = ({ lo, hi }: Pick<Unknown, 'lo' | 'hi'>): boolean => lo === hi;
