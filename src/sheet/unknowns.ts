@@ -422,14 +422,18 @@ export class Unknowns {
     around?: Reading,
   ): Reading {
     const of = { low, high, isSloped, isClamped, known: new Map(), lacksSlope: false };
-    return around ? { ...of, around } : of;
+    return { ...of, isBeside: false, ...(around ? { around } : {}) };
+  }
+
+  /** One place, where expressions are read beside the conditions. */
+  readingBeside(place: Float64Array): Reading {
+    return { ...this.reading(place, place, true), isBeside: true };
   }
 
   /** The place of a value to find. */
   placeFor(id: string): number {
     const known = this.places.get(id);
     if (known !== undefined) return known;
-    if (this.isWritten) return stop(`nothing gives ${id}`);
     const { kind, path, name } = partsOf(id);
     const range = this.known.rangeOf(id);
     const isSigned = kind === 'device' && name === 'id' && this.isEither(path);
@@ -517,14 +521,14 @@ export class Unknowns {
     const given = this.given.get(id);
     if (given && !given.isLog) return given.of(r);
     if (given?.line && r.isClamped) return given.line(r);
-    if (this.#isBeside(id)) return this.#beside(id, r);
+    if (this.#isBeside(id, r)) return this.#beside(id, r);
     if (given || this.logs.has(id) || this.#isLog(id)) return exp(this.ln(id, r));
     return this.#own(id, r);
   }
 
-  /** Whether no condition reads an unknown, so that only an expression that is read beside them does (expressionsAt). */
-  #isBeside(id: string): boolean {
-    return this.isWritten && !this.isGiven(id);
+  /** Whether only an expression reads an unknown, and no condition does. */
+  #isBeside(id: string, r: Reading): boolean {
+    return r.isBeside && !this.isGiven(id);
   }
 
   /** What an expression of the sheet or a table says of such an unknown. */
@@ -565,7 +569,7 @@ export class Unknowns {
     if (v !== undefined) at = pointSpan(Math.log(v));
     else if (logs) at = this.#lnOf(logs, r);
     else if (given?.isLog) at = given.of(r);
-    else if (given || this.lines.has(id) || this.#isBeside(id)) at = ln(this.#value(id, r));
+    else if (given || this.lines.has(id) || this.#isBeside(id, r)) at = ln(this.#value(id, r));
     else if (this.#isLog(id)) at = this.#own(id, r);
     else at = ln(this.#own(id, r));
     r.known.set(key, at);

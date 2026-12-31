@@ -141,6 +141,8 @@ export interface Reading {
   readonly isClamped: boolean;
   /** A table was read over a range that is too wide for its slopes, or where nothing shows its error. */
   lacksSlope: boolean;
+  /** An expression is read beside the conditions. What none of them gives follows from the sheet or from a table then. */
+  readonly isBeside: boolean;
   /** The ranges that the error of the tables is taken over, where they are not its own. */
   readonly around?: Reading;
 }

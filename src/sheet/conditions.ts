@@ -329,14 +329,14 @@ class Writer {
 
   /** Two expressions that read one unknown read it once. */
   #expressionsAt(place: Float64Array): (said: SaidAt) => Tilted | NoConditions {
-    let at = this.#unknowns.reading(place, place, true);
+    let at = this.#unknowns.readingBeside(place);
     return (said) => {
       const not = (why: string): NoConditions => ({ why: `${said.expr} ${why}`, expr: said.expr });
       try {
         const all = this.#unknowns.expression(said, at);
         if (at.lacksSlope) {
           // The next expression can read other tables.
-          at = this.#unknowns.reading(place, place, true);
+          at = this.#unknowns.readingBeside(place);
           return not('reads a table where it has no slope');
         }
         const isKnown = [...all.value, ...all.slope].every(Number.isFinite);
