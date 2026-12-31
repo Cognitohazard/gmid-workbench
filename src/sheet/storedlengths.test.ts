@@ -442,8 +442,10 @@ describe('what is shown at a length that is found', () => {
 
   const lengths = libraryEntries().flatMap(({ path, doc: { params = [], transistors = [] } }) =>
     params.flatMap(({ name }): [string, string, string][] => {
-      const device = transistors.find((t) => 'L' in t && t.L === name)?.name;
-      return device ? [[path, name, `${device}.gm_gds`]] : [];
+      const device = transistors.find((t) => 'L' in t && t.L === name);
+      // A switch can carry no current. Its gm is then zero at every length, but its C_gg still depends on the length.
+      const target = device && 'region' in device && device.region === 'triode' ? 'cgg' : 'gm_gds';
+      return device ? [[path, name, `${device.name}.${target}`]] : [];
     }),
   );
   it.each([
