@@ -321,7 +321,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
 
   it('a voltage that the table does not reach: load a table that reaches it', () => {
     expect(fixOfItem(run('stages/sampling-switch.json'), failed('outside-table', 'sw'))).toBe(
-      'Load a table to V_DS = 50\u00a0mV.',
+      'Load a table to V_DS = 0\u00a0V.',
     );
   });
 

@@ -1,7 +1,7 @@
 {
   "formatVersion": 3,
   "title": "Sampling switch",
-  "description": "An NMOS sampling switch, sized by its width and read for its on-resistance. The netlist holds the switch in its on state. Its gate is at VDD, its source is at the input voltage $V_{in}$, and the sampling capacitor $C_s$ on its drain is still vds_test above the input. This is one instant while $C_s$ still settles, so the current of the switch is the current that charges or discharges $C_s$. The gate drive is $V_{GS} = V_{DD} - V_{in}$, and the body of the switch is $V_{in}$ below its source. Both effects raise the on-resistance as the input rises. From the sized device the sheet reports the on-resistance $R_{on}$ = vds_test/id, the RC sampling bandwidth into $C_s$, the sampled $kT/C$ noise, and a charge-injection voltage step. The charge-injection figure is an estimate. It assumes that half of the inversion charge goes to $C_s$, but the true share depends on the switching speed and the source impedance, which a lookup table does not hold.",
+  "description": "An NMOS sampling switch, sized by its on-resistance. The netlist holds the switch in its on state. Its gate is at VDD, its source is at the input voltage $V_{in}$, and the sampling capacitor $C_s$ on its drain has settled. No current flows then, so the output is at $V_{in}$ too, and the on-resistance is $R_{on} = 1/g_{ds}$ at $V_{DS}$ = 0 V. The gate drive is $V_{GS} = V_{DD} - V_{in}$, and the body of the switch is $V_{in}$ below its source. Both effects make the switch wider for the same on-resistance as the input rises. From the sized device the sheet reports the on-resistance, the RC sampling bandwidth into $C_s$, the sampled $kT/C$ noise, and a charge-injection voltage step. The charge-injection figure is an estimate. It assumes that half of the inversion charge goes to $C_s$, but the true share depends on the switching speed and the source impedance, which a lookup table does not hold.",
   "params": [
     {
       "name": "VDD",
@@ -9,13 +9,6 @@
       "owner": "spec",
       "unit": "V",
       "note": "supply, and the gate voltage of the switch in the on state"
-    },
-    {
-      "name": "V_in",
-      "label": "input voltage",
-      "owner": "spec",
-      "unit": "V",
-      "note": "the input voltage that the switch passes. A higher input leaves less gate drive, so the on-resistance rises. A lower input leaves more channel charge, so the charge injection rises. On sky130 at the typical corner and 27 °C, the switch of the example meets both targets from about 0.4 V to 0.87 V"
     },
     { "name": "C_s", "label": "sampling capacitor", "owner": "spec", "unit": "F", "note": "sample capacitor" },
     { "name": "Ron_target", "label": "on-resistance", "owner": "spec", "unit": "ohm", "note": "on-resistance budget" },
@@ -28,27 +21,15 @@
       "unit": "V",
       "note": "charge-injection voltage-step budget (estimate-grade)"
     },
-    {
-      "name": "vds_test",
-      "label": "triode probe V_DS",
-      "owner": "spec",
-      "unit": "V",
-      "note": "the voltage that is still across the switch, small enough for the triode on-resistance"
-    },
     { "name": "L", "label": "length", "owner": "choice", "unit": "m", "note": "minimum L for the lowest Ron and least channel charge" }
   ],
-  "imposed": { "ck": "VDD", "in": "V_in", "out": "V_in + vds_test" },
+  "imposed": { "ck": "VDD", "in": null },
   "transistors": [
     { "name": "sw", "label": "Sampling switch", "type": "n", "d": "out", "g": "ck", "s": "in", "b": "gnd", "region": "triode", "L": "L" }
   ],
   "elements": [{ "name": "Cs", "kind": "C", "between": ["out", "gnd"], "value": "C_s" }],
   "equations": [
-    {
-      "name": "Ron",
-      "expr": "vds_test/sw.id",
-      "unit": "ohm",
-      "note": "triode on-resistance, the small-signal probe voltage over the drain current"
-    },
+    { "name": "Ron", "expr": "1/sw.gds", "unit": "ohm", "note": "on-resistance of the settled switch, at a V_DS of 0 V" },
     { "name": "BW", "expr": "1/(2*pi*Ron*C_s)", "unit": "Hz", "note": "single-pole RC sampling bandwidth into C_s" },
     {
       "name": "vn_kTC",
@@ -70,6 +51,15 @@
     }
   ],
   "checks": [
+    {
+      "id": "above-threshold",
+      "label": "gate drive",
+      "kind": "critical",
+      "lhs": "sw.vgs",
+      "op": ">=",
+      "rhs": "sw.vth",
+      "note": "the switch conducts in strong inversion. Below the threshold a wide switch can still have the on-resistance, but the charge-injection estimate does not hold there"
+    },
     {
       "id": "ron-spec",
       "label": "on-resistance",

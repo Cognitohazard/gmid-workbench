@@ -83,8 +83,10 @@ describe('a library sheet, taken apart', () => {
   it('opens empty, with each number left to set, and is the same after it is saved', () => {
     // Where one of several statements has to be typed, the count can name another one than the example has.
     const others: Record<string, string> = {
+      'applications/track-and-hold-budget': 'sw.W',
       'otas/inverter-based-ota': 'p.gm_id',
       'stages/cmos-inverter-amp': 'p.gm_id',
+      'stages/sampling-switch': 'sw.W',
     };
     for (const { path, file } of WHOLE) {
       const { sheet, design } = split(file);

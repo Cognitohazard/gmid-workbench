@@ -671,10 +671,18 @@ export class DeviceSpans {
         : product(at, this.values.value(`d:${dev.path}${beside}`, r));
     }
     if (name === 'gm_id') return this.column(dev, 'gm:id', r);
+    const at = this.atTableWidth(dev, name, r);
+    const by = widthPower(name) ?? 0;
+    if (!by) return at;
+    const size = sum(this.values.ln(`d:${dev.path}W`, r), pointSpan(-Math.log(dev.W0)) as Tilted);
+    return product(at, exp(product(size, pointSpan(by) as Tilted)));
+  }
+
+  /** A quantity that a transistor has at its voltages with the width of its table. Its current flows as it is drawn. */
+  atTableWidth(dev: Device, name: string, r: Reading): Tilted {
     const holds = tableHolds(dev.table.grid, metaScalars(dev.table.meta));
     const scalars = metaScalars(dev.table.meta);
     const known = new Map<string, Tilted>();
-    /** A quantity at the width of the table. */
     const read = (q: string): Tilted => {
       let at = known.get(q);
       if (at) return at;
@@ -702,10 +710,7 @@ export class DeviceSpans {
       known.set(q, at);
       return at;
     };
-    const by = widthPower(name) ?? 0;
-    if (!by) return read(name);
-    const size = sum(this.values.ln(`d:${dev.path}W`, r), pointSpan(-Math.log(dev.W0)) as Tilted);
-    return product(read(name), exp(product(size, pointSpan(by) as Tilted)));
+    return read(name);
   }
 }
 

@@ -16,6 +16,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
+import { lookup } from '../lookup';
 import { runSheet, withParams } from './index';
 import {
   table,
@@ -87,16 +88,19 @@ describe('tier5 goldens: SC settling to OTA spec', () => {
 
 describe('tier5 goldens: Track & hold budget', () => {
   const res = runSheet(loadSheet('track-and-hold-budget.json'), table);
-  // Defaults: vn target 70 uV, C_s 1 pF, VDD 1.2 V, V_in 0.1 V, W_sw 5 um, eps_settle 1e-3.
+  // Defaults: vn target 70 uV, C_s 1 pF, VDD 1.2 V, V_in 0.1 V, on-resistance 550 ohm, eps_settle 1e-3.
 
   it('sets the kT/C sampling floor from the noise target', () => {
     expect(relErr(res.values.C_s_min, (PHYS.k * PHYS.T) / 70e-6 ** 2)).toBeLessThan(1e-9);
     expect(relErr(res.values.N_tau_req, Math.log(1 / 1e-3))).toBeLessThan(1e-9);
   });
 
-  it('reads the switch at its width and at the gate drive that the supply leaves', () => {
+  it('sizes the switch by its on-resistance at the gate drive that the supply leaves', () => {
     expect(block(res, 'sw').ok).toBe(true);
-    expect(relErr(res.values.sw__W, 5e-6)).toBeLessThan(1e-9);
+    const at = { l: 0.18e-6, vds: 0, vsb: 0.1, vgs: 1.1 };
+    const { gds } = lookup(table, at, ['gds']).values;
+    expect(relErr(res.values.sw__W, table.meta.W! / (gds * 550))).toBeLessThan(1e-9);
+    expect(relErr(res.values.tau_track, 550e-12)).toBeLessThan(1e-9);
     expect(res.values.sw__vgs).toBeCloseTo(1.2 - 0.1, 9);
   });
 
@@ -106,12 +110,18 @@ describe('tier5 goldens: Track & hold budget', () => {
     // W*L*Cox exactly. The input takes 0.1 V from the gate drive, and the body is 0.1 V below it.
     const L = 0.18e-6;
     const vov = 1.2 - 0.1 - (vthDemo(L) + BODY_FACTOR * 0.1);
-    expect(relErr(res.values.dV_qinj, (cggOf(5e-6, L) * vov) / (2 * 1e-12))).toBeLessThan(1e-3);
+    expect(
+      relErr(res.values.dV_qinj, (cggOf(res.values.sw__W, L) * vov) / (2 * 1e-12)),
+    ).toBeLessThan(1e-3);
   });
 
   it('reads the same charge-injection step as the sampling-switch sheet for the same switch', () => {
     const sw = runSheet(
-      withNumbers(libSheet('stages/sampling-switch.json'), { 'sw.W': 5e-6, VDD: 1.2, V_in: 0.1 }),
+      withNumbers(libSheet('stages/sampling-switch.json'), {
+        'sw.ro': 550,
+        VDD: 1.2,
+        'V(in)': 0.1,
+      }),
       table,
     );
     expect(relErr(sw.values.dv_inj, res.values.dV_qinj)).toBeLessThan(1e-12);
@@ -244,7 +254,7 @@ describe('tier5: the regions the application devices are held to', () => {
       (v) => v.VDD - v.dV_int - v['V(tail)'],
       'pass',
     ],
-    'track-and-hold-budget.json': [['sw'], 'triode', (v) => v.vds_test, 'pass'],
+    'track-and-hold-budget.json': [['sw'], 'triode', () => 0, 'pass'],
   };
 
   it.each(Object.keys(CASES))('%s', (file) => {
@@ -282,12 +292,12 @@ describe('tier5: the regions the application devices are held to', () => {
     expect(regionOf(wider, 'pass').status).toBe('pass');
   });
 
-  it('the track-and-hold switch is held in triode, where its on-resistance figure applies', () => {
-    // Ron = vds_test/id is a triode figure; past the saturation voltage, 0.84 V at this gate drive,
-    // the device no longer behaves as a resistor and the sheet fails.
+  it('the track-and-hold switch is above its threshold, where its charge estimate applies', () => {
     const doc = loadSheet('track-and-hold-budget.json');
-    const res = runSheet(withParams(doc, { vds_test: 0.9 }), table);
-    expect(regionOf(res, 'sw').status).toBe('fail');
+    const res = runSheet(withNumbers(doc, { 'V(in)': 0.7 }), table);
+    const check = res.checks.find((c) => c.id === 'above-threshold')!;
+    expect(check.status).toBe('fail');
+    expect(res.checks.find((c) => c.id === 'track-settling')?.status).toBe('pass');
     expect(res.verdict?.verdict).toBe('non-compliant');
   });
 });

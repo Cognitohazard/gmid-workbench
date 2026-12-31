@@ -233,6 +233,236 @@ describe('parts behind a closed switch', () => {
   });
 });
 
+describe('a switch sized by its on-resistance', () => {
+  const closed = { in: 0.6, ck: VDD };
+  const RO = 500;
+  const open = { W: undefined, ro: RO };
+  const load = (value: number) => ({
+    ...{ name: 'I1', kind: 'I' as const, value },
+    between: ['out', 'gnd'] as [string, string],
+  });
+  const loaded = (value: number) => ({ elements: value ? [hold(), load(value)] : [hold()] });
+  const NONE_TO_1UA = [0, 1e-12, 1e-9, 3e-9, 1e-8, 1e-6];
+  /** The W at which a quantity of the n-channel table has a value, where the switch has no voltage across it. */
+  const widthFor = (quantity: 'gds' | 'cgg', value: number, vgs = VDD - 0.6): number => {
+    const table = ekvTable();
+    const at = { l: SIZE.L, vds: 0, vsb: 0.6, vgs };
+    return (value * table.meta.W!) / lookup(table, at, [quantity]).values[quantity];
+  };
+  const expectNear = (value: number, wanted: number, within = 2e-3): void =>
+    expect(Math.abs(value / wanted - 1)).toBeLessThan(within);
+
+  it.each(NONE_TO_1UA)('gets the W of its table with a load of %s A', (current) => {
+    for (const typed of [{ ro: RO }, { gds: 1 / RO }]) {
+      const one = sw('M1', 'n', 'in ck out gnd', { W: undefined, ...typed });
+      const res = run(circuit(closed, [one], loaded(current)));
+      expect(verdictOf(res)).toBe('compliant');
+      const { W, id, ro } = pointOf(res, 'M1');
+      expectNear(W, widthFor('gds', 1 / RO));
+      expectNear(ro, RO, 1e-6);
+      expect(id).toBeCloseTo(current, 14);
+      expect(V(res, 'out')).toBeCloseTo(0.6 - current * RO, 5);
+    }
+  });
+
+  it.each(DRAWN)('gets it as it is drawn: %s-channel, %s', (type, nodes, ck) => {
+    const { W, id } = pointOf(run(tracking(type, nodes, ck, open)), 'M1');
+    expect(id).toBe(0);
+    expectNear(W, widthFor('gds', 1 / RO), 1e-6);
+  });
+
+  it.each([0, 1e-12, 1e-9])('gets it in a transmission gate with a load of %s A', (current) => {
+    const gate = (typed: object, other: object): SheetResult =>
+      run(
+        circuit(
+          { in: 0.9, ck: VDD, ckb: 0, vdd: VDD },
+          [sw('M1', 'n', 'in ck out gnd', typed), sw('M2', 'p', 'out ckb in vdd', other)],
+          loaded(current),
+        ),
+      );
+    const both = gate(open, open);
+    expect(verdictOf(both)).toBe('compliant');
+    for (const name of ['M1', 'M2']) expectNear(pointOf(both, name).ro, RO, 1e-6);
+    const tied = gate(open, { W: '3*M1.W' });
+    expectNear(pointOf(tied, 'M1').W, pointOf(both, 'M1').W);
+    expectNear(pointOf(tied, 'M2').W, 3 * pointOf(tied, 'M1').W, 1e-9);
+  });
+
+  it('has a verdict in two transmission gates in series that carry a current', () => {
+    const gate = (n: string, p: string, from: string, to: string): FileTransistor[] => [
+      sw(n, 'n', `${from} ck ${to} gnd`, open),
+      sw(p, 'p', `${to} ckb ${from} vdd`, { W: `3*${n}.W` }),
+    ];
+    const res = run(
+      circuit(
+        { in: 0.9, ck: VDD, ckb: 0, vdd: VDD },
+        [...gate('M1', 'M2', 'in', 'x'), ...gate('M3', 'M4', 'x', 'out')],
+        loaded(1e-6),
+      ),
+    );
+    expect(verdictOf(res)).toBe('undetermined');
+    expect(reasonOf(res)[0]).toContain('V(x)');
+  });
+
+  it.each(NONE_TO_1UA)('gets it in series with another one, with a load of %s A', (current) => {
+    const both = [
+      sw('M1', 'n', 'in ck x gnd', open),
+      sw('M2', 'n', 'x ck out gnd', { W: undefined, ro: 2 * RO }),
+    ];
+    const res = run(circuit(closed, both, loaded(current)));
+    expect(verdictOf(res)).toBe('compliant');
+    expectNear(pointOf(res, 'M1').W, widthFor('gds', 1 / RO));
+    expectNear(pointOf(res, 'M2').W, widthFor('gds', 0.5 / RO), 4e-3);
+    expect(V(res, 'out')).toBeCloseTo(0.6 - 3 * RO * current, 4);
+  });
+
+  it.each([0, 1e-9])('can have a gate capacitance in its place with a load of %s A', (current) => {
+    const one = sw('M1', 'n', 'in ck out gnd', { W: undefined, cgg: 4e-15 });
+    const res = run(circuit(closed, [one], loaded(current)));
+    expect(verdictOf(res)).toBe('compliant');
+    expectNear(pointOf(res, 'M1').W, widthFor('cgg', 4e-15));
+  });
+
+  it.each([0, 1e-9])(
+    'gives the voltage of its gate with a typed W and a load of %s A',
+    (current) => {
+      const vgs = 0.9;
+      const W = widthFor('gds', 1 / RO, vgs);
+      for (const typed of [
+        { W, ro: RO },
+        { ro: RO, cgg: (4e-15 * W) / widthFor('cgg', 4e-15, vgs) },
+      ]) {
+        const one = sw('M1', 'n', 'in ck out gnd', { W: undefined, ...typed });
+        const file = circuit(closed, [one], loaded(current));
+        const res = run({ ...file, imposed: { in: 0.6, ck: 'find' } });
+        expect(verdictOf(res)).toBe('compliant');
+        expect(V(res, 'ck')).toBeCloseTo(0.6 + vgs, 4);
+        expectNear(pointOf(res, 'M1').W, W);
+      }
+    },
+  );
+
+  it.each([
+    ['n', 0],
+    ['p', 0],
+    ['n', 1e-9],
+  ] as const)('gives its length with a typed C_gg: %s-channel, %s A', (type, current) => {
+    const at = type === 'n' ? closed : { in: 1.2, ck: 0, vdd: VDD };
+    const nodes = type === 'n' ? 'in ck out gnd' : 'out ck in vdd';
+    const sized = (L: number | 'find', cgg?: number): SheetResult => {
+      const one = sw('M1', type, nodes, { ...open, L: 'L1', ...(cgg ? { cgg } : {}) });
+      const params = [{ name: 'L1', owner: 'choice', unit: 'm', value: L }];
+      return run(circuit(at, [one], { params, ...loaded(current) }));
+    };
+    const typed = sized(SIZE.L);
+    const { cgg, W } = pointOf(typed, 'M1');
+    const found = sized('find', cgg);
+    expect(verdictOf(found)).toBe('compliant');
+    expect(found.values.L1).toBe(SIZE.L);
+    expectNear(pointOf(found, 'M1').W, W, 1e-6);
+    // No stored length gives a C_gg that is 1 % larger.
+    expect(verdictOf(sized('find', 1.01 * cgg))).toBe('undetermined');
+  });
+
+  it.each([
+    ['gm', 1e-4],
+    ['gmb', 1e-5],
+    ['gm_id', 5],
+  ])('has no W from its %s without a current', (quantity, value) => {
+    const res = run(tracking('n', 'in ck out gnd', VDD, { W: undefined, [quantity]: value }));
+    expect(verdictOf(res)).toBe('undetermined');
+    const name = quantity === 'gm_id' ? 'gm/ID' : quantity;
+    expect(reasonOf(res)).toEqual([`M1 carries no current, so ${name} can't set W.`, 'Type W.']);
+  });
+
+  it('has no operating point where only a W of more than 1 m fits', () => {
+    const res = run(
+      circuit({ g: 0, vdd: VDD }, [sw('M1', 'n', 'out g gnd gnd', { W: undefined, gds: 0.1 })], {
+        elements: [{ ...load(1e-3), between: ['vdd', 'out'] }],
+      }),
+    );
+    expect(verdictOf(res)).toBe('no-operating-point');
+  });
+
+  describe('has each number of the same switch with its W typed', () => {
+    const noise = [
+      { name: 'atGate', expr: 'M1.vnth_m' },
+      { name: 'channel', expr: 'M1.sth' },
+      { name: 'resistor', expr: 'sqrt(4*k*T*M1.ro)' },
+    ];
+    /** Expects the numbers of a circuit with the on-resistance typed to be those with the W that it gives. */
+    const expectSame = (file: (typed: object) => FileSheet, path: string): SheetResult => {
+      const by = run(file({ ro: RO }));
+      const { W } = pointOf(by, path);
+      const typed = run(file({ W }));
+      expect(verdictOf(by)).toBe(verdictOf(typed));
+      expect(pointOf(by, path).ro).toBeCloseTo(RO, 6);
+      const sizes = ['W', 'ro'].map((q) => `${path.replaceAll('.', '__')}__${q}`);
+      const pairs = [by, typed].map((res) => ({ ...res.values, ...pointOf(res, path) }));
+      const names = Object.keys({ ...pairs[0], ...pairs[1] }).filter((x) => !sizes.includes(x));
+      expect(names.length).toBeGreaterThan(20);
+      // A load of 1 nA leaves so little voltage across the switch that the last digits of it count.
+      for (const [one, other] of names.map((x) => pairs.map((of) => of[x])))
+        if (one || other) expectNear(one, other, 5e-3);
+      return by;
+    };
+
+    it.each([0, 1e-9, 1e-6])('and its noise, with a load of %s A', (current) => {
+      const res = expectSame(
+        (typed) =>
+          ({
+            ...circuit(closed, [sw('M1', 'n', 'in ck out gnd', { W: undefined, ...typed })]),
+            ...loaded(current),
+            equations: noise,
+          }) as FileSheet,
+        'M1',
+      );
+      // No current gives no gm, so nothing refers the noise of the channel to the gate.
+      expect(res.values.atGate === undefined).toBe(current === 0);
+      expectNear(res.values.resistor, Math.sqrt(4 * 1.380649e-23 * 300.15 * RO), 1e-3);
+      expect(res.values.channel).toBeGreaterThan(0);
+    });
+
+    it.each([0, 1e-9, 1e-6])('in blocks, with a load of %s A', (current) => {
+      const one = {
+        ...circuit({}, [sw('M1', 'n', 'a ck b gnd', { W: undefined })], { elements: [] }),
+        ...{ title: 'switch', ports: ['a', 'ck', 'b'] },
+      };
+      const at = (name: string, a: string, b: string, ref = 'switch', params: object = {}) => ({
+        ...{ name, ref, params },
+        ports: { a, ck: 'ck', b },
+      });
+      const pair = {
+        ...circuit({}, [], { elements: [] }),
+        ...{ title: 'pair', ports: ['a', 'ck', 'b'] },
+        blocks: [at('s1', 'a', 'x'), at('s2', 'x', 'b')],
+        sheets: [{ name: 'switch', sheet: one }],
+      };
+      const typedAt = (path: string, typed: object) =>
+        Object.fromEntries(Object.entries(typed).map(([q, value]) => [`${path}.${q}`, value]));
+      const top = (block: object, name: string, sheet: object): FileSheet =>
+        circuit(closed, [], {
+          ...loaded(current),
+          blocks: [block],
+          sheets: [{ name, sheet }],
+        });
+      expectSame(
+        (typed) => top(at('s', 'in', 'out', 'switch', typedAt('M1', typed)), 'switch', one),
+        's.M1',
+      );
+      expectSame(
+        (typed) =>
+          top(
+            at('s', 'in', 'out', 'pair', { ...typedAt('s1.M1', typed), 's2.M1.W': 2e-6 }),
+            'pair',
+            pair,
+          ),
+        's.s1.M1',
+      );
+    });
+  });
+});
+
 describe('a closed switch at a node that no voltage fits', () => {
   // The gates of the pair are too low for the current of the tail.
   const low = ota({ imposed: { vdd: VDD, inp: 0.5, inn: 0.5, vb: 'find' } });

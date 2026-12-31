@@ -443,6 +443,8 @@ export interface Sized {
   readonly quantities?: Readonly<Record<string, number>>;
   /** What its derived quantities were calculated from (SizeResult.bases). */
   readonly bases?: SizeResult['bases'];
+  /** How fast its gds grows with the gate voltage, where it has no current (SizeResult.gdsPerVolt). */
+  readonly gdsPerVolt?: SizeResult['gdsPerVolt'];
   /** The gate voltage of each other transistor that has the quantities that set this one (SizeResult.others), with
    *  the numbers of these. */
   readonly others?: Pick<OtherTransistors, 'stated'> & {
@@ -789,6 +791,7 @@ function sizeAsStated(line: TransistorLine, input: TransistorInput): Sized {
       feasible: res.feasible ? 1 : 0,
     },
     bases: res.bases,
+    gdsPerVolt: res.gdsPerVolt,
     ...(res.others.length
       ? {
           others: {

@@ -11,7 +11,7 @@
 // What is left to find is mostly a few node voltages, and the W and the current of a few transistors. The other
 // relations are the conditions on them. Each one is a sum that is zero at a solution. Pure; zero DOM.
 
-import { widthInvariant, widthPower } from '../derive';
+import { needsCurrent, widthInvariant, widthPower } from '../derive';
 import { nodeOfName } from '../expr';
 import { FINGERS, PER_WIDTH_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
@@ -62,6 +62,7 @@ import {
   type Known,
   type Logs,
   type SaidAt,
+  WIDTHS,
 } from './unknowns';
 
 export interface Conditions {
@@ -498,8 +499,13 @@ class Writer {
       });
     }
     for (const row of rows) this.#addDensities(row);
-    for (const id of this.#free)
-      if (this.#unknowns.places.has(id)) return stop(`nothing gives ${this.asked[0]}`);
+    // The count takes a current as free where nothing gives it. That is wrong where it follows from the voltages, and
+    // then no condition can be left for an asked value.
+    if (
+      [...this.#free].some((id) => this.#unknowns.places.has(id)) ||
+      (this.#free.size && this.asked.some((id) => !this.#unknowns.isGiven(id)))
+    )
+      return stop(`nothing gives ${this.asked[0]}`);
     return [...others, ...rows].map(({ id }) => id);
   }
 
@@ -900,12 +906,14 @@ class Writer {
         products.set(row, of);
       }
     }
+    const following = new Set(rows.flatMap((row) => this.#widthBy(row) ?? []));
     const rankOf = (id: string): number => {
       const { kind, name } = partsOf(id);
       if (this.asked.includes(id) || this.known.rangeOf(id)) return 6;
       if (kind !== 'device') return 0;
       // The conditions are added up so that a current that nothing gives cancels, so the others follow from it.
       if (this.#free.has(id)) return 5;
+      if (following.has(id)) return 5.5;
       const order = ['gm_id', 'W', 'id'].indexOf(name);
       return order < 0 ? 1 : 2 + order;
     };
@@ -940,6 +948,17 @@ class Writer {
     } as Logs);
   }
 
+  /** The W that a relation gives at known voltages, because it says that a quantity which grows with the width has a
+   *  known value. One that is zero without a current gives none, because the voltages can be those of a channel at
+   *  rest. A known current already gives the W, with less to read. */
+  #widthBy({ r }: Row): string | undefined {
+    const [, of, name] = /^t:d:(.*?)(\w+)$/.exec(r.id) ?? [];
+    if (of === undefined || !widthPower(name) || needsCurrent(name)) return undefined;
+    if (this.known.proof || this.#unknowns.isEither(of)) return undefined;
+    const [v, id, W] = [name, 'id', 'W'].map((q) => this.known.numberOf(`d:${of}${q}`));
+    return v && id === undefined && W === undefined ? `d:${of}W` : undefined;
+  }
+
   /** Takes out each value that a table or an expression gives, and returns what writes each other relation as a
    *  condition. */
   #withoutGiven(rows: readonly Row[]): readonly Written[] {
@@ -964,11 +983,14 @@ class Writer {
       };
       return by.length > 1 && [id, ...by].some(isOpen);
     };
+    /** Whether a W follows from the voltages. */
+    const isFollowing = (W: string): boolean =>
+      [...(this.#unknowns.logs.get(W)?.of.keys() ?? [W])].every((x) => this.#unknowns.given.has(x));
     const waiting: Row[] = [];
-    // The current of each transistor comes first.
-    const inOrder = [...rows].sort(
-      (a, b) => Number(b.r.id.endsWith('.id')) - Number(a.r.id.endsWith('.id')),
-    );
+    // Each W that follows from the voltages comes first, and then the current of each transistor.
+    const rankOf = (row: Row): number =>
+      this.#widthBy(row) ? 0 : row.r.id.endsWith('.id') ? 1 : 2;
+    const inOrder = [...rows].sort((a, b) => rankOf(a) - rankOf(b));
     const byTable = (row: Row): void => {
       const { r } = row;
       const [, of, name] = /^t:d:(.*?)(\w+)$/.exec(r.id) ?? [];
@@ -979,6 +1001,14 @@ class Writer {
       const id = r.id.slice(2);
       const W = `d:${of}W`;
       const dev = this.#unknowns.device(of);
+      if (this.#widthBy(row) && !isTaken(W)) {
+        this.#unknowns.given.set(W, {
+          reads: this.#unknowns.readsOf(dev.volts),
+          isLog: true,
+          of: (at) => this.#lnWidth(dev, name, at),
+        });
+        return;
+      }
       const line = name === 'id' ? this.#unknowns.lines.get(id) : undefined;
       const width = this.known.numberOf(W);
       if (line && width !== undefined && (dev.either || line.size > 1)) {
@@ -996,9 +1026,8 @@ class Writer {
       if (isProduct && !dev.either && this.#unknowns.placing(of)?.quantity !== name)
         stop(`${r.id} is no product`);
       if (name === 'id' && !dev.either) {
-        const size = this.known.numberOf(W)! / dev.W0;
         if (
-          !Number.isNaN(size) &&
+          (width !== undefined || isFollowing(W)) &&
           this.known.numberOf(id) === undefined &&
           !isTaken(id) &&
           !isShared(id)
@@ -1008,7 +1037,10 @@ class Writer {
             isLog: true,
             of: (r) => sum(this.#unknowns.spans.lnCurrent(dev, r), this.#unknowns.ln(W, r)),
             line: (r) =>
-              product(this.#unknowns.spans.column(dev, 'id', r), pointSpan(size) as Tilted),
+              product(
+                this.#unknowns.spans.column(dev, 'id', r),
+                product(this.#unknowns.read(W, r), pointSpan(1 / dev.W0) as Tilted),
+              ),
           });
           return;
         }
@@ -1075,6 +1107,17 @@ class Writer {
     };
     for (const row of waiting) this.#orLeftOut(row.r.id, () => byStatement(row));
     return conditions;
+  }
+
+  /** The logarithm of the W at which a transistor has the known value of a quantity. A W outside WIDTHS is no solution. */
+  #lnWidth(dev: Device, name: string, r: Reading): Tilted {
+    const [v, power] = [this.known.numberOf(`d:${dev.path}${name}`)!, widthPower(name)!];
+    const by = (x: number, a: Tilted): Tilted => product(a, pointSpan(x) as Tilted);
+    const lnTimes = minus(ln(by(1 / v, this.#unknowns.spans.atTableWidth(dev, name, r))));
+    const lnW = sum(by(1 / power, lnTimes), pointSpan(Math.log(dev.W0)) as Tilted);
+    const [least, most] = WIDTHS.map(Math.log);
+    if (lnW.value[1] < least || lnW.value[0] > most) throw new NoValue();
+    return lnW;
   }
 
   /** That a column of a table has the size `size` and this sign. The column holds it for each metre of width, so it is a
