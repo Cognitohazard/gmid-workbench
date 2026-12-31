@@ -118,6 +118,14 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
   The lookup tables keep the engine in this scope, because the engine reads device behaviour from no other source.
 
+- **Voltages first.** The engine picks or finds the node voltages first, inside the room that the circuit leaves for them. KCL then gives the ratios of the currents, and the currents and the widths come last. A design that starts from currents and widths can need node voltages that do not fit between the supplies.
+
+  This order holds for typed inputs, for a search that finds a design from its targets, and for a proof. KCL holds at every design that the engine tries. A trial voltage inside a search is not yet a design.
+
+  Sometimes the circuit needs a current or a width earlier, for example at a corner with fixed sizes, or where a resistor carries a direct current. The voltages must then come from the one common search, which finds values that depend on one another together. Do not add a second way to find node voltages beside it.
+
+  The calculation from typed inputs has this order today. The search and the proof from the targets are not built yet, and the Picker still varies gm/ID and currents.
+
 - **Operating point and scale.** A design has an operating point and a scale. The operating point is each voltage, current density, gm/ID and length. Physics sets limits on all of these, so the engine can find where to search for them. The scale is each current, width, gm, mirror ratio and resistance. The designer chooses these, so only the designer can tell where to search for them.
 - **Degrees of design freedom.** After the engine applies the circuit connections (KCL and KVL) and the tables, a circuit has two degrees of design freedom for each transistor. They belong to the circuit, so one transistor can take three and another one. Each resistor, each ideal source and each node that only gates connect to adds one, and so does each current that enters through a port. The designer sets each degree of freedom in one of four ways:
   1. Type a value.
