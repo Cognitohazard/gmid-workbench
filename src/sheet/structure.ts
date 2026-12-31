@@ -64,7 +64,6 @@ import {
   type NodePlan,
   type Share,
   type Stated,
-  waysOf,
 } from './plan';
 import { strongestPairs } from './pairs';
 import { ranksOf } from './place';
@@ -990,27 +989,6 @@ function toMeet(
   return { values, said, relations, isWhole: all.length === every.length };
 }
 
-/** How many values have to be searched for together in the largest group of a choice. It compares choices
- *  before one of them is written as statements, so it leaves out what a current that the table gives reads.
- *  The groups of the circuit that is chosen are in CircuitGraph.searched. */
-function largestGroup(
-  netlist: Netlist,
-  chosen: Chosen,
-  relations: readonly StructureRelation[],
-): number {
-  const { plan, known } = chosen;
-  const byId = new Map(relations.map((x) => [x.id, x.reads]));
-  const { values, relations: said } = toMeet(netlist, chosen, [], (id) => {
-    const how = id.startsWith('n:')
-      ? plan.givers.get(id.slice('n:'.length))
-      : plan.currents.get(id);
-    const given = how ?? plan.shares.get(id);
-    return given ? Object.values(given.binds) : byId.get(known.by(id) ?? '');
-  });
-  const { components } = decomposeGraph({ unknowns: values, relations: said });
-  return Math.max(0, ...components.map((x) => x.length));
-}
-
 /**
  * Writes the searches of a circuit. Each finds the voltage of a node or a value of the sheet, and has to
  * meet one of the statements that give nothing. A designer finds the voltage of a node from a current that
@@ -1141,17 +1119,8 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
       if (!isLeft(u)) known.add(u.id);
     return known;
   };
-  // Of the ways to choose, the best one searches for the fewest values together. The first way does where it
-  // searches for each value alone.
   const isSimplified = b.opts.isSimplified === true || ignoresDrains(b);
-  let best: { readonly chosen: Chosen; readonly together: number } | undefined;
-  for (const way of waysOf(netlist)) {
-    if (best && best.together <= 1) break;
-    const chosen = chooseWithSearches(netlist, read, known, way, isSimplified);
-    const together = largestGroup(netlist, chosen, relations);
-    if (!best || together < best.together) best = { chosen, together };
-  }
-  const { chosen: first } = best!;
+  const first = chooseWithSearches(netlist, read, known, isSimplified);
   return { ...first, plan: withHalves(first.plan, same) };
 }
 

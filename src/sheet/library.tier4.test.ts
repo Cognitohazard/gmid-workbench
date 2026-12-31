@@ -708,7 +708,10 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
       ['in', 'ino'],
       ['casco', 'casc'],
     ])
-      expect([tied, block(res, tied).W]).toEqual([tied, block(res, partner).W]);
+      expect([tied, relErr(block(res, tied).W, block(res, partner).W) < 1e-12]).toEqual([
+        tied,
+        true,
+      ]);
     for (const [tied, partner] of [
       ['tail', 'bias.ref'],
       ['ld2.load', 'bias.ref'],

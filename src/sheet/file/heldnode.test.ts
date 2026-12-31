@@ -110,12 +110,18 @@ describe('a node that is held at an expression', () => {
     const byTable = [typed('V_out', 'M0.vgs - 0.4')];
     const { V_out } = run(widlar('V_out', byTable), coarse).values;
     // The current into `src` alone lifts the node above `out`, by 0.1 mV and by 10 mV.
-    const above = (by: number, params: FileParam[], from = 'out') =>
-      run(widlar('V_out', params, [lift(from, (V_out + by) / 1e4)]), coarse);
+    const above = (by: number, params: FileParam[], from = 'out', region?: 'none') => {
+      const file = widlar('V_out', params, [lift(from, (V_out + by) / 1e4)]);
+      const [M0, M1] = file.transistors!;
+      return run({ ...file, transistors: [M0, { ...M1, ...(region ? { region } : {}) }] }, coarse);
+    };
     const verdictAt = (by: number, params: FileParam[]) => above(by, params).verdict?.verdict;
     expect(verdictAt(1e-4, [typed('V_out', V_out)])).toBe('no-operating-point');
-    expect(verdictAt(1e-4, byTable)).toBe('borderline');
-    expect(verdictAt(1e-2, byTable)).toBe('no-operating-point');
+    // With the error of the table, `out` can be above the node, and M1 then has a V_DS of less than 1 mV.
+    expect(above(1e-4, byTable, 'out', 'none').verdict?.verdict).toBe('borderline');
+    expect(verdictAt(1e-4, byTable)).toBe('non-compliant');
+    // M1 could carry the current only turned round, at a V_GS above the end of its table, so outside its region.
+    expect(verdictAt(1e-2, byTable)).toBe('non-compliant');
     // M1 can take a current from another node to `out`, against its line, and then the node is above `out`.
     const fromSupply = above(1e-2, byTable, 'vdd');
     expect(fromSupply.verdict?.verdict).toBe('undetermined');

@@ -80,6 +80,7 @@ import { sizesOf, withCopies } from './copies';
 import { fieldPath, wordsOf } from './address';
 import {
   check,
+  hasWrong,
   keyOf,
   type Checked,
   type Entry,
@@ -317,12 +318,10 @@ function linesOfFile(
   };
 
   /** A requirement. One whose tolerance is wrong has no outcome. */
-  const checkLine = (c: FileCheck): SheetCheck[] => {
-    const isWrong = c.tolPct === undefined && Object.hasOwn(at(c).written, 'tolPct');
-    return line<SheetCheck, FileCheck>(c, IN_LINES.check).map((x) =>
-      isWrong ? { ...x, tolPct: NaN } : x,
+  const checkLine = (c: FileCheck): SheetCheck[] =>
+    line<SheetCheck, FileCheck>(c, IN_LINES.check).map((x) =>
+      hasWrong(entries, c, 'tolPct') ? { ...x, tolPct: NaN } : x,
     );
-  };
 
   /** The expressions of a key that holds several by name. */
   const expressions = (held: Readonly<Record<string, Expression | null>> = {}) =>

@@ -28,18 +28,9 @@ import {
 import { heldAt, isOfPart, readdressed, withHeld } from './held';
 import { withFingersKept } from './keptfingers';
 import { nodeOfVoltage, nodeVoltage, withReads } from './names';
-import {
-  filled,
-  fitted,
-  inDesign,
-  inSheet,
-  isNamedAfter,
-  withPart,
-  withoutUnread,
-  type Pair,
-} from './pair';
+import { filled, fitted, inDesign, inSheet, withPart, withoutUnread, type Pair } from './pair';
 import type { EntryPath } from './text';
-import { factorField } from './typed';
+import { factorField, isNamedAfter } from './typed';
 
 /** The quantities of the part `name` that an expression reads, such as `W` or `ref.W`. */
 function quantitiesRead(expression: string, name: string): string[] {

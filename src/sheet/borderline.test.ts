@@ -98,6 +98,54 @@ describe('a requirement that fails', () => {
     expect([1.001, 2].map(verdict)).toEqual(['non-compliant', 'non-compliant']);
   });
 
+  /** The limit of a `==` that the current misses by `part` of the error, `side` 1 above it and -1 below it. */
+  const missedBy = (part: number, side: 1 | -1, tolPct = 0.1): number =>
+    (id - side * part * error) / (1 + (side * tolPct) / 100);
+
+  it.each([
+    ['without a tolerance', undefined],
+    ['with ± 1 %', 1],
+    ['with an exact match', 0],
+  ])('has the same edge above and below the limit of a ==, %s', (_, tolPct) => {
+    const verdict = (part: number, side: 1 | -1): string | undefined =>
+      run(device([atMost(missedBy(part, side, tolPct), { op: '==', tolPct })])).verdict?.verdict;
+    for (const side of [1, -1] as const) {
+      expect([0.05, 0.95, 0.999].map((part) => verdict(part, side))).toEqual(
+        Array.from({ length: 3 }, () => 'borderline'),
+      );
+      expect([1.001, 1.05].map((part) => verdict(part, side))).toEqual([
+        'non-compliant',
+        'non-compliant',
+      ]);
+    }
+  });
+
+  it('says how far the value is from the limit of a ==, and how far outside its tolerance', () => {
+    const limit = missedBy(0.5, 1, 1);
+    const above = ((id - limit) / limit) * 100;
+    const lines = reason(run(device([atMost(limit, { op: '==', tolPct: 1 })])));
+    expect(lines[1]).toMatch(
+      /^I is [\d.]+ µA, and I_max requires a value equal to [\d.]+ µA ± 1 %\.$/,
+    );
+    expect(lines[2]).toMatch(
+      /^It is [\d.]+ % above, [\d.]+ % outside its tolerance, and its table error is [\d.]+ %\.$/,
+    );
+    expect(parseFloat(lines[2].slice(6))).toBeCloseTo(above, 0);
+    const below = reason(run(device([atMost(missedBy(3, -1), { op: '==' })])));
+    expect(below[2]).toMatch(/^It is [\d.]+ % below\.$/);
+  });
+
+  it('judges a == with zero by the error of the table alone', () => {
+    const missed = (part: number): SheetResult =>
+      run(device([atMost(0, { lhs: `I - ${id - part * error}`, op: '==', tolPct: 1 })]));
+    for (const side of [1, -1]) {
+      expect(missed(side * 0.95).verdict?.verdict).toBe('borderline');
+      expect(missed(side * 1.05).verdict?.verdict).toBe('non-compliant');
+    }
+    expect(reason(missed(0.5))[2]).toMatch(/^The margin is /);
+    expect(reason(missed(3))[2]).toBe(undefined);
+  });
+
   it('says by how much, and what to simulate', () => {
     const r = run(device([atMost(id - 0.5 * error)]));
     const lines = reason(r);
@@ -469,40 +517,31 @@ describe('a table with two stored V_SB', () => {
   });
 
   it('gives a proof the same error', () => {
-    const SOURCE = 0.3;
-    const TYPED = 1e-5;
-    /** M1 with its source at 0.3 V, against a typed current. It carries the most at the supply. */
-    const against = (gate: number): SheetResult =>
+    /** M1 with its source at 0.3 V and its gate at 0.7 V, against a typed current. It carries the most at the supply. */
+    const [SOURCE, GATE] = [0.3, 0.7];
+    const against = (id: number): SheetResult =>
       run(
         linesOfFile({
           formatVersion: 3,
           title: 'a source above ground',
           ports: ['vdd', 'a', 's'],
-          imposed: { vdd: 1.2, a: gate, b: 'find', s: SOURCE },
+          imposed: { vdd: 1.2, a: GATE, b: 'find', s: SOURCE },
           transistors: [
             { ...wired('M1', 'n', 'out a s gnd'), L: 5e-7, W: 1e-5 },
-            { ...wired('M2', 'p', 'out b vdd vdd'), L: 5e-7, gm_id: 10, id: TYPED },
+            { ...wired('M2', 'p', 'out b vdd vdd'), L: 5e-7, gm_id: 10, id },
           ],
         } as unknown as FileSheet),
         two,
       );
     // A miss of a ratio is on its logarithm: how far the current is below the typed one, and how far the
     // curve at either end of V_SB moves it.
-    const most = (gate: number, VB: number) =>
-      Math.log(currentOf(two, { L: 5e-7, W: 1e-5, VG: gate - SOURCE, VD: 1.2 - SOURCE, VB }).id);
-    const gateAt = (share: number): number => {
-      let [lo, hi] = [0.3, 1.2];
-      for (let k = 0; k < 50; k++) {
-        const mid = (lo + hi) / 2;
-        const own = most(mid, SOURCE);
-        const error = Math.max(...[0, 0.6].map((VB) => Math.abs(most(mid, VB) - own)));
-        if (Math.log(TYPED) - own > share * error) lo = mid;
-        else hi = mid;
-      }
-      return lo;
-    };
-    expect(against(gateAt(0.98)).verdict?.verdict).toBe('borderline');
-    expect(against(gateAt(1.02)).verdict?.verdict).toBe('no-operating-point');
+    const most = (VB: number) =>
+      Math.log(currentOf(two, { L: 5e-7, W: 1e-5, VG: GATE - SOURCE, VD: 1.2 - SOURCE, VB }).id);
+    const error = Math.max(...[0, 0.6].map((VB) => Math.abs(most(VB) - most(SOURCE))));
+    const typed = (share: number): number => Math.exp(most(SOURCE) + share * error);
+    expect(against(typed(0.98)).verdict?.verdict).toBe('borderline');
+    // A proof also takes in how far the current bends between two stored V_GS.
+    expect(against(typed(1.2)).verdict?.verdict).toBe('no-operating-point');
   });
 });
 

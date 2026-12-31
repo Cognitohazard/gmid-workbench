@@ -21,6 +21,7 @@ import {
   type ProofReading,
   type Reading,
 } from './devicespan';
+import { flatCircuit } from './flat';
 import { atomPoly, constPoly, factorsOf, replaced, scale, type Poly } from './linear';
 import { waysOf } from './currentspan';
 import { insteadOf, type Same } from './halves';
@@ -357,8 +358,7 @@ export class Unknowns {
     if (!table || !line || L === undefined || line.capacitor) return stop(`no table for ${path}`);
     if (W !== undefined && !(W > 0)) return stop(`${path} has no possible width`);
     const placed = [...this.#all.placed].find(([lv]) => lv.path === path)?.[1];
-    const isDiode = placed ? placed.d === placed.g : line.diode === true;
-    if (line.diode && placed && !isDiode) return stop(`${path} is read as a diode`);
+    const isDiode = line.diode === true || placed?.d === placed?.g;
     const volts = (['vds', 'vsb', 'vgs'] as const).map((q) => {
       const id = `d:${path}${q}`;
       return this.replaced(scale(this.atom(id), this.signOf(id)));
@@ -489,12 +489,25 @@ export class Unknowns {
     return [Math.max(isSigned ? -highest : lowest, least), Math.min(highest, most)];
   }
 
-  /** The voltages of a transistor that its table holds. */
+  /** The voltages of a transistor that its table holds. Where a transistor can be outside its table, they go on to what
+   *  the sources of the circuit can give. */
   #inTable(id: string): Range | undefined {
     const { kind, path, name } = partsOf(id);
     const table = kind === 'device' ? this.circuit.levels.get(path)?.table : undefined;
     const values = table?.grid.axes.find((a) => a.name === name)?.values;
-    return values?.length ? [Math.min(...values), Math.max(...values)] : undefined;
+    if (!values?.length) return undefined;
+    const [low, high] = [Math.min(...values), Math.max(...values)];
+    if (!this.known.proof?.hasOutside) return [low, high];
+    const [least, most] = this.known.nodeRange(name === 'vgs' && this.#isOnGates(path));
+    const [lowest, highest] = this.known.nodeRange(false);
+    return [Math.min(low, least - highest), Math.max(high, most - lowest)];
+  }
+
+  /** Whether only gates connect to the gate of a transistor. It can then lie past the sources. */
+  #isOnGates(path: string): boolean {
+    const { devices } = flatCircuit(this.circuit.tree.levels.values());
+    const gate = devices.find(({ at }) => at.path === path)?.on.g;
+    return gate !== undefined && this.#all.nodes.get(gate)?.kind === 'gates';
   }
 
   /** The logarithm of a value that is looked for by it. */
@@ -576,7 +589,27 @@ export class Unknowns {
     else if (this.#isLog(id)) at = this.#own(id, r);
     else at = ln(this.#own(id, r));
     r.known.set(key, at);
+    if (at.value[1] === Infinity && this.known.proof) {
+      const [low] = at.value;
+      const high = Math.log(this.#mostByNodes(id, r));
+      if (high < Infinity)
+        r.known.set(key, (at = { value: [Math.min(low, high), high], slope: [] }));
+    }
     return at;
+  }
+
+  /** The largest current that the balances at its nodes allow a transistor. Past the highest V_GS, its table gives none. */
+  #mostByNodes(id: string, r: Reading): number {
+    let most = Infinity;
+    for (const { node, form } of this.#all.laws) {
+      const by = node === undefined ? undefined : form?.get(id);
+      if (!by) continue;
+      const others = scale(form!, -1 / by);
+      others.delete(id);
+      if ([...others.keys()].every((x) => x === '' || this.isGiven(x)))
+        most = Math.min(most, Math.max(0, this.poly(others, r).value[1]));
+    }
+    return most;
   }
 
   #lnOf({ k, of }: Logs, r: Reading): Tilted {

@@ -290,15 +290,31 @@ describe('the length it finds', () => {
     ]);
   });
 
-  it('ignores an advisory check and an equality', () => {
-    const l = one(
-      amp(gainAt(612 * nm), [
-        check('hint', 'L_x', '>=', '1u', { kind: 'advisory' }),
-        check('match', 'L_x', '==', '1u', { tolPct: 1 }),
-      ]),
-    );
+  it('ignores an advisory check', () => {
+    const l = one(amp(gainAt(612 * nm), [check('hint', 'L_x', '>=', '1u', { kind: 'advisory' })]));
     expect(um(l.value)).toBe(0.7);
     expect(l.unmoved).toEqual([]);
+  });
+
+  it('takes the shortest length that meets an equality too', () => {
+    const sheetFor = (l: number, tolPct: number): LinedSheet =>
+      amp(gainAt(200 * nm), [check('near', 'Av', '==', String(gainAt(l)), { tolPct })]);
+    const near = (l: number, tolPct: number): LengthFound => one(sheetFor(l, tolPct));
+    // The gain at 700 nm is 3.9 % above the one at 670 nm, and the gain at 500 nm is 22 % below it.
+    expect(gainAt(700 * nm) / gainAt(670 * nm)).toBeCloseTo(1.039, 3);
+    expect(um(near(670 * nm, 5).value)).toBe(0.7);
+    expect(um(near(1000 * nm, 0.1).value)).toBe(1);
+    const missed = near(670 * nm, 3);
+    expect(missed.none).toMatchObject({ why: 'never', by: { id: 'near' } });
+    expect(missed.value).toBeUndefined();
+    // No stored length meets it. The next two miss it on two sides, so a length between them can.
+    expect([missed.between?.lengths.map(um), um(missed.between?.at)]).toEqual([[0.5, 0.7], 0.67]);
+    expect(said(sheetFor(670 * nm, 3), missed)).toEqual([
+      'Near fails at the design point at every length in the table.',
+      'It is closest at 700 nm, 3.9 % above.',
+      'Change this requirement, or another choice.',
+      'A length near 670 nm could pass. Simulate it to find out.',
+    ]);
   });
 
   it('checks the ends of the operating range and every condition, and names the strictest', () => {
@@ -1207,6 +1223,21 @@ describe('the feasible range of a choice', () => {
     ]);
   });
 
+  it('is found between the two limits of a ==, and none is where they lie too close together', () => {
+    const equal = (tolPct: number): LinedSheet =>
+      biased(24, [check('equal', 'gmid', '==', '18.7', { tolPct })]);
+    const { ends } = range(equal(0.5), 'gmid');
+    expect(ends!.map(({ by }) => by)).toEqual(['equal', 'equal']);
+    expect(ends![0].at).toBeCloseTo(18.7 * 0.995, 1);
+    expect(ends![1].at).toBeCloseTo(18.7 * 1.005, 1);
+    // The search tries steps of 0.01, and none of them is this value.
+    const none = range(
+      biased(24, [check('equal', 'gmid', '==', '18.7037', { tolPct: 0 })]),
+      'gmid',
+    );
+    expect(none.none).toMatchObject({ why: 'never', by: { id: 'equal' } });
+  });
+
   it('names two requirements that ask for ends that cross, with both ends', () => {
     const { ends, none } = range(biased(16, [check('top', 'gmid', '<=', '14.2')]), 'gmid');
     expect(ends).toBeUndefined();
@@ -1308,6 +1339,28 @@ describe('the feasible range of a choice', () => {
       at: 16.5,
       by: { id: 'swing', at: { key: TT, rangeEnd: 'V_in=hi' } },
     });
+  });
+
+  it('asks each limit of a == at the point where that one is the strictest', () => {
+    const V_in: FileParam = {
+      ...{ name: 'V_in', owner: 'spec', value: 0, unit: 'V' },
+      operatingRange: { min: -1, max: 1 },
+    };
+    // 0.91 at the lower end of V_in. At the upper end, it is above 1.1 between a gm/ID of 17.27 and one of 20.73.
+    const swing = '1 - 0.045*V_in*(V_in - 1) + 0.5*V_in*(V_in + 1)*(0.13 - 0.01*(gmid - 19)^2)';
+    const checks = [
+      check('swing', swing, '==', '1', { tolPct: 10 }),
+      check('top', 'gmid', '<=', '22'),
+    ];
+    const { ends } = feasibleRange(
+      'gmid',
+      biased(16, checks, { params: [V_in] }),
+      device,
+      [TT],
+      () => undefined,
+    );
+    expect(ends?.[1]).toMatchObject({ by: { id: 'swing', at: { rangeEnd: 'V_in=hi' } } });
+    expect(ends?.[1].at).toBeCloseTo(17.27, 1);
   });
 });
 

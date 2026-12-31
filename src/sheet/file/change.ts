@@ -17,7 +17,7 @@
 import type { Fix } from '../../expr/typing';
 import { formatDisplay } from '../../units';
 import { countStatements, type StatementPlace } from '../count';
-import { GROUND, idSepProblem, isObject, PATH_SEP } from '../types';
+import { GROUND, idSepProblem, isObject, PATH_SEP, type CheckOp } from '../types';
 import { addressAt, fieldPath, limitOf, numberOf, wordsOf } from './address';
 import { choicesOf } from './choices';
 import {
@@ -84,7 +84,6 @@ import {
   fitted,
   inDesign,
   inSheet,
-  isNamedAfter,
   named,
   ofPart,
   saysMore,
@@ -106,9 +105,11 @@ import {
   componentField,
   factorField,
   freeName,
+  isNamedAfter,
   limitField,
   readEquation,
   readRequirement,
+  readTolerance,
   readTyped,
   turned,
   type Field,
@@ -394,6 +395,10 @@ function withTyped(pair: Pair, path: EntryPath, text: string): Pair | Refused {
   if (end) return withEnd(pair, end, typed);
   if (path[0] === 'checks' && path[2] === 'rhs' && typed === NONE)
     return withRequirementOf(pair, path, { kind: NONE });
+  if (path[0] === 'checks' && path[2] === 'tolPct') {
+    const read = typed === '' ? { tolPct: undefined } : readTolerance(typed);
+    return 'refused' in read ? read : withRequirementOf(pair, path, read);
+  }
   if (list === 'transistors' && widthFrom(at(sheet, path))) {
     // The factor of a width that was taken from another transistor goes with that width.
     const factor = factorIn(sheet, path);
@@ -902,18 +907,18 @@ export function setNumbers(
   return changed(pair, next, path);
 }
 
-/** Requires at least the number of a quantity or of an equation, such as `M1.gm_gds`, in the place of the number
- *  itself. A number that has a name in the sheet keeps it, because something else can read it too. */
-export function requireAtLeast(pair: Pair, name: string): Change {
+/** Requires at least or at most the number of a quantity or of an equation, such as `M1.gm_gds`, in the place of the
+ *  number itself. A number that has a name in the sheet keeps it, because something else can read it too. */
+export function requireInstead(pair: Pair, name: string, op: CheckOp): Change {
   const path = fieldPath(pair.sheet, name);
   const { by, held: { value } = {} } = path ? statedAt(pair, path) : {};
   if (typeof value !== 'number') return GONE;
   if (typeof by === 'string') {
     const without = setKey(pair, path!, undefined);
-    return 'pair' in without ? typeRequirement(without.pair, `${name} >= ${by}`) : without;
+    return 'pair' in without ? typeRequirement(without.pair, `${name} ${op} ${by}`) : without;
   }
   const left = typeValue(pair, path!, '');
-  const made = 'pair' in left ? typeRequirement(left.pair, `${name} >= ${value}`) : left;
+  const made = 'pair' in left ? typeRequirement(left.pair, `${name} ${op} ${value}`) : left;
   if (!('pair' in made)) return made;
   // A typed limit is in the unit of its result, and this number is in SI units.
   const { address, held } = statedAt(made.pair, [...made.path, 'rhs']);
@@ -1063,7 +1068,7 @@ export function typeRequirement(pair: Pair, line: string, row?: EntryPath): Chan
   if (row && at(filled(pair), row) === undefined) return GONE;
   const { limit: right = '' } = read;
   const isTurned = !headroomPlace(file, read.lhs) && headroomPlace(file, right);
-  const { lhs, op, limit = '' } = isTurned ? turned({ ...read, limit: right }) : read;
+  const { lhs, op, limit = '', tolPct } = isTurned ? turned({ ...read, limit: right }) : read;
   const place = headroomPlace(file, lhs);
   if (place) return 'refused' in place ? place : typeHeadroom(pair, place, { lhs, op, limit }, row);
 
@@ -1072,7 +1077,12 @@ export function typeRequirement(pair: Pair, line: string, row?: EntryPath): Chan
   const path = isCheck ? row : ['checks', listOf(file, 'checks').length];
   const present = (isCheck ? at(file, row) : { kind: kindAt(pair, row) }) as Partial<FileCheck>;
   const rhs = [...path, 'rhs'];
-  if (present.lhs === lhs && present.op === op) return typeValue(pair, rhs, limit);
+  if (present.lhs === lhs && present.op === op) {
+    const next = typeValue(pair, rhs, limit);
+    return 'pair' in next
+      ? { ...next, pair: withRequirementOf(next.pair, path, { tolPct }) }
+      : next;
+  }
 
   // The limit of another result, or on its other side, is another value.
   const { units } = resultsOf(file)(lhs);
@@ -1080,11 +1090,8 @@ export function typeRequirement(pair: Pair, line: string, row?: EntryPath): Chan
   const typed = limit === '' ? undefined : readNumber(limit, units);
   if (typed && 'refused' in typed) return typed;
   const field = limitField(lhs, op, units);
-  const isOwn = !isCheck || isNamedAfter(present.id, limitField(String(present.lhs), present.op!));
-  const ids = new Set(namesIn(file, 'requirement').map(String));
-  ids.delete(String(present.id));
-  const id = isOwn ? freeName(field.name, ids) : present.id!;
-  const { displayUnit, tolPct, ...kept } = present;
+  const id = idFor(file, field, isCheck ? present : undefined);
+  const { displayUnit, tolPct: ofSheet, ...kept } = present;
   // A result that is compared with 0 has no limit that a designer types.
   const number = typed && 'value' in typed ? typed : undefined;
   const isZero = number?.value === 0;
@@ -1096,7 +1103,7 @@ export function typeRequirement(pair: Pair, line: string, row?: EntryPath): Chan
       op,
       rhs: typed && 'expression' in typed ? typed.expression : isZero ? 0 : undefined,
       displayUnit: present.lhs === lhs ? displayUnit : undefined,
-      tolPct: op === '==' ? tolPct : undefined,
+      tolPct: op === '==' ? ofSheet : undefined,
     }),
   );
   const cleared = isCheck ? withoutStatement(base, rhs) : base;
@@ -1107,15 +1114,54 @@ export function typeRequirement(pair: Pair, line: string, row?: EntryPath): Chan
       isCheck
         ? withRequirement(cleared.design, present.id!, {
             limit: undefined,
+            tolPct: undefined,
             kind: undefined,
             sigmas: undefined,
           })
         : cleared.design,
       id,
-      { kind: kind === NONE ? undefined : kind, sigmas },
+      { tolPct, kind: kind === NONE ? undefined : kind, sigmas },
     ),
   };
   return changed(pair, number && !isZero ? withNumber(said, rhs, field, number) : said, path);
+}
+
+/** The id of a requirement whose limit has the field `field`. The requirement `present`, which it replaces, keeps an id
+ *  that does not come from its result and its sign. */
+function idFor(file: FileSheet, field: Field, present?: Partial<FileCheck>): string {
+  if (present && !isNamedAfter(present.id, limitField(String(present.lhs), present.op!)))
+    return present.id!;
+  const ids = namesIn(file, 'requirement').map(String);
+  return freeName(field.name, new Set(ids.filter((id) => id !== present?.id)));
+}
+
+/** Gives the requirement at `path` another sign. Its limit, its label and its kind stay. The tolerance goes, because only
+ *  a `==` has one. */
+export function setSign(pair: Pair, path: EntryPath, op: CheckOp): Change {
+  if (isGone(pair, path)) return GONE;
+  const { sheet, design } = pair;
+  const { tolPct: _, ...check } = at(sheet, path) as FileCheck;
+  if (op === check.op) return changed(pair, pair, path);
+  const { units } = resultsOf(sheet)(check.lhs);
+  const [was, is] = [check.op, op].map((sign) => limitField(String(check.lhs), sign, units));
+  const id = idFor(sheet, is, check);
+  const [from, to] = [check.id, id].map(limitOf);
+  const moved = readdressed(design, (address) => (address === from ? to : address));
+  const next = {
+    sheet: withEntry(sheet, path, { ...check, id, op }),
+    design: withRequirement(moved, id, { tolPct: undefined }),
+  };
+  // A limit with a label has a name in the sheet, which follows from the sign too.
+  const { rhs } = check;
+  if (!isNamedAfter(rhs, was) || entryOf(sheet, 'value', rhs)?.[0] !== 'params')
+    return changed(pair, next, path);
+  const named = rename(
+    next,
+    'value',
+    String(rhs),
+    freeName(is.name, new Set(namesIn(sheet, 'value').map(String))),
+  );
+  return 'pair' in named ? changed(pair, named.pair, path) : named;
 }
 
 /** Whether the requirement at `row` is critical or advisory. A new one is critical. */
@@ -1126,7 +1172,7 @@ const kindAt = (pair: Pair, row: EntryPath = []): FileCheck['kind'] =>
 function typeHeadroom(
   pair: Pair,
   place: EntryPath,
-  { lhs, op, limit }: Required<RequirementLine>,
+  { lhs, op, limit = '' }: RequirementLine,
   row?: EntryPath,
 ): Change {
   if (limit === '') return { refused: 'Write a limit, such as headroom >= 50 mV.' };

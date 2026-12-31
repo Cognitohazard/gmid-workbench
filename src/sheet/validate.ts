@@ -723,14 +723,6 @@ function checkProblems(doc: LinedSheet): QAWarning[] {
         about: { kind: 'entry', field: 'op', value: r.op, problem: 'operator' },
       });
     }
-    if (r.op === '==' && r.tolPct === undefined) {
-      out.push({
-        rule: 'sheet-tol',
-        severity: 'warning',
-        message: `equality check "${r.id}" has no tolPct (will require an exact match)`,
-        location: r.id,
-      });
-    }
   }
   return out;
 }

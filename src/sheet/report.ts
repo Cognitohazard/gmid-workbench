@@ -5,6 +5,7 @@
 // search has to say why. Pure; zero DOM.
 
 import { namesOf, nodeVoltageName } from '../expr';
+import { REACHED } from '../constants';
 import { idOf, partsOf, sheetOf, type Level } from './meaning';
 import { relationsOf } from './graph';
 import { type SheetTree } from './structure';
@@ -186,16 +187,18 @@ export interface Standing {
   readonly openInLimit?: (id: string, at: PastInput) => InLimit;
 }
 
-/** Voltages of known sizes, by their paths, for which not every value could be tried. */
+/** Values that are found together, by their paths, for which not every value could be tried. */
 export interface Untried {
   readonly names: readonly string[];
+  /** Sizes follow from these values, so another value of them is another design. */
+  readonly isOfSizes?: true;
   /** The voltage of a transistor that lies outside its table at a place where another operating point is not ruled
    *  out, if nothing else keeps the tool from trying every value. */
   readonly outside?: OutsideTable;
 }
 
-/** That a circuit can have another operating point than the one that was found. */
-function untriedNote({ names, outside }: Untried): QAWarning {
+/** That a sheet can have another operating point or design than the one that was found. */
+function untriedNote({ names, ...rest }: Untried): QAWarning {
   const of = names.map((name) => {
     const path = name.split(PATH_SEP);
     return { unknown: path.pop()!, path };
@@ -203,7 +206,7 @@ function untriedNote({ names, outside }: Untried): QAWarning {
   return {
     rule: 'sheet-operating-points',
     severity: 'info',
-    message: lineText(untriedLine(of, outside)),
+    message: lineText(untriedLine(of, rest)),
   };
 }
 
@@ -281,10 +284,6 @@ interface NoValue {
   readonly reading?: Reading;
   readonly values: Readonly<Record<string, number>>;
 }
-
-/** How far apart the two sides of a statement can be where nothing is left to adjust, as a part of the larger one. This is
- *  so in a circuit with fixed sizes, and at a length that a table stores. */
-export const REACHED = 1e-3;
 
 export class Report {
   private readonly origins = new Map<number, Origin | undefined>();

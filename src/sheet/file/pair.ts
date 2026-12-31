@@ -171,9 +171,10 @@ export function filled({ sheet, design }: Pair): FileSheet {
   for (const [id, entry] of Object.entries(design.requirements ?? {})) {
     const path = entryOf(sheet, 'requirement', id);
     if (!path) continue;
-    const { limit, kind, sigmas } = asRequirement(entry);
+    const { limit, tolPct, kind, sigmas } = asRequirement(entry);
     put([...path, 'rhs'], limit);
     put([...path, 'sigmas'], sigmas);
+    if (tolPct !== undefined) file = withEntry(file, [...path, 'tolPct'], tolPct);
     if (kind) file = withEntry(file, [...path, 'kind'], kind);
   }
   for (const [address, table] of Object.entries(design.tables ?? {})) {
@@ -204,7 +205,9 @@ export function placeInSheet(
   }
   if (key === 'requirements') {
     const path = entryOf(sheet, 'requirement', address);
-    return path && [...path, rest[0] === 'kind' || rest[0] === 'sigmas' ? rest[0] : 'rhs'];
+    return (
+      path && [...path, ['kind', 'sigmas', 'tolPct'].includes(String(rest[0])) ? rest[0] : 'rhs']
+    );
   }
   if (key === 'tables') return partPath(sheet, address.split(PATH_SEP)[0]);
   if (key !== 'headroom' && key !== 'simplifications') return [key];
@@ -304,12 +307,6 @@ export function withNumber(
     ? inSheet(next, [...path.slice(0, 2), 'displayUnit'], units.displayUnit)
     : named(next, path, { ...field, ...units });
 }
-
-/** Whether `name` is the one that `named` gives the number in a field. */
-export const isNamedAfter = (name: unknown, field: Field): boolean =>
-  typeof name === 'string' &&
-  (name === field.name ||
-    (name.startsWith(field.name) && /^_\d+$/.test(name.slice(field.name.length))));
 
 /** The pair without the value `name` and its number, if nothing in the sheet reads it any more and it says
  *  nothing beside a number. */

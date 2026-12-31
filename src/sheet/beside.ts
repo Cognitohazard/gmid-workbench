@@ -3,8 +3,8 @@
 // (step.ts). Nothing is searched, and one set of slopes serves every change. Pure; zero DOM.
 
 import type { Calculation, Pass, Trial } from './calculate';
-import { beyondWires, holdsAt, steppedWith, trialOf, type Solution } from './search';
-import type { Unknown } from './solvecontext';
+import { beyondWires, holdsAt, type Solution } from './search';
+import { steppedWith, trialOf, type Unknown } from './solvecontext';
 import { foundBeside, slopesBeside, type Slopes, type Stepped } from './step';
 
 /** Gives the finished design where some typed values have other numbers, by their paths. It gives nothing where the

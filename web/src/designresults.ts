@@ -49,11 +49,11 @@ import {
   type OpenEntries,
   type OutsideRow,
   type RequirementPoint,
-  type RequirementRow,
 } from './filerows';
 import { fileValues, type FileValues, type TransistorLimit } from './filevalues';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { areaText } from './mapwords';
+import type { RequirementRow } from './requirementrows';
 import { shownAs, type ShownVerdict } from './verdict';
 
 type Pair = sheetFile.Pair;

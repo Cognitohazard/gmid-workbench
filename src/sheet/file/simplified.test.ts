@@ -16,6 +16,7 @@ import { solvedValuesIn } from '../index';
 import { runVerdict } from '../items';
 import { LIBRARY, table, wholeFile } from '../library.fixtures';
 import type { Item } from '../states';
+import { cutTable } from '../tables.fixtures';
 import { runTrial as runSheet } from '../trial.fixtures';
 import type { DeviceResolver } from '../circuit';
 import type { SheetResult, SimplificationCost, SimplifiedReport } from '../types';
@@ -204,15 +205,21 @@ describe.each<[string, () => DeviceTable]>([
     );
   });
 
-  it('names the transistor of a width that the full circuit misses', () => {
-    const { r } = both(
+  it('names the node or the transistor at which the full circuit misses its equations', () => {
+    const { simplified } = both(
       ota({
         imposed: { vdd: 1.8, inp: 0.905, inn: 0.895, vb: 'find' },
         elements: [{ name: 'RL', kind: 'R', between: ['out', 'gnd'], value: 1e6 }],
       }),
       tableOf(),
+    ).r;
+    expect(said(simplified!).at(-1)).toMatch(
+      /^The currents at node out are a factor of 1\.\d+ from balance\.$/,
     );
-    expect(said(r.simplified!).at(-1)).toMatch(/^M4\.W is [\d.]+ times M3\.W\.$/);
+    // Two widths that the sheet ties can miss each other too, where the circuit gives both currents.
+    const law = { kind: 'line', left: 'M4.W', right: 'M3.W', path: '', isRatio: true } as const;
+    const cost = simplified!.cost!.map((c) => ({ ...c, relation: { ...c.relation, law } }));
+    expect(said({ ...simplified!, cost }).at(-1)).toMatch(/^M4\.W is [\d.]+ times M3\.W\.$/);
   });
 
   it('says that the currents at the output cannot balance where the inputs differ', () => {
@@ -227,6 +234,8 @@ describe.each<[string, () => DeviceTable]>([
 });
 
 describe('drain effects ignored in some transistors', () => {
+  /** The pair has a larger V_DS than this table, except where its drain effects are ignored and V_DS is V_GS. */
+  const short = cutTable(table, 'vds', (v) => v < 1.01);
   const NAMES = ['M1', 'M2', 'M3', 'M4', 'M5'];
   const inSome = (some: readonly string[], as: object | string): FileSheet =>
     ota({
@@ -239,31 +248,35 @@ describe('drain effects ignored in some transistors', () => {
     const bias = libraryFile('beta-multiplier-bias');
     const params = bias.params!.map((p) => (p.name === 'VDD' ? { ...p, value: 0.7 } : p));
     const { r, plain } = both({ ...bias, params });
-    expect(plain.verdict).toMatchObject({
-      verdict: 'undetermined',
-      failed: [{ name: 'V(src)', cause: { kind: 'no-crossing' } }],
-    });
-    expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
-    expect(lineText(verdictReason(r.verdict!, r.items)[0]).replaceAll('\u00a0', ' ')).toBe(
-      'With drain effects ignored, V(vdd) and V_GS of mpd take V(dm2) too low for the circuit.',
-    );
+    const stopped = plain.items!.find(
+      (i) => i.kind === 'search' && i.status === 'failed',
+    ) as Extract<Item, { status: 'failed' }>;
+    const { direction: _direction, ...unproved } = (stopped.cause as { data: object }).data as {
+      direction: unknown;
+    };
     const data = { device: 'm2', quantity: 'vds', asked: 2, held: [0, 1.8] } as const;
-    const items = plain.items!.map((i): Item =>
-      i.kind === 'search' && i.status === 'failed'
-        ? { ...i, kind: 'transistor', name: 'm2', cause: { kind: 'outside-table', data } }
-        : i,
-    );
-    const { verdict } = runVerdict(items, { simplified: r.simplified!.items });
-    expect(verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
+    const stops: Partial<Item>[] = [
+      { cause: { kind: 'no-crossing', data: unproved as never } },
+      { kind: 'transistor', name: 'm2', cause: { kind: 'outside-table', data } },
+    ];
+    for (const stop of stops) {
+      const items = plain.items!.map((i) => (i === stopped ? ({ ...i, ...stop } as Item) : i));
+      expect(runVerdict(items, {}).verdict).toMatchObject({ verdict: 'undetermined' });
+      const { verdict } = runVerdict(items, { simplified: r.simplified!.items });
+      expect(verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
+      expect(lineText(verdictReason(verdict!, items)[0]).replaceAll('\u00a0', ' ')).toBe(
+        'With drain effects ignored, V(vdd) and V_GS of mpd take V(dm2) too low for the circuit.',
+      );
+    }
   });
 
   it('has no operating point where only this circuit is proved to have no operating point', () => {
-    // The pair needs more than its input voltage. Its table ends at a V_DS of 0 V, and no region limits it.
+    // The pair needs more than its input voltage.
     const file = ota({
-      imposed: { vdd: 0.9, inp: 0.3, inn: 0.3, vb: 'find' },
+      imposed: { vdd: 1.8, inp: 0.3, inn: 0.3, vb: 'find' },
       transistors: ota().transistors!.map((m) => ({ ...m, region: 'none' })),
     });
-    const { r, plain } = both(file);
+    const { r, plain } = both(file, short);
     expect(plain.verdict?.verdict).toBe('undetermined');
     expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });
     const lines = verdictReason(r.verdict!, r.items);
@@ -276,7 +289,9 @@ describe('drain effects ignored in some transistors', () => {
     expect(simplifiedText(r.simplified!).lines.filter((l) => full.test(l))).toHaveLength(2);
     expect(simplifiedText(r.simplified!, { decides: true }).lines.join(' ')).not.toMatch(full);
     const equations = [{ name: 'extra', expr: 'M9.id' }];
-    expect(both({ ...file, equations } as FileSheet).r.verdict?.verdict).toBe('undetermined');
+    expect(both({ ...file, equations } as FileSheet, short).r.verdict?.verdict).toBe(
+      'undetermined',
+    );
   });
 
   it('has no operating point where a node of this circuit alone is outside the range that it can take', () => {
@@ -285,9 +300,10 @@ describe('drain effects ignored in some transistors', () => {
     const on = (t: { name: string }) => (['M1', 'M2'].includes(t.name) ? { b: 'tail' } : {});
     const { r, plain } = both(
       ota({
-        imposed: { vdd: 0.9, inp: 0.5, inn: 0.5, vb: 'find' },
+        imposed: { vdd: 1.8, inp: 0.5, inn: 0.5, vb: 'find' },
         transistors: ota().transistors!.map((t) => ({ ...t, ...on(t), region: 'none' })),
       }),
+      short,
     );
     expect(plain.verdict?.verdict).toBe('undetermined');
     expect(r.verdict).toMatchObject({ verdict: 'no-operating-point', circuit: 'simplified' });

@@ -40,12 +40,12 @@ const NEAR_END = 1 / 64;
  * microvolts away from it. So the relation is also read beside a known solution, where its numbers end (towardEnd) and
  * where it turns (aroundTurn). A point where it gives no number is left out. Nothing where the budget ran out.
  *
- * With `around`, the points are read outward from a known solution, as far as `goesOn` says.
+ * With `known`, the points are read outward from this solution.
  */
 export function equalPoints(
   s: Reader,
   { lo, hi, p: { unit }, range }: Unknown,
-  around?: { readonly x: number; readonly goesOn: (p: Probe) => boolean },
+  known?: number,
 ): (Probe | undefined)[] | undefined {
   const hasSteps = lo <= 0 || unit === 'V' || range.from === 'wiring';
   const equal = Array.from({ length: EQUAL_PARTS + 1 }, (_, i) => {
@@ -54,8 +54,8 @@ export function equalPoints(
     return hasSteps ? lo + (hi - lo) * part : lo * (hi / lo) ** part;
   });
   const inOrder = (all: readonly Probe[]): Probe[] => [...new Set(all)].sort((p, q) => p.x - q.x);
-  const { x: at = lo, goesOn = () => true } = around ?? {};
-  const by = around ? BESIDE * s.tol(at) : 0;
+  const at = known ?? lo;
+  const by = known === undefined ? 0 : BESIDE * s.tol(at);
   const found: Probe[] = [];
   for (const way of [-1, 1]) {
     const further = equal.filter((x) => (x - at) * way >= by);
@@ -64,7 +64,6 @@ export function equalPoints(
       const p = s.probe(x);
       if (!p) return undefined;
       found.push(p);
-      if (!goesOn(p)) break;
     }
   }
   const read = inOrder(found);

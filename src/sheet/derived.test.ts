@@ -354,23 +354,6 @@ describe('an item that gives no number', () => {
   });
 });
 
-describe('a search that stopped at the edge of a table', () => {
-  it('reads not proved, with its stated range, never no solution in that range', () => {
-    // The search for the voltage of node nref stops where the drain-source voltage of ref_casc is zero,
-    // because the table starts there.
-    const d = withParams(sheet('mirrors-bias/wide-swing-cascode-mirror.json'), { gm_id_cb: 12 });
-    const res = runSheet(d, table);
-    const k = res.items?.find(
-      (i) => i.kind === 'search' && i.path.length === 0 && i.name === 'V(nref)',
-    );
-    expect(k?.status).toBe('failed');
-    if (k?.status !== 'failed') return;
-    expect(k.cause).toMatchObject({ kind: 'no-crossing', data: { notProof: 'end-not-read' } });
-    if (k.cause.kind === 'no-crossing') expect(k.cause.data.searched).toEqual([0, 1.8]);
-    expectSound(res);
-  });
-});
-
 describe('the table from a finding’s rule to its cause', () => {
   it('has an entry for every rule the sheet’s validation and evaluation raise', () => {
     const dir = join(__dirname);
@@ -409,8 +392,9 @@ describe('the table from a finding’s rule to its cause', () => {
   });
 });
 
-describe('the texts of a search that stopped short, and of a block in its own list', () => {
-  it('names the range given and the stretch searched, and each end by its value', () => {
+describe('the texts of a search without a solution', () => {
+  it('name the range that the node can take, and the end of it that misses the least', () => {
+    // Above 0.59 V, the drain-source voltage of ref_casc is below zero, and its table starts at zero.
     const doc = sheet('mirrors-bias/wide-swing-cascode-mirror.json');
     const res = runSheet(withParams(doc, { gm_id_cb: 12 }), table);
     const s = res.items?.find((i) => i.kind === 'search' && i.status === 'failed');
@@ -419,15 +403,11 @@ describe('the texts of a search that stopped short, and of a block in its own li
       'V(nref) can take',
       '0\u00a0V to 1.8\u00a0V',
     ]);
-    expect(lines).toContain(
-      'Above 0.627\u00a0V, V_DS of ref_casc is below 0\u00a0V, and its table starts there.',
-    );
-    expect(lines[0].replaceAll('\u00a0', ' ')).toBe(
+    expect(lines.map((l) => l.replaceAll('\u00a0', ' '))).toEqual([
       'V_GS of ref_casc 590 mV / 621 mV −31 mV at V(nref) = 0 V.',
-    );
-    expect(lines.some((l) => /full physical range|the high end|engine searched it/.test(l))).toBe(
-      false,
-    );
+      'A higher V(nref) leaves less V_GS for ref_casc, so no value fits.',
+    ]);
+    expectSound(res);
   });
 });
 
@@ -726,4 +706,16 @@ it('a margin within its error keeps the digits that show which of the two is lar
   expect(within(-0.3, 100, 0.4)).toEqual(['−0.3 %', '0.4 %']);
   // Against a limit of 0 there is no percentage.
   expect(within(1.2e-3, 0, 4e-3)).toEqual(['1.2 mV', '4 mV']);
+});
+
+it('the margin of an equality within its error says how far the value is from the limit and from its tolerance', () => {
+  const within = (above: number, margin: number, limit = 100) => {
+    const of = { above, tolPct: 1, margin, limit, error: { error: 0.5 } };
+    const { margin: m, ...t } = withinTexts(of);
+    return [m, t.past, t.error].map((x) => x?.replace(UNIT_SPACE, ' '));
+  };
+  expect(within(0.013, -0.3)).toEqual(['1.3 % above', '0.3 % outside', '0.5 %']);
+  expect(within(-0.007, 0.3)).toEqual(['0.7 % below', '0.3 % inside', '0.5 %']);
+  expect(within(0.0104, -0.04)).toEqual(['1.04 % above', '0.04 % outside', '0.5 %']);
+  expect(within(1e9, -0.3, 0)).toEqual(['−0.3', undefined, '0.5']);
 });

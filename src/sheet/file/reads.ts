@@ -110,7 +110,8 @@ function partsIn(line: string, of: LineKind): { text: string; from: number }[] {
   return sides.flatMap((text) => {
     if (!text || 'value' in readTyped(text)) return [];
     const isFirst = !('expr' in read) && line.startsWith(text, start);
-    return [{ text, from: isFirst ? start : line.trimEnd().length - text.length }];
+    // A tolerance can follow the limit. It holds only a number.
+    return [{ text, from: isFirst ? start : line.lastIndexOf(text) }];
   });
 }
 

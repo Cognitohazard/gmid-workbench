@@ -13,6 +13,7 @@ import { libraryEntries } from './library.fixtures';
 import type { FileSheet } from './file';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
+import type { CheckOp } from './types';
 
 const file: FileSheet = {
   formatVersion: 3,
@@ -46,6 +47,18 @@ describe('labels and units of a sheet', () => {
     expect(paramLabel(doc.params[1])).toBe('CL');
     expect(checkLabel(doc.checks[0])).toBe('gain');
     expect(checkLabel(doc.checks[1])).toBe('margin');
+  });
+
+  it('names a requirement that was typed as a line by what it limits', () => {
+    const name = (id: string, lhs: string, op: CheckOp = '>=') => checkLabel({ id, lhs, op });
+    expect(name('M1_gm_gds_min', 'M1__gm_gds')).toBe('gm/gds of M1');
+    expect(name('M1_gm_gds_min_2', 'M1__gm_gds')).toBe('gm/gds of M1');
+    expect(name('amp_M1_ft_max', 'amp__M1__ft', '<=')).toBe('f_T of amp.M1');
+    expect(name('V_out_equal', 'V(out)', '==')).toBe('V(out)');
+    expect(name('A0_min', 'A0')).toBe('A0');
+    // A name that the designer chose stays.
+    expect(name('gain', 'M1__gm_gds')).toBe('gain');
+    expect(name('M1_gm_gds_min', 'M1__gm_gds', '<=')).toBe('M1_gm_gds_min');
   });
 
   it('takes a check unit from what it reads', () => {

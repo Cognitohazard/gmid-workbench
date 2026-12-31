@@ -239,11 +239,14 @@ export class FlowSystem {
     const isPlain = (row: Row): boolean => [...row.values()].every((c) => !c.of.size);
     // A current that is a difference of others can be zero. A balance of two currents reads those others in
     // its place, because it is a ratio.
+    const flowing = this.flowing(all, amounts, said);
+    const isGiven = new Set(flowing.map(([id]) => id));
+    const sums = this.solve(
+      flowing.map(([id, sum]) => givenAs(id, sum)),
+      (x) => (isGiven.has(x) ? x : undefined),
+    );
     const differences = new Map(
-      [...amounts].flatMap(([id, form]) => {
-        const sum = this.rowOf(form, all);
-        return sum && [...sum.values()].some((c) => c.k < 0) ? [[id, sum] as const] : [];
-      }),
+      [...sums].filter(([, sum]) => [...sum.values()].some((c) => c.k < 0)),
     );
     const balance = (row: Row): Balance => {
       const whole = row.size === 2 ? this.put(row, differences) : row;
@@ -341,20 +344,37 @@ export class FlowSystem {
     // The current density of a transistor that its current and its width place says nothing more.
     isSized = (l: SizedLine): boolean => !this.bySize.has(l.density),
   ): Row[] {
-    const equal = (x: string, form: Poly | undefined): Row[] => this.equal(x, form, known);
     return [
-      ...this.lines.filter(isTied).flatMap(({ W, width }) => equal(W, width)),
+      ...this.lines.filter(isTied).flatMap(({ W, width }) => this.equal(W, width, known)),
       ...this.lines.filter((l) => known.has(l.density) && isSized(l)).map(sizeOf),
-      ...[...amounts].flatMap(([id, amount]) => (said.has(id) ? [] : equal(id, amount))),
-      ...[...said].map(([id, row]) => givenAs(id, row)),
+      ...this.flowing(known, amounts, said).map(([id, sum]) => givenAs(id, sum)),
     ];
   }
 
-  /** What says that a current or a width is a form. The graph reads no typed number, so one that is a
-   *  number is a known value like any other. */
+  /** Each current that something gives already, with the sum that gives it. */
+  private flowing(
+    known: Known,
+    amounts: ReadonlyMap<string, Poly>,
+    said: Flows['currents'],
+  ): (readonly [string, Row])[] {
+    const others = [...amounts].flatMap(([id, amount]) => {
+      const sum = said.has(id) ? undefined : this.sumOf(id, amount, known);
+      return sum ? [[id, sum] as const] : [];
+    });
+    return [...others, ...said];
+  }
+
+  /** What says that a current or a width is a form. */
   private equal(x: string, form: Poly | undefined, known: Known): Row[] {
-    const row = form && constantOf(form) === undefined && this.rowOf(form, known);
-    return row && !row.has(x) ? [givenAs(x, row)] : [];
+    const sum = this.sumOf(x, form, known);
+    return sum ? [givenAs(x, sum)] : [];
+  }
+
+  /** The sum that gives a current or a width by a form. The graph reads no typed number, so one that is a
+   *  number is a known value like any other. */
+  private sumOf(x: string, form: Poly | undefined, known: Known): Row | undefined {
+    const sum = form && constantOf(form) === undefined ? this.rowOf(form, known) : undefined;
+    return sum?.has(x) ? undefined : sum;
   }
 
   /** A form as a row, or undefined where it reads something that is not known, or a product of two

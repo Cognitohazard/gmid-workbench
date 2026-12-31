@@ -601,7 +601,7 @@ A requirement compares two sides:
 | `lhs` | the expression that must meet the limit (needed) |
 | `op` | `>=`, `<=` or `==` (needed) |
 | `rhs` | the limit. The design gives it otherwise. |
-| `tolPct` | the tolerance of `==`, in percent |
+| `tolPct` | the tolerance of `==`, in percent of the limit. Without it, the tolerance is 0.1 %. The design can give another one. |
 | `displayUnit` | the unit of the limit on the screen |
 | `label`, `justification`, `note` | words for the reader |
 
@@ -628,7 +628,7 @@ The margin of a requirement is the distance to its limit, and it is positive whe
 
 A difference below 0.001 % of the larger side counts as a margin of 0. The status is then `amber`, because rounding alone can put a result on either side of its limit.
 
-A requirement with `==` holds where the two sides differ by at most `tolPct`.
+A requirement with `==` holds where the left side differs from the limit by at most `tolPct` percent of the limit. For example, `gain == 50` with `"tolPct": 2` holds from 49 to 51. Such a requirement has two limits, 49 and 51, and its margin is the distance to the nearer one. Its status is never `amber` because of a small margin. A percentage of 0 is 0, so a limit of 0 has no tolerance. `above` of the result says how far the left side is above the limit, as a part of the limit, and it is negative below it.
 
 ### The least headroom (`headroom`)
 
@@ -857,6 +857,9 @@ The key is the id of the requirement, with the block before it for one in a bloc
 | `"critical"` or `"advisory"` | the kind in this design, in place of the one in the sheet |
 | `"none"` | the requirement does not apply to this design |
 | `{ "limit": 20, "kind": "advisory" }` | a limit and a kind |
+| `{ "limit": 50, "tolPct": 2 }` | a limit and the tolerance of `==`, in percent. Each of the two can stand alone. |
+
+The tolerance of the design replaces the one of the sheet, so two designs of one sheet can differ in it. A requirement with `>=` or `<=` has no tolerance, and the tool then warns you that it does not use the key. A tolerance that is not a number of 0 or more is a mistake, and the requirement then has no outcome.
 
 ### The tables of a design
 
@@ -914,7 +917,7 @@ The tool withholds everything that a problem touches, and it still calculates th
 
 ## Searches
 
-Some values have no formula. An example is the tail node of a pair, because its voltage sets the bias of the transistors whose currents must balance there. The tool finds such a value with a bracketed search. It takes two ends of a range between which the balance changes sign, and it narrows that range. Several values that depend on one another are [found together](#values-that-are-found-together). The tool starts from ranges and never from a guess, except where you [declare a simplification](#a-declared-simplification-simplifications). The same sheet and the same design always give the same result.
+Some values have no formula. An example is the tail node of a pair, because its voltage sets the bias of the transistors whose currents must balance there. The tool starts with a range for such a value and removes each part in which the balance can't be zero, until only the solutions are left. Several values that depend on one another are [found together](#values-that-are-found-together). The tool starts from ranges and never from a guess, except where you [declare a simplification](#a-declared-simplification-simplifications). The same sheet and the same design always give the same result.
 
 ### The range a node voltage is searched in
 
@@ -933,7 +936,7 @@ To say which voltages you accept, give the node a range in the design:
 
 That range is then searched first, and the range of the circuit after it. A voltage outside your range is still shown, and the design is then non-compliant. If it misses your range by less than the [table error](#table-error), the design is borderline.
 
-If the balance has the same sign at both ends, the tool tries to prove that no value exists. The proof uses the slopes of the tables, and it must also hold with the [table error](#table-error). With a proof, the design has no operating point. If the proof needs a transistor in its stated region, the design is non-compliant. Without a proof, the verdict is undetermined.
+The search lists every solution in the range. If it finds none, also with the [table error](#table-error), the design has no operating point. If a voltage is left only with a transistor outside its stated region, the design is non-compliant. If the table error leaves a voltage possible, the design is borderline. In all other cases, the verdict is undetermined.
 
 ### The limit of an input
 
@@ -993,17 +996,19 @@ The design was calculated with exactly this `value`. The input is then inside it
 - A voltage that no node limits, such as a supply, is searched from 0 V to the largest V_DS in the tables.
 - A current, a ratio or a resistance has no such limit. Give it a `range`, because the tool refuses to search it without one.
 
-An exact target often falls between two stored lengths. For example, a gm/gds of exactly 60 can need 265 nm, while the table stores 260 nm and 270 nm. The verdict is then undetermined, and the reason is `A found L comes in steps, so M1.gm_gds can't be exactly 60.` Write a critical requirement in place of the exact number, such as `M1.gm_gds >= 60`. The tool then finds [the shortest length that meets it](#a-length-found-from-the-requirements).
+Except for a length, the tool closes in on such a value from two ends between which the balance changes sign. A value that depends on others to find is [found together](#values-that-are-found-together) with them.
+
+An exact target often falls between two stored lengths. For example, a gm/gds of exactly 60 can need 265 nm, while the table stores 260 nm and 270 nm. The verdict is then undetermined, and the reason is `A found L comes in steps, so M1.gm_gds can't be exactly 60.` Write a critical requirement in place of the exact number, such as `M1.gm_gds >= 60` or `M1.gm_gds <= 60`. The tool then finds [the shortest length that meets it](#a-length-found-from-the-requirements).
 
 ### Points inside a typed range
 
-A target can be met twice inside your range. The two ends can then show no change of sign, so the tool also reads 15 points between them. It searches each part in which the balance changes sign, from the low end up. If the 15 points show nothing, the result is undetermined, because a solution can lie between two of them.
+A current, for example, can meet a target twice inside your range. The two ends can then show no change of sign, so the tool also reads 15 points between them. It searches each part in which the balance changes sign, from the low end up. If the 15 points show nothing, the result is undetermined, because a solution can lie between two of them.
 
 ### Several values that meet a target
 
 A search can end at more than one value. For example, a loaded stage can have one gain at two currents. A transistor that loads its own output can reach one bandwidth with a small and with a large width.
 
-When every value is found, the tool looks for others. It reads the balance of each search at 17 points of its range. It also reads close to where the balance stops having a number, and where the balance comes near zero and turns away. If each transistor is in its region at the value that was found, a node voltage is read only as far as this stays so. Values that are [found together](#values-that-are-found-together) need no such points, because their search lists every solution. The tool then calculates the whole sheet for each combination of values, up to 8 beside the first one.
+The search of a node voltage lists every solution, and so does the search of values that are [found together](#values-that-are-found-together). A length is tried at each stored one. For another value, the tool reads the balance at 17 points of its range. It also reads close to where the balance stops having a number, and where the balance comes near zero and turns away. The tool then calculates the whole sheet for each combination of values, up to 8 beside the first one.
 
 The design is a combination that meets every critical requirement, with each transistor in its region and each value in its typed range. If several do this, the goal of the sheet decides:
 
@@ -1024,7 +1029,7 @@ The goal chooses only between different sizes. A circuit with one set of sizes c
 
 ### An end that gives no number
 
-At the end of a range, a transistor can be outside its table. The search then halves its way in from that end, at most 50 times. It stops where the balance has a number and changes sign.
+At the end of the range of a current, a ratio or a resistance, a transistor can be outside its table. The search then halves its way in from that end, at most 50 times. It stops where the balance has a number and changes sign.
 
 ### Values that are found together
 
@@ -1049,6 +1054,8 @@ In three cases, the search can stop without an answer. The verdict is then undet
 - The tool stops after 400,000 readings of the tables. A typed range for a width that is open makes the search shorter.
 - An equation uses a function that the tool can't follow over a range. The reason names it.
 - The sheet can't be calculated at a solution, for example because a transistor is outside its table there.
+
+The tool can also stop after it found a design and before it tried every value. If that design meets everything, it stands. If it misses something, the verdict is undetermined, because another design can meet it.
 
 If the design declares a [simplification](#a-declared-simplification-simplifications), the tool then searches for the values in turn, for at most 20 rounds. It starts at the solution of the simplified circuit. The start can decide which solution the tool finds.
 
@@ -1117,7 +1124,7 @@ The tool can find one length that meets every critical requirement. Mark the len
 
 `max` takes the longest length that passes, and `min` takes the shortest. Without a goal, the tool takes the shortest. The length can also be a value in `params` that several transistors share, such as `L_in`.
 
-The tool tries the lengths that the tables store, from the preferred end. It returns the first one at which every critical requirement holds at every checked point. The result names the requirement that sets the length. It never returns a length between two stored ones, because the table has no data there. It can name one that is worth a simulation.
+The tool tries the lengths that the tables store, from the preferred end. It returns the first one at which every critical requirement holds at every checked point. This includes a requirement with `==`, which holds within its tolerance. The result names the requirement that sets the length. It never returns a length between two stored ones, because the table has no data there. It can name one that is worth a simulation.
 
 If no length passes, a length can still miss by less than the [table error](#table-error). The tool then takes the one with the smallest miss, and the design is borderline. `misses` of the result names what misses there, and `compared` has the numbers. The miss is a percentage of the limit. A limit of 0 has no percentage, so there each miss counts as a part of its table error. A requirement that the length does not move is left to the verdict. `open` lists the lengths at which the design has no answer, because nothing is known about them.
 
@@ -1138,7 +1145,7 @@ A verdict is about the design with the values that it has. It does not say if ot
 |---|---|
 | `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. This holds whatever the sheet requires. |
 | `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't give a required voltage or current, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. An input voltage that was found is outside its [limit](#the-limit-of-an-input). |
-| `undetermined` | The tool found no answer and proved nothing. It is also the verdict where all sizes are typed and the circuit can't give a required gm or ratio, if the tool searches for one node voltage by itself. |
+| `undetermined` | The tool found no answer and proved nothing. |
 | `borderline` | What fails misses by less than the [table error](#table-error), or [another operating point](#several-operating-points) does. |
 | `compliant` | Every critical requirement holds. |
 

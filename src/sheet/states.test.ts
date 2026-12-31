@@ -659,6 +659,13 @@ group('the texts a reader sees, by the message standard', () => {
       fix: undefined,
     });
     expect(limit({ limit: 'statement' }).lines).toEqual([cannot]);
+    // One value is not found together with another one.
+    expect(limit({ members: [tail()] }).lines).toEqual([
+      'The search for V_tail reached its limit before it had tried every value.',
+    ]);
+    expect(limit({ members: [tail()], limit: 'statement' }).lines).toEqual([
+      "The tool can't search for V_tail.",
+    ]);
     // Values were found, and the sheet has no numbers there.
     expect(limit({ limit: 'landing', at: [0.24, 0.48] })).toEqual({
       lines: [
@@ -1556,7 +1563,7 @@ group('the parser’s reason for a syntax error, where a plain sentence says it'
 });
 
 group('the texts the audit of the item data asked for', () => {
-  it('says what kind of entry is not well formed, and what a tolerance must be', () => {
+  it('says what kind of entry is not well formed', () => {
     const entry = (e: NonNullable<NotReadData['entry']>, where: string): readonly string[] =>
       describe(
         failed('sheet', '', {
@@ -1566,9 +1573,6 @@ group('the texts the audit of the item data asked for', () => {
       ).lines;
     expect(entry('param', 'I_tail')).toEqual(['The entry of I_tail is not well formed.']);
     expect(entry('check', 'gain')).toEqual(['The entry of check gain is not well formed.']);
-    expect(entry('tolerance', 'eq')).toEqual([
-      'The tolerance of check eq is not a number of zero or more.',
-    ]);
     expect(entry('device', 'M1')).toEqual(['The entry of transistor M1 is not well formed.']);
     expect(entry('block', 'bias')).toEqual(['The entry of block bias is not well formed.']);
     expect(entry('expression', 'CM_in')).toEqual(['The expression of CM_in is not well formed.']);
@@ -1646,10 +1650,6 @@ group('the texts that name the value a field holds', () => {
         'The engine cannot read I_tail, because its value abc is not a number.',
       ],
       [
-        field('tolerance', 'eq', { name: 'tolPct', value: 'x', problem: 'not-a-number' }),
-        'The engine cannot read the tolerance of check eq, because its value x is not a number.',
-      ],
-      [
         field('block', 'tail', { name: 'params', key: 'nope', problem: 'unknown-name' }),
         'Block tail sets nope, but its sheet has no input of that name.',
       ],
@@ -1658,10 +1658,6 @@ group('the texts that name the value a field holds', () => {
         'Check gain-spec compares its two sides with >>. A check compares with >=, <= or ==.',
       ],
     ];
-    cases.push([
-      field('tolerance', 'eq', { name: 'tolPct', value: -5, problem: 'not-a-number' }),
-      'The tolerance of check eq is −5\u00a0%, and a tolerance must be zero or more.',
-    ]);
     for (const [lines, want] of cases) expect(lines).toEqual([want]);
     // The value as the sheet writes it is a segment of its own, set apart from the words.
     const seg = describe(

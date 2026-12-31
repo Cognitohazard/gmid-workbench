@@ -22,6 +22,7 @@ import {
   VERDICT_WORDS,
   paramLabel,
   paramLabelOf,
+  limitWithin,
   lineText,
   nearProofSaid,
   nearestLines,
@@ -492,7 +493,7 @@ export function verdictWords(o: {
       const check = words.checkAt(at, id);
       const limit =
         check && Number.isFinite(check.rhsValue)
-          ? ` ${SIGNS[check.op]} ${checkSideText(words.shownSheet, id, check.rhsValue)}`
+          ? ` ${SIGNS[check.op]} ${limitWithin(checkSideText(words.shownSheet, id, check.rhsValue), check.tolPct)}`
           : '';
       return [
         {

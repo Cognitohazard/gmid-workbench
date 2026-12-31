@@ -48,6 +48,16 @@ export interface Checked<T> {
   readonly report: (at: Place, message: string, severity?: FileFinding['severity']) => void;
 }
 
+/** Whether `of` has a wrong value at `key`, which the check has left out of it. */
+export const hasWrong = (
+  entries: Checked<unknown>['entries'],
+  of: unknown,
+  key: string,
+): boolean => {
+  const entry = isObject(of) ? entries.get(of) : undefined;
+  return !!entry && Object.hasOwn(entry.written, key) && !Object.hasOwn(of as object, key);
+};
+
 const WRONG = Symbol('wrong');
 
 const isSheet = (kind: EntryKind): boolean => kind === SHEET;

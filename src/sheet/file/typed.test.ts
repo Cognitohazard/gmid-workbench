@@ -138,11 +138,46 @@ describe('a line', () => {
     ['gain >=', 'gain', '>=', undefined],
     ['min(a >= b, 2)*x <= y', 'min(a >= b, 2)*x', '<=', 'y'],
     ['PM == 60', 'PM', '==', '60'],
+    ['Av = 40 dB', 'Av', '==', '40 dB'],
+    ['40 dB = Av', 'Av', '==', '40 dB'],
   ])('reads the requirement %s', (line, lhs, op, limit) => {
     expect(readRequirement(line)).toEqual({ lhs, op, ...(limit ? { limit } : {}) });
   });
 
-  it.each(['', '>= 4', '3 >= 2', 'a = 3', 'a != 3', '1 < a < 2'])(
+  it.each([
+    ['V(cas) = 1.13 V ± 1 %', { limit: '1.13 V', tolPct: 1 }],
+    ['V(cas) == 1.13 V +- 0.5%', { limit: '1.13 V', tolPct: 0.5 }],
+    ['V(cas)=1.13 V+/-2', { limit: '1.13 V', tolPct: 2 }],
+    ['VDD/2 ± .5 % = V(cas)', { lhs: 'VDD/2', limit: 'V(cas)', tolPct: 0.5 }],
+    ['1.13 V ± 1 % = V(cas)', { limit: '1.13 V', tolPct: 1 }],
+    ['V(cas) = ± 1 %', { tolPct: 1 }],
+  ])('reads the tolerance of %s', (line, said) => {
+    expect(readRequirement(line)).toEqual({ lhs: 'V(cas)', op: '==', ...said });
+  });
+
+  it.each([
+    [
+      'V(cas) = 1.13 V ± 10 mV',
+      '± takes a percentage. Write one line with ≥ and one with ≤ for a range in V.',
+    ],
+    [
+      'Av = 40 dB ± 0.5 dB',
+      '± takes a percentage. Write one line with ≥ and one with ≤ for a range in dB.',
+    ],
+    ['Av = 40 ±', '± takes a percentage, such as 1 %.'],
+    ['Av = 40 ± -1 %', '± takes a percentage, such as 1 %.'],
+    ['Av = 40 ± x', '± takes a percentage, such as 1 %.'],
+    ['Av >= 40 ± 1 %', 'Only = takes ±. Write one line with ≥ and one with ≤ for a range.'],
+  ])('refuses the tolerance of %s', (line, refused) => {
+    expect(readRequirement(line)).toEqual({ refused });
+  });
+
+  it('keeps a sum with a minus sign an expression', () => {
+    expect(readRequirement('T0 == a +-b')).toEqual({ lhs: 'T0', op: '==', limit: 'a +-b' });
+    expect(readRequirement('T0 >= a + -2')).toEqual({ lhs: 'T0', op: '>=', limit: 'a + -2' });
+  });
+
+  it.each(['', '>= 4', '3 >= 2', '3 = 2', 'a != 3', '1 < a < 2'])(
     'refuses the requirement "%s"',
     (line) => expect(readRequirement(line)).toHaveProperty('refused'),
   );

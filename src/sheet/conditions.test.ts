@@ -11,6 +11,7 @@ import { evaluateSheet } from './eval';
 import { runSheet } from './index';
 import { linesOfFile, numbersFrom } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
+import { loadLibrary, table as libraryTable } from './library.fixtures';
 import type { FileSheet, FileTransistor } from './file';
 import type { SheetResult } from './types';
 
@@ -39,6 +40,13 @@ const tableFrom = (lowest: number): DeviceTable =>
     vsb: { min: 0, max: 1.8, step: 0.1 },
   });
 const n = tableFrom(-0.2);
+const withCaps = generateEkvDevice({
+  lengths: [5e-7],
+  vgs: { min: -0.2, max: 1.8, step: 0.02 },
+  vds: { min: 0, max: 1.8, step: 0.05 },
+  vsb: { min: 0, max: 0.9, step: 0.3 },
+  drainCapacitances: true,
+});
 const p = signedMirrorDemo(tableFrom(0));
 const tables = Object.assign((name: string): DeviceTable | undefined => ({ n, p })[name], {
   byPolarity: (polarity: string) => [polarity],
@@ -211,6 +219,48 @@ describe('two voltages in the equations of each other', () => {
 });
 
 describe('the terms of the conditions', () => {
+  it.each(loadLibrary().map(({ file, doc }) => [file, doc] as const))(
+    'hold at each point in %s',
+    (_, doc) => {
+      runSheet(doc, libraryTable);
+      const next = numbersFrom(13);
+      for (const of of problems as Problem[]) expect(leftOut(of, next, 60).wrong).toEqual([]);
+    },
+  );
+
+  /** A common-source stage whose input has to give a quantity of its transistor or of its output. */
+  const stage = (required: FileSheet['required']): Partial<FileSheet> => ({
+    imposed: { vdd: 1.8, in: 'find' },
+    transistors: [placed('M1', 'n', 'out in gnd gnd', { W: 1e-5 })],
+    elements: [ohms('RL', 'vdd', 'out', 2e4)],
+    required,
+  });
+  const withStage = (required: FileSheet['required']): SheetResult =>
+    runSheet(linesOfFile({ formatVersion: 3, title: 't', ...stage(required) }), withCaps);
+  it.each([
+    ['gm/ID', { 'M1.gm_id': 12 }],
+    ['a gm', { 'M1.gm': 1e-4 }],
+    ['a gds', { 'M1.gds': 1e-6 }],
+  ] as const)('hold at each point where an input has to give %s', (_, required) => {
+    expect(withStage(required).verdict?.verdict).toBe('compliant');
+    expect(problems.length).toBeGreaterThan(0);
+    const next = numbersFrom(14);
+    for (const of of problems as Problem[]) expect(leftOut(of, next, 400).wrong).toEqual([]);
+  });
+
+  it.each([
+    ['a gain', { '(M1.gm)/(M1.gds + 1/20000)': 8 }],
+    ['a gm for a capacitance', { '(M1.gm)/(C(out))': 2e10 }],
+  ] as const)('hold around the input that gives %s', (_, required) => {
+    const { values, verdict } = withStage(required);
+    expect(verdict?.verdict).toBe('compliant');
+    expect(problems.length).toBeGreaterThan(0);
+    const next = numbersFrom(15);
+    const found = Float64Array.of(values['V(out)'], values['V(in)']);
+    for (const of of problems as Problem[])
+      expect(leftOut(of, next, 1000, found).wrong).toEqual([]);
+  });
+
   it.each([
     ...CASES,
     // V(a) is far below V(out), so the current of the diode flows from its source to its drain.

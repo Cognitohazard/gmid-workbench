@@ -16,7 +16,7 @@ import { linesOfFile, numbersFrom } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
 import { wholeFile } from './library.fixtures';
 import type { Item } from './states';
-import { cutTable } from './stretches.fixtures';
+import { cutTable } from './tables.fixtures';
 import { columnOf } from '../read';
 import type { SheetResult } from './types';
 
@@ -205,7 +205,9 @@ describe('a V_GS below the table during a search', () => {
     const res = run(linesOfFile({ ...ota, params }));
     expect(res.verdict?.verdict).toBe('no-operating-point');
     const lines = linesOf(res);
-    expect(lines[1]).toBe('No V(tail) balances the currents of in, inr, ld and ldr.');
+    expect(lines[1]).toBe(
+      'A higher V(tail) takes the currents further from balance, so no value fits.',
+    );
     expect(rowsOf(res)).toContain('V_GS of inr past the end of its table below 0 V');
     expect(lines.flatMap(standardProblems)).toEqual([]);
   });
@@ -293,23 +295,38 @@ describe('a table with a current at a V_DS of 0 V', () => {
     vsb: { min: 0, max: 0.9, step: 0.15 },
   });
   /** A current source from the supply into the drain of the transistor. */
-  const pulledUp = (vdd: number, current: number): SheetResult =>
+  const pulledUp = (vdd: number, current: number, region?: 'none'): SheetResult =>
     run(
       linesOfFile({
         formatVersion: 3,
         title: 'A transistor under a current source',
         imposed: { vdd, in: 0.6 },
-        transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L, W: 2e-6 }],
+        transistors: [
+          { ...wired('M1', 'n', 'out in gnd gnd'), L, W: 2e-6, ...(region && { region }) },
+        ],
         elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: current }],
       }),
       device,
     );
 
-  it.each([1e-6, 2e-5, 2.7e-5])('is not off by its error where %s A is too little', (current) => {
-    const res = pulledUp(2.4, current);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(linesOf(res).join(' ')).toContain('Above 1.8 V, V_DS of M1 is past the end');
-  });
+  it.each([1e-6, 2e-5, 2.7e-5])(
+    'proves something of %s A only outside its first step',
+    (current) => {
+      // A transistor carries less than 28.1 µA at a small V_DS, where it is out of saturation.
+      for (const vdd of [1.8, 2.4]) {
+        const res = pulledUp(vdd, current, 'none');
+        expect(res.verdict?.verdict).toBe('undetermined');
+        expect(linesOf(res)).toContain(
+          'Transistor M1 is read below the first stored drain-source voltage of 0.1 V.',
+        );
+        const inSaturation = pulledUp(vdd, current);
+        expect(inSaturation.verdict?.verdict).toBe('non-compliant');
+        expect(linesOf(inSaturation)).toEqual([
+          'M1 leaves saturation below V(out) = 225 mV, and no higher V(out) fits.',
+        ]);
+      }
+    },
+  );
 
   it('has an operating point where the current is between the two', () => {
     expect(pulledUp(2.4, 4e-5).values['V(out)']).toBeGreaterThan(0.1);

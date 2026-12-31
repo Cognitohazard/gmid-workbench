@@ -191,7 +191,7 @@ export interface FileCheck extends Described {
   op: CheckOp;
   /** The limit. Without it, the number is still to set, or the design gives it. */
   rhs?: Expression;
-  /** The tolerance of `==`, in percent. */
+  /** The tolerance of `==`, in percent of the limit, for each design that states none. */
   tolPct?: number;
   /** The number of sigmas of the mismatch at which it must hold, in place of the one of the sheet. */
   sigmas?: number;
@@ -284,6 +284,8 @@ export interface DesignValue {
  *  number is short for one with only a `limit`, and a word for one with only a `kind`. */
 export interface DesignRequirement {
   limit?: number;
+  /** The tolerance of a `==`, in percent of the limit. */
+  tolPct?: number;
   kind?: FileCheckKind | 'none';
   sigmas?: number;
 }
@@ -436,6 +438,11 @@ const NUMBER: Single = { takes: 'a number', is: isNumber };
 const SIGMAS: Single = {
   takes: 'a number above zero',
   is: (x) => isNumber(x) && (x as number) > 0,
+};
+/** A tolerance in percent. */
+const TOLERANCE: Single = {
+  takes: 'a number of 0 or more',
+  is: (x) => isNumber(x) && (x as number) >= 0,
 };
 const TEXT: Single = { takes: 'text', is: isText };
 const NAME: Single = { takes: 'a name', is: isName };
@@ -706,7 +713,7 @@ const CHECK = entry<FileCheck>('requirement', {
   lhs: needed(EXPRESSION),
   op: needed(word(...CHECK_OPS)),
   rhs: leftOpen(EXPRESSION),
-  tolPct: { takes: 'a number of 0 or more', is: (x) => isNumber(x) && (x as number) >= 0 },
+  tolPct: TOLERANCE,
   sigmas: SIGMAS,
   displayUnit: TEXT,
   justification: TEXT,
@@ -778,7 +785,12 @@ const DESIGN_VALUE = orEntry(
 const DESIGN_KIND = word('critical', 'advisory', 'none');
 const DESIGN_REQUIREMENT = orEntry(
   { takes: `a number, ${DESIGN_KIND.takes}`, is: (x) => isNumber(x) || DESIGN_KIND.is(x) },
-  entry<DesignRequirement>('requirement', { limit: NUMBER, kind: DESIGN_KIND, sigmas: SIGMAS }),
+  entry<DesignRequirement>('requirement', {
+    limit: NUMBER,
+    tolPct: TOLERANCE,
+    kind: DESIGN_KIND,
+    sigmas: SIGMAS,
+  }),
 );
 
 /** Whether a key holds one thing for the whole design, or something for each of several addresses. */

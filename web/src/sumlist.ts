@@ -3,6 +3,7 @@
 
 import {
   UNIT_SPACE,
+  acceptedTexts,
   andList,
   formatDisplay,
   PREFERRED,
@@ -18,6 +19,7 @@ import {
   plainNumber,
   namespaceUnit,
   sheetFile,
+  toleranceText,
   type CalculatedPart,
   type CalculatedValue,
   type FallbackNote,
@@ -28,6 +30,7 @@ import {
   type TableError,
 } from '@gmid/mostab-core';
 import { APPROX } from './approx';
+import type { FieldView } from './filefields';
 import { escapeHtml, htmlPlain, nameHtml, nodeName, qLabel } from './labels';
 import { equationHtml } from './mathml';
 import { NEAR_MISS } from './verdict';
@@ -359,6 +362,37 @@ export function foundList(found: LengthFound, w: FoundWords): SumList | undefine
     columns: ['name', 'words', 'number'],
     rows: rows ?? [[lengthText(value), lengthEnd(found), '']],
     notes: notes.map((l) => ({ html: escapeHtml(lineText(l)) })),
+  };
+}
+
+// How far a result can be from an exact limit ----------------------------------------------------------
+
+/** What the tolerance of a requirement with = means: the lowest and the highest result that pass. The limit has a
+ *  `number`, unless it is an expression or not typed yet. */
+export function toleranceList(
+  { labelHtml, text, units }: Pick<FieldView, 'labelHtml' | 'text' | 'units'>,
+  tolPct: number,
+  number: unknown,
+): SumList {
+  const head = { nameHtml: 'tolerance', wordsHtml: `of ${labelHtml}` };
+  const within = toleranceText(tolPct);
+  const list = { ...head, totalHtml: `± ${within}`, columns: ['words', 'number'] } as const;
+  if (typeof number !== 'number') {
+    const limit = escapeHtml(text) || 'the limit';
+    return {
+      ...list,
+      rows: [],
+      notes: [{ html: `A result within ${within} of ${limit} passes.` }],
+    };
+  }
+  const [lowest, highest] = acceptedTexts(number, tolPct, units).map(escapeHtml);
+  return {
+    ...list,
+    rows: [
+      ['lowest', lowest],
+      ['highest', highest],
+    ],
+    notes: [{ html: 'A result between these two passes.' }],
   };
 }
 
