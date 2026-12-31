@@ -43,7 +43,7 @@ import {
   evaluate,
   failAll,
   isOneValue,
-  agreesAt,
+  toleranceAtLength,
   isWithoutCurrent,
   largestIn,
   leaveOpen,
@@ -424,10 +424,11 @@ export function landTogether(
   const open = [...ctx.unknowns.keys()].filter((id) => !values.has(id) && !(id in ctx.slope));
   const tolerances = all.map((u) => {
     if (isWithoutCurrent(pass, u)) return 0;
-    // The tolerance of a relation, as a part of its largest side. A search takes it from the slope instead.
-    const tolerance = u === line ? REACHED : solveTolRel;
-    if (agreesAt(pass, u, tolerance) || readsSome(ctx, u.id, open))
-      return tolerance * largestIn(pass, u);
+    // The tolerance of a relation. A search takes it from the slope instead.
+    const tolerance =
+      u === line ? toleranceAtLength(pass, u, REACHED) : solveTolRel * largestIn(pass, u);
+    if (Math.abs(relationAt(pass, u) ?? NaN) <= (tolerance ?? NaN) || readsSome(ctx, u.id, open))
+      return tolerance ?? 0;
     return isRounding(u) ? 2 * Math.abs(relationAt(pass, u)!) : undefined;
   });
   if (tolerances.includes(undefined)) return false;

@@ -10,7 +10,13 @@ import type { LinedSheet } from './lines';
 import type { NoConditions } from './conditions';
 import { REACHED } from './report';
 import { voltagesOf, type PointVoltages } from './severalpoints';
-import { agreesAt, evaluate, relationSides, type SolveContext, type Unknown } from './solvecontext';
+import {
+  agreesAtLength,
+  evaluate,
+  relationSides,
+  type SolveContext,
+  type Unknown,
+} from './solvecontext';
 import type { SearchEnd } from './states';
 import { valuesTogether, type FoundTogether, type SearchRanges } from './together';
 import { PATH_SEP, splitProvide } from './types';
@@ -126,7 +132,7 @@ function valuesFrom(
       const pass = evaluate(at, { ...at.at, ...voltagesOf(point) });
       const { lhs, rhs } = relationSides(pass, line.of);
       if (lhs === undefined || rhs === undefined) return [];
-      return [{ point, lhs, rhs, isMet: agreesAt(pass, line.of, REACHED) }];
+      return [{ point, lhs, rhs, isMet: agreesAtLength(pass, line.of, REACHED) }];
     });
     // A length at which a current jumps has no solution there, and the tables can hold one close to it.
     const isKnown = found.isAllButJumps && all.length === found.points.length;

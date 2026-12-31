@@ -1415,8 +1415,10 @@ const openLines = (c: NotFoundCause): Line[] => {
 };
 
 /** That no stored length gives the quantity or the equation `name` its target exactly. */
+const stepsClause = (name: string, target: string | Line): Line =>
+  t`a found ${sym('L')} comes in steps, so ${ex(name)} can't be exactly ${target}`;
 export const stepsText = (name: string, target: string | Line): Line =>
-  t`A found ${sym('L')} comes in steps, so ${ex(name)} can't be exactly ${target}.`;
+  t`${capitalized(stepsClause(name, target))}.`;
 
 /** A number that no stored length gives a quantity or an equation exactly. */
 export interface ExactTarget {
@@ -5175,6 +5177,8 @@ const stopRoots = (s: SampleStop): SampleStop['failed'] => rootsFirst(s.failed);
 export function stopClause(s: SampleStop): Line | undefined {
   const [f] = stopRoots(s);
   if (!f) return undefined;
+  const missed = missedTarget(f);
+  if (missed) return stepsClause(missed.name, missed.text);
   const d = unresolvedDevice(f);
   return d ? UNRESOLVED_TEXT[d.problem](nm(d.name), d)[0] : failedClause(f);
 }

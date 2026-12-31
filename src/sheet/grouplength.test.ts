@@ -229,6 +229,46 @@ describe('a length that follows from a quantity of its transistor', () => {
   it('is found from its threshold voltage, which is the same at each gate voltage', () =>
     isFound(follower({}, { 'V(s)': known['V(s)'], 'M1.vth': known.M1__vth })));
 
+  // 0.1 % of a gate voltage would change the current by about 1 %, so its two sides agree to 0.1 % of the current.
+  it.each([
+    [0, 5e-7],
+    [2e-5, 5e-7],
+    [5e-4, undefined],
+  ])('is found from a gate voltage by the current that it gives: %s V off', (off, found) => {
+    const wide = (over: object): SheetResult =>
+      evaluateSheet(
+        linesOfFile({
+          formatVersion: 3,
+          title: 't',
+          imposed: { in: 0.6, out: 0.9 },
+          transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), ...size, W: 5e-6 }],
+          ...over,
+        } as unknown as FileSheet),
+        table,
+      );
+    const params = (value: number | 'find') => [{ name: 'L1', owner: 'choice', unit: 'm', value }];
+    const { M1__id: id } = wide({ params: params(5e-7) }).values;
+    const M1 = { ...wired('M1', 'n', 'out in gnd gnd'), ...size, W: 5e-6, id };
+    const r = wide({
+      params: params('find'),
+      imposed: { in: 0.6 + off, out: 0.9 },
+      transistors: [M1],
+    });
+    expect(r.verdict?.verdict).toBe(found ? 'compliant' : 'undetermined');
+    expect(r.values.L1).toBe(found);
+  });
+
+  it.each([
+    [0, 'compliant'],
+    [2.7e-4, 'undetermined'],
+  ])('has one answer from a gm/ID and from a width: V(s) %s V off', (off, answer) => {
+    for (const by of ['gm_id', 'W']) {
+      const required = { 'V(s)': known['V(s)'] + off };
+      const r = follower({ [by]: known[`M1__${by}`] }, required);
+      expect(r.verdict?.verdict, by).toBe(answer);
+    }
+  });
+
   it('is found at each stored length that meets the line', () => {
     // The threshold voltage is the highest at 0.75 µm, so it is the same at 0.5 and at 1 µm.
     const peaked = withColumns(table, {

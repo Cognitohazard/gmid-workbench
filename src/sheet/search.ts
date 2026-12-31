@@ -148,6 +148,8 @@ import {
   failAll,
   isOneValue,
   agreesAt,
+  agreesAtLength,
+  toleranceAtLength,
   isWithoutCurrent,
   largestIn,
   leaveOpen,
@@ -1289,11 +1291,11 @@ function searchLengths(ctx: SolveContext, u: Unknown, also: readonly Unknown[]):
     if (!p) return s.exhausted();
     read.push(p);
   }
-  const isFound = ({ pass }: Probe): boolean => agreesAt(pass, u, REACHED);
+  const isFound = ({ pass }: Probe): boolean => agreesAtLength(pass, u, REACHED);
   const [p] = read.filter(isFound).sort((a, b) => Math.abs(a.x - beside) - Math.abs(b.x - beside));
   if (p) {
     ctx.searchedEnds.set(u.id, { u, lo: p, hi: p, alone: !also.length });
-    const slope = (REACHED * largestIn(p.pass, u)) / tolAt(u, p.x, ctx.settings.solveTolRel);
+    const slope = toleranceAtLength(p.pass, u, REACHED)! / tolAt(u, p.x, ctx.settings.solveTolRel);
     return landedOn(p, slope, [p.x, p.x]);
   }
   const found = searchTyped(ctx, u, also);
@@ -3181,7 +3183,7 @@ function otherParts(solved: SolveContext, steps: Steps, after?: string): StartIn
     if (u.range.quantity === 'l')
       return lengthsTriedIn(ctx.run.circuit, u.id, [u.lo, u.hi]).flatMap((l): StartIn[] => {
         const pass = l === x ? undefined : s.probe(l)?.pass;
-        return pass && agreesAt(pass, u, REACHED) ? [new Map([[u.id, [l, l]]])] : [];
+        return pass && agreesAtLength(pass, u, REACHED) ? [new Map([[u.id, [l, l]]])] : [];
       });
     const isIn = (p?: Probe): boolean => p?.g !== undefined && !missedRegionsIn(p.pass).length;
     // A design has each transistor in its region. If this holds here, a voltage is read as far as it holds.
