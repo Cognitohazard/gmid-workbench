@@ -22,6 +22,7 @@ import {
   paramLabelOf,
   quantityText,
   rangeEndNames,
+  simulateWords,
   t,
   upperFirst,
   voltsOf,
@@ -29,6 +30,7 @@ import {
   type Line,
   type LinedSheet,
   type SheetVar,
+  type Worded,
 } from '../sheet';
 import { readsOn } from './room';
 import {
@@ -404,9 +406,13 @@ export function hintLine({ between, value }: LengthFound): Line | undefined {
 
 /** The same, as the end of a sentence that says why no length was found: "simulate M3 at L = 850 nm to
  *  find out". */
-export const simulateClause = ({ between }: LengthFound): Line | undefined =>
+export const simulateClause = ({ between }: LengthFound): Worded | undefined =>
   between &&
-  t`simulate ${andLines(simulations(between).map(({ length, parts }) => t`${parts} at L = ${lengthText(length)}`))} to find out`;
+  simulateWords(
+    andLines(
+      simulations(between).map(({ length, parts }) => t`${parts} at L = ${lengthText(length)}`),
+    ),
+  );
 
 /** That no length passes, for a found one that misses by less than the error of the table. */
 export const nonePasses = (l: LengthFound, w: FindWords): Line[] => [

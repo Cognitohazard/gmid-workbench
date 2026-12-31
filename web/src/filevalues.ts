@@ -4,6 +4,7 @@
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
 import {
+  SIGNS,
   ELEMENT_UNITS,
   GROUND,
   PATH_SEP,
@@ -61,7 +62,6 @@ import type { ErrorHost, ErrorMark, ErrorPoint } from './errorHost.svelte';
 import { errorText } from './errortext';
 import { idOf, numberText, type FieldView } from './filefields';
 import {
-  SIGNS,
   markOf,
   noValueWords,
   type CountedFile,

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { whole } from './circuit';
-import { open, pickSweep, sheetTab } from './helpers';
+import { open, pickSweep, sheetTab, says } from './helpers';
 
 // The results of a sheet that has its circuit, in the lists that pick one or show all of them.
 
@@ -21,7 +21,7 @@ test('a quantity of a transistor has its name and its unit in the sweep and in t
   page,
 }) => {
   const { panel, line } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await sheetTab(panel, 'sweep');
   await pickSweep(panel, 'M3.gm_id');
 
@@ -56,7 +56,7 @@ test('a quantity of a transistor has its name and its unit in the sweep and in t
 
 test('the Sensitivity tab lists the same results', async ({ page }) => {
   const { panel, line } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await sheetTab(panel, 'sensitivity');
   const all = panel.locator('[data-all-results]');
   await expect(all.locator('> summary')).toHaveText(`All ${RESULTS.length} results`);

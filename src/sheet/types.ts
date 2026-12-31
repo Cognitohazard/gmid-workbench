@@ -105,8 +105,9 @@ export interface SheetVar {
   relation?: Relation;
   /** In a sized design at another condition, the value that the design has. Its search starts there. */
   inDesign?: number;
-  /** Set for a number of a sized design, which its lines read by this name. No result shows the name. */
-  isNumber?: true;
+  /** For a number of a sized design, which its lines read by this name: what has this number at the design point, as
+   *  expressions of the same sheet. There are several where equal numbers share the name. No result shows the name. */
+  numberOf?: readonly string[];
   /**
    * Gives this choice to the search (see findLengths): the end of its range the designer prefers,
    * `min` for the shortest length and `max` for the longest. The search finds the value nearest
@@ -1102,6 +1103,8 @@ export interface RangeEndReport {
   transistors?: TransistorReport[];
   blocks?: SheetBlockReport[];
   solved: Record<string, number>;
+  /** The inputs whose voltages the tool finds, each with its limit at this end. Absent where there is none. */
+  inputs?: readonly InputVoltage[];
   /** The range each of the sheet's own solved params may be searched in at this end (see
    *  SolveRange). Absent where the end was not run. */
   ranges?: SolveRange[];

@@ -976,6 +976,16 @@ In the result, `inputs` lists each input that was found:
 | `beyondTyped` | `max` above every typed voltage and `min` below every one, in a sheet that does not name its supplies |
 | `equation` | the sum of voltages that gives it, such as `M2.vgs + V(x)` |
 
+`nearestInLimit` gives the typed values that bring a missed input inside its limit. Each one does it by itself, and there are at most two for each input:
+
+```js
+for (const { name, by } of nearestInLimit(lines, device, key, deviceOf))
+  for (const { typed, value } of by) console.log(name, typed, value);
+// V(cas) M2.W 0.0000025
+```
+
+The design was calculated with exactly this `value`. The input is then inside its limit at the condition `key` and at each end of the operating range, and the design misses nothing that it did not miss before. For more conditions, give the runs of all of them as `{ runs }`, and the value then holds at each one. Where the design types no width for that transistor, `W` is its new width. An input that no single value brings inside is not in the list.
+
 ### Other searches
 
 - A gm/ID is searched over the values in its table. If you type a range, it is searched first, and it sets the verdict in the same way as the range of a node voltage.
@@ -1171,6 +1181,18 @@ The result lists every value, transistor, search, requirement and part under `it
 | `impossible` | The circuit can't take the value. For example, a node would be above the supply, or a drain current would be negative. |
 | `fails` | A requirement does not hold. |
 
+A finding of the verdict that has numbers gives each one as a field, with its name:
+
+```js
+for (const { text } of findingsOf(result.verdict, result.items))
+  for (const { name = [], value } of text.brief ? fieldsOf(text.brief) : [])
+    console.log(lineText(name), lineText(value));
+// V(cas) 0.984 V
+// limit, vdd 0.9 V
+```
+
+`difference` and `error` of a field say how far the value is from its limit, and how large the [table error](#table-error) is. `briefLine` gives the same finding as one line of text.
+
 ### A read beyond the table
 
 The tool does not extend a table. If a transistor needs a length, a voltage, a gm/ID or a current that its table does not hold, it is not sized. The result names the quantity, the value and the range of the table, and everything that reads the transistor is withheld. The verdict is undetermined, unless another critical requirement fails.
@@ -1276,10 +1298,9 @@ The result of `tableErrors` at a point has these keys:
 | `held.nodes` | the design point | how far each transistor moves each node, and the share of the output conductances |
 | `held.loose` | the design point | the nodes that only output resistances hold |
 | `weak` | the design point | the values that the typed numbers fix only weakly, each with the numbers that move it |
-| `inputs` | the design point | the typed values that move an input toward the limit that it misses, one or two for each input |
 | `moved` | another condition or a range end | the required voltages that have moved, with both voltages |
 
-`looseText`, `movedText`, `weakText` and `limitText` give the sentence for each of them, such as `A lower V(x) or a larger W of M2 lowers it.` In a script, `sheetFile.setFeedback` states a loop, and `sheetFile.typeInPlace` types a value in place of another one.
+`looseText` gives the sentence for a loose node, and `weakText` the one for a weak value. In a script, `sheetFile.setFeedback` states a loop, and `sheetFile.typeInPlace` types a value in place of another one.
 
 ## Sweeps
 

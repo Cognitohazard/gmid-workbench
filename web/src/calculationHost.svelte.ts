@@ -54,7 +54,7 @@ import { shownAs, type ShownVerdict } from './verdict';
 
 /** The jobs that a panel asks for itself. The other jobs are asked for, and their failures said, by the
  *  table errors (errorHost). */
-export type PanelJob = Exclude<JobKind, 'errors' | 'errordevice'>;
+export type PanelJob = Exclude<JobKind, 'errors' | 'errordevice' | 'nearest'>;
 
 /** What each kind of job gives, as the subject of a sentence. */
 const JOB_WORDS: Record<PanelJob, string> = {
@@ -474,6 +474,7 @@ export function calculationHost({
   const errors = errorHost({
     evaluator: background,
     question: () => answeredRun,
+    shown: () => calculatedRuns,
     first: () => refKey,
     paused: () => waiting,
     pointName,

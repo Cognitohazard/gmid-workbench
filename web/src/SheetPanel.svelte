@@ -653,10 +653,18 @@
     if (report) onReport({ ...report, moved: undefined });
     await focusUndo();
   }
-  /** Gives the keyboard focus to `Undo` after a button whose change removes the button itself. */
-  async function focusUndo(): Promise<void> {
+  /** Gives the keyboard focus to `Undo` after a button whose change removes the button itself. The Viewer shows the row
+   *  of the verdict too, and has its own `undo` beside it. */
+  async function focusUndo(viewer?: Element | null): Promise<void> {
     await tick();
-    inSheet('data-file-undo', '')?.focus({ preventScroll: true });
+    const undo = viewer?.querySelector<HTMLElement>('[data-viewer-undo]');
+    (undo ?? inSheet('data-file-undo', ''))?.focus({ preventScroll: true });
+  }
+  /** Types a number that the row of the verdict offers. */
+  async function typeOffered(name: string, value: number, from: HTMLElement): Promise<void> {
+    const viewer = from.closest('[data-viewbar]');
+    typeValues({ [name]: value });
+    await focusUndo(viewer);
   }
   const searchOf = (name: string): SolveRange | undefined =>
     result?.ranges?.find((r) => r.param === name);
@@ -846,8 +854,6 @@
 {#snippet verdictLine()}
   <VerdictLine
     {calculation}
-    files={host}
-    {tables}
     {words}
     {verdict}
     {links}
@@ -862,6 +868,7 @@
     onSimulate={openSpice}
     onLoad={bench.openLoad}
     onBind={bindBlocks}
+    onType={typeOffered}
     {warnings}
   />
 {/snippet}

@@ -1,5 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { copyResults, loadDemo, loadDemoNoVsb, loadSheetFile, onDesign, openList } from './helpers';
+import {
+  copyResults,
+  loadDemo,
+  loadDemoNoVsb,
+  loadSheetFile,
+  onDesign,
+  openList,
+  says,
+} from './helpers';
 
 // A node for which no voltage is found: the miss as values, the change that helps, the range that was searched, the
 // same values at the transistor, and the list behind "why".
@@ -25,12 +33,10 @@ test('a node that no voltage fits gives the miss as values, and a hint that remo
   page,
 }) => {
   const { line, panel, row, type } = await opened(page, 1);
-  await expect(line).toContainText('No operating point at tt');
-  const values = line.locator('[data-finding-values]');
-  await expect(values).toHaveText(
-    /^✗\sVGS of M1\s300\smV\s\/\s\d+\smV\s−\d+\smV\sat\sV\(s\) = 0\sV$/,
+  await says(
+    line,
+    /^at tt: No operating point \| VGS of M1: ✗ 300 mV −\d+ mV \| needs: \d+ mV \| at V\(s\): 0 V \| raise: V\(in\) or gm\/ID of M1 \| why$/,
   );
-  await expect(line.locator('[data-finding-hint]')).toHaveText('raise V(in) or gm/ID of M1');
 
   // The bar stands for the range of the search, with a dashed line on the side of a solution.
   const sentence = 'A higher V(s) leaves less V_GS for M1, and the source ib needs at least 0 V.';
@@ -48,16 +54,19 @@ test('a node that no voltage fits gives the miss as values, and a hint that remo
   await expect(list).toContainText('V(in)300 mV');
   await page.keyboard.press('Escape');
 
-  // A value stays beside its limit on a phone, and nothing is wider than the screen.
+  // Each value has its name above it on a phone too, and nothing is wider than the screen.
   await page.setViewportSize({ width: 400, height: 900 });
-  const lines = await values
-    .locator('.numbers')
-    .evaluate((el) => new Set([...el.getClientRects()].map(({ bottom }) => bottom)).size);
-  expect(lines).toBe(1);
+  const isAbove = await line.locator('.cell:not(.bare)').evaluateAll((cells) =>
+    cells.map((cell) => {
+      const [name, value] = ['dt', 'dd'].map((x) => cell.querySelector(x)!.getBoundingClientRect());
+      return name.bottom <= value.top && Math.abs(name.left - value.left) < 1;
+    }),
+  );
+  expect(isAbove).toEqual(isAbove.map(() => true));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
 
   await type('gm/ID of M1', '28');
-  await expect(values).toHaveCount(0);
+  await expect(line).not.toContainText('needs');
   await expect(mark).toHaveCount(0);
 });
 
@@ -83,11 +92,10 @@ test('a current source without enough voltage gives the voltage across it, also 
   });
   const { line, panel, type } = await onDesign(page);
   const miss = String.raw`oltage across I1\s−\d+\smV\s/\s0\sV, the lowest it can take`;
-  await expect(line).toContainText(
-    /^Non-compliant at tt\s+✗\s+no operating point at VDD\s=\s500\smV/,
+  await says(
+    line,
+    /^at tt: Non-compliant \| no operating point at: ✗ VDD = 500 mV \| voltage across I1: −\d+ mV \| lowest it can take: 0 V \| raise: gm\/ID of M3/,
   );
-  await expect(line).toContainText(new RegExp(`v${miss}`));
-  await expect(line.locator('[data-finding-hint]')).toHaveText('raise gm/ID of M3');
   const chip = panel.locator('.sedge[data-range-end="VDD=lo"]');
   await expect(chip).toContainText(new RegExp(`v${miss}$`));
 
@@ -103,7 +111,7 @@ test('a current source without enough voltage gives the voltage across it, also 
   );
 
   await type('gm/ID of M3', '28');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await copyResults(panel);
   await expect.poll(reasonOf).toBe('');
 });
@@ -113,10 +121,7 @@ test('a search that a table ends has no hint about the circuit, and the bar show
 }) => {
   // The table ends at a V_DS of 1.2 V.
   const { line, panel } = await opened(page, 1.8);
-  await expect(line.locator('[data-finding-values]')).toHaveText(
-    /^\?\sVGS of M1\s−300\smV\s\/\s\d+\smV\s−\d+\smV\sat\sV\(s\) = 600\smV$/,
-  );
-  await expect(line.locator('[data-finding-hint]')).toHaveCount(0);
+  await says(line, /VGS of M1: \? −300 mV −\d+ mV \| needs: \d+ mV \| at V\(s\): 600 mV \| why$/);
   const bar = panel.locator('[data-searched-bar]');
   await expect(bar.locator('[data-beyond]')).toHaveCount(0);
   await expect(bar.getByRole('img')).toHaveAccessibleName(/^The tool found no V\(s\)/);
@@ -130,13 +135,11 @@ test('a transistor that a search takes outside its table names the end of the ta
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   // V(s) is about 210 mV, and the table ends at a V_DS of 1.2 V.
   const { line, panel, row } = await opened(page, 1.6, 0.9);
-  await expect(line).toContainText('Undetermined at tt');
-  const past = String.raw`over 1\.2\sV, the end of its table`;
-  await expect(line.locator('[data-finding-values]')).toHaveText(
-    new RegExp(`^\\?\\sVDS of M1\\s${past}$`),
+  await says(
+    line,
+    'at tt: Undetermined | VDS of M1: ? over 1.2 V | with V(s): below 0.4 V | load a table to VDS: 1.6 V | why',
   );
-  const hint = line.locator('[data-finding-hint]');
-  await expect(hint).toHaveText(/^load a table to VDS = 1\.6\sV$/);
+  const past = String.raw`over 1\.2\sV, the end of its table`;
   // The bar shows the part that the table does not hold. The row has no bar, so its mark names that part.
   await expect(panel.locator('[data-searched-bar] [data-span="open"]')).not.toHaveCount(0);
   await expect(row('transistors.0').locator('[data-finding-row]')).toHaveText(
@@ -149,7 +152,7 @@ test('a transistor that a search takes outside its table names the end of the ta
     /# reason: V_DS of M1 over 1\.2 V, the end of its table, with V\(s\) below 0\.4 V · load a table to V_DS = 1\.6 V/,
   );
 
-  await hint.getByRole('button', { name: 'load a table' }).click();
+  await line.getByRole('button', { name: /1\.6/ }).click();
   await expect(page.getByRole('menu', { name: 'Load tables' })).toBeVisible();
 });
 
@@ -157,10 +160,10 @@ test('a corner that takes a transistor outside its table has its name in the mar
   page,
 }) => {
   const { line, row, type } = await opened(page, 1.1, 0.9);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await row('imposed.vdd').getByRole('button', { name: '+ range' }).click();
   await type('Highest V(vdd)', '1.6');
-  await expect(line).toContainText('Undetermined at V(vdd) = 1.6 V');
+  await says(line, 'at V(vdd) = 1.6 V: Undetermined');
   await expect(row('transistors.0').locator('[data-finding-row]')).toHaveText(
     /VDS\sover 1\.2\sV, the end of its table, with\sV\(s\) below 0\.4\sV, at\sV\(vdd\)\s=\s1\.6\sV$/,
   );
@@ -184,7 +187,7 @@ test('each transistor outside its table has a mark at its row, except where its 
     transistors: [at('M1', 'a'), at('M2', 'b'), at('M3', 'b', { gm_id: 40 })],
   });
   const { line, panel, row, type } = await onDesign(page);
-  await expect(line).toContainText('1 to correct: gm/ID of M3');
+  await says(line, 'to correct, 1: gm/ID of M3');
   const marks = panel.locator('[data-finding-row]');
   await expect(marks).toHaveText([
     /VDS\s1\.6\sV\s\/\s1\.2\sV, the end of its table$/,
@@ -194,7 +197,7 @@ test('each transistor outside its table has a mark at its row, except where its 
   await expect(panel.locator('.banner')).toHaveCount(0);
 
   await type('gm/ID of M3', '12');
-  await expect(line.locator('[data-finding-values]')).toHaveText(/VDS of M1\s1\.6\sV/);
+  await says(line, 'VDS of M1: ? 1.6 V');
   await expect(marks).toHaveCount(3);
 });
 
@@ -207,17 +210,15 @@ test('a table without a body voltage says so where it stops the search of a sour
   await loadDemoNoVsb(page);
   await loadSheetFile(page, follower(1.2, 1.2));
   const { line, panel } = await onDesign(page);
-  await expect(line).toContainText('no value found for V(s)');
-  await expect(line.locator('[data-finding-because]')).toHaveText(
-    /^the table of M1 holds only VSB = 0\sV$/,
+  await says(
+    line,
+    'no value found for: V(s) | the table of M1 holds only VSB: 0 V | load a table with VSB | why',
   );
-  const hint = line.locator('[data-finding-hint]');
-  await expect(hint).toHaveText('load a table with VSB');
   await copyResults(panel);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
     'the table of M1 holds only V_SB = 0 V · load a table with V_SB',
   );
-  await hint.getByRole('button', { name: 'load a table' }).click();
+  await line.getByRole('button', { name: /load a table/ }).click();
   await expect(page.getByRole('menu', { name: 'Load tables' })).toBeVisible();
 });
 

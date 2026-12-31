@@ -8,6 +8,7 @@ import {
   open,
   pickSweep,
   sheetTab,
+  says,
 } from './helpers';
 
 // Drain effects ignored in a sheet that has its circuit: where the setting covers the circuit, the V_DS that
@@ -17,10 +18,10 @@ import {
 const openCircuit = async (
   page: Parameters<typeof open>[0],
   sheet = whole(),
-  verdict = 'Compliant at tt',
+  verdict = 'at tt: Compliant',
 ) => {
   const opened = await open(page, sheet);
-  await expect(opened.line).toContainText(verdict);
+  await says(opened.line, verdict);
   const section = opened.design.getByRole('region', { name: 'Simplified circuit' });
   return {
     ...opened,
@@ -76,7 +77,7 @@ test('the values of the simplified circuit stand beside those of the design', as
   await section.getByRole('button', { name: '+ another' }).click();
   await expect(section.getByLabel('Where drain effects are ignored')).toHaveCount(2);
   await expect(value('V(out)')).toHaveText(['1.116 V', '1.132 V']);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
 });
 
 test('a voltage that no current depends on is not determined', async ({ page }) => {
@@ -89,7 +90,7 @@ test('a voltage that no current depends on is not determined', async ({ page }) 
   await expect(section.locator('[data-why]')).toHaveText(
     'With drain effects ignored, no current depends on V(out).',
   );
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await section.screenshot({ path: 'e2e/__screens__/simplified-not-determined.png' });
 });
 
@@ -121,7 +122,7 @@ test('where only this circuit is proved impossible, the verdict says so and link
       transistors: sheet.transistors.map((t) => ({ ...t, region: 'none' })),
       simplifications: [IGNORED],
     } as never,
-    'No operating point at tt',
+    'at tt: No operating point',
   );
   await expect(line).toContainText('With drain effects ignored, a higher V(tail) leaves less');
   const hint = line.locator('[data-simplified-hint]');
@@ -205,7 +206,7 @@ test('a typed V_DS starts at that of the design', async ({ page }) => {
   await expect(typed).toHaveValue('300 m');
 
   await type('VDS held in M5', 'V(tail)');
-  await expect(line).toContainText('1 to correct: VDS held in M5');
+  await says(line, 'to correct, 1: VDS held in M5');
   await expect(section.getByRole('alert')).toHaveText(
     'The tool calculates V(tail), so only a typed value can stand here.',
   );
@@ -215,7 +216,7 @@ test('a typed V_DS starts at that of the design', async ({ page }) => {
   await expect(typed).toHaveCount(0);
   await expect(held.locator('option:checked')).toHaveText('V_GS');
   await expect(held).toBeFocused();
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
 
   await section.getByRole('button', { name: /^remove/ }).click();
   await expect(covers).toHaveCount(0);
@@ -250,8 +251,8 @@ async function unsettled(page: Page) {
   await loadSheetFile(page, ota);
   await addSheet(page, title);
   const sp = page.locator('.grid .panel').last();
-  const reason = sp.locator('[data-verdict-reason]');
-  await expect(reason.locator('.slead')).toContainText('Undetermined at tt');
+  const reason = sp.locator('[data-verdict-sentence]');
+  await says(reason, 'at tt: Undetermined');
   const why = reason.locator('[data-why]');
   return { sp, reason, why, offer: why.locator('[data-separate]') };
 }
@@ -273,7 +274,7 @@ test('where voltages are not found together, the reason offers to ignore drain e
   // The simplified circuit gives a start, from which the tool finds the voltages. The offset still misses.
   await expect(section).toContainText('On the simplified circuit');
   await expect(offer).toHaveCount(0);
-  await expect(reason.locator('.slead')).toContainText('Non-compliant at tt');
+  await says(reason, 'at tt: Non-compliant');
 
   await sp.getByRole('button', { name: 'Undo' }).click();
   await expect(section).toHaveText('+ ignore drain effects');
@@ -284,9 +285,11 @@ test('voltages that are not found together say why in the verdict line, and ther
   page,
 }) => {
   const { sp, reason, why } = await unsettled(page);
-  await expect(reason.locator('.slead')).toHaveText(
-    /^Undetermined at tt · no value found for V\(tail\) · V\(fold\) · V\(foldr\)\s*! 3 warnings\s*$/,
+  await says(
+    reason,
+    /^at tt: Undetermined \| no value found for: V\(tail\) · V\(fold\) · V\(foldr\)/,
   );
+  await expect(reason.locator('[data-warnings]')).toHaveText('! 3 warnings');
   // What stopped the search is the detail, behind "why".
   await expect(why).toContainText(
     "The tool can't search for V(tail), V(fold) and V(foldr) together.",
