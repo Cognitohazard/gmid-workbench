@@ -73,10 +73,11 @@ const isMarked = (parts: readonly MarkedPart[], i: number): boolean =>
  *  the margin chart is below 0. A non-compliant sample there needs no mark.
  *
  *  A hatch goes on to the calculated samples beside it. A proof holds only at its samples, so its mark ends at them,
- *  and dots go on only to a sample that is non-compliant too. A sample where only some requirement has no margin is
- *  not hatched. */
+ *  and dots go on only to a sample that is non-compliant too. A sample without a
+ *  design is hatched too where a part of the circuit with its own bias still has a margin. One with a design that lacks
+ *  only some margin is not. */
 export function markedParts(
-  s: Pick<ConditionSweep, 'x' | 'verdicts' | 'checks' | 'outside'>,
+  s: Pick<ConditionSweep, 'x' | 'verdicts' | 'checks' | 'outside' | 'designed'>,
   showsMiss: (i: number) => boolean,
 ): MarkedPart[] {
   const requirements = s.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
@@ -85,7 +86,9 @@ export function markedParts(
     if (v === 'no-operating-point') return 'cross';
     if (v === 'non-compliant') return showsMiss(i) ? undefined : 'dots';
     if (v === 'compliant') return undefined;
-    return requirements.every((c) => c.marginPct[i] == null) ? 'hatch' : undefined;
+    return !s.designed[i] || requirements.every((c) => c.marginPct[i] == null)
+      ? 'hatch'
+      : undefined;
   };
   const last = s.x.length - 1;
   const parts: MarkedPart[] = [];
@@ -142,7 +145,7 @@ export function partRows(
     if (!reason) return textLine(noReason);
     return s.stops[i]?.unsized ? [...textLine(`At ${sizedAt}, `), ...lowerFirst(reason)] : reason;
   };
-  const designs = s.x.filter((_, i) => s.verdicts[i] !== null && !s.stops[i]);
+  const designs = s.x.filter((_, i) => s.designed[i]);
   /** The end of a row that is nearest to a design outside it, or its first sample. */
   const nearestOf = (from: number, to: number): number => {
     const [lo, hi] = [s.x[from], s.x[to]];

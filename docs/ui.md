@@ -1793,7 +1793,7 @@ the plot has a short leader line (`MAX_LEAD`). If the chart is too crowded, the 
 lines. Leader lines run in lanes above the plot. When room is short, requirements keep their leader
 lines first, and the other lines end in a tick mark.
 
-The chart marks each part of the sweep that has no line because a design is missing or fails. One list
+The chart marks each part of the sweep where a design is missing, or fails with no line below 0. One list
 (`markedParts` in `sweepwords.ts`) gives the marks and the rows under the chart.
 
 | Verdict | Mark |
@@ -1809,7 +1809,7 @@ The chart marks each part of the sweep that has no line because a design is miss
   non-compliant too.
 - A proof at one value has a mark 6 px wide (`MIN_MARK` in `chart.ts`), so that it shows.
 - A requirement on a part of the circuit with its own bias can have a margin where the whole design has no
-  operating point. Its line runs across the mark. A name inside a mark keeps its ground.
+  operating point or is not calculated. Its line runs across the mark. A name inside a mark keeps its ground.
 
 The bar of [the feasible range](#the-feasible-range-of-each-choice) stands under the axis of the chart, above
 the key (`ChoiceRange.svelte`). It tells which values pass, so no sentence does.

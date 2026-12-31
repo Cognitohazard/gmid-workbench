@@ -2421,6 +2421,9 @@ export interface SheetSweep {
   outside: OutsideTable[][];
   /** Why each sample has no design to measure, parallel to `x`; null where it has one. */
   stops: (SampleStop | null)[];
+  /** Whether each sample has a design (hasDesign), parallel to `x`. Without one, a part of the circuit that does
+   *  not wait for the missing value can still have its margins. */
+  designed: boolean[];
   /** What each sample's verdict rests on (Verdict.failed), parallel to `x`. sampleReason puts it into words. */
   failed: Verdict['failed'][];
   /** The hard checks that fail at each sample, by tree path, parallel to `x`. One that fails only at

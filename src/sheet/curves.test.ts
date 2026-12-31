@@ -326,8 +326,14 @@ describe('the short reason of a sample', () => {
       { name: 'IB', kind: 'I', between: ['x', 'gnd'], value: 'IB' },
       { name: 'I2', kind: 'I', between: ['vdd', 'y'], value: 'I2' },
     ],
-    equations: [{ name: 'gain', expr: 'M1.gm/(M1.gm + M1.gds)' }],
-    checks: [{ id: 'gain', kind: 'critical', lhs: 'gain', op: '>=', rhs: 0.8 }],
+    equations: [
+      { name: 'gain', expr: 'M1.gm/(M1.gm + M1.gds)' },
+      { name: 'own', expr: 'M2.gm/M2.gds' },
+    ],
+    checks: [
+      { id: 'gain', kind: 'critical', lhs: 'gain', op: '>=', rhs: 0.8 },
+      { id: 'own', kind: 'critical', lhs: 'own', op: '>=', rhs: 20 },
+    ],
   });
   const sweep = (param: string, min: number, max: number, range?: 'checked') =>
     sweepSheet(follower, param, dev, 9, undefined, { ends: { min, max }, range });
@@ -362,6 +368,15 @@ describe('the short reason of a sample', () => {
       'low VG',
       'VG = 1 V',
     ]);
+  });
+
+  it('is there where the design is missing, although a part with its own bias has a margin', () => {
+    // Above about 0.97 V the bulk of M1 is outside the table, so no V(x) is found. M2 does not read V(x).
+    const s = sweep('VG', 0.7, 1.1);
+    const own = s.checks.find((c) => c.id === 'own')!;
+    expect(told(s).at(-1)).toBe('undetermined: No value was found for V(x).');
+    expect([s.designed[0], s.designed.at(-1)]).toEqual([true, false]);
+    expect(own.marginPct.at(-1)).toBeGreaterThan(0);
   });
 
   it('gives a found value outside its typed range', () => {

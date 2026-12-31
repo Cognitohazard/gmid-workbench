@@ -87,6 +87,7 @@ describe('the marked parts of a sweep', () => {
     verdicts,
     outside: verdicts.map(() => []),
     stops: verdicts.map((v) => (v === 'compliant' ? null : { failed: [] })),
+    designed: verdicts.map((v) => v === 'compliant' || v === 'borderline'),
     failed: verdicts.map(() => []),
     checks: [{ id: 'g', kind: 'spec', marginPct: margins }],
   });
@@ -129,8 +130,15 @@ describe('the marked parts of a sweep', () => {
     ]);
   });
 
-  it('leave out a borderline value, and one where only some requirement has no margin', () => {
-    expect(marks(made(['borderline', 'undetermined'], [0, 0.1]))).toEqual([]);
+  it('leave out a borderline value, and a design where only some requirement has no margin', () => {
+    const s = made(['borderline', 'undetermined'], [0, 0.1]);
+    expect(marks({ ...s, designed: [true, true] })).toEqual([]);
+  });
+
+  it('are hatched where the design is missing, also where some requirement has a margin', () => {
+    expect(marks(made(['compliant', 'undetermined', 'undetermined'], [0.1, 0.1, 0.1]))).toEqual([
+      'hatch 1–3 not calculated',
+    ]);
   });
 
   it('are hatched past the end of a table, with the numbers behind "why"', () => {

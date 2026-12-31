@@ -602,7 +602,7 @@
     <!-- The key of the marks: a row for each marked part, with its values and its reason. -->
     {#if rows.length}
       <div class="parts" data-marked-parts>
-        {#each rows as r (r.lo)}
+        {#each rows as r (`${r.mark} ${r.lo}`)}
           <div class="part" data-part={r.mark}>
             <i class="swatch {r.mark}" aria-hidden="true"></i>
             <span>{r.label}</span>

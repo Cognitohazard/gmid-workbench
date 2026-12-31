@@ -554,6 +554,7 @@ export function sweepOf(
       verdicts: [],
       outside: [],
       stops: [],
+      designed: [],
       failed: [],
       failing: [],
       values: [],
@@ -591,6 +592,7 @@ export function sweepOf(
   const beyond: OutsideTable[][] = [];
   const stops: (SampleStop | null)[] = [];
   const failed: Verdict['failed'][] = [];
+  const designed: boolean[] = [];
   const curves = new Map<string, SweepCurve>(
     namedResults(sheet).map(({ name, unit }) => [name, { name, unit: unit ?? '', y: [], on: [] }]),
   );
@@ -647,6 +649,7 @@ export function sweepOf(
     complete.push(s.complete);
     beyond.push(res ? outsideIn(res) : []);
     stops.push(s.stop ?? null);
+    designed.push(!!res?.items && hasDesign(res.items));
     failed.push(res?.verdict?.failed ?? []);
 
     itemsAt.push(res?.items ?? []);
@@ -688,6 +691,7 @@ export function sweepOf(
     verdicts,
     outside: beyond,
     stops,
+    designed,
     failed,
     failing: failedAt,
     values: [...curves.values()],

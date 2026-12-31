@@ -641,6 +641,26 @@ test('margin chart: a sweep the engine calculates throughout has no marked part'
   await expect(sp.locator('[data-marked-parts]')).toHaveCount(0);
 });
 
+test('margin chart: two parts whose rows start at the same value both show', async ({ page }) => {
+  await page.goto('/');
+  await loadTwinPair(page);
+  const title = 'OTA from the last value that fails';
+  const ota = libraryFile('otas/five-transistor-ota', title, ({ design }) => {
+    design.metadata = { sweeps: { CM_dc: { min: 0.665, max: 1.2 } } };
+  });
+  await loadSheetFile(page, ota);
+  await addSheet(page, title);
+  const sp = page.locator('.grid .panel').last();
+  await sheetTab(sp, 'sweep');
+  await pickSweep(sp, 'CM_dc');
+  // Only the first value is non-compliant. The next one is not calculated, and its hatch starts at the first one.
+  await expect(sp.locator('.pchart')).toHaveAttribute(
+    'data-marks',
+    /^dots 665m–665m, hatch 665m–\S+$/,
+  );
+  await expect(sp.locator('[data-marked-parts] [data-part]')).toHaveCount(2);
+});
+
 /** A source follower with an ideal current source at its output, and a diode apart from it that has its own
  *  requirement. An input below the V_GS of M1 leaves the source less than 0 V, so no operating point exists. */
 const follower = (sweeps: object, input: object = {}, more: object[] = []) => ({
