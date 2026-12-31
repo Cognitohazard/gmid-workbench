@@ -97,6 +97,9 @@ export interface SizeResult {
   vgs: number;
   /** The gate voltage of each other transistor that has the two stated values, the smaller current times width first. */
   others: readonly number[];
+  /** Without a current, how fast gds grows with the gate voltage, as a part of itself [1/V]. gm/ID comes to this value
+   *  as V_DS falls to 0 V. Absent with a current, and for a table without a gds. */
+  gdsPerVolt?: number;
   feasible: boolean;
   /** The lowest and the highest gm/ID that the table gives at this length (gmIdRange). */
   floor: number;
@@ -555,6 +558,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   if (isAtRest)
     for (const [key, v] of Object.entries(quantities))
       if (!Number.isFinite(v)) delete quantities[key];
+  const gdsPerVolt = isAtRest && 'gds' in point ? growthOfGds(q.table, L, vgs) : undefined;
   const slopeEnd = [...SLOPES_OF_GM.keys()].some((key) => Number.isNaN(point[key]))
     ? slopeEndAt(q.table.grid, vgs)
     : undefined;
@@ -566,6 +570,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     W,
     vgs,
     others,
+    ...(gdsPerVolt === undefined ? {} : { gdsPerVolt }),
     feasible,
     floor,
     ceiling,
@@ -582,6 +587,14 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     outside,
     ...(slopeEnd ? { slopeEnd } : {}),
   };
+}
+
+/** How fast the gds of a table grows with the gate voltage, as a part of itself [1/V] (SizeResult.gdsPerVolt). */
+function growthOfGds(table: DeviceTable, l: number, vgs: number): number {
+  const [a, b] = [-1e-3, 1e-3].map(
+    (by) => lookup(table, { l, vgs: vgs + by }, ['gds', 'vgs']).values,
+  );
+  return Math.log(b.gds / a.gds) / (b.vgs - a.vgs);
 }
 
 /**

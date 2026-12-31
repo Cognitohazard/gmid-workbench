@@ -327,6 +327,28 @@ describe('a switch sized by its on-resistance', () => {
   );
 
   it.each([
+    ['n', 0],
+    ['p', 0],
+    ['n', 1e-9],
+  ] as const)('gives its length with a typed C_gg: %s-channel, %s A', (type, current) => {
+    const at = type === 'n' ? closed : { in: 1.2, ck: 0, vdd: VDD };
+    const nodes = type === 'n' ? 'in ck out gnd' : 'out ck in vdd';
+    const sized = (L: number | 'find', cgg?: number): SheetResult => {
+      const one = sw('M1', type, nodes, { ...open, L: 'L1', ...(cgg ? { cgg } : {}) });
+      const params = [{ name: 'L1', owner: 'choice', unit: 'm', value: L }];
+      return run(circuit(at, [one], { params, ...loaded(current) }));
+    };
+    const typed = sized(SIZE.L);
+    const { cgg, W } = pointOf(typed, 'M1');
+    const found = sized('find', cgg);
+    expect(verdictOf(found)).toBe('compliant');
+    expect(found.values.L1).toBe(SIZE.L);
+    expectNear(pointOf(found, 'M1').W, W, 1e-6);
+    // No stored length gives a C_gg that is 1 % larger.
+    expect(verdictOf(sized('find', 1.01 * cgg))).toBe('undetermined');
+  });
+
+  it.each([
     ['gm', 1e-4],
     ['gmb', 1e-5],
     ['gm_id', 5],
