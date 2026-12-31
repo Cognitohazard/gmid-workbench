@@ -25,7 +25,6 @@ import {
   type OtherSolutions,
   type PointsStanding,
   type RegionMiss,
-  type Limits,
   type SheetVar,
   type SourceRead,
   structureOrigin,
@@ -58,7 +57,7 @@ import { flowsAt, helpsAt } from './helps';
 import { freeNodesWithSources } from './sources';
 import { valueIn, voltageIn } from './readings';
 import { nodeId } from './voltages';
-import type { InLimit } from './foundinputs';
+import type { InLimit, PastInput } from './foundinputs';
 import { REACHED, Report, stoppedBy, type Failed, type Untried, unknownBlock } from './report';
 import { valueText, type Solving } from './solved';
 import { type Origin, undeterminedBy, type StructureGates } from './gate';
@@ -66,7 +65,6 @@ import type { LeftOut, UntriedReason, ProofDirection, ProofReason } from './proo
 import {
   ALMOST_NONE,
   isInRegions,
-  isWithinTableError,
   noSolutionCause,
   type Cause,
   type NoPointDirection,
@@ -161,7 +159,7 @@ import {
   tolAt,
 } from './solvecontext';
 import { findFromSizes, findGroup, missedRegionsIn, type Steps } from './fromsizes';
-import { acceptedWith, noneTogether } from './together';
+import { acceptedWith, isNoneInLimit, noneTogether } from './together';
 
 /** Whether a run takes `name` at a given value (Run.imposed). */
 const isImposed = (imposed: Readonly<Record<string, number>> | undefined, name: string): boolean =>
@@ -743,19 +741,14 @@ function missOnShifted(
 
 /**
  * Why an input can still have a voltage inside its limit, where its voltage was found outside. No `open` where the
- * search of the limit shows that it cannot, with the error of the tables too. An input that was not searched follows from
- * other values, so it has another voltage only where one of those has another solution.
+ * tables as they are hold none. What their error does to the input is asked of the design with the sizes that were found
+ * (tableerror.ts). An input that was not searched follows from other values, so it has another voltage only where one of
+ * those has another solution.
  */
-function openInLimit(
-  ctx: SolveContext,
-  steps: Steps,
-  id: string,
-  wire: string,
-  limit: Limits,
-): InLimit {
+function openInLimit(ctx: SolveContext, steps: Steps, id: string, at: PastInput): InLimit {
   const untried = { names: [id] };
   const open = severalValues([id], { points: 1, untried, hasNumbers: true })[0].cause;
-  const { levels, graph } = ctx.run.circuit;
+  const { levels, graph, top } = ctx.run.circuit;
   // A transistor that is an open circuit at the voltage that was found can conduct at another one.
   const canConduct = [...levels].some(
     ([path, { line }]) =>
@@ -763,34 +756,31 @@ function openInLimit(
   );
   if (canConduct) return { open };
   // A gate of a sized design stays at its voltage.
-  const behind = searchedBehind(graph, [nodeId(wire)]);
+  const behind = searchedBehind(graph, [nodeId(at.wire)]);
   if (!behind.length) return {};
   const u = ctx.unknowns.get(id);
   const searched = u?.range.wiring ? { searched: u.range.wiring.range } : {};
   const inside = ctx.insideLimit.get(id);
-  if (inside) {
-    const cause = withOthersTried(ctx, steps, inside);
-    if (cause.kind === 'no-solution') return searched;
-    if (isWithinTableError(cause)) return { open: cause };
-  } else {
-    const isBehind = (name: string): boolean => name === id || behind.includes(name);
-    const place = steps.reduce((last, of, i) => (of.some(isBehind) ? i : last), -1);
-    const names = steps[place] ?? [];
-    const isGroup = ctx.several.get(names[0])?.isOutside;
-    if (!isGroup && areTried(ctx, steps, behind)) return searched;
-    if (!names.length) return { open };
-    const ranges = acceptedWith(ctx, names);
-    // A voltage that follows from the values found together is asked for beside them.
-    const also = u ? {} : { also: new Map([[nodeId(wire), limit]]) };
-    const later = steps.slice(place + 1).flat();
-    const none = noneTogether(ctx, names, later, { ...ranges, ...also });
-    if (none.direction?.shown) return searched;
-    const members = names.map((name) => searchDataOf(ctx, ctx.unknowns.get(name)!, []));
-    const cause: Cause = { kind: 'no-point', data: { members, ...none } };
-    if (isWithinTableError(cause)) return u ? { open: cause } : { open, isNear: true };
-  }
-  return { open };
+  // A design with known sizes has an input to find only where the error of the tables is asked for (inputErrors), and
+  // that one tells what is inside (insideWithError).
+  if (!isLine(top.at) && top.at.sized) return { open };
+  if (inside && isNoneOnTable(withOthersTried(ctx, steps, inside))) return searched;
+  const isBehind = (name: string): boolean => name === id || behind.includes(name);
+  const place = steps.reduce((last, of, i) => (of.some(isBehind) ? i : last), -1);
+  const names = steps[place] ?? [];
+  const isGroup = ctx.several.get(names[0])?.isOutside;
+  if (!inside && !isGroup && areTried(ctx, steps, behind)) return searched;
+  if (!names.length) return { open };
+  return isNoneInLimit(ctx, names, steps.slice(place + 1).flat(), at) ? searched : { open };
 }
+
+/** Whether a failed search shows that the tables as they are hold no solution in its range. Their error can still allow
+ *  one, which is another design where a size follows from the solution. */
+const isNoneOnTable = ({ kind, data }: Cause): boolean =>
+  kind === 'no-solution' ||
+  (kind === 'no-crossing' &&
+    !!data.direction &&
+    (data.direction.shown || data.direction.reason.kind === 'table-error'));
 
 /** The same answer of a search inside a limit, where only the other solutions of an earlier value left it open. If the
  *  sheet is calculated at each of them too, the proof holds at the one that was found. */

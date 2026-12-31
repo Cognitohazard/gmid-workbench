@@ -7,12 +7,13 @@ import { reachOf } from '../lookup';
 import type { OutsideTable } from '../types';
 import { turnedAt } from './against';
 import { asStated, type Circuit } from './circuit';
-import { conditionsOf, countedAs, CUT, PROOF, SOME, type NoConditions } from './conditions';
+import { conditionsOf, countedAs, CUT, LEFT, PROOF, SOME, type NoConditions } from './conditions';
 import { WIDTHS } from './unknowns';
 import { firstVdsOf, largestIn } from './currentspan';
 import { partsLeft, solutionsOf, type Box, type CutOptions } from './cut';
 import { boundsIn } from './directions';
 import { flatCircuit } from './flat';
+import type { PastInput } from './foundinputs';
 import { readersIn } from './graph';
 import { isLine, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
@@ -31,6 +32,7 @@ import type { Range } from './span';
 import { statedCircuit } from './statedcircuit';
 import type { NoPointData } from './states';
 import { blockPath, type Limits } from './types';
+import { nodeId } from './voltages';
 
 /** How far around a value its range goes, as a part of the value, or in volts for a voltage. Rounding moves a value
  *  by less. */
@@ -100,9 +102,6 @@ export interface SearchRanges {
   readonly of: (u: Unknown) => Range;
   /** The typed ranges of the params that are calculated from the ones to find, where they count too. */
   readonly calculated?: ReadonlyMap<string, Range>;
-  /** Other unknowns of the count that have to be in a range at the same time. Without an end, the range goes on as far
-   *  as the tables. */
-  readonly also?: ReadonlyMap<string, Limits>;
 }
 
 /** The values that the designer accepts for the params `names` and for what is calculated from them. */
@@ -190,6 +189,65 @@ export function valuesTogether(
 /** The most places that a proof reads where one place of another kind among them counts. */
 const MANY = 64;
 
+/** The conditions on every value of a table that hangs together with the params `names`, with what is known of the sheet
+ *  before any calculation. */
+function openedWith(
+  ctx: SolveContext,
+  names: readonly string[],
+  later: readonly string[],
+  ranges: SearchRanges | undefined,
+  limits?: ReadonlyMap<string, Limits>,
+) {
+  const { circuit } = ctx.run;
+  const { members, waits } = groupOf(ctx, names, later);
+  const stated = statedCircuit(circuit);
+  const { range } = stated;
+  const past = pastSources(circuit);
+  const bounds = boundsIn(circuit);
+  const numberOf = (id: string): number | undefined => {
+    const [least, most] = bounds.of(id);
+    return least === most ? least : undefined;
+  };
+  const problemWith = (hasOutside: boolean, hasError = true) =>
+    conditionsOf(circuit, [...members.keys(), ...(limits?.keys() ?? [])], {
+      numberOf,
+      isOut: (id) => waits.has(id),
+      rangeOf: (id) => {
+        const limit = limits?.get(id);
+        if (limit) return [limit.min ?? range[0] - past, limit.max ?? range[1] + past];
+        const u = members.get(id);
+        if (ranges) return u ? ranges.of(u) : ranges.calculated?.get(id);
+        return u && (u.beyond ?? range);
+      },
+      nodeRange: (isGate) => (isGate ? [range[0] - past, range[1] + past] : range),
+      currentIn: bounds.of,
+      proof: { hasOutside, hasError },
+    });
+  return { circuit, members, stated, bounds, numberOf, problemWith };
+}
+
+/** Whether the tables as they are hold no voltage of an input inside its limit, whatever the values are that were found
+ *  before. False too where the search comes to its end before it knows. */
+export function isNoneInLimit(
+  ctx: SolveContext,
+  names: readonly string[],
+  later: readonly string[],
+  { wire, volts, limit }: PastInput,
+): boolean {
+  const id = nodeId(wire);
+  const limits = new Map([[id, limit]]);
+  const conditions = openedWith(ctx, names, later, acceptedWith(ctx, names), limits).problemWith(
+    true,
+    false,
+  );
+  if ('why' in conditions) return false;
+  const { parts, isAll } = partsLeft(conditions.problem, LEFT, SOME);
+  // The voltage that was found can be so close to the limit that the search can't tell the two apart.
+  const isFound = (part: Box): boolean =>
+    Math.abs((conditions.valueAt(id, middleOf(part)) ?? NaN) - volts) < 2 * LEFT.narrow;
+  return isAll && parts.every(isFound);
+}
+
 /**
  * What a failed search for params together (valuesTogether) shows. They have no values with the error of the tables
  * either, or this error can give them some, or they can have some where a transistor is outside its table or conducts
@@ -208,31 +266,10 @@ export function noneTogether(
   { most = PROOF.most }: Partial<Pick<CutOptions, 'most'>> = {},
 ): Pick<NoPointData, 'direction' | 'outside' | 'notSearched' | 'widths' | 'unreached'> {
   const proof = { ...PROOF, most };
-  const { circuit } = ctx.run;
-  const { members, waits } = groupOf(ctx, names, later);
+  const opened = openedWith(ctx, names, later, ranges);
+  const { circuit, members, bounds, numberOf, problemWith } = opened;
+  const { isSized, isOpenAt } = opened.stated;
   if (!ranges && [...members.values()].some(({ p }) => nodeOfName(p.name) === undefined)) return {};
-  const { isSized, isOpenAt, range } = statedCircuit(circuit);
-  const past = pastSources(circuit);
-  const bounds = boundsIn(circuit);
-  const numberOf = (id: string): number | undefined => {
-    const [least, most] = bounds.of(id);
-    return least === most ? least : undefined;
-  };
-  const problemWith = (hasOutside: boolean, hasError = true) =>
-    conditionsOf(circuit, [...members.keys(), ...(ranges?.also?.keys() ?? [])], {
-      numberOf,
-      isOut: (id) => waits.has(id),
-      rangeOf: (id) => {
-        const u = members.get(id);
-        const also = ranges?.also?.get(id);
-        if (also) return [also.min ?? range[0] - past, also.max ?? range[1] + past];
-        if (ranges) return u ? ranges.of(u) : ranges.calculated?.get(id);
-        return u && (u.beyond ?? range);
-      },
-      nodeRange: (isGate) => (isGate ? [range[0] - past, range[1] + past] : range),
-      currentIn: bounds.of,
-      proof: { hasOutside, hasError },
-    });
   const conditions = problemWith(true);
   if ('why' in conditions) return {};
   const flat = flatCircuit(circuit.tree.levels.values());
@@ -252,10 +289,7 @@ export function noneTogether(
       // as it is drawn. They can already hold a solution elsewhere.
       const asTheyAre = problemWith(true, false);
       if ('why' in asTheyAre) return undefined;
-      const now = partsLeft(asTheyAre.problem, proof, MANY);
-      // A value that was searched for alone can have another solution, which gives a voltage inside.
-      if (ranges?.also && now.parts.length && !isAtEnd(ctx, ranges.also)) return undefined;
-      const places = now.parts.map(middleOf);
+      const places = partsLeft(asTheyAre.problem, proof, MANY).parts.map(middleOf);
       outside = outsideAt(devices, places);
       const turned = againstAt(devices, places, PROOF.narrow);
       if (turned !== undefined) notSearched = { kind: 'turned', ...turnedAt(circuit.tree, turned) };
@@ -301,15 +335,6 @@ function unreachedIn(
     if (reach.asked < reach.held[0] || reach.asked > reach.held[1]) return { device, ...reach };
   }
   return undefined;
-}
-
-/** Whether each of some unknowns is so close to an end of its range that a proof still holds it for one inside. */
-function isAtEnd(ctx: SolveContext, ranges: ReadonlyMap<string, Limits>): boolean {
-  const { values, of } = evaluate(ctx);
-  return [...ranges].every(([id, { min = -Infinity, max = Infinity }]) => {
-    const x = values[of.order.cell.get(id)!] ?? NaN;
-    return Math.min(Math.abs(x - min), Math.abs(x - max)) < 2 * PROOF.narrow;
-  });
 }
 
 /** That each of the `places` reaches below the first stored V_DS of a transistor, where its table does not show its
