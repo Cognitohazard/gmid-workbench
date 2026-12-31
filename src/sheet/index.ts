@@ -20,6 +20,8 @@ import {
   treeCheckResults,
   withEnds,
   withoutRange,
+  rangeEndNames,
+  rangeEndSides,
   rangePoints,
   AXES_LOCATION,
   withParams,
@@ -76,7 +78,9 @@ import {
   type DesignVerdict,
   type Item,
   type SampleStop,
+  type Verdict,
   hasDesign,
+  incompleteOn,
 } from './states';
 import { endMeasured, ownChecks, readableIn, type RunChecks } from './readable';
 import { namedResults } from './sensitivity';
@@ -551,6 +555,8 @@ export function sweepOf(
       verdicts: [],
       outside: [],
       stops: [],
+      designed: [],
+      failed: [],
       failing: [],
       values: [],
     };
@@ -575,7 +581,8 @@ export function sweepOf(
   // margin there, per sample — where along this knob the design stops complying at that end. Held
   // in a parallel array (res.rangeEnds mirrors rangePoints by index), so the sample loop needs no
   // id matching.
-  const rangeEndChecks: SheetSweepCheck[] = rangePoints(sheet).map((e) => ({
+  const ends = rangePoints(sheet);
+  const rangeEndChecks: SheetSweepCheck[] = ends.map((e) => ({
     id: e.name + RANGE_END_SEP,
     kind: 'spec',
     marginPct: [],
@@ -585,6 +592,8 @@ export function sweepOf(
   const complete: boolean[] = [];
   const beyond: OutsideTable[][] = [];
   const stops: (SampleStop | null)[] = [];
+  const failed: Verdict['failed'][] = [];
+  const designed: boolean[] = [];
   const curves = new Map<string, SweepCurve>(
     namedResults(sheet).map(({ name, unit }) => [name, { name, unit: unit ?? '', y: [], on: [] }]),
   );
@@ -627,20 +636,22 @@ export function sweepOf(
     typeof samples === 'number' ? Math.max(1, Math.floor((x.length - 1) / SWEEP_PARTS)) : 1;
   const last = x.length - 1;
   const isEnd = (i: number): boolean => i % step === 0 || i === last;
-  const ends = x.map((t, i) => (isEnd(i) ? take(t, false) : undefined));
+  const first = x.map((t, i) => (isEnd(i) ? take(t, false) : undefined));
   /** Whether the sheet has one solution at both ends of the part that holds the sample `i`, or what follows it. */
   const isOneFrom = (i: number): boolean => {
     const from = i - (i % step);
-    return [from, Math.min(from + step, last)].every((end) => hasOneSolution(ends[end]!));
+    return [from, Math.min(from + step, last)].every((end) => hasOneSolution(first[end]!));
   };
 
   for (const [i, t] of x.entries()) {
-    const s = ends[i] ?? take(t, isOneFrom(i));
+    const s = first[i] ?? take(t, isOneFrom(i));
     const { res } = s;
     verdicts.push(s.verdict);
     complete.push(s.complete);
     beyond.push(res ? outsideIn(res) : []);
     stops.push(s.stop ?? null);
+    designed.push(!!res?.items && incompleteOn(res.items).every((i) => i.kind === 'value'));
+    failed.push(res?.verdict?.failed ?? []);
 
     itemsAt.push(res?.items ?? []);
     for (const c of curves.values()) c.y.push(sampleValue(res, c.name));
@@ -654,9 +665,15 @@ export function sweepOf(
         !rr || rr.status === 'na' || !Number.isFinite(rr.marginPct) ? null : rr.marginPct,
       );
     }
+    const names = ends.length
+      ? rangeEndNames(withParams(sheet, { [param]: t }), res?.rangeEnds)
+      : undefined;
     for (let j = 0; j < rangeEndChecks.length; j++) {
       const rep = res?.rangeEnds?.[j];
-      rangeEndChecks[j].marginPct.push(rep ? rangeEndMargin(rep) : null);
+      const curve = rangeEndChecks[j];
+      curve.marginPct.push(rep ? rangeEndMargin(rep) : null);
+      const name = names?.get(ends[j].name);
+      curve.endName = i && curve.endName !== name ? rangeEndSides(ends[j].corner) : name;
     }
   }
   for (const c of curves.values())
@@ -675,6 +692,8 @@ export function sweepOf(
     verdicts,
     outside: beyond,
     stops,
+    designed,
+    failed,
     failing: failedAt,
     values: [...curves.values()],
   };

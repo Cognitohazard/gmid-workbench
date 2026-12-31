@@ -553,7 +553,13 @@ export function feasibleText(r: FeasibleRange, p: SheetVar | undefined): string 
   }
   if (r.none) return r.none.why === 'no-length' ? lineText(noLengthText(r.none)) : 'none found';
   if (!r.ends) return 'no range given';
-  const [lo, hi] = r.ends.map((e) => choiceText(e.at, p));
+  const [lo, hi] = r.ends;
+  return choiceSpanText(lo.at, hi.at, p);
+}
+
+/** The values from `least` to `most` of a choice, with the unit once where both have the same: "0.45 to 0.65 V". */
+export function choiceSpanText(least: number, most: number, p: SheetVar | undefined): string {
+  const [lo, hi] = [least, most].map((v) => choiceText(v, p));
   return lo === hi ? lo : withSharedUnit([lo, hi]).join(' to ');
 }
 
@@ -574,8 +580,7 @@ export function nearText(
   if (searched.lengths) return withSharedUnit(values.map(text)).join(', ');
   if (!values.length) return '';
   const [least, most] = [Math.min(...values), Math.max(...values)];
-  if (!ends)
-    return least === most ? text(least) : withSharedUnit([least, most].map(text)).join(' to ');
+  if (!ends) return choiceSpanText(least, most, p);
   const { to } = readsOn(searched.scale);
   const reaches = (from: number, v: number): boolean =>
     Math.abs(to(v) - to(from)) > NARROW * (to(searched.hi) - to(searched.lo));

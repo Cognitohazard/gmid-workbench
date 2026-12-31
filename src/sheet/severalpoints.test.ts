@@ -21,7 +21,7 @@ import { evaluateSheet, type EvaluateOptions } from './eval';
 import type { FileSheet } from './file';
 import { wired } from './file/circuits.fixtures';
 import { linesOfFile } from './file/file.fixtures';
-import { runSheet } from './index';
+import { runSheet, sweepSheet } from './index';
 import { table } from './library.fixtures';
 import { pointsText, type PointsText } from './pointstext';
 import { compareMisses, typedTexts } from './quantity';
@@ -663,6 +663,23 @@ describe('a circuit with several operating points', () => {
       expect(run(above(lowAt() + more)).verdict).toMatchObject({
         ...{ verdict: 'compliant', notCompared: true },
       });
+    });
+
+    it('has a design at each value of a sweep, because the sheet keeps the numbers of the point that passes', () => {
+      const least = { name: 'least', owner: 'spec', value: 0, unit: 'V' } as const;
+      const [apart2, limit] = above(1).checks!;
+      const swept = {
+        ...above(1),
+        params: [...(above(1).params ?? []), least],
+        checks: [apart2, { ...limit, rhs: 'least' }],
+      };
+      const low = lowAt();
+      const s = sweepSheet(linesOf(swept), 'least', n, 2, byName, {
+        ends: { min: low + 1e-4, max: low + 1e-3 },
+      });
+      expect(s.verdicts).toEqual(['borderline', 'borderline']);
+      expect(s.designed).toEqual([true, true]);
+      expect(s.checks.every(({ marginPct }) => marginPct.every((m) => m !== null))).toBe(true);
     });
 
     it('is compliant where it misses by more, or where the table stores the length', () => {

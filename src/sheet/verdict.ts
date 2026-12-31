@@ -187,9 +187,12 @@ const isOfAsked = ({ cause: c }: { cause: Cause }): boolean =>
   (c.kind === 'no-point' &&
     (!!inRegionsOf(c.data) || c.data.members.some(({ range }) => !!range?.wiring?.limit)));
 
+/** Whether a failed item proves that a circuit has no operating point at all. */
+export const provesNoPoint = (f: { cause: Cause }): boolean => isProof(f.cause) && !isOfAsked(f);
+
 /** Rule 2, for the proofs of one circuit. */
 const noPointBy = (proved: Failed): Verdict | undefined => {
-  const none = proved.filter((f) => !isOfAsked(f));
+  const none = proved.filter(provesNoPoint);
   return none.length ? { verdict: 'no-operating-point', failed: none } : undefined;
 };
 
