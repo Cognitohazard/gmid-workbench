@@ -290,14 +290,14 @@ test('a requirement says which way its limit goes, and headroom has only a lower
 
   // The list of the sign opens the text, with the cursor in it.
   const editLine = page.getByRole('option', { name: 'edit the line' });
-  await page.getByRole('button', { name: 'change gain' }).click();
+  await page.getByRole('button', { name: 'sign of gain: at least' }).click();
   await editLine.click();
   const text = field(page, 'requirement on gain');
   await expect(text).toBeFocused();
   await expect(text).toHaveValue('gain >= 40 dB');
   await text.fill('gain <= 60 dB');
   await text.press('Enter');
-  const sign = page.getByRole('button', { name: 'change gain' });
+  const sign = page.getByRole('button', { name: 'sign of gain: at most' });
   await expect(sign).toBeFocused();
   await expect(sign).toContainText('≤');
   await expect(limit('gain')).toHaveValue('60');
@@ -392,7 +392,7 @@ for (const width of [1280, 400])
     await page.goto('/e2e/example/');
     const row = (name: string): Locator =>
       requirements(page).locator('.requirement', {
-        has: page.getByRole('button', { name: `change ${name}` }),
+        has: page.getByTitle(`change ${name}`, { exact: true }),
       });
     // T0 holds at the design point and fails elsewhere, so the row shows the point where it fails.
     await expect(row('T0').getByRole('img', { name: 'not met' })).toBeVisible();

@@ -177,7 +177,7 @@
           {#if row.sign}<QuantityPicker
               value={row.sign.op}
               options={SIGN_OPTIONS}
-              name="change {word}"
+              name="sign of {word}: {SIGN_WORDS[row.sign.op]}"
               title="change {word}"
               id={lineId(row)}
               hasCustom={false}

@@ -78,7 +78,7 @@
         <span class="u">{row.op}</span>
         {@render field(row.field)}
         <span class="u"
-          >{row.field.unit}{row.tolerance
+          >{row.field.unit}{row.tolerance && !row.tolerance.isOfZero
             ? ` ± ${row.tolerance.field.text || row.tolerance.hint}`
             : ''}</span
         >

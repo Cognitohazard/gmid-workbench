@@ -65,7 +65,15 @@ export interface ErrorHostOpts {
 /** What the marks of a check read of it. */
 type ShownCheck = Pick<
   CheckResult,
-  'id' | 'lhsValue' | 'rhsValue' | 'above' | 'rawMargin' | 'status' | 'region' | 'transistor'
+  | 'id'
+  | 'lhsValue'
+  | 'rhsValue'
+  | 'above'
+  | 'tolPct'
+  | 'rawMargin'
+  | 'status'
+  | 'region'
+  | 'transistor'
 >;
 
 /** A point of a run: a condition, and the end of the operating range where it is one. */
@@ -368,7 +376,9 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
             limit: tight.check.rhsValue,
             error: margin,
             unit: as.unit,
-            ...(tight.check.above === undefined ? {} : { above: tight.check.above }),
+            ...(tight.check.above === undefined
+              ? {}
+              : { above: tight.check.above, tolPct: tight.check.tolPct }),
             ...(check.region ? { region: check.region } : {}),
             ...(check.transistor === undefined ? {} : { transistor: check.transistor }),
             ...(elsewhere ? { where: o.pointName(worst.key, worst.rangeEnd) } : {}),

@@ -353,7 +353,8 @@ never ends in an ellipsis, because a cut relation hides the number that the row 
 **A requirement with `=` shows how far the value is from its limit,** as in `27 % above` or `0.04 % below`
 (`checkMarginText`). It has no sign, because `+` means that a requirement holds and `−` that it fails. So `−27 %` for a
 gain above its target would read as too low. A range that holds has the same words in grey. A value that is the
-limit itself reads `0 %`.
+limit itself reads `0 %`. A miss has as many digits as it takes to read larger than its tolerance, so a value just past
+± 1 % reads `1.03 % above`.
 
 The badge and the line under the head row follow the worst point that is checked: the design point,
 each end of the operating range, and each condition that `Check at` selects. The first line that
@@ -2286,8 +2287,9 @@ another equation, and the old name keeps an empty line while something reads it.
 
 **The sign of a requirement is a list** in front of its limit, in the form of `W ▾` in the row of a transistor
 (`QuantityPicker.svelte`). It holds `≥ at least`, `≤ at most` and `= equal, within ±`. The last entry, `edit the line`,
-opens the text of the row. A line that gives only a name, such as `Av`, starts with ≥. A screen reader gets `change Av`
-for the list. The name in the row leads to the equation or the field that gives the result. These rules hold:
+opens the text of the row. A line that gives only a name, such as `Av`, starts with ≥. A screen reader gets `sign of
+Av: at least`, so it says which sign is chosen. The name in the row leads to the equation or the field that gives the
+result. These rules hold:
 
 - The tool never guesses the sign from the name, because only the designer can tell which quantity must be large.
 - The row of a headroom has no list, because a headroom has only a lower limit. A press on its sign opens the text.
@@ -2296,7 +2298,8 @@ for the list. The name in the row leads to the equation or the field that gives 
 - An empty field means 0.1 %, or the tolerance that the sheet states. It shows this number in grey.
 - The tolerance is a percentage of the limit as a plain number. So 1 % of 40 dB is 1 % of 100, and not 0.4 dB. A range
   in dB or in volts takes two lines, one with ≥ and one with ≤.
-- A percentage of 0 has no size, so the field is off where the limit is 0.
+- A percentage of 0 has no size, so the field is off where the limit is 0. The side `This topology` shows the tolerance
+  behind the unit of the target, and nothing for a target of 0.
 - Another sign takes the tolerance away. One `Undo` brings both back.
 
 **An exact target is accepted and never suggested.** A length or a number of fingers changes in steps, so a design

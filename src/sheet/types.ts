@@ -1335,10 +1335,12 @@ export interface VoltageFrom {
 /** The margin of a check as text reads it: relative to its limit, and, for a check that compares
  *  the headroom of a transistor (`region`, `transistor`) or the voltage across a source (`currentSource`),
  *  also the margin in volts. For '==', it also has how far the left side is above its limit, as a part of the limit and
- *  negative below it. A reader wants that, because the margin does not say the direction. */
+ *  negative below it. A reader wants that, because the margin does not say the direction. The tolerance, in percent,
+ *  stands beside it. */
 export interface CheckMargin {
   marginPct: number;
   above?: number;
+  tolPct?: number;
   margin?: number;
   region?: Region;
   transistor?: string;
@@ -1357,7 +1359,7 @@ export interface NamedMargin extends CheckMargin {
 /** The margin of an outcome as text reads it. */
 export const marginOf = (c: CheckMargin): CheckMargin => ({
   marginPct: c.marginPct,
-  ...(c.above !== undefined ? { above: c.above } : {}),
+  ...(c.above !== undefined ? { above: c.above, tolPct: c.tolPct } : {}),
   ...(c.region ? { region: c.region } : {}),
   ...(c.transistor !== undefined ? { transistor: c.transistor } : {}),
   ...(c.currentSource !== undefined ? { currentSource: c.currentSource } : {}),

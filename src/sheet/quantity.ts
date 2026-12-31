@@ -186,20 +186,26 @@ export function millivoltText(v: number, signed = false): string {
 const SAME_NUMBER = 1e-6;
 
 /** How far a value is from the number of a `==`, with its direction: `27 % above`, `0.04 % below`, and `0 %` where it has
- *  that number. No sign stands there, because one means that a requirement passes or fails. */
-function apartFromText(above: number): string {
+ *  that number. No sign stands there, because one means that a requirement passes or fails. Where it misses, the text has
+ *  the digits that read as more than the tolerance, and where it holds, as no more: `1.03 % above` beside ± 1 %. */
+function apartFromText(above: number, { tolPct, marginPct }: CheckMargin): string {
   const by = Math.abs(above);
   if (!(by < MARGIN_PCT_CAP)) return '—';
   if (by < SAME_NUMBER) return `0${UNIT_SPACE}%`;
-  const text = by < 1 ? sharePercentText(by) : marginText(by).slice(1);
-  return `${text} ${above > 0 ? 'above' : 'below'}`;
+  const short = by < 1 ? sharePercentText(by) : marginText(by).slice(1);
+  const isTrue = (text: string): boolean =>
+    tolPct === undefined || parseFloat(text) <= tolPct === marginPct >= 0;
+  const finer = [2, 3, 4, 5, 6, 7].map(
+    (digits) => `${Number((by * 100).toPrecision(digits))}${UNIT_SPACE}%`,
+  );
+  return `${[short, ...finer].find(isTrue) ?? short} ${above > 0 ? 'above' : 'below'}`;
 }
 
 /** The margin of a check as text gives it: a percentage of its limit (marginText), and millivolts
  *  for a check that compares the headroom of a transistor (voltsOf). For a `==`, it is how far the value is from its
  *  limit. */
 export function checkMarginText(m: CheckMargin): string {
-  if (m.above !== undefined) return apartFromText(m.above);
+  if (m.above !== undefined) return apartFromText(m.above, m);
   const volts = voltsOf(m);
   return volts !== undefined ? millivoltText(volts, true) : marginText(m.marginPct);
 }
@@ -228,7 +234,10 @@ export const sharePercentText = (share: number): string =>
   `${shortNumber(share * 100, 1)}${UNIT_SPACE}%`;
 
 /** A margin that is smaller than its table error, and that error. */
-export interface WithinError extends Pick<CheckMargin, 'above' | 'region' | 'transistor'> {
+export interface WithinError extends Pick<
+  CheckMargin,
+  'above' | 'tolPct' | 'region' | 'transistor'
+> {
   /** The margin, and its limit, in the unit of the check. */
   readonly margin: number;
   readonly limit: number;
@@ -261,11 +270,12 @@ export const toleranceText = (tolPct: number): string => `${tolPct}${UNIT_SPACE}
  *  there is no percentage, so both are in their own unit. A `==` says how far the value is from its limit, and
  *  `past` how far it is outside its tolerance or inside it. */
 export function withinTexts(of: WithinError): { margin: string; error: string; past?: string } {
-  const { above, ...own } = of;
+  const { above, tolPct, ...own } = of;
   if (above === undefined || of.limit === 0) return ownTexts(own);
   const { margin, error } = ownTexts(own);
   const past = `${margin.slice(1)} ${of.margin < 0 ? 'outside' : 'inside'}`;
-  return { margin: checkMarginText({ above, marginPct: NaN }), error, past };
+  const marginPct = of.margin / Math.abs(of.limit);
+  return { margin: checkMarginText({ above, tolPct, marginPct }), error, past };
 }
 
 /** A margin and its error, each with its unit. */

@@ -163,6 +163,24 @@ describe('numbers in finding text', () => {
     expect(text(1e30)).toBe('—');
   });
 
+  it('writes a miss of an equality as more than its tolerance, and what holds as no more', () => {
+    const text = (pct: number, tolPct: number): string =>
+      checkMarginText({
+        marginPct: (tolPct - Math.abs(pct)) / 100,
+        ...{ above: pct / 100, tolPct },
+      }).replaceAll('\u00a0', ' ');
+    expect([
+      ...[text(1.0302, 1), text(-0.12, 0.1), text(0.1004, 0.1), text(100.3, 100)],
+      ...[text(3.2, 1), text(27.4, 0.1)],
+    ]).toEqual([
+      ...['1.03 % above', '0.12 % below', '0.1004 % above', '100.3 % above'],
+      ...['3.2 % above', '27 % above'],
+    ]);
+    expect([text(0.996, 1), text(0.249, 0.24999), text(-0.4, 1)]).toEqual([
+      ...['1 % above', '0.249 % above', '0.4 % below'],
+    ]);
+  });
+
   it('carries no raw float over every library sheet on both devices, at the design point and the range ends', () => {
     const hits: string[] = [];
     for (const { what, res } of RUNS) {

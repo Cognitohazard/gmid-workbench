@@ -1,6 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test';
 import { whole, type Opened } from './circuit';
-import { open } from './helpers';
+import { open, sideTab } from './helpers';
 
 // The sign of a requirement, and how far a result can be from an exact limit (docs/ui.md, "The Design tab of a
 // sheet with a circuit"). The gain of the sheet is 19.07, which is 91 % above a limit of 20 dB.
@@ -10,7 +10,7 @@ const parts = ({ row, field, design }: Opened) => {
   const gain = row('checks.1');
   return {
     gain,
-    sign: gain.getByRole('button', { name: 'change Av' }),
+    sign: gain.getByRole('button', { name: /^sign of Av: / }),
     list: design.getByRole('listbox'),
     limit: field('Av'),
     within: field('± of Av'),
@@ -104,7 +104,13 @@ test('an exact limit has a ± field, and a miss offers the two limits', async ({
 });
 
 test('a line states an exact limit with its ±', async ({ page }) => {
-  const { design, row, field } = await open(page, whole());
+  const { panel, design, row, field } = await open(page, whole());
+  /** What stands behind the limit on the side `This topology`. */
+  const inTopology = async (text: string) => {
+    await sideTab(panel, 'topology').click();
+    await expect(panel.locator('[data-target="V(out)"] .u').last()).toHaveText(text);
+    await sideTab(panel, 'design').click();
+  };
   const line = design.getByRole('combobox', { name: 'new requirement' });
   await line.fill('V(out) = 0.9 V +- 60 %');
   await line.press('Enter');
@@ -113,7 +119,11 @@ test('a line states an exact limit with its ±', async ({ page }) => {
   const added = row('checks.2');
   await expect(added.locator('.margin')).toHaveText(/^[\d.]+\s% (above|below)$/);
   await expect(added.getByRole('img', { name: 'met', exact: true })).toBeVisible();
-  await pick(added.getByRole('button', { name: 'change V(out)' }), 'edit the line');
+  await inTopology('V ± 60 %');
+  await pick(
+    added.getByRole('button', { name: 'sign of V(out): equal, within ±' }),
+    'edit the line',
+  );
   const text = design.getByRole('combobox', { name: 'requirement on V(out)' });
   await expect(text).toHaveValue('V(out) = 900 mV ± 60 %');
   await text.fill('V(out) = 0');
@@ -121,6 +131,7 @@ test('a line states an exact limit with its ±', async ({ page }) => {
 
   // A percentage of 0 has no size.
   await expect(field('± of V(out)')).toBeDisabled();
+  await inTopology('V');
   await expect(added.locator('[data-instead] button')).toHaveText(['at least 0 V', 'at most 0 V']);
   await added.getByRole('button', { name: 'at least 0' }).click();
   await expect(added.getByRole('img', { name: 'met', exact: true })).toBeVisible();
