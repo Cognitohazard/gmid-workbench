@@ -81,17 +81,10 @@ import {
 import { withRanges, type OtherValues, type Solved, type Solving } from './solved';
 import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
+import type { MarginError } from './tableshift';
 import { problemAt } from './units';
 import type { Settings } from './settings';
-import type {
-  Cause,
-  Item,
-  ItemRef,
-  MarginError,
-  NodeBeyond,
-  TypedValue,
-  WithheldOn,
-} from './states';
+import type { Cause, Item, ItemRef, NodeBeyond, TypedValue, WithheldOn } from './states';
 import { transistorRef } from './states';
 import {
   DEVICE_NAMES,

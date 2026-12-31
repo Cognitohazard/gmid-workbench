@@ -88,7 +88,6 @@ import type {
   ItemRef,
   Law,
   LimitData,
-  MarginError,
   NotDeterminedData,
   NotReadData,
   BeyondData,
@@ -101,7 +100,6 @@ import type {
   NoSolutionData,
   NoSolutionRead,
   SampleStop,
-  TurnedDevice,
   SearchData,
   SearchEnd,
   SearchStep,
@@ -140,12 +138,13 @@ import type {
   ProofGap,
   ProofReason,
   TableErrorReason,
+  TurnedDevice,
 } from './proof';
 import type { StatementPlace } from './relations';
 import type { NoMeanings } from './meaning';
 import { isRatio } from './laws';
 import { MOST_POINTS } from './severalpoints';
-import type { ErrorSource, ReadBetween } from './tableshift';
+import type { ErrorSource, MarginError, ReadBetween } from './tableshift';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 

@@ -40,6 +40,12 @@ export interface TableError {
   readonly isWide?: true;
 }
 
+/** The table error of the margin of a requirement. */
+export interface MarginError extends TableError {
+  /** Where most of it comes from, on the first requirement that a borderline verdict names. */
+  readonly source?: ErrorSource;
+}
+
 /** The axis of a table that gives most of an error. */
 export interface MostShift {
   readonly axis: string;

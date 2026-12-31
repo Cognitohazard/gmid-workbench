@@ -22,7 +22,6 @@ import {
   pointerTo,
   withHeld,
   type Item,
-  type MarginError,
   type SeveralPointsData,
 } from './states';
 import {
@@ -34,7 +33,7 @@ import {
   type PointRun,
   type PointTableErrors,
 } from './tableerror';
-import type { TableError } from './tableshift';
+import type { MarginError, TableError } from './tableshift';
 import { PATH_SEP, type SheetResult } from './types';
 import { failedItems } from './verdict';
 

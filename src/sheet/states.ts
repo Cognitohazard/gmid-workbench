@@ -28,6 +28,7 @@ import type {
   Helps,
   ProofDirection,
   TableErrorReason,
+  TurnedDevice,
   UntriedReason,
 } from './proof';
 import type { NoRoom } from './ranges';
@@ -35,7 +36,7 @@ import type { InputEnd } from './supplies';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
 import type { NoMeanings } from './meaning';
-import type { ErrorSource, TableError } from './tableshift';
+import type { ErrorSource, MarginError, TableError } from './tableshift';
 import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
@@ -161,12 +162,6 @@ export interface NotReadData {
   /** Set where the finding came from validating the document before it was evaluated, rather
    *  than from the evaluation. */
   readonly stage?: 'validation';
-}
-
-/** A transistor whose current may flow against the way that the sheet draws it, between the nodes `flows`. */
-export interface TurnedDevice {
-  readonly device: string;
-  readonly flows?: AgainstPath;
 }
 
 /** Why the voltage `name` has no range, where two nodes leave it no room. */
@@ -880,12 +875,6 @@ export interface FailsData {
   readonly at?: HeldValue;
   /** The circuit that it is about, where that is not the full circuit (SearchData.circuit). */
   readonly circuit?: 'simplified';
-}
-
-/** The table error of the margin of a requirement. */
-export interface MarginError extends TableError {
-  /** Where most of it comes from, on the first requirement that a borderline verdict names. */
-  readonly source?: ErrorSource;
 }
 
 /** A transistor whose current has the other direction at an end of an operating range than at the design point. The

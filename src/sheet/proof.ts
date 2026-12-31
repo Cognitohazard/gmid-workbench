@@ -109,6 +109,12 @@ export type ProofDirection =
  *  transistor. */
 export type Helps = { readonly way: 'raise' | 'lower' } & ({ readonly node: string } | SetsGate);
 
+/** A transistor whose current may flow against the way that the sheet draws it, between the nodes `flows`. */
+export interface TurnedDevice {
+  readonly device: string;
+  readonly flows?: AgainstPath;
+}
+
 /** The current of one part at a node. */
 export interface FlowAt {
   readonly part: string;
