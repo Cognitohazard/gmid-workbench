@@ -333,6 +333,18 @@ describe('the checks of a least headroom', () => {
   const said = (file: FileSheet): string[] =>
     validateSheet(linesIn(file)).map((w) => `${w.severity} ${w.location}: ${w.message}`);
 
+  it('are one for each transistor that states it, also where two have one name', () => {
+    const [one, other] = [
+      { ...M1, headroom: least(0.05) },
+      { ...M2, headroom: least(0.02) },
+    ];
+    const doc = linesIn(stack({ transistors: [one, other] }));
+    const transistors = doc.transistors.map((t) => ({ ...t, name: 'M1' }));
+    const { checks } = evaluateSheet({ ...doc, transistors }, table);
+    const limits = checks.flatMap((c) => (c.id.startsWith('least headroom') ? [c.text] : []));
+    expect(limits).toEqual(['M1.headroom >= 0.05', 'M1.headroom >= 0.02']);
+  });
+
   it('find nothing in one that is written well', () => {
     expect(said(stack({ headroom: least('50m') }))).toEqual([]);
     expect(said(stack({ transistors: [{ ...M1, headroom: least('V_mid/5') }, M2] }))).toEqual([]);

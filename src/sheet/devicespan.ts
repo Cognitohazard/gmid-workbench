@@ -6,7 +6,7 @@ import { CONSTANTS, thermalScalars } from '../constants';
 import { derivedForm, metaScalars, tableHolds, widthInvariant, widthPower } from '../derive';
 import { parse, type ExprNode } from '../expr';
 import { givesWidth } from '../lookup';
-import { BASE_KEYS } from '../namespace';
+import { BASE_KEYS, columnRead } from '../namespace';
 import type { DeviceTable } from '../types';
 import { currentLimits, currentOver, readAs, waysOf } from './currentspan';
 import type { Limits } from './cut';
@@ -141,6 +141,8 @@ export interface Reading {
   readonly isClamped: boolean;
   /** A table was read over a range that is too wide for its slopes, or where nothing shows its error. */
   lacksSlope: boolean;
+  /** An expression is read beside the conditions. What none of them gives follows from the sheet or from a table then. */
+  readonly isBeside: boolean;
   /** The ranges that the error of the tables is taken over, where they are not its own. */
   readonly around?: Reading;
 }
@@ -249,6 +251,9 @@ interface ValuesOver {
   readonly value: (id: string, r: Reading) => Tilted;
   readonly ln: (id: string, r: Reading) => Tilted;
 }
+
+/** The quantities that are below zero where the current of a transistor is turned round. */
+const SIGNED: ReadonlySet<string> = new Set(['id', 'id_w']);
 
 /** Reads transistors over ranges of the values of a sheet. */
 export class DeviceSpans {
@@ -539,8 +544,13 @@ export class DeviceSpans {
     return { value: times([out[0], out[1]], [Math.exp(-by), Math.exp(by)]), slope: [] };
   }
 
-  /** A quantity of a transistor at its size. */
+  /** A quantity of a transistor at its size. Where its current is turned round, a quantity of one end, such as C_gd, is
+   *  that of the other end of its channel. */
   quantity(dev: Device, name: string, r: Reading): Tilted {
+    if (dev.either && !SIGNED.has(name))
+      return this.#bothWays(dev, r, (of, isTurned) =>
+        this.quantity(of, columnRead(name, isTurned), r),
+      );
     if (name === dev.by?.quantity) {
       const { curve, times, beside } = dev.by;
       const at = product(this.column(dev, curve, r), pointSpan(times) as Tilted);

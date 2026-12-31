@@ -9,7 +9,14 @@ import { levelPrefix } from './depends';
 import { flatCircuit, nodeWithoutLoad, type FlatCircuit, type FlatElement } from './flat';
 import { axesOf, axisDirection, signsOf } from './forms';
 import { namesAt } from './laws';
-import { coveredBy, isLine, leastHeadroomsOf, type LinedSheet, type TransistorLine } from './lines';
+import {
+  coveredBy,
+  isLine,
+  leastHeadroomsOf,
+  type HeadroomRequirement,
+  type LinedSheet,
+  type TransistorLine,
+} from './lines';
 import type { Said } from './relations';
 import { differenceText, sourceNodes, type SourceNodes } from './sources';
 import { rangeOf } from './span';
@@ -64,7 +71,11 @@ export type CheckedRequirement = Compared<CheckHead> &
     /** A transistor can't be narrower than the smallest width of its table. */
     | { readonly of: 'width' }
     /** One transistor that a least headroom covers. A block without its sheet has no `line`. */
-    | { readonly of: 'headroom'; readonly line?: TransistorLine }
+    | {
+        readonly of: 'headroom';
+        readonly least: HeadroomRequirement;
+        readonly line?: TransistorLine;
+      }
   );
 
 /** One end of the values that the designer or the supplies allow for a value that is found. A design that misses it is
@@ -231,7 +242,8 @@ const ofHeadrooms = ({ path, at }: CircuitLevel): CheckedRequirement[] =>
     return coveredBy(at as LinedSheet, least).map(({ device, line }): CheckedRequirement => {
       const inside = path + levelPrefix(device);
       return {
-        ...{ of: 'headroom', path, check: { id, kind, op, text, transistor: device }, line },
+        ...{ of: 'headroom', path, check: { id, kind, op, text, transistor: device } },
+        ...{ least, line },
         left: ofTransistor(inside, 'abs(vds) - vdsat', ['vds', 'vdsat']),
         right: { expr: min, at: path },
       };

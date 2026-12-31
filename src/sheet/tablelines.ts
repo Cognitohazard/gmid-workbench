@@ -66,6 +66,9 @@ function piecesOf({ values }: Volts, lo: number, hi: number): Pieces {
   return { from, count: to - from + 1, start: part(a, from), end: part(b, to) };
 }
 
+/** Whether a range lies in a table, partly in it, or past an end of it. */
+type Reach = 'inside' | 'partly' | 'outside';
+
 /** A column over the points of three axes, the last one fastest. */
 class Block {
   data = new Float64Array(0);
@@ -123,6 +126,8 @@ export class LengthTable {
   readonly #L: number;
   readonly #signs: Signs;
   readonly #isDiode: boolean;
+  /** The axes that count: with the gate at the drain, V_DS is V_GS. */
+  readonly #over: readonly number[];
   /** V_DS, V_SB and V_GS. */
   readonly axes: readonly [Volts, Volts, Volts];
   readonly #lines = new Map<string, FineLines>();
@@ -141,6 +146,7 @@ export class LengthTable {
     this.#L = L;
     this.#signs = signs;
     this.#isDiode = isDiode;
+    this.#over = isDiode ? [2, 1] : [0, 1, 2];
     const lines = this.#linesOf('id');
     const axis = (name: string) => lines.axes.find((a) => a.name === name);
     const vgs = voltsOf(axis('vgs'), signs.m);
@@ -326,18 +332,24 @@ export class LengthTable {
   }
 
   /** Whether some ranges lie outside the table, are inside it, or are partly inside. */
-  reach(v: Volts3): 'inside' | 'partly' | 'outside' {
-    let at: 'inside' | 'partly' = 'inside';
-    const isOver = this.#isDiode ? [2, 1] : [0, 1, 2];
-    for (const a of isOver) {
-      const { values, ends } = this.axes[a];
-      if (values.length === 1) continue;
-      const [least, most] = [ends.low - EDGE, ends.high + EDGE];
-      const [lo, hi] = [v[2 * a], v[2 * a + 1]];
-      if (hi < least || lo > most) return 'outside';
-      if (lo < least || hi > most) at = 'partly';
+  reach(v: Volts3): Reach {
+    let all: Reach = 'inside';
+    for (const a of this.#over) {
+      const at = this.#reachAlong(a, v);
+      if (at === 'outside') return at;
+      if (at === 'partly') all = at;
     }
-    return at;
+    return all;
+  }
+
+  /** The same for one of the voltages. */
+  #reachAlong(a: number, v: Volts3): Reach {
+    const { values, ends } = this.axes[a];
+    if (values.length === 1) return 'inside';
+    const [least, most] = [ends.low - EDGE, ends.high + EDGE];
+    const [lo, hi] = [v[2 * a], v[2 * a + 1]];
+    if (hi < least || lo > most) return 'outside';
+    return lo < least || hi > most ? 'partly' : 'inside';
   }
 
   /** What the table gives over the part of some ranges that it holds, or nothing where it holds none of it. The
@@ -358,12 +370,16 @@ export class LengthTable {
   }
 
   /** The same with each voltage past an end of the table at that end. So a range that is partly outside has slopes too.
-   *  They take in that nothing changes past the end. */
+   *  Along a voltage past an end, nothing changes. */
   clamped(name: string, v: Volts3, out: Sloping, isLog = false, hasSlopes = true): boolean {
     if (!this.#inside(name, v, out, isLog, hasSlopes)) return false;
     if (this.reach(v) !== 'inside')
-      for (let i = 2; i < 8; i += 2)
-        [out[i], out[i + 1]] = [Math.min(out[i], 0), Math.max(out[i + 1], 0)];
+      for (const a of this.#over) {
+        const [i, at] = [2 * a + 2, this.#reachAlong(a, v)];
+        if (at === 'outside') [out[i], out[i + 1]] = [0, 0];
+        else if (at === 'partly')
+          [out[i], out[i + 1]] = [Math.min(out[i], 0), Math.max(out[i + 1], 0)];
+      }
     return true;
   }
 

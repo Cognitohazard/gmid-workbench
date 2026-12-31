@@ -17,7 +17,7 @@ import { FINGERS, PER_WIDTH_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import { asStated, type Circuit } from './circuit';
 import type { Box, CutOptions, Problem, Sum, Terms } from './cut';
-import { ln, NotWritten, stop, VOLTAGES, type Device, type Reading } from './devicespan';
+import { ln, NoValue, NotWritten, stop, VOLTAGES, type Device, type Reading } from './devicespan';
 import { wireAt } from './flat';
 import { decomposeGraph, type Decomposition } from './graph';
 import {
@@ -40,7 +40,16 @@ import { axisDirection } from './forms';
 import { VOLTAGE_ROUNDING } from './checks';
 import { nodeId } from './voltages';
 import { relationsIn, type Relation, type Relations, type Said } from './relations';
-import { minus, pointSpan, product, sum, type Range, type Tilted } from './span';
+import {
+  minus,
+  NoSpan,
+  pointSpan,
+  product,
+  sum,
+  type Range,
+  type SpanReason,
+  type Tilted,
+} from './span';
 import {
   addLogs,
   hasOpaque,
@@ -50,6 +59,7 @@ import {
   Unknowns,
   type Known,
   type Logs,
+  type SaidAt,
 } from './unknowns';
 
 export interface Conditions {
@@ -62,6 +72,11 @@ export interface Conditions {
   readonly valueAt: (id: string, at: Float64Array) => number | undefined;
   /** The range of an unknown that the asked ones depend on, while each value lies in its range. */
   readonly rangeIn: (id: string, box: Pick<Box, 'low' | 'high'>) => Range;
+  /** The values to find where they have these numbers. Undefined where one of them has none. */
+  readonly placeOf: (numberOf: (id: string) => number | undefined) => Float64Array | undefined;
+  /** Reads expressions of the asked unknowns, and of what follows from these, at one place. Each has its slopes along
+   *  the values to find. */
+  readonly expressionsAt: (place: Float64Array) => (said: SaidAt) => Tilted | NoConditions;
   /** What some of the asked unknowns depend on. */
   readonly behind: (asked: Iterable<string>) => Behind;
   /** The problem with sums of unknowns that can't be below zero. One counts where the conditions read its unknowns. */
@@ -144,11 +159,15 @@ const TABLES = new WeakMap<Relations, readonly Relation[]>();
 /** Thrown with the id of a relation that the others already hold in it, or that is left out (Known.isPartial). */
 class SaysNothing extends Error {}
 
-/** Why values can't be found together, with the expression that can't be read over a range where it is one. */
+/** Why values can't be found together or an expression can't be read, with the expression where it is the reason. */
 export interface NoConditions {
   readonly why: string;
   readonly expr?: string;
 }
+const whyNot = ({ message: why, expr }: NotWritten): NoConditions => ({
+  why,
+  ...(expr === undefined ? {} : { expr }),
+});
 
 /** The unknown of the count that a value to find stands for: a node, for its voltage. */
 export function countedAs({ tree }: Circuit, param: string): string {
@@ -173,8 +192,7 @@ export function conditionsOf(
       return new Writer(circuit, asked, known, without).conditions();
     } catch (e) {
       if (e instanceof SaysNothing) without.add(e.message);
-      else if (e instanceof NotWritten)
-        return { why: e.message, ...(e.expr !== undefined ? { expr: e.expr } : {}) };
+      else if (e instanceof NotWritten) return whyNot(e);
       else throw e;
     }
 }
@@ -236,6 +254,8 @@ class Writer {
   }
 
   conditions(): Conditions {
+    // An open value has its place also where no condition reads it.
+    for (const id of this.known.opened ?? []) this.#unknowns.placeFor(id);
     const left = this.#withoutProducts(this.#withoutVoltages(this.#needed()));
     const open = this.#withoutGiven(left);
     const ids = this.#write(open);
@@ -257,9 +277,13 @@ class Writer {
           terms[term].limits(whole[0], whole[1], { low: 0, high: 0 });
       });
     this.#unknowns.isWritten = true;
-    const reads = sums.map((s) => [...new Set(s.terms.flatMap(({ term }) => terms[term].reads))]);
+    // No sum sets an open value. The open ones have the first places.
+    const isSet = (i: number): boolean => i >= (this.known.opened?.size ?? 0);
+    const reads = sums.map((s) =>
+      [...new Set(s.terms.flatMap(({ term }) => terms[term].reads))].filter(isSet),
+    );
     const { matching, components, under } = decomposeGraph({
-      unknowns: values.map((_, i) => `${i}`),
+      unknowns: values.map((_, i) => `${i}`).filter((_, i) => isSet(i)),
       relations: reads.map((of, i) => ({ id: `${i}`, reads: of.map(String) })),
     });
     const groups = aroundGroups(sums.map((sum) => sum.terms));
@@ -292,12 +316,38 @@ class Writer {
       },
       rangeIn: (id, { low, high }) =>
         this.#unknowns.read(id, this.#unknowns.reading(low, high)).value,
+      placeOf: (numberOf) => this.#unknowns.placeOf(numberOf),
+      expressionsAt: (place) => this.#expressionsAt(place),
       behind: (asked) => this.#behindAll(asked),
       withNotBelow: (forms) => {
         const more = forms.flatMap((form) => this.#notBelow(form));
         const all = problem();
         return { ...all, sums: [...all.sums, ...more] };
       },
+    };
+  }
+
+  /** Two expressions that read one unknown read it once. */
+  #expressionsAt(place: Float64Array): (said: SaidAt) => Tilted | NoConditions {
+    let at = this.#unknowns.readingBeside(place);
+    return (said) => {
+      const not = (why: string): NoConditions => ({ why: `${said.expr} ${why}`, expr: said.expr });
+      try {
+        const all = this.#unknowns.expression(said, at);
+        if (at.lacksSlope) {
+          // The next expression can read other tables.
+          at = this.#unknowns.readingBeside(place);
+          return not('reads a table where it has no slope');
+        }
+        const isKnown = [...all.value, ...all.slope].every(Number.isFinite);
+        return isKnown ? all : not('can jump there');
+      } catch (e) {
+        if (e instanceof NotWritten) return whyNot(e);
+        if (e instanceof NoSpan && (e.reason as SpanReason).kind === 'no-rule')
+          return not('has no slope');
+        if (e instanceof NoValue || e instanceof NoSpan) return not('has no value there');
+        throw e;
+      }
     };
   }
 
@@ -495,7 +545,8 @@ class Writer {
     }
     for (const id of needed)
       if (!this.#free.has(id)) this.#by.set(id, byId.get(matching.get(id)!)!.r);
-    return [...this.#by.values()];
+    // The caller sets an open value, so its own statement is no condition.
+    return [...this.#by.values()].filter(({ id }) => !this.known.opened?.has(id));
   }
 
   /** The relations that say something of the asked values and of those that they depend on (Known.isPartial). One that

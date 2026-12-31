@@ -221,3 +221,22 @@ export function damage(sheet: FileSheet, next: () => number): void {
       });
   }
 }
+
+/** A sheet file with the entries of each of its lists in the reverse order, and those of its blocks. */
+export const reversed = (file: FileSheet): FileSheet => ({
+  ...Object.fromEntries(
+    Object.entries(file).map(([key, entries]) => [
+      key,
+      Array.isArray(entries)
+        ? [...entries].reverse()
+        : key === 'imposed' || key === 'required'
+          ? Object.fromEntries(Object.entries(entries as object).reverse())
+          : entries,
+    ]),
+  ),
+  ...(file.sheets
+    ? { sheets: file.sheets.map((copy) => ({ ...copy, sheet: reversed(copy.sheet) })) }
+    : {}),
+  formatVersion: file.formatVersion,
+  title: file.title,
+});
