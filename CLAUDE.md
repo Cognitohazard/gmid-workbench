@@ -122,7 +122,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
   This order holds for typed inputs, for a search that finds a design from its targets, and for a proof. KCL holds at every design that the engine tries. A trial voltage inside a search is not yet a design.
 
-  Sometimes the circuit needs a current or a width earlier, for example at a corner with fixed sizes, or where a resistor carries a direct current. The voltages must then come from the one common search, which finds values that depend on one another together. Do not add a second way to find node voltages beside it.
+  Sometimes the circuit needs a current or a width earlier, for example at a corner with fixed sizes, or where a resistor carries a direct current. The voltages must then come from the one common search, which finds values that depend on one another together. Do not add a second way to find node voltages beside it. After a small change of a solved design, the engine can follow the known voltages along their slopes. Where that fails, the common search runs again.
 
   The calculation from typed inputs has this order today. The search and the proof from the targets are not built yet, and the Picker still varies gm/ID and currents.
 
