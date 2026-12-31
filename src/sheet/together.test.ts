@@ -10,7 +10,7 @@ import { fixTable } from '../series';
 import { lineText, verdictReason } from './describe';
 import { evaluateSheet } from './eval';
 import { runSheet } from './index';
-import { linesOfFile } from './file/file.fixtures';
+import { linesOfFile, reversed } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { linesWithLibrary, table, wholeFile } from './library.fixtures';
 import type { FileParam, FileSheet, FileTransistor } from './file';
@@ -717,8 +717,46 @@ describe('one voltage without a value', () => {
   };
 
   it.each([1.2, 1.8])('rests on the regions with a table up to %d V', (max) => {
-    const why = 'Where every transistor is in its region, no V(tail) fits.';
+    const why = 'M1 is out of saturation at every V(tail) that meets M1.id = M2.id.';
     expect(read(max)).toEqual(['non-compliant', why]);
+  });
+
+  it('names the same transistor with other names and with the parts in another order', () => {
+    const named = JSON.stringify(pairWithLowInput()).replace(
+      /M(\d)/g,
+      (_, k) => `X${4 - Number(k)}`,
+    );
+    const file = { formatVersion: 3, title: 't', ...(JSON.parse(named) as Partial<FileSheet>) };
+    const { verdict, items } = verdictOf(reversed(file as FileSheet), 1.2);
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([
+      'X3 is out of saturation at every V(tail) that meets X3.id = X2.id.',
+    ]);
+  });
+
+  it.each([
+    [['M1'], '(M1.vgs - 1.9)*1'],
+    [['M2'], '(M2.vgs - 1.9)*1'],
+    // M1 is out of saturation at one of the two voltages, and M2 at the other one.
+    [[], '(M1.vgs - 1.9)*(M2.vgs - 1.9)'],
+  ])('names %j where the sheet requires %s = 0', (names, left) => {
+    const own = { L: 5e-7, W: 1e-5 };
+    const { verdict, items } = verdictOf(
+      {
+        imposed: { vdd: 0.9, up: 'find', low: 'find' },
+        required: { [left]: 0 },
+        transistors: [
+          { ...wired('M1', 'n', 'vdd up out gnd'), ...own, id: 2e-5 },
+          { ...wired('M2', 'p', 'gnd low out vdd'), ...own },
+        ],
+      },
+      1.2,
+    );
+    expect(verdict!.verdict).toBe('non-compliant');
+    const [said] = verdictReason(verdict!, items).map(lineText);
+    const [name] = names;
+    expect(said).toContain(
+      name ? `${name} is out of saturation` : 'Where every transistor is in its region',
+    );
   });
 
   it('can have one where a gate is past the end of its table', () => {

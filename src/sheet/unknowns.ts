@@ -836,8 +836,13 @@ export class Unknowns {
 
   /** Its limits with each value to find at one place. */
   densityAt(dev: Device, at: Float64Array): Range {
+    return this.limitsAt(this.density(dev), at);
+  }
+
+  /** The limits of a term with each value to find at one place. */
+  limitsAt(term: number, at: Float64Array): Range {
     const out = { low: 0, high: 0 };
-    this.terms[this.density(dev)].limits(at, at, out);
+    this.terms[term].limits(at, at, out);
     return [out.low, out.high];
   }
 

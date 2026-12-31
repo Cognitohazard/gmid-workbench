@@ -26,6 +26,7 @@ import type {
   ClosestBalance,
   FlowAt,
   Helps,
+  InRegions,
   ProofDirection,
   SearchedWidths,
   TableErrorReason,
@@ -558,21 +559,13 @@ export const isInLimit = ({
 }: Pick<NoSolutionData, 'range' | 'direction'>): boolean =>
   !!direction?.shown && !!range.wiring?.limit;
 
-/** Whether a proof leaves out voltages where a transistor would only be outside its region. The circuit can have an
- *  operating point there. The last thousandth of a range is no such part: the transistor has no V_DS there. */
-export const isInRegions = ({
-  searched,
-  range,
+/** What a proof leaves out because a transistor would only be outside its region. The circuit can have an operating point
+ *  there. */
+export const inRegionsOf = ({
   direction,
-}: Pick<NoSolutionData, 'searched' | 'range' | 'direction'>): boolean => {
-  if (!direction?.shown) return false;
-  const { inRegions, outside } = direction;
-  const [from, to] = range.wiring?.range ?? searched;
-  if (outside?.length) return outside.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from));
-  return !!inRegions;
-};
-/** The part of a range that reads as its end. */
-export const ALMOST_NONE = 1e-3;
+}: {
+  readonly direction?: ProofDirection;
+}): InRegions | undefined => (direction?.shown ? direction.inRegions : undefined);
 
 /** Node voltages of a circuit with fixed sizes that depend on one another, and for which no values together satisfy
  *  Kirchhoff's current law. Every value in `range` was tried. */

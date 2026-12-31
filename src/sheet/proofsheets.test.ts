@@ -12,7 +12,7 @@ import { readSheet } from './file';
 import { ota } from './file/circuits.fixtures';
 import { runSheet, withParams } from './index';
 import { sheet, table } from './library.fixtures';
-import type { Item, SearchData } from './states';
+import { inRegionsOf, type Item, type SearchData } from './states';
 import type { SheetResult } from './types';
 
 /** The five-transistor OTA with a resistor as its tail and typed voltages, so the resistor gives the current
@@ -32,11 +32,14 @@ const withResistor = (id: number): SheetResult => {
   return evaluateSheet(readSheet(file).lines!, table, undefined, { rangePoint: 'none' });
 };
 
+/** A library sheet with some other values. */
+const withValues = (path: string, values: Record<string, number>): SheetResult =>
+  evaluateSheet(withParams(sheet(`${path}.json`), values), table, undefined, {
+    rangePoint: 'none',
+  });
+
 /** A library sheet at a supply voltage. */
-const atSupply = (path: string, vdd: number): SheetResult => {
-  const doc = withParams(sheet(`${path}.json`), { VDD: vdd });
-  return evaluateSheet(doc, table, undefined, { rangePoint: 'none' });
-};
+const atSupply = (path: string, vdd: number): SheetResult => withValues(path, { VDD: vdd });
 
 /** The five-transistor OTA with its input close to the supply, on the realistic device. */
 const nearSupply = (): SheetResult => {
@@ -102,22 +105,31 @@ it.each<[string, () => SheetResult]>([
   expect(run().verdict?.verdict).toBe('no-operating-point');
 });
 
-it.each<[string, readonly string[], () => SheetResult]>([
-  [
-    'a telescopic OTA',
-    ['in', 'casc_p', 'casc_nr'],
-    () => atSupply('otas/telescopic-cascode-ota', 1.2),
-  ],
+/** A library sheet with one value that leaves no node voltage with every transistor in its region. */
+const outOfRegion = (path: string, name: string, value: number, devices: readonly string[]) =>
+  [`${path} at ${name} = ${value} V`, devices, () => withValues(path, { [name]: value })] as const;
+
+it.each<readonly [string, readonly string[], () => SheetResult]>([
+  outOfRegion('otas/telescopic-cascode-ota', 'VDD', 1.2, ['casc_p']),
+  outOfRegion('otas/telescopic-cascode-ota', 'CM_dc', 1.21, ['in', 'inr']),
+  outOfRegion('otas/gain-boosted-cascode-ota', 'CM_dc', 1.52, ['in', 'inr']),
+  outOfRegion('otas/five-transistor-ota', 'V_out_dc', 0.45, ['in']),
+  outOfRegion('otas/five-transistor-ota', 'VDD', 0.9, ['inr', 'ld']),
+  outOfRegion('otas/differential-pair-tail', 'V_out_dc', 0.45, ['in', 'in_b']),
+  outOfRegion('otas/degenerated-differential-pair', 'CM_dc', 0.575, ['tail']),
+  outOfRegion('otas/folded-cascode-ota', 'V_out_dc', 1.44, ['pcasc']),
+  outOfRegion('mirrors-bias/cascode-current-mirror', 'V_out', 0.55, ['out_casc']),
+  outOfRegion('mirrors-bias/wide-swing-cascode-mirror', '__V___0028out___0029', 0.3, ['out_casc']),
   ['a typed current above its part', ['M4'], () => withResistor(6)],
-])('needs the stated regions for %s', (_, devices, run) => {
+])('names the transistors that are out of their region: %s', (_, devices, run) => {
   const { verdict, items } = run();
   expect(verdict?.verdict).toBe('non-compliant');
   const stopped = items!.find((i) => i.kind === 'search' && i.status === 'failed') as Extract<
     Item,
     { status: 'failed' }
   >;
-  const { direction } = (stopped.cause as { data: SearchData }).data;
-  expect(direction?.shown && direction.outside?.map(({ device }) => device)).toEqual(devices);
+  const { data } = stopped.cause as { data: SearchData };
+  expect(inRegionsOf(data)?.outside.map(({ device }) => device)).toEqual(devices);
 });
 
 describe('a balance that is closest to zero between the ends of its range', () => {

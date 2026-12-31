@@ -62,7 +62,7 @@ import type { InLimit, PastInput } from './foundinputs';
 import { Report, stoppedBy, type Failed, type Untried, unknownBlock } from './report';
 import { valueText, type Solving } from './solved';
 import { type Origin, undeterminedBy, type StructureGates } from './gate';
-import type { LeftOut, PastEnd, ProofDirection, TableErrorReason, UntriedReason } from './proof';
+import type { PastEnd, ProofDirection, TableErrorReason, UntriedReason } from './proof';
 import {
   noSolutionCause,
   type Cause,
@@ -147,7 +147,7 @@ import {
   steppedWith,
   trialOf,
 } from './solvecontext';
-import { findFromSizes, findGroup, missedRegionsIn, type Steps } from './fromsizes';
+import { findFromSizes, findGroup, type Steps } from './fromsizes';
 import { isNoneInLimit } from './together';
 
 /** Whether a run takes `name` at a given value (Run.imposed). */
@@ -431,9 +431,8 @@ function proofOf(
   if (earlier !== undefined) return { shown: false, reason: { kind: 'earlier', name: earlier } };
   if (!direction) return { shown: false, reason: { kind: 'circuit' } };
   if (direction.shown) {
-    const outside = direction.inRegions ? leftOutOf(ctx, u, none.near ?? []) : [];
-    const left = { ...(outside.length ? { outside } : {}), ...(widths ? { widths } : {}) };
-    return aboutFull(ctx, { ...direction, ...seenOver(ctx, u, data), ...left, ...bySource });
+    const searched = widths ? { widths } : {};
+    return aboutFull(ctx, { ...direction, ...seenOver(ctx, u, data), ...searched, ...bySource });
   }
   const { reason } = direction;
   return { shown: false, reason: { ...reason, ...closestMiss(ctx, u, data, none), ...bySource } };
@@ -516,36 +515,6 @@ function pastEnd(cause: Cause): PastEnd | undefined {
   if (axis !== 'vgs' && axis !== 'vsb') return undefined;
   const isBelow = asked < held[0];
   return { device, axis, end: held[isBelow ? 0 : 1], side: isBelow ? 'below' : 'above' };
-}
-
-/** The parts of the range of `u` in which a transistor is outside its region, around some voltages at which the relation
- *  can hold. */
-function leftOutOf(ctx: SolveContext, u: Unknown, near: readonly number[]): LeftOut[] {
-  const { lo, hi } = ctx.searchedEnds.get(u.id) as SearchedEnds;
-  const { probe, tol } = searcher(ctx, u, []);
-  const missedAt = (x: number): readonly RegionMiss[] => {
-    const p = probe(x);
-    return p ? missedRegionsIn(p.pass) : [];
-  };
-  const out = new Map<string, LeftOut>();
-  for (const x of near)
-    for (const { device, region } of missedAt(x)) {
-      const isOut = (at: number): boolean => missedAt(at).some((m) => m.device === device);
-      const known = out.get(device)?.at;
-      if (known && known[0] <= x && known[1] >= x) continue;
-      const [from, to] = [lo.x, hi.x].map((end) => {
-        if (isOut(end)) return end;
-        let [inside, outside] = [end, x];
-        while (Math.abs(inside - outside) > tol(x)) {
-          const middle = (inside + outside) / 2;
-          if (isOut(middle)) outside = middle;
-          else inside = middle;
-        }
-        return outside;
-      });
-      out.set(device, { device, region, at: [from, to], conducts: to - from });
-    }
-  return [...out.values()];
 }
 
 /** How far the relation of `u` misses where it comes closest, or at the closest of the voltages where the error of the
