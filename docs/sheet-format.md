@@ -951,10 +951,13 @@ The tool searches the limit first, and then as far as the tables go. So it also 
 | What the tool found | Verdict |
 |---|---|
 | The voltage lies outside the limit, and no voltage inside fits. | `non-compliant` |
-| The same, and the voltage misses the limit by less than the [table error](#table-error). | `borderline` |
-| The voltage lies outside, and only the table error allows one inside. | `borderline` |
+| The same, but with the [table error](#table-error), the sizes that were found can have a voltage inside. | `borderline` |
 | The voltage lies outside, and the tool can't rule out one inside. | `undetermined` |
 | No voltage is found, and it is proved that none inside the limit fits. | `non-compliant` |
+
+The table error counts for the sizes that the sheet shows, because it can't change a transistor that you build. For example, a transistor with a gm/ID of 15 gets a W of 8.13 µm and needs 0.714 V. The limit is 0.708 V, and the table error is 4.1 mV. A W of 8.97 µm meets the limit, but that is another design, so the verdict is `non-compliant`. It is the same whether the sheet leaves W out or has it as a value to find.
+
+If you type a W beside a quantity such as gm/gds, the same sizes can meet that quantity at two gate voltages. The error can then allow a voltage inside the limit that is far from the one that was found. The verdict is `borderline` there too.
 
 An input can follow from another value that the tool finds, such as V_GS + V(x) for the gate of a cascode. If V(x) can have a second solution, the gate can have a second voltage too. The verdict is then undetermined, unless the tool calculated the sheet at each solution or shows that no gate voltage inside the limit fits. If you type a range for V(x), only the solutions inside that range count.
 

@@ -19,6 +19,7 @@ import type {
   MissingEnd,
   AgainstPath,
   CurrentPath,
+  Limits,
 } from './types';
 import type { OutsideTableData, SetOutside } from './outsidetable';
 import type {
@@ -648,9 +649,13 @@ export interface SeveralPointsData extends PointsStanding {
 /** The voltage of an input outside its limit [V], with what gives it. */
 export interface PastLimit extends Pick<OutsideRangeData, 'law'> {
   readonly volts: number;
-  readonly limit: { readonly min?: number; readonly max?: number };
-  /** The tables hold no voltage inside, and their error allows one. */
-  readonly isNear?: true;
+  readonly limit: Limits;
+  /** The tables hold no voltage inside, and their error allows this one [V]: what the design then misses, by less than
+   *  the error. */
+  readonly near?: { readonly volts: number } & Pick<
+    FailsData,
+    'text' | 'rhs' | 'margin' | 'tableError'
+  >;
 }
 
 /** Several operating points of which one is a near one. */
@@ -773,6 +778,8 @@ export interface OutsideRangeData {
   readonly limit: number;
   /** The node that gives the limit of an input, a supply or ground. Absent where the designer typed the limit. */
   readonly supply?: string;
+  /** Each end of the limit of an input that is stated. Absent for any other value. */
+  readonly within?: Limits;
   /** The range from this limit to the end of the tables, where no other value was found. Absent where the other end of
    *  the range is stated too. */
   readonly searched?: readonly [number, number];
@@ -1355,7 +1362,7 @@ export function isWithinTableError(c: Cause): boolean {
   if (c.kind === 'fails') return isBelowError(c.data.margin, c.data.tableError);
   if (isFoundOutside(c)) return isBelowError(c.data.value - c.data.limit, c.data.tableError);
   if (c.kind === 'impossible') return c.data.why === 'wiring' && !!c.data.tableError;
-  if (c.kind === 'several-points') return !!c.data.near || !!c.data.pastLimit?.isNear;
+  if (c.kind === 'several-points') return !!c.data.near || !!c.data.pastLimit?.near;
   const reason = openBy(c);
   return !!reason && !reason.gap && !setOf(c);
 }

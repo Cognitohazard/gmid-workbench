@@ -2026,8 +2026,8 @@ export function noPointLine(v: Verdict): Line | undefined {
     return t`the ${turnRound(turns)}`;
   const several = causes.find((c) => c.kind === 'several-points');
   if (several?.data.pastLimit) {
-    const { limit, isNear } = several.data.pastLimit;
-    return t`no ${unknownName(several.data.members[0])} found ${limitRange(limit)}${isNear ? ALLOWS_ONE : []}`;
+    const { limit, near } = several.data.pastLimit;
+    return t`no ${unknownName(several.data.members[0])} found ${limitRange(limit)}${near ? ALLOWS_ONE : []}`;
   }
   if (several) return several.data.near ? undefined : severalPointsClause(several.data);
   const [only, ...more] = causes;
@@ -2251,10 +2251,16 @@ export const nearPointText = ({ near, members }: WithNearPoint): Line =>
 const severalPointsText = (d: SeveralPointsData): Line[] => {
   const { onlyAt, members, near, pastLimit: past } = d;
   if (past) {
-    const at = t`At ${unknownName(members[0])} = ${apartText(past.volts, (past.limit.max ?? past.limit.min)!, 'V')}`;
-    return past.law?.kind === 'line'
-      ? [t`${at}, the circuit gives ${lawLine(past.law)}.`]
-      : [t`${at}, the circuit has a solution.`];
+    const input = unknownName(members[0]);
+    const at = t`At ${input} = ${apartText(past.volts, (past.limit.max ?? past.limit.min)!, 'V')}`;
+    const own =
+      past.law?.kind === 'line'
+        ? t`${at}, the circuit gives ${lawLine(past.law)}.`
+        : t`${at}, the circuit has a solution.`;
+    if (!past.near) return [own];
+    const { volts, margin, rhs, tableError } = past.near;
+    const texts = withinTexts({ margin, limit: rhs, error: tableError! });
+    return [own, missLine(texts.margin, texts.error, t`${input} = ${quantityText(volts, 'V')}`)];
   }
   if (near)
     return [
