@@ -16,7 +16,7 @@ import { lackingAxis, type LimitsBy } from './currentspan';
 import { isSomeLeft, solutionsOf } from './cut';
 import { VOLTAGES } from './devicespan';
 import { decomposeGraph } from './graph';
-import { add, atomPoly, constantOf, constPoly, scale, type Poly } from './linear';
+import { add, atomPoly, constantOf, constPoly, normalizeSrc, scale, type Poly } from './linear';
 import type { LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import {
@@ -28,7 +28,8 @@ import {
   type Relation,
   type StatementPlace,
 } from './relations';
-import { sourceNodes, sourceRange } from './sources';
+import { acrossSource } from './requirements';
+import { sourceRange } from './sources';
 import { inputLimits } from './supplies';
 import type { InputEnd, OpenLoop } from './states';
 import { GROUND, joinProvide, nodesOn, PATH_SEP, withDots } from './types';
@@ -246,10 +247,14 @@ function statedIn(circuit: Circuit): StatedCircuit {
   /** The voltages across the current sources that say something of some nodes. */
   const overSources = (asked: ReadonlySet<string>): readonly Poly[] =>
     flat.elements.flatMap((e) => {
-      const nodes = e.element.kind === 'I' && sourceNodes(flat, e, currentOf(e), voltageOf);
+      const across = acrossSource(flat, e, { currentOf, numberOf });
+      if (!across) return [];
+      const { nodes, left } = across;
       const isAbout = (w: string): boolean =>
         voltageOf(w) === undefined || (asked.has(w) && !sources.has(w));
-      return nodes && nodes.some(isAbout) ? [add(voltOf(nodes[0]), voltOf(nodes[1]), -1)] : [];
+      return nodes.some(isAbout)
+        ? [normalizeSrc(left.expr, (name) => atomPoly(left.binds[name]))]
+        : [];
     });
   const conditions = new Map<string, Conditions | NoConditions>();
   /** The conditions on the voltages of some nodes. */
