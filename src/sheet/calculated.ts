@@ -43,6 +43,7 @@ import {
   PATH_SEP,
   PROVIDE_SEP,
   isMadeName,
+  sizedFrom,
   splitProvide,
   voltsOf,
   type CalculatedBy,
@@ -453,7 +454,10 @@ function readOf(
   const first = by.pair ?? (isNamed ? [by.quantity] : (by.ratio ?? []));
   const isDiode = line!.diode === true;
   const isScaled = !widthInvariant(name) && namespaceUnit(name) !== undefined;
-  const place = [...first, 'L', ...(isDiode ? [] : ['vds']), 'vsb', ...(isScaled ? ['W'] : [])];
+  // A width that the table gives follows from the other quantity of the two that set the transistor.
+  const others = sizedFrom(states.keys()).filter((q) => !first.some((k) => k === q));
+  const scale = name === 'W' ? others : isScaled ? ['W'] : [];
+  const place = [...first, 'L', ...(isDiode ? [] : ['vds']), 'vsb', ...scale];
   const at = Object.fromEntries(
     place.flatMap((k) => (values[k] === undefined ? [] : [[k, values[k]]])),
   );

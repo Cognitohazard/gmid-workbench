@@ -499,8 +499,13 @@ class Writer {
       });
     }
     for (const row of rows) this.#addDensities(row);
-    for (const id of this.#free)
-      if (this.#unknowns.places.has(id)) return stop(`nothing gives ${this.asked[0]}`);
+    // The count takes a current as free where nothing gives it. That is wrong where it follows from the voltages, and
+    // then no condition can be left for an asked value.
+    if (
+      [...this.#free].some((id) => this.#unknowns.places.has(id)) ||
+      (this.#free.size && this.asked.some((id) => !this.#unknowns.isGiven(id)))
+    )
+      return stop(`nothing gives ${this.asked[0]}`);
     return [...others, ...rows].map(({ id }) => id);
   }
 

@@ -288,6 +288,22 @@ describe('a switch sized by its on-resistance', () => {
     expectNear(pointOf(tied, 'M2').W, 3 * pointOf(tied, 'M1').W, 1e-9);
   });
 
+  it('has a verdict in two transmission gates in series that carry a current', () => {
+    const gate = (n: string, p: string, from: string, to: string): FileTransistor[] => [
+      sw(n, 'n', `${from} ck ${to} gnd`, open),
+      sw(p, 'p', `${to} ckb ${from} vdd`, { W: `3*${n}.W` }),
+    ];
+    const res = run(
+      circuit(
+        { in: 0.9, ck: VDD, ckb: 0, vdd: VDD },
+        [...gate('M1', 'M2', 'in', 'x'), ...gate('M3', 'M4', 'x', 'out')],
+        loaded(1e-6),
+      ),
+    );
+    expect(verdictOf(res)).toBe('undetermined');
+    expect(reasonOf(res)[0]).toContain('V(x)');
+  });
+
   it.each(NONE_TO_1UA)('gets it in series with another one, with a load of %s A', (current) => {
     const both = [
       sw('M1', 'n', 'in ck x gnd', open),
