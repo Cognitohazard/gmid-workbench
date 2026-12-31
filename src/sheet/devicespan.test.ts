@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { thermalScalars } from '../constants';
 import { generateDemoDevice } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
-import { makeGrid, numbersOf } from '../grid';
-import { columnOf } from '../read';
 import type { DeviceTable } from '../types';
 import { readAs } from './currentspan';
 import { deviceOf, DeviceSpans, placingCurve, type Reading } from './devicespan';
@@ -11,7 +9,7 @@ import { numbersFrom } from './file/file.fixtures';
 import type { TransistorLine } from './lines';
 import type { Range } from './span';
 import { lengthTable, sloping, type Volts3 } from './tablelines';
-import { cutTable } from './tables.fixtures';
+import { cutTable, withLeakage } from './tables.fixtures';
 
 describe('placingCurve', () => {
   const table = generateDemoDevice();
@@ -144,21 +142,6 @@ describe('what a proof takes a table to say past its ends', () => {
     expect(NAMES.filter((x) => closed.has(x)).join(' ')).toBe(limited);
   });
 
-  /** A table with a current at every V_DS beside that of the channel, at 0 V too. It is `least` at a V_GS of
-   *  0 V, and it grows by e^(gmId·V_GS). */
-  const withLeakage = (t: DeviceTable, least: number, gmId = 0): DeviceTable => {
-    const { axes, quantities } = t.grid;
-    const vgs = columnOf(t.grid, 'vgs')!;
-    const added = Array.from(vgs, (v) => least * Math.exp(gmId * v));
-    const of: Record<string, (i: number) => number> = {
-      id: (i) => added[i],
-      gm: (i) => gmId * added[i],
-    };
-    const columns = [...quantities].map(
-      ([q, y]) => [q, of[q] ? numbersOf(y).map((x, i) => x + of[q](i)) : y] as const,
-    );
-    return { ...t, grid: makeGrid([...axes], new Map(columns)) };
-  };
   it.each([
     ['a junction', 1e-9, 0],
     ['a junction with much current', 1e-6, 0],

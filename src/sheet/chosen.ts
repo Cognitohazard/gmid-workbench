@@ -221,7 +221,7 @@ function besideUntried(
   const isLeft = !of.untried.isOfSizes && !misses.length && leaves(res);
   if (!missed.size && !isLeft) return { res, solution };
   const everywhere = missed.size
-    ? missedIn(of.resultOf(of.first.withoutUntried()))
+    ? missedIn(of.resultOf(of.first.withoutUntried(of.untried)))
     : new Set<string>();
   const open = new Set([...missed].filter((key) => !everywhere.has(key)));
   if (!open.size && !isLeft) return { res, solution };
