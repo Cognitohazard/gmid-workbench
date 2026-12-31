@@ -110,6 +110,8 @@ export interface ConditionDevice {
   readonly voltsAt: (at: Float64Array) => readonly [vds: number, vsb: number, vgs: number];
   /** The limits of its current for each metre of width there. The table gives one number where it holds the voltages. */
   readonly densityAt: (at: Float64Array) => Range;
+  /** The limits of its V_DSAT with the values in some ranges. */
+  readonly vdsatIn: (box: Box) => Range;
 }
 
 /** A node voltage is narrow at 20 µV, and a W or a current at the same part of its logarithm. A search stops at a number
@@ -328,6 +330,7 @@ class Writer {
           return [(v[0] + v[1]) / 2, (v[2] + v[3]) / 2, (v[4] + v[5]) / 2];
         },
         densityAt: (at) => this.#unknowns.densityAt(dev, at),
+        vdsatIn: (box) => this.#unknowns.limitsIn(this.#vdsat(dev), box),
       })),
       valueAt: (id, at) => {
         if (!this.#unknowns.isGiven(this.#unknowns.ofHalf(id).id)) return undefined;
@@ -438,12 +441,16 @@ class Writer {
   /** That a transistor is in its region: its V_DS is not below its V_DSAT in saturation, and not above it in triode. */
   #inRegion(dev: Device, region: Region): Sum {
     const way = region === 'triode' ? -1 : 1;
-    const ids = this.#unknowns.readsOf(dev.volts);
-    const vdsat = this.#unknowns.general(`vdsat ${this.#unknowns.asRead(dev)}`, ids, (r) =>
+    const vds = this.#unknowns.polyTerms(dev.volts[0]).map((t) => ({ ...t, times: way * t.times }));
+    const terms = [...vds, { term: this.#vdsat(dev), times: -way }, this.#above(VOLTAGE_ROUNDING)];
+    return { terms };
+  }
+
+  #vdsat(dev: Device): number {
+    const key = `vdsat ${this.#unknowns.asRead(dev)}`;
+    return this.#unknowns.general(key, this.#unknowns.readsOf(dev.volts), (r) =>
       this.#unknowns.spans.column(dev, 'vdsat', r),
     );
-    const vds = this.#unknowns.polyTerms(dev.volts[0]).map((t) => ({ ...t, times: way * t.times }));
-    return { terms: [...vds, { term: vdsat, times: -way }, this.#above(VOLTAGE_ROUNDING)] };
   }
 
   #behindAll(asked: Iterable<string>): Behind {

@@ -10,10 +10,11 @@ import { fixTable } from '../series';
 import { lineText, verdictReason } from './describe';
 import { evaluateSheet } from './eval';
 import { runSheet } from './index';
-import { linesOfFile } from './file/file.fixtures';
+import { linesOfFile, reversed } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { linesWithLibrary, table, wholeFile } from './library.fixtures';
 import type { FileParam, FileSheet, FileTransistor } from './file';
+import { inRegionsOf, type SearchData } from './states';
 import type { SheetResult } from './types';
 
 const run = (sheet: Partial<FileSheet>): SheetResult =>
@@ -702,6 +703,41 @@ const pairWithLowInput = (region?: 'none'): Partial<FileSheet> => {
   };
 };
 
+describe('a transistor that is out of saturation with almost no current', () => {
+  // Below its first V_DS, this table has no numbers, and the proof takes in what they can be.
+  const late = generateEkvDevice({
+    lengths: [5e-7],
+    vds: { min: 0.05, max: 1.8, step: 0.05 },
+    vsb: { min: 0, max: 0.9, step: 0.3 },
+  });
+  const outAt = (source: string, below: FileTransistor[]) => {
+    const { items } = evaluateSheet(
+      linesOfFile({
+        ...{ formatVersion: 3, title: 't', imposed: { vdd: 1.8, in: 1.5 } },
+        transistors: [{ ...wired('M1', 'n', `out in ${source} gnd`), L: 5e-7, W: 1e-5 }, ...below],
+        elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 1e-9 }],
+      }),
+      late,
+    );
+    return items!.flatMap((i) => {
+      const { data } = i.status === 'failed' ? (i.cause as { data: SearchData }) : {};
+      return (data?.direction && inRegionsOf(data)) || [];
+    });
+  };
+
+  it('has a V_DS of 0 V in the reason, with its V_DSAT', () => {
+    const diode = { ...wired('M2', 'n', 's s gnd gnd'), L: 5e-7, W: 1e-6, region: 'none' as const };
+    const M1 = { device: 'M1', region: 'saturation', vds: 0 };
+    expect(outAt('s', [diode])).toEqual([
+      { at: expect.closeTo(0.169, 3), outside: [{ ...M1, vdsat: expect.closeTo(0.735, 2) }] },
+    ]);
+    // Node out is then as close to ground as the V_DS is to zero.
+    expect(outAt('gnd', [])).toEqual([
+      { at: 0, outside: [{ ...M1, vdsat: expect.closeTo(0.904, 2) }] },
+    ]);
+  });
+});
+
 describe('one voltage without a value', () => {
   const upTo = (max: number) =>
     generateDemoDevice({
@@ -717,8 +753,46 @@ describe('one voltage without a value', () => {
   };
 
   it.each([1.2, 1.8])('rests on the regions with a table up to %d V', (max) => {
-    const why = 'Where every transistor is in its region, no V(tail) fits.';
+    const why = 'M1 is out of saturation at every V(tail) that meets M1.id = M2.id.';
     expect(read(max)).toEqual(['non-compliant', why]);
+  });
+
+  it('names the same transistor with other names and with the parts in another order', () => {
+    const named = JSON.stringify(pairWithLowInput()).replace(
+      /M(\d)/g,
+      (_, k) => `X${4 - Number(k)}`,
+    );
+    const file = { formatVersion: 3, title: 't', ...(JSON.parse(named) as Partial<FileSheet>) };
+    const { verdict, items } = verdictOf(reversed(file as FileSheet), 1.2);
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([
+      'X3 is out of saturation at every V(tail) that meets X3.id = X2.id.',
+    ]);
+  });
+
+  it.each([
+    [['M1'], '(M1.vgs - 1.9)*1'],
+    [['M2'], '(M2.vgs - 1.9)*1'],
+    // M1 is out of saturation at one of the two voltages, and M2 at the other one.
+    [[], '(M1.vgs - 1.9)*(M2.vgs - 1.9)'],
+  ])('names %j where the sheet requires %s = 0', (names, left) => {
+    const own = { L: 5e-7, W: 1e-5 };
+    const { verdict, items } = verdictOf(
+      {
+        imposed: { vdd: 0.9, up: 'find', low: 'find' },
+        required: { [left]: 0 },
+        transistors: [
+          { ...wired('M1', 'n', 'vdd up out gnd'), ...own, id: 2e-5 },
+          { ...wired('M2', 'p', 'gnd low out vdd'), ...own },
+        ],
+      },
+      1.2,
+    );
+    expect(verdict!.verdict).toBe('non-compliant');
+    const [said] = verdictReason(verdict!, items).map(lineText);
+    const [name] = names;
+    expect(said).toContain(
+      name ? `${name} is out of saturation` : 'Where every transistor is in its region',
+    );
   });
 
   it('can have one where a gate is past the end of its table', () => {

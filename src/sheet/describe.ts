@@ -141,11 +141,10 @@ import type {
   WithheldOn,
 } from './states';
 import {
-  ALMOST_NONE,
   heldIn,
   isFingerProblem,
   isInLimit,
-  isInRegions,
+  inRegionsOf,
   isWithinTableError,
   isMeasured,
   pointerTo,
@@ -164,6 +163,7 @@ import type {
   FlowAt,
   Helps,
   UntriedReason,
+  InRegions,
   ProofDirection,
   ProofGap,
   ProofReason,
@@ -405,8 +405,9 @@ export interface FindingText {
   readonly why?: Why;
   /** The range that a search went through. */
   readonly searched?: SearchBar;
-  /** The reason of a finding that is no value with a limit, where the reason has numbers. It is what keeps a search
-   *  from any number, "the table of M1 holds only V_SB = 0 V", or typed values that contradict each other. */
+  /** The reason of a finding that is no value with a limit, where a reader can show it in fewer words or as fields. It is
+   *  what keeps a search from any number, "the table of M1 holds only V_SB = 0 V", typed values that contradict each
+   *  other, or the transistors that no value leaves in their region. */
   readonly because?: Worded;
 }
 
@@ -1298,7 +1299,7 @@ function fileFix(
     return target && stepsFix([{ name: t`require at least`, value: t`${target.text}` }]);
   }
   if (d.direction?.shown)
-    return isInRegions(d) ? undefined : changeFix(d.helps, d.direction.source);
+    return inRegionsOf(d) ? undefined : changeFix(d.helps, d.direction.source);
   if (d.given?.length) return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, ref));
   const past = endsAtTable(d, law);
   if (past) {
@@ -1419,8 +1420,8 @@ function searchSentence(c: NotFoundCause, law: Law): Line {
     return isShown ? t`${U} does not change it, so no value fits.` : t`${U} does not change it.`;
   if (!isShown) return t`The tool found no ${U} that ${verb}s ${what}.`;
   if (isInLimit(d)) return capitalized(t`${noneInLimit(d).line}.`);
-  if (leftOut(d).length) return leftOutText(d);
-  if (isInRegions(d)) return t`Where every transistor is in its region, no ${U} fits.`;
+  const inRegions = inRegionsOf(d);
+  if (inRegions) return capitalized(t`${outOfRegionText(d, inRegions)}.`);
   const away = beyondOf(d, law);
   const source = currentSourceOf(d.direction);
   const end = source && t`, and the source ${nm(source.name)} needs at least 0 V.`;
@@ -1433,13 +1434,7 @@ function searchSentence(c: NotFoundCause, law: Law): Line {
  *  end of the range, and into the range the relation moves away. */
 function beyondOf(d: SearchData & NoSolutionRead, law: Law): 'below' | 'above' | undefined {
   const { direction: p, ended } = d;
-  if (
-    !p?.shown ||
-    ended.kind !== 'sign' ||
-    d.range.wiring?.limit ||
-    leftOut(d).length ||
-    isInRegions(d)
-  )
+  if (!p?.shown || ended.kind !== 'sign' || d.range.wiring?.limit || inRegionsOf(d))
     return undefined;
   const best = closestPoint(law, d);
   const isTooMuch = best.lhs > best.rhs;
@@ -1447,23 +1442,20 @@ function beyondOf(d: SearchData & NoSolutionRead, law: Law): 'below' | 'above' |
   return best === d.ends[1] && p.way === (isTooMuch ? 'falling' : 'rising') ? 'above' : undefined;
 }
 
-/** The parts of the range that a proof leaves out, because a transistor is outside its region there. */
-function leftOut({ direction, range, searched }: SearchData) {
-  const [from, to] = range.wiring?.range ?? searched;
-  const outside = direction?.shown ? (direction.outside ?? []) : [];
-  return outside.filter(({ at }) => at[1] - at[0] > ALMOST_NONE * (to - from));
-}
-
-/** That no value fits in the part of the range that has every transistor in its region. */
-function leftOutText(d: SearchData): Line {
+/** That some transistors are out of their region at every value at which the law holds, with `most` of them named. Where
+ *  only several regions together leave no value, it names no transistor. */
+function outOfRegionText(d: SearchData, { outside }: InRegions, most = Infinity): Line {
   const U = unknownName(d);
-  const [{ device, region = 'saturation', at }, ...more] = leftOut(d);
-  const [from, to] = d.range.wiring?.range ?? d.searched;
-  const isAbove = at[1] === to;
-  if (more.length || isAbove === (at[0] === from))
-    return t`Where every transistor is in its region, no ${U} fits.`;
-  const [side, other] = isAbove ? ['above', 'lower'] : ['below', 'higher'];
-  return t`${partLink(device)} leaves ${region} ${side} ${U} = ${numberText(at[isAbove ? 0 : 1], d.unit, 3)}, and no ${other} ${U} fits.`;
+  if (!outside.length) return t`where every transistor is in its region, no ${U} fits`;
+  const { law } = d.relation;
+  const isShort = most < Infinity && law.kind === 'currents';
+  const { verb, what } = isShort ? { verb: 'meet', what: kclLine(law.node) } : taskOf(law);
+  const each = (['saturation', 'triode'] as const).flatMap((region) => {
+    const of = outside.filter((o) => o.region === region).map(({ device }) => [partLink(device)]);
+    const areOut = `${of.length > 1 ? 'are' : 'is'} out of ${region}`;
+    return of.length ? [t`${andLines(shortened(of, most))} ${areOut}`] : [];
+  });
+  return t`${andLines(each)} at every ${U} that ${verb}s ${what}`;
 }
 
 /** What a step into the range from the end where a search came closest does: "leaves less V_GS for in". */
@@ -1519,7 +1511,7 @@ function searchBrief(c: NotFoundCause): Brief | undefined {
   const { law } = d.relation;
   if (d.ended.kind === 'between-lengths') return undefined;
   if (d.given?.length || d.needsFeedback || heldIn(c).length) return undefined;
-  if (isInRegions(d) || d.range.wiring?.limit) return undefined;
+  if (inRegionsOf(d) || d.range.wiring?.limit) return undefined;
   const p = closestPoint(law, d);
   const past = c.kind === 'no-solution' ? undefined : endsAtTable(d, law);
   if (past) {
@@ -1740,17 +1732,24 @@ const widthRows = ({ devices, range }: SearchedWidths = { devices: [], range: [0
     value: toText(...range, 'm'),
   }));
 
-/** What a proof leaves out or takes from the end of a table. */
+/** The voltages of each transistor that is out of its region, at one value at which the law holds. */
+function regionRows(d: SearchData, { at, outside }: InRegions = { outside: [] }): WhyRow[] {
+  const row = (name: Line, value: number | undefined, unit = 'V'): WhyRow[] =>
+    value === undefined ? [] : [{ name, value: numberText(value, unit, 3) }];
+  const own = outside.flatMap(({ device, vds, vdsat }) => [
+    ...row(t`${sym('V_DS')} of ${partLink(device)}`, vds),
+    ...row(t`${sym('V_DSAT')} of ${partLink(device)}`, vdsat),
+  ]);
+  return own.length ? [...row(t`for example at ${unknownName(d)}`, at, d.unit), ...own] : [];
+}
+
+/** What a proof rests on beside the law, and what it takes from the end of a table. */
 const provedRows = (
   d: SearchData & NoSolutionRead,
-  { past = [], widths }: Extract<ProofDirection, { shown: true }>,
+  { past = [], widths, inRegions }: Extract<ProofDirection, { shown: true }>,
 ): WhyRow[] => [
   ...widthRows(widths),
-  ...leftOut(d).map(({ device, region = 'saturation', at: [from, to] }) => ({
-    name: t`${partLink(device)} is out of ${region}`,
-    words: t`with ${unknownName(d)} from`,
-    value: toText(from, to, d.unit),
-  })),
+  ...regionRows(d, inRegions),
   ...past.map(({ device, axis, end, side }) => ({
     name: t`${sym(quantityWords(axis).symbol ?? axis)} of ${partLink(device)}`,
     words: t`past the end of its table`,
@@ -2164,7 +2163,7 @@ function noPointSentence({ members, held = [], direction, outside, range }: NoPo
   const reached = held.length === 1 ? atEndsLine(held[0]) : undefined;
   if (reached && !outside) return reached;
   const names = shortened(members.map(unknownName));
-  if (direction?.shown && direction.inRegions)
+  if (inRegionsOf({ direction }))
     return t`Where every transistor is in its region, no ${andLines(names)} fits.`;
   const together = names.length > 1 ? ' together' : '';
   const what = held.length ? t`with ${heldText(held)}` : t`for ${andLines(names)}${together}`;
@@ -2249,9 +2248,9 @@ export const untriedLine = (
 const MOST_TOGETHER = 4;
 
 /** The first of some names, and how many more there are. */
-const shortened = (names: readonly Line[]): Line[] => {
-  const more = names.length - MOST_TOGETHER;
-  return more > 0 ? [...names.slice(0, MOST_TOGETHER), t`${String(more)} more`] : [...names];
+const shortened = (names: readonly Line[], most = MOST_TOGETHER): Line[] => {
+  const more = names.length - most;
+  return more > 0 ? [...names.slice(0, most), t`${String(more)} more`] : [...names];
 };
 
 /** Whether a param was searched for in a range that the sheet types, and the circuit does not limit it. */
@@ -2483,10 +2482,15 @@ const stopAt = (at: UnevaluableAt): UnevaluablePoint['failed'][number] | undefin
       ? { ref: at.end.steppedBy, cause: at.end.steppedCause }
       : undefined;
 
-/** The reason with its numbers where it is no value with a limit: typed values that contradict each other, or why the
- *  values of a search cannot be calculated, "the table of M1 holds only V_SB = 0 V". */
+/** The reason in short where it is no value with a limit: typed values that contradict each other, transistors that no
+ *  value leaves in their region, or why the values of a search cannot be calculated, "the table of M1 holds only
+ *  V_SB = 0 V". */
 function becauseOf(c: Cause, ref?: ItemRef): Worded | undefined {
   if (c.kind === 'impossible' && c.data.why === 'negative') return contradictionText(c.data, ref);
+  if (isNotFound(c)) {
+    const inRegions = inRegionsOf(c.data);
+    return inRegions && stepsSaid([{ value: outOfRegionText(c.data, inRegions, MOST_NAMED) }]);
+  }
   const at = c.kind === 'cannot-evaluate' ? c.data.unevaluable?.at : undefined;
   const stop = at && stopAt(at);
   const gap = gapThatStops(stop);

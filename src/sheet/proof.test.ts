@@ -14,12 +14,12 @@ import { linesOfFile, sought } from './file/file.fixtures';
 import { chain, constrained, follower, twoNodes } from './followers.fixtures';
 import type { LinedSheet } from './lines';
 import { circuitGraph } from './structure';
-import type { ProofReason } from './proof';
-import { type Cause, type Item } from './states';
+import type { InRegions, ProofReason } from './proof';
+import { inRegionsOf, type Cause, type Item, type SearchData } from './states';
 import { verdictOf } from './verdict';
 import { generateDemoDevice, withColumns } from '../demo';
 import { CONSTANTS } from '../constants';
-import { DEVICE_NAMES, META_PUBLISHED } from './types';
+import { DEVICE_NAMES, META_PUBLISHED, type Region } from './types';
 import type { DeviceTable } from '../types';
 import { UNIT_SPACE } from '../units';
 import type { SheetResult } from './types';
@@ -45,6 +45,9 @@ function searchCause(items: readonly Item[] | undefined, name: string): Cause {
   if (!item || item.status !== 'failed') throw new Error(`no failed search for ${name}`);
   return item.cause;
 }
+
+/** What the stated regions rule out, where the proof rests on them. */
+const regionsOf = (c: Cause): InRegions | undefined => inRegionsOf(c.data as SearchData);
 
 /** Every line a reader sees for a cause keeps the message standard. */
 function expectStandard(c: Cause): readonly string[] {
@@ -106,27 +109,41 @@ describe('a full circuit proved to have no solution', () => {
     ]);
   });
 
-  it('leaves out the part of the range where a transistor is outside its region', () => {
+  it('names the transistor that is out of its region wherever the relation holds', () => {
     // The relation takes V(out) up to the supply, where M1 has no V_DS and can need any V_GS. It is out of saturation
     // there, so no design that satisfies the sheet has V(out) there.
     const r = runSheet(constrained('V(out)', '5 - 2*V(out) - M1.vgs'), table);
     expect(r.verdict?.verdict).toBe('non-compliant');
     const c = searchCause(r.items, 'V(out)');
-    const at = [expect.closeTo(0.814, 3), 0.9];
-    expect(c).toMatchObject({
-      kind: 'no-solution',
-      data: { direction: { shown: true, outside: [{ device: 'M1', at }] } },
-    });
-    expect(expectStandard(c)).toEqual([
-      'M1 leaves saturation above V(out) = 814 mV, and no lower V(out) fits.',
-    ]);
+    // The table does not reach such a V_GS, so V_DSAT has no number there.
+    const { at, outside } = regionsOf(c)!;
+    const vds = expect.closeTo(0.9 - at!, 9);
+    expect(outside).toEqual([{ device: 'M1', region: 'saturation', vds }]);
+    const text =
+      'M1 is out of saturation at every V(out) that meets V(out) = 5 - 2*V(out) - M1.vgs';
+    expect(expectStandard(c)).toEqual([`${text}.`]);
+    const row = (of: InRegions['outside']): string => {
+      const inRegions = { at, outside: of };
+      const { data } = c as Extract<Cause, { kind: 'no-solution' }>;
+      const said = { ...c, data: { ...data, direction: { shown: true, inRegions } } } as Cause;
+      return lineText(textOf(said).because!.line);
+    };
+    const each = (names: string, region: Region) =>
+      [...names].map((device) => ({ device, region }));
+    const where = 'at every V(out) that meets V(out) = 5 - 2*V(out) - M1.vgs';
+    expect(row(each('ABCDE', 'saturation'))).toBe(
+      `A, B, C and 2 more are out of saturation ${where}`,
+    );
+    expect(row([...each('A', 'triode'), ...each('BC', 'saturation')])).toBe(
+      `B and C are out of saturation and A is out of triode ${where}`,
+    );
     // Where the width is typed, the currents alone show that no V(out) is left in any region.
     for (const region of ['saturation', 'none']) {
       const typed = runSheet(follower(0.2, {}, { region }), ekvTable());
       expect(typed.verdict?.verdict).toBe('no-operating-point');
       const { data } = searchCause(typed.items, 'V(out)');
       expect(data).toMatchObject({ direction: { shown: true } });
-      expect(data).not.toHaveProperty('direction.outside');
+      expect(data).not.toHaveProperty('direction.inRegions');
     }
   });
 

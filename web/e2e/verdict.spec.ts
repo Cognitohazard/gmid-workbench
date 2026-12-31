@@ -173,3 +173,35 @@ test('a current source below 0 V: the verdict says so, and its reason names the 
   await line.getByRole('button', { name: /^why: / }).click();
   await expect(openList(page)).toContainText(/VGS of M1[^V]*\d+(\.\d+)?\smV/);
 });
+
+test('a node voltage that only the regions rule out: the verdict names the transistor, and the list its voltages', async ({
+  page,
+}) => {
+  const { panel, line, row } = await open(
+    page,
+    {
+      ...{ formatVersion: 3, title: 'A transistor under a small current' },
+      ports: ['vdd', 'in'],
+      imposed: { vdd: 1.8, in: 0.8 },
+      transistors: [
+        { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 5e-7, W: 1e-5 },
+      ],
+      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 1e-5 }],
+    },
+    [table(N)],
+  );
+  await expect(panel.locator('[data-feasibility]')).toHaveAttribute(
+    'data-verdict',
+    'non-compliant',
+  );
+  const out = 'M1 is out of saturation at every V(out) that meets KCL at node out';
+  await says(line, `at tt: Non-compliant | ${out} | why`);
+  await line.getByRole('button', { name: /^why: / }).click();
+  const list = openList(page);
+  await expect(list).toContainText(`${out}.`);
+  await expect(list).toContainText(/for example at V\(out\)[^V]*\d+(\.\d+)?\s[mµ]?V/);
+  await expect(list).toContainText(/VDSAT of M1\s*\d+(\.\d+)?\smV/);
+  await page.keyboard.press('Escape');
+  await line.locator('[data-ref="transistor::M1"]').first().click();
+  await expect(row('transistors.0')).toHaveClass(/sflash/);
+});

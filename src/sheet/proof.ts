@@ -73,14 +73,24 @@ export type ProofReason =
    *  one in its own range. */
   | { readonly kind: 'earlier'; readonly name: string };
 
-/** A part of a range that a proof leaves out, because a transistor is outside its region there. */
-export interface LeftOut {
+/** What only the stated regions rule out. Without them, the tables leave a solution possible. */
+export interface InRegions {
+  /** The value of the unknown at one place where a solution is possible without the regions. There is none where the
+   *  proof read no such place. */
+  readonly at?: number;
+  /** The transistors that are outside their region at every such place. The region of each one rules out every value by
+   *  itself. There is none where only several regions together do. */
+  readonly outside: readonly OutOfRegion[];
+}
+
+/** A transistor outside its region, with the sizes of its V_DS and its V_DSAT at InRegions.at [V]. The V_DS is below
+ *  zero where it is against the drawing. */
+export interface OutOfRegion {
   readonly device: string;
-  /** The region that its line asks for. */
-  readonly region?: Region;
-  readonly at: Range;
-  /** How much of the part leaves the transistor a V_DS in its own direction (Part.conducts). */
-  readonly conducts?: number;
+  readonly region: Region;
+  readonly vds?: number;
+  /** Absent also where the table does not hold it there. */
+  readonly vdsat?: number;
 }
 
 /** The transistors whose W a search finds together with its unknowns, and the range [m] that each W has there. */
@@ -104,10 +114,7 @@ export type ProofDirection =
       /** Which way the relation moves with the unknown, where it moves one way over the whole range. */
       readonly way?: 'rising' | 'falling';
       /** It holds only with each transistor in its stated region. */
-      readonly inRegions?: true;
-      /** Each part of the range where a transistor is outside its region, with that transistor. There is none where the
-       *  tool can't read the sheet at the places that are left. */
-      readonly outside?: readonly LeftOut[];
+      readonly inRegions?: InRegions;
       /** The transistors that go past an end of their table, where the proof takes their current or their V_GS from the
        *  value at the end. */
       readonly past?: readonly PastEnd[];
