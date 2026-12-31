@@ -7,18 +7,16 @@ import { besideOf } from './beside';
 import type { Pass, Trial } from './calculate';
 import type { DeviceResolver } from './circuit';
 import { solveSheet, whyUnmeasured } from './eval';
+import { linesHeld } from './held';
 import type { LinedSheet } from './lines';
-import { setAt } from './rangeset';
 import { readingsOf } from './readings';
 import type { Settings } from './settings';
-import { atRangeEnd, numbersApart, sizedDesign, type DesignPoint } from './sized';
+import { numbersApart, sizedDesign, type DesignPoint } from './sized';
 import {
   pointCheckResults,
   rangePoints,
-  sameStructure,
   solvedValuesIn,
   structureOrigin,
-  withoutRange,
   withParams,
   type CheckResult,
 } from './types';
@@ -75,15 +73,10 @@ export function pointReader(
   /** The sized design at each point, where the design point gives a number for all that it holds. */
   const heldFrom = (typed: Trial, design: DesignPoint) => {
     const { doc, unrecorded } = sizedDesign(withParams(sheet, typed), design);
-    const centre = withoutRange(doc);
-    // The ends of the operating range change nothing about what depends on what.
-    sameStructure(centre, doc);
     return ({ rangeEnd }: CheckPoint): LinedSheet | undefined => {
-      if (unrecorded.length) return undefined;
-      if (rangeEnd === undefined) return centre;
-      const end = ends.get(rangeEnd);
-      const at = end && setAt(end, doc, design.values ?? {});
-      return at && !at.failed ? atRangeEnd(centre, at.set) : undefined;
+      const end = rangeEnd === undefined ? undefined : ends.get(rangeEnd);
+      if (unrecorded.length || (rangeEnd !== undefined && !end)) return undefined;
+      return linesHeld(doc, design, end);
     };
   };
   const solvedAt = (

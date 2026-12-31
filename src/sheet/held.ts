@@ -17,9 +17,10 @@ import {
 import { isLine, mapMembers, type LinedSheet } from './lines';
 import type { SolveOptions } from './solvecontext';
 import type { Settings } from './settings';
-import { atRangeEnd, sizedDesign, type HoldOptions } from './sized';
+import { setAt } from './rangeset';
+import { atRangeEnd, sizedDesign, type DesignPoint, type HoldOptions } from './sized';
 import { hasDesign } from './states';
-import { childPath, sameStructure, withoutRange, type SheetResult } from './types';
+import { childPath, sameStructure, withoutRange, type RangePoint, type SheetResult } from './types';
 
 /** Which table a device is given: the one it is bound to, by its block path. */
 export type Tables = (device: string, table: DeviceTable) => DeviceTable;
@@ -54,6 +55,21 @@ export function holdDesign(
   const held = sizedDesign(doc, sized, options);
   const complete = held.unrecorded.length === 0;
   return { written: doc, ...withTables(held.doc, primary, resolve), sized, complete, settings };
+}
+
+/** The lines of a sized design at its design point, or at an end of its operating range. Undefined where that end has no
+ *  values (setAt). */
+export function linesHeld(
+  held: LinedSheet,
+  { values = {} }: DesignPoint,
+  end?: RangePoint,
+): LinedSheet | undefined {
+  const centre = withoutRange(held);
+  // The ends of the operating range change nothing about what depends on what.
+  sameStructure(centre, held);
+  if (!end) return centre;
+  const { set, failed } = setAt(end, held, values);
+  return failed ? undefined : atRangeEnd(centre, set);
 }
 
 /** A held design with its sheet as it was written, on the same tables. */

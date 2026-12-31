@@ -294,7 +294,7 @@ export const outsideOrigin = (origin: Origin | undefined): { readonly from?: str
  */
 export function itemsOf(at: At, res: LevelResult, place: SheetPlace): Item[] {
   const { params: all, equations, checks, line } = placeOf(at);
-  const params = all.filter((p) => !p.isNumber);
+  const params = all.filter((p) => p.numberOf === undefined);
   const problemOf = (expr: string): ExpressionProblem | undefined => problemIn(at, expr, place);
   const written = res.items ?? [];
   const sheetWritten = written.find((i) => i.kind === 'sheet' && i.path.length === 0);

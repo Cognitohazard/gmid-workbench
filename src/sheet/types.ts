@@ -105,8 +105,9 @@ export interface SheetVar {
   relation?: Relation;
   /** In a sized design at another condition, the value that the design has. Its search starts there. */
   inDesign?: number;
-  /** Set for a number of a sized design, which its lines read by this name. No result shows the name. */
-  isNumber?: true;
+  /** For a number of a sized design, which its lines read by this name: what has this number at the design point, as
+   *  expressions of the same sheet. There are several where equal numbers share the name. No result shows the name. */
+  numberOf?: readonly string[];
   /**
    * Gives this choice to the search (see findLengths): the end of its range the designer prefers,
    * `min` for the shortest length and `max` for the longest. The search finds the value nearest
