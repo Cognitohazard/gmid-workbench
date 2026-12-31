@@ -3,7 +3,14 @@
 
 import { conditionKeyOf } from '../condition';
 import type { PointProbe } from '../corners';
-import { lengthsIn, SAME_LENGTH, sameLength, sharedLengths } from '../sheet/lengths';
+import {
+  holdsOwn,
+  isLengthIn,
+  lengthsIn,
+  lengthsTriedOn,
+  sameLength,
+  type StoredLengths,
+} from '../sheet/lengths';
 import type { AnyTable } from '../types';
 import { PATH_SEP, devicesIn } from '../sheet';
 import type { NoStep, SheetVar, SideValues } from '../sheet';
@@ -253,56 +260,37 @@ export function lengthsTried(on: SheetOnTables, p: SheetVar): readonly number[] 
   return 'why' in length ? [] : length.stored;
 }
 
-/** What the table of a transistor says of the lengths that a search tries. */
-interface TableRead {
+/** What one table of a transistor says of the lengths that a search tries. */
+interface TableRead extends StoredLengths {
   readonly table: TableOf;
   readonly values: AnyTable;
-  readonly lengths: readonly number[];
-  /** The length that its transistor has where the searched one is `l`. Undefined where it follows from a
-   *  calculated value too. */
-  readonly own: (l: number) => number | undefined;
-  /** Whether it stores that length. One that follows from a calculated value is no choice, so it can lie
-   *  between two stored ones. */
-  readonly holds: (l: number) => boolean;
 }
 
 /** The tables of each transistor whose length is the length `p` or follows from it. */
 const readsOf = (probe: SheetOnTables, p: SheetVar, beside: Values): TableRead[] =>
   lengthsFrom(probe.doc, p.name).flatMap(({ of, at }) => {
     const path = chainOf(of).map((m) => m.name);
-    return probe.tables(chainOf(of)).map((values): TableRead => {
-      const lengths = lengthsIn(values);
-      const own = (l: number): number | undefined => at({ ...beside, [p.name]: l });
-      const holds = (l: number): boolean => {
-        const x = own(l);
-        return x === undefined || lengths.some((y) => sameLength(x, y));
-      };
-      return { table: { path, key: conditionKeyOf(values.id) }, values, lengths, own, holds };
-    });
+    return probe.tables(chainOf(of)).map((values): TableRead => ({
+      table: { path, key: conditionKeyOf(values.id) },
+      values,
+      lengths: lengthsIn(values),
+      own: (l) => at({ ...beside, [p.name]: l }),
+    }));
   });
-
-/** The transistors that have the length `p` itself, and not one that follows from it, such as `2*L_in`. With
- *  the lengths that some of their tables store, and those that all of them store. */
-function sharedBy(all: readonly TableRead[]) {
-  const direct = all.filter(({ own, lengths }) => lengths.every((l) => sameLength(own(l) ?? 0, l)));
-  const candidates = distinctLengths(direct.flatMap(({ lengths }) => lengths));
-  const common = sharedLengths([candidates, ...direct.map(({ lengths }) => lengths)]);
-  return { direct, candidates, common };
-}
 
 /** What the length `p` goes to on its two sides in the tables at the points of `probe`. Undefined where no transistor
  *  that has this length has a table there. */
 export function lengthsBeside(probe: PointProbe, p: SheetVar): SideValues | undefined {
-  const { direct, common } = sharedBy(readsOf(probe, p, {}));
+  const { direct, common } = lengthsTriedOn(readsOf(probe, p, {}));
   if (!direct.length) return undefined;
-  const { min = 0, max = Infinity } = p.range ?? {};
+  const { min, max } = p.range ?? {};
   const nearest = (way: 1 | -1): number | NoStep => {
     const isBeyond = (l: number): boolean => way * (l - p.value) > 0 && !sameLength(l, p.value);
     const beyond = common.filter(isBeyond);
     if (!beyond.length)
       return direct.every(({ lengths }) => lengths.some(isBeyond)) ? 'apart' : 'table';
     const next = way > 0 ? beyond[0] : beyond[beyond.length - 1];
-    return next >= min * (1 - SAME_LENGTH) && next <= max * (1 + SAME_LENGTH) ? next : 'range';
+    return isLengthIn(next, min, max) ? next : 'range';
   };
   return { more: nearest(1), less: nearest(-1) };
 }
@@ -314,20 +302,18 @@ function lengthsOf(probe: SheetOnTables, p: SheetVar, beside: Values): FindRange
   const without = all.find(({ lengths }) => !lengths.length);
   if (!all.length || without)
     return { why: 'no-length', ...(without ? { empty: without.table } : {}) };
-  const { direct, candidates, common } = sharedBy(all);
+  const { direct, candidates, common, tried } = lengthsTriedOn(all);
   if (!common.length) return { why: 'no-length', apart: apartIn(direct, candidates) };
   /** The tables that don't store what follows from some of the lengths. */
   const followers = (of: readonly number[]): TableOf[] =>
-    all.filter(({ holds }) => !of.every(holds)).map((r) => r.table);
-  const shared = common.filter((l) => all.every(({ holds }) => holds(l)));
-  if (!shared.length) {
-    const alone = all.filter(({ holds }) => !common.some(holds)).map((r) => r.table);
+    all.filter((r) => !of.every((l) => holdsOwn(r, l))).map((r) => r.table);
+  if (!tried.length) {
+    const alone = all.filter((r) => !common.some((l) => holdsOwn(r, l))).map((r) => r.table);
     return { why: 'no-length', follow: alone.length ? alone : followers(common) };
   }
-  const table = [shared[0], shared[shared.length - 1]] as const;
-  const { min = 0, max = Infinity } = p.range ?? {};
-  const [first, last] = [min * (1 - SAME_LENGTH), max * (1 + SAME_LENGTH)];
-  const accepted = (of: readonly number[]): number[] => of.filter((l) => l >= first && l <= last);
+  const table = [tried[0], tried[tried.length - 1]] as const;
+  const { min, max } = p.range ?? {};
+  const accepted = (of: readonly number[]): number[] => of.filter((l) => isLengthIn(l, min, max));
   const follow = followers(accepted(common));
   const left: Unshared = {
     ...(accepted(candidates).length > accepted(common).length
@@ -336,9 +322,12 @@ function lengthsOf(probe: SheetOnTables, p: SheetVar, beside: Values): FindRange
     ...(follow.length ? { follow } : {}),
   };
   const leftOut = left.apart || left.follow ? { leftOut: left } : {};
-  const stored = accepted(shared);
+  const stored = accepted(tried);
   if (stored.length) return { stored, table, ...leftOut };
-  const around = [shared.filter((l) => l < first).pop(), shared.find((l) => l > last)];
+  const around = [
+    tried.filter((l) => min !== undefined && l < min).pop(),
+    tried.find((l) => max !== undefined && l > max),
+  ];
   return { why: 'no-length', around: around.flatMap((l) => l ?? []), ...leftOut };
 }
 
@@ -358,9 +347,10 @@ export interface TransistorLength {
 export function toSimulate(probe: PointProbe, p: SheetVar, l: number): TransistorLength[] {
   const out: TransistorLength[] = [];
   const named: { readonly values: AnyTable; readonly length: number }[] = [];
-  for (const { table, values, own, holds } of readsOf(probe, p, {})) {
-    const length = clean(own(l) ?? l);
-    if (holds(l) || named.some((n) => n.values === values && sameLength(n.length, length)))
+  for (const read of readsOf(probe, p, {})) {
+    const { table, values } = read;
+    const length = clean(read.own(l) ?? l);
+    if (holdsOwn(read, l) || named.some((n) => n.values === values && sameLength(n.length, length)))
       continue;
     named.push({ values, length });
     const { path } = table;
@@ -370,17 +360,10 @@ export function toSimulate(probe: PointProbe, p: SheetVar, l: number): Transisto
   return out;
 }
 
-/** The lengths of a list once each, shortest first. */
-const distinctLengths = (list: readonly number[]): number[] =>
-  [...list]
-    .sort((a, b) => a - b)
-    .map(clean)
-    .filter((l, i, sorted) => i === 0 || !sameLength(sorted[i - 1], l));
-
 /** The tables that have no length in common: two of them where two are enough, and else all. */
 function apartIn(reads: readonly TableRead[], candidates: readonly number[]): TableOf[] {
   const meet = (some: readonly TableRead[]): boolean =>
-    candidates.some((l) => some.every(({ holds }) => holds(l)));
+    candidates.some((l) => some.every((r) => holdsOwn(r, l)));
   for (const [i, a] of reads.entries())
     for (const b of reads.slice(i + 1)) if (!meet([a, b])) return [a.table, b.table];
   return reads.map(({ table }) => table);

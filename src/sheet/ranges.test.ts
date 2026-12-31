@@ -338,7 +338,8 @@ describe('a length that states no range', () => {
     });
 
   it("is searched over the lengths its table holds, from the process's shortest", () => {
-    const r = runSheet(bias(0.55), devBias);
+    // The gate-source voltage of this diode at 1 µm, which the table stores.
+    const r = runSheet(bias(0.53831), devBias);
     expect(errors(r)).toEqual([]);
     expect(r.solve).toEqual({ kind: 'settled' });
     expect(Math.abs(r.values.M1__W / 0.5e-6 - 1)).toBeLessThan(1e-4);

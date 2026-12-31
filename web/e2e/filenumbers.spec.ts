@@ -134,6 +134,37 @@ test('where no length passes, the line names one to simulate, or two requirement
   await expect(line).not.toContainText('simulate');
 });
 
+test('an exact gm/gds that no length of the table gives is offered as a limit', async ({
+  page,
+}) => {
+  const { line, row, field, panel, design } = await open(page, {
+    ...{ formatVersion: 3, title: 'one transistor' },
+    params: [{ name: 'L_M1', owner: 'choice', value: 'find', unit: 'm' }],
+    ports: ['in', 'out'],
+    imposed: { in: 'find', out: 0.9 },
+    transistors: [
+      {
+        ...{ name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+        ...{ L: 'L_M1', gm_id: 15, id: 1e-5, gm_gds: 60 },
+      },
+    ],
+  });
+  await expect(line).toContainText('1 to correct: gm/gds of M1');
+  const message = panel.locator('[data-file-message]');
+  await expect(message).toContainText("A found L comes in steps, so gm/gds can't be exactly 60.");
+  await expect(field('gm/gds of M1')).toHaveAttribute('aria-invalid', 'true');
+
+  await message.getByRole('button', { name: 'require at least 60' }).click();
+  await expect(message).toHaveCount(0);
+  await expect(field('L of M1')).toHaveValue('1 µ');
+  await expect(row('checks.0')).toContainText('gm/gds');
+  await expect(line).toContainText('Compliant at tt');
+
+  await design.locator('[data-file-undo]').click();
+  await expect(field('gm/gds of M1')).toHaveValue('60');
+  await expect(message).toBeVisible();
+});
+
 test('a range without a length of the table names the two nearest ones', async ({ page }) => {
   const params = whole({ gain: 17 }).params.map((p) =>
     p.name === 'L_M3' ? { ...p, value: 'find', range: { min: 2e-7, max: 4e-7 } } : p,

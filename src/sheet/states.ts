@@ -417,11 +417,10 @@ export interface SearchData {
   readonly needsFeedback?: true;
 }
 
-/** What a search that found no solution read: the two ends of the stretch it searched, and how it
- *  ended — no sign change across the stretch (`sign`); a bracket that closed `at` a point where
- *  the relation still reads `lhs - rhs` far beyond the `band` its slope allows (`step`); a held
- *  relation that moves by `moves` where its own param accounts for `own` (`held-flat`); or a
- *  relation that reads the same at both ends and the middle (`flat`). */
+/** What a search that found no solution read: the two ends of the stretch it searched, and how it ended. There is no sign
+ *  change across the stretch (`sign`), or the relation reads the same at both ends and the middle (`flat`). A bracket
+ *  can close `at` a point where the relation still reads `lhs - rhs` far beyond the `band` its slope allows (`step`).
+ *  The relation of a length can hold only between the two stored lengths `ends` (`between-lengths`). */
 export interface NoSolutionRead {
   readonly ends: readonly [SearchEnd, SearchEnd];
   /** The points between the two ends that the search of a typed range read too, the lowest first. For the
@@ -436,6 +435,7 @@ export interface NoSolutionRead {
   readonly ended:
     | { readonly kind: 'sign' }
     | { readonly kind: 'step'; readonly at: SearchEnd; readonly band: number }
+    | { readonly kind: 'between-lengths' }
     | { readonly kind: 'flat' };
 }
 

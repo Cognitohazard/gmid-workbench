@@ -6,10 +6,12 @@
 
 import { betweenPoints } from '../read';
 import type { AnyTable, ConditionKey } from '../types';
+import type { Circuit } from './circuit';
 import { chainOf } from './depends';
 import type { LinedSheet } from './lines';
 import type { Level } from './meaning';
-import { lengthSource, type LengthSource } from './setters';
+import { lengthsFrom, lengthSource, type LengthSource } from './setters';
+import type { Range } from './span';
 import { treeOf } from './structure';
 import { reportAt, type TreeReports } from './types';
 
@@ -54,6 +56,65 @@ export const lengthsIn = (table: AnyTable): readonly number[] => [
 /** The lengths of the first list that each other one has too. */
 export const sharedLengths = ([first = [], ...others]: readonly (readonly number[])[]): number[] =>
   first.filter((l) => others.every((list) => list.some((x) => sameLength(x, l))));
+
+/** Whether a length lies in a range. */
+export const isLengthIn = (l: number, lo = 0, hi = Infinity): boolean =>
+  l >= lo * (1 - SAME_LENGTH) && l <= hi * (1 + SAME_LENGTH);
+
+/** What a table of a transistor says of the lengths that a search tries. */
+export interface StoredLengths {
+  /** The lengths that it stores, shortest first. */
+  readonly lengths: readonly number[];
+  /** The length that its transistor has where the searched one is `l`. Undefined where it follows from a
+   *  calculated value too. */
+  readonly own: (l: number) => number | undefined;
+}
+
+/** Whether a table stores the length that its transistor has where the searched one is `l`. One that follows from a
+ *  calculated value is no choice, so it can lie between two stored ones. */
+export function holdsOwn({ lengths, own }: StoredLengths, l: number): boolean {
+  const x = own(l);
+  return x === undefined || lengths.some((y) => sameLength(x, y));
+}
+
+/** What the tables of all transistors that follow from one length store. */
+export interface TriedLengths<R extends StoredLengths> {
+  /** The tables of the transistors that have the length itself, and not one that follows from it, such as `2*L_in`. */
+  readonly direct: readonly R[];
+  /** The lengths that some of these store, and those that all of them store, shortest first. */
+  readonly candidates: readonly number[];
+  readonly common: readonly number[];
+  /** Those that a search tries: every table stores the length that its own transistor then has. */
+  readonly tried: readonly number[];
+}
+
+export function lengthsTriedOn<R extends StoredLengths>(all: readonly R[]): TriedLengths<R> {
+  const direct = all.filter(({ own, lengths }) => lengths.every((l) => sameLength(own(l) ?? 0, l)));
+  const candidates = distinctLengths(direct.flatMap(({ lengths }) => lengths));
+  const common = sharedLengths([candidates, ...direct.map(({ lengths }) => lengths)]);
+  return {
+    direct,
+    candidates,
+    common,
+    tried: common.filter((l) => all.every((r) => holdsOwn(r, l))),
+  };
+}
+
+/** The lengths of a list once each, shortest first, without the rounding noise of a calculation. */
+const distinctLengths = (list: readonly number[]): number[] =>
+  [...list]
+    .sort((a, b) => a - b)
+    .map((l) => Number(l.toPrecision(12)))
+    .filter((l, i, sorted) => i === 0 || !sameLength(sorted[i - 1], l));
+
+/** The lengths in a range that a search of the param `id` tries on the tables of a circuit. */
+export function lengthsTriedIn({ top, levels }: Circuit, id: string, [lo, hi]: Range): number[] {
+  const reads = lengthsFrom(top.at as LinedSheet, id).flatMap(({ of, at }): StoredLengths[] => {
+    const table = levels.get(of.path)?.table;
+    return table ? [{ lengths: lengthsIn(table), own: (l) => at({ [id]: l }) }] : [];
+  });
+  return lengthsTriedOn(reads).tried.filter((l) => isLengthIn(l, lo, hi));
+}
 
 /** A length as `table` stores it, where the two differ only in their last digits, and else the length. */
 export const asStored = (table: AnyTable, length: number): number =>

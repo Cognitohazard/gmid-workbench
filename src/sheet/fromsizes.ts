@@ -9,6 +9,7 @@ import { missedRegion } from './checks';
 import type { FlatElement } from './flat';
 import type { Circuit } from './circuit';
 import { heldBy, isOfCircuit } from './required';
+import { REACHED } from './report';
 import type { Range } from './span';
 import { statedCircuit } from './statedcircuit';
 import { noSolutionCause, type HeldValue, type NoPointDirection, type SearchData } from './states';
@@ -42,7 +43,7 @@ import {
   evaluate,
   failAll,
   isOneValue,
-  agreesAt,
+  toleranceAtLength,
   isWithoutCurrent,
   largestIn,
   leaveOpen,
@@ -252,8 +253,8 @@ export interface NotTogether {
   readonly causeOf: CauseOf;
 }
 
-/** What a search in some ranges finds, with the lengths that it tried where one of the values is a length. */
-type FoundInRanges = (FoundTogether & Partial<Pick<FoundAtLengths, 'tried' | 'by'>>) | NoConditions;
+/** What a search in some ranges finds, with what it read at the lengths where one of the values is a length. */
+type FoundInRanges = (FoundTogether & Partial<FoundAtLengths>) | NoConditions;
 
 /**
  * Finds the params `names`, which depend on one another, all at once (together.ts), and lands them on one set of
@@ -280,7 +281,7 @@ export function findGroup(
   let found = foundIn(accepted);
   const isInMore =
     isTyped && !('why' in found) && (found.isAll || !!length) && !found.points.length;
-  // Another length between two of those that were tried can still have values inside.
+  // A length that the tables do not store can still have values inside.
   const isOutside = isInMore && !length;
   if (isInMore) found = foundIn({ of: mostOf });
   /** The params as they were searched for last. */
@@ -294,18 +295,31 @@ export function findGroup(
       causeOf: (of) => ({ kind: 'limit', data: { members: searchedFor(of), ...said } }),
     };
   }
-  const { points, isAll, tried, by } = found;
+  const { points, isAll, tried, by, around } = found;
   const isOnly =
     isAll &&
     points.length === 1 &&
     members.every(
       ({ range, beyond }) => !range.author && range.from === 'wiring' && (!beyond || isInMore),
     );
-  const landed = landFirst(ctx, points, isOnly);
+  const landed = landFirst(ctx, points, isOnly, by);
   if (landed) {
     ctx.several.set(names[0], { landed, points, isAll, ...(isOutside ? { isOutside } : {}) });
     return undefined;
   }
+  const relationOf = (of: readonly SearchData[]) => ({
+    ...searchedFor(of)[names.indexOf(length!.id)],
+    relation: of[names.indexOf(by!.id)].relation,
+  });
+  if (around)
+    return {
+      isOpen: false,
+      causeOf: (of) =>
+        noSolutionCause(
+          { ...relationOf(of), ends: around, ended: { kind: 'between-lengths' } },
+          true,
+        ),
+    };
   if (points.length || (!isAll && !tried?.length)) {
     const [point] = points;
     const at = isAll ? names.map((name) => point.get(name)!.at) : undefined;
@@ -326,12 +340,11 @@ export function findGroup(
     const [last = second, ...between] = [second, ...more].reverse();
     return {
       isOpen: true,
-      // Another length between two of these can still meet the line.
+      // A length between two of these can still meet the line.
       causeOf: (of) =>
         noSolutionCause(
           {
-            ...searchedFor(of)[names.indexOf(length.id)],
-            relation: of[names.indexOf(by.id)].relation,
+            ...relationOf(of),
             ...{ ends: [first, last], between: between.reverse(), ended: { kind: 'sign' } },
           },
           true,
@@ -362,17 +375,25 @@ function landFirst(
   ctx: SolveContext,
   points: readonly PointVoltages[],
   isOnly = false,
+  line?: Unknown,
 ): PointVoltages | undefined {
   const { parts, near } = ctx.run.options;
   const asked = { ...(parts ? { parts } : {}), ...(near ? { near } : {}) };
   const wanted = wantedPoint(asked, points);
-  return [...(wanted ? [wanted] : []), ...points].find((point) => landTogether(ctx, point, isOnly));
+  return [...(wanted ? [wanted] : []), ...points].find((point) =>
+    landTogether(ctx, point, isOnly, line),
+  );
 }
 
 /** Lands params on values that were found together. False where the relation of one of them does not hold there. A
  *  relation that reads a param which is still to be found says nothing yet. `isOnly` says that no other values solve
- *  the relations. */
-export function landTogether(ctx: SolveContext, values: PointVoltages, isOnly = true): boolean {
+ *  the relations. `line` has the relation that a stored length meets to REACHED. */
+export function landTogether(
+  ctx: SolveContext,
+  values: PointVoltages,
+  isOnly = true,
+  line?: Unknown,
+): boolean {
   const { solveTolRel } = ctx.settings;
   const all = [...values.keys()].map((name) => ctx.unknowns.get(name)!);
   const at = Object.fromEntries(
@@ -403,9 +424,11 @@ export function landTogether(ctx: SolveContext, values: PointVoltages, isOnly = 
   const open = [...ctx.unknowns.keys()].filter((id) => !values.has(id) && !(id in ctx.slope));
   const tolerances = all.map((u) => {
     if (isWithoutCurrent(pass, u)) return 0;
-    // The tolerance of a relation, as a part of its largest side. A search takes it from the slope instead.
-    if (agreesAt(pass, u, solveTolRel) || readsSome(ctx, u.id, open))
-      return solveTolRel * largestIn(pass, u);
+    // The tolerance of a relation. A search takes it from the slope instead.
+    const tolerance =
+      u === line ? toleranceAtLength(pass, u, REACHED) : solveTolRel * largestIn(pass, u);
+    if (Math.abs(relationAt(pass, u) ?? NaN) <= (tolerance ?? NaN) || readsSome(ctx, u.id, open))
+      return tolerance ?? 0;
     return isRounding(u) ? 2 * Math.abs(relationAt(pass, u)!) : undefined;
   });
   if (tolerances.includes(undefined)) return false;

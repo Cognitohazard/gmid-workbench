@@ -1809,11 +1809,12 @@ export type SolveFailure = Exclude<SolveOutcome, { kind: 'settled' }>;
  *    within its tolerance of zero — no root, or an even number of them, there;
  *  - `step`: the bracket closed on a step — the relation crosses its target without touching it
  *    (a table edge or a fold);
+ *  - `between-lengths`: the relation of a length holds only between two stored lengths;
  *  - `undetermined`: the relation does not single the param out — it reads the same at both ends
  *    and the middle, or, for a node under an ideal bias, the rest of the expression cancels the
  *    node's own term.
  */
-export type NoSolutionWhy = 'no-crossing' | 'step' | 'undetermined';
+export type NoSolutionWhy = 'no-crossing' | 'step' | 'between-lengths' | 'undetermined';
 
 /**
  * Where the range a solved param may be searched in came from:

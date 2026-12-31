@@ -620,6 +620,42 @@ describe('a sheet file with something missing', () => {
     ]);
   });
 
+  it.each([
+    ['gm/gds of M1', { gm_gds: 60 }, {}, 'gm/gds'],
+    ['gm/gds of M1', { gm_gds: 'A_t' }, {}, 'gm/gds'],
+    ['Av', {}, { Av: 60 }, 'Av'],
+  ])(
+    'offers "at least" for a number that no stored length gives exactly: %s',
+    (at, sizes, required, name) => {
+      const stage = {
+        formatVersion: 3,
+        title: 'one transistor',
+        params: [
+          { name: 'L1', owner: 'choice', value: 'find', unit: 'm' },
+          { name: 'A_t', owner: 'spec', value: 60, unit: 'V/V' },
+        ],
+        imposed: { in: 'find', out: 0.9 },
+        transistors: [
+          { ...wired('M1', 'n', 'out in gnd gnd'), L: 'L1', gm_id: 15, id: 1e-5, ...sizes },
+        ],
+        equations: [{ name: 'Av', expr: 'M1.gm/M1.gds' }],
+        required,
+      } as unknown as FileSheet;
+      const { rows, counted } = shown(stage);
+      expect(rows.toCorrect.map((item) => htmlPlain(inWords(item)))).toEqual([at]);
+      const { html, fixes } = rows.messages.get(rows.toCorrect[0].to)!;
+      expect([html, ...fixes.map((f) => f.html)].map(htmlPlain)).toEqual([
+        `A found L comes in steps, so ${name} can't be exactly 60.`,
+        'require at least 60',
+      ]);
+      const change = fixes[0].change();
+      const { sheet, design } = 'pair' in change ? change.pair : counted.pair;
+      const after = shown({ sheet, design });
+      expect(after.rows.toCorrect).toEqual([]);
+      expect(after.rows.requirements.map((r) => r.field.text)).toEqual(['60']);
+    },
+  );
+
   it('names a number typed in a transistor that its table does not reach', () => {
     const typed = (sizes: object) => {
       const M1 = { ...wired('M1', 'n', 'x inp tail gnd'), ...sizes };
