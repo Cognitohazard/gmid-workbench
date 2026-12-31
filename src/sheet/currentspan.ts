@@ -11,7 +11,7 @@
 //
 // Outside its table, a transistor has no exact current. A limit there is the nearest edge of the table on
 // the side where the edge is the larger or the smaller one, and 0 or no limit on the other side. Below the
-// lowest V_GS, the error of the table widens the limit of the edge (tablespan.ts).
+// lowest V_GS, the error of the table widens the limit of the edge (mostPastWeakEnd).
 //
 // A MOS transistor is symmetric. Where the drain is below the source, the two change places, and the
 // current flows backward. Pure; zero DOM.
@@ -24,9 +24,8 @@ import { BODY, DRAIN, GATE, LEVEL, NO_CURRENT, turnsOf, type Turns } from './cur
 import type { Limits } from './cut';
 import { axesOf, signsOf } from './forms';
 import { readsBelowFirstStep, shifted, shiftsAnywhere } from './tableshift';
-import { mostPastWeakEnd } from './tablespan';
 import { isSwitch, type TransistorLine } from './lines';
-import { isOffAt, mostPastEnd, offFrom } from './off';
+import { isOffAt, mostPastEnd, mostPastWeakEnd, offFrom } from './off';
 import { isAtStart, outsideBy } from './outsidetable';
 import { diodeFolded } from './transistor';
 
@@ -863,8 +862,16 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
       return from === undefined ? [] : [from * asked.signs.m];
     }),
   );
-  const pastEnd = of.switch?.switchIs === 'leaks' ? switches.map(mostPastEnd) : [];
-  const partsAt = (vgs: number): number[] => pastEnd.map((part) => part(vgs * asked.signs.m));
+  const isLeaking = of.switch?.switchIs === 'leaks';
+  const partOfEnd = new Map<number, (vgs: number) => number>();
+  /** The largest part of the current at the end of its table that a switch can have, at a V_SB and a V_GS. */
+  const partAt = (sb: number, gs: number): number => {
+    const [first, last] = [bodies[0], bodies[bodies.length - 1]];
+    const vsb = Math.min(Math.max(sb * asked.signs.k, first), last);
+    let part = partOfEnd.get(vsb);
+    if (!part) partOfEnd.set(vsb, (part = mostPastEnd({ ...of.switch!, ...of, vsb })));
+    return part(gs * asked.signs.m);
+  };
   /** The limits of the current from `d` to `s` while the table holds the voltages. Below its table, a switch that is
    *  off counts with its current at the end of it, or with the largest one that it can have, as in the calculation of
    *  its size (offCurrent). Its current can flow either way, and `isTurned` says that `d` and `s` have changed
@@ -879,9 +886,9 @@ export function currentLimits(of: SizedTransistor): CurrentLimits | undefined {
     if (isTurned && !isOff && !of.bothWays && of.switch?.switchIs !== 'unknown')
       [out.low, out.high] = [Infinity, -Infinity];
     else forward.within(d.low - s.high, d.high - s.low, sb0, sb1, gs0, gs1, isOff, out);
-    if (!isOff || !pastEnd.length || out.low > out.high) return;
-    out.low *= Math.min(...partsAt(gs0));
-    out.high *= Math.max(...partsAt(gs1));
+    if (!isOff || !isLeaking || out.low > out.high) return;
+    out.low *= Math.min(partAt(sb0, gs0), partAt(sb1, gs0));
+    out.high *= Math.max(partAt(sb0, gs1), partAt(sb1, gs1));
   };
   const back: Range = { low: 0, high: 0 };
   return (d, g, s, b, out) => {

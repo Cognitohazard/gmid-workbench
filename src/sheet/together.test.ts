@@ -1,7 +1,7 @@
 // Values of a sheet that depend on one another, found all at once.
 
 import { describe, expect, it } from 'vitest';
-import { signedMirrorDemo, withColumns } from '../demo';
+import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
 import { generateEkvDevice } from '../demo/ekv';
 import { compileExpr, evalColumn } from '../derive';
 import { sizeDevice } from '../device';
@@ -9,6 +9,7 @@ import { numbersOf } from '../grid/column';
 import { fixTable } from '../series';
 import { lineText, verdictReason } from './describe';
 import { evaluateSheet } from './eval';
+import { runSheet } from './index';
 import { linesOfFile } from './file/file.fixtures';
 import { wired } from './file/circuits.fixtures';
 import { linesWithLibrary, table, wholeFile } from './library.fixtures';
@@ -204,10 +205,15 @@ describe('a gm that no width can give', () => {
   });
 
   it('proves nothing where the table does not show its error', () => {
-    // With this table, only a V_DS below its first one is left.
-    const lines = linesOfFile({ formatVersion: 3, title: 't', ...threeInSeries(2e-2) });
-    const { verdict, warnings } = evaluateSheet(lines, withStep(0.1));
+    // With this table, only a V_DS below its first one is left. Its gm/ID there still limits the gm.
+    const at = (gm: number) =>
+      evaluateSheet(
+        linesOfFile({ formatVersion: 3, title: 't', ...threeInSeries(gm) }),
+        withStep(0.1),
+      );
+    const { verdict, warnings } = at(9e-3);
     expect(verdict?.verdict).toBe('undetermined');
+    expect(at(2e-2).verdict?.verdict).toBe('no-operating-point');
     expect(warnings.map(({ message }) => message).join()).toContain(
       'is read below the first stored drain-source voltage of',
     );
@@ -654,5 +660,84 @@ describe('a ratio and a gm or a gds of a transistor with a current source', () =
     expect(verdict?.verdict).toBe('compliant');
     expect(values.M1__id / id).toBeCloseTo(1, 6);
     for (const q of pair) expect(values[`M1__${q}`] / has[q]).toBeCloseTo(1, 6);
+  });
+});
+
+describe('values of which the search can not try each one', () => {
+  // The gm of the tail transistor hardly moves with the gm/ID of the bias, so nearly the same gm comes back at others.
+  it('come from the typed range of a gm/ID that follows from them, and leave a miss undetermined', () => {
+    const { params, ...file } = wholeFile('otas/telescopic-cascode-ota');
+    const typed = runSheet(linesWithLibrary({ ...file, params }), table);
+    const range = { min: 15, max: 18 };
+    const r = runSheet(
+      linesWithLibrary({
+        ...file,
+        params: params!.map((q) =>
+          q.name === 'gm_id_cbn' ? { ...q, value: 'find', range } : q,
+        ) as FileParam[],
+        required: { ...file.required, 'tail.gm': typed.values.tail__gm },
+      }),
+      table,
+    );
+    expect(r.values.gm_id_cbn).toBeGreaterThan(range.min);
+    expect(r.values.gm_id_cbn).toBeLessThan(range.max);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(verdictReason(r.verdict!, r.items).map(lineText)).toContain(
+      'Not every value of V(ar), V(a) and gm_id_cbn was tried. Another design is possible.',
+    );
+  }, 30_000);
+});
+
+/** The two halves of a pair have the same width and current. A gm/ID of 2.8 leaves the first one almost no V_DS, because
+ *  the gate of the other one is far lower. Its gate voltage is then past the end of a table that ends at 1.2 V. */
+const pairWithLowInput = (region?: 'none'): Partial<FileSheet> => {
+  const half = { L: 5e-7, ...(region ? { region } : {}) };
+  return {
+    imposed: { in1: 'find', in2: 0.95, d1: 0.55, d2: 1.8, bias: 0.7 },
+    transistors: [
+      { ...wired('M1', 'n', 'd1 in1 tail gnd'), ...half, gm_id: 2.8, id: 'M2.id' },
+      { ...wired('M2', 'n', 'd2 in2 tail gnd'), ...half, W: 'M1.W' },
+      { ...wired('M3', 'n', 'tail bias gnd gnd'), ...half, W: 6e-6 },
+    ],
+  };
+};
+
+describe('one voltage without a value', () => {
+  const upTo = (max: number) =>
+    generateDemoDevice({
+      vgs: { min: 0, max, step: 0.01 },
+      vds: { min: 0, max: 1.8, step: 0.05 },
+      vsb: { min: 0, max: 0.9, step: 0.05 },
+    });
+  const verdictOf = (sheet: Partial<FileSheet>, max: number) =>
+    evaluateSheet(linesOfFile({ formatVersion: 3, title: 't', ...sheet }), upTo(max));
+  const read = (max: number, region?: 'none') => {
+    const { verdict, items } = verdictOf(pairWithLowInput(region), max);
+    return [verdict!.verdict, lineText(verdictReason(verdict!, items)[0])];
+  };
+
+  it.each([1.2, 1.8])('rests on the regions with a table up to %d V', (max) => {
+    const why = 'Where every transistor is in its region, no V(tail) fits.';
+    expect(read(max)).toEqual(['non-compliant', why]);
+  });
+
+  it('can have one where a gate is past the end of its table', () => {
+    const [verdict] = read(1.2, 'none');
+    expect(verdict).toBe('undetermined');
+  });
+
+  it.each([
+    [1.8, 'undetermined'],
+    [3, 'compliant'],
+  ])('can have one where a gate lies above the supply, with a table up to %d V', (max, verdict) => {
+    const own = { L: 5e-7, region: 'none' as const };
+    const sheet: Partial<FileSheet> = {
+      imposed: { gate: 'find', supply: 1.4, bias: 0.7 },
+      transistors: [
+        { ...wired('M1', 'n', 'supply gate low gnd'), ...own, gm_id: 1.5, W: 2e-7 },
+        { ...wired('M2', 'n', 'low bias gnd gnd'), ...own, W: 6e-6 },
+      ],
+    };
+    expect(verdictOf(sheet, max).verdict!.verdict).toBe(verdict);
   });
 });

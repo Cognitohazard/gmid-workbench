@@ -145,7 +145,8 @@ const AROUND = 1e-9;
 const OPEN = 1e-6;
 
 /** A sum that is further from zero than this part of its largest term, in a narrow range that can't be removed, jumps
- *  over zero there. A sum that runs through zero is much closer to it in such a range. */
+ *  over zero there. A sum that runs through zero is much closer to it in such a range. Where the slopes of all terms are
+ *  known, there is no jump. A sum of one term that only touches zero is as far from it as its largest term. */
 const JUMP = 0.01;
 
 /** The part of a narrow range to which the place of a jump is cut. No slope is known across a jump, so each range there
@@ -228,7 +229,7 @@ export function solutionsOf(problem: Problem, options: CutOptions): Solutions {
       const jumps = !inGroup.found.length && left < FEW;
       isAll = false;
       isJump ||= jumps;
-      isAllButJumps &&= jumps && byError[0].error > JUMP;
+      isAllButJumps &&= jumps && byError[0].error > JUMP && !cutter.isSmooth(byError[0].box);
     }
   }
   return { found, isAll, isJump, isAllButJumps, reads: cutter.reads };
@@ -398,6 +399,12 @@ class Cutter {
   /** The middle of a box. */
   at(box: Box): Placed & { readonly box: Box } {
     return { box, ...this.#placed(box.low.map((x, i) => (x + box.high[i]) / 2)) };
+  }
+
+  /** Whether the slopes of all terms are known in some ranges. */
+  isSmooth({ low, high }: Box): boolean {
+    const { terms } = this.#problem;
+    return terms.every(({ reads }, t) => !reads.length || !!this.#lineOf(t, low, high));
   }
 
   /** Some values, with by how much the sums are not zero at them. */
@@ -701,6 +708,8 @@ class Cutter {
         const { inverse, reads } = terms[term];
         if (!inverse || !stage.values.includes(reads[0])) continue;
         let [low, high] = [0, 0];
+        // One of the two can be infinite, and the rounding of the other one is small then too.
+        let [sizeLow, sizeHigh] = [0, 0];
         for (const other of sum.terms) {
           if (other.term === term) continue;
           const [a, b] = [
@@ -709,11 +718,14 @@ class Cutter {
           ];
           low += Math.min(a, b);
           high += Math.max(a, b);
+          sizeLow += Math.abs(Math.min(a, b));
+          sizeHigh += Math.abs(Math.max(a, b));
         }
-        const [a, b] = [-high / times, -low / times].sort((p, q) => p - q);
+        const [a, b] = [-high - 2 * ROUNDING * sizeHigh, -low + 2 * ROUNDING * sizeLow]
+          .map((x) => x / times)
+          .sort((p, q) => p - q);
         if (Number.isNaN(a) || Number.isNaN(b)) continue;
-        const margin = ROUNDING * (Math.abs(a) + Math.abs(b) + Math.abs(low) + Math.abs(high));
-        inverse(a - margin, b + margin, this.#out);
+        inverse(a, b, this.#out);
         const [x] = reads;
         const [from, to] = [Math.max(lo[x], this.#out.low), Math.min(hi[x], this.#out.high)];
         if (!(from <= to)) return false;

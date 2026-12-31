@@ -371,6 +371,29 @@ describe('the solutions of sums that have to be zero', () => {
     expect({ isAll, isJump }).toEqual({ isAll: false, isJump: true });
   });
 
+  it('are not all known beside a place where a sum of one term touches zero', () => {
+    // a²(a - 1) is zero at 1, and it touches zero at 0.
+    const touch: Term = {
+      reads: [0],
+      limits: ([a], [b], out) => {
+        const least = a <= 0 && b >= 0 ? 0 : Math.min(a * a, b * b);
+        const all = [least, Math.max(a * a, b * b)].flatMap((sq) => [sq * (a - 1), sq * (b - 1)]);
+        [out.low, out.high] = [Math.min(...all), Math.max(...all)];
+      },
+      line: ([a], [b], out) => {
+        const at = (a + b) / 2;
+        const slope = (v: number): number => 3 * v * v - 2 * v;
+        out[0] = out[1] = at * at * (at - 1);
+        const slopes = [slope(a), slope(b), ...(a <= 1 / 3 && b >= 1 / 3 ? [slope(1 / 3)] : [])];
+        [out[2], out[3]] = [Math.min(...slopes), Math.max(...slopes)];
+        return true;
+      },
+    };
+    const { found, isAll, isAllButJumps } = solved([-2.1, 2], 1, [[[1, touch]]]);
+    expect(found.map(({ values }) => values[0])).toEqual([expect.closeTo(1, 9)]);
+    expect({ isAll, isAllButJumps }).toEqual({ isAll: false, isAllButJumps: false });
+  });
+
   it('are not known where a value has no range, and the search still ends', () => {
     const { found, isAll } = solved([NaN, NaN], 1, [
       [

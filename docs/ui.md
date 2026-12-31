@@ -1579,6 +1579,8 @@ one of several that passes. The error of the tables is not compared for this, so
   leave it.` The point that passes then stands first in the list.
 - The reason opens from `why`. It names the voltages that were not tried. If a transistor would be outside its table
   there, it says so: `Another operating point is possible where V_SB of M2 is above 0.9 V, outside its table.`
+- Where sizes follow from the values that were not all tried, another solution is another design. The line then says
+  `another design is possible`.
 
 **A point that the circuit leaves.** At the balanced point of a latch, the smallest disturbance grows. The sheet still
 shows the numbers there, because a designer sizes a latch with them. The row says so in place of the headroom:

@@ -659,6 +659,13 @@ group('the texts a reader sees, by the message standard', () => {
       fix: undefined,
     });
     expect(limit({ limit: 'statement' }).lines).toEqual([cannot]);
+    // One value is not found together with another one.
+    expect(limit({ members: [tail()] }).lines).toEqual([
+      'The search for V_tail reached its limit before it had tried every value.',
+    ]);
+    expect(limit({ members: [tail()], limit: 'statement' }).lines).toEqual([
+      "The tool can't search for V_tail.",
+    ]);
     // Values were found, and the sheet has no numbers there.
     expect(limit({ limit: 'landing', at: [0.24, 0.48] })).toEqual({
       lines: [

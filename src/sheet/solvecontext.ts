@@ -8,19 +8,19 @@ import { flatCircuit, isDrainsOnly, wireAt } from './flat';
 import { PATH_SEP, type PointsStanding, type RegionMiss, type SolveFailure } from './types';
 import type { SheetTree } from './structure';
 import { relationsOf, restsOn } from './graph';
-import { Calculation, valueOf, type Pass, type Reading } from './calculate';
+import { Calculation, valueOf, type Pass, type Reading, type Trial } from './calculate';
 import type { Asked, Circuit } from './circuit';
 import type { Failed, Standing, Untried } from './report';
 import type { Solved, Solving } from './solved';
 import type { Origin, StructureGates } from './gate';
-import type { ProofReason } from './proof';
 import type { Settings } from './settings';
+import type { Stepped } from './step';
 import type {
   Cause,
   HeldValue,
   ItemRef,
   Law,
-  NoPointDirection,
+  NoPointData,
   SearchData,
   SeveralPointsData,
 } from './states';
@@ -29,8 +29,7 @@ import { failOn } from './derived';
 import { lawIn, namesAt } from './laws';
 import { sheetOf } from './meaning';
 import type { LinedSheet } from './lines';
-import type { Range, Span } from './span';
-import type { Part } from './stretches';
+import type { Range } from './span';
 import type { FoundRange } from './ranges';
 import type { PointVoltages, StartIn } from './severalpoints';
 import type { Sized } from './transistor';
@@ -79,9 +78,6 @@ export interface Run {
   /** The run whose proof this one repeats on a shifted table (missOnShifted). The gates of this one calculate
    *  only what the proof reads. The gates of the other one are those of the whole circuit. */
   readonly repeats?: Run;
-  /** The sheet is calculated at every solution of the values that a proof reads (areTried), so the proof is about the
-   *  one that was found. */
-  readonly areOthersTried?: true;
 }
 
 /** One solved param as a search reads it: the range it may be searched in and where that range came
@@ -164,21 +160,16 @@ export interface SearchedEnds {
   between?: Probe;
 }
 
-/** A search inside the limit of an input that found nothing, and why. */
-export interface InsideLimit {
-  readonly cause: Cause;
-  readonly ends?: SearchedEnds;
-}
-
-/** What is shown of the roots of a search over the physical range, at the design point. */
-export interface PartsRead {
-  readonly parts: readonly Part[];
-  /** Where each value that was searched before can be (knownBefore). */
-  readonly known: ReadonlyMap<string, Span>;
-  /** The parts are for a proof, and not for where to search. */
-  readonly isProof: boolean;
-  /** Why the parts are no proof, whatever they show. */
-  readonly why?: ProofReason;
+/** That a node voltage has no solution, where it was searched for by itself (noneTogether). */
+export interface NoneAlone extends Pick<
+  NoPointData,
+  'direction' | 'outside' | 'notSearched' | 'unreached' | 'widths'
+> {
+  readonly held?: readonly HeldValue[];
+  /** The voltages where a solution is possible (NoneShown.near). */
+  readonly near?: readonly number[] | undefined;
+  /** Another value of this param, which was found before, leaves a solution possible (NoneShown.earlier). */
+  readonly earlier?: string | undefined;
 }
 
 /** What the solve reads of one sheet before it searches anything, with each solved param as a search
@@ -220,12 +211,12 @@ export interface SolveContext extends Standing {
   readonly fromSizes: Map<string, Range>;
   /** Every operating point that the known sizes give, where there are several (Solution.points). */
   points?: readonly PointVoltages[];
-  /** The sets of values that solve some params which depend on one another, by one of these params, with the one that
-   *  the solve landed on (findGroup, findFromSizes). */
+  /** The sets of values that solve some params which depend on one another, by the last of these params, with the one
+   *  that the solve landed on (findGroup, findFromSizes). */
   readonly several: Map<string, FoundOfGroup>;
   /** The regions that are missed at the operating point that was asked for (Solution.missedRegions). */
   missedRegions?: readonly RegionMiss[];
-  /** The voltages of known sizes for which not every value could be tried. */
+  /** The voltages of known sizes, or the values that sizes follow from, for which not every value could be tried. */
   untried?: Untried;
   /** Why the operating point that was found is not the design (Standing.oneOf). */
   readonly oneOf?: readonly Failed[];
@@ -235,27 +226,15 @@ export interface SolveContext extends Standing {
   /** Whether the current of each source keeps its direction with the error of the tables (isDirectionKnown).
    *  Without it, each current has the direction that the tables give. */
   readonly directions?: Map<string, boolean>;
-  /** Of each voltage of known sizes that has no solution by itself: the required voltages that it has to agree
-   *  with, and whether this holds with the error of the tables. Absent where it was not compared (findFromSizes). */
-  readonly noneFromSizes: Map<
-    string,
-    { readonly held: readonly HeldValue[]; readonly direction?: NoPointDirection }
-  >;
+  /** Of each node voltage that has no solution by itself: what shows it, and the required voltages that it has to agree
+   *  with. */
+  readonly none: Map<string, NoneAlone>;
   /** The most repetitions a set of the top sheet's own params took to settle (settle); 0 where it
    *  has none. */
   sweeps: number;
   /** The two ends each search read, by its param, kept so that a later search's proof can ask
    *  whether a param it reads has only one root (see proofOf). */
   readonly searchedEnds: Map<string, SearchedEnds>;
-  /** The search inside the limit of each input whose voltage was then found outside. */
-  readonly insideLimit: Map<string, InsideLimit>;
-  /** What the last search of each param shows of its physical range, where something asked (partsIn). */
-  readonly parts: Map<string, PartsRead>;
-  /** The bracket each param that a search of it alone landed on was found in; undefined for one
-   *  taken at an end of its range by its tolerance (see Bracket). A proof that reads the param reads
-   *  its relation across that bracket. A member of a pair or a group has no entry: its bracket is
-   *  about its root at the others' landed values. */
-  readonly brackets: Map<string, Bracket | undefined>;
   /** The params still at the simplified circuit's value they started from (Run.start): none
    *  has landed on this circuit yet. */
   readonly seeded: Set<string>;
@@ -380,6 +359,36 @@ export function isWithoutCurrent(pass: Pass, { id }: Pick<Unknown, 'id'>): boole
   const { lhs } = pass.of.order.sides.get(id) ?? {};
   return !!lhs && Number.isNaN(valueOf(lhs, pass));
 }
+
+/** Whether an unknown's relation holds to the tolerance (Searcher.isMet). */
+export const isMetAt = (
+  { settings }: Pick<SolveContext, 'settings'>,
+  u: Unknown,
+  pass: Pass,
+): boolean => isWithoutCurrent(pass, u) || agreesAt(pass, u, settings.solveTolRel);
+
+/** The circuit with some searched params, for the steps beside known values of them. `at` calculates it. */
+export const steppedWith = (
+  all: readonly Unknown[],
+  settings: Settings,
+  at: (trial: Trial) => Pass,
+): Stepped<Pass> => ({
+  at: (values) => at(trialOf(all, values)),
+  missesIn: (pass) => {
+    const misses = all.map((u) => relationAt(pass, u) ?? NaN);
+    return misses.every(Number.isFinite) ? misses : undefined;
+  },
+  holdsIn: (pass) => all.every((u) => isMetAt({ settings }, u, pass)),
+  // An input that was found outside its limit is still there on almost the same sheet.
+  ranges: all.map(({ beyond, range }) => beyond ?? range.range),
+  tolerance: (x, i) => tolAt(all[i], x, settings.solveTolRel),
+});
+
+/** Some values of params, by the paths of the params. */
+export const trialOf = (
+  all: readonly Unknown[],
+  values: readonly number[],
+): Record<string, number> => Object.fromEntries(all.map((u, i) => [u.id, values[i]]));
 
 /** Whether the relation of a param reads one of some others, directly or through other values. */
 export function readsSome(ctx: SolveContext, id: string, others: Iterable<string>): boolean {

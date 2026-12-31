@@ -233,6 +233,31 @@ describe('the other values of a search', () => {
     expect([high.values.x, high.values.y]).toEqual([expect.closeTo(4, 5), expect.closeTo(1, 5)]);
   });
 
+  it('are named beside the same value of another search, which moves with this one', () => {
+    // y is x or 3x, and x is 1 or 2.
+    const at = (checks: FileSheet['checks']): SheetResult =>
+      run(
+        loaded({
+          params: [sought('x', 0.5, 2.5), sought('y', 0.5, 7)],
+          transistors: [{ ...wired('M1', 'n', 'out in gnd gnd'), L: 5e-7, gm_id: 10, id: 1e-5 }],
+          equations: [
+            { name: 'A', expr: '(x - 1)*(x - 2)' },
+            { name: 'B', expr: '(y - x)*(y - 3*x)' },
+          ],
+          required: { A: 0, B: 0 },
+          checks,
+        }),
+      );
+    const more = 'Narrow the range to take it.';
+    expect(others(at([]))).toEqual([`2 meets A too. ${more}`, `3 meets B too. ${more}`]);
+    const res = at([limit('y', '>=', 5)]);
+    expect([res.values.x, res.values.y]).toEqual([expect.closeTo(2, 6), expect.closeTo(6, 6)]);
+    expect(others(res)).toEqual([
+      '1 meets A too, but y is 3 there, and its limit is 5.',
+      '2 meets B too, but y is 2 there, and its limit is 5.',
+    ]);
+  });
+
   it('meet the requirement that the value itself has to meet', () => {
     expect(others(run(valued('(x - r)*(x - 3*r)')))[0]).toMatch(
       /^4\.38 meets \(x - r\)\*\(x - 3\*r\) = 0 too\./,
@@ -364,9 +389,8 @@ describe('a latch of two transistors with the same size', () => {
     );
     expect(res.verdict?.verdict).toBe('compliant');
     expect(apart(res.values.w, 1.01836e-7)).toBeLessThan(1e-4);
-    expect(others(res)).toEqual([
-      'With other sizes, 0.2\u00a0V meets V(a) too, but V(b) is 0.2\u00a0V there, and its limit is 1.1\u00a0V.',
-    ]);
+    // With 0.2 V at V(b) too, the tail would be at 0.2 V, and no current flows without a V_DS.
+    expect(others(res)).toEqual([]);
   });
 });
 

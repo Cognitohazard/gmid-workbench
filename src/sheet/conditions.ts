@@ -15,7 +15,7 @@ import { widthInvariant, widthPower } from '../derive';
 import { nodeOfName } from '../expr';
 import { FINGERS, PER_WIDTH_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
-import { asStated, type Circuit } from './circuit';
+import { asStated, drainsApart, type Circuit } from './circuit';
 import type { Box, CutOptions, Problem, Sum, Terms } from './cut';
 import { ln, NoValue, NotWritten, stop, VOLTAGES, type Device, type Reading } from './devicespan';
 import { wireAt } from './flat';
@@ -38,6 +38,8 @@ import type { LinedSheet } from './lines';
 import { COORDINATES, partsOf } from './meaning';
 import { axisDirection } from './forms';
 import { VOLTAGE_ROUNDING } from './checks';
+import { firstVdsOf } from './currentspan';
+import type { Region } from './types';
 import { nodeId } from './voltages';
 import { relationsIn, type Relation, type Relations, type Said } from './relations';
 import {
@@ -81,6 +83,10 @@ export interface Conditions {
   readonly behind: (asked: Iterable<string>) => Behind;
   /** The problem with sums of unknowns that can't be below zero. One counts where the conditions read its unknowns. */
   readonly withNotBelow: (forms: readonly Poly[]) => Problem;
+  /** The problem with some transistors in their regions, by their paths. */
+  readonly inRegions: (regions: ReadonlyMap<string, Region>) => Problem;
+  /** The problem with each V_DS at the first stored one of its table or above it. */
+  readonly pastFirstStep: () => Problem;
 }
 
 /** What some unknowns depend on. */
@@ -199,6 +205,7 @@ export function conditionsOf(
 
 class Writer {
   readonly #all: Relations;
+  readonly #laws: readonly Relation[];
   readonly #unknowns: Unknowns;
   readonly known: Known;
   readonly asked: readonly string[];
@@ -218,6 +225,7 @@ class Writer {
     readonly without: ReadonlySet<string>,
   ) {
     this.#all = relationsIn(asStated(circuit.top.at as LinedSheet));
+    this.#laws = this.#all.lawsAt(drainsApart(circuit));
     this.#unknowns = new Unknowns(circuit, this.#all, known);
     this.known = this.#unknowns.known;
     this.asked = asked
@@ -229,9 +237,9 @@ class Writer {
   /** Gives a number to each unknown that a statement of the sheet gives from numbers alone, such as the length of a
    *  second copy of a transistor. */
   #fillNumbers(): void {
-    const { laws, algebra, statements } = this.#all;
+    const { algebra, statements } = this.#all;
     const open = new Set(
-      [...laws, ...algebra, ...statements].filter(
+      [...this.#laws, ...algebra, ...statements].filter(
         ({ id, said, gives }) => said?.length === 1 && gives && !this.without.has(id),
       ),
     );
@@ -291,13 +299,25 @@ class Writer {
     const later = new Set([...components.flat(), ...under]);
     const over = values.map((_, i) => `${i}`).filter((i) => !later.has(i));
     const stages = [over, ...components].map((of) => of.map(Number));
+    // In a proof, no V_DS is below zero. Its rounding is less than the one that takes a voltage out of a table. A
+    // simplified circuit can read a table at another V_DS than that of the nodes, and this is about the nodes.
+    const drawn = [...this.#unknowns.devices.values()].filter(({ either }) => !either);
+    const forward = this.known.proof
+      ? [...drawn.map(({ path }) => path), ...this.#othersWithCurrent()].flatMap((path) =>
+          this.#notBelow(this.#acrossNodes(path), VOLTAGE_ROUNDING / 2),
+        )
+      : [];
     const problem = (): Problem => ({
       values: values.map((v) => ({ low: v.low, high: v.high, group: v.isLog ? 1 : 0 })),
       terms,
-      sums: [...sums, ...groups],
+      sums: [...sums, ...groups, ...forward],
       setBy: values.map((_, i) => Number(matching.get(`${i}`) ?? -1)),
       stages,
     });
+    const and = (more: readonly Sum[]): Problem => {
+      const all = problem();
+      return { ...all, sums: [...all.sums, ...more] };
+    };
     return {
       problem: problem(),
       names: [...this.#unknowns.places.keys()],
@@ -319,11 +339,24 @@ class Writer {
       placeOf: (numberOf) => this.#unknowns.placeOf(numberOf),
       expressionsAt: (place) => this.#expressionsAt(place),
       behind: (asked) => this.#behindAll(asked),
-      withNotBelow: (forms) => {
-        const more = forms.flatMap((form) => this.#notBelow(form));
-        const all = problem();
-        return { ...all, sums: [...all.sums, ...more] };
-      },
+      withNotBelow: (forms) => and(forms.flatMap((form) => this.#notBelow(form))),
+      inRegions: (regions) =>
+        and(
+          [...regions].flatMap(([path, region]) => {
+            const dev = this.#unknowns.devices.get(path);
+            return dev?.table.grid.quantities.has('vdsat') ? [this.#inRegion(dev, region)] : [];
+          }),
+        ),
+      pastFirstStep: () =>
+        and(
+          drawn.flatMap(({ volts: [vds], table }) =>
+            this.#notBelow(
+              new Map(vds).set('', (vds.get('') ?? 0) - firstVdsOf(table)),
+              // The error of the table is not known where a range reaches below the point by rounding.
+              -VOLTAGE_ROUNDING,
+            ),
+          ),
+        ),
     };
   }
 
@@ -361,21 +394,56 @@ class Writer {
     }
   }
 
-  /** What is zero where a sum of unknowns is not below zero: the sum without all that it can be above that. */
-  #notBelow(form: Poly): Sum[] {
+  /** The size of the V_DS of a transistor as its nodes give it. */
+  #acrossNodes(path: string): Poly {
+    const id = `d:${path}vds`;
+    const { form } = this.#all.laws.find((law) => law.id === `w:${id}`) ?? {};
+    return form
+      ? add(atomPoly(id), form, -1)
+      : (this.#unknowns.devices.get(path)?.volts[0] ?? new Map());
+  }
+
+  /** The transistors whose tables are not read here, for example because a gate voltage is still to be found, and which
+   *  have to carry a current as they are drawn. */
+  #othersWithCurrent(): string[] {
+    return [...this.circuit.levels].flatMap(([path, { line }]) => {
+      const [least] = this.known.currentIn?.(`d:${path}id`) ?? [0];
+      return line && !this.#unknowns.devices.has(path) && least > 0 ? [path] : [];
+    });
+  }
+
+  /** What is zero where a sum of unknowns is not below zero: the sum without all that it can be above that. It can be
+   *  below zero by `rounding`. */
+  #notBelow(form: Poly, rounding = VOLTAGE_ROUNDING): Sum[] {
     const line = this.#unknowns.replaced(replaced(form, (id) => this.#unknowns.atom(id)));
     const isRead = (id: string): boolean =>
       this.#unknowns.places.has(id) || this.asked.includes(id);
     if (![...line.keys()].every((id) => id === '' || isRead(id))) return [];
-    const above = this.#unknowns.termOf('above 0', () => ({
+    return [{ terms: [...this.#unknowns.polyTerms(line), this.#above(rounding)] }];
+  }
+
+  /** All that a sum which is not below zero can be above it. It can be below zero by `rounding`. */
+  #above(rounding: number): Sum['terms'][number] {
+    const term = this.#unknowns.termOf(`above ${-rounding}`, () => ({
       reads: [],
       limits: (_low, _high, out) => {
         out.low = -Infinity;
-        out.high = VOLTAGE_ROUNDING;
+        out.high = rounding;
       },
       line: () => false,
     }));
-    return [{ terms: [...this.#unknowns.polyTerms(line), { term: above, times: 1 }] }];
+    return { term, times: 1 };
+  }
+
+  /** That a transistor is in its region: its V_DS is not below its V_DSAT in saturation, and not above it in triode. */
+  #inRegion(dev: Device, region: Region): Sum {
+    const way = region === 'triode' ? -1 : 1;
+    const ids = this.#unknowns.readsOf(dev.volts);
+    const vdsat = this.#unknowns.general(`vdsat ${this.#unknowns.asRead(dev)}`, ids, (r) =>
+      this.#unknowns.spans.column(dev, 'vdsat', r),
+    );
+    const vds = this.#unknowns.polyTerms(dev.volts[0]).map((t) => ({ ...t, times: way * t.times }));
+    return { terms: [...vds, { term: vdsat, times: -way }, this.#above(VOLTAGE_ROUNDING)] };
   }
 
   #behindAll(asked: Iterable<string>): Behind {
@@ -466,11 +534,18 @@ class Writer {
 
   /** The relations that the asked values follow from. */
   #needed(): Relation[] {
-    const { laws, algebra, statements, known, absent, unread } = this.#all;
-    const ofCircuit = laws.filter(({ id }) => !id.startsWith('t:'));
+    const { algebra, statements, known, absent, unread } = this.#all;
+    const ofCircuit = this.#laws.filter(({ id }) => !id.startsWith('t:'));
+    // A transistor in a block that can't be read has no table.
+    const hasTable = ({ id }: Relation): boolean => {
+      const [, of] = /^t:d:(.*?)\w+$/.exec(id) ?? [];
+      return of === undefined || !!this.circuit.levels.get(of)?.table;
+    };
     const all = [...ofCircuit, ...tablesIn(this.#all), ...algebra, ...statements, ...known].filter(
       (r) =>
-        !absent.has(r.id) && !unread.has(r.id) && !this.without.has(r.id) && !this.#isOfOther(r),
+        ![absent, unread, this.without].some((of) => of.has(r.id)) &&
+        !this.#isOfOther(r) &&
+        hasTable(r),
     );
     const open = all.flatMap((r) => {
       const reads = this.#unknownIn(r);
@@ -494,7 +569,10 @@ class Writer {
       parts = decomposeGraph({ unknowns, relations });
       const free = new Set<string>();
       while (isUnder(parts)) {
-        const id = parts.under.find((x) => /^d:.*\bid$/.test(x));
+        // The current of a transistor of known width follows from its voltages, so it cancels nowhere.
+        const id = parts.under.find(
+          (x) => /^d:.*\bid$/.test(x) && this.known.numberOf(x.replace(/id$/, 'W')) === undefined,
+        );
         if (id === undefined) break;
         free.add(id);
         relations.push({ id: `free ${id}`, reads: [id] });
@@ -526,11 +604,12 @@ class Writer {
         const by = byId.get(matching.get(id) ?? '');
         if (!by || under.includes(id)) return stop(`nothing gives ${id}`);
         for (const x of by.reads) needed.add(x);
-        // What a table says of a transistor whose current can flow both ways goes by its W, so its W counts too.
-        const [, of] = /^t:d:(.*?)\w+$/.exec(by.id) ?? [];
+        // A quantity that a table holds for each metre of width goes by the W of a transistor whose current can flow both
+        // ways.
+        const [, of, name] = /^t:d:(.*?)(\w+)$/.exec(by.id) ?? [];
         const W = `d:${of}W`;
-        if (of !== undefined && this.known.numberOf(W) === undefined && this.#unknowns.isEither(of))
-          needed.add(W);
+        const isPerWidth = of !== undefined && !!widthPower(name) && this.#unknowns.isEither(of);
+        if (isPerWidth && this.known.numberOf(W) === undefined) needed.add(W);
       }
       for (const id of [...needed]) {
         const { r } = byId.get(matching.get(id) ?? '') ?? {};
@@ -803,8 +882,12 @@ class Writer {
         if (!of?.of.size) continue;
         const unsure = [...of.of.keys()].filter((id) => !isPositive(id));
         const [first] = unsure;
+        // An even power says nothing of the sign.
         const isGiven =
-          unsure.length === 1 && !this.#unknowns.lines.has(first) && partsOf(first).kind !== 'node';
+          unsure.length === 1 &&
+          !this.#unknowns.lines.has(first) &&
+          partsOf(first).kind !== 'node' &&
+          Math.abs(of.of.get(first)! % 2) === 1;
         if (unsure.length && !(isGiven && partsOf(first).kind !== 'device')) continue;
         if (first !== undefined) positive.add(first);
         products.set(row, of);
@@ -812,8 +895,10 @@ class Writer {
     }
     const rankOf = (id: string): number => {
       const { kind, name } = partsOf(id);
-      if (this.asked.includes(id) || this.known.rangeOf(id)) return 5;
+      if (this.asked.includes(id) || this.known.rangeOf(id)) return 6;
       if (kind !== 'device') return 0;
+      // The conditions are added up so that a current that nothing gives cancels, so the others follow from it.
+      if (this.#free.has(id)) return 5;
       const order = ['gm_id', 'W', 'id'].indexOf(name);
       return order < 0 ? 1 : 2 + order;
     };
@@ -958,7 +1043,7 @@ class Writer {
     const byStatement = ({ r, form }: Row): void => {
       const [id] = (r.gives ?? []).map((x) => this.#unknowns.ofHalf(x).id);
       const unknown = this.#unknownIn(r);
-      const isValue = r.said?.length === 1 && id !== undefined && partsOf(id).kind !== 'component';
+      const isValue = r.said?.length === 1 && id !== undefined && !r.across;
       if ((isValue || r.parts) && this.known.numberOf(id) === undefined && !isTaken(id)) {
         const others = unknown.filter((x) => x !== id);
         if (!this.#unknowns.rootsOf(others).has(id)) {

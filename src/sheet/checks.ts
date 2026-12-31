@@ -207,17 +207,12 @@ const marginOver = (op: LimitMargin['op'], lhsValue: number, rhsValue: number): 
   signedMargin({ op, lhsValue, rhsValue }).margin;
 
 /**
- * Whether a transistor is outside a region, at a drain-source voltage in the direction of its current. The
- * proof that a stretch of voltages holds no design (stretches.ts) reads this. It takes the same margin as
- * the region check, so the two agree at the limit. A transistor turned round, with its drain and its source
- * exchanged, is outside each region: its line says which terminal is the drain, and its table has no such
- * point.
+ * Whether a transistor is outside a region, at a drain-source voltage in the direction of its current. A
+ * transistor turned round, with its drain and its source exchanged, is outside each region: its line says which
+ * terminal is the drain, and its table has no such point.
  */
-export const isOutsideRegion = (
-  region: keyof typeof REGION_OPS,
-  vds: number,
-  vdsat: number,
-): boolean => vds < 0 || marginOver(REGION_OPS[region], vds, vdsat) < 0;
+const isOutsideRegion = (region: keyof typeof REGION_OPS, vds: number, vdsat: number): boolean =>
+  vds < 0 || marginOver(REGION_OPS[region], vds, vdsat) < 0;
 
 /** The two sides of the region requirement of a transistor that is sized. */
 interface RegionSides {
@@ -252,7 +247,7 @@ export function missedRegion(line: TransistorLine, sized: Partial<Sized>): Regio
  * check fails closed on: no vdsat column, a device that did not size, a region the validator refuses.
  *
  * A stated voltage that points against the table's own vds axis is a device with its drain and source the
- * other way round (isOutsideRegion). Neither it nor a voltage beyond the sweep gets here, because the
+ * other way round. Neither it nor a voltage beyond the sweep gets here, because the
  * device is not sized on it (SizingReport.outside).
  *
  * A transistor without a current has no drain-source voltage, so it isn't saturated, whatever its size and

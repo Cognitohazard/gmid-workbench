@@ -6,6 +6,7 @@ import { readSheet, type FileCheck, type FileSheet } from '../sheet/file';
 import { linesOfFile, oneTransistor, sought } from '../sheet/file/file.fixtures';
 import type { LinedSheet } from '../sheet/lines';
 import { sheet, table, withNumbers, wholeFile, namedIn } from '../sheet/library.fixtures';
+import { cutTable } from '../sheet/tables.fixtures';
 import type { DeviceTable, TableMeta } from '../types';
 import {
   aggregateConditionRuns,
@@ -750,13 +751,18 @@ group('the aggregate from real runs', () => {
       'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design point is undetermined.';
 
     it('is said to have none where only the circuit without drain effects is proved', () => {
-      const low = withParams(sheet('otas/degenerated-differential-pair.json'), { CM_dc: 0.3 });
+      const low = withParams(sheet('otas/degenerated-differential-pair.json'), {
+        ...{ CM_dc: 0.3, V_out_dc: 1.8 },
+      });
+      // The pair has a larger V_DS than these tables, except in the simplified circuit, where it is at V_GS.
+      const less = cutTable(table, 'vds', (v) => v < 1.01);
+      const short = sole([retag(less, 'tt', 27), retag(less, 'ff', -40)]);
       const said = (doc: LinedSheet): string[] => {
-        const runs = runConditions(doc, libraryDevice, [tt, ff], noDevices, tt);
+        const runs = runConditions(doc, short, [tt, ff], noDevices, tt);
         return runs.flatMap((run) =>
           run.points.flatMap((_, index) => {
             if (index === 0 && run.key === tt) return [];
-            const place = { run, index, device: libraryDevice, doc, base: runs[0].result };
+            const place = { run, index, device: short, doc, base: runs[0].result };
             return [pointText(place), pointReason(place)].map((s) => lines(s)[0]);
           }),
         );
@@ -790,14 +796,14 @@ group('the aggregate from real runs', () => {
 
     it('names the search with no solution as what the checked condition waits on', () => {
       const { issue, text } = checkedOver(
-        withNumbers(sheet('mirrors-bias/widlar-current-source.json'), { 'V(out)': 0.01 }),
+        withParams(sheet('otas/degenerated-differential-pair.json'), { CM_dc: 0.3 }),
       );
       expect(issue).toMatchObject({
         kind: 'no-design',
         reason: 'no-design-at-base',
-        on: [{ kind: 'search', path: [], name: 'V(src)' }],
+        on: [{ kind: 'search', path: [], name: 'V(tail)' }],
       });
-      // This one is proved: no voltage of the source node meets KCL there.
+      // This one is proved: the pair needs more V_GS than its input has above ground.
       expect(text[0]).toBe(
         'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design has no operating point.',
       );

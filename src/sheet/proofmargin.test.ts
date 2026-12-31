@@ -14,8 +14,6 @@ import { evaluateSheet } from './eval';
 import { ota, wired } from './file/circuits.fixtures';
 import { readSheet, type FileSheet } from './file';
 import { onSource } from './followers.fixtures';
-import { runSheet } from './index';
-import { sheet, withNumbers } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { withinTableError } from './proofmargin';
 import { shiftsOf, type AxisShifts, type DeviceSpan, type TableShift } from './tableshift';
@@ -120,29 +118,6 @@ describe('a corner check', () => {
         .designPoint?.verdict;
     expect(point(NEEDED - 0.1)).toBe('no-operating-point');
     expect(point(NEEDED - 0.04)).toBe('borderline');
-  });
-});
-
-it('a proof keeps the region of a transistor that its relation does not read', () => {
-  // The tail node of the pair is at most 0.9 V, so the gates take at most 1.56 V. With the tail node below
-  // 50 mV, the pair needs drain-source voltages beyond the table. The tail transistor is out of saturation
-  // there, so no design has the node there.
-  const toSupply = generateDemoDevice({
-    vgs: { min: 0, max: 1.8, step: 0.01 },
-    vds: { min: 0, max: 1.2, step: 0.05 },
-    vsb: { min: 0, max: 0.9, step: 0.05 },
-  });
-  const doc = withNumbers(sheet('otas/five-transistor-ota.json'), {
-    CM_dc: 1.7,
-    'in.gm_id': 18,
-    V_out_dc: 0.9,
-  });
-  const r = runSheet(doc, toSupply);
-  expect(r.verdict?.verdict).toBe('non-compliant');
-  const item = r.items?.find((i) => i.kind === 'search' && i.name === 'V(tail)');
-  expect(item?.status === 'failed' && item.cause).toMatchObject({
-    kind: 'no-solution',
-    data: { direction: { shown: true, outside: [{ device: 'tail' }] } },
   });
 });
 

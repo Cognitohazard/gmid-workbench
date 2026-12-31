@@ -250,16 +250,6 @@ function searchFor(id: string, { searchOf }: Open): VoltageStatement[] {
   ];
 }
 
-/** One way to choose what gives each value and what is searched for. */
-export interface Way {
-  /** Whether Kirchhoff's current law gives the currents of the transistors that state their widths before
-   *  those of the others. */
-  readonly isWidthFirst: boolean;
-  /** Whether a gm/ID that follows from a stated gm waits for the current of its transistor, so that a search
-   *  finds another value in its place. */
-  readonly isPointLast: boolean;
-}
-
 /**
  * Chooses the givers of a circuit whose sheet leaves the searches to the tool (chooseGivers). Where
  * nothing more follows from what is known, one value is searched for: the one that the most follows from.
@@ -276,7 +266,6 @@ export function chooseWithSearches(
   given: Stated,
   read: (src: string, at: Level, post: boolean) => Written,
   known: () => Known,
-  { isWidthFirst, isPointLast }: Way,
   isSimplified: boolean,
 ): { readonly plan: NodePlan; readonly known: Known } {
   const stated = ordered(given);
@@ -294,10 +283,9 @@ export function chooseWithSearches(
     if (kind === STATEMENT_KINDS.anchor && b === REF && value && c === 1 && !more.length)
       typedAt.set(nodeId(a), value.id);
   }
-  const points = isPointLast ? pointsByGm(stated) : new Set();
   const attempt = (sets: SearchSets): Attempt => {
     const has = known();
-    const plan = chooseGivers(stated, read, has, sets, isWidthFirst);
+    const plan = chooseGivers(stated, read, has, sets);
     return { plan, known: has, sets, waits: plan.waits.filter((id) => !waiting.has(id)) };
   };
   let best = attempt([]);
@@ -325,28 +313,12 @@ export function chooseWithSearches(
       .sort((x, y) => (sources.get(y) ?? 0) - (sources.get(x) ?? 0) || cmp(rankOf(x), rankOf(y)))
       .map((id) => attempt([...before, [...last, id]]));
     const whole = tries.filter(isClosed);
-    const others = tries.filter(({ sets }) => !points.has(sets.at(-1)!.at(-1)!));
     best = whole.length
       ? whole.reduce((a, b) => (b.known.size < a.known.size ? b : a))
-      : (others.length ? others : tries).reduce((a, b) => (isFurther(b, a) ? b : a));
+      : tries.reduce((a, b) => (isFurther(b, a) ? b : a));
   }
   return best;
 }
-
-/** The ways to choose. The last two differ from the first two only where a stated gm gives a gm/ID. */
-export function waysOf(stated: Pick<Stated, 'currents' | 'open'>): readonly Way[] {
-  const ways = [true, false].map((isWidthFirst) => ({ isWidthFirst, isPointLast: false }));
-  const last = pointsByGm(stated).size ? ways.map((w) => ({ ...w, isPointLast: true })) : [];
-  return [...ways, ...last];
-}
-
-/** The values that a stated gm gives once the current of its transistor is known, by their unknowns. */
-const pointsByGm = ({ currents, open }: Pick<Stated, 'currents' | 'open'>): ReadonlySet<string> => {
-  const read = new Set(
-    currents.flatMap(({ product }) => (product ? [...product.form.keys()].flatMap(factorsOf) : [])),
-  );
-  return new Set(open.finds.flatMap(({ id, term }) => (read.has(term) ? [id] : [])));
-};
 
 /** The nodes and the values that a search finds, by their unknowns, in sets that are searched one after the
  *  other. */
@@ -387,7 +359,6 @@ export function chooseGivers(
   read: (src: string, at: Level, post: boolean) => Written,
   known: Known,
   sets: SearchSets = [],
-  isWidthFirst = false,
 ): Choices {
   const { finds, equal, rankOf } = open;
   const searched = sets.flat();
@@ -430,9 +401,9 @@ export function chooseGivers(
   ]);
   const flows = new FlowSystem(laws, lines, ids, rankOf);
   const turning = new Set(lines.flatMap((l) => (l.isEitherWay ? [l.id] : [])));
-  /** The currents that Kirchhoff's current law gives first (chooseWithSearches). Once the width of such a
+  /** The currents that Kirchhoff's current law gives before others of as many parts. Once the width of such a
    *  transistor is known, its table gives the current too, and one more value has to balance the two. */
-  const scaled = new Set(isWidthFirst ? lines.flatMap((l) => (l.isScaled ? [l.id] : [])) : []);
+  const scaled = new Set(lines.flatMap((l) => (l.isScaled ? [l.id] : [])));
   /** What Kirchhoff's current law and ratios of current densities say about each current that they give. */
   const said = new Map<string, Row>();
   const { sums } = flows;
@@ -489,7 +460,7 @@ export function chooseGivers(
         said.set(id, new Map([...sum].map(([by, c]) => [by, productOf([], c)])));
         carry(id, how, isLoop ? plain : form);
       };
-      return [{ how, order: [RANK.law, scaled.has(id) ? 0 : 1, sum.size], use }];
+      return [{ how, order: [RANK.law, sum.size, scaled.has(id) ? 0 : 1], use }];
     }),
     ...typed.flatMap(({ s, how, order }): Choice[] => {
       if (branches.has(s.id) || used.has(s)) return [];

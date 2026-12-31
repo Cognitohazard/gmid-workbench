@@ -517,40 +517,31 @@ describe('a table with two stored V_SB', () => {
   });
 
   it('gives a proof the same error', () => {
-    const SOURCE = 0.3;
-    const TYPED = 1e-5;
-    /** M1 with its source at 0.3 V, against a typed current. It carries the most at the supply. */
-    const against = (gate: number): SheetResult =>
+    /** M1 with its source at 0.3 V and its gate at 0.7 V, against a typed current. It carries the most at the supply. */
+    const [SOURCE, GATE] = [0.3, 0.7];
+    const against = (id: number): SheetResult =>
       run(
         linesOfFile({
           formatVersion: 3,
           title: 'a source above ground',
           ports: ['vdd', 'a', 's'],
-          imposed: { vdd: 1.2, a: gate, b: 'find', s: SOURCE },
+          imposed: { vdd: 1.2, a: GATE, b: 'find', s: SOURCE },
           transistors: [
             { ...wired('M1', 'n', 'out a s gnd'), L: 5e-7, W: 1e-5 },
-            { ...wired('M2', 'p', 'out b vdd vdd'), L: 5e-7, gm_id: 10, id: TYPED },
+            { ...wired('M2', 'p', 'out b vdd vdd'), L: 5e-7, gm_id: 10, id },
           ],
         } as unknown as FileSheet),
         two,
       );
     // A miss of a ratio is on its logarithm: how far the current is below the typed one, and how far the
     // curve at either end of V_SB moves it.
-    const most = (gate: number, VB: number) =>
-      Math.log(currentOf(two, { L: 5e-7, W: 1e-5, VG: gate - SOURCE, VD: 1.2 - SOURCE, VB }).id);
-    const gateAt = (share: number): number => {
-      let [lo, hi] = [0.3, 1.2];
-      for (let k = 0; k < 50; k++) {
-        const mid = (lo + hi) / 2;
-        const own = most(mid, SOURCE);
-        const error = Math.max(...[0, 0.6].map((VB) => Math.abs(most(mid, VB) - own)));
-        if (Math.log(TYPED) - own > share * error) lo = mid;
-        else hi = mid;
-      }
-      return lo;
-    };
-    expect(against(gateAt(0.98)).verdict?.verdict).toBe('borderline');
-    expect(against(gateAt(1.02)).verdict?.verdict).toBe('no-operating-point');
+    const most = (VB: number) =>
+      Math.log(currentOf(two, { L: 5e-7, W: 1e-5, VG: GATE - SOURCE, VD: 1.2 - SOURCE, VB }).id);
+    const error = Math.max(...[0, 0.6].map((VB) => Math.abs(most(VB) - most(SOURCE))));
+    const typed = (share: number): number => Math.exp(most(SOURCE) + share * error);
+    expect(against(typed(0.98)).verdict?.verdict).toBe('borderline');
+    // A proof also takes in how far the current bends between two stored V_GS.
+    expect(against(typed(1.2)).verdict?.verdict).toBe('no-operating-point');
   });
 });
 

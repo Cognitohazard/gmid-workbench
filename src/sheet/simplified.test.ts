@@ -23,6 +23,7 @@ import { runTrial as runSheet } from './trial.fixtures';
 import { loadLibrary, sheet, table } from './library.fixtures';
 import { type LinedSheet } from './lines';
 import type { FileParam, FileSheet } from './file';
+import { cutTable } from './tables.fixtures';
 import { linesOfFile, oneTransistor, sought } from './file/file.fixtures';
 
 const BARE: SheetSimplification[] = ['no-channel-length-modulation'];
@@ -56,8 +57,12 @@ describe.each(DEVICES)('a declared simplification, on %s', (_device, tableOf) =>
 
 describe('a full circuit with no solution found beside a simplified one that is proved to have none', () => {
   /** The degenerated pair with its inputs too low for the current sources below it. */
-  const low = withParams(sheet('otas/degenerated-differential-pair.json'), { CM_dc: 0.3 });
-  const run = (d: LinedSheet): SheetResult => runSheet(d, table);
+  const low = withParams(sheet('otas/degenerated-differential-pair.json'), {
+    ...{ CM_dc: 0.3, V_out_dc: 1.8 },
+  });
+  // The pair has a larger V_DS than this table, except in the simplified circuit, where it is at V_GS.
+  const short = cutTable(table, 'vds', (v) => v < 1.01);
+  const run = (d: LinedSheet): SheetResult => runSheet(d, short);
   const ignored = (d: LinedSheet): LinedSheet => ({ ...d, simplifications: BARE });
 
   it('has no operating point, and the result says which circuit is proved', () => {

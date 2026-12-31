@@ -27,6 +27,7 @@ import type {
   FlowAt,
   Helps,
   ProofDirection,
+  SearchedWidths,
   TableErrorReason,
   TurnedDevice,
   UntriedReason,
@@ -565,8 +566,10 @@ export const isInRegions = ({
   direction,
 }: Pick<NoSolutionData, 'searched' | 'range' | 'direction'>): boolean => {
   if (!direction?.shown) return false;
+  const { inRegions, outside } = direction;
   const [from, to] = range.wiring?.range ?? searched;
-  return !!direction.outside?.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from));
+  if (outside?.length) return outside.some((o) => (o.conducts ?? 0) > ALMOST_NONE * (to - from));
+  return !!inRegions;
 };
 /** The part of a range that reads as its end. */
 export const ALMOST_NONE = 1e-3;
@@ -577,10 +580,7 @@ export interface NoPointData {
   readonly members: readonly (Pick<SearchData, 'path' | 'unknown' | 'needsFeedback'> &
     Partial<Pick<SearchData, 'searched' | 'unit' | 'range'>>)[];
   /** The transistors whose width was open too, with the widths that were tried [m]. */
-  readonly widths?: {
-    readonly devices: readonly string[];
-    readonly range: readonly [number, number];
-  };
+  readonly widths?: SearchedWidths;
   /** Whether this holds with the error of the tables too. Absent where it was not compared with it. */
   readonly direction?: NoPointDirection;
   readonly range?: readonly [number, number];
@@ -621,6 +621,8 @@ export interface SeveralPointsData extends PointsStanding {
   readonly onlyAt?: number;
   /** The voltages for which not every value could be tried (isUntried). */
   readonly untried?: readonly Pick<SearchData, 'path' | 'unknown'>[];
+  /** Sizes follow from them, so another value of them is another design (Untried.isOfSizes). */
+  readonly isOfSizes?: true;
   /** The voltage of a transistor that lies outside its table at a place where another operating point is not ruled
    *  out, if nothing else keeps the tool from trying every value. */
   readonly outside?: OutsideTable;

@@ -227,6 +227,27 @@ export interface Circuit {
 export const isSimplified = ({ levels }: Circuit): boolean =>
   [...levels.values()].some((level) => level.bySimplification);
 
+/** The transistors of a simplified circuit that are read at a V_DS that is not that of their nodes, by their paths: at a
+ *  typed one, or at their V_GS where this gives none. */
+export const drainsApart = ({
+  levels,
+}: Circuit): ReadonlyMap<string, { readonly expr: string; readonly at: string } | undefined> =>
+  new Map(
+    [...levels.values()].flatMap(
+      ({
+        path,
+        line,
+        place,
+        cover,
+        bySimplification,
+      }): (readonly [string, { readonly expr: string; readonly at: string } | undefined])[] => {
+        if (bySimplification) return [[path, undefined] as const];
+        const isTyped = !!line && !!cover && place.line?.diode !== true;
+        return isTyped ? [[path, { expr: cover.vds, at: cover.level }] as const] : [];
+      },
+    ),
+  );
+
 /** The first simplification a list declares that the engine evaluates, read where it is declared. A
  *  name the engine does not evaluate covers nothing (validation refuses it). */
 function declarationIn(
