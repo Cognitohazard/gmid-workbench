@@ -997,8 +997,9 @@ test('design sheet: a sweep past the end of the table says where the table ends,
   await expect(sp.locator('[data-sweep-range-of] [data-range]')).toHaveText(
     /^0\.4 to 1\.2\sV$|^400\smV to 1\.2\sV$/,
   );
-  const ends = sp.locator('[data-uncalculated-note]');
-  await expect(ends).toContainText('because transistor M1 is outside its table.');
+  const ends = sp.locator('[data-part="hatch"]');
+  await expect(ends).toContainText('beyond the table');
+  await expect(ends).toContainText('Transistor M1 is outside its table.');
   await ends.locator('[data-stop-why] summary').click();
   await expect(ends).toContainText(/VDS of M1 1\.\d+\sV\s\/\s1\.2\sV, the end of its table\./);
   const map = await drawMap(sp, 'VD', 'gm_id');

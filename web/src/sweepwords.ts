@@ -1,12 +1,15 @@
-// The sentences under the chart of a sweep: why a stretch is hatched, and why the curve of a result has a
-// gap. A reason is a clause that the core builds from the result (gapGroups), so it reads as the verdict of
-// a single run does.
+// The parts of a sweep that its chart marks, the rows under the chart that give their reasons, and why the
+// curve of a result has a gap elsewhere. The core builds each reason from the result (sampleReason, gapGroups),
+// so it reads as the verdict of a single run does.
 import {
   UNIT_SPACE,
+  VERDICT_WORDS,
   capitalized,
   gapGroups,
   lengthText,
   lineText,
+  lowerFirst,
+  sampleReason,
   stopLines,
   type ConditionSweep,
   type Line,
@@ -50,13 +53,125 @@ interface Span {
   readonly hi: number;
 }
 
-/** A stretch that the chart hatches, with the first and the last of its samples. */
-export interface Hatch extends Span {
+/** How the chart marks a part without a design that passes: a cross-hatch where it is proved that no operating
+ *  point exists, dots where the design is non-compliant and no line shows it, and a hatch where nothing is
+ *  proved. */
+export type PartMark = 'cross' | 'dots' | 'hatch';
+
+/** A part that the chart marks, with the first and the last of its samples. The mark goes from `lo` to `hi`. */
+export interface MarkedPart extends Span {
   readonly from: number;
   readonly to: number;
+  readonly mark: PartMark;
+  /** What the part is, on the chart and in its row. */
+  readonly label: string;
 }
-const isHatched = (hatched: readonly Hatch[], i: number): boolean =>
-  hatched.some((h) => i >= h.from && i <= h.to);
+const isMarked = (parts: readonly MarkedPart[], i: number): boolean =>
+  parts.some((p) => i >= p.from && i <= p.to);
+
+/** The parts of a sweep that its chart marks, in the order of the axis. `showsMiss` says at which samples a line of
+ *  the margin chart is below 0. A non-compliant sample there needs no mark.
+ *
+ *  A hatch goes on to the calculated samples beside it. A proof holds only at its samples, so its mark ends at them,
+ *  and dots go on only to a sample that is non-compliant too. A sample where only some requirement has no margin is
+ *  not hatched. */
+export function markedParts(
+  s: Pick<ConditionSweep, 'x' | 'verdicts' | 'checks' | 'outside'>,
+  showsMiss: (i: number) => boolean,
+): MarkedPart[] {
+  const requirements = s.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
+  const markOf = (i: number): PartMark | undefined => {
+    const v = s.verdicts[i];
+    if (v === 'no-operating-point') return 'cross';
+    if (v === 'non-compliant') return showsMiss(i) ? undefined : 'dots';
+    if (v === 'compliant') return undefined;
+    return requirements.every((c) => c.marginPct[i] == null) ? 'hatch' : undefined;
+  };
+  const last = s.x.length - 1;
+  const parts: MarkedPart[] = [];
+  for (let from = 0; from <= last; from++) {
+    const mark = markOf(from);
+    if (!mark) continue;
+    let to = from;
+    while (to < last && markOf(to + 1) === mark) to++;
+    const reaches = (i: number): boolean =>
+      i >= 0 &&
+      i <= last &&
+      (mark === 'hatch' || (mark === 'dots' && s.verdicts[i] === 'non-compliant'));
+    const isBeyond = s.outside.slice(from, to + 1).some((o) => o.length > 0);
+    parts.push({
+      from,
+      to,
+      lo: s.x[reaches(from - 1) ? from - 1 : from],
+      hi: s.x[reaches(to + 1) ? to + 1 : to],
+      mark,
+      label:
+        mark === 'cross'
+          ? VERDICT_WORDS['no-operating-point']
+          : mark === 'dots'
+            ? VERDICT_WORDS['non-compliant']
+            : isBeyond
+              ? 'beyond the table'
+              : VERDICT_WORDS['not-calculated'],
+    });
+    from = to;
+  }
+  return parts;
+}
+
+/** A row under the chart: the samples of a marked part that share one reason. */
+export interface PartRow extends Span {
+  readonly mark: PartMark;
+  readonly label: string;
+  readonly reason: Line;
+  /** The rest of the reason with its numbers, at the sample that is nearest to a design. */
+  readonly why: readonly Line[];
+  readonly at: number;
+}
+
+/** The rows of the marked parts. A row of a hatched part gives the ends of the hatch, and every other row the first
+ *  and the last sample with its reason. */
+export function partRows(
+  s: ConditionSweep,
+  parts: readonly MarkedPart[],
+  sizedAt: string,
+): PartRow[] {
+  const noReason = s.design === 'checked' ? 'The check gives no result.' : 'There is no design.';
+  const reasonAt = (i: number): Line => {
+    const { reason } = sampleReason(s, i);
+    if (!reason) return textLine(noReason);
+    return s.stops[i]?.unsized ? [...textLine(`At ${sizedAt}, `), ...lowerFirst(reason)] : reason;
+  };
+  const designs = s.x.filter((_, i) => s.verdicts[i] !== null && !s.stops[i]);
+  /** The end of a row that is nearest to a design outside it, or its first sample. */
+  const nearestOf = (from: number, to: number): number => {
+    const [lo, hi] = [s.x[from], s.x[to]];
+    const below = lo - Math.max(...designs.filter((x) => x < lo));
+    const above = Math.min(...designs.filter((x) => x > hi)) - hi;
+    return above < below ? to : from;
+  };
+  return parts.flatMap((p) => {
+    const rows: PartRow[] = [];
+    for (let from = p.from; from <= p.to; from++) {
+      const reason = reasonAt(from);
+      let to = from;
+      while (to < p.to && lineText(reasonAt(to + 1)) === lineText(reason)) to++;
+      const at = nearestOf(from, to);
+      const isHatch = p.mark === 'hatch';
+      rows.push({
+        mark: p.mark,
+        label: p.label,
+        lo: isHatch && from === p.from ? p.lo : s.x[from],
+        hi: isHatch && to === p.to ? p.hi : s.x[to],
+        reason,
+        why: sampleReason(s, at).lines,
+        at: s.x[at],
+      });
+      from = to;
+    }
+    return rows;
+  });
+}
 
 export const sentenceText = (s: Sentence): string =>
   s.clause ? `${s.text}${lineText(s.clause)}.` : s.text;
@@ -101,11 +216,10 @@ export function keptSentence({ name, value }: KeptLength, isCurrent: boolean): s
     : `${stays}. This length is out of date.`;
 }
 
-/** The samples from `from` to `to` that `gap` gives a reason for or marks as open, as stretches of
+/** The samples, of `count`, that `gap` gives a reason for or marks as open, as stretches of
  *  one reason each, the stretches of the same reason together. */
 function reasonSpans(
-  from: number,
-  to: number,
+  count: number,
   gap: (i: number) => Parameters<typeof gapGroups>[0][number] | undefined,
 ): { clause?: Line; unsized: boolean; spans: { i: number; j: number }[] }[] {
   const out = new Map<
@@ -113,7 +227,7 @@ function reasonSpans(
     { clause?: Line; unsized: boolean; spans: { i: number; j: number }[] }
   >();
   let last: string | undefined;
-  for (let i = from; i <= to; i++) {
+  for (let i = 0; i < count; i++) {
     const g = gap(i);
     if (!g) {
       last = undefined;
@@ -131,56 +245,15 @@ function reasonSpans(
   return [...out.values()];
 }
 
-/** Why the chart is hatched, with the stretches of one reason together. */
-export function hatchedSentences(
-  s: ConditionSweep,
-  hatched: readonly Hatch[],
-  n: SweepNames,
-): Sentence[] {
-  const groups = new Map<
-    string,
-    { text: string; clause?: Line; stop?: SampleStop; at?: string; spans: Span[] }
-  >();
-  for (const h of hatched) {
-    for (const { clause, unsized, spans } of reasonSpans(h.from, h.to, (i) => ({
-      stop: s.stops[i],
-    }))) {
-      const text = clause
-        ? `, because ${unsized ? `at ${n.sizedAt} ` : ''}`
-        : s.design === 'checked'
-          ? ', where the check gives no result.'
-          : ', where there is no design.';
-      const key = text + (clause ? lineText(clause) : '');
-      const stop = s.stops[spans[0].i];
-      const g = groups.get(key) ?? {
-        text,
-        ...(clause ? { clause } : {}),
-        ...(stop && clause ? { stop, at: pointText(n.param, n.value(s.x[spans[0].i])) } : {}),
-        spans: [],
-      };
-      // The hatch runs on to the neighbour that has a design, so the outer ends are the span's own.
-      for (const { i, j } of spans)
-        g.spans.push({ lo: i === h.from ? h.lo : s.x[i], hi: j === h.to ? h.hi : s.x[j] });
-      groups.set(key, g);
-    }
-  }
-  return [...groups.values()].map(({ text, spans, ...reason }) => ({
-    text: `The chart is hatched ${spansText(spans, n)}${text}`,
-    ...reason,
-  }));
-}
-
-/** Where the curve of one result has a gap that the hatch does not cover, and why. */
+/** Where the curve of one result has a gap that no mark covers, and why. */
 export function gapSentences(
   s: ConditionSweep,
   curve: SweepCurve,
-  hatched: readonly Hatch[],
+  parts: readonly MarkedPart[],
   n: SweepNames,
 ): Sentence[] {
-  return reasonSpans(0, s.x.length - 1, (i) =>
-    curve.y[i] === null && !isHatched(hatched, i)
-      ? { on: curve.on[i], stop: s.stops[i] }
-      : undefined,
+  return reasonSpans(s.x.length, (i) =>
+    curve.y[i] === null && !isMarked(parts, i) ? { on: curve.on[i], stop: s.stops[i] } : undefined,
   ).map(({ clause, unsized, spans }) => {
     const where = spansText(
       spans.map(({ i, j }) => ({ lo: s.x[i], hi: s.x[j] })),

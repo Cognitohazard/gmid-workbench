@@ -214,7 +214,7 @@
     values: () => values,
   });
   const { labelOf, sizedWords, unitOf } = words;
-  const { endName, pointLines, ownLines, headroomAt, checkIdText } = words;
+  const { pointLines, ownLines, headroomAt, checkIdText } = words;
   const { findWords, endNames, sizedDesign, missed } = $derived(words);
 
   const verdict = verdictWords({ bench: () => bench, files: host, calculation, tables, words });
@@ -671,8 +671,8 @@
   /** One label for a range end's aggregate sweep curve, shared by the legend and the chart
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the sized design's tightest margin at that range end. */
-  const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
-    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(shownSheet, r.id);
+  const seriesLabel = (r: { id: string; endName?: string }): string =>
+    r.endName !== undefined ? `worst margin at ${r.endName}` : checkLabelOf(shownSheet, r.id);
 
   // ── The tabs. The verdict sentence stays above them, so the answer is on the screen in every
   // tab.

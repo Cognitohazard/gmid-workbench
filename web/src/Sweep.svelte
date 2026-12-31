@@ -6,7 +6,7 @@
     /** Whose hardware a design has that is checked at another condition. */
     readonly hardware: string;
     /** One line of the chart: a check, or the worst margin at an end of the operating range. */
-    readonly seriesLabel: (r: { id: string; rangeEnd?: string }) => string;
+    readonly seriesLabel: (r: { id: string; endName?: string }) => string;
     readonly sizedWords: (r: ConditionRun) => string;
   }
 </script>
@@ -16,6 +16,7 @@
   // every check, or one result. A second choice gives the place of the chart to the map.
   import {
     addressOf,
+    choiceSpanText,
     MARGIN_PCT_CAP,
     conditionKeyId,
     rangePoints,
@@ -31,21 +32,21 @@
     type CompliancePoint,
     type Line,
   } from '@gmid/mostab-core';
-  import {
-    SERIES,
-    LINE,
-    checkLineStyles,
-    type ChartData,
-    type ChartSpan,
-    type LineStyle,
-  } from './chart';
+  import { SERIES, LINE, checkLineStyles, type ChartData, type LineStyle } from './chart';
   import { chartHost } from './chartHost.svelte';
   import { valueWithUnit, resultText, takesNoPrefix } from './labels';
   import { CONTROL_HELP } from './help';
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import ResultOptions from './ResultOptions.svelte';
   import type { UnderChart } from './ChoiceRange.svelte';
-  import { gapSentences, hatchedSentences, whyLines, type Sentence } from './sweepwords';
+  import {
+    gapSentences,
+    markedParts,
+    partRows,
+    whyLines,
+    type MarkedPart,
+    type Sentence,
+  } from './sweepwords';
   import type { Snippet } from 'svelte';
   import type { Calculation } from './calculationHost.svelte';
   import type { SweepHost } from './sweepHost.svelte';
@@ -240,47 +241,29 @@
       (swept?.checks ?? []).flatMap((r, i) => (r.kind === kind ? [i] : []));
     return [...(physical.length ? (['limits'] as const) : []), ...of('advisory'), ...of('spec')];
   });
-  /** Where along the knob the engine did not calculate the design: each run of samples with no proved verdict
-   *  and where none of the sheet's requirements has a margin, from the last calculated sample before it to
-   *  the first after it. A sample where only some requirement could not be evaluated is not hatched. A
-   *  check the problem does not touch (a block sized apart from it) keeps its line across the
-   *  hatch, as the engine keeps its value. A run where a device is read beyond its table is named so. */
-  const uncalculated = $derived.by((): (ChartSpan & { from: number; to: number })[] => {
-    if (!swept || swept.x.length === 0) return [];
-    const x = swept.x;
-    const reqs = swept.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
-    const off = swept.verdicts.map(
-      (v, k) =>
-        (v == null || v === 'undetermined' || v === 'borderline') &&
-        reqs.every((c) => c.marginPct[k] == null),
+  /** The parts of the sweep that the chart marks. Only a line that is drawn below 0 shows a miss, so a margin
+   *  without a percentage shows none. They are the same where one result is plotted. */
+  const parts = $derived.by((): MarkedPart[] => {
+    if (!swept) return [];
+    const requirements = swept.checks.filter((c) => c.kind === 'spec');
+    const isBelow = (m: number | null): boolean => m != null && m < 0 && hasPercentage(m);
+    return markedParts(
+      swept,
+      (k) => requirements.some((c) => isBelow(c.marginPct[k])) || (limits?.values[k] ?? 0) < 0,
     );
-    const out: (ChartSpan & { from: number; to: number })[] = [];
-    for (let i = 0; i < x.length; i++) {
-      if (!off[i]) continue;
-      let j = i;
-      while (j + 1 < x.length && off[j + 1]) j++;
-      const lo = i > 0 ? x[i - 1] : x[i];
-      const hi = j + 1 < x.length ? x[j + 1] : x[j];
-      const beyond = swept.outside.slice(i, j + 1).some((o) => o.length > 0);
-      if (hi > lo)
-        out.push({
-          lo,
-          hi,
-          from: i,
-          to: j,
-          label: beyond ? 'beyond the table' : 'not calculated',
-        });
-      i = j;
-    }
-    return out;
   });
+  /** The rows under the chart, one for each reason of a marked part. */
+  const rows = $derived(swept ? partRows(swept, parts, condText(swept.base)) : []);
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
     const common = {
-      spans: uncalculated.map((u) => ({
-        lo: shownX(u.lo),
-        hi: shownX(u.hi),
-        ...(u.label ? { label: u.label } : {}),
+      spans: parts.map((p) => ({
+        lo: shownX(p.lo),
+        hi: shownX(p.hi),
+        mark: p.mark,
+        label: p.label,
+        // The dots stand below the pass line of the margins. One result has no such line.
+        ...(p.mark === 'dots' && !plotted ? { top: 0 } : {}),
       })),
       // A param that is a pure number reads its ticks as its field reads it: a plain number.
       xPlain: !sweptConv && isPureNumberUnit(swept.unit),
@@ -361,16 +344,13 @@
       ? `border-top: ${l.width}px ${l.dash ? 'dashed' : 'solid'} ${l.color}`
       : 'border-top: 2px solid var(--ink)';
 
-  /** How the sentences under the chart name what the sweep holds. */
+  /** How the sentences of the caption name what the sweep holds. */
   const sweepNames = $derived({
     param: activeLabel,
     value: sweptText,
     sizedAt: swept ? condText(swept.base) : '',
   });
-  const hatchedNote = $derived(swept ? hatchedSentences(swept, uncalculated, sweepNames) : []);
-  const gapNote = $derived(
-    swept && curve ? gapSentences(swept, curve, uncalculated, sweepNames) : [],
-  );
+  const gapNote = $derived(swept && curve ? gapSentences(swept, curve, parts, sweepNames) : []);
   /** Why there is no design to sweep at the chart's condition, as its corner says it. */
   const noSweepLines = $derived(
     sweepRun && !sweepReady && sweepRun.points[0] ? pointLines(sweepRun, sweepRun.points[0]) : [],
@@ -537,7 +517,7 @@
       <div
         class="pchart"
         bind:this={el}
-        data-uncalculated={uncalculated.map((u) => `${fmt(u.lo)}–${fmt(u.hi)}`).join(' ')}
+        data-marks={parts.map((p) => `${p.mark} ${fmt(p.lo)}–${fmt(p.hi)}`).join(', ')}
         data-x-range={chartData?.x.length
           ? `${fmt(chartData.x[0])}–${fmt(chartData.x[chartData.x.length - 1])}`
           : ''}
@@ -619,8 +599,27 @@
         {/if}
       {/if}
     </div>
-    {#if hatchedNote.length}
-      <div class="feas" data-uncalculated-note>{@render sentences(hatchedNote)}</div>
+    <!-- The key of the marks: a row for each marked part, with its values and its reason. -->
+    {#if rows.length}
+      <div class="parts" data-marked-parts>
+        {#each rows as r (r.lo)}
+          <div class="part" data-part={r.mark}>
+            <i class="swatch {r.mark}" aria-hidden="true"></i>
+            <span>{r.label}</span>
+            <span class="values" data-part-values>{choiceSpanText(r.lo, r.hi, sweptParam)}</span>
+            <div class="reason">
+              <ItemLine line={r.reason} {links} />
+              {#if r.why.length}<details class="swhy cwhy" data-stop-why>
+                  <summary>why</summary>
+                  <p>
+                    At {choiceSpanText(r.at, r.at, sweptParam)}:
+                    {#each r.why as l, i (i)}{i ? ' ' : ''}<ItemLine line={l} {links} />{/each}
+                  </p>
+                </details>{/if}
+            </div>
+          </div>
+        {/each}
+      </div>
     {/if}
   {:else if active && busy('sweep')}
     <!-- The sweep is running in the background; the chart appears here when it is done. -->
@@ -746,6 +745,63 @@
     flex: none;
     width: 0.9rem;
     height: 0;
+  }
+  .parts {
+    display: grid;
+    grid-template-columns: auto auto auto minmax(0, 1fr);
+    gap: var(--s-1) var(--s-3);
+    align-items: baseline;
+    margin-top: var(--s-2);
+    font: var(--t-row);
+  }
+  .part {
+    display: contents;
+  }
+  .values {
+    font: var(--t-value);
+    white-space: nowrap;
+  }
+  /* "why" stands behind the reason, on its line. */
+  .reason details,
+  .reason summary {
+    display: inline;
+    margin: 0;
+  }
+  .reason summary {
+    font-size: inherit;
+    list-style: none;
+  }
+  .reason p {
+    color: var(--muted);
+  }
+  /* The same mark as on the chart, small. */
+  .swatch {
+    align-self: start;
+    width: 1.4rem;
+    height: 0.9rem;
+    margin-top: 0.15rem;
+    border: 1px solid var(--field-edge);
+    border-radius: 2px;
+  }
+  .swatch.hatch {
+    background: repeating-linear-gradient(-45deg, var(--rule) 0 2px, transparent 2px 5px);
+  }
+  .swatch.cross {
+    background:
+      repeating-linear-gradient(-45deg, var(--faint) 0 1px, transparent 1px 5px),
+      repeating-linear-gradient(45deg, var(--faint) 0 1px, transparent 1px 5px);
+  }
+  .swatch.dots {
+    background: radial-gradient(var(--fail) 0.8px, transparent 1px) 0 0 / 4px 4px;
+  }
+  @media (max-width: 600px) {
+    .parts {
+      grid-template-columns: auto auto minmax(0, 1fr);
+    }
+    .reason {
+      grid-column: 2 / -1;
+      margin-bottom: var(--s-1);
+    }
   }
   /* The text behind a sentence's "why" is set in from the sentences, so the next one reads apart. */
   .stopwhy[open] {

@@ -7,12 +7,12 @@ import { generateDemoDevice } from '../demo';
 import { groupDevices, sweepAtCondition } from '../corners';
 import { choiceMap } from '../find';
 import { namedResults, runSheet, sweepSheet, withParams } from './index';
-import { gapGroups, lineText, stopClause } from './describe';
+import { gapGroups, lineText, sampleReason, stopClause } from './describe';
 import { noValueOn } from './items';
 import { sheet, table } from './library.fixtures';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
 import type { LinedSheet } from './lines';
-import { withEnds } from './types';
+import { withEnds, type SheetSweep } from './types';
 
 const dev = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
@@ -286,4 +286,95 @@ it('a sweep says that a found length comes in steps where no stored one gives an
     null,
     "a found L comes in steps, so M1.gm_gds can't be exactly 37.2",
   ]);
+});
+
+describe('the short reason of a sample', () => {
+  /** A source follower: M1 carries IB, and M2 is a diode with the current I2. */
+  const follower = linesOfFile({
+    formatVersion: 3,
+    title: 'follower',
+    params: [
+      { name: 'VDD', owner: 'spec', value: 1.2, unit: 'V' },
+      {
+        name: 'VG',
+        owner: 'spec',
+        value: 0.9,
+        unit: 'V',
+        operatingRange: { min: 'VG_lo', max: 'VG_hi' },
+      },
+      { name: 'VG_lo', owner: 'spec', value: 0.55, unit: 'V' },
+      { name: 'VG_hi', owner: 'spec', value: 1, unit: 'V' },
+      { name: 'IB', owner: 'spec', value: 10e-6, unit: 'A' },
+      { name: 'gm2', owner: 'spec', value: 100e-6, unit: 'S' },
+      {
+        name: 'I2',
+        owner: 'choice',
+        value: 'find',
+        unit: 'A',
+        range: { min: 1e-6, max: 15e-6 },
+      },
+      { name: 'gm_id_M1', owner: 'choice', value: 12, unit: '1/V' },
+    ],
+    ports: ['vdd', 'g'],
+    imposed: { vdd: 'VDD', g: 'VG' },
+    required: { 'M2.gm': 'gm2' },
+    transistors: [
+      { name: 'M1', type: 'n', d: 'vdd', g: 'g', s: 'x', b: 'gnd', L: 0.5e-6, gm_id: 'gm_id_M1' },
+      { name: 'M2', type: 'n', d: 'y', g: 'y', s: 'gnd', b: 'gnd', L: 0.5e-6, gm_id: 10 },
+    ],
+    elements: [
+      { name: 'IB', kind: 'I', between: ['x', 'gnd'], value: 'IB' },
+      { name: 'I2', kind: 'I', between: ['vdd', 'y'], value: 'I2' },
+    ],
+    equations: [{ name: 'gain', expr: 'M1.gm/(M1.gm + M1.gds)' }],
+    checks: [{ id: 'gain', kind: 'critical', lhs: 'gain', op: '>=', rhs: 0.8 }],
+  });
+  const sweep = (param: string, min: number, max: number, range?: 'checked') =>
+    sweepSheet(follower, param, dev, 9, undefined, { ends: { min, max }, range });
+  const plain = (text: string): string => text.replaceAll('\u00a0', ' ');
+  /** The reason of each sample beside its verdict. */
+  const told = (s: SheetSweep) =>
+    s.x.map((_, i) => {
+      const { reason } = sampleReason(s, i);
+      return `${s.verdicts[i]}${reason ? `: ${plain(lineText(reason))}` : ''}`;
+    });
+
+  it('is the same at every sample with the same cause, and the numbers of a sample follow in its lines', () => {
+    const s = sweep('VG', 0.3, 0.9);
+    expect([...new Set(told(s))]).toEqual([
+      'no-operating-point: No V(x) gives M1 the V_GS that it needs.',
+      'compliant',
+    ]);
+    const lines = [0, 1].map((i) =>
+      lineText(sampleReason(s, i).lines[0]).replaceAll('\u00a0', ' '),
+    );
+    expect(lines[0]).toMatch(/^V_GS of M1 300 mV \/ /);
+    expect(lines[1]).toMatch(/^V_GS of M1 375 mV \/ /);
+    expect(s.failed).toHaveLength(s.x.length);
+  });
+
+  it('names the corner that fails by its values, and by its side where the sweep moves them', () => {
+    const corner = 'No operating point at VG = 550 mV.';
+    expect(told(sweep('gm_id_M1', 8, 20, 'checked'))[0]).toBe(`non-compliant: ${corner}`);
+    const moved = sweep('VG_lo', 0.4, 0.9, 'checked');
+    expect(told(moved)[0]).toBe('non-compliant: No operating point at low VG.');
+    expect(moved.checks.flatMap((c) => (c.endName ? [plain(c.endName)] : []))).toEqual([
+      'low VG',
+      'VG = 1 V',
+    ]);
+  });
+
+  it('gives a found value outside its typed range', () => {
+    const s = sweep('gm2', 50e-6, 300e-6);
+    expect([...new Set(told(s))]).toEqual(['compliant', 'non-compliant: I2 is outside its range.']);
+  });
+
+  it('names the region that no voltage of a node gives', () => {
+    const ota = withEnds(sheet('otas/five-transistor-ota.json'), 'CM_dc', { min: 0.45, max: 0.5 });
+    const s = sweepSheet(ota, 'CM_dc', table, 2);
+    expect(told(s)[0]).toMatch(
+      /^non-compliant: tail is out of saturation at every V\(tail\) that balances .*\.$/,
+    );
+    expect(told(s)[0]).not.toMatch(/\d (m?V|µ?A)/);
+  });
 });

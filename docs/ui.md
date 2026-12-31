@@ -185,12 +185,13 @@ with its meaning, in the same pull request.
    motivation 2.
 
 4. **Hatching means that no number exists in that place, and dots mark a failure.** The margin chart
-   hatches each span that the engine did not calculate, so a gap never looks like a margin. The bar
+   hatches each part that the engine did not calculate, so a gap never looks like a margin. The bar
    of a found length hatches the lengths that the search did not try. The bar of the input range
    hatches the part past the end of a table. The map of two choices hatches the part that is not
-   calculated yet. A cross-hatch is reserved for a proof that no operating point exists. Dots in the
-   `--fail` colour mark the band below 0 under the physical limits on the margin chart. This serves
-   motivation 1.
+   calculated yet. A cross-hatch marks a proof that no operating point exists, and nothing else. Dots in
+   the `--fail` colour mark a non-compliant part of the margin chart that no line shows, and the band
+   below 0 under the physical limits. [The margin chart](#the-margin-chart) gives the place of each
+   mark. This serves motivation 1.
 
 5. **A dotted edge and the ≈ sign mark an approximation.** The values of a simplified circuit have a
    dotted edge in the `--sim` colour, and they are italic and marked ≈. A line that states a lesser
@@ -1790,8 +1791,25 @@ swatch beside them carries the colour and the dash of the line. Some series colo
 4.5:1 that text needs, so a label never takes them (`drawEndLabels` in `chart.ts`). A label inside
 the plot has a short leader line (`MAX_LEAD`). If the chart is too crowded, the key names the
 lines. Leader lines run in lanes above the plot. When room is short, requirements keep their leader
-lines first, and the other lines end in a tick mark. The chart hatches and labels each span that
-the engine did not calculate, so a gap never looks like a margin.
+lines first, and the other lines end in a tick mark.
+
+The chart marks each part of the sweep that has no line because a design is missing or fails. One list
+(`markedParts` in `sweepwords.ts`) gives the marks and the rows under the chart.
+
+| Verdict | Mark |
+|---|---|
+| no operating point | a cross-hatch over the whole height |
+| non-compliant, with no line below 0 | dots from 0 down, as under the physical limits. Where one result is plotted, the dots have the whole height, because its axis has no limit at 0. |
+| not calculated, or beyond the table | a hatch over the whole height |
+
+- A mark has its words at the top. Where a line runs there, they stand at the bottom. A mark that is too
+  narrow for them has none, and its row names it.
+- A proof holds only at the values where it was made. So its mark goes from the first of these values to the
+  last one, and the space up to the next value stays clear. Dots go on to the next value where that one is
+  non-compliant too.
+- A proof at one value has a mark 6 px wide (`MIN_MARK` in `chart.ts`), so that it shows.
+- A requirement on a part of the circuit with its own bias can have a margin where the whole design has no
+  operating point. Its line runs across the mark. A name inside a mark keeps its ground.
 
 The bar of [the feasible range](#the-feasible-range-of-each-choice) stands under the axis of the chart, above
 the key (`ChoiceRange.svelte`). It tells which values pass, so no sentence does.
@@ -1805,13 +1823,22 @@ the key (`ChoiceRange.svelte`). It tells which values pass, so no sentence does.
 - A sweep of a target or of another value from outside has this bar too. Without a typed range, it covers the
   values of the sweep.
 
-The sentences under the chart come from one file (`sweepwords.ts`), and their reasons are clauses
-that the engine builds from the result. A hatched span gets one, for example `The chart is hatched from 1.2 V to
-1.6 V, because transistor M1 is outside its table.` The marker `why` after a reason opens the values of the item that
-failed, with its hint. That text is set in from the sentences, and the next sentence starts on its own line. A span or
-a gap covers several samples, and the text describes one of them. So it starts with that sample, for example
-`This is the reason at VD = 1.3 V.` The caption of a named result gives each gap in its curve that the hatch does not
-cover.
+Under the key, each marked part has a row, in the order of the axis. A row holds the mark, the verdict, the first and
+the last value, and the reason. For example, a five-transistor OTA with a low input reads `no operating point`,
+`450 to 650 mV`, `No V(tail) balances the currents of in, inr, ld and ldr.` A single result has the same rows.
+
+- The numbers have the format of the line `Feasible range`.
+- The reason is one sentence without a number, because it holds at each value of the row. The core builds it from the
+  result (`sampleReason`), so it agrees with the verdict of a single run.
+- Two reasons next to each other in one part have two rows and one mark.
+- Where only a corner fails, the reason names it, for example `No operating point at VG = 800 mV.` If the sweep moves
+  a value of this corner, the reason names its side, for example `at low VG`.
+- The marker `why` after a reason opens the numbers, with the hint. They belong to the value of the row that is
+  next to a calculated design, and the text starts with that value. There is no marker where nothing more is known.
+- On a narrow screen, the reason stands on its own line under the numbers.
+
+The caption of a named result gives each gap in its curve that no mark covers. The gap has a reason of the same kind.
+The text behind its `why` starts with the value that it describes, for example `This is the reason at VD = 1.3 V.`
 
 ### The map
 
