@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { outcome, requirement, transistorRow, typeValue, valueField } from './circuit';
+import { outcome, requirement, transistorRow, typeValue, valueField, says } from './circuit';
 import {
   addSheet,
   confirmImport,
@@ -120,8 +120,8 @@ test('table error: a mark follows its value, and opens its reason under the row'
   // smaller than the margin.
   const row = requirement(sp, 'gain');
   await expect(row.locator('.value')).toContainText(/dB ±\u00a00\.\d+\u00a0dB/);
-  await expect(sp.locator('[data-missed]')).toContainText(/kΩ \/ 2\u00a0kΩ −\d+\u00a0%/);
-  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('±');
+  await says(sp.locator('[data-verdict-sentence]'), /≤ 2 kΩ \| calculated: ✗ [\d.]+ kΩ −\d+ %/);
+  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('±');
   // The width of the transistor stays, so its gate-source voltage carries the error.
   await expect(transistorRow(sp, 'in')).toContainText(/mV ±\u00a0[\d.]+\u00a0%/);
   // The limits are typed, so none has an error.
@@ -253,8 +253,9 @@ test('table error: a margin has the same digits in the row, the line under the t
   expect(Math.round(+margin)).toBeGreaterThan(+error);
 
   const within = `within its table error of ${error}\u00a0%`;
-  await expect(sp.locator('[data-tightest]')).toContainText(
-    new RegExp(`tightest gain \\+${margin}\\u00a0% ±\\u00a0${error}\\u00a0% at (tt|ss)`),
+  await says(
+    sp.locator('[data-verdict-sentence]'),
+    `tightest target, ${corner}: gain +${margin} % ± ${error} %`,
   );
   // The same corner in the corner table.
   await expect(sp.locator(`[data-corner-row^="${corner}"]`)).toContainText(

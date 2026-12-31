@@ -2,7 +2,7 @@
 // tables store 180 nm, 500 nm, 1 µm and 2 µm.
 
 import { test, expect, type Locator } from '@playwright/test';
-import { N, P, slow, table, whole } from './circuit';
+import { N, P, slow, table, whole, says } from './circuit';
 import { open, sheetTab, sizingFields } from './helpers';
 
 const notes = (within: Locator): Locator => within.locator('[data-file-note]');
@@ -27,7 +27,7 @@ test('a typed length between two stored ones has a note with both, and nothing c
   page,
 }) => {
   const { line, row, type, field, design, panel } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(notes(design)).toHaveCount(0);
 
   await type('L of M1', '300n');
@@ -36,7 +36,7 @@ test('a typed length between two stored ones has a note with both, and nothing c
   await expect(note).toHaveAttribute('role', 'status');
   // M2 takes the length of M1, so the note stands once.
   await expect(notes(design)).toHaveCount(1);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(line).not.toContainText('to correct');
   await expect(field('L of M1')).not.toHaveAttribute('aria-invalid', 'true');
 
@@ -78,7 +78,7 @@ test('a length from an equation has a note without buttons, which names the stor
   page,
 }) => {
   const { line, row, type, design } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await type('L of M3', '1.5*M1.L');
   const note = notes(row('transistors.2'));
   await expect(note).toHaveText(
@@ -124,7 +124,7 @@ test('a transistor that was opened from the sheet has the note of the sheet in t
   const { type, design, line } = await open(page, whole());
   await type('L of M1', '300n');
   await type('L of M3', '1.5*M1.L');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const fields = sizingFields(page);
   await design.locator('[data-curves="M3"]').click();
   await expect(notes(fields)).toHaveText(

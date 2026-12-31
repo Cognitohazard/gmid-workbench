@@ -80,6 +80,7 @@ const PRIORITY: readonly JobKind[] = [
   'place',
   'map',
   'errors',
+  'nearest',
 ];
 
 /** How long a superseded job may keep running before it is cancelled, in ms, counted from when

@@ -1,5 +1,6 @@
-// The table errors of the result on a sheet panel: calculated in the background after the result is
-// on the screen, and dropped as soon as anything the result depends on changes.
+// What a sheet panel calculates in the background after the result is on the screen, and drops as soon as anything
+// the result depends on changes: the table errors of the result, and then the nearest values that bring an input inside
+// the limit that it misses.
 //
 // They run in the panel's second worker. An estimate takes seconds on a large sheet, and in the first
 // worker (sheetEvaluator.svelte.ts) it would hold up the next result, or stop that worker and its
@@ -23,6 +24,7 @@ import {
   type CheckResult,
   type ConditionKey,
   type ConditionRun,
+  type NearestValues,
   type PointTableErrors,
   type ReadBetween,
   type TableError,
@@ -117,6 +119,8 @@ interface Answer {
   readonly points: ReadonlyMap<string, PointTableErrors>;
   /** The device that causes most of an error, by the number and its point; null where none does. */
   readonly devices: ReadonlyMap<string, ReadBetween | null>;
+  /** Absent before it is looked for. */
+  readonly nearest?: readonly NearestValues[];
   readonly failed?: string;
 }
 
@@ -142,6 +146,9 @@ export interface ErrorHost {
   /** How many conditions have all their errors, and how many there are. */
   readonly progress: { readonly ready: number; readonly of: number };
   readonly failed: string | undefined;
+  /** The typed values that bring each missed input inside its limit. Undefined while they are not known yet, and
+   *  empty where no input misses its limit or no single value does it. */
+  readonly nearest: readonly NearestValues[] | undefined;
   /** What each point says its errors leave out. */
   readonly points: readonly (ErrorPoint & { readonly errors: PointTableErrors })[];
   /** The mark of one value of a point, by its name in PointTableErrors. `place` tells the places
@@ -224,6 +231,13 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     }),
   );
 
+  /** Whether an input misses its limit where the design is sized. */
+  const missesLimit = $derived.by(() => {
+    if (!question || o.missesOnly) return false;
+    const sized = question.runs.find((r) => sameCondition(r.key, baseOf(question)));
+    return !!sized?.result?.inputs?.some(({ missed }) => missed);
+  });
+
   // A new question: the errors, the open reasons and the job of the one before end here. While there is no
   // question, the last answer stays for the verdict of its result.
   $effect(() => {
@@ -231,6 +245,7 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     untrack(() => {
       estimator.cancel('errors');
       estimator.cancel('errordevice');
+      estimator.cancel('nearest');
       open.clear();
       if (to) answer = { to, done: new Set(), points: new Map(), devices: new Map() };
     });
@@ -288,7 +303,15 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
           })),
         fail,
       );
-    if (!asked && !part) estimator.release();
+    const isNearestOpen = missesLimit && a.nearest === undefined;
+    if (!part && isNearestOpen)
+      estimator.request(
+        { kind: 'nearest', doc: job.doc, at: baseOf(a.to), settings: job.settings },
+        ctx,
+        (nearest) => add(() => ({ nearest })),
+        () => add(() => ({ nearest: [] })),
+      );
+    if (!asked && !part && !isNearestOpen) estimator.release();
   });
 
   const errorsAt = (point: ErrorPoint | undefined): PointTableErrors | undefined => {
@@ -329,6 +352,9 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
     },
     get failed() {
       return now?.failed;
+    },
+    get nearest() {
+      return missesLimit ? now?.nearest : [];
     },
     get points() {
       return points;

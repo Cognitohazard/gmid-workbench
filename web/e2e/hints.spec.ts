@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { projectOf } from '../../src/sheet/file';
 import { ratioMirror } from '../../src/sheet/file/file.fixtures';
 import { libraryFile, open, openList } from './helpers';
+import { says } from './circuit';
 
 // The grey lines that say how far a small error moves a value: a node that only output resistances hold, and
 // typed values that fix a node only weakly. Each has a list and advice that a press follows.
@@ -40,13 +41,12 @@ test('a node that only output resistances hold leads to its feedback', async ({ 
   await expect(openList(page).locator('p')).toHaveText('Only output resistances hold V(out).');
   await page.keyboard.press('Escape');
 
-  // The line under the verdict says where the voltage has gone, and its link opens the same field.
-  const under = design.page().locator('.sheet:visible [data-loose]');
-  await expect(line).toContainText('Non-compliant');
-  await expect(under).toHaveText(
-    /^V\(out\) is [\d.]+\sm?V at .*1\.19\sV, not 0\.6\sV\.\s+Add feedback\.\s*$/,
+  // The row under the title says where the voltage has gone, and its link opens the same field.
+  await says(
+    line,
+    /^at tt: Non-compliant \| target missed: swing ≥ 550 mV \| calculated: ✗ [\d.]+ mV −\d+ % \| worst at: VDD = 1\.19 V \| V\(out\) moves to: 0\.\d+ V \| Add feedback$/,
   );
-  await under.getByRole('button', { name: 'Add feedback' }).click();
+  await line.getByRole('button', { name: 'Add feedback' }).click();
   const field = out.getByLabel('feedback to');
   await expect(field).toBeFocused();
   await expect(field.locator('option')).toHaveText(['nothing', 'in', 'vbp']);
@@ -67,7 +67,7 @@ test('a node that only output resistances hold leads to its feedback', async ({ 
   await expect(out.locator('.gives')).toHaveText('feedback to in');
   await expect(line).toContainText('Compliant');
   await expect(hint).toHaveCount(0);
-  await expect(under).toHaveCount(0);
+  await expect(line).not.toContainText('Add feedback');
 
   await design.getByRole('button', { name: /^Undo/ }).click();
   await expect(out.locator('.gives')).toHaveText('');
@@ -79,12 +79,13 @@ test('a corner without an operating point asks for the feedback too, and a phone
 }) => {
   await page.setViewportSize({ width: 400, height: 760 });
   const { design, row, line } = await open(page, stage(1.1));
-  await expect(line).toContainText('no operating point with ID of in = 13.1 µA at VDD = 1.1');
+  await says(
+    line,
+    'at tt: Non-compliant | no operating point with ID of in: ✗ 13.1 µA | worst at: VDD = 1.1 V | Add feedback | why',
+  );
   const sheet = design.page().locator('.sheet:visible');
-  const under = sheet.locator('[data-loose]');
-  await expect(under).toHaveText(/^Only output resistances hold V\(out\)\.\s+Add feedback\.\s*$/);
   await expect(sheet.locator('[data-may-give-one]')).toHaveCount(0);
-  await under.getByRole('button', { name: 'Add feedback' }).click();
+  await line.getByRole('button', { name: 'Add feedback' }).click();
   const field = row('node.out').getByLabel('feedback to');
   await expect(field).toBeFocused();
   // The head of the sheet stays at the top, and the field has to stand below it.

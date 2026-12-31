@@ -67,7 +67,7 @@ one entry of `blocks`, and it holds a copy of the sheet of each block in `sheets
 Borderline is a [verdict](#verdict) of a design. The design misses by less than the
 [table error](#table-error), so the table cannot tell a miss from a pass. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The result
-names what to simulate, for example `simulate M1 at L = 300 nm to find out`. See
+names what to simulate, for example `simulate: M1 at L = 300 nm`. See
 [Verdicts](sheet-format.md#verdicts).
 
 ## Canvas
@@ -304,7 +304,7 @@ the designs of the sheet, and its name is its time, as in `kept 14:20`. See
 ## Left to set
 
 A value is left to set while its field is empty and the design needs it. The same holds for a
-missing statement about a transistor, such as its gm/ID. The line under the title counts them as
+missing statement about a transistor, such as its gm/ID. The row under the title counts them as
 `left to set`. A script gets them as `left` from `countStatements`. See
 [The Design tab of a sheet with a circuit](ui.md#the-design-tab-of-a-sheet-with-a-circuit).
 
@@ -369,7 +369,7 @@ a length and an operating point give the current density. Each quantity of a tra
 depend on its width states its operating point, for example `gm_id`, `ft`, `gm_gds`, `vstar` or `vgs`. See
 [The statements that size a transistor](sheet-format.md#the-statements-that-size-a-transistor).
 
-A circuit with fixed sizes can have several operating points, for example a latch. The line under the title then says
+A circuit with fixed sizes can have several operating points, for example a latch. The row under the title then says
 how many more there are, and the result lists them in `operatingPoints`. The words `the circuit leaves this operating
 point` mean that the smallest disturbance grows there (`leavesPoint`). See
 [Several operating points](sheet-format.md#several-operating-points).
@@ -602,7 +602,7 @@ unties it. See
 ## To correct
 
 A value to correct is a value that you typed and that lies outside the table of a transistor that
-reads it, for example a length of 0.5 m. The line under the title counts these values as
+reads it, for example a length of 0.5 m. The row under the title counts these values as
 `to correct`, and the message at each field gives the range of the table. A script reads them from
 `typedOutside`. In a sheet with a circuit, a mistake in the file and a statement that is one too
 many also count. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).

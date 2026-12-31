@@ -4,7 +4,7 @@
 // naming every corner the count counts over several conditions.
 
 import { test, expect, type Page } from '@playwright/test';
-import { partRow, requirement, typeValue, valueField } from './circuit';
+import { partRow, requirement, typeValue, valueField, rowText, says } from './circuit';
 import {
   addSheet,
   confirmImport,
@@ -32,7 +32,9 @@ test('sheet panel: requirements, fields and notes read in the designer’s words
   const sp = await fiveT(page);
 
   // The verdict sentence quotes the failing requirement by its name, and links to its row.
-  const quoted = sp.locator('[data-verdict-reason] [data-ref="requirement::offset-spec"]').first();
+  const quoted = sp
+    .locator('[data-verdict-sentence] [data-ref="requirement::offset-spec"]')
+    .first();
   await expect(quoted).toHaveText('offset');
   await quoted.click();
   await expect(requirement(sp, 'offset')).toHaveClass(/sflash/);
@@ -212,9 +214,10 @@ test('a corner that gives no answer decides the verdict, and the line names it a
     'complies at 2 of 3 corners · 1 undetermined',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  const lead = sp.locator('[data-verdict-sentence] .slead');
-  await expect(lead).toContainText(
-    /^\s*Undetermined at CM_dc\s=\s1\.7\sV\s+\?\s+VSB of in[lr]? over 0\.9\sV, the end of its table\s*load a table that goes over VSB = 0\.9\sV/,
+  const lead = sp.locator('[data-verdict-sentence]');
+  await says(
+    lead,
+    /^at CM_dc = 1\.7 V: Undetermined \| VSB of in[lr]?: \? over 0\.9 V \| load a table that goes over VSB: 0\.9 V/,
   );
   // The list behind "why" names the nodes.
   const none =
@@ -224,7 +227,7 @@ test('a corner that gives no answer decides the verdict, and the line names it a
   await page.keyboard.press('Escape');
   // On a narrow window the undetermined chip wraps its reason; nothing is cut.
   await page.setViewportSize({ width: 400, height: 900 });
-  // The line wraps around a name and its value, never inside them: "CM_dc = 1.7 V" and each
+  // The row wraps around a name and its value, never inside them: "CM_dc = 1.7 V" and each
   // number with its unit stay on one line.
   expect(
     await splitAcrossLines(lead, /\w+\s=\s[\d.]+\s[pnµm]?V|[\d.]+\s[pnµm]?V|[\d.]+\s%/g),
@@ -259,9 +262,7 @@ test('over several conditions the line names the first corner with no answer, an
     'complies at 4 of 6 corners · 2 undetermined',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
-    /^\s*Undetermined at tt, CM_dc\u00a0=\u00a01\.7\u00a0V\s/,
-  );
+  await says(sp.locator('[data-verdict-sentence]'), /^at tt, CM_dc = 1\.7 V: Undetermined \|/);
   const why = sp.locator('[data-verdict-sentence] [data-why]');
   await why.locator('summary').click();
   // Each sentence names where; no two sentences say the same thing.
@@ -344,10 +345,11 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   // Advisory: the design is compliant, the headline names the miss, and its name opens the row.
   await box.uncheck();
   await expect(badge).toHaveAttribute('data-verdict', 'compliant');
-  await expect(sentence).toContainText(
-    /^\s*Compliant at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s*$/,
+  await says(
+    sentence,
+    /^at tt: Compliant \| advisory target missed: GBW ≥ 100 MHz \| calculated: ✗ [\d.]+ MHz −\d+ %$/,
   );
-  const missed = await sentence.innerText();
+  const missed = await rowText(sentence);
   await sentence.locator('[data-ref="requirement::gbw-spec"]').click();
   await expect(row).toBeInViewport();
 
@@ -355,15 +357,16 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   await page.waitForTimeout(500);
   await page.reload();
   await expect(box).not.toBeChecked();
-  await expect(sentence).toHaveText(missed);
+  await says(sentence, missed);
 
   // Critical: the same miss makes the design non-compliant, and the headline gives its margin.
   await box.focus();
   await page.keyboard.press('Space');
   await expect(box).toBeChecked();
   await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sentence).toContainText(
-    /^\s*Non-compliant at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz −\d+\u00a0%/,
+  await says(
+    sentence,
+    /^at tt: Non-compliant \| target missed: GBW ≥ 100 MHz \| calculated: ✗ [\d.]+ MHz −\d+ %/,
   );
 
   // Of two missed advisory targets, the line names the one missed at the design point, and the
@@ -371,10 +374,11 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   await box.uncheck();
   await valueField(sp, 'input headroom is critical').uncheck();
   await typeValue(sp, 'Highest V(vinp)', '1.35');
-  await expect(sentence).toContainText(
-    /^\s*Compliant at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s+1 more\s*$/,
+  await says(
+    sentence,
+    /^at tt: Compliant \| advisory target missed, 1 of 2: GBW ≥ 100 MHz \| calculated: ✗ [\d.]+ MHz −\d+ %/,
   );
-  await sentence.locator('[data-more-missed]').click();
+  await sentence.locator('[data-do="check"]').click();
   await expect(requirement(sp, 'input headroom')).toHaveClass(/sflash/);
 });
 
@@ -443,16 +447,15 @@ test('a design checked at another condition is compliant only where both conditi
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
   // The line names the tightest of the Requirements group, the offset, though a physical limit
   // (the common mode, +9 %) is nearer its own. The value names the point that it is read at.
-  const lead = sp.locator('[data-verdict-sentence] .slead');
-  await expect(lead).toContainText(
-    /^\s*Compliant at 2 of 2 conditions\s+tightest offset \+\d+\u00a0% at ss, −40\u00a0°C, CM_dc\s=\s1\.2\u00a0V\s+least headroom \w+\s+\d+\u00a0mV at tt/,
+  const lead = sp.locator('[data-verdict-sentence]');
+  await says(
+    lead,
+    /^at 2 of 2 conditions: Compliant \| tightest target, ss, −40 °C, CM_dc = 1\.2 V: offset \+\d+ % \| least headroom, tt[^|]*: \w+ \d+ mV/,
   );
-  await expect(lead.locator('[data-tightest] [data-ref="requirement::offset-spec"]')).toHaveText(
-    'offset',
-  );
+  await expect(lead.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');
   // One corner without an answer at either condition leaves the sheet undetermined.
   await typeValue(sp, 'Highest V(vinp)', '1.7');
   await typeValue(sp, 'V(out)', '1.2');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(lead).toContainText(/^\s*Undetermined at tt, CM_dc\u00a0=\u00a01\.7\u00a0V/);
+  await says(lead, /^at tt, CM_dc = 1\.7 V: Undetermined/);
 });

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { whole } from './circuit';
+import { whole, says } from './circuit';
 import { open, openList, sheetTab } from './helpers';
 
 // How a number of a sheet was calculated. A press on the number opens a list with the equation that gave it
@@ -20,7 +20,7 @@ const lines = (page: Page) => openList(page).locator('tr, p');
 
 test('a press on a number opens how it was calculated, and closes it', async ({ page }) => {
   const { row, line } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const [W, id] = ['W', 'id'].map((q) =>
     row('transistors.0').locator(`.value.${q}`).getByRole('button'),
   );
@@ -59,7 +59,7 @@ test('the keyboard opens a list, and the arrow keys go along the numbers of a ro
   page,
 }) => {
   const { row, line } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const number = (q: string) => row('transistors.0').locator(`.value.${q}`).getByRole('button');
   const list = openList(page);
   await number('W').focus();
@@ -83,7 +83,7 @@ test('the keyboard opens a list, and the arrow keys go along the numbers of a ro
 
 test('a voltage that can be typed has the way to its field in the list', async ({ page }) => {
   const { row, line, design } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const number = row('node.tail').getByRole('button', { name: /^V\(tail\) / });
   await number.click();
   await expect(lines(page).first()).toHaveText(/^V\(tail\)\s*444\.1\smV$/);
@@ -94,7 +94,7 @@ test('a voltage that can be typed has the way to its field in the list', async (
 
 test('a typed number has no list', async ({ page }) => {
   const { row, line } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(row('node.vdd').locator('[data-number]')).toHaveCount(0);
 });
 
@@ -118,7 +118,7 @@ test('the list of a requirement is of the point that the row shows', async ({ pa
 
 test('each number of an operating point has its list under Details', async ({ page }) => {
   const { panel, line } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await sheetTab(panel, 'details');
   const point = panel.locator('[data-op-point="M1"]');
   await point.locator('summary').click();
@@ -140,7 +140,7 @@ test.describe('on a phone', () => {
 
   test('a tap opens each list inside the screen', async ({ page }) => {
     const { row, line } = await open(page, whole());
-    await expect(line).toContainText('Compliant at tt');
+    await says(line, 'at tt: Compliant');
     const numbers = [
       row('transistors.0').locator('.value.W'),
       row('node.net1'),

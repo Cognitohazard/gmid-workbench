@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { transistorRow, typeValue } from './circuit';
+import { transistorRow, typeValue, says } from './circuit';
 import {
   addSheet,
   confirmImport,
@@ -56,8 +56,9 @@ test('smallest width: the line under the title gives the narrowest transistor, a
 
   // The line under the title names the transistor, and a click leads to its row.
   const line = sp.locator('[data-verdict-sentence]');
-  await expect(line).toContainText(
-    /Non-compliant at tt\s+✗\s*smallest width of out\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%/,
+  await says(
+    line,
+    'at tt: Non-compliant | target missed: smallest width of out ≥ 420 nm | calculated: ✗ 142.9 nm −66 %',
   );
   await line.getByRole('button', { name: 'smallest width of out' }).click();
   await expect(transistorRow(sp, 'out')).toHaveClass(/sflash/);
@@ -74,8 +75,9 @@ test('smallest width: the line under the title gives the narrowest transistor, a
   await expect(sp.locator('[data-corner-row^="ss"] .ccd')).toHaveText(
     /^\s*smallest width of out, the same at every corner\s*$/,
   );
-  await expect(sp.locator('[data-verdict-sentence] .slead')).toHaveText(
-    /^\s*Non-compliant at 2 of 2 conditions\s+✗\s*smallest width of out\s*142\.9\u00a0nm \/ 420\u00a0nm −66\u00a0%\s*! 1 warning\s*$/,
+  await says(
+    line,
+    /^at 2 of 2 conditions: Non-compliant \| target missed: smallest width of out ≥ 420 nm \| calculated: ✗ 142\.9 nm −66 %$/,
   );
   await sheetTab(sp, 'details');
   await expect(sp.locator('[data-widths-note]')).toHaveCount(0);

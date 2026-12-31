@@ -11,6 +11,7 @@ import {
   transistorRow,
   typeValue,
   valueField,
+  says,
 } from './circuit';
 import { addSheet, loadDemoPair, open } from './helpers';
 
@@ -42,9 +43,7 @@ test('a length typed without its prefix is named at its field, and one click cor
   await expect(length).toHaveAttribute('aria-invalid', 'true');
   await expect(length).toHaveAccessibleDescription(/^L is 0\.5\sm\./);
   // The line under the title counts it, and says nothing of the search that did not run.
-  await expect(verdict(panel).locator('.slead')).toHaveText(
-    /^\s*Undetermined at tt · 1 to correct: L of in\s*$/,
-  );
+  await says(verdict(panel), /^at tt: Undetermined \| to correct, 1: L of in$/);
   await expect(verdict(panel)).not.toContainText('V(mir)');
   // The message at the field is the only place that tells it.
   await expect(panel.locator('.banner')).toHaveCount(0);
@@ -63,8 +62,8 @@ test('the count names each value once and leads to its field', async ({ page }) 
   const panel = await ota(page);
   await typeValue(panel, 'L of tail', '500');
   await typeValue(panel, 'L of ldr', '5u');
-  const count = panel.locator('[data-to-correct]');
-  await expect(count).toHaveText(/· 2 to correct: L of tail, ldr/);
+  const count = verdict(panel);
+  await says(count, '| to correct, 2: L of tail, ldr');
   await expect(message(panel, 'tail').getByRole('button')).toHaveText('use 500\u00a0nm');
   // 5 µm is no length without its prefix, so there is nothing to propose.
   await expect(message(panel, 'ldr')).toHaveText(
@@ -92,7 +91,8 @@ test('the name of a value that a block holds leads to the row of the block', asy
     ],
     sheets: [{ name: 'ota', sheet: long }],
   });
-  await panel.locator('[data-to-correct]').getByRole('button').first().click();
+  await says(verdict(panel), 'to correct, 1: ');
+  await verdict(panel).getByRole('button').first().click();
   await expect(partRow(panel, 'X1')).toHaveClass(/sflash/);
 });
 

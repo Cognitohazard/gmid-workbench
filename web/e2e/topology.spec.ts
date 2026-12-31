@@ -2,7 +2,7 @@
 // ranges of its choices. The numbers are the synthetic device's.
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { inPanel, typeValue, valueField, whole } from './circuit';
+import { inPanel, typeValue, valueField, whole, says } from './circuit';
 import { addSheet, designList, loadDemoPair, loadSheetFile, open, sideTab } from './helpers';
 
 const verdict = (sp: Locator) => sp.locator('[data-topology-verdict]');
@@ -263,7 +263,7 @@ test('a gm/ID that is cleared keeps its range and its tick for the next number',
   const row = sp.locator('[data-row]', { has: page.getByLabel(name, { exact: true }) }).first();
   await row.locator('.qtrigger').click();
   await row.locator('.qopt[data-value="W"]').click();
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText('1 left to set: W of in');
+  await says(sp.locator('[data-verdict-sentence]'), 'left to set, 1: W of in');
 });
 
 test('a tick that has to stay gives its reason on a click', async ({ page }) => {

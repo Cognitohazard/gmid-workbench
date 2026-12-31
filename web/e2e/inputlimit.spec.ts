@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import type { Opened } from './circuit';
+import { says, type Opened } from './circuit';
 import { open, openList } from './helpers';
 
 // The voltages from outside a circuit that the tool finds. Each has to be within the supplies that the sheet names,
@@ -32,11 +32,13 @@ const openCascode = (page: Page, over?: object): Promise<Opened> => open(page, c
 test('an input above the supply is shown with its sum, and the design is non-compliant', async ({
   page,
 }) => {
-  const { panel, design, line, row, type } = await openCascode(page);
-  await expect(line).toHaveText(/^Non-compliant.* but the supply vdd is 0\.9\sV\./);
-  const hint = panel.locator('[data-limit-hint]');
+  const { design, line, row, field } = await openCascode(page);
   // The table ends below V(x), so no lower V(x) is named.
-  await expect(hint).toHaveText('A larger W of M2 lowers it.');
+  await says(
+    line,
+    /^at tt: Non-compliant \| V\(cas\): ✗ 0\.98\d V \| limit, vdd: 0\.9 V \| passes with W of M2: 2\.\d+ µm \| why$/,
+  );
+  const hint = line.locator('[data-do="type"]');
 
   const input = row('imposed.cas');
   await expect(input.locator('[data-range-miss]')).toHaveText('✗');
@@ -56,11 +58,17 @@ test('an input above the supply is shown with its sum, and the design is non-com
   await expect(list).toContainText('typed');
   await page.keyboard.press('Escape');
 
-  // The advice of the hint brings the gate below the supply.
-  await type('W of M2', '10u');
-  await expect(line).toContainText('Compliant');
+  // A press on the number of the hint types it, which brings the gate below the supply. One step takes it back.
+  const width = await hint.textContent();
+  await hint.click();
+  await says(line, 'at tt: Compliant');
+  // The field has the letter of the unit after a space of another width.
+  const [number] = width!.split(/\s/);
+  await expect(field('W of M2')).toHaveValue(new RegExp(`^${number}\\sµ$`));
   await expect(input.locator('[data-range-miss]')).toHaveCount(0);
   await expect(hint).toHaveCount(0);
+  await design.locator('[data-file-undo]').click();
+  await says(line, `passes with W of M2: ${width!.replace(/\s/g, ' ')}`);
 });
 
 test('a range that is typed for an input takes the place of the supply', async ({ page }) => {
@@ -74,15 +82,16 @@ test('a range that is typed for an input takes the place of the supply', async (
   await type('Highest V(cas)', '1.1');
   await expect(line).toContainText('Compliant');
   await type('Highest V(cas)', '0.95');
-  await expect(line).toHaveText(
-    /^\s*Non-compliant.*V\(cas\) [\d.]+\sm?V\s\/\s0?\.?950?\sm?V, the end of its range/,
+  await says(
+    line,
+    /at tt: Non-compliant \| V\(cas\): ✗ 0\.98\d V \| end of its range: 0\.95 V \| passes with W of M2: /,
   );
   await expect(input.locator('[data-range] [data-range-miss]')).toHaveText('✗');
   // Without an end the limit is that of the supply again.
   await field('Highest V(cas)').fill('');
   await field('Highest V(cas)').press('Enter');
   await expect(limit).toBeFocused();
-  await expect(line).toContainText('but the supply vdd is');
+  await says(line, 'limit, vdd: 0.9 V');
 });
 
 test('a sheet that names no supply asks at the first voltage above every typed one', async ({

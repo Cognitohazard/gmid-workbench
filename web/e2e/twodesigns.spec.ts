@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { inPanel, N, P, slow, table, whole } from './circuit';
+import { inPanel, N, P, slow, table, whole, says } from './circuit';
 import {
   designList,
   loadSheetFile,
@@ -39,7 +39,7 @@ test('a kept design stands beside the present one, with what differs and both re
 }) => {
   const { type, line } = await open(page, whole());
   const { bar, panel, row, list } = comparison(page);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
 
   await bar('Keep').click();
   await expect(bar('Kept')).toHaveAttribute('aria-disabled', 'true');
@@ -84,7 +84,7 @@ test('the comparison shows which transistor leaves its region, and why a design 
 }) => {
   const { type, line } = await open(page, whole());
   const { bar, panel, row } = comparison(page);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await bar('Keep').click();
   await bar('Compare').click();
   await type('V(vinp)', '0.98');

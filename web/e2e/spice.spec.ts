@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { stage, typeValue } from './circuit';
+import { stage, typeValue, says } from './circuit';
 import {
   loadDemo,
   loadDemoPair,
@@ -134,15 +134,10 @@ test('netlist export: an undetermined design is refused, with the engine’s rea
   const sp = page.locator('.grid .panel').last();
   // A drain voltage the demo table does not hold: the design is undetermined.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  const values = sp.locator('[data-finding-values]');
-  await expect(values).toHaveText(/VDS of M1 [\d.]+\sV\s\/\s1\.2\sV, the end of its table/);
-  // The panel gives the values and the hint in one line, and the dialog gives each as a sentence.
-  const [found, hint] = await Promise.all(
-    [values, sp.locator('[data-finding-hint]')].map(async (part) =>
-      (await part.innerText()).replace(/^\?\s*/, '').trim(),
-    ),
+  await says(
+    sp.locator('[data-verdict-sentence]'),
+    'VDS of M1: ? 3 V | end of its table: 1.2 V | load a table | why',
   );
-  const reason = `${found}. ${hint[0].toUpperCase()}${hint.slice(1)}.`;
 
   await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();
@@ -150,9 +145,10 @@ test('netlist export: an undetermined design is refused, with the engine’s rea
   await expect(dlg).toBeVisible();
   await expect(dlg.locator('[data-spice-refusal]')).toContainText('No netlist for this result.');
   await expect(dlg.locator('[data-spice-refusal]')).toContainText('The design is undetermined.');
-  // The quote is the panel's own reason, line for line.
-  const quoted = await dlg.locator('[data-spice-reason]').innerText();
-  expect(quoted.replace(/\s+/g, ' ').trim()).toBe(reason.replace(/\s+/g, ' ').trim());
+  // The row under the title has the values as fields, and the dialog gives them as sentences.
+  await expect(dlg.locator('[data-spice-reason]')).toHaveText(
+    /VDS of M1 3\sV\s\/\s1\.2\sV, the end of its table\.\s*Load a table to VDS = 3\sV\./,
+  );
   // A name from the sheet is set apart in the quote, as on the panel.
   await expect(
     dlg.locator('[data-spice-reason] code.name', { hasText: /^M1$/ }).first(),
@@ -182,7 +178,7 @@ test('netlist export: for a value to correct, the refusal quotes the message at 
   const message = await sp.locator('[data-file-message]').innerText();
   expect(message).toContain('5\u00a0µm');
   // The verdict line names the field by the same words.
-  await expect(sp.locator('[data-to-correct]')).toContainText('1 to correct: L of in');
+  await says(sp.locator('[data-verdict-sentence]'), 'to correct, 1: L of in');
 
   await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();
@@ -249,7 +245,7 @@ test('netlist export: a table of any process states its cards and its models, an
     menu.locator('[data-new="netlist"]').click(),
   ]);
   await chooser.setFiles({ name: '5t.sp', mimeType: 'text/plain', buffer: Buffer.from(text) });
-  await expect(page.locator('.sheet:visible [data-left-to-set]')).toBeVisible();
+  await says(page.locator('.sheet:visible [data-verdict-sentence]'), 'left to set, ');
   await expect(page.locator('[data-netlist-screen]')).toHaveCount(0);
   const values = await page
     .locator('.sheet:visible input')

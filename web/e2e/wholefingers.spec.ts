@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { inPanel, whole } from './circuit';
+import { inPanel, whole, says } from './circuit';
 import { open } from './helpers';
 
 // Whole fingers: a panel under the heading of the transistors shows the design with a whole number of fingers in
@@ -33,7 +33,7 @@ test('whole fingers: the panel shows what they change, and the button uses them 
 }) => {
   const { panel: sheet, design, line, field } = await open(page, ota());
   const { panel, link, use, row, counts } = wholeFingers(page);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(counts.first()).toHaveText(/^\s*15\.3 × 500\snm\s*$/);
 
   // By the keyboard. Nothing changes while the panel is open, and `Escape` closes it.
@@ -66,7 +66,7 @@ test('whole fingers: the panel shows what they change, and the button uses them 
   await expect(field('fingers of M1')).toHaveValue('15');
   await expect(counts).toHaveText([15, 15, 6, 6, 10, 20].map((n) => new RegExp(`^\\s*${n} ×`)));
   await expect(link).toHaveCount(0);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await page.keyboard.press('Enter');
   await expect(design.getByLabel('fingers of M1', { exact: true })).toHaveCount(0);
   await expect(counts.first()).toHaveText(/^\s*15\.3 ×/);
@@ -78,7 +78,7 @@ test('whole fingers: a requirement that fails with them is red, and the button s
 }) => {
   const { line, type } = await open(page, ota());
   const { panel, link, use, row, counts } = wholeFingers(page);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await link.click();
   await expect(row('Verdict')).toContainText(/compliant\s*compliant/i);
   // The panel follows a change beside it. Two fingers of M6 carry a little more than one of M5.
@@ -96,7 +96,7 @@ test('whole fingers: the panel and the comparison are open one at a time', async
   const { panel, link } = wholeFingers(page);
   const compare = sheet.getByRole('button', { name: 'Compare', exact: true });
   const comparison = sheet.locator('[data-compare-panel]');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await link.click();
   await expect(panel).toBeVisible();
   await compare.click();

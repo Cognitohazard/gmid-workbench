@@ -7,6 +7,7 @@
 
 import {
   GROUND,
+  SIGNS,
   andList,
   lengthText,
   nodeVoltageName,
@@ -403,9 +404,12 @@ export function openEntries({ toCorrect, left, choices }: FileRows): OpenEntries
   return choices.count ? { ...choices, kind: 'choice open' } : undefined;
 }
 
+/** What the entries have in common, such as "choices open". */
+export const kindText = ({ kind, items, count = items.length }: OpenEntries): string =>
+  kind === 'choice open' && count > 1 ? 'choices open' : kind;
 /** What is left open in a few words, such as "2 left to set". */
-export const countText = ({ kind, items, count = items.length }: OpenEntries): string =>
-  `${count} ${kind === 'choice open' && count > 1 ? 'choices open' : kind}`;
+export const countText = (open: OpenEntries): string =>
+  `${open.count ?? open.items.length} ${kindText(open)}`;
 
 /** A few words under a field, such as "V(out) sets it", where `by` leads to V(out). */
 export interface Note {
@@ -1026,9 +1030,6 @@ export function lineValue(
   return { waitsFor: [...new Set([...own, ...others])] };
 }
 
-/** The sign of a requirement as the screen writes it. */
-export const SIGNS: Readonly<Record<string, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
-
 /** What a requirement limits, by its name or as the expression that it is. */
 const limitedHtml = (lhs: string): string =>
   /^[\w.]+$/.test(lhs) ? qLabel(sheetFile.withJoinedNames(lhs)) : escapeHtml(lhs);
@@ -1150,7 +1151,7 @@ function requirementRows(
       return {
         path,
         nameHtml,
-        op: SIGNS[op] ?? op,
+        op: (SIGNS as Readonly<Record<string, string>>)[op] ?? op,
         field: fields.add([...path, 'rhs'], nameHtml),
         ...resultOf(lhs),
         ...stated(lhs, op, [...path, 'rhs']),

@@ -846,8 +846,6 @@
 {#snippet verdictLine()}
   <VerdictLine
     {calculation}
-    files={host}
-    {tables}
     {words}
     {verdict}
     {links}
@@ -862,6 +860,7 @@
     onSimulate={openSpice}
     onLoad={bench.openLoad}
     onBind={bindBlocks}
+    onType={(name, value) => typeValues({ [name]: value })}
     {warnings}
   />
 {/snippet}

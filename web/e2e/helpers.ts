@@ -136,7 +136,7 @@ export async function takeExample(panel: Locator) {
   await expect(panel.locator('[data-file-design]')).toBeVisible();
   // The button stands beside the values that are left to set, which the first calculation gives.
   await expect(panel.locator('.sbusy')).toHaveCount(0);
-  const button = panel.locator('[data-use-example]');
+  const button = panel.locator('[data-do="example"]');
   if (await button.isVisible()) await button.click();
 }
 

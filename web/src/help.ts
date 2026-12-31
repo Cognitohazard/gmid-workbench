@@ -235,7 +235,7 @@ export const NO_POINT_TITLE =
   'It is proved that no voltages and currents fit the values of the design.';
 
 /** What the panel says before the engine has given a verdict for the sheet. */
-export const NOT_YET = 'The engine has not calculated this sheet yet.';
+export const NOT_YET = 'The tool has not calculated this sheet yet.';
 
 /** The topology picker's per-sheet search bounds, as Settings shows them beside the solver's. */
 export const PICKER_BUDGET_HELP: Readonly<

@@ -75,6 +75,8 @@ Open each sheet with `sheetFile.openSheet`, or with `sheetFile.readSheet` where 
 | `boundForRun(sheet, device, deviceOf)` | `boundForRun(lines, device, deviceOf).doc` |
 | `inputRanges(sheet, device, key, deviceOf)` | `worksOver('CM', lines, device, keys, deviceOf)` |
 | `result.values.M1__W` | `sheetFile.numberAt(result, 'M1.W')` |
+| `limitText(input)`, with `inputs` of `tableErrors` | [`nearestInLimit(lines, device, key, deviceOf)`](sheet-format.md#the-limit-of-an-input), which gives the typed values as numbers |
+| `movedText(node, where)` | `node`, `from` and `to` of each entry in `moved` of `tableErrors` |
 
 The argument `refs` and the option `refs` are gone from every function. This loop changes a length and calculates the design again:
 
