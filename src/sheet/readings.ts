@@ -5,37 +5,31 @@
 import type { QAWarning } from '../types';
 import { valuesAt, type Pass } from './calculate';
 import {
-  addedChecks,
   CURRENT_ROUNDING,
-  evalCheck,
   headroomAt,
   headroomCheck,
+  regionCheck,
   sourceCheck,
+  statedCheck,
   VOLTAGE_ROUNDING,
+  widthCheck,
+  type Sides,
   type SourceMiss,
 } from './checks';
 import { asStated, type CircuitLevel } from './circuit';
 import { componentId } from './currents';
-import { levelPrefix } from './depends';
-import { flatCircuit, nodeWithoutLoad, type FlatElement } from './flat';
+import { flatCircuit, type FlatElement } from './flat';
 import { namesAt } from './laws';
-import { coveredBy, isLine, leastHeadroomsOf, type FoundInput, type LinedSheet } from './lines';
+import { isLine, type FoundInput, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import { endMissed } from './ranges';
-import { evalScalar, NO_WARN, sheetScope } from './scalar';
+import { requirementsAt, type CheckedRequirement, type KnownAt, type Side } from './requirements';
+import { evalBound, evalScalar, NO_WARN, sheetScope } from './scalar';
 import type { Settings } from './settings';
-import { differenceText, loadOn, sourceNodes, type SourceNodes } from './sources';
+import { loadOn, type SourceNodes } from './sources';
 import { foundAs, inputLimits, typedNodes, type VoltageLimit } from './supplies';
-import type { Sized } from './transistor';
-import {
-  childPath,
-  GROUND,
-  isOfSource,
-  type CheckResult,
-  type InputVoltage,
-  type SheetVar,
-  type SourceCheck,
-} from './types';
+import type { RegionPoint, Sized } from './transistor';
+import { GROUND, type CheckResult, type InputVoltage, type SheetVar } from './types';
 import { nodeId } from './voltages';
 
 /** The value of a quantity of the circuit, by its id. */
@@ -152,75 +146,122 @@ interface CheckedWith {
   readonly missOf?: (source: FlatElement, nodes: SourceNodes) => SourceMiss;
 }
 
-/** The checks of one level of a calculation: those that its sheet states, those that the engine adds to a
- *  transistor, and its least headrooms. */
-export function checksAt(pass: Pass, level: CircuitLevel, read: CheckedWith): CheckResult[] {
-  const { nearMiss, warn = NO_WARN } = read;
-  const { at, path, place, table } = level;
-  const { tree } = pass.of.circuit;
-  const values = valuesAt(pass, path);
-  const scope = sheetScope(tree, level, values);
-  const stated = isLine(at)
-    ? []
-    : at.checks.flatMap((c) =>
-        isOfSource(c)
-          ? (sourceCheckAt(pass, level, c, read) ?? [])
-          : evalCheck(c, values, scope, warn, nearMiss),
-      );
-  const added = place.line
-    ? addedChecks(
-        ...([place.line, table, placedAt(pass, path), nearMiss] as const),
-        nodeWithoutLoad(flatCircuit(tree.levels.values()), path),
-      )
-    : [];
-  const headrooms = leastHeadroomsOf(at).flatMap((least) => {
-    const covered = coveredBy(at as LinedSheet, least).map(({ device, line }) => ({
-      device,
-      headroom: line && headroomAt(line, placedAt(pass, path + levelPrefix(device))),
-    }));
-    const limit = evalScalar(least.min, values, scope, warn, least.id);
-    return headroomCheck(least, covered, limit, nearMiss) ?? [];
-  });
-  return [...stated, ...added, ...headrooms];
+/** What a calculation says of the point that the requirements are asked for. A check waits for a current without a
+ *  number, so it takes the direction in which the sheet draws the source. */
+function knownIn(pass: Pass): KnownAt {
+  const isNone = (current: number): boolean => Math.abs(current) <= roundingIn(pass, 'A');
+  return {
+    numberOf: (id) => unknownIn(pass, id),
+    currentOf: (source) => {
+      const current = valueIn(pass, componentId(source));
+      return current === undefined ? 1 : isNone(current) ? 0 : current;
+    },
+    isOff: (path) => !!placedAt(pass, path).report?.off,
+  };
 }
 
-/** The check of a current source at the current that it has. Undefined where nothing limits it
- *  (sourceNodes), and where nothing in the sheets gives the voltage of one of its nodes, which is then
- *  said. */
+/** An unknown that a side of the engine reads. A quantity of a transistor comes from its sizing. */
+function unknownIn(pass: Pass, id: string): number | undefined {
+  const { kind, path, name } = partsOf(id);
+  if (kind !== 'device') return valueIn(pass, id);
+  const { report, point } = placedAt(pass, path);
+  const x = name === 'W' ? (report?.ok ? report.W : undefined) : point?.[name as keyof RegionPoint];
+  return Number.isNaN(x) ? undefined : x;
+}
+
+/** One side of a requirement as a number. `where` is what a finding about an expression of the sheet calls it. */
+function sideIn(
+  pass: Pass,
+  { expr, at, binds }: Side,
+  where: string,
+  warn: (w: QAWarning) => void = NO_WARN,
+): number | undefined {
+  if (binds) return evalBound({ expr, binds }, (id) => unknownIn(pass, id));
+  const { tree, levels } = pass.of.circuit;
+  const values = valuesAt(pass, at);
+  return evalScalar(expr, values, sheetScope(tree, levels.get(at)!, values), warn, where);
+}
+
+/** The checks of one level of a calculation: the result of each requirement of the level (requirementsAt). A least
+ *  headroom has one result for all the transistors that it covers. */
+export function checksAt(pass: Pass, level: CircuitLevel, read: CheckedWith): CheckResult[] {
+  const all = requirementsAt(pass.of.circuit, level, knownIn(pass));
+  const headrooms = all.filter((r) => r.of === 'headroom');
+  const ids = new Set(headrooms.map(({ check }) => check.id));
+  return [
+    ...all.flatMap((r) => (r.of === 'headroom' ? [] : (checkOf(pass, r, read) ?? []))),
+    ...[...ids].flatMap((id) => {
+      const covered = headrooms.filter(({ check }) => check.id === id);
+      return leastHeadroomOf(pass, covered, read) ?? [];
+    }),
+  ];
+}
+
+type Checked<Of extends CheckedRequirement['of']> = Extract<CheckedRequirement, { of: Of }>;
+
+/** The result of a requirement, or undefined where it has none. */
+function checkOf(
+  pass: Pass,
+  r: Exclude<CheckedRequirement, Checked<'headroom'>>,
+  read: CheckedWith,
+): CheckResult | undefined {
+  const { check, left, right } = r;
+  const { nearMiss, warn } = read;
+  const sideOf = (side: 'lhs' | 'rhs'): number | undefined =>
+    sideIn(pass, side === 'lhs' ? left : right, `check "${check.id}" ${side}`, warn);
+  const sides: Sides = [sideOf('lhs'), sideOf('rhs')];
+  switch (r.of) {
+    case 'sheet':
+      return statedCheck(check, sides, nearMiss, r.tolPct);
+    case 'source':
+      return sourceCheckAt(pass, r, sides, read);
+    case 'region':
+      return regionCheck(r, sides, nearMiss, !!placedAt(pass, r.path).report?.ok);
+    case 'width':
+      return widthCheck(check, sides, nearMiss);
+  }
+}
+
+/** The result of a least headroom, from its requirement on each transistor that it covers. A headroom is the margin of
+ *  the region check, with the rounding of that check (headroomAt). */
+function leastHeadroomOf(
+  pass: Pass,
+  covered: readonly Checked<'headroom'>[],
+  { nearMiss, warn }: CheckedWith,
+): CheckResult | undefined {
+  const [{ check, right }] = covered;
+  const rooms = covered.map((r) => ({
+    check: r.check,
+    headroom: r.line && headroomAt(r.line, placedAt(pass, r.left.at)),
+  }));
+  return headroomCheck(rooms, sideIn(pass, right, check.id, warn), nearMiss);
+}
+
+/** The check of a current source at the current that it has. Undefined where nothing in the sheets gives the
+ *  voltage of one of its nodes, which is then said. */
 function sourceCheckAt(
   pass: Pass,
-  { path }: CircuitLevel,
-  check: SourceCheck,
+  { check, path, source, nodes }: Checked<'source'>,
+  sides: Sides,
   { warn = NO_WARN, missOf = () => ({}) }: CheckedWith,
 ): CheckResult | undefined {
   const { order, circuit } = pass.of;
   const { tree } = circuit;
-  const flat = flatCircuit(tree.levels.values());
-  const source = flat.elements.find(
-    ({ sheet, element }) => childPath(sheet.inst, element.name) === path + check.currentSource,
-  );
-  if (!source) return undefined;
-  const voltageOf = (w: string): number | undefined => voltageIn(pass, w);
-  const current = valueIn(pass, componentId(source));
-  if (current !== undefined && Math.abs(current) <= roundingIn(pass, 'A')) return undefined;
-  // Without a number for its current, the check waits for it.
-  const nodes = sourceNodes(flat, source, current ?? 1, voltageOf);
-  if (!nodes) return undefined;
+  const { name } = check.currentSource!;
   const { node } = namesAt(tree.levels.get(path) ?? tree.top);
-  const [high, low] = nodes.map((w) => (w === GROUND ? w : node(w)));
   const open = nodes.find((w) => w !== GROUND && !order.cell.has(nodeId(w)));
   if (open !== undefined) {
     warn({
       rule: 'sheet-source-voltage',
       severity: 'warning',
-      message: `V(${node(open)}) has no value, so the voltage across ${check.currentSource} is not checked`,
-      location: check.currentSource,
+      message: `V(${node(open)}) has no value, so the voltage across ${name} is not checked`,
+      location: name,
     });
     return undefined;
   }
-  const [upper, lower] = nodes.map(voltageOf);
-  const isKnown = current !== undefined && upper !== undefined && lower !== undefined;
-  const load = loadOn(flat, source, current ?? 1, voltageOf);
+  const voltageOf = (w: string): number | undefined => voltageIn(pass, w);
+  const current = valueIn(pass, componentId(source));
+  const load = loadOn(flatCircuit(tree.levels.values()), source, current ?? 1, voltageOf);
   const volts = load && voltageOf(load.node);
   const beyondTyped = volts === undefined ? undefined : pastTyped(pass, volts);
   const range = load && {
@@ -229,7 +270,8 @@ function sourceCheckAt(
     most: load.highest === undefined ? undefined : voltageOf(load.highest),
     ...(beyondTyped ? { beyondTyped } : {}),
   };
-  return sourceCheck(check, differenceText(high, low), isKnown ? upper - lower : undefined, () => ({
+  const [across, least] = sides;
+  return sourceCheck(check, [current === undefined ? undefined : across, least], () => ({
     ...(current !== undefined && current < 0 ? { current } : {}),
     ...(range ? { range } : {}),
     ...missOf(source, nodes),

@@ -4,7 +4,7 @@
 // of a sheet and over the points where the sized design was evaluated, and holds each one against the
 // headroom that the sheet asks for.
 
-import { headroomCheck } from './checks';
+import { isShortOf } from './checks';
 import { levelPrefix } from './depends';
 import { inSaturation, leastHeadroomsIn, type LinedSheet } from './lines';
 import {
@@ -137,10 +137,7 @@ export function askedHeadrooms(sheet: LinedSheet, run: RunChecks): AskedHeadroom
     const region = readable.get(levelPrefix(device) + REGION_CHECK_ID);
     const here = region && headroomIn(region);
     const own = asked.filter(({ least }) => least.devices.includes(device));
-    const fails = own.some(({ least, limit }) => {
-      const alone = [{ device, headroom: here?.headroom }];
-      return headroomCheck(least, alone, limit, 0)?.status === 'fail';
-    });
+    const fails = own.some(({ limit }) => here && isShortOf(here.headroom, limit));
     return [
       {
         device,
