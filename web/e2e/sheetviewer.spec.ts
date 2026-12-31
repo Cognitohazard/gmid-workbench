@@ -9,6 +9,7 @@ import {
   sizingFields,
   sweepAlong,
   open,
+  says,
 } from './helpers';
 
 // A transistor of an open sheet in the Viewer. Its name in the sheet leads there. The numbers are the
@@ -37,7 +38,7 @@ async function view(
   tables?: ReturnType<typeof table>[],
 ): Promise<Opened> {
   const opened = await open(page, sheet, tables);
-  await expect(opened.line).toContainText(/ at |left to set/);
+  await expect(opened.line).toContainText(/at |left to set/);
   await opened.design.locator(`[data-curves="${name}"]`).click();
   await expect(page.getByRole('tab', { name: 'Viewer' })).toHaveAttribute('aria-selected', 'true');
   return opened;
@@ -55,7 +56,7 @@ test('the name of a transistor opens its curves at the point that the sheet calc
   page,
 }) => {
   const { row, line } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const inRow = (q: string) => row('transistors.0').locator(`.value.${q} .number`).innerText();
   const [W, vds] = [await inRow('W'), await inRow('vds')];
   const name = row('transistors.0').getByRole('button', { name: 'M1', exact: true });
@@ -71,7 +72,7 @@ test('the name of a transistor opens its curves at the point that the sheet calc
     'M6, M5 · OTA with a circuit',
   ]);
   await expect(page.locator('[data-viewed-device]')).toContainText('nmos_demo');
-  await expect(bar(page).locator('[data-verdict-sentence]')).toContainText('Compliant at tt');
+  await says(bar(page).locator('[data-verdict-sentence]'), 'at tt: Compliant');
 
   await expect(field(page, 'gm_id')).toHaveValue('12');
   await expect(field(page, 'l')).toHaveValue('500 n');
@@ -170,7 +171,7 @@ test('the curves are those of the finger width that the sheet names', async ({ p
   await expect(page.locator('[data-viewed-device]')).toHaveText(
     /^nmos_demo\s· 2\sµm\sfinger · tt$/,
   );
-  await expect(bar(page).locator('[data-verdict-sentence]')).toContainText(' at tt');
+  await expect(bar(page).locator('[data-verdict-sentence]')).toContainText('at tt');
   for (let i = 0; i < 4; i++) await pointOnCurve(charts(page).nth(i), `chart ${i}`);
 });
 

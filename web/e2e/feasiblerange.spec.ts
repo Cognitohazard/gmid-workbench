@@ -14,6 +14,7 @@ import {
   open,
   openList,
   sheetTab,
+  says,
 } from './helpers';
 
 const row = (sp: Locator, name: string) => sp.locator(`[data-choices] tr[data-choice="${name}"]`);
@@ -494,9 +495,7 @@ test('at several conditions each requirement is read at its worst one, which sta
 
   await sheetTab(sp, 'design');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'Non-compliant at 2 of 2 conditions',
-  );
+  await says(sp.locator('[data-verdict-sentence]'), 'at 2 of 2 conditions: Non-compliant');
   await sheetTab(sp, 'sensitivity');
   await expect(corners).toHaveCount(7);
   await expect(heading).toContainText(/each result at its worst corner changes by, in\s%/);

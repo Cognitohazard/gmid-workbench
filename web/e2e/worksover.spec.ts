@@ -53,7 +53,7 @@ async function open(page: Page, sheet: { title: string }): Promise<Outside> {
   await loadDemo(page);
   await loadSheetFile(page, sheet);
   const opened = inPanel(page);
-  await expect(opened.line).toContainText(/ at |left to set/);
+  await expect(opened.line).toContainText(/at |left to set/);
   const outside = opened.design.getByRole('region', { name: 'Outside the circuit' });
   const cell = (param: string) => outside.locator(`[data-works-over="${param}"]`);
   return {

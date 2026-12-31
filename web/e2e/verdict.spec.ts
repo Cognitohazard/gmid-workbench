@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { N, requirement, stage, table } from './circuit';
-import { loadDemo, open, addSheet, openList } from './helpers';
+import { loadDemo, open, addSheet, openList, says } from './helpers';
 
 // The verdict words live in one place, the core's VERDICT_WORDS. A file of the app that spells one
 // as text it shows would be a second place, free to drift from the first. A literal that IS the
@@ -83,7 +83,7 @@ test('verdict reason: a name that names a row on the panel brings that row into 
   const sp = page.locator('.grid .panel').last();
   // At its defaults the sheet is non-compliant: headroom fails, and the reason names it.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await sp.locator('[data-verdict-reason] [data-ref="requirement::headroom"]').first().click();
+  await sp.locator('[data-verdict-sentence] [data-ref="requirement::headroom"]').first().click();
   await expect(requirement(sp, 'headroom')).toHaveClass(/sflash/);
 });
 
@@ -95,7 +95,7 @@ test('verdict reason: a transistor past the end of its table is named, and its n
 }) => {
   const { panel, row } = await open(page, stage('Drain at twice a typed voltage', 3), [table(N)]);
   await expect(panel.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  const reason = panel.locator('[data-verdict-reason]');
+  const reason = panel.locator('[data-verdict-sentence]');
   await expect(reason).toContainText('M1');
   await reason.locator('[data-ref="transistor::M1"]').first().click();
   await expect(row('transistors.0')).toHaveClass(/sflash/);
@@ -121,7 +121,7 @@ test('verdict reason: a requirement that fails inside a block is named under the
     'data-verdict',
     'non-compliant',
   );
-  const reason = panel.locator('[data-verdict-reason]');
+  const reason = panel.locator('[data-verdict-sentence]');
   await expect(reason).toContainText('X1');
   await reason.getByRole('button', { name: 'X1' }).first().click();
   await expect(row('blocks.0')).toHaveClass(/sflash/);
@@ -166,11 +166,10 @@ test('a current source below 0 V: the verdict says so, and its reason names the 
 
   await type('V(vdd)', '1');
   await expect(badge).toHaveAttribute('data-verdict', 'no-operating-point');
-  await expect(line).toContainText('No operating point at tt');
-  await expect(line.locator('[data-finding-values]')).toHaveText(
-    /^✗\svoltage across iref\s−\d+\smV\s\/\s0\sV, the lowest it can take$/,
+  await says(
+    line,
+    /^at tt: No operating point \| voltage across iref: ✗ −\d+ mV \| lowest it can take: 0 V \| raise: gm\/ID of M1 or gm\/ID of M2/,
   );
-  await expect(line.locator('[data-finding-hint]')).toHaveText('raise gm/ID of M1 or gm/ID of M2');
   await line.getByRole('button', { name: /^why: / }).click();
   await expect(openList(page)).toContainText(/VGS of M1[^V]*\d+(\.\d+)?\smV/);
 });

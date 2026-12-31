@@ -27,6 +27,8 @@ import {
   tablesChecked,
   takeExample,
   openList,
+  says,
+  rowText,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -218,9 +220,11 @@ test('design sheet: a table without body bias sizes what sits at the body, and r
   // The upper transistor of the cascode has its source 0.3 V above its body.
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'undetermined');
-  const reason = sp.locator('[data-verdict-reason]');
-  await expect(reason).toContainText(/of M1 0\.3\sV\s\/\s0\sV, the only one in its table/);
-  await expect(reason).toContainText(/load a table to VSB = 0\.3\sV/);
+  const reason = sp.locator('[data-verdict-sentence]');
+  await says(
+    reason,
+    'VSB of M1: ? 0.3 V | only one in its table: 0 V | load a table to VSB: 0.3 V',
+  );
   await expect(sp.locator('[data-finding-row="M1"]')).toContainText(/0\.3\sV\s\/\s0\sV/);
   await reason.locator('[data-list-of="why"]').click();
   await expect(openList(page)).toContainText(/VSB of M1 outside its table/);
@@ -256,7 +260,7 @@ test('design sheet: the sheets of the library open from the menu of a panel, and
   await expect(sp.locator('[data-row^="transistors."]')).toHaveCount(5);
   await expect(sp.locator('[data-row^="blocks."]')).toHaveCount(1);
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-verdict-sentence] [data-missed]')).toContainText('✗');
+  await says(sp.locator('[data-verdict-sentence]'), '✗');
   expect(
     await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight),
   ).toBe(true);
@@ -401,7 +405,7 @@ test('My library: the sheets of an earlier version are kept, and each one says w
   await expect(sp.locator('[data-row="checks.1"]')).toContainText(
     'Entry 1 of checks and entry 2 of checks both have the name ib-range. Rename one.',
   );
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText('1 to correct');
+  await says(sp.locator('[data-verdict-sentence]'), 'to correct, 1: ');
 
   // A sheet of a later version can't be opened. The stored data says why, and deletes it.
   const entry = (await openAddMenu(page)).locator('[data-unread]');
@@ -654,7 +658,7 @@ test('design sheet: a verdict of earlier values says that it is being updated', 
   await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(badge).toHaveAttribute('aria-busy', 'false');
   const count = await sp.locator('[data-compliance]').textContent();
-  const line = await sp.locator('.slead').textContent();
+  const line = await rowText(sp.locator('[data-verdict-sentence]'));
   const width = (await badge.boundingBox())!.width;
 
   await holdCalculations(page);
@@ -665,9 +669,9 @@ test('design sheet: a verdict of earlier values says that it is being updated', 
   expect((await badge.boundingBox())!.width).toBeCloseTo(width, 0);
   // The count and the line keep their words, and no colour of a verdict is left.
   await expect(sp.locator('[data-compliance]')).toHaveText(count!);
-  await expect(sp.locator('.slead')).toHaveText(line!);
+  await says(sp.locator('[data-verdict-sentence]'), line);
   const grey = await badge.evaluate((e) => getComputedStyle(e).color);
-  await expect(sp.locator('.slead .vw')).toHaveCSS('color', grey);
+  await expect(sp.locator('[data-verdict-sentence] .vw')).toHaveCSS('color', grey);
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
 
   await page.evaluate(() => (window as unknown as { goOn: () => void }).goOn());
@@ -704,7 +708,7 @@ test('design sheet: a calculation that stops on an error does not bring the last
     'The evaluation of this sheet stopped on an error in the app',
   );
   await expect(verdictOf(sp)).toHaveText('— not calculated');
-  await expect(sp.locator('.slead')).toHaveText('Not calculated.');
+  await says(sp.locator('[data-verdict-sentence]'), 'Not calculated');
   await expect(sp.locator('[data-compliance]')).toHaveCount(0);
 });
 
@@ -959,8 +963,9 @@ test('design sheet: a value whose search fails has no number, nor has what reads
   await loadDemo(page);
   await load(page, 'failed-search.json', FAILED_SEARCH);
   const sp = lastPanel(page);
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /Non-compliant at tt ✗\s*x\s*at least 24\.5\s\/\s1, the end of its range/,
+  await says(
+    sp.locator('[data-verdict-sentence]'),
+    'at tt: Non-compliant | x: ✗ at least 24.5 | end of its range: 1 | why',
   );
   await expect(outcome(requirement(sp, 'u'))).toHaveAccessibleName('met');
   await expect(outcome(requirement(sp, 'z'))).toHaveAccessibleName('not calculated');
@@ -1195,9 +1200,10 @@ test('sheet panel: the verdict leads with one reason, and the description opens 
   await loadDemoPair(page);
   await addSheet(page, '5T OTA');
   const sp = lastPanel(page);
-  const lead = sp.locator('[data-verdict-sentence] .slead');
-  await expect(lead).toContainText(
-    /^\s*Non-compliant at tt\s+✗ offset [\d.]+\u00a0mV \/ 10\u00a0mV −\d+\u00a0%/,
+  const lead = sp.locator('[data-verdict-sentence]');
+  await says(
+    lead,
+    /^at tt: Non-compliant \| target missed, 1 of 2: offset ≤ 10 mV \| calculated: ✗ [\d.]+ mV −\d+ %/,
   );
 
   await sheetTab(sp, 'details');
@@ -1213,12 +1219,12 @@ test('sheet panel: the verdict leads with one reason, and the description opens 
 
   await sheetTab(sp, 'design');
   await typeValue(sp, 'offset', '30m');
-  await expect(lead).toContainText(/^\s*Compliant at tt/);
+  await says(lead, /^at tt: Compliant/);
   // With the output at 1.3 V the tail node has to be at 0.99 V, past what the tables hold.
   await typeValue(sp, 'V(out)', '1.3');
   await typeValue(sp, 'V(vinp)', '1.7');
   await expect(verdictOf(sp)).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(lead).toContainText(/^\s*Undetermined at tt/);
+  await says(lead, /^at tt: Undetermined/);
   expect((await lead.innerText()).match(/undetermined/gi)).toHaveLength(1);
   await expect(lead).not.toContainText('The verdict is');
   expect(errors).toEqual([]);

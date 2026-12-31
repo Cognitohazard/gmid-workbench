@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { transistorRow, typeValue } from './circuit';
-import { addSheet, confirmImport, selectCondition } from './helpers';
+import { addSheet, confirmImport, selectCondition, says } from './helpers';
 
 // The line under the title: the verdict, the tightest requirement and the transistor that is closest to
 // leaving saturation, or the first requirement that fails.
@@ -30,10 +30,11 @@ test('the line under the title gives the least headroom, and its name leads to t
 }) => {
   const sp = await open(page);
   await set(sp, MEETS);
-  await expect(lineOf(sp)).toContainText(
-    /^\s*Compliant at tt\s+tightest phase margin \+\d+\u00a0%\s+least headroom tail\s+\d+\u00a0mV\s*$/,
+  await says(
+    lineOf(sp),
+    /^at tt: Compliant \| tightest target: phase margin \+\d+ % \| least headroom: tail \d+ mV$/,
   );
-  const least = lineOf(sp).locator('[data-least-headroom]');
+  const least = lineOf(sp).locator('.cell', { hasText: 'least headroom' });
   await expect(least).toHaveAttribute('title', /CM_dc\s=\s900\u00a0mV/);
   await least.getByRole('button', { name: 'tail' }).click();
   await expect(transistorRow(sp, 'tail')).toHaveClass(/sflash/);
@@ -45,8 +46,9 @@ test('a transistor out of saturation at an end of the range takes the line under
 }) => {
   const sp = await open(page);
   await set(sp, { ...MEETS, 'Lowest V(vinp)': '0.7' });
-  await expect(lineOf(sp)).toContainText(
-    /^\s*Non-compliant at tt\s+✗ saturation of tail [\d.]+\u00a0mV \/ [\d.]+\u00a0mV −\d+\u00a0mV at CM_dc\s=\s700\u00a0mV\s/,
+  await says(
+    lineOf(sp),
+    /^at tt: Non-compliant \| target missed: saturation of tail ≥ [\d.]+ mV \| calculated: ✗ [\d.]+ mV −\d+ mV \| worst at: CM_dc = 700 mV/,
   );
   await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 2 of 3 corners');
@@ -60,7 +62,7 @@ test('a transistor out of saturation at an end of the range takes the line under
     /^\s*✗\s*saturation\s+−\d+\u00a0mV at CM_dc\s=\s700\u00a0mV\s*$/,
   );
   // A headroom beside a miss would hide which of the two decides.
-  await expect(sp.locator('[data-least-headroom]')).toHaveCount(0);
+  await expect(lineOf(sp)).not.toContainText('least headroom');
 });
 
 test('the line under the title counts the other misses, and "why" does not repeat them', async ({
@@ -68,8 +70,9 @@ test('the line under the title counts the other misses, and "why" does not repea
 }) => {
   const sp = await open(page);
   await set(sp, { ...MEETS, gain: '1000', 'slew rate': '50' });
-  await expect(lineOf(sp)).toContainText(
-    /^\s*Non-compliant at tt\s+✗ gain .+ −\d+\u00a0%\s+1 more/,
+  await says(
+    lineOf(sp),
+    /^at tt: Non-compliant \| target missed, 1 of 2: gain ≥ [\d.]+ dB \| calculated: ✗ [\d.]+ dB −\d+ %/,
   );
   // Each of the two misses has its row, so neither is told again as a sentence.
   await expect(lineOf(sp)).not.toContainText('against');
@@ -79,7 +82,7 @@ test('the line under the title counts the other misses, and "why" does not repea
 test('a sheet with no transistor in saturation has no headroom in its line', async ({ page }) => {
   const sp = await open(page, TT, 'Sampling switch');
   await expect(lineOf(sp)).toContainText('charge injection');
-  await expect(sp.locator('[data-least-headroom]')).toHaveCount(0);
+  await expect(lineOf(sp)).not.toContainText('least headroom');
 });
 
 test('the line under the title counts the conditions where all complies, and places each value', async ({
@@ -88,18 +91,19 @@ test('the line under the title counts the conditions where all complies, and pla
   const sp = await open(page, [...TT, ...SS]);
   await set(sp, { ...MEETS, gain: '10', GBW: '5M', 'slew rate': '3' });
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
-  await expect(lineOf(sp)).toContainText(
-    /^\s*Compliant at 2 of 2 conditions\s+tightest [\w ]+ \+\d+\u00a0% at \S.*\s+least headroom \w+\s+\d+\u00a0mV at (tt|ss, −40\u00a0°C)/,
+  await says(
+    lineOf(sp),
+    /^at 2 of 2 conditions: Compliant \| tightest target, \S[^|]*: [\w ]+ \+\d+ % \| least headroom, (tt|ss, −40 °C)[^|]*: \w+ \d+ mV/,
   );
 });
 
-test('at 400 px the line under the title breaks at a dot', async ({ page }) => {
+test('at 400 px the row under the title breaks between its fields', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 900 });
   const sp = await open(page);
   await set(sp, MEETS);
-  const parts = lineOf(sp).locator('.lv');
+  const parts = lineOf(sp).locator('.cell dd');
   await expect(parts).toHaveCount(3);
-  // Each part is on one line of its own height.
+  // Each value is on one line of its own height.
   const heights = await parts.evaluateAll((els) =>
     els.map((e) => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)),
   );

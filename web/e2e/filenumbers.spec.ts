@@ -1,6 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test';
 import { N, OTA, P, changed, slow, table, whole, withColumn, withoutColumn } from './circuit';
-import { confirmImport, open, openList, sheetTab } from './helpers';
+import { confirmImport, open, openList, sheetTab, says } from './helpers';
 
 // The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
 // the title says what stops the ones that are missing.
@@ -9,7 +9,7 @@ test('a complete sheet has its verdict and each number in the row of its part', 
   page,
 }) => {
   const { line, row, design, type } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(row('transistors.0').locator('.value.W .number')).toHaveText('762.8 nm');
   await expect(row('transistors.0').locator('.value.id .number')).toHaveText('9.466 µA');
   await expect(row('node.tail')).toContainText('444.1 mV');
@@ -22,16 +22,16 @@ test('a complete sheet has its verdict and each number in the row of its part', 
 
   // A requirement that fails stands in the line with its limit and its margin.
   await type('Av', '36');
-  await expect(line).toContainText('Non-compliant at tt');
-  await expect(line).toContainText('Av 25.61 dB / 36 dB −70 %');
+  await says(line, 'at tt: Non-compliant');
+  await says(line, 'target missed: Av ≥ 36 dB | calculated: ✗ 25.61 dB −70 %');
 });
 
 test('without a table, the line names it and each cell says what it waits for', async ({
   page,
 }) => {
   const { line, row } = await open(page, whole(), [table(N)]);
-  await expect(line).toContainText('Undetermined at tt · no p-channel table');
-  await expect(line.locator('[data-load-missing]')).toHaveAttribute('title', /M3 and M4/);
+  await says(line, 'at tt: Undetermined | no table for: p-channel');
+  await expect(line.locator('[data-do="load"]')).toHaveAttribute('title', /M3 and M4/);
   // The current mirror of the tail needs no p-channel transistor.
   await expect(row('transistors.4').locator('.value.W .number')).toHaveText('515.7 nm');
   // A press on a hatched cell says the same, because a phone has no pointer to rest on it.
@@ -48,7 +48,7 @@ test('a cell names the empty field that it waits for', async ({ page }) => {
   await expect(line).toContainText('Compliant');
   await field('gm/ID of M1').fill('');
   await field('gm/ID of M1').press('Enter');
-  await expect(line).toContainText('1 left to set: gm/ID of M1');
+  await says(line, 'left to set, 1: gm/ID of M1');
   await row('equations.2').locator('[data-number]').click();
   await expect(openList(page)).toContainText('This waits for gm/ID of M1.');
   await type('gm/ID of M1', '12');
@@ -59,14 +59,14 @@ test('a length that is left to the tool is found from the requirements', async (
   const { line, row, field, type, design } = await open(page, whole({ gain: 17 }));
   const length = field('L of M3');
   const under = row('transistors.2').locator('[data-found]');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
 
   await type('L of M3', '180n');
-  await expect(line).toContainText('Non-compliant at tt');
+  await says(line, 'at tt: Non-compliant');
   await type('L of M3', 'find');
   await expect(under).toHaveText('Av sets it');
   await expect(length).toHaveValue('500 n');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(line).not.toContainText('open');
 
   // An edit makes the length out of date, and the search runs again.
@@ -89,10 +89,10 @@ test('a length that is left to the tool is found from the requirements', async (
   // A reload keeps a found length, and starts no search.
   await type('L of M3', 'find');
   await expect(length).toHaveValue('500 n');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await page.reload();
   await expect(length).toHaveValue('500 n');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(under).toHaveText('found');
 
   // A typed number takes its place.
@@ -103,7 +103,7 @@ test('a length that is left to the tool is found from the requirements', async (
   // The search finds only one length.
   await type('L of M3', 'find');
   await type('L of M1', 'find');
-  await expect(line).toContainText('Undetermined at tt · 2 choices open: L of M1, M3');
+  await says(line, 'at tt: Undetermined | choices open, 2: L of M1, M3');
   await line.getByText('why').click();
   await expect(line).toContainText(
     'L of M1 and L of M3 are open, and the tool can find only one of them.',
@@ -119,8 +119,9 @@ test('where no length passes, the line names one to simulate, or two requirement
   await type('L of M3', 'find');
   await expect(row('transistors.2').locator('[data-found]')).toHaveText('Av and W3 conflict');
   // M4 reads the same table as M3, so one of them is enough to name it.
-  await expect(line).toContainText(
-    'no L of M3 in the table meets both Av and W3 · simulate M3 at L = 390 nm to find out',
+  await says(
+    line,
+    'at tt: Undetermined | no L of M3 in the table meets both Av and W3 | simulate: M3 at L = 390 nm',
   );
   await line.getByText('why').click();
   await expect(line).toContainText(
@@ -130,7 +131,7 @@ test('where no length passes, the line names one to simulate, or two requirement
 
   // With less width no length between the two can pass.
   await type('W3', '150n');
-  await expect(line).toContainText('no L of M3 in the table meets both Av and W3.');
+  await says(line, 'no L of M3 in the table meets both Av and W3');
   await expect(line).not.toContainText('simulate');
 });
 
@@ -149,7 +150,7 @@ test('an exact gm/gds that no length of the table gives is offered as a limit', 
       },
     ],
   });
-  await expect(line).toContainText('1 to correct: gm/gds of M1');
+  await says(line, 'to correct, 1: gm/gds of M1');
   const message = panel.locator('[data-file-message]');
   await expect(message).toContainText("A found L comes in steps, so gm/gds can't be exactly 60.");
   await expect(field('gm/gds of M1')).toHaveAttribute('aria-invalid', 'true');
@@ -158,7 +159,7 @@ test('an exact gm/gds that no length of the table gives is offered as a limit', 
   await expect(message).toHaveCount(0);
   await expect(field('L of M1')).toHaveValue('1 µ');
   await expect(row('checks.0')).toContainText('gm/gds');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
 
   await design.locator('[data-file-undo]').click();
   await expect(field('gm/gds of M1')).toHaveValue('60');
@@ -190,36 +191,37 @@ test('while a length is searched, the numbers have no verdict, and the search ca
     { ...table(P, slow), name: 'slow-p.csv' },
   ]);
   await panel.getByRole('button', { name: /all conditions/ }).click();
-  await expect(line).toContainText('Compliant at 2 of 2 conditions');
+  await says(line, 'at 2 of 2 conditions: Compliant');
   const under = row('transistors.2').locator('[data-found]');
 
   await type('L of M3', 'find');
-  await expect(line).toHaveText(
-    'Finding the shortest L of M3. The numbers below are at 500 nm, the length you typed.',
+  await says(
+    line,
+    /^Calculating \| working on: the shortest L of M3 \| L of M3, out of date: 500 nm$/,
   );
   await expect(field('L of M3')).toHaveValue('500 n');
   await expect(row('checks.1').locator('.g')).toBeHidden();
   await under.getByRole('button', { name: 'stop' }).click();
   await expect(under).toHaveText('out of date · find again');
-  await expect(line).toContainText('was not found, because the search stopped.');
+  await says(line, '| L of M3, out of date: 500 nm | find again');
   await expect(row('checks.1').locator('.g')).toBeVisible();
   await under.getByRole('button', { name: 'find again' }).click();
   // Each trial is calculated at six corners.
   await expect(under).toHaveText('Av sets it');
-  await expect(line).toContainText('Compliant at 2 of 2 conditions');
+  await says(line, 'at 2 of 2 conditions: Compliant');
 });
 
 test('an equation that adds volts and amperes keeps its number and the verdict', async ({
   page,
 }) => {
   const { line, design, row } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const empty = design.getByRole('region', { name: 'Equations' }).getByRole('combobox').last();
   await empty.fill('a1 = V(out) + M1.id');
   await empty.press('Enter');
   await expect(row('equations.3')).toContainText('1.132');
   await expect(row('equations.3').locator('[data-unit-note]')).toHaveText('V plus A.');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(line).not.toContainText('to correct');
   // The row says it, and the line under the title counts it, beside two transistors with a narrow finger.
   await expect(line.locator('[data-warnings]')).toHaveText('! 3 warnings');
@@ -229,7 +231,7 @@ test('an equation that adds volts and amperes keeps its number and the verdict',
 
 test('a line that is refused keeps its message when the numbers come', async ({ page }) => {
   const { line, design, row } = await open(page, whole());
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const empty = design.getByRole('region', { name: 'Equations' }).getByRole('combobox').last();
   await empty.fill('R2 = 2*Rout');
   await empty.press('Enter');
@@ -245,14 +247,14 @@ test('an equation reads a column that only the table of its transistor has', asy
     equations: [...whole().equations, { name: 'x', expr: 'M1.rg*2', unit: 'ohm' }],
   });
   const { line, design, row, panel } = await open(page, sheet, [table(P)]);
-  await expect(line).toContainText('no n-channel table');
+  await says(line, 'no table for: n-channel');
   await expect(line).not.toContainText('to correct');
   await expect(row('equations.3').locator('[data-number]')).toHaveAccessibleName(/ waits for /);
 
   await page.locator('.load input[type=file]').setInputFiles([table(N, withColumn('RG', 120))]);
   await confirmImport(page);
   await expect(row('equations.3')).toContainText('240 Ω');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const empty = design.getByRole('region', { name: 'Equations' }).getByRole('combobox').last();
   await empty.fill('');
   await empty.pressSequentially('y = M1.r');
@@ -271,7 +273,7 @@ test('a value that the tool finds shows its number in its field', async ({ page 
     p.name === 'gm_id_M3' ? { ...p, value: 'find', range: { min: 4, max: 25 } } : p,
   );
   const { line, field, row } = await open(page, whole({ params, required: { 'V(out)': 1.1 } }));
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await expect(field('gm/ID of M3')).toHaveValue('7.162');
   await expect(row('node.net1')).toContainText('1.1 V');
 });
@@ -283,17 +285,17 @@ test('a number typed in a transistor that its table does not reach is to correct
   const sheet = whole({ transistors: [{ ...M1, gm_id: 45, L: 0.5 }, ...others] });
   const { panel, design, line, field, type } = await open(page, sheet);
   // At a length without a table, gm/ID has no range either.
-  await expect(line).toContainText('Undetermined at tt · 1 to correct: L of M1');
+  await says(line, 'at tt: Undetermined | to correct, 1: L of M1');
   await design.getByRole('button', { name: 'use 0.5\u00a0µm' }).click();
 
-  await expect(line).toContainText('Undetermined at tt · 1 to correct: gm/ID of M1');
+  await says(line, 'at tt: Undetermined | to correct, 1: gm/ID of M1');
   await expect(design).toContainText(/ is 45.*\. At this L the table has 2\.\d+.* to 29\.\d+/);
   await expect(field('gm/ID of M1')).toHaveClass(/wrong/);
   // The field gives the reason, so nothing else repeats it.
   await expect(panel.locator('.banner')).toHaveCount(0);
   await expect(panel.locator('[data-check-sub]', { hasText: 'outside its table' })).toHaveCount(0);
   await type('gm/ID of M1', '12');
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
 });
 
 test('a text that is being typed stays when the numbers come', async ({ page }) => {
@@ -302,7 +304,7 @@ test('a text that is being typed stays when the numbers come', async ({ page }) 
   );
   const sheet = whole({ params, required: { 'V(out)': 1.1 } });
   const { line, design, field, row, type } = await open(page, sheet);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const found = field('gm/ID of M3');
   await expect(found).toHaveValue('7.162');
 
@@ -324,7 +326,7 @@ test('a text that is being typed stays when the numbers come', async ({ page }) 
 test('a value to find that nothing sets is an open choice', async ({ page }) => {
   const params = whole().params.map((p) => (p.name === 'gm_id_M3' ? { ...p, value: 'find' } : p));
   const { line, panel, design } = await open(page, whole({ params }));
-  await expect(line).toContainText('Undetermined at tt · 1 choice open: gm/ID of M3');
+  await says(line, 'at tt: Undetermined | choice open, 1: gm/ID of M3');
   await panel.getByText('why', { exact: true }).first().click();
   await expect(panel).toContainText('No statement gives gm/ID of M3');
   await expect(design.locator('[data-range-end]')).toHaveCount(0);
@@ -337,12 +339,11 @@ test('a search that a table keeps from every value names the transistor, and lea
 }) => {
   const { line, row, type } = await open(page, whole());
   await type('V(vdd)', '0.9');
-  const values = line.locator('[data-finding-values]');
-  await expect(values).toHaveText(
-    /^\?\sVDS of M1\s2\d\d\smV\s\/\s300\smV, the start of its table\sat\sV\(tail\) = 0\sV$/,
+  await says(
+    line,
+    /^at tt: Undetermined \| VDS of M1: \? 2\d\d mV \| start of its table: 300 mV \| at V\(tail\): 0 V \| load a table to VDS: 0 V/,
   );
-  await expect(line.locator('[data-finding-hint]')).toHaveText(/^load a table to VDS = 0\sV$/);
-  await values.getByRole('button', { name: 'V(tail)' }).click();
+  await line.getByRole('button', { name: 'V(tail)' }).first().click();
   await expect(row('node.tail')).toBeInViewport();
 });
 
@@ -365,7 +366,7 @@ test('a circuit without an operating point says so, and names its voltages', asy
   // These two cannot carry 1 mA at any voltage.
   const { line, design } = await open(page, stack(1e-3), [table(N), table(N, slow)]);
   const reason = 'KCL has no solution for V(x) and V(out) together.';
-  await expect(line).toContainText(`No operating point at tt ${reason.slice(0, -1)}`);
+  await says(line, `at tt: No operating point | ${reason.slice(0, -1)}`);
   await line.getByRole('button', { name: `why: ${reason}` }).click();
   const list = openList(page);
   await expect(list).toContainText('V(x) searched0 V to 1.8 V');
@@ -382,25 +383,27 @@ test('a circuit that only the table error gives an operating point is borderline
   // At a length between two stored ones, the error of the table is larger.
   const { line, panel, design } = await open(page, stack(4e-5, 7e-7), [table(N), table(N, slow)]);
   const reason = 'no operating point found, but the table error allows one';
-  await expect(line).toContainText('Borderline at tt');
-  await expect(line).toContainText(`${reason} simulate the design to find out`);
+  await says(
+    line,
+    'at tt: Borderline | ◐ no operating point found | the table error allows one | simulate: the design | why',
+  );
   await panel.getByText('why', { exact: true }).first().click();
   await expect(panel).toContainText('The error of the tables allows a solution.');
 
   // The other condition is not calculated then, and the line names it with its own reason.
   await design.getByRole('button', { name: /^all conditions/ }).click();
   await expect(design.locator('table').getByRole('row').nth(1)).toContainText(reason);
-  await expect(line).toContainText('Undetermined at ss, −40 °C The design point is borderline.');
+  await says(line, 'at ss, −40 °C: Undetermined | The design point is borderline.');
 });
 
 test('a design without an operating point at a corner is non-compliant there', async ({ page }) => {
   // The transistors carry less there.
   const weak = (text: string): string => changed('ID', (id) => 0.7 * id)(slow(text));
   const { line, design } = await open(page, stack(3.9e-5), [table(N), table(N, weak)]);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await design.getByRole('button', { name: /^all conditions/ }).click();
-  await expect(line).toContainText('Non-compliant at 1 of 2 conditions');
-  await expect(line).toContainText('✗ no operating point at ss, −40 °C');
+  await says(line, 'at 1 of 2 conditions: Non-compliant');
+  await says(line, 'no operating point at: ✗ ss, −40 °C');
 });
 
 test('the line names the voltage that can no longer hold the output at a corner', async ({
@@ -418,9 +421,9 @@ test('the line names the voltage that can no longer hold the output at a corner'
     table(N),
     table(N, weak),
   ]);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await design.getByRole('button', { name: /^all conditions/ }).click();
-  await expect(line).toContainText('✗ no V(vb) gives V(out) = 0.8 V at ss, −40 °C');
+  await says(line, 'no V(vb) gives V(out): ✗ 0.8 V | worst at: ss, −40 °C');
   // The circuit has an operating point there, but not with this output voltage.
   const row = design.locator('table').getByRole('row').nth(2);
   await expect(row).toContainText(/sized at tt.*non-compliant/);
@@ -436,7 +439,7 @@ test('the corners of a range stand below the equations, with the voltages found 
     p.name === 'V_vinp' ? { ...p, operatingRange: { min: 1, max: 1.2 } } : p,
   );
   const { line, design } = await open(page, whole({ params }));
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   const low = design.locator('[data-range-end]').filter({ hasText: 'V_vinp = 1 V' });
   await expect(low).toContainText(/V\(tail\) \d+(\.\d+)?\smV/);
   const top = async (at: Locator) => (await at.boundingBox())!.y;
@@ -447,9 +450,9 @@ test('the corners of a range stand below the equations, with the voltages found 
 test('a requirement that fails at another condition shows its value there', async ({ page }) => {
   const tables = [table(N), table(N, slow), table(P), table(P, slow)];
   const { line, row, design, panel } = await open(page, whole({ gain: 15 }), tables);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await design.getByRole('button', { name: /^all conditions/ }).click();
-  await expect(line).toContainText('Non-compliant at 1 of 2 conditions');
+  await says(line, 'at 1 of 2 conditions: Non-compliant');
   await expect(row('checks.1')).toContainText('at ss');
   await expect(row('checks.1')).toContainText('25.61 dB at the design point');
   await expect(design.locator('table').getByRole('row')).toHaveCount(3);
@@ -537,7 +540,7 @@ test('the capacitance of a node opens the list of its parts, the largest first',
 
 test('a value that rests on a lesser form has its mark wherever it shows', async ({ page }) => {
   const { line, row } = await open(page, withPole(5e9), without('CDG'));
-  await expect(line).toContainText(/p_mir ≈ 3\.207\sGHz \/ 5\sGHz/);
+  await says(line, 'target missed: p_mir ≥ 5 GHz | calculated: ✗ ≈ 3.207 GHz');
   await expect(row('checks.2')).toContainText(/≈ 3\.207\sGHz/);
   // The mark tells it, so it is no warning beside the one about a narrow transistor.
   await line.locator('[data-warnings]').click();
@@ -564,9 +567,9 @@ test('a requirement without a number at a condition has no ✓, and another one 
   const tables = [table(N), table(N, lacking), table(P), table(P, lacking)];
   const file = { ...withPole(), params: whole({ gain: 15 }).params };
   const { line, row, design } = await open(page, file, tables);
-  await expect(line).toContainText('Compliant at tt');
+  await says(line, 'at tt: Compliant');
   await design.getByRole('button', { name: /^all conditions/ }).click();
-  await expect(line).toContainText('Non-compliant at 1 of 2 conditions');
+  await says(line, 'at 1 of 2 conditions: Non-compliant');
   const mark = (id: string): Locator => row(id).locator('.g');
   await expect(mark('checks.0')).toHaveText('✓');
   await expect(mark('checks.1')).toHaveText('✗');
@@ -615,8 +618,9 @@ const withTail = (I_tail: object, M2: object = OTA.transistors[1]) => {
 test('a range that a typed current contradicts is named with both statements', async ({ page }) => {
   const range = { min: 1e-6, max: 1e-5 };
   const { line, row } = await open(page, withTail({ value: 'find', range }));
-  await expect(line).toHaveText(
-    /^\s*Non-compliant at tt ✗\s*ID of M5\s*40\sµA\s\/\s10\sµA, the end of its range\s*widen its range/,
+  await says(
+    line,
+    'at tt: Non-compliant | ID of M5: ✗ 40 µA | end of its range: 10 µA | widen its range',
   );
   await expect(row('transistors.4').locator('.value.id .number')).toHaveText(/^40\sµA$/);
 });
@@ -626,16 +630,13 @@ test('two typed currents that contradict each other are named with the transisto
 }) => {
   const { W: _, ...M2 } = OTA.transistors[1] as Record<string, unknown>;
   const { line, row } = await open(page, withTail({ value: 1e-5 }, M2));
-  await expect(line).toHaveText(
-    /^\s*No operating point at tt: ID of M1 = 20\sµA and ID of M5 = 10\sµA contradict each other, because M2 would need −10\sµA\./,
+  await says(
+    line,
+    'at tt: No operating point | typed ID of M1: 20 µA | typed ID of M5: 10 µA | M2 would need: ✗ −10 µA | change one of the two, or swap the drain and the source of M2',
   );
   // The search of V(out) fails too, and what it says to change would not help.
   await expect(page.locator('.sheet [data-warnings]')).toHaveCount(0);
   await expect(row('transistors.1').locator('.value.id .number')).toHaveCount(0);
-  await line.getByText('why', { exact: true }).click();
-  await expect(line).toContainText(
-    'Change one of the two, or swap the drain and the source of M2.',
-  );
 });
 
 test('a value found outside its range keeps its number, and the line gives both', async ({
@@ -646,8 +647,9 @@ test('a value found outside its range keeps its number, and the line gives both'
   );
   const sheet = whole({ params, required: { 'V(tail)': 0.44 } });
   const { line, design } = await open(page, sheet);
-  await expect(line).toHaveText(
-    /^\s*Non-compliant at tt ✗\s*V\(vinp\)\s*1\.\d+\sV\s\/\s1\.2\sV, the start of its range/,
+  await says(
+    line,
+    /^at tt: Non-compliant \| V\(vinp\): ✗ 1\.\d+ V.* \| start of its range: 1\.2 V/,
   );
   await expect(design.locator('[data-field="imposed.vinp"]')).toHaveValue(/^1\.\d+$/);
 });

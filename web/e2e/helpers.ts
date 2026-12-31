@@ -136,7 +136,7 @@ export async function takeExample(panel: Locator) {
   await expect(panel.locator('[data-file-design]')).toBeVisible();
   // The button stands beside the values that are left to set, which the first calculation gives.
   await expect(panel.locator('.sbusy')).toHaveCount(0);
-  const button = panel.locator('[data-use-example]');
+  const button = panel.locator('[data-do="example"]');
   if (await button.isVisible()) await button.click();
 }
 
@@ -599,3 +599,26 @@ export async function onDesign(page: Page): Promise<Opened> {
   await expect(opened.design).toBeVisible();
   return opened;
 }
+
+/** The fields of the row under the title as text, `name: value | name: value`. A value without a name stands alone. */
+export const rowText = (row: Locator): Promise<string> =>
+  row.locator('.cell').evaluateAll((cells) =>
+    cells
+      .flatMap((cell) => {
+        const [names, values] = ['dt', 'dd'].map((part) =>
+          [...cell.querySelectorAll(part)].map((of) =>
+            (of.textContent ?? '').replace(/\s+/g, ' ').trim(),
+          ),
+        );
+        return cell.classList.contains('bare')
+          ? values
+          : names.map((name, k) => `${name}: ${values[k]}`);
+      })
+      .join(' | '),
+  );
+
+/** Waits until the row under the title has these fields. */
+export const says = (row: Locator, fields: string | RegExp) => {
+  const text = expect.poll(() => rowText(row));
+  return typeof fields === 'string' ? text.toContain(fields) : text.toMatch(fields);
+};

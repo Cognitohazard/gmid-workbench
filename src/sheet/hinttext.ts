@@ -1,12 +1,10 @@
-// The words of the hints about a design: a node that only output resistances hold, a required voltage that has moved
-// at another condition, typed values that fix the design only weakly, and what moves an input towards its limit. A screen and a script show the same
-// words. Pure; zero DOM.
+// The words of the hints about a design: a node that only output resistances hold, and typed values that fix the design
+// only weakly. A screen and a script show the same words. Pure; zero DOM.
 
 import { nodeVoltageName } from '../expr';
 import { CURRENT_ERROR, type NodeMoves } from '../smallsignal/moves';
-import { capitalized, nm, quantityText, t, type Line } from './describe';
-import type { LooseNode, MovedNode } from './loose';
-import type { InputMove, InputMoves } from './limithint';
+import { nm, quantityText, t, type Line } from './describe';
+import type { LooseNode } from './loose';
 import { TYPED_ERROR, type TypedMove, type WeakValue } from './weak';
 
 /** A hint in three parts. The number in the middle can open the list of everything that moves the value. */
@@ -52,10 +50,6 @@ export function looseText({ leaves }: LooseNode, { moves: [most] }: NodeMoves): 
   };
 }
 
-/** The hint at a required voltage that has moved. `where` says at which condition or range end, such as "at ff". */
-export const movedText = ({ node, from, to }: MovedNode, where: string): Line =>
-  t`${nm(nodeVoltageName(node))} is ${quantityText(to, 'V', 4)} ${where}, not ${quantityText(from, 'V', 4)}.`;
-
 /** Above these, the straight line says little about how far a value really moves [V], and as a ratio. */
 const MOST_VOLTAGE = 0.1;
 const MOST_RATIO = 2;
@@ -98,19 +92,3 @@ export function weakAdvice(
   const loose = 'node' in of ? nm(name) : 'W';
   return t`Type ${loose} in place of ${orLines(names)}.`;
 }
-
-/** The words for the quantities of a transistor in a hint. */
-const SYMBOLS: Readonly<Record<string, string>> = { gm_id: 'gm/ID', id_w: 'I_D/W', vstar: 'V*' };
-
-/** A change of a typed value: "a lower V(x)" or "a larger W of M2". */
-function changeText({ typed, isLarger, isSize }: InputMove): Line {
-  const how = isSize ? (isLarger ? 'larger' : 'smaller') : isLarger ? 'higher' : 'lower';
-  const [, of, quantity] = /^(.+)\.(\w+)$/.exec(typed) ?? [];
-  return of === undefined
-    ? t`a ${how} ${nm(typed)}`
-    : t`a ${how} ${SYMBOLS[quantity] ?? quantity} of ${nm(of)}`;
-}
-
-/** The hint at an input that misses its limit: "A lower V(x) or a larger W of M2 lowers it." */
-export const limitText = ({ isAbove, by }: InputMoves): Line =>
-  capitalized(t`${orLines(by.map(changeText))} ${isAbove ? 'lowers' : 'raises'} it.`);

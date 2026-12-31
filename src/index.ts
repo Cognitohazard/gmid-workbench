@@ -46,6 +46,7 @@ export * from './corners/fingers';
 export * from './corners/lengths';
 export * from './corners/selection';
 export * from './corners/table';
+export * from './corners/limithint';
 export * from './corners/tableerror';
 export { tableContentHash } from './content';
 export * from './find';
