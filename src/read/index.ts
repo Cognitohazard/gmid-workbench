@@ -95,6 +95,8 @@ export const READ_PER: ReadonlyMap<string, string> = new Map([
   ['dgm', 'gm'],
   ['d2gm', 'gm'],
 ]);
+/** The columns that others are drawn per unit of. */
+const UNITS: ReadonlySet<string> = new Set(READ_PER.values());
 
 /** The quantities that a read of `grid` gives: its columns, its axes, and the slopes of gm that it
  *  calculates. */
@@ -318,6 +320,17 @@ class FineTable {
   readonly #lines = keptLines(this.#held);
   /** The lines on the diode diagonal. */
   readonly #diagonals = keptLines(this.#held);
+  /** The last part that was read of each column in UNITS. A caller often reads the columns that need it one after
+   *  another. */
+  readonly #lastUnits = new Map<
+    string,
+    {
+      readonly outer: number;
+      readonly from: number;
+      readonly to: number;
+      readonly out: Float64Array;
+    }
+  >();
   readonly #one = points(1);
   readonly #without = points(1);
   /** For each point along vds, the place of vds = 0 among the stored points that its curve uses. */
@@ -383,6 +396,7 @@ class FineTable {
     for (const kept of this.#drawn) kept.clear();
     this.#lines.clear();
     this.#diagonals.clear();
+    this.#lastUnits.clear();
   }
 
   /** The value of the line `name` (a column, or a column on the diode diagonal) at point `f` of the
@@ -409,11 +423,11 @@ class FineTable {
       : this.#part(name, outer, from, to);
   }
 
-  /** The logarithms of the column `name` at the stored points of the last axis, NaN where the value is not
-   *  above zero. */
-  logs(name: string, outer: number): Float64Array {
+  /** The logarithms of the sizes of the column `name` at the stored points of the last axis, NaN where the value
+   *  does not have this `sign`. */
+  logs(name: string, outer: number, sign: 1 | -1): Float64Array {
     const { ln, v } = this.#along(name, outer, this.#last - 1, 0, this.#stored.shape[this.#last]);
-    return v.every((sign) => sign === 1) ? ln : ln.map((x, k) => (v[k] === 1 ? x : NaN));
+    return v.every((own) => own === sign) ? ln : ln.map((x, k) => (v[k] === sign ? x : NaN));
   }
 
   /** The values of the line `name` at every point of the last axis. */
@@ -490,8 +504,11 @@ class FineTable {
   #part(name: string, outer: number, from: number, to: number): Float64Array {
     const line = this.#lines.get(name, outer);
     if (line?.full) return line.out.subarray(from, to);
+    const last = this.#lastUnits.get(name);
+    if (last?.outer === outer && last.from === from && last.to === to) return last.out;
     const out = new Float64Array(to - from);
     this.#read(name, outer, from, to, out, (per) => this.#part(per, outer, from, to));
+    if (UNITS.has(name)) this.#lastUnits.set(name, { outer, from, to, out });
     return out;
   }
 
@@ -1073,9 +1090,10 @@ export interface FineLines {
   /** The values at the points [from, to) of the last axis. They are not kept either. */
   readonly part: (places: readonly number[], from: number, to: number) => Float64Array;
   /** The logarithms at the stored points of the last axis. Between two points along a fixed coordinate, it
-   *  gives those of both. The caller must not change them. A grid along V_DS = V_GS has none, because its
-   *  curve does not run through stored points alone. */
-  readonly logs: (places: readonly number[]) => readonly Float64Array[];
+   *  gives those of both. They are NaN where the value is not above zero. With a `sign` of -1, they are those of
+   *  the sizes of the values below zero, and NaN for the others. The caller must not change them. A grid along
+   *  V_DS = V_GS has none, because its curve does not run through stored points alone. */
+  readonly logs: (places: readonly number[], sign?: 1 | -1) => readonly Float64Array[];
 }
 
 /** `key` in the fineGrid of `grid` at the `fixed` coordinates, as fineGrid(sliceGrid(grid, fixed)) has it. */
@@ -1113,11 +1131,11 @@ export function fineLines(
       }
       return out;
     },
-    logs: (places) => {
+    logs: (places, sign = 1) => {
       if (from.diode) throw new Error('A grid along vds = vgs has no curve of its own.');
       fine.use();
       const outer = outerOf(places);
-      return corners.map((c) => fine.logs(key, outer + c.outer));
+      return corners.map((c) => fine.logs(key, outer + c.outer, sign));
     },
   };
 }

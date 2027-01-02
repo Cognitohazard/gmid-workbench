@@ -548,6 +548,12 @@ export class DeviceSpans {
     return this.#along(dev, [slopes[0], slopes[1]], isSloped ? slopes : undefined, r);
   }
 
+  /** What a column can be at some voltages, with the error of the table and past the ends of it. */
+  limitsInProof(dev: Device, name: string, v: Volts3): Range {
+    const spans = new DeviceSpans(this.values, { hasError: true, hasOutside: true });
+    return spans.#columnWithError(dev, name, v, sloping()).value;
+  }
+
   /** The limits of a column for a proof. */
   #columnWithError(dev: Device, name: string, v: Volts3, out: Float64Array): Tilted {
     const { at } = dev;

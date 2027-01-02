@@ -126,6 +126,10 @@ export class TablePoints {
    *  it. */
   readonly vds: Float64Array;
   readonly vsb: Float64Array;
+  /** The V_DS from which on the points have all reads of the table. */
+  readonly leastVds: number;
+  /** Whether the table has a V_DS of 0 V. Below the first V_DS of the points, the current then falls to zero. */
+  readonly isFromZero: boolean;
   /** The place of each V_DS and V_SB in the finer table. */
   readonly #drains: readonly number[];
   readonly #bodies: readonly number[];
@@ -133,6 +137,7 @@ export class TablePoints {
   /** The V_GS from which on the points have all reads of the table. It is above the lowest one where a current falls
    *  first, for example the one that the drain draws from the body. */
   readonly leastVgs: number;
+  readonly mostVgs: number;
   /** By quantity and place of V_SB. Undefined where the table doesn't give a quantity. */
   readonly #kept = new Map<string, AtBody | undefined>();
   /** The distances in the middle between a place of V_SB and the next one, by quantity and the first of them. */
@@ -147,6 +152,7 @@ export class TablePoints {
     this.#W = W;
     const [D, B] = this.#table.axes;
     this.#drains = [...D.values.keys()].filter((i) => D.values.length === 1 || D.values[i] > 0);
+    this.isFromZero = D.values[0] === 0;
     const isStored = new Set(B.stored);
     let last = 0;
     this.#bodies = [...B.values.keys()].filter((j) => {
@@ -155,11 +161,14 @@ export class TablePoints {
       return isPlace;
     });
     this.vds = Float64Array.from(this.#drains, (i) => D.values[i]);
+    this.leastVds = this.vds[0];
     this.vsb = Float64Array.from(this.#bodies, (j) => B.values[j]);
     // Between two stored points of V_DS or V_SB, a curve stays between the two.
     const ends = [this.#drains[0], ...D.stored.filter((i) => i > this.#drains[0])]
       .flatMap((i) => Array.from(B.stored, (j) => this.#curve([VGS], this.#rows([VGS], i, j))))
       .filter((c) => c.size > 0);
+    const gates = this.#table.axes[2].values;
+    this.mostVgs = gates[gates.length - 1];
     this.leastVgs = Math.max(...ends.map((c) => c.of[0].values[0]));
     this.#lowest = Math.floor(levelAt(Math.min(...ends.map((c) => c.density[0]))));
     const highest = Math.ceil(levelAt(Math.max(...ends.map((c) => c.density[c.size - 1]))));
@@ -227,7 +236,8 @@ export class TablePoints {
       return out;
     };
     const at = new Map([...rows].map(([name, row]) => [name, read(row)]));
-    const density = at.get('id')!.map((x) => Math.log(x / this.#W));
+    const density = at.get('id')!;
+    for (let p = 0; p < size; p++) density[p] = Math.log(density[p] / this.#W);
     const of = all.map((quantity): AlongGate => {
       const { isInvariant, power, of: columns, curves } = quantity;
       const sum = new Float64Array(size);
@@ -237,11 +247,12 @@ export class TablePoints {
       }
       const more =
         curves.length || columns.some(([, times]) => times < 0)
-          ? sum.map((x, p) => besides(quantity, rows, firsts[p], Math.abs(x)))
+          ? besides(quantity, rows, firsts.subarray(0, size), sum)
           : undefined;
       if (isInvariant) return { values: sum, more };
       const by = this.#W ** power;
-      return { values: sum.map((x, p) => Math.log(x / by) - power * density[p]), more };
+      for (let p = 0; p < size; p++) sum[p] = Math.log(sum[p] / by) - power * density[p];
+      return { values: sum, more };
     });
     return { size, density, of };
   }
@@ -365,27 +376,42 @@ export class TablePoints {
       levels[p] = Math.min(Math.max(Math.floor(place), 0), top);
       parts[p] = place - levels[p];
     }
-    const off = new Float64Array(size);
-    distances.forEach((to, q) => {
-      if (!to) return;
-      const { values: along, more } = of[q];
-      off.set(along);
+    const between = new Float64Array(top + 2);
+    for (const [q, to] of distances.entries()) {
+      if (!to) continue;
+      // The value between the ends at each level.
+      between.fill(0);
       for (const { drain, weight, of: at } of ends) {
         const { values } = at[q]!;
-        for (let p = 0; p < size; p++) {
-          const o = levels[p] * count + drain;
-          off[p] -= weight * (values[o] * (1 - parts[p]) + values[o + count] * parts[p]);
-        }
+        for (let k = 0; k < between.length; k++) between[k] += weight * values[k * count + drain];
       }
+      const most = mostInCells(of[q], levels, parts, between);
       for (const { drain } of ends)
-        for (let p = 0; p < size; p++) {
-          const o = levels[p] * count + drain;
-          const distance = Math.abs(off[p]) + (more ? more[p] : 0);
-          if (distance > to[o]) to[o] = distance;
-          if (distance > to[o + count]) to[o + count] = distance;
+        for (let k = 0; k <= top; k++) {
+          const at = k * count + drain;
+          if (most[k] > to[at]) to[at] = most[k];
+          if (most[k] > to[at + count]) to[at + count] = most[k];
         }
-    });
+    }
   }
+}
+
+/** The largest distance of a curve from the straight lines between the levels, in the cell above each level. Each point
+ *  of the curve is a part of the way from its level to the next one. */
+function mostInCells(
+  { values, more }: AlongGate,
+  levels: Int32Array,
+  parts: Float64Array,
+  between: Float64Array,
+): Float64Array {
+  const most = new Float64Array(between.length);
+  for (let p = 0; p < values.length; p++) {
+    const k = levels[p];
+    const straight = between[k] * (1 - parts[p]) + between[k + 1] * parts[p];
+    const distance = Math.abs(values[p] - straight) + (more ? more[p] : 0);
+    if (distance > most[k]) most[k] = distance;
+  }
+  return most;
 }
 
 /** What is asked, as it is read and kept. */
@@ -409,25 +435,36 @@ function quantityOf({ of, curve }: Asked): Quantity {
   };
 }
 
-/** What the distance of a quantity has besides, between the point `k` of the finer table along V_GS and the next one.
- *  The `size` of the quantity is there. */
-function besides({ of, curves, rest }: Quantity, rows: Rows, k: number, size: number): number {
-  const at = (name: string, i: number): number => {
-    const row = rows.get(name)!;
-    return row[Math.min(i, row.length - 1)];
-  };
+/** What the distance of a quantity has besides, between each point `at` of the finer table along V_GS and the next one.
+ *  The `sums` are the quantity there. */
+function besides(
+  { of, curves, rest }: Quantity,
+  rows: Rows,
+  at: Int32Array,
+  sums: Float64Array,
+): Float64Array {
+  const last = rows.get('id')!.length - 1;
+  const out = new Float64Array(at.length);
   // In a difference of two columns that are nearly equal, a small part of each is a large part of it.
-  const sizes = of.reduce((sum, [name, times]) => sum + Math.abs(times * at(name, k)), 0);
-  let more = rest * Math.max(sizes / size - 1, 0);
+  for (const [name, times] of of) {
+    const row = rows.get(name)!;
+    for (let p = 0; p < at.length; p++) out[p] += Math.abs(times * row[at[p]]);
+  }
+  for (let p = 0; p < at.length; p++) out[p] = rest * Math.max(out[p] / Math.abs(sums[p]) - 1, 0);
   // A column runs straight between two points, and so does the curve of a ratio. The ratio times its lower column is off
   // from the upper one by up to a quarter of the product of their steps.
   for (const [over, under] of curves) {
-    const ratio = (i: number): number => at(over, i) / at(under, i);
-    const off = ((ratio(k + 1) - ratio(k)) * (at(under, k + 1) - at(under, k))) / 4;
+    const [above, below] = [rows.get(over)!, rows.get(under)!];
     const times = of.find(([name]) => name === over)![1];
-    more += Math.abs(times * off) / size;
+    for (let p = 0; p < at.length; p++) {
+      const k = at[p];
+      const next = Math.min(k + 1, last);
+      const step = above[next] / below[next] - above[k] / below[k];
+      const off = (step * (below[next] - below[k])) / 4;
+      out[p] += Math.abs(times * off) / Math.abs(sums[p]);
+    }
   }
-  return more;
+  return out;
 }
 
 const VGS = quantityOf({ of: new Map([['vgs', 1]]) });
@@ -438,7 +475,9 @@ const mixed = (from: Rows, to: Rows, part: number): Rows =>
   new Map(
     [...from].map(([name, row]) => {
       const other = to.get(name)!;
-      return [name, row.map((x, k) => x * (1 - part) + other[k] * part)];
+      const out = new Float64Array(row.length);
+      for (let k = 0; k < out.length; k++) out[k] = row[k] * (1 - part) + other[k] * part;
+      return [name, out];
     }),
   );
 

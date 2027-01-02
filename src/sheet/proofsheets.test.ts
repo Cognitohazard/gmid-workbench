@@ -3,8 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { makeGrid } from '../grid';
-import { columnOf } from '../read';
+import { storedAt } from '../read/stored.fixtures';
 import type { DeviceTable } from '../types';
 import { briefLine, lineText, textOf } from './describe';
 import { evaluateSheet } from './eval';
@@ -50,21 +49,6 @@ const nearSupply = (): SheetResult => {
 /** The folded cascode at 1.2 V, where one search is inside another. */
 const foldedCascode = (): SheetResult =>
   runSheet(withParams(sheet('otas/folded-cascode-ota.json'), { VDD: 1.2 }), table);
-
-/** The realistic device with only these stored V_DS. */
-function atVds(...kept: number[]): DeviceTable {
-  const full = ekvTable();
-  const { axes, shape, quantities } = full.grid;
-  const k = axes.findIndex(({ name }) => name === 'vds');
-  const stride = shape.slice(k + 1).reduce((a, b) => a * b, 1);
-  const isKept = [...axes[k].values].map((v) => kept.some((x) => Math.abs(v - x) < 1e-9));
-  const some = (_: number, i: number): boolean => isKept[Math.floor(i / stride) % shape[k]];
-  const grid = makeGrid(
-    axes.map((a, i) => (i === k ? { ...a, values: a.values.filter((_, v) => isKept[v]) } : a)),
-    new Map([...quantities.keys()].map((name) => [name, columnOf(full.grid, name)!.filter(some)])),
-  );
-  return { ...full, grid };
-}
 
 /** A PMOS and an NMOS that both feed node a, at 0.5 V, with their gates at node b. As V(b) rises, the PMOS gives
  *  less and the NMOS more, so their sum is least at a voltage between. The resistor R_a takes the current. */
@@ -145,7 +129,7 @@ describe('a balance that is closest to zero between the ends of its range', () =
 
   it('has to miss by more than the error of the tables there, and not only at the ends', () => {
     expect(twoWays(2440, ekvTable()).verdict?.verdict).toBe('compliant');
-    const r = twoWays(2440, atVds(0, 0.2, 0.6, 1.8));
+    const r = twoWays(2440, storedAt(ekvTable(), 'vds', [0, 0.2, 0.6, 1.8]));
     expect(r.verdict?.verdict).toBe('borderline');
     expect(closest(r)).toBe('current out of node a 205 µA / 208 µA −2 % at V(b) = 1.28 V');
   });
