@@ -10,6 +10,8 @@ import type { Hull, Straight } from './curves';
 interface End {
   readonly value: Range;
   readonly slope: Range;
+  /** The largest size of the numbers that it was added from. Where they cancel, what is left is off by their rounding. */
+  readonly size: number;
 }
 /** An expression over a step. */
 interface Step extends End {
@@ -36,6 +38,8 @@ interface Part {
 export type Without = readonly [upTo: number | undefined, from: number | undefined];
 
 const ZERO: Range = [0, 0];
+/** What is left of numbers that cancel counts as zero up to this part of their size. */
+const LEFT_OVER = 1e-12;
 /** The largest number that the calculation has. */
 const MOST = Number.MAX_VALUE;
 const ANY: Range = [-Infinity, Infinity];
@@ -51,6 +55,7 @@ const shared = (a: Range, b: Range): Range => {
   return low <= high ? [low, high] : [high, low];
 };
 const negative = ([low, high]: Range): Range => [-high, -low];
+const sizeIn = ([low, high]: Range): number => Math.max(Math.abs(low), Math.abs(high));
 
 export class Steps {
   constructor(
@@ -68,8 +73,11 @@ export class Steps {
     const slope: Range = [1, 1];
     return new Steps(
       places,
-      places.map((x) => ({ value: [x, x], slope })),
-      places.slice(1).map((x, i) => ({ value: [places[i], x], slope, bend: ZERO })),
+      places.map((x) => ({ value: [x, x], slope, size: Math.abs(x) })),
+      places.slice(1).map((x, i) => {
+        const value: Range = [places[i], x];
+        return { value, slope, bend: ZERO, size: sizeIn(value) };
+      }),
     );
   }
 
@@ -92,11 +100,17 @@ export class Steps {
   }
 
   plus(b: Steps | number): Steps {
-    if (typeof b === 'number') return this.#each((a) => ({ ...a, value: plus(a.value, [b, b]) }));
+    if (typeof b === 'number')
+      return this.#each((a) => ({
+        ...a,
+        value: plus(a.value, [b, b]),
+        size: Math.max(a.size, Math.abs(b)),
+      }));
     return this.#with(b, (p, q) => ({
       value: plus(p.value, q.value),
       slope: plus(p.slope, q.slope),
       bend: plus(p.bend, q.bend),
+      size: Math.max(p.size, q.size),
     }));
   }
 
@@ -107,6 +121,7 @@ export class Steps {
         value: times(a.value, by),
         slope: times(a.slope, by),
         bend: times(a.bend, by),
+        size: a.size * Math.abs(b),
       }));
     }
     return this.#with(b, (p, q) => ({
@@ -116,6 +131,7 @@ export class Steps {
         plus(times(p.bend, q.value), times(p.value, q.bend)),
         times([2, 2], times(p.slope, q.slope)),
       ),
+      size: Math.max(p.size * sizeIn(q.value), q.size * sizeIn(p.value)),
     }));
   }
 
@@ -125,15 +141,23 @@ export class Steps {
     const parts = this.steps.map(({ value }) => f.inside(value));
     const [first, last] = longestRun(parts.map((part) => part !== undefined));
     if (last < first) return undefined;
-    const lacking = parts.flatMap((part, i) => (part?.isWhole ? [] : [i]));
+    // Where numbers cancel, what is left can be below zero by their rounding alone. Nothing is missing there.
+    const isLacking = (part: Part | undefined, i: number): boolean => {
+      if (!part || part.isWhole) return !part;
+      const { value, size } = this.steps[i];
+      return part.at[0] - value[0] > LEFT_OVER * size || value[1] - part.at[1] > LEFT_OVER * size;
+    };
+    const lacking = parts.flatMap((part, i) => (isLacking(part, i) ? [i] : []));
     const isLow = (i: number): boolean => i < first || 2 * i < first + last;
     const [low, high] = [lacking.filter(isLow).at(-1), lacking.find((i) => !isLow(i))];
     const of = ({ slope, bend }: Step, { at, isWhole }: Part): Step => {
       // The ends of a step say nothing of what is between them where a place between them has no number.
-      if (!isWhole) return { value: f.value(at), slope: ANY, bend: ANY };
+      const value = f.value(at);
+      const size = sizeIn(value);
+      if (!isWhole) return { value, slope: ANY, bend: ANY, size };
       const along = f.slope(at);
       return {
-        value: f.value(at),
+        ...{ value, size },
         slope: times(along, slope),
         bend: plus(times(f.bend(at), squared(slope)), times(along, bend)),
       };
@@ -151,6 +175,19 @@ export class Steps {
         high === undefined ? high : places[high],
       ],
     };
+  }
+
+  /** The steps that hold a part of the range. */
+  around([low, high]: Range): Steps {
+    const { places, ends, steps } = this;
+    const first = Math.max(places.filter((x) => x <= low).length - 1, 0);
+    const after = places.findIndex((x) => x >= high);
+    const last = Math.max(after < 0 ? places.length - 1 : after, first + 1);
+    return new Steps(
+      places.slice(first, last + 1),
+      ends.slice(first, last + 1),
+      steps.slice(first, last),
+    );
   }
 
   #each(of: (at: Step) => Step): Steps {
@@ -237,18 +274,20 @@ function made(places: readonly number[], ends: readonly End[], steps: readonly S
     const along = times(bend, [0, width]);
     const slopes = shared(slope, shared(plus(a.slope, along), plus(b.slope, negative(along))));
     const between = hull(a.value, b.value);
+    const { size } = step;
     if (slopes[0] >= 0 || slopes[1] <= 0)
-      return { value: shared(value, between), slope: slopes, bend };
+      return { value: shared(value, between), slope: slopes, bend, size };
     const [down, up] = [bend[1], -bend[0]].map((x) => (Math.max(x, 0) * width * width) / 8);
     return {
       value: shared(value, widened([between[0] - down, between[1] + up])),
       slope: slopes,
       bend,
+      size,
     };
   });
   return new Steps(
     places,
-    ends.map(({ value, slope }) => ({ value, slope })),
+    ends.map(({ value, slope, size }) => ({ value, slope, size })),
     closer,
   );
 }

@@ -99,7 +99,7 @@ describe('a sheet as straight lines', () => {
     const said = saidIn(pass, doc);
     const read = readerOf(pass);
     const { lines, writer, numbers } = linesOf(pass, said, around);
-    expect(writer.leftOut).toEqual([]);
+    expect(lines.leftOut).toEqual([]);
     expect(fits(lines, numbers, [])).toBe(true);
     const all = said.flatMap((one) => {
       const x = read(one);

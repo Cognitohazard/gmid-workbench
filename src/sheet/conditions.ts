@@ -345,7 +345,10 @@ class Writer {
         )
       : [];
     const problem = (): Problem => ({
-      values: values.map((v) => ({ low: v.low, high: v.high, group: v.isLog ? 1 : 0 })),
+      values: values.map(({ low, high, isLog, beyond }) => ({
+        ...{ low, high, group: isLog ? 1 : 0 },
+        ...(beyond && { beyond }),
+      })),
       terms,
       sums: [...sums, ...groups, ...forward],
       setBy: values.map((_, i) => Number(matching.get(`${i}`) ?? -1)),
@@ -480,8 +483,9 @@ class Writer {
   }
 
   #termOf(said: SaidAt, isLog: boolean): Terms {
-    const ids = this.#unknowns.behindRead(Object.values(said.binds));
-    const key = `${isLog ? 'ln' : 'own'} ${said.at} ${said.expr}`;
+    const reads = Object.values(said.binds);
+    const ids = this.#unknowns.behindRead(reads);
+    const key = `${isLog ? 'ln' : 'own'} ${said.at} ${said.expr} of ${reads.join()}`;
     const of = (r: Reading): Tilted => (isLog ? ln(this.#read(said, r)) : this.#read(said, r));
     return [{ term: this.#unknowns.general(key, ids, of), times: 1 }];
   }

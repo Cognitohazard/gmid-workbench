@@ -112,6 +112,27 @@ describe('the lines around an expression of one value', () => {
     expect(root.without.flat()).toEqual([undefined, undefined]);
   });
 
+  it('leave nothing aside where numbers cancel up to their rounding', () => {
+    // sqrt(x^2 + b^2) - x is above zero for each x. At a small b, the number that is left can be zero or below zero.
+    const range: Range = [1, 1.0001];
+    const x = Steps.of(range, 8);
+    for (const b of [1e-3, 1e-7, 1e-9, 1e-12]) {
+      const root = x
+        .times(x)
+        .plus(b * b)
+        .by(powerBy(0.5))!.steps;
+      const small = root.plus(x.times(-1)).times(0.5);
+      const found = small.by(powerBy(0.5))!;
+      expect(found.without, `b = ${b}`).toEqual([undefined, undefined]);
+      expect(found.steps.places).toEqual(x.places);
+      const exact = (at: number): number => b / Math.sqrt(2 * (Math.hypot(at, b) + at));
+      for (const at of [1, 1.00003, 1.0001]) {
+        expect(found.steps.range[0]).toBeLessThanOrEqual(exact(at));
+        expect(found.steps.range[1]).toBeGreaterThanOrEqual(exact(at));
+      }
+    }
+  });
+
   it('leave aside only the steps where there can be no number', () => {
     // 1 - x^2 is below zero from 1 on.
     const range: Range = [0, 2];

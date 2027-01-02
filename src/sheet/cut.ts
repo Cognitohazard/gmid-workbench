@@ -27,6 +27,8 @@ export interface OpenValue {
   /** The values of a lower group become narrow first, among those of one stage (Problem.stages). The group decides the
    *  order alone and never what is shown. */
   readonly group: number;
+  /** For a voltage of a transistor that its table limits, what it can be past the table. */
+  readonly beyond?: readonly [low: number, high: number];
 }
 
 /** One part of a sum. */
@@ -277,6 +279,14 @@ export function isSomeLeft(
 ): boolean | undefined {
   const { parts, isAll } = partsLeft(problem, { narrow, most }, 1);
   return parts.length ? true : isAll ? false : undefined;
+}
+
+/** The solution in the ranges that the steps along the slopes of the sums lead to from a place near it. Undefined where
+ *  they lead to none, which says nothing of the ranges. */
+export function solutionBeside(problem: Problem, at: Float64Array): Float64Array | undefined {
+  const cutter = new Cutter(problem);
+  const around = cutter.whole();
+  return cutter.stepsFrom(at, { boxes: [around], around, margin: 0 }).solution?.values;
 }
 
 /** Cuts the ranges of all values together, and divides none of them. It gives nothing where no solution is left. */

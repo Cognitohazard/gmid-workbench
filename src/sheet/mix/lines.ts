@@ -32,6 +32,8 @@ export const timesLine = (a: Line, by: number): Line => plusLine(numberLine(0), 
 export interface Row {
   readonly line: Line;
   readonly isEquation: boolean;
+  /** The value of the curve that the line lies beside. */
+  readonly curve?: number | undefined;
 }
 
 /** A value that is a curve of a line. */
@@ -42,6 +44,14 @@ export interface Bent {
   readonly range: Range;
   readonly value: number;
   readonly hull: Hull;
+  /** The lines around it over a part of its range, with what its value can be there. */
+  readonly over: (part: Range) => { readonly hull: Hull; readonly value: Range };
+}
+
+/** A value that several lines give together, such as a product of two that can be zero. */
+export interface Joint {
+  readonly of: (...x: readonly number[]) => number;
+  readonly value: number;
 }
 
 /** An expression of one line: the line, with what it is the same as in other places, and the expression in steps of it. */
@@ -51,10 +61,16 @@ export interface OfLine {
   readonly steps: Steps;
 }
 
+/** What was left out, with the reason. */
+export interface LeftOut {
+  readonly what: string;
+  readonly why: string;
+}
+
 /** How many steps an expression of one line has. In a step of a logarithm, a power changes little enough that what nearly
  *  cancels keeps its sign. */
 const LEAST = 16;
-const MOST = 80;
+const MOST = 400;
 const LOG_STEP = 0.25;
 
 /** How many lines touch a curve at first. The calculation adds more where its result is off the curve. */
@@ -68,10 +84,54 @@ export class Lines {
   readonly high: number[] = [];
   readonly rows: Row[] = [];
   readonly bent: Bent[] = [];
+  readonly joints: Joint[] = [];
+  /** The lines that a value follows from, where it does. */
+  readonly behind = new Map<number, readonly Line[]>();
   /** Lines that are at most zero where an expression can have no number. The rows leave that part out, so they say
    *  nothing of a design there. */
   readonly aside: Line[] = [];
   readonly #steps = new Map<string, Steps>();
+
+  /** What was left out, with the reason. */
+  readonly leftOut: LeftOut[] = [];
+  /** What is written later, and the lines that it waits for. */
+  readonly #later: (() => void)[] = [];
+  readonly #waitsFor = new Map<string, Line>();
+  /** What the lines that something waited for can be. */
+  readonly #reached = new Map<string, Range>();
+
+  #canWait: boolean;
+
+  /** With `canWait`, an expression that can have no number at some places of its line waits for writeRest. */
+  constructor(canWait = false) {
+    this.#canWait = canWait;
+  }
+
+  /** Writes something, or leaves it out where no lines can say it. Less is asked then, so a limit still holds. */
+  write(what: string, write: () => void): void {
+    try {
+      write();
+    } catch (e) {
+      if (e instanceof Waits) this.#later.push(() => this.write(what, write));
+      else if (e instanceof NotWritten) this.leftOut.push({ what, why: e.message });
+      else throw e;
+    }
+  }
+
+  /** The lines that something waits for. */
+  get waitsFor(): ReadonlyMap<string, Line> {
+    return this.#waitsFor;
+  }
+
+  /** Writes what waits, now that the ranges of its lines are known. */
+  writeRest(ranges: ReadonlyMap<string, Range>): void {
+    this.#canWait = false;
+    for (const [key, range] of ranges) {
+      this.#steps.delete(key);
+      this.#reached.set(key, range);
+    }
+    for (const write of this.#later.splice(0)) write();
+  }
 
   /** A value with its range. */
   value([low, high]: Range): Line {
@@ -98,18 +158,27 @@ export class Lines {
   }
 
   /** Says that a line is at most zero. */
-  atMost(line: Line): void {
-    this.#add(line, false);
+  atMost(line: Line, curve?: number): void {
+    this.#add(line, false, curve);
   }
 
-  #add(line: Line, isEquation: boolean): void {
+  #add(line: Line, isEquation: boolean, curve?: number): void {
     if (isNumber(line)) {
       // Two numbers that should be equal differ by their rounding.
       const isOff = isEquation ? Math.abs(line.k) > EQUAL : line.k > EQUAL;
       if (isOff) throw new Empty();
       return;
     }
-    this.rows.push({ line, isEquation });
+    this.rows.push({ line, isEquation, curve });
+  }
+
+  /** A value that follows from some lines. The caller says between which lines it lies. */
+  joint(range: Range, from: readonly Line[], of?: Joint['of']): { line: Line; value: number } {
+    const line = this.value(range);
+    const [value] = line.of.keys();
+    this.behind.set(value, from);
+    if (of) this.joints.push({ of, value });
+    return { line, value };
   }
 
   /** A curve of a line, as a line. `range` is what the line can be, where that is known to be less than its values allow. */
@@ -117,11 +186,13 @@ export class Lines {
     const curve: Curve = CURVES[name];
     const [low, high] = within(range, this.rangeOf(x));
     if (isNumber(x) || low === high) return numberLine(curve.of(low));
-    const ends = [curve.of(low), curve.of(high)];
-    if (!ends.every(Number.isFinite)) throw new NotWritten('a curve without an end');
-    const least = name === 'abs' && low < 0 && high > 0 ? 0 : Math.min(...ends);
-    const hull = hullOf(curve, [low, high], TOUCHES);
-    return this.#bent({ of: curve.of, x, range: [low, high], hull }, [least, Math.max(...ends)]);
+    const over = (part: Range): ReturnType<Bent['over']> => {
+      const ends = part.map(curve.of);
+      if (!ends.every(Number.isFinite)) throw new NotWritten('a curve without an end');
+      const least = name === 'abs' && part[0] < 0 && part[1] > 0 ? 0 : Math.min(...ends);
+      return { hull: hullOf(curve, part, TOUCHES), value: [least, Math.max(...ends)] };
+    };
+    return this.#bent({ of: curve.of, x, range: [low, high], over });
   }
 
   /** The steps of a line over what it can be. The same line has the same steps, also where it is another multiple of
@@ -137,7 +208,8 @@ export class Lines {
     if (!steps) {
       const ends = within(range, this.rangeOf(line)).map((end) => (end - line.k) / by);
       if (!ends.every(Number.isFinite)) throw new NotWritten('a value without an end');
-      const [low, high] = [Math.min(...ends), Math.max(...ends)];
+      const all: Range = [Math.min(...ends), Math.max(...ends)];
+      const [low, high] = within(all, this.#reached.get(key) ?? all);
       const count = isLog ? Math.min(Math.ceil(((high - low) * Math.abs(by)) / LOG_STEP), MOST) : 0;
       steps = Steps.of([low, high], Math.max(count, LEAST));
       this.#steps.set(key, steps);
@@ -150,17 +222,17 @@ export class Lines {
     const { places, range } = steps;
     if (range[0] === range[1]) return numberLine(range[0]);
     if (!range.every(Number.isFinite)) throw new NotWritten('a curve without an end');
-    const all = steps.hull();
+    const over = (part: Range): ReturnType<Bent['over']> => {
+      const some = steps.around(part);
+      const all = some.hull();
+      const touches = (side: 1 | -1): Straight[] => {
+        const at = (k: number): number => part[0] + ((part[1] - part[0]) * (k + 0.5)) / TOUCHES;
+        return [...new Set(Array.from({ length: TOUCHES }, (_, k) => all.touching(at(k), side)))];
+      };
+      return { hull: { ...all, below: touches(-1), above: touches(1) }, value: some.range };
+    };
     const ends: Range = [places[0], places[places.length - 1]];
-    const some = (side: 1 | -1): Straight[] => [
-      ...new Set(
-        Array.from({ length: TOUCHES }, (_, k) =>
-          all.touching(ends[0] + ((ends[1] - ends[0]) * (k + 0.5)) / TOUCHES, side),
-        ),
-      ),
-    ];
-    const hull = { ...all, below: some(-1), above: some(1) };
-    return this.#bent({ of: (at) => steps.at(at), x, range: ends, hull }, range);
+    return this.#bent({ of: (at) => steps.at(at), x, range: ends, over });
   }
 
   /** A function of an expression of one line. Where it has no number stands aside. */
@@ -170,6 +242,10 @@ export class Lines {
     const beyond = (place: number, side: 1 | -1): Line =>
       timesLine(plusLine(x, numberLine(-place)), side);
     const [upTo, from] = found.without;
+    if (this.#canWait && (upTo !== undefined || from !== undefined)) {
+      this.#waitsFor.set(key, x);
+      throw new Waits('an expression has no number at some places');
+    }
     if (upTo !== undefined) this.aside.push(beyond(upTo, 1));
     if (from !== undefined) this.aside.push(beyond(from, -1));
     const { places } = found.steps;
@@ -178,15 +254,46 @@ export class Lines {
     return { x, key, steps: found.steps };
   }
 
-  #bent(of: Omit<Bent, 'value'>, range: Range): Line {
+  #bent(of: Omit<Bent, 'value' | 'hull'>): Line {
+    const { hull, value: range } = of.over(of.range);
     const value = this.value(range);
-    const bent: Bent = { ...of, value: [...value.of.keys()][0] };
+    const bent: Bent = { ...of, hull, value: [...value.of.keys()][0] };
     this.bent.push(bent);
-    for (const line of of.hull.below) this.atMost(beside(bent, line, 1));
-    for (const line of of.hull.above) this.atMost(beside(bent, line, -1));
+    this.behind.set(bent.value, [of.x]);
+    this.#around(bent);
     return value;
   }
+
+  #around(bent: Bent): void {
+    for (const line of bent.hull.below) this.atMost(beside(bent, line, 1), bent.value);
+    for (const line of bent.hull.above) this.atMost(beside(bent, line, -1), bent.value);
+  }
+
+  /** Takes a smaller range for the line that a curve reads, and adds the lines that are closer to the curve there. */
+  narrow(at: number, part: Range): void {
+    const bent = this.bent[at];
+    const range = within(part, bent.range);
+    const { hull, value } = bent.over(range);
+    const own = within(value, [this.low[bent.value], this.high[bent.value]]);
+    [this.low[bent.value], this.high[bent.value]] = own;
+    this.bent[at] = { ...bent, range, hull };
+    this.#around(this.bent[at]);
+  }
 }
+
+/** How far apart the lines on both sides of a curve are, where they are the farthest apart. */
+export function apart({ hull: { touching }, range: [low, high] }: Bent): number {
+  const at = ({ at: y, slope, from }: Straight, x: number): number => y + slope * (x - from);
+  return Math.max(
+    ...[0.25, 0.5, 0.75].map((part) => {
+      const x = low + part * (high - low);
+      return at(touching(x, 1), x) - at(touching(x, -1), x);
+    }),
+  );
+}
+
+/** Thrown where an expression waits for the range of its line. */
+class Waits extends NotWritten {}
 
 /** Two numbers of a sheet that are equal differ by less than this, relative to numbers of about 1. */
 const EQUAL = 1e-9;

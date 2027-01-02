@@ -10,7 +10,7 @@ import { measuresOf } from './goal';
 import { linesHeld } from './held';
 import { table } from './library.fixtures';
 import type { LinedSheet } from './lines';
-import { requirementsIn } from './requirements.fixtures';
+import { requirementsIn } from './readings';
 import { designPointOf, numbersHeld, sizedDesign } from './sized';
 import type { Range } from './span';
 import type { RangePoint } from './types';

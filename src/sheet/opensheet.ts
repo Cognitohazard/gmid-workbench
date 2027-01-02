@@ -7,7 +7,7 @@ import { widthPower } from '../derive';
 import { asStated, type Circuit } from './circuit';
 import { conditionsOf, type Conditions, type NoConditions } from './conditions';
 import { linesOf } from './cut';
-import { VOLTAGES } from './devicespan';
+import { NoValue, VOLTAGES } from './devicespan';
 import type { LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import { relationsIn, type Relations } from './relations';
@@ -53,7 +53,7 @@ export function openConditions(
   const all = relationsIn(asStated(circuit.top.at as LinedSheet));
   const typed = typedRanges(all);
   const isGiven = (id: string): boolean => numberOf(id) !== undefined || opened.has(id);
-  const conditions = conditionsOf(circuit, behind(all, said, isGiven), {
+  const conditions = conditionsIn(circuit, behind(all, said, isGiven), {
     numberOf,
     isOut: () => false,
     opened: new Set(opened.keys()),
@@ -63,6 +63,15 @@ export function openConditions(
   if ('why' in conditions) return conditions;
   const free = conditions.problem.setBy.indexOf(-1, opened.size);
   return free >= 0 ? { why: `nothing gives ${conditions.names[free]}` } : conditions;
+}
+
+function conditionsIn(...of: Parameters<typeof conditionsOf>): Conditions | NoConditions {
+  try {
+    return conditionsOf(...of);
+  } catch (e) {
+    if (!(e instanceof NoValue)) throw e;
+    return { why: 'the typed values put a transistor outside its table' };
+  }
 }
 
 /** The equations behind some expressions, with the typed values `opened` open (openConditions). */

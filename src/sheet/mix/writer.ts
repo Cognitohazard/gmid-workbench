@@ -9,10 +9,10 @@ import { printExpr } from '../../expr/print';
 import { BASE_KEYS } from '../../namespace';
 import { isSignedByCgs } from '../../smallsignal/terms';
 import type { Equation, Side } from '../conditions';
-import type { Box } from '../cut';
+import type { Ranges } from '../divide';
 import { NoValue, NotWritten, VOLTAGES, type Device, type Reading } from '../devicespan';
 import type { Summand } from '../graph';
-import { factorsOf, type Poly } from '../linear';
+import { factorsOf, keyOf, type Poly } from '../linear';
 import { NoSpan, type Range, type Tilted } from '../span';
 import type { Logs, SaidAt, Unknowns } from '../unknowns';
 import {
@@ -45,16 +45,9 @@ export interface Mixed {
  *  for example at a V_DS of 0 V. */
 export type MixOf = (dev: Device, density: Range) => Mixed | undefined;
 
-/** What was left out, with the reason. */
-export interface LeftOut {
-  readonly what: string;
-  readonly why: string;
-}
-
 const ANY: Range = [-Infinity, Infinity];
 
 export class Writer {
-  readonly leftOut: LeftOut[] = [];
   readonly #known = new Map<string, Amount>();
   readonly #quantities = new Map<string, Amount>();
   readonly #mixes = new Map<string, Mixed | undefined>();
@@ -63,8 +56,10 @@ export class Writer {
   constructor(
     readonly lines: Lines,
     readonly unknowns: Unknowns,
-    { low, high }: Pick<Box, 'low' | 'high'>,
+    { low, high }: Ranges,
     readonly mixOf: MixOf,
+    /** Whether the lines hold for the tables with their error, and past the ends of them. */
+    readonly isProof = false,
   ) {
     // An expression can read what no condition reads.
     this.#reading = { ...unknowns.reading(low, high), isBeside: true };
@@ -72,16 +67,13 @@ export class Writer {
 
   /** Writes each condition. */
   equations(all: readonly Equation[]): void {
-    all.forEach((equation, i) => this.#orLeftOut(`equation ${i}`, () => this.#equation(equation)));
+    all.forEach((equation, i) => this.lines.write(`equation ${i}`, () => this.#equation(equation)));
   }
 
-  #orLeftOut(what: string, write: () => void): void {
-    try {
-      write();
-    } catch (e) {
-      if (!(e instanceof NotWritten)) throw e;
-      this.leftOut.push({ what, why: e.message });
-    }
+  /** Forgets each quantity that is an expression of one line, because more is known of the line now. */
+  forget(): void {
+    for (const all of [this.#known, this.#quantities])
+      for (const [id, { known }] of all) if (known.of) all.delete(id);
   }
 
   #equation(equation: Equation): void {
@@ -97,7 +89,7 @@ export class Writer {
       );
     } else if ('dev' in equation)
       this.#equal([this.quantity(equation.dev, equation.quantity)], this.#monomials(equation.is));
-    else if ('sum' in equation) this.#equal(this.#monomials(equation.sum), []);
+    else if ('sum' in equation) this.#equal(this.#products(equation.sum), []);
     else {
       const [left, right] = equation.sides.map((side) => this.#side(side));
       this.#equal([left], [right]);
@@ -141,7 +133,26 @@ export class Writer {
 
   /** A sum of products of unknowns. */
   form(form: Poly): Amount {
-    return this.#sum(this.#monomials(form));
+    return this.#sum(this.#products(form));
+  }
+  /** The parts of a sum of products. What one unknown multiplies together is one part, so that the unknown counts one
+   *  time. An example is a current that two transistors share by a ratio. */
+  #products(form: Poly): Amount[] {
+    const counts = new Map<string, number>();
+    for (const m of form.keys())
+      for (const id of new Set(m === '' ? [] : factorsOf(m)))
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+    const [id, most] = [...counts].reduce((a, b) => (b[1] > a[1] ? b : a), ['', 1]);
+    if (most < 2) return this.#monomials(form);
+    const [own, others]: [Map<string, number>, Map<string, number>] = [new Map(), new Map()];
+    for (const [m, times] of form) {
+      const all = m === '' ? [] : factorsOf(m);
+      const at = all.indexOf(id);
+      if (at < 0) others.set(m, times);
+      else own.set(keyOf(all.filter((_, i) => i !== at)), times);
+    }
+    const shared = productOf(this.lines, this.unknown(id), this.#sum(this.#products(own)));
+    return [shared, ...this.#products(others)];
   }
   #monomials(form: Poly): Amount[] {
     return [...form].map(([m, times]) =>
@@ -181,13 +192,19 @@ export class Writer {
     const { lines, unknowns } = this;
     const by = unknowns.standsFor(id);
     if ('number' in by) return numberOf(lines, by.number);
-    const range = this.#rangeOf((r) => unknowns.read(id, r));
+    const read = (r: Reading): Tilted => unknowns.read(id, r);
     if ('place' in by) {
+      const range = this.#rangeOf(read);
       if (!by.isLog) return new Amount(lines, { range, own: lines.value(range) });
       const ln = lines.value(unknowns.ln(id, this.#reading).value);
       return new Amount(lines, { range, ln });
     }
-    return this.#from(id, by).inside(range);
+    return this.#from(id, by).inside(this.#rangeAsRead(read));
+  }
+
+  /** What the tables as they are leave a quantity. This says nothing in a proof, because its lines take in more. */
+  #rangeAsRead(read: (r: Reading) => Tilted): Range {
+    return this.isProof ? ANY : this.#rangeOf(read);
   }
 
   #from(
@@ -229,12 +246,26 @@ export class Writer {
   #mixed(dev: Device): Mixed | undefined {
     if (!this.#mixes.has(dev.path)) {
       const isMixed = !dev.either && dev.volts.some((form) => form.size > (form.has('') ? 1 : 0));
-      const range = isMixed
-        ? this.#rangeOf((r) => this.unknowns.spans.lnCurrent(dev, r))
-        : undefined;
+      const range = isMixed ? this.#densityOver(dev) : undefined;
       this.#mixes.set(dev.path, range && range[1] > -Infinity ? this.mixOf(dev, range) : undefined);
     }
     return this.#mixes.get(dev.path);
+  }
+
+  /** The range of ln(I/W) of a transistor inside its table. */
+  #densityOver(dev: Device): Range {
+    const { spans } = this.unknowns;
+    const read = (r: Reading): Tilted => spans.lnCurrent(dev, r);
+    if (!this.isProof) return this.#rangeOf(read);
+    const error = dev.at.errorOver('id', dev.at.whereKnown(spans.volts(dev, this.#reading)));
+    try {
+      const [low, high] = this.#rangeOf(read);
+      return error === undefined ? ANY : [low - error, high + error];
+    } catch (e) {
+      // It can still be past an end of its table.
+      if (e instanceof Empty) return ANY;
+      throw e;
+    }
   }
 
   /** The logarithm of the current of a transistor for each metre of its width. */
@@ -247,12 +278,23 @@ export class Writer {
     const key = `${dev.path}${name} for a width`;
     let at = this.#quantities.get(key);
     if (!at) {
-      const all = this.#rangeOf((r) => this.unknowns.spans.atTableWidth(dev, name, r));
+      const all = this.#atTableWidth(dev, name);
       const by = 1 / dev.W0 ** (widthPower(name) ?? 0);
       const range: Range = [all[0] * by, all[1] * by];
       this.#quantities.set(key, (at = anyIn(this.lines, range, `${dev.path}${name} has no end`)));
     }
     return at;
+  }
+
+  #atTableWidth(dev: Device, name: string): Range {
+    const { spans } = this.unknowns;
+    const read = (r: Reading): Tilted => spans.atTableWidth(dev, name, r);
+    if (!this.isProof) return this.#rangeOf(read);
+    const isColumn = !dev.either && dev.table.grid.quantities.has(name);
+    const error = isColumn ? dev.at.errorOver(name, spans.volts(dev, this.#reading)) : undefined;
+    if (error === undefined) return ANY;
+    const [low, high] = this.#rangeOf(read);
+    return [low * Math.exp(-error), high * Math.exp(error)];
   }
 
   /** The current of a transistor as the other relations give it, or as its table does. */
@@ -286,7 +328,7 @@ export class Writer {
     const id = `d:${path}${name}`;
     if (VOLTAGES.has(name) || name === 'W' || name === 'L') return this.unknown(id);
     const mixed = this.#mixed(dev);
-    const range = this.#rangeOf((r) => unknowns.spans.quantity(dev, name, r));
+    const range = this.#rangeAsRead((r) => unknowns.spans.quantity(dev, name, r));
     const known = (of: Amount): Amount => of.inside(range);
     const withWidth = (of: Amount, power: number): Amount =>
       power ? productOf(lines, of, powerOf(lines, this.unknown(`d:${path}W`), power)) : of;

@@ -507,7 +507,9 @@ export class Unknowns {
       : kind === 'node'
         ? this.#withFollowers(id, own)
         : own;
-    const at = this.values.push({ low, high, group: 0, isLog }) - 1;
+    const [least, most] = (!range && this.known.opened && this.#inTable(id, true)) || own;
+    const beyond = least < own[0] || most > own[1] ? { beyond: [least, most] as const } : {};
+    const at = this.values.push({ low, high, group: 0, isLog, ...beyond }) - 1;
     this.places.set(id, at);
     return at;
   }
@@ -535,13 +537,13 @@ export class Unknowns {
 
   /** The voltages of a transistor that its table holds. Where a transistor can be outside its table, they go on to what
    *  the sources of the circuit can give. */
-  #inTable(id: string): Range | undefined {
+  #inTable(id: string, hasOutside = !!this.known.proof?.hasOutside): Range | undefined {
     const { kind, path, name } = partsOf(id);
     const table = kind === 'device' ? this.circuit.levels.get(path)?.table : undefined;
     const values = table?.grid.axes.find((a) => a.name === name)?.values;
     if (!values?.length) return undefined;
     const [low, high] = [Math.min(...values), Math.max(...values)];
-    if (!this.known.proof?.hasOutside) return [low, high];
+    if (!hasOutside) return [low, high];
     const [least, most] = this.known.nodeRange(name === 'vgs' && this.#isOnGates(path));
     const [lowest, highest] = this.known.nodeRange(false);
     return [Math.min(low, least - highest), Math.max(high, most - lowest)];

@@ -349,7 +349,8 @@ function difference(lines: Lines, a: Amount, b: Amount): Amount | undefined {
   const [large, small] = sign > 0 ? [a, b] : [b, a];
   // The larger one is the smaller one and the difference together.
   const size = (sign > 0 ? range : [-range[1], -range[0]]) as Range;
-  const off = new Amount(lines, { range: size, ln: lines.value(rangeOfLn(size)) });
+  const { line: ln } = lines.joint(rangeOfLn(size), [large.ln(), small.ln()]);
+  const off = new Amount(lines, { range: size, ln });
   lines.equal(plusLine(sumOfPositive(lines, [small, off]).ln(), large.ln(), -1));
   return off.times(sign);
 }
@@ -372,7 +373,8 @@ export function productOf(lines: Lines, a: Amount, b: Amount): Amount {
   const size = sizes[0] * sizes[1];
   const [x, y] = [a, b].map((of, i) => timesLine(of.own(), 1 / sizes[i]));
   const [[x0, x1], [y0, y1]] = [a, b].map(({ range: r }, i) => r.map((end) => end / sizes[i]));
-  const out = lines.value([range[0] / size, range[1] / size]);
+  const ends: Range = [range[0] / size, range[1] / size];
+  const { line: out, value } = lines.joint(ends, [x, y], (p, q) => p * q);
   const plane = (p: number, q: number): Line =>
     plusLine(plusLine(timesLine(x, q), y, p), numberLine(-p * q));
   for (const [p, q, side] of [
@@ -381,7 +383,10 @@ export function productOf(lines: Lines, a: Amount, b: Amount): Amount {
     [x0, y1, -1],
     [x1, y0, -1],
   ])
-    lines.atMost(plusLine(timesLine(plusLine(plane(p, q), out, -1), side), numberLine(-LITTLE)));
+    lines.atMost(
+      plusLine(timesLine(plusLine(plane(p, q), out, -1), side), numberLine(-LITTLE)),
+      value,
+    );
   return new Amount(lines, { range, own: timesLine(out, size) });
 }
 
@@ -444,8 +449,9 @@ export function mostOf(lines: Lines, all: readonly Amount[], way: 1 | -1): Amoun
   const parts = can.map((a) => (isLn ? a.ln() : a.own()));
   const ends: Range = isLn ? rangeOfLn([least, most]) : [least, most];
   const size = isLn ? 1 : Math.max(...ends.map(Math.abs));
-  const out = lines.value([ends[0] / size, ends[1] / size]);
-  for (const part of parts) lines.atMost(plusLine(timesLine(part, 1 / size), out, -1));
+  const own = parts.map((part) => timesLine(part, 1 / size));
+  const { line: out, value } = lines.joint([ends[0] / size, ends[1] / size], own, Math.max);
+  for (const part of own) lines.atMost(plusLine(part, out, -1), value);
   // It is not above the largest lower end by more than all of them together are above it.
   const over = parts
     .map((part) => {
@@ -453,7 +459,7 @@ export function mostOf(lines: Lines, all: readonly Amount[], way: 1 | -1): Amoun
       return plusLine(part, numberLine(-Math.min(low, ends[0])));
     })
     .reduce((a, b) => plusLine(a, b), numberLine(ends[0]));
-  lines.atMost(plusLine(out, timesLine(over, 1 / size), -1));
+  lines.atMost(plusLine(out, timesLine(over, 1 / size), -1), value);
   const line = timesLine(out, size);
   return new Amount(lines, {
     range: [least, most],

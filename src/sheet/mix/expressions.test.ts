@@ -148,7 +148,7 @@ it.each<[string, string, Range, number]>([
     const writer = new Writer(lines, unknowns, NOWHERE, () => undefined);
     const said = (expr: string) => ({ said: { expr, at: '', binds: { x: 'p:x' } } });
     writer.equations([{ sides: [said(left), said(right)] } as unknown as Equation]);
-    expect(writer.leftOut).toEqual([]);
+    expect(lines.leftOut).toEqual([]);
     const line = isLog ? writer.unknown('p:x').ln() : writer.unknown('p:x').own();
     const [value] = line.of.keys();
     const isLeft = (y: number): boolean =>

@@ -23,7 +23,14 @@ import { namesAt } from './laws';
 import { isLine, type FoundInput, type LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import { endMissed } from './ranges';
-import { requirementsAt, type CheckedRequirement, type KnownAt, type Side } from './requirements';
+import {
+  requirementsAt,
+  requirementsOf,
+  type CheckedRequirement,
+  type KnownAt,
+  type Requirement,
+  type Side,
+} from './requirements';
 import { evalBound, evalScalar, NO_WARN, sheetScope } from './scalar';
 import type { Settings } from './settings';
 import { loadOn, type SourceNodes } from './sources';
@@ -159,6 +166,16 @@ function knownIn(pass: Pass): KnownAt {
     isOff: (path) => !!placedAt(pass, path).report?.off,
   };
 }
+
+/** Everything that a calculation has to meet. At another condition, the accepted values of the choices say nothing. */
+export const requirementsIn = (pass: Pass): Requirement[] => {
+  const { circuit } = pass.of;
+  const { at } = circuit.top;
+  const isHeld = !isLine(at) && !!at.sized;
+  return requirementsOf(circuit, knownIn(pass), (level) =>
+    isHeld ? [] : openChoices(pass, level),
+  );
+};
 
 /** An unknown that a side of the engine reads. A quantity of a transistor comes from its sizing. */
 function unknownIn(pass: Pass, id: string): number | undefined {
