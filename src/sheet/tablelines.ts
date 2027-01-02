@@ -184,6 +184,19 @@ export class LengthTable {
     return [...(has('vds') ? [D.inTable(i)] : []), ...(has('vsb') ? [B.inTable(j)] : [])];
   }
 
+  /** Whether the table has a column, or V_GS itself. */
+  hasColumn(name: string): boolean {
+    return name === 'vgs' || this.#table.grid.quantities.has(name);
+  }
+
+  /** A column from the lowest V_GS to the highest one, at one place of V_DS and V_SB in the finer table. It is not
+   *  kept. */
+  alongGate(name: string, i: number, j: number): Float64Array {
+    const [, , G] = this.axes;
+    const row = this.#linesOf(name).part(this.#places(i, j), 0, G.values.length);
+    return G.inTable(0) === 0 ? row : row.reverse();
+  }
+
   #row(name: string, i: number, j: number, r: number): Float64Array {
     const [, B, G] = this.axes;
     const n = G.values.length;
