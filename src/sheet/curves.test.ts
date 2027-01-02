@@ -8,11 +8,12 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { groupDevices, sweepAtCondition } from '../corners';
 import { choiceMap } from '../find';
 import { namedResults, runSheet, sweepSheet, withParams } from './index';
-import { gapGroups, lineText, sampleReason, stopClause } from './describe';
+import { gapReason, lineText, sampleReason, withheldClause } from './describe';
 import { noValueOn } from './items';
 import { sheet, table } from './library.fixtures';
 import { readSheet, type FileSheet } from './file';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import { cutTable } from './tables.fixtures';
 import type { LinedSheet } from './lines';
 import { withEnds, type SheetSweep } from './types';
 
@@ -151,8 +152,9 @@ describe('the named results a sweep follows', () => {
         if (c.y[i] !== null) return expect(c.on[i], `${c.name} at ${x}`).toBeNull();
         // A value a block provides joins at the first sample that holds it, and the samples
         // before it name their item too.
-        const [why] = gapGroups([{ on: c.on[i] }]);
-        expect(lineText(why.clause), `${c.name} at ${x}`).toBe('no value was found for V(tail)');
+        expect(lineText(withheldClause(c.on[i]!)), `${c.name} at ${x}`).toBe(
+          'no value was found for V(tail)',
+        );
       });
     const gapsOf = (name: string) => at(name).y.map((y) => y === null);
     expect(gapsOf('V(vinn)')).toEqual(gapsOf('V(tail)'));
@@ -164,9 +166,7 @@ describe('the named results a sweep follows', () => {
     const late = sweepSheet(low, 'CM_dc', table, 3);
     const id = late.values.find((c) => c.name === 'tail__id')!;
     expect(id.y.map((y) => y === null)).toEqual([true, false, false]);
-    expect(lineText(gapGroups([{ on: id.on[0] }])[0].clause)).toBe(
-      'no value was found for V(tail)',
-    );
+    expect(lineText(withheldClause(id.on[0]!))).toBe('no value was found for V(tail)');
   });
 
   it('are all gaps on a held sweep at a condition nothing was evaluated at', () => {
@@ -214,7 +214,7 @@ describe('a corner sweep names why a sample has no design', () => {
     expect(past.length).toBeGreaterThan(0);
     for (const i of past) {
       expect(sw.stops[i]?.unsized).toBe(true);
-      expect(lineText(stopClause(sw.stops[i]!)!)).toBe('transistor M1 is outside its table');
+      expect(lineText(sampleReason(sw, i).reason!)).toBe('Transistor M1 is outside its table.');
     }
     expect(sw.stops.slice(0, past[0]).every((s) => s === null)).toBe(true);
   });
@@ -225,7 +225,7 @@ describe('a corner sweep names why a sample has no design', () => {
     const sw = sweep(doc);
     sw.stops.forEach((s, i) => {
       expect(s?.unsized).toBeUndefined();
-      expect(lineText(stopClause(s!)!)).toBe(lineText(stopClause(plain.stops[i]!)!));
+      expect(lineText(sampleReason(sw, i).reason!)).toBe(lineText(sampleReason(plain, i).reason!));
     });
   });
 });
@@ -282,12 +282,12 @@ it('a sweep says that a found length comes in steps where no stored one gives an
       ),
     );
   // The gm/gds at 0.5 µm and a gm/ID of 12 per volt.
-  const { stops, x } = sweepSheet(doc({ required: { 'M1.gm_gds': 37.2 } }), 'gm_id', dev, 3);
-  expect(x).toEqual([6, 12, 18]);
-  expect(stops.map((s) => s && lineText(stopClause(s)!))).toEqual([
-    "a found L comes in steps, so M1.gm_gds can't be exactly 37.2",
-    null,
-    "a found L comes in steps, so M1.gm_gds can't be exactly 37.2",
+  const s = sweepSheet(doc({ required: { 'M1.gm_gds': 37.2 } }), 'gm_id', dev, 3);
+  expect(s.x).toEqual([6, 12, 18]);
+  expect(s.x.map((_, i) => lineText(sampleReason(s, i).reason ?? []))).toEqual([
+    'No length in the table gives M1.gm_gds its exact target.',
+    '',
+    'No length in the table gives M1.gm_gds its exact target.',
   ]);
 });
 
@@ -447,5 +447,82 @@ describe('the short reason of a sample', () => {
       'non-compliant: M1 is out of saturation at every V(x) that gives M1.gds the value that it needs.',
     ]);
     expect(plain(lineText(sampleReason(s, 0).lines[0]))).toContain('M1.gds = 10 nS');
+  });
+
+  describe('of a gap in the curve of a result', () => {
+    /** The reason at each sample where `name` has no value, and nothing where it has one. */
+    const gapsOf = (s: SheetSweep, name: string) => reasonsOf(s, name).map((r) => r && r.text);
+    const reasonsOf = (s: SheetSweep, name: string) => {
+      const curve = s.values.find((c) => c.name === name)!;
+      return curve.on.map((on, i) => {
+        if (!on) return null;
+        const { clause, isProved } = gapReason(s, i, on);
+        return { text: plain(lineText(clause)), isProved };
+      });
+    };
+
+    it('is the proof of its row, also where a requirement fails with a number', () => {
+      // A line of the margin chart shows that the input misses its own requirement, so the chart has no mark there.
+      const ota = sheet('otas/five-transistor-ota.json');
+      const least = { id: 'least', kind: 'spec', lhs: 'CM_dc', op: '>=', rhs: '0.6' } as const;
+      const doc = { ...ota, checks: [...ota.checks, least] };
+      const s = sweepSheet(doc, 'CM_dc', table, 2, undefined, { ends: { min: 0.45, max: 0.5 } });
+      const [reason] = gapsOf(s, 'Av');
+      expect(reason).toMatch(/^tail is out of saturation at every V\(tail\) that balances /);
+      expect(told(s)[0]).toBe(`non-compliant: ${reason}.`);
+    });
+
+    it('says only that no value was found where the verdict rests on something else', () => {
+      const most = { id: 'most', kind: 'spec', lhs: 'VG', op: '<=', rhs: '1' } as const;
+      const doc = { ...follower, checks: [...follower.checks, most] };
+      // At 1.1 V the bulk of M1 is outside the table.
+      const s = sweepSheet(doc, 'VG', dev, 2, undefined, { ends: { min: 0.9, max: 1.1 } });
+      expect(told(s)).toEqual(['compliant', 'non-compliant: most fails.']);
+      expect(reasonsOf(s, 'gain')).toEqual([
+        null,
+        { text: 'no value was found for V(x)', isProved: false },
+      ]);
+    });
+
+    it('claims no proof of the full circuit where only the simplified one is proved', () => {
+      const ota = sheet('otas/five-transistor-ota.json');
+      const doc: LinedSheet = { ...ota, simplifications: ['no-channel-length-modulation'] };
+      // The full circuit needs a larger V_DS than this table has.
+      const short = cutTable(table, 'vds', (v) => v < 1.01);
+      const s = sweepSheet(doc, 'CM_dc', short, 2, undefined, { ends: { min: 0.33, max: 0.34 } });
+      const [gap] = reasonsOf(s, 'Av');
+      expect(gap?.text).toMatch(/^with drain effects ignored, /);
+      expect(gap?.isProved).toBe(false);
+    });
+
+    it('claims no proof where the miss is smaller than the error of the table', () => {
+      // No table has the length 0.6 µm, so a read there has an error. V(x) is 0 V at the lowest gate voltage.
+      const at = (VG: number): LinedSheet =>
+        linesOfFile({
+          formatVersion: 3,
+          title: 'follower',
+          params: [
+            { name: 'VG', owner: 'spec', value: VG, unit: 'V' },
+            { name: 'IB', owner: 'spec', value: 10e-6, unit: 'A' },
+          ],
+          ports: ['vdd', 'g'],
+          imposed: { vdd: 1.2, g: 'VG' },
+          transistors: [
+            { name: 'M1', type: 'n', d: 'vdd', g: 'g', s: 'x', b: 'gnd', L: 0.6e-6, gm_id: 10 },
+          ],
+          elements: [{ name: 'IB', kind: 'I', between: ['x', 'gnd'], value: 'IB' }],
+        });
+      const vgs = runSheet(below, ekv).values['V(x)'];
+      const s = sweepSheet(at(0.9), 'VG', ekv, 3, undefined, {
+        ends: { min: vgs - 0.11, max: vgs + 0.09 },
+      });
+      const gaps = gapsOf(s, 'V(x)');
+      expect(s.verdicts.map((v, i) => `${v}: ${gaps[i]}`)).toEqual([
+        'no-operating-point: no V(x) gives M1 the V_GS that it needs with at least 0 V across IB',
+        'borderline: no value was found for V(x), but the error of the table allows one',
+        'compliant: null',
+      ]);
+      expect(reasonsOf(s, 'V(x)').map((r) => r?.isProved)).toEqual([true, false, undefined]);
+    });
   });
 });

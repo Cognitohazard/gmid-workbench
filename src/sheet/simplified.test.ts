@@ -13,7 +13,7 @@ import {
   simplifiedText,
   standardProblems,
   verdictReason,
-  stopClause,
+  sampleReason,
   stopOf,
   withParams,
   type SheetResult,
@@ -80,9 +80,11 @@ describe('a full circuit with no solution found beside a simplified one that is 
       'With them, the tool found no design and no proof.',
     ]);
     for (const l of lines) expect(standardProblems(l), lineText(l)).toEqual([]);
-    // A sweep names the reason in one clause.
-    const clause = stopClause(stopOf(r.verdict)!)!;
-    expect(lineText(clause)).toBe('with drain effects ignored, no value was found for V(sp)');
+    // A sweep names the reason in one sentence.
+    const { reason } = sampleReason({ checks: [], failed: [], stops: [stopOf(r.verdict)!] }, 0);
+    expect(lineText(reason!)).toBe(
+      'With drain effects ignored, no V(sp) gives in the V_GS that it needs.',
+    );
     // The search of the full circuit keeps its own cause, which is no proof.
     const apart = (x: SheetResult): string =>
       fullOf({ ...x, verdict: undefined, designPoint: undefined });
