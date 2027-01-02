@@ -246,7 +246,7 @@ about the full circuit. See
 
 ## Goal
 
-The goal decides between several designs of one sheet that meet every target. By default, it is the
+The goal decides between several designs of one sheet that are compliant at every checked point. By default, it is the
 smallest supply current times gate area. The file writes `goal`, and `"none"` switches it off. See
 [Several values that meet a target](sheet-format.md#several-values-that-meet-a-target).
 

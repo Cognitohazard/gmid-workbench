@@ -9,7 +9,8 @@
 // The sizes stay, so the question is whether these widths pass in a simulator. A design whose verdict cannot
 // change costs nothing. Pure; zero DOM.
 
-import type { HeldDesign } from './held';
+import type { ComparedAsked } from './eval';
+import { holdDesign, type HeldDesign } from './held';
 import { endVerdict, listedReports, runVerdict } from './items';
 import type { LinedSheet } from './lines';
 import { mostApartFirst } from './severalpoints';
@@ -21,6 +22,7 @@ import {
   isWithinTableError,
   pointerTo,
   withHeld,
+  type DesignVerdict,
   type Item,
   type SeveralPointsData,
 } from './states';
@@ -45,6 +47,23 @@ export function errorsOfDesign(hold: () => HeldDesign): ErrorsOfPoint {
   let design: HeldDesign | undefined;
   return (point) => errorsAt((design ??= hold()), point, { ofMisses: true });
 }
+
+/** A run of a sheet that was sized here, or that holds typed sizes, compared with the error of the tables. */
+export function comparedRun({
+  doc,
+  table,
+  resolveDevice = () => undefined,
+  res,
+  settings,
+  isHeld,
+}: ComparedAsked): SheetResult {
+  const hold = (): HeldDesign => holdDesign(doc, res, table, resolveDevice, settings);
+  return comparedWithTable(doc, res, isHeld, errorsOfDesign(hold));
+}
+
+/** The verdict that this gives the run. */
+export const comparedVerdict = (asked: ComparedAsked): DesignVerdict | undefined =>
+  comparedRun(asked).verdict?.verdict;
 
 /**
  * A result with each miss that decides a verdict compared with its error, and with the verdicts that this

@@ -4,6 +4,7 @@
 
 import type { DeviceTable } from '../types';
 import { besideOf } from './beside';
+import { comparedVerdict } from './borderline';
 import type { Pass, Trial } from './calculate';
 import type { DeviceResolver } from './circuit';
 import { solveSheet, whyUnmeasured } from './eval';
@@ -86,7 +87,7 @@ export function pointReader(
   ) => {
     if (!held) return undefined;
     const { res, solution } = solveSheet(held, table, resolveDevice, {
-      ...{ cornerCheck: true, settings },
+      ...{ cornerCheck: true, settings, compared: comparedVerdict },
       ...(near ? { near } : {}),
     });
     if (whyUnmeasured(res) !== undefined) return undefined;

@@ -140,10 +140,13 @@ describe('a value beside numbers of its own size', () => {
     expect(res.values.Cc / 0.44e-12).toBeCloseTo(1 / (1 - 0.022), 6);
   });
 
-  it('is found from a share of the gate capacitance', () => {
+  it.each([
+    ['in a typed range', from('g', 5, 20)],
+    ['without a typed range', find('g')],
+  ])('is found from a share of the gate capacitance %s', (_, g) => {
     const M1 = { name: 'M1', type: 'n', L: 5e-7, gm_id: 'g', id: 1e-5, vds: 0.5, vsb: 0 };
     const share = { name: 'k', expr: 'M1.cgg/(M1.cgg + 1e-14)' };
-    const params = [from('g', 5, 20)];
+    const params = [g];
     const res = run(
       linesOf(budget({ params, transistors: [M1], equations: [share], required: { k: 0.6 } })),
     );

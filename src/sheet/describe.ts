@@ -50,6 +50,7 @@ import {
   childPath,
   devicesIn,
   splitProvide,
+  tellsApart,
   type CheckOp,
   type AgainstPath,
   type CurrentPath,
@@ -108,6 +109,7 @@ import type {
   Cause,
   CauseName,
   DesignVerdict,
+  NotAllDesignsData,
   DidNotSettleData,
   NoPointData,
   NearPoint,
@@ -351,6 +353,7 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'none-in-range': 'no solution in the stated range',
   'no-point': 'no solution found',
   'several-points': 'several operating points',
+  'not-all-designs': 'not every design was calculated',
   'did-not-settle': 'did not settle',
   limit: 'did not settle',
   'outside-range': 'outside its range',
@@ -834,11 +837,9 @@ export function otherTransistorLines(
   if (whole.length) {
     const isPair = whole.length === 1 && !hasMore;
     const { count, used } = usedOf(whole.length + 1, { hasGoal, hasMore });
-    // The gm/ID tells them apart, except where it is what they have in common.
-    const by = 'gm_id' in stated || ('gm' in stated && 'id' in stated) ? 'vgs' : 'gm_id';
     return [
       t`${count} have ${have}. ${used}`,
-      t`Type a range for ${nm(by)} to take ${isPair ? 'the other one' : 'another one'}.`,
+      t`Type a range for ${nm(tellsApart(stated))} to take ${isPair ? 'the other one' : 'another one'}.`,
     ];
   }
   const [first] = values;
@@ -848,32 +849,59 @@ export function otherTransistorLines(
 
 /** What does not hold at another value of a choice (OtherValue.breaks). */
 function missText(b: NonNullable<OtherValue['breaks']>): Line {
+  const place = b.place && t`at ${b.place.name}`;
+  const there = place ?? t`there`;
   switch (b.kind) {
     case 'region':
-      return t`${nm(b.device)} is not in ${b.region === 'triode' ? 'the triode region' : 'saturation'} there`;
+      return t`${nm(b.device)} is not in ${b.region === 'triode' ? 'the triode region' : 'saturation'} ${there}`;
     case 'source':
-      return t`${lowerFirst(sourceName(b.source))} would need less than 0 V across it there`;
+      return t`${lowerFirst(sourceName(b.source))} would need less than 0 V across it ${there}`;
     case 'range':
-      return t`${nm(b.param)} is ${quantityText(b.value, b.unit)} there, and its range ${b.end === 'min' ? 'starts' : 'ends'} at ${quantityText(b.limit, b.unit)}`;
+      return t`${nm(b.param)} is ${quantityText(b.value, b.unit)} ${there}, and its range ${b.end === 'min' ? 'starts' : 'ends'} at ${quantityText(b.limit, b.unit)}`;
     case 'requirement': {
       const { text, lhs, rhs, unit, minWidth, transistor } = b.data;
       if (minWidth || transistor !== undefined || !isNameOfValue(text.lhs))
-        return t`${itemName(b.at)} fails there`;
-      return t`${nm(childPath(b.at.path.join(PATH_SEP), text.lhs))} is ${quantityText(lhs, unit)} there, and its limit is ${quantityText(rhs, unit)}`;
+        return t`${itemName(b.at)} fails ${there}`;
+      return t`${nm(childPath(b.at.path.join(PATH_SEP), text.lhs))} is ${quantityText(lhs, unit)} ${there}, and its limit is ${quantityText(rhs, unit)}`;
     }
     case 'no-number': {
-      if (b.isOutside) return t`${nm(pathOfItem(b.at))} is outside its table there`;
+      if (b.isOutside) return t`${nm(pathOfItem(b.at))} is outside its table ${there}`;
       const what = itemName(b.at);
       return b.at.kind === 'search'
-        ? t`the tool finds no ${what} there`
-        : t`${what} has no number there`;
+        ? t`the tool finds no ${what} ${there}`
+        : t`${what} has no number ${there}`;
     }
     case 'several-points':
-      return t`the circuit has several operating points there`;
+      return t`the circuit has several operating points ${there}`;
     case 'left':
-      return t`the circuit leaves this operating point by itself`;
+      return t`the circuit leaves this operating point by itself${place ? t` ${place}` : ''}`;
   }
 }
+
+/** That more designs fit than were calculated, and that each of these misses something. */
+const notAllDesignsText = ({ tried }: NotAllDesignsData): Worded => {
+  const isOne = tried === 1;
+  const misses = isOne ? 'and it misses' : 'each one misses';
+  return {
+    line: isOne
+      ? t`More than one design fits the typed values. One was calculated, ${misses}.`
+      : t`More than ${String(tried)} designs fit the typed values. ${String(tried)} were calculated, and ${misses}.`,
+    fields: [
+      { name: t`designs that fit`, value: t`more than ${String(tried)}` },
+      { name: t`calculated`, value: t`${String(tried)}, ${misses}` },
+    ],
+  };
+};
+
+/** The transistor whose range chooses one of several designs that fit. */
+const chooseDesignFix = ({ choose }: NotAllDesignsData): Worded | undefined =>
+  choose &&
+  stepsFix([
+    {
+      name: t`choose one with a range for`,
+      value: [nm(childPath(choose.device, choose.by), transistorRef(choose.device))],
+    },
+  ]);
 
 /** That a choice or an input is found outside its limit: its values, and what gives them. */
 function outsideRangeText(d: OutsideRangeData, ref?: ItemRef): Line[] {
@@ -2492,6 +2520,7 @@ const stopAt = (at: UnevaluableAt): UnevaluablePoint['failed'][number] | undefin
  *  value leaves in their region, or why the values of a search cannot be calculated, "the table of M1 holds only
  *  V_SB = 0 V". */
 function becauseOf(c: Cause, ref?: ItemRef): Worded | undefined {
+  if (c.kind === 'not-all-designs') return notAllDesignsText(c.data);
   if (c.kind === 'impossible' && c.data.why === 'negative') return contradictionText(c.data, ref);
   if (isNotFound(c)) {
     const inRegions = inRegionsOf(c.data);
@@ -4566,6 +4595,8 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
       return noPointText(c.data);
     case 'several-points':
       return severalPointsText(c.data);
+    case 'not-all-designs':
+      return [notAllDesignsText(c.data).line];
     case 'did-not-settle':
       return didNotSettleText(c.data, ref);
     case 'limit':
@@ -4633,6 +4664,8 @@ function changeOf(c: Cause, ref?: ItemRef): Line | Worded | undefined {
     }
     case 'several-points':
       return chooseFix(c.data, unknownName(c.data.members[0]));
+    case 'not-all-designs':
+      return chooseDesignFix(c.data);
     case 'not-supported':
       return undefined;
     case 'outside-range':
@@ -5056,6 +5089,8 @@ export function withheldClause(r: WithheldOn): Line {
       return t`the tool found no solution for ${n}`;
     case 'several-points':
       return t`${n} has several solutions`;
+    case 'not-all-designs':
+      return t`not every design was calculated`;
     case 'did-not-settle':
       return t`${n} did not settle`;
     case 'limit':
@@ -5549,17 +5584,20 @@ export type VerdictFinding = Pick<
 
 /** The findings that a verdict rests on and that have values, as a line or in a list behind them, with the one that the
  *  others follow from first. A requirement is not among them, because it has a row of its own. Several searches
- *  that stop at one transistor are one finding about it. */
+ *  that stop at one transistor are one finding about it. That not every design was calculated is one finding too. */
 export const findingsOf = (v: Verdict, items?: readonly Item[]): VerdictFinding[] => {
   const told = new Set<string>();
   return rootsFirst(v.failed).flatMap(({ kind, path, name, cause, end }): VerdictFinding[] => {
     // The voltage across a current source has no row of its own.
     const isOfSource = cause.kind === 'fails' && cause.data.currentSource;
-    if (kind === 'requirement' && !isOfSource) return [];
+    const isOfDesigns = cause.kind === 'not-all-designs';
+    if (kind === 'requirement' && !isOfSource && !isOfDesigns) return [];
     const at = { kind, path, name, cause };
     const text = describe(failedItem(at), [], { end, list: items });
     if (!text.why && !text.because) return [];
-    const row = text.brief?.row && `${text.brief.row.device} ${lineText(briefLine(text.brief))}`;
+    const row = isOfDesigns
+      ? cause.kind
+      : text.brief?.row && `${text.brief.row.device} ${lineText(briefLine(text.brief))}`;
     if (row !== undefined && told.has(row)) return [];
     if (row !== undefined) told.add(row);
     return [{ ...at, ...(end === undefined ? {} : { end }), text }];

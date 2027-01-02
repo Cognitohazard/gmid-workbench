@@ -892,6 +892,16 @@ export interface OutsideValue {
   readonly unit?: string;
 }
 
+/** Several designs fit the sheet, and some of them were not calculated. Each one that was calculated fails, which says
+ *  nothing about the others. */
+export interface NotAllDesignsData {
+  /** How many were calculated. */
+  readonly tried: number;
+  /** A transistor that has others with the same typed quantities, by its path, and the quantity that tells these apart.
+   *  Absent where none is known. */
+  readonly choose?: { readonly device: string; readonly by: 'gm_id' | 'vgs' };
+}
+
 /** The closed list of causes, each with its data. */
 export type Cause =
   | { readonly kind: 'not-read'; readonly data: NotReadData }
@@ -906,6 +916,7 @@ export type Cause =
   | { readonly kind: 'none-in-range'; readonly data: NoneInRangeData }
   | { readonly kind: 'no-point'; readonly data: NoPointData }
   | { readonly kind: 'several-points'; readonly data: SeveralPointsData }
+  | { readonly kind: 'not-all-designs'; readonly data: NotAllDesignsData }
   | { readonly kind: 'did-not-settle'; readonly data: DidNotSettleData }
   | { readonly kind: 'limit'; readonly data: LimitData }
   | { readonly kind: 'outside-range'; readonly data: OutsideRangeData }
@@ -928,6 +939,7 @@ export const CAUSES: readonly CauseName[] = [
   'none-in-range',
   'no-point',
   'several-points',
+  'not-all-designs',
   'did-not-settle',
   'limit',
   'outside-range',
@@ -961,6 +973,8 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   // On a value, that the circuit can't give what the sheet requires of it.
   'no-point': ['search', 'value'],
   'several-points': ['search'],
+  // In place of the cause of a miss, where a design that was not calculated can be without it (Status.openBy).
+  'not-all-designs': ['value', 'transistor', 'search', 'requirement'],
   'did-not-settle': ['search'],
   limit: ['search'],
   'outside-range': ['value', 'search'],
@@ -1428,8 +1442,12 @@ export const isToCompare = (i: Item): i is Item & { readonly status: 'ok' } =>
 
 const HARDWARE: ReadonlySet<ItemKind> = new Set(['transistor', 'search', 'sheet']);
 
+const isBesideNear = (c: Cause): boolean => c.kind === 'several-points' && !!c.data.near;
+
 /** Whether a run has a design: every transistor, search and sheet item is ok, at every depth of the
- *  list. A value outside the range of its choice counts as ok (isFoundOutside). Values and requirements do not
+ *  list. A value outside the range of its choice counts as ok (isFoundOutside), and so does a voltage where the design
+ *  is at the only operating point that passes and another one just misses (SeveralPointsData.near). Values and
+ *  requirements do not
  *  enter: a value that gives no number or a requirement that fails leaves the hardware in place, so the range
  *  ends and checked conditions still run on it. Nor does a part that is not supported: where it keeps a transistor
  *  from its size, that transistor is not ok. */
@@ -1438,7 +1456,7 @@ export const hasDesign = (items: readonly Item[]): boolean =>
     (i) =>
       !HARDWARE.has(i.kind) ||
       i.status === 'ok' ||
-      (i.status === 'failed' && isFoundOutside(i.cause)),
+      (i.status === 'failed' && (isFoundOutside(i.cause) || isBesideNear(i.cause))),
   );
 
 /** How far ahead a failed item comes in a verdict: anything the engine cannot read, then the rest, then a

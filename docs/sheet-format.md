@@ -356,7 +356,7 @@ If the sheet and the design state more than the circuit can take, the result nam
 
 ### Several transistors with the same values
 
-A quantity can have one value at several gate voltages. For example, on sky130 a transistor with a length of 500 nm, 200 µA and an output resistance of 50 kΩ is 1.3 µm or 23 µm wide. The tool calculates the sheet with each of them. The goal of the sheet decides between those that meet every requirement, as with [several values that meet a target](#several-values-that-meet-a-target).
+A quantity can have one value at several gate voltages. For example, on sky130 a transistor with a length of 500 nm, 200 µA and an output resistance of 50 kΩ is 1.3 µm or 23 µm wide. The tool calculates the sheet with each of them. The goal of the sheet decides between those that pass at every checked point, as with [several values that meet a target](#several-values-that-meet-a-target).
 
 `sizing.others` of the [transistor in the result](#a-transistor-in-the-result) lists the other ones. To take one of them, limit a quantity that tells them apart. One end is enough:
 
@@ -1011,7 +1011,7 @@ A search can end at more than one value. For example, a loaded stage can have on
 
 The search of a node voltage lists every solution, and so does the search of values that are [found together](#values-that-are-found-together). A length is tried at each stored one. For another value, the tool reads the balance at 17 points of its range. It also reads close to where the balance stops having a number, and where the balance comes near zero and turns away. The tool then calculates the whole sheet for each combination of values, up to 8 beside the first one.
 
-The design is a combination that meets every critical requirement, with each transistor in its region and each value in its typed range. If several do this, the goal of the sheet decides:
+The tool judges each combination by itself, at the design point, at each end of the operating range and at each corner that you select. The design is a combination that is [compliant](#verdicts) at all of these points. For example, a transistor that is in saturation at `tt` can lose it at `ss`. The tool then takes another transistor that stays in saturation at both. If several combinations are compliant, the goal of the sheet decides:
 
 | `goal` | The tool takes |
 |---|---|
@@ -1020,11 +1020,20 @@ The design is a combination that meets every critical requirement, with each tra
 
 The supply current is everything that the supplies deliver in the circuit as drawn, so it includes the reference branch of a mirror. An equation of the sheet that adds up currents does not change it. The supplies are the nodes in [`supplies`](#the-supplies-supplies). Without a supply, the current into `gnd` counts. Without any current, the gate area alone counts. If two designs cost the same, the tool takes the lowest value. A goal with `min` or `max` chooses [a length](#a-length-found-from-the-requirements). The table then holds at each length.
 
-A circuit can leave its operating point [by itself](#several-operating-points), for example a latch at its balanced point. The tool takes a design with such a point only where no other design meets everything. To take it all the same, add requirements that only this design meets, for example `V(a)` between 0.4 V and 0.6 V.
+A circuit can leave its operating point [by itself](#several-operating-points), for example a latch at its balanced point. The tool takes a design with such a point only where no other design is compliant. To take it all the same, add requirements that only this design meets, for example `V(a)` between 0.4 V and 0.6 V.
 
-If no combination meets everything, the tool takes the one that misses the fewest regions, current sources and typed ranges. If two are equal in this, it takes the one that comes closer to what it misses, and then the one that misses fewer requirements. A combination that leaves more of the sheet without a number is never taken.
+If no combination is compliant, the first of these rules that tells two of them apart decides:
 
-A note names each other value, for example `27.2 µA meets P1 too. Narrow the range to take it.` If the value would not do, the note gives the reason, for example `2.77 µA meets Pq too, but the tool finds no V(o) there.` If there are more than 8 other combinations, a note says that 8 of them were compared.
+1. The tool takes the one with the better verdict over all checked points. Borderline comes first, then undetermined, and then non-compliant.
+2. It takes the one with the better verdict at the design point.
+3. It takes the one that misses fewer regions, current sources and typed ranges at the design point.
+4. It takes the one that comes closer to what it misses there, and then the one that misses fewer requirements.
+
+So a design is non-compliant only if each combination fails. If more than 9 combinations fit, and each of the 9 that the tool calculates fails, the verdict is undetermined, because another one can pass. The cause is then `not-all-designs`, and its `choose` names a transistor that fits more than once. A typed range for the gm/ID of this transistor leaves fewer combinations.
+
+In two cases, a combination that fits can be missing, and the result does not say so. Two solutions that lie between two of the 17 points stay unseen. Where the search starts from [a declared simplification](#a-declared-simplification-simplifications), the tool finds only one solution.
+
+A note names each other value, for example `27.2 µA meets P1 too. Narrow the range to take it.` If the value would not do, the note gives the reason, for example `2.77 µA meets Pq too, but the tool finds no V(o) there.` If the value fails only at another checked point, the note names that point in place of `there`, for example `at ss, −40 °C`. If there are more than 8 other combinations, a note says that 8 of them were compared.
 
 The goal chooses only between different sizes. A circuit with one set of sizes can also have [several operating points](#several-operating-points), and the goal does not choose between them. Sizes with which the circuit can be at two operating points that both pass are taken only where no other sizes pass. At a corner, or at an end of an operating range, the sizes stay as they are.
 
@@ -1085,7 +1094,7 @@ At the design point, each value that you type must hold there too. That is a gm/
 |---|---|
 | one | The sheet shows this point. If another one misses by less than the [table error](#table-error), the verdict is borderline. |
 | two or more | The verdict is undetermined. Add a requirement on one of the voltages to choose a point. If you typed the sizes, no voltage is shown. If the tool found them, the sheet shows the point at which it found them. |
-| none | The sheet shows the point that misses the least. The tool first compares the number of transistors outside their region, and then the largest miss of a requirement. If the tool found the sizes, the sheet shows the point at which it found them. |
+| none | The sheet shows the point with the best verdict, so a borderline one comes before one that fails. Between equal ones, it shows the point that misses the least. The tool first compares the number of transistors outside their region, and then the largest miss of a requirement. If the tool found the sizes, the sheet shows the point at which it found them. |
 
 If the sheet could not be calculated at a point that could pass, the verdict is undetermined too. The tool compares 32 points at most.
 
@@ -1145,7 +1154,7 @@ A verdict is about the design with the values that it has. It does not say if ot
 | Verdict | Meaning |
 |---|---|
 | `no-operating-point` | The tool proved that no voltages and currents fit the values. For example, the supply is 0.6 V, and a diode-connected transistor and its current source need more. This holds whatever the sheet requires. |
-| `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't give a required voltage or current, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. An input voltage that was found is outside its [limit](#the-limit-of-an-input). |
+| `non-compliant` | The circuit does not do what you asked. A critical requirement fails, the circuit can't give a required voltage or current, no operating point has every transistor in its region, or a value that was found is outside the range that you typed for it. Where [several combinations of values](#several-values-that-meet-a-target) fit, each of them fails. An input voltage that was found is outside its [limit](#the-limit-of-an-input). |
 | `undetermined` | The tool found no answer and proved nothing. |
 | `borderline` | What fails misses by less than the [table error](#table-error), or [another operating point](#several-operating-points) does. |
 | `compliant` | Every critical requirement holds. |
@@ -1179,6 +1188,7 @@ The result lists every value, transistor, search, requirement and part under `it
 | `none-in-range` | No value exists in the range that you typed. |
 | `no-point` | No operating point is left. `held` lists the required voltages and currents without which the circuit can have one. |
 | `several-points` | The circuit has several operating points, and nothing chooses one. |
+| `not-all-designs` | More [combinations of values](#several-values-that-meet-a-target) fit than the tool calculates, and each one that it calculated fails. `tried` is how many that are. |
 | `did-not-settle` | Values that depend on one another still move after the last round. |
 | `limit` | The search stopped at one of its limits, or it could not follow an equation. |
 | `outside-range` | The value is outside your range, or an input voltage is outside [the supplies](#the-limit-of-an-input). `supply` then names the node that it is past. `value` gives the value that was found. Where none was found, `proved` gives the smallest or the largest value that the known currents allow. |
@@ -1342,11 +1352,11 @@ lines.map(lineText); // the numbers of this sample, and the hint
 
 A sweep does not say between which values the design passes. [The feasible range](#the-feasible-range-of-a-choice) gives that.
 
-A search can end at [several values](#several-values-that-meet-a-target), and to look for them takes time. So a sweep looks for them first at samples that are about a tenth of its range apart. Between two of these samples with one solution each, it calculates only the first one, and it looks for others where this one misses a target. If a second solution exists only between them, the sweep does not compare it where the first one passes or reads undetermined. It then does not show a second solution that the goal prefers.
+A search can end at [several values](#several-values-that-meet-a-target), and to look for them takes time. So a sweep looks for them first at samples that are about a tenth of its range apart, and at the sample with the value of the design itself. Between two of these samples with one solution each, it calculates only the first one, and it looks for others where this one misses a target. If a second solution exists only between them, the sweep does not compare it where the first one passes or reads undetermined. It then does not show a second solution that the goal prefers.
 
 A sweep has a curve for each equation, each found value and each node voltage. Each transistor of the sheet has curves of `gm_id`, `W`, `id`, `vgs` and `vds`. Each other quantity that an equation or a requirement reads has one too. For a curve of `M1.cgg`, add an equation that reads it.
 
-`sweepAtCondition` does the same at another corner. It can size each sample at a base condition and check the same sizes at the corner.
+`sweepAtCondition` does the same at another corner. It can size each sample at a base condition and check the same sizes at the corner. `decidedAt` lists the corners at which several combinations of values are judged. Without it, only the corner that the sweep draws counts.
 
 ### The feasible range of a choice
 

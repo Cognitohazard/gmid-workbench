@@ -55,7 +55,7 @@ export interface SweepHost {
 
 export function sweepHost(o: SweepHostOpts): SweepHost {
   const { calculation } = o;
-  const { baseKey, multi, rrCut, runs, single } = $derived(calculation);
+  const { baseKey, keys, multi, rrCut, runs, single } = $derived(calculation);
   const choices = $derived(o.choices());
   const { active, active2, ends } = $derived(choices);
   const solver = $derived(solverSettings());
@@ -111,6 +111,7 @@ export function sweepHost(o: SweepHostOpts): SweepHost {
             ends,
             at: sweepKey,
             ...(sweepBase ? { base: sweepBase } : {}),
+            ...(multi ? { decidedAt: [...keys] } : {}),
             points: SWEEP_POINTS,
             range: sweepRange ? 'checked' : 'not-checked',
             settings: solver,

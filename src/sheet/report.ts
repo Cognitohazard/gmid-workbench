@@ -34,7 +34,7 @@ import {
   untriedLine,
 } from './describe';
 import { boundsIn, boundsOf, type SheetBounds } from './directions';
-import { gatesTo, lawBehind, namesAt } from './laws';
+import { gatesTo, lawBehind, namesAt, targetBehind } from './laws';
 import { turnedAt } from './against';
 import { isOfPoint } from './relations';
 import {
@@ -1390,7 +1390,7 @@ export class Report {
       const end = x === undefined ? undefined : missed(x);
       if (!end) return [];
       const limit = range[end] as number;
-      const law = lawBehind(circuit, path, name);
+      const law = lawBehind(circuit, path, name) ?? targetBehind(circuit, path, name);
       const ref: ItemRef = { kind: paramKind(p), path: [], name };
       const { equation, parts } =
         (value !== undefined && unit === 'V' && sumOf(this.pass, `p:${path}${name}`)) || {};

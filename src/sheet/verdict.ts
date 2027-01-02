@@ -342,13 +342,18 @@ export function verdictOver<P>(
   };
 }
 
-/** The verdicts of a point that decide over several points, the first that any point has. */
+/** The verdicts from the worst one to the best one. Over the points of one design, the first one that any point has
+ *  decides. Over several designs, it is the last one that any design has (bestFit). */
 export const DECIDING = [
   'no-operating-point',
   'non-compliant',
   'undetermined',
   'borderline',
 ] as const;
+
+/** The place of a verdict from the best one, `compliant`, to the worst one. */
+export const rankOf = (verdict: DesignVerdict): number =>
+  verdict === 'compliant' ? 0 : DECIDING.length - DECIDING.indexOf(verdict);
 
 /** A design that was calculated for the question about a topology: with its targets and ranges, the numbers that
  *  it holds, and its conditions. */
@@ -360,13 +365,16 @@ export interface TriedDesign {
 }
 
 /**
- * The verdict of a topology from the designs that were tried. The first line that applies decides:
- *  1. A design in the ranges is compliant: feasible.
- *  2. A design in the ranges is borderline: borderline.
+ * The verdict of a topology from the designs that were tried. The best verdict of a design in the ranges decides
+ * (rankOf):
+ *  1. Compliant: feasible.
+ *  2. Borderline: borderline.
  *  3. Otherwise: undetermined, because a design that fails says nothing about the other ones.
  */
 export function topologyVerdict(tried: readonly TriedDesign[]): TopologyVerdict {
-  const has = (verdict: DesignVerdict): boolean =>
-    tried.some((design) => design.isInRanges && design.verdict === verdict);
-  return has('compliant') ? 'feasible' : has('borderline') ? 'borderline' : 'undetermined';
+  const best = Math.min(
+    ...tried.flatMap(({ isInRanges, verdict }) => (isInRanges && verdict ? [rankOf(verdict)] : [])),
+  );
+  if (best === rankOf('compliant')) return 'feasible';
+  return best === rankOf('borderline') ? 'borderline' : 'undetermined';
 }

@@ -16,6 +16,7 @@ import {
   RANGE_END_SEP,
   verdictText,
   PATH_SEP,
+  textOf,
   unresolvedDevice,
   defaultRegionText,
   isDefaultRegion,
@@ -285,6 +286,12 @@ export function resultWords(o: {
       if (said(f)) {
         if (item?.status === 'failed' && isDefaultRegion(item.cause))
           origins.push(...defaultRegionText(item, item.cause));
+        continue;
+      }
+      // This is about the designs together, and the row of each item has its own miss.
+      if (f.cause.kind === 'not-all-designs') {
+        const text = findingLines(textOf(f.cause, f));
+        lines.push(...text.map((line, k) => (k ? detailOf(line) : { line })));
         continue;
       }
       // An item the list does not hold still has its clause: the core's own sentence for it.

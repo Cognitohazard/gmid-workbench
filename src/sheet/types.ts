@@ -3,7 +3,7 @@
 // author-expression equations, and named comparison checks. The nodes that the parts sit on are a
 // netlist of identities. Pure data; zero DOM imports.
 
-import type { AxisGap, OutsideTable, QAWarning, TableMeta } from '../types';
+import type { AxisGap, ConditionKey, OutsideTable, QAWarning, TableMeta } from '../types';
 import type {
   DesignVerdict,
   FailsData,
@@ -1897,8 +1897,11 @@ export interface OtherValue {
    *  has less than 0 V across it, a value that follows from this one misses its range, or a critical
    *  requirement fails. The device, the source and the param go by their paths in the circuit. Where all of
    *  this holds, something has no number there that has one in the design, the circuit leaves the operating
-   *  point by itself, or it can also be at another one. */
-  breaks?: Miss | NoNumberAt | { kind: 'several-points' | 'left' };
+   *  point by itself, or it can also be at another one. `place` is where that is, if it is not where the design is
+   *  sized. */
+  breaks?: (Miss | NoNumberAt | { kind: 'several-points' | 'left' }) & {
+    readonly place?: CheckedPlace;
+  };
   /** The transistors that differ there, where it is another design. Absent where it is another operating point of the
    *  same circuit. */
   devices?: readonly SizedTransistor[];
@@ -1908,6 +1911,15 @@ export interface OtherValue {
    *  for a reader. */
   between?: TurnBetween;
   cost?: DesignCost;
+}
+
+/** A place where a design is checked beside the one where it is sized: an end of the operating range, by its name in
+ *  rangePoints, another condition, or both. */
+export interface CheckedPlace {
+  readonly key?: ConditionKey;
+  readonly rangeEnd?: string;
+  /** Where it is, as a reader is told it. */
+  readonly name: string;
 }
 
 /** What the goal of a sheet multiplies: the supply current [A] and the gate area [m²] of a whole design. Each is absent
@@ -1936,6 +1948,11 @@ export interface OtherTransistors {
   /** There are more of them, which were not calculated. */
   readonly hasMore?: true;
 }
+
+/** The quantity that tells transistors apart that have the same `stated` quantities. It is the gm/ID, except where that
+ *  is what they have in common. */
+export const tellsApart = (stated: OtherTransistors['stated']): 'gm_id' | 'vgs' =>
+  'gm_id' in stated || ('gm' in stated && 'id' in stated) ? 'vgs' : 'gm_id';
 
 /** What has no number at one of several solutions. */
 export interface NoNumberAt {

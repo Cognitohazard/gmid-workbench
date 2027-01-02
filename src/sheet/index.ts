@@ -39,8 +39,8 @@ import type {
   SweepCurve,
   SweepEnds,
 } from './types';
-import { comparedWithTable, errorsOfDesign } from './borderline';
-import { holdDesign, type HeldDesign } from './held';
+import { comparedRun, comparedVerdict } from './borderline';
+import { bestFit, pointsOf, withMissesOpen } from './fits';
 import { validateSheet } from './validate';
 import {
   isLine,
@@ -53,7 +53,7 @@ import {
   type TransistorLine,
 } from './lines';
 import {
-  evaluateSheet,
+  fitsOf,
   loadedFingers,
   tableWarnings,
   withLengthNotes,
@@ -84,7 +84,7 @@ import {
 } from './states';
 import { endMeasured, ownChecks, readableIn, type RunChecks } from './readable';
 import { namedResults } from './sensitivity';
-import type { Settings } from './settings';
+import { DEFAULT_SETTINGS, type Settings } from './settings';
 
 export * from './types';
 export * from './settings';
@@ -184,8 +184,11 @@ export interface RunOptions {
    *  and `turns` in EvaluateOptions). */
   readonly operatingPoint?: boolean;
   /** The run is a trial among many, so a requirement that fails is not compared with the error of the table
-   *  (borderline.ts). Its verdict then says that it can still change (Compared.notCompared). */
+   *  (borderline.ts). Its verdict then says that it can still change (Compared.notCompared). Where several designs fit
+   *  the sheet and none is compliant by its numbers, the error still decides which of them is taken. */
   readonly trial?: boolean;
+  /** The other operating points of sizes that the engine found are not looked for (EvaluateOptions.hasOnePoint). */
+  readonly hasOnePoint?: boolean;
 }
 
 /** What a one-parameter sweep takes besides a run's options. */
@@ -221,29 +224,44 @@ export function runSheet(
   // which every evaluation passes through, and noted on its result.
   const sheet = withFound(doc);
   const pre = validateSheet(sheet);
-  const res = evaluateSheet(sheet, table, resolveDevice, {
-    settings: opts.settings,
-    ...(opts.operatingPoint ? { calculated: true, turns: true } : {}),
-    ...(opts.trial ? { trial: true } : {}),
-  });
   // What the tables of the transistors give is said once for the run, and not by every evaluation
   // inside it.
   const bound = tableWarnings(sheet, table, resolveDevice);
-  const run = comparedRun(sheet, withCheck(sheet, res, pre, bound), table, resolveDevice, opts);
-  return opts.trial ? run : withLengthNotes(sheet, run, table, resolveDevice);
+  const { res } = judgedRun(sheet, table, resolveDevice, opts, (of) =>
+    withCheck(sheet, of, pre, bound),
+  );
+  return opts.trial ? res : withLengthNotes(sheet, res, table, resolveDevice);
 }
 
-/** The result of a sheet that was sized here, with its misses compared with the error of the table, unless the run
- *  is a trial. */
-function comparedRun(
+/** The run of a sheet with the best verdict among the designs that fit it (bestFit), with its misses compared with the
+ *  error of the table, unless it is a trial. `checked` adds what the check of the sheet found. */
+function judgedRun(
   sheet: LinedSheet,
-  res: SheetResult,
   table: DeviceTable | undefined,
-  resolveDevice: DeviceResolver = () => undefined,
-  { trial, settings }: RunOptions,
-): SheetResult {
-  const hold = (): HeldDesign => holdDesign(sheet, res, table, resolveDevice, settings);
-  return trial ? res : comparedWithTable(sheet, res, false, errorsOfDesign(hold));
+  resolveDevice: DeviceResolver | undefined,
+  { trial, settings, operatingPoint, hasOnePoint }: RunOptions,
+  checked: (res: SheetResult) => SheetResult,
+  hasOne?: boolean,
+): { readonly res: SheetResult; readonly isTakenAlone?: true } {
+  const fits = fitsOf(sheet, table, resolveDevice, {
+    ...{ settings, hasOnePoint, hasOne, compared: comparedVerdict },
+    ...(operatingPoint ? { calculated: true, turns: true } : {}),
+  });
+  const compared = (res: SheetResult): SheetResult =>
+    comparedRun({
+      ...{ doc: sheet, table, resolveDevice, res, isHeld: false },
+      settings: settings ?? DEFAULT_SETTINGS,
+    });
+  const { runAt, withOthers } = bestFit<SheetResult>(fits, {
+    places: 1,
+    at: (of) => checked(of.taken().res),
+    compared: (_fit, _place, run) => compared(run(0)),
+    pointsIn: (res) => pointsOf(sheet, res),
+    opened: withMissesOpen,
+  });
+  const run = trial ? runAt(0) : compared(runAt(0));
+  const { isTakenAlone } = fits;
+  return { res: withOthers(run), ...(isTakenAlone ? { isTakenAlone } : {}) };
 }
 
 /** An evaluation of a sheet with what the check of the sheet found, `pre`, on its items, and with the verdict
@@ -503,6 +521,9 @@ export interface SweepSample {
   readonly stop?: SampleStop | null;
   /** Whether every number of the sample is there (isComplete). */
   readonly complete: boolean;
+  /** The sheet has one solution there (hasOneSolution), at the condition where the design is sized. Where a sample does
+   *  not say so, the samples beside it look for other ones. */
+  readonly isOne?: boolean;
 }
 
 /** Evaluates a sheet at one value of what is swept. */
@@ -511,9 +532,11 @@ type TakeSample = (doc: LinedSheet, findings: readonly QAWarning[], hasOne: bool
 /** Into how many parts of the range the samples of a sweep are put, to look for other solutions at the ends of each
  *  part first (sweepOf). */
 const SWEEP_PARTS = 10;
+/** Two values of what is swept that are closer than this, as a part of a whole, are the same. */
+const SAME = 1e-9;
 
-/** Whether a sheet has one solution at a sample: each value was found, and no search has another one. */
-const hasOneSolution = ({ res }: SweepSample): boolean =>
+/** Whether a sheet has one solution: each value was found, and no search has another one. */
+export const hasOneSolution = (res: SheetResult | undefined): boolean =>
   !!res &&
   hasDesign(res.items ?? []) &&
   !res.warnings.some(({ rule }) => rule === 'sheet-other-value');
@@ -533,7 +556,8 @@ const hasOneSolution = ({ res }: SweepSample): boolean =>
  * To look for the other solutions of a sheet takes about a quarter of the time of a sample. So the samples at the
  * ends of each part of the range come first (SWEEP_PARTS). If the sheet has one solution at both ends of a part, it
  * is taken to have one between them too, and `sample` receives that as `hasOne`. If this one misses something, the
- * sheet still looks for others.
+ * sheet still looks for others. So does the sample at the value of the sheet itself, because its design is the one
+ * that the run of the sheet takes.
  */
 export function sweepOf(
   doc: LinedSheet,
@@ -636,11 +660,13 @@ export function sweepOf(
     typeof samples === 'number' ? Math.max(1, Math.floor((x.length - 1) / SWEEP_PARTS)) : 1;
   const last = x.length - 1;
   const isEnd = (i: number): boolean => i % step === 0 || i === last;
-  const first = x.map((t, i) => (isEnd(i) ? take(t, false) : undefined));
+  /** Whether a sample is the sheet itself, whose numbers stand beside the curves. */
+  const isOwn = (t: number): boolean => Math.abs(t - v.value) <= SAME * Math.abs(v.value);
+  const first = x.map((t, i) => (isEnd(i) || isOwn(t) ? take(t, false) : undefined));
   /** Whether the sheet has one solution at both ends of the part that holds the sample `i`, or what follows it. */
   const isOneFrom = (i: number): boolean => {
     const from = i - (i % step);
-    return [from, Math.min(from + step, last)].every((end) => hasOneSolution(first[end]!));
+    return [from, Math.min(from + step, last)].every((end) => !!first[end]!.isOne);
   };
 
   for (const [i, t] of x.entries()) {
@@ -721,14 +747,17 @@ export function sweepSheet(
   const over = withEnds(doc, param, opts.ends);
   const swept = range === 'checked' ? over : withoutRange(over);
   const sample: TakeSample = (d, findings, hasOne) => {
-    const run = evaluateSheet(d, table, resolveDevice, { settings: opts.settings, hasOne });
-    const res = comparedRun(d, withCheck(d, run, findings), table, resolveDevice, opts);
+    const checked = (of: SheetResult): SheetResult => withCheck(d, of, findings);
+    const { res, isTakenAlone } = judgedRun(d, table, resolveDevice, opts, checked, hasOne);
     const { items, verdict } = res;
+    // Another design can pass where this one misses something.
+    if (isTakenAlone && verdict?.verdict !== 'compliant') return sample(d, findings, false);
     return {
       res,
       verdict: verdict?.verdict ?? null,
       stop: stopOf(verdict),
       complete: isComplete({ items }),
+      isOne: hasOneSolution(res),
     };
   };
   const samples = loadedFingers(doc, param, table, resolveDevice) ?? n;
