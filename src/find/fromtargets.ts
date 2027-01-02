@@ -18,7 +18,7 @@ import type { NoConditions } from '../sheet/conditions';
 import type { Ranges } from '../sheet/divide';
 import { solveSheet } from '../sheet/eval';
 import type { RunOptions } from '../sheet';
-import type { LinedSheet } from '../sheet/lines';
+import { byName, inNameOrder, type LinedSheet } from '../sheet/lines';
 import { DesignPlaces, rangesOf, type Opened, type Point } from '../sheet/mix/design';
 import { CLOSEST, SmallSteps, type Design } from '../sheet/mix/improve';
 import { asProof, placesOf, type Place, type PlacesOver } from '../sheet/mix/places';
@@ -99,13 +99,16 @@ interface Found {
   readonly isDone?: boolean | undefined;
 }
 
-/** The search step by step. Each one gives what is known until then, and the last one what the search ended with. */
+/** The search step by step. Each one gives what is known until then, and the last one what the search ended with. The
+ *  lists of the sheet and the open choices are in the order of their names, because a linear calculation can end at another
+ *  mix where its rows come in another order. So the order of the entries in a file changes nothing. */
 export function* designsFromTargets(
   asked: TargetsAsked,
   /** How many parts of the ranges are calculated at most for a better design, after the first one. */
   more = PARTS_MORE,
 ): Generator<FromTargets, FromTargets> {
-  return yield* new Search(asked, more).run();
+  const open = new Map(byName([...asked.open], ([name]) => name));
+  return yield* new Search({ ...asked, doc: inNameOrder(asked.doc), open }, more).run();
 }
 
 /** The same in one go. */

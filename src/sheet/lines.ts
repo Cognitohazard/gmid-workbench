@@ -496,7 +496,7 @@ export function membersOf(sheet: LinedSheet): readonly Member[] {
 const BY_NAME = new Intl.Collator('en', { numeric: true });
 
 /** A list in the order of the names in it, with M2 before M10. */
-const byName = <T>(list: readonly T[], nameOf: (x: T) => string): T[] =>
+export const byName = <T>(list: readonly T[], nameOf: (x: T) => string): T[] =>
   [...list].sort((a, b) => BY_NAME.compare(nameOf(a), nameOf(b)));
 
 const byKey = <T>(map: Readonly<Record<string, T>> | undefined): Record<string, T> | undefined =>
@@ -505,18 +505,21 @@ const byKey = <T>(map: Readonly<Record<string, T>> | undefined): Record<string, 
 /** The sheet with every list and every map in the order of the names, and the sheets of its blocks too.
  *  What reads it gives the same result for every order of the entries in the file. */
 export function inNameOrder(sheet: LinedSheet): LinedSheet {
-  const { ports, supplies, toFind, elements, unsupported } = sheet;
+  const { ports, supplies, toFind, elements, unsupported, checks, operatingAxes } = sheet;
   const transistors = byName(sheet.transistors, (t) => t.name).map((t, at) => ({ ...t, at }));
   const blocks = byName(sheet.blocks, (b) => b.name).map((b, i) => ({
     ...b,
     at: transistors.length + i,
     ports: byKey(b.ports),
+    params: byKey(b.params),
     ...(b.doc ? { doc: inNameOrder(b.doc) } : {}),
   }));
   return {
     ...sheet,
     params: byName(sheet.params, (p) => p.name),
     equations: byName(sheet.equations, (e) => e.name),
+    checks: byName(checks, (c) => c.id),
+    operatingAxes: operatingAxes && byName(operatingAxes, (axis) => axis.param),
     transistors,
     blocks,
     ports: ports && byName(ports, String),

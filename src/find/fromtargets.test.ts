@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { groupDevices, missedChecks, runConditions } from '../corners';
 import { lookupOf, SLOW, TYPICAL } from '../corners/conditions.fixtures';
 import { signedMirrorDemo } from '../demo';
-import { sheet } from '../sheet/library.fixtures';
+import { linesOfFile, reversed } from '../sheet/file/file.fixtures';
+import { sheet, wholeFile } from '../sheet/library.fixtures';
 import type { LinedSheet } from '../sheet/lines';
 import { slow, table } from '../sheet/mix/mix.fixtures';
 import { finished, openedIn } from '../sheet/opensheet.fixtures';
@@ -86,6 +87,21 @@ describe('a design from its targets', () => {
     );
     expect(designFromTargets({ ...of, doc: others }).chosen).toEqual(designFromTargets(of).chosen);
   });
+
+  it.each([OTA, MIRROR, 'stages/cascode-cs-amp.json'])(
+    'is the same for any order of the entries in the file: %s',
+    (path) => {
+      const file = wholeFile(path.replace('.json', ''));
+      const [one, other] = [file, reversed(file)].map((of) => asked(linesOfFile(of)));
+      const turned = { ...other, open: new Map([...other.open].reverse()) };
+      expect(turned.doc.params.map(({ name }) => name)).not.toEqual(
+        one.doc.params.map(({ name }) => name),
+      );
+      const [{ chosen, goal }, again] = [one, turned].map((of) => designFromTargets(of));
+      expect(again.chosen).toEqual(chosen);
+      expect(again.goal).toBe(goal);
+    },
+  );
 
   it('needs no design in the middle of the ranges', () => {
     const of = asked(sheet(STAGE));
