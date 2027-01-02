@@ -182,7 +182,7 @@ describe('a design that is calculated again for its hints', () => {
     } as FileSheet);
     const { n, deviceOf } = benchWith({}, ekvTable());
     const { result } = runConditions(doc, n, [TYPICAL], deviceOf, TYPICAL)[0];
-    const { res } = solvedAgain(doc, result!, n, TYPICAL, deviceOf, undefined)();
+    const { res } = solvedAgain(doc, result!, n, TYPICAL, deviceOf, undefined).own;
     const [own, again] = [result!, res].map((r) => r.transistors![0].values!);
     expect(result!.verdict!.verdict).toBe('compliant');
     expect(own.vgs).toBeCloseTo(0.393, 3);

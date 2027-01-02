@@ -60,9 +60,11 @@ export function rangeQueue<K extends RangeJob>(o: RangeQueueOpts<K>): RangeQueue
     const [param] = waiting;
     if (!to || param === undefined) return void o.background.cancel(o.kind);
     const { bench, primary, job } = to;
+    // How far a value from outside can go is asked of the sizes that the run gave.
+    const about = o.kind === 'worksover' ? { runs: to.runs } : {};
     o.background.request<K>(
       { ...job, doc: o.docOf?.(job.doc) ?? job.doc, kind: o.kind, param } as JobOf<K>,
-      { bench, primary },
+      { bench, primary, ...about },
       (range) => {
         o.answered(o.kind);
         untrack(() => {

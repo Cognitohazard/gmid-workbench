@@ -4,15 +4,22 @@
 //
 // Pure; zero DOM.
 
-import { pointProbe, type PointProbe } from '../corners';
+import {
+  pointProbe,
+  type CharacterizedDevice,
+  type DeviceLookup,
+  type PointProbe,
+} from '../corners';
+import type { HeldOptions } from '../corners/held';
 import { scalarScope } from '../expr';
 import { nameIn } from '../sheet';
 import { NO_WARN, evalFinite } from '../sheet/scalar';
 import { placeBetween, searchedIn, type Steps } from './places';
-import { rangeAround, type FeasibleRange, type SheetAsked } from './range';
+import { rangeAround, type FeasibleRange } from './range';
 import { Readings } from './readings';
 import type { Limit } from './result';
 import type { LinedSheet } from '../sheet/lines';
+import type { ConditionKey } from '../types';
 
 /** The numbers of one value from outside at which the sized design passes every hard requirement. */
 export interface WorksOver extends FeasibleRange {
@@ -91,10 +98,18 @@ function failingAtAll(name: string, readings: Readings, { stops, value }: Steps)
  * of every other value. An end of one of those that is written with it, such as `VDD - 0.45`, moves
  * with it. What the result says of the two ends is what a feasible range says. The search has no span, and
  * the result only the name, where the value is no number, or is zero with no range to work over. `at` names
- * the value as in feasibleRange.
+ * the value as in feasibleRange. `runs` is what runConditions returned for these arguments. Give it where you have it,
+ * because the search then keeps the sizes of that design, and it calculates the design one time less.
  */
-export function worksOver(at: string, ...asked: SheetAsked): WorksOver {
-  const [doc, device, keys, deviceOf, base, opts] = asked;
+export function worksOver(
+  at: string,
+  doc: LinedSheet,
+  device: CharacterizedDevice,
+  keys: readonly ConditionKey[],
+  deviceOf: DeviceLookup,
+  base?: ConditionKey,
+  opts: Pick<HeldOptions, 'settings' | 'runs'> = {},
+): WorksOver {
   const name = nameIn(doc, at);
   const probe = pointProbe(doc, device, keys, deviceOf, base, opts, name);
   const p = probe.doc.params.find((q) => q.name === name);

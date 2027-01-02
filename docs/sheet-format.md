@@ -1364,7 +1364,7 @@ The search checks every corner and range end that you select. It ends a length a
 
 ### The range of a value from outside
 
-`worksOver` tells how far one supply, input, bias current or load can go while every width and length stays fixed. For example, a stage for 1.8 V works from 1.1 V up. Below that, its current source leaves saturation. The value needs no typed range.
+`worksOver` tells how far one supply, input, bias current or load can go while every width and length stays fixed. For example, a stage for 1.8 V works from 1.1 V up. Below that, its current source leaves saturation. The value needs no typed range. Give the runs of `runConditions` as `{ runs }`, and it takes the sizes from them.
 
 ### Sensitivities
 
@@ -1377,6 +1377,8 @@ With the option `nextLengths`, a length goes to the next longer and the next sho
 `devicePropertySensitivities` makes one property of one transistor 1 % larger, such as its `gds`, and tells which equation depends on it. It keeps the operating point as it is.
 
 `sheetReason` tells why a result, or the left side of a requirement, moves with a choice on one `side`. You name them as the file does, for example `M1.gm_id`. Its `parts` are the quantities that the result follows from through the equations, such as `in.gds`. For each part, `moves` is how much of the change of the result comes from it. Two parts can act on each other, for example two factors of a product. Each then has one half of what only both together do. `causes` tells which of the gm/ID, V_DS, V_SB, length and current of the transistor moves the part. Where the result moves only with several transistors together, such as with the smaller of two equal currents, `of` of one part names them all. A part that moves the result by less than a tenth of the largest part is not listed. `causes` is absent where the table does not tell, for example for a node voltage, and it is empty where the choice itself moves the part. `rest` is what the listed parts leave of the change. `sheetReason` gives nothing where `sheetSensitivities` has no number, and the entry there says why.
+
+[Two transistors can fit the values that you type](#several-values-that-meet-a-target), and a run gives one of them. Give these three functions its `result` as the option `design`, and their numbers are about that transistor. Without this option, they calculate the sheet first.
 
 ## Results in a script
 

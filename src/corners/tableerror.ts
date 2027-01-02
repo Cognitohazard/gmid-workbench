@@ -93,7 +93,8 @@ export function tableErrors(
   const heldStill = ({ written, sized }: HeldDesign): HeldDesign =>
     designAt(written, sized, primaryDevice, key, deviceOf, settings, { gatesStay: true });
   const weakIn = ({ written, sized }: HeldDesign, except: ReadonlySet<string>): WeakValue[] => {
-    const { solution } = solvedAgain(written, sized, primaryDevice, key, deviceOf, settings)();
+    const again = solvedAgain(written, sized, primaryDevice, key, deviceOf, settings);
+    const { solution } = again.own;
     return solution ? weakValues(written, solution, except) : [];
   };
   const asked = run.points.filter(

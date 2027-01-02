@@ -11,7 +11,7 @@ import { SMALL_SIGNAL_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
 import type { DeviceResolver } from './circuit';
 import { levelPrefix } from './depends';
-import { solveSheet } from './eval';
+import { solvedBeside } from './eval';
 import { readingsOf } from './readings';
 import { namedResults } from './sensitivity';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
@@ -22,7 +22,7 @@ import {
   sizedDevices,
   solvedValuesIn,
   treeCheckResults,
-  withoutRange,
+  type SheetResult,
 } from './types';
 import { type LinedSheet } from './lines';
 import { partsOf } from './meaning';
@@ -36,6 +36,8 @@ import { validateSheet } from './validate';
 export const PROPERTY_FACTOR = 1.01;
 
 export interface PropertyOptions {
+  /** What a run of the sheet gave (SensitivityOptions.design). */
+  design?: SheetResult;
   settings?: Settings;
 }
 
@@ -99,16 +101,16 @@ export function devicePropertySensitivities(
   if (validateSheet(sheet).some((w) => w.severity === 'error'))
     return empty('The sheet does not validate, so it has no formulas to read.');
   const { settings = DEFAULT_SETTINGS } = opts;
-  const { res: base, solution } = solveSheet(withoutRange(sheet), table, resolveDevice, {
-    settings,
-  });
-  const baseOutside = outsideIn(base);
+  const { own } = solvedBeside(sheet, table, resolveDevice, settings, opts.design);
+  const { res: base, solution } = own;
+  const asked = opts.design ?? base;
+  const baseOutside = outsideIn(asked);
   if (baseOutside.length)
     return empty(
       `At its own values the sheet reads a device beyond its table. ${baseOutside.map(outsideMessage).join(' ')}`,
     );
-  if (!solution || !isComplete(base))
-    return empty(`The sheet does not evaluate at its own values. ${incompleteReason(base.items)}`);
+  if (!solution || !isComplete(asked))
+    return empty(`The sheet does not evaluate at its own values. ${incompleteReason(asked.items)}`);
   const { pass: known } = solution.report;
   const here = readingsOf(known, settings);
 

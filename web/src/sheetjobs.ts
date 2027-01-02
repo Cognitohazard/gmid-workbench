@@ -103,7 +103,8 @@ interface RunJob<K> {
  *  - `errordevice`: the device that causes most of one of those errors (`tableErrorDevice`);
  *  - `nearest`: the typed values that bring an input inside the limit that it misses, at every one of those
  *    conditions (`nearestInLimit`).
- * The last three are about the result of a `run`, which they take from the bench (JobBench.runs).
+ * The last three are about the design that a `run` gave, and so are `sens`, `reason`, `props` and `worksover`. They take
+ * it from the bench (JobBench.runs), because several designs can fit the typed values.
  * A condition is always read off the primary device, and every other binding is projected to it.
  * Every job carries the solver settings it runs under, so a changed setting is a different job.
  */
@@ -251,6 +252,11 @@ export function runJob(
     };
   };
   const { settings } = job;
+  /** What the run that the job is about gave at the condition where the design is sized. */
+  const designAt = (key: ConditionKey) => {
+    const result = runs?.find((r) => sameCondition(r.key, key))?.result;
+    return result ? { design: result } : {};
+  };
   switch (job.kind) {
     case 'run':
       // The design's own run keeps every device's full operating point, for the panel to show. The panel
@@ -276,6 +282,7 @@ export function runJob(
     case 'worksover':
       return worksOver(job.param, job.doc, primary, job.keys, deviceOf, job.base, {
         settings,
+        runs,
       });
     case 'map':
       return choiceMap([job.param, job.param2], job.doc, primary, job.keys, deviceOf, job.base, {
@@ -310,6 +317,7 @@ export function runJob(
       return here
         ? sheetSensitivities(job.doc, here.table, here.resolve, {
             settings,
+            ...designAt(job.at),
             nextLengths: nextLengths(job.doc, primary, job.at, deviceOf),
             points: checkPoints(job.points, job.doc, primary, deviceOf, job.at),
           })
@@ -322,6 +330,7 @@ export function runJob(
         (here &&
           sheetReason(job.doc, here.table, here.resolve, job.asked, {
             settings,
+            ...designAt(job.at),
             nextLengths: lengths,
             points: checkPoints(job.points, job.doc, primary, deviceOf, job.at),
           })) ??
@@ -338,6 +347,7 @@ export function runJob(
       return here
         ? devicePropertySensitivities(job.doc, here.table, here.resolve, {
             settings,
+            ...designAt(job.at),
           })
         : null;
     }

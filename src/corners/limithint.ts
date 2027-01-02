@@ -42,11 +42,11 @@ export function nearestInLimit(
   ];
   const written = withFound(doc);
   const solved = solvedAgain(written, sized, primaryDevice, key, deviceOf, settings);
-  const { res, solution } = solved();
+  const { res, solution } = solved.own;
   const points = own.flatMap(pointsOf);
   // One point alone is solved from its known solution, which takes a small part of the time of a whole run.
   if (points.length === 1)
-    return nearestValues(written, { points: [res], solution }, (typed) => [solved(typed).res]);
+    return nearestValues(written, { points: [res], solution }, (typed) => [solved.with(typed).res]);
   const keys = own.map((run) => run.key);
   return nearestValues(written, { points, solution }, (typed) =>
     runConditions(withParams(written, typed), primaryDevice, keys, deviceOf, key, {
