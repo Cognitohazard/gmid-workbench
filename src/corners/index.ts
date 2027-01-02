@@ -127,7 +127,7 @@ import {
   withEnds,
   withParams,
   sameStructure,
-  solvedValuesIn,
+  solutionIn,
   withoutRange,
   validateSheet,
   withCheck,
@@ -1218,7 +1218,7 @@ export function solvedAgain(
   const doc = withoutRange(sheet);
   // The ends of the operating range change nothing about what depends on what.
   sameStructure(doc, sheet);
-  const near = solvedValuesIn(sized);
+  const near = solutionIn(sized);
   return (typed = {}) => solveSheet(withParams(doc, typed), table, resolve, { settings, near });
 }
 

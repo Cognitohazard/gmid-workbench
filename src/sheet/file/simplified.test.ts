@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../../demo';
-import { ekvTable } from '../../demo/ekv.fixtures';
+import { ekvTable, ekvTableP } from '../../demo/ekv.fixtures';
 import type { DeviceTable } from '../../types';
 import {
   describe as describeItem,
@@ -20,7 +20,7 @@ import { cutTable } from '../tables.fixtures';
 import { runTrial as runSheet } from '../trial.fixtures';
 import type { DeviceResolver } from '../circuit';
 import type { SheetResult, SimplificationCost, SimplifiedReport } from '../types';
-import { apart, ota, settings } from './circuits.fixtures';
+import { apart, ota, settings, wired } from './circuits.fixtures';
 import type { FileSheet } from './form';
 import { linesOfFile, sought } from './file.fixtures';
 import { filled } from './pair';
@@ -582,6 +582,38 @@ describe('a simplified circuit beside the full one', () => {
     expect(r.transistors!.map((t) => [t.name, t.simplification])).toEqual(
       ['M1', 'M2', 'M3', 'M4', 'M5'].map((n) => [n, { read, diode: n === 'M3' }]),
     );
+  });
+
+  it('takes the same transistor where two fit and the circuit leaves its point with one of them', () => {
+    // M5 has its f_T at two gate voltages. The sheet has the smaller area at the lower one, but the g_ds of M5 is then
+    // too small to hold the nodes against the positive feedback of M3 and M4.
+    const n = (name: string, nodes: string) => ({
+      ...{ ...wired(name, 'n', `${nodes} gnd gnd`), L: 5e-7, region: 'none' as const },
+    });
+    const p = (name: string, nodes: string) => ({
+      ...{ ...wired(name, 'p', `${nodes} vdd vdd`), L: 1.8e-7, region: 'none' as const },
+    });
+    const file = {
+      ...{ formatVersion: 3, title: 'a load with positive feedback' },
+      imposed: { vdd: 0.64, ga: 'find', gb: 'find' },
+      transistors: [
+        { ...n('M1', 'a a'), id: 5e-6, gm_id: 20, ...IGNORED },
+        { ...n('M2', 'b b'), id: 5e-6, W: 'M1.W' },
+        { ...n('M3', 'a b'), W: '1.42*M1.W' },
+        { ...n('M4', 'b a'), W: '1.42*M1.W' },
+        { ...p('M5', 'a ga'), ft: 6.2e10 },
+        { ...p('M6', 'b gb'), W: 'M5.W' },
+        { ...n('M7', 'c c'), W: '10p/M5.W' },
+      ],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'c'], value: 2e4 }],
+    } as FileSheet;
+    const types = Object.assign((name: string) => (name === 'p' ? ekvTableP() : ekvTable()), {
+      byPolarity: (polarity: 'n' | 'p') => [polarity],
+    });
+    const r = runSheet(linesOfFile(file), ekvTable(), types);
+    const [other] = r.transistors!.find(({ name }) => name === 'M5')!.sizing!.others!.values;
+    expect(other.breaks).toEqual({ kind: 'left' });
+    expect(apart(r.simplified!.values['V(c)'], r.values['V(c)'])).toBeLessThan(1e-6);
   });
 
   it('is not calculated at a range end', () => {

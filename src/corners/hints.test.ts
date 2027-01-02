@@ -12,7 +12,13 @@ import { ADD_FEEDBACK, fixOf, nodeWithoutLoop } from '../sheet/describe';
 import type { LinedSheet } from '../sheet/lines';
 import type { DeviceTable } from '../types';
 import { shiftedThreshold, TYPICAL } from './conditions.fixtures';
-import { groupDevices, runConditions, type ConditionKey, type DeviceLookup } from './index';
+import {
+  groupDevices,
+  runConditions,
+  solvedAgain,
+  type ConditionKey,
+  type DeviceLookup,
+} from './index';
 import { tableErrors } from './tableerror';
 
 const SLOW: ConditionKey = { corner: 'ss', temp: 27 };
@@ -162,6 +168,26 @@ describe('the hints about a node that only output resistances hold', () => {
       params: [],
     });
     expect(fixesOf(parent)).toEqual({ ...missing, node: undefined });
+  });
+});
+
+describe('a design that is calculated again for its hints', () => {
+  it('keeps the one of two transistors that fit which meets the requirement', () => {
+    // At this V_DS, the transistor has the typed r_out in saturation and in triode, and it is smaller in triode.
+    const doc = linesOfFile({
+      ...{ formatVersion: 3, title: 'one transistor' },
+      imposed: { d: 0.4, g: 'find' },
+      transistors: [{ ...wired('M1', 'n', 'd g gnd gnd'), L: 1.8e-7, id: 2e-5, ro: 3e4 }],
+      checks: [{ id: 'room', kind: 'critical', lhs: 'M1.vds - M1.vdsat', op: '>=', rhs: 0.1 }],
+    } as FileSheet);
+    const { n, deviceOf } = benchWith({}, ekvTable());
+    const { result } = runConditions(doc, n, [TYPICAL], deviceOf, TYPICAL)[0];
+    const { res } = solvedAgain(doc, result!, n, TYPICAL, deviceOf, undefined)();
+    const [own, again] = [result!, res].map((r) => r.transistors![0].values!);
+    expect(result!.verdict!.verdict).toBe('compliant');
+    expect(own.vgs).toBeCloseTo(0.393, 3);
+    expect(again.vgs).toBeCloseTo(own.vgs, 9);
+    expect(again.W / own.W).toBeCloseTo(1, 9);
   });
 });
 
