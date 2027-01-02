@@ -24,8 +24,8 @@ import {
   withHeld,
   type DesignVerdict,
   type Item,
-  type SeveralPointsData,
 } from './states';
+import type { SeveralPointsData } from './severalanswers';
 import {
   checkKey,
   errorsAt,

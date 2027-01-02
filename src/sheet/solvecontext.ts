@@ -16,15 +16,8 @@ import type { Solved, Solving } from './solved';
 import type { Origin, StructureGates } from './gate';
 import type { Settings } from './settings';
 import type { Stepped } from './step';
-import type {
-  Cause,
-  HeldValue,
-  ItemRef,
-  Law,
-  NoPointData,
-  SearchData,
-  SeveralPointsData,
-} from './states';
+import type { Cause, HeldValue, ItemRef, Law, NoPointData, SearchData } from './states';
+import type { SeveralPointsData } from './severalanswers';
 import { unitOfRelation } from './units';
 import { failOn } from './derived';
 import { lawIn, namesAt } from './laws';

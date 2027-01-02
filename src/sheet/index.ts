@@ -130,6 +130,7 @@ export { widthsNotCheckedText, widthsOf, type DeviceWidth } from './widths';
 export { NO_ANSWER_NOTE } from './wiring';
 export { KCL_TOL_REL, composedWiringProblems, unwiredDevices, wiringRefusal } from './nodes';
 export * from './states';
+export type * from './severalanswers';
 export type { NodeAt, OutsideTableData, SetOutside } from './outsidetable';
 export * from './verdict';
 export * from './describe';

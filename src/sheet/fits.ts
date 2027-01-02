@@ -4,14 +4,8 @@
 
 import { breaksIn, type Fit, type Fits } from './chosen';
 import { endVerdict, listedReports, runVerdict } from './items';
-import {
-  decidesNothing,
-  type Cause,
-  type Compared,
-  type DesignVerdict,
-  type Item,
-  type NotAllDesignsData,
-} from './states';
+import { decidesNothing, type Cause, type Compared, type DesignVerdict, type Item } from './states';
+import type { NotAllDesignsData } from './severalanswers';
 import type { LinedSheet } from './lines';
 import {
   devicesIn,

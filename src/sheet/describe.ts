@@ -109,12 +109,8 @@ import type {
   Cause,
   CauseName,
   DesignVerdict,
-  NotAllDesignsData,
   DidNotSettleData,
   NoPointData,
-  NearPoint,
-  WithNearPoint,
-  SeveralPointsData,
   FailsData,
   HeldValue,
   Item,
@@ -129,7 +125,6 @@ import type {
   NoRoomAt,
   OutsideRangeData,
   OutsideValue,
-  PastLimit,
   NoSolutionData,
   NoSolutionRead,
   SampleStop,
@@ -143,6 +138,13 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
+import type {
+  NearPoint,
+  NotAllDesignsData,
+  PastLimit,
+  SeveralPointsData,
+  WithNearPoint,
+} from './severalanswers';
 import {
   heldIn,
   isFingerProblem,

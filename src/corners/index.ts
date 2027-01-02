@@ -161,8 +161,8 @@ import {
   type Cause,
   type SampleStop,
   type UnresolvedDevice,
-  type WithNearPoint,
 } from '../sheet/states';
+import type { WithNearPoint } from '../sheet/severalanswers';
 import type { Fit, Fits } from '../sheet/chosen';
 import { bestFit, pointsOf as sheetPoints, withMissesOpen, type JudgedPoint } from '../sheet/fits';
 import { isOfDesign, verdictOver, type PointChecked } from '../sheet/verdict';
