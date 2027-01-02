@@ -10,6 +10,7 @@ import { BASE_KEYS } from '../../namespace';
 import { isSignedByCgs } from '../../smallsignal/terms';
 import type { Equation, Side } from '../conditions';
 import type { Ranges } from '../divide';
+import { DEVICE_FORMULAS, type Operations } from '../deviceformulas';
 import { NoValue, NotWritten, VOLTAGES, type Device, type Reading } from '../devicespan';
 import type { Summand } from '../graph';
 import { factorsOf, keyOf, type Poly } from '../linear';
@@ -444,14 +445,10 @@ export class Writer {
 
   #call(name: string, args: readonly Amount[]): Amount | undefined {
     const { lines } = this;
-    const [a, b] = args;
-    const product = (...of: Amount[]): Amount => of.reduce((x, y) => productOf(lines, x, y));
-    const number = (x: number): Amount => numberOf(lines, x);
-    const root = (x: Amount): Amount => powerOf(lines, x, 0.5);
-    const squares = (...of: Amount[]): Amount => this.#sum(of.map((x) => powerOf(lines, x, 2)));
+    const [a] = args;
     switch (name) {
       case 'sqrt':
-        return root(a);
+        return powerOf(lines, a, 0.5);
       case 'ln':
         return lnOf(lines, a);
       case 'log10':
@@ -472,28 +469,24 @@ export class Writer {
         return mostOf(lines, args, -1);
       case 'par':
         return inverseOf(lines, this.#sum(args.map((x) => inverseOf(lines, x))));
-      case 'pelgrom_vos':
-      case 'pelgrom_irel': {
-        const [, , W, L, gmId] = args;
-        const area = inverseOf(lines, product(number(2), W, L));
-        if (name === 'pelgrom_irel') return root(product(squares(product(gmId, a), b), area));
-        const beta = product(b, inverseOf(lines, gmId));
-        return root(product(number(2), squares(a, beta), area));
-      }
-      case 'noise_rms': {
-        const [white, corner, from, to, slope] = args;
-        if (![from, to, slope].every((x) => x.isNumber)) return undefined;
-        const [f0, f1, ef] = [from, to, slope].map(({ range }) => range[0]);
-        const span = Math.log(f1 / f0);
-        const z = (1 - ef) * span;
-        const band = f0 ** (1 - ef) * span * (z === 0 ? 1 : Math.expm1(z) / z);
-        const flicker = powerOf(lines, corner, ef).times(band);
-        return root(product(white, this.#sum([flicker, number(f1 - f0)])));
-      }
       default:
-        return undefined;
+        return Object.hasOwn(DEVICE_FORMULAS, name)
+          ? DEVICE_FORMULAS[name](args, this.#operations)
+          : undefined;
     }
   }
+
+  /** What the formulas of a device are put together from here. */
+  readonly #operations: Operations<Amount> = {
+    numberOf: ({ isNumber, range }) => (isNumber ? range[0] : undefined),
+    number: (x) => numberOf(this.lines, x),
+    sum: (a, b) => this.#sum([a, b]),
+    product: (a, b) => productOf(this.lines, a, b),
+    quotient: (a, b) => productOf(this.lines, a, inverseOf(this.lines, b)),
+    square: (a) => powerOf(this.lines, a, 2),
+    power: (a, by) => powerOf(this.lines, a, by),
+    root: (a) => powerOf(this.lines, a, 0.5),
+  };
 }
 
 /** The parts of a sum, each with its sign. */

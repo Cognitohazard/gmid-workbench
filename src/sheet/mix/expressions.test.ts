@@ -2,6 +2,7 @@
 
 import { expect, it } from 'vitest';
 import { createEngine, parse, scalarScope } from '../../expr';
+import '../../device';
 import type { Equation } from '../conditions';
 import { NotWritten } from '../devicespan';
 import { numbersFrom } from '../file/file.fixtures';
@@ -53,7 +54,14 @@ it('hold the number of each expression', () => {
     const one = [`sqrt(${a})`, `(${a})^2`, `ln(${a})`, `atan(${a})`, `abs(${a})`, `exp(${a})`];
     const powers = [`(${a})^-1`, `(${a})^1.5`, `(${a})^-0.5`];
     const sums = [`(${a} + ${b})`, `(${a} - ${b})`, `(${a} * ${b})`, `(${a} / ${b})`];
-    const two = [...sums, ...sums, `max(${a}, ${b})`, `min(${a}, ${b})`, `par(${a}, ${b})`];
+    const above = (): string => `exp(${pick(names)})`;
+    const ofDevices = [
+      `pelgrom_vos(abs(${a}), abs(${b}), ${above()}, ${above()}, ${above()})`,
+      `pelgrom_irel(abs(${a}), abs(${b}), ${above()}, 2, ${above()})`,
+      `noise_rms(abs(${a}), exp(${b}), 1, 100, ${pick(['0.8', '1', '1.2'])})`,
+    ];
+    const pairs = [`max(${a}, ${b})`, `min(${a}, ${b})`, `par(${a}, ${b})`];
+    const two = [...sums, ...sums, ...pairs, ...ofDevices];
     return isOfTwo ? [...of, ...by, pick(two)] : [...of, pick([...one, ...powers])];
   };
   const lost: string[] = [];
@@ -78,8 +86,12 @@ it('hold the number of each expression', () => {
       );
     /** The number of the expression, where each part of it has one. */
     const numberAt = (x: Record<string, number>): number | undefined => {
-      const all = parts.map((part) => evaluate(part, scalarScope(x)) as number);
-      return all.every((y) => Math.abs(y) < 1e100) ? all[all.length - 1] : undefined;
+      let y: number | undefined;
+      for (const part of parts) {
+        y = evaluate(part, scalarScope(x)) as number;
+        if (!(Math.abs(y) < 1e100)) return undefined;
+      }
+      return y;
     };
     const lines = new Lines();
     const own = values.map((value) => valueIn(lines, value));
