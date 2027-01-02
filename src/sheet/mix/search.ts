@@ -9,9 +9,10 @@
 import { roomsOf } from '../cut';
 import { divide, halvesAt, type Ranges } from '../divide';
 import type { Range } from '../span';
-import { compareMisses } from '../quantity';
+import { compareMissed, SAME_MISS, type Missed } from '../quantity';
 import { SmallSteps, type Design } from './improve';
 import type { Best } from './limit';
+import { isRequirement } from './margins';
 import { allOf, Part, readsOf, type Cut, type Held } from './part';
 import type { Places } from './places';
 
@@ -156,9 +157,22 @@ export class MixSearch {
       const design = steps.improved(first, STEPS);
       // The first design ends the search at once. A later one has to be better than it.
       const last = design.miss || !this.isFound ? design : steps.lowered(design, STEPS);
-      if (isCloser(last, this.closest)) this.closest = last;
+      if (!this.closest || this.#isCloser(last, this.closest)) this.closest = last;
       if (!last.miss) return;
     }
+  }
+
+  /** Whether a design is better than another one. */
+  #isCloser(design: Design, known: Design): boolean {
+    const [{ miss, goal }, { goal: other }] = [design, known];
+    if (!miss && !known.miss) return !!goal && !!other && goal.ln < other.ln - BETTER;
+    const [own, others] = [design, known].map(({ margins }): Missed => {
+      const missed = margins.filter(({ apart }) => apart > SAME_MISS);
+      const apartIn = (isOf: boolean): number[] =>
+        missed.flatMap((one) => (isRequirement(one, this.places) === isOf ? [one.apart] : []));
+      return { limits: apartIn(false), requirements: apartIn(true) };
+    });
+    return (compareMissed(own, others) || miss - known.miss) < 0;
   }
 
   /** Whether a part can hold a better design than the one that is known. */
@@ -227,15 +241,6 @@ function halvesOf(part: Part, left: Held, { of, at }: Cut): readonly Held[] {
     ...left,
     densities: new Map([...densities, [of, half]]),
   }));
-}
-
-/** Whether a design is better than the one that is known. */
-function isCloser(design: Design, known: Design | undefined): boolean {
-  if (!known) return true;
-  const [{ miss, goal }, { goal: other }] = [design, known];
-  if (!miss && !known.miss) return !!goal && !!other && goal.ln < other.ln - BETTER;
-  const [own, others] = [design, known].map(({ margins }) => margins.map(({ apart }) => apart));
-  return (compareMisses(own, others) || miss - known.miss) < 0;
 }
 
 /** Whether a part can hold a better design than another one. */

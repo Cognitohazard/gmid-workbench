@@ -3,6 +3,7 @@
 
 import { CUT, type Conditions } from '../conditions';
 import type { Ranges } from '../divide';
+import { apartBy } from '../quantity';
 import { WIDE_TOLERANCE, type Aim, type Places } from './places';
 
 /** The margin that the small steps give to a target, as a part of it. The normal calculation of a sheet finds its voltages
@@ -38,7 +39,7 @@ export interface Margin {
   readonly enough: number;
   /** How much a part that is missing here counts beside the same part at another limit. */
   readonly weight: number;
-  /** By how much the design misses the limit, as a part of it, and in volts for a region. Zero where it is met. */
+  /** How far the design is from a limit that it misses, as a part of the larger side. Zero where it is met. */
   readonly apart: number;
   /** How it moves with each value. */
   readonly slopes: Float64Array;
@@ -79,7 +80,7 @@ export function marginsAt(
         }
         const by = way * (isLog ? Math.log(a / b) : (a - b) * perA);
         const whole = Math.min(most, (aim.share * WIDE_TOLERANCE) / 2);
-        const apart = Math.max((way * (b - a)) / size, 0);
+        const apart = way * (b - a) > 0 ? apartBy(a, b) : 0;
         out.push({
           ...{ of: { place, aim }, by, whole, enough: ENOUGH * whole },
           ...{ weight: 1, apart, slopes },
@@ -139,6 +140,10 @@ export function goalAt({ all, small }: Places, design: Float64Array): Goal | und
   }
   return { ln, slopes };
 }
+
+/** Whether a limit is a requirement of the sheet. The others are what the circuit has to keep, and the typed ranges. */
+export const isRequirement = ({ of }: Margin, { all }: Places): boolean =>
+  'aim' in of && all[of.place].targets.includes(of.aim);
 
 /** By how much a design misses what is enough. */
 export const lackOf = ({ by, enough, weight }: Margin): number => weight * (enough - by);

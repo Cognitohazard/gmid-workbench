@@ -13,7 +13,7 @@ import { sheetOf } from './meaning';
 import type { Untried } from './report';
 import type { Solution } from './search';
 import { rankOf } from './verdict';
-import { compareMisses } from './quantity';
+import { apartBy, compareMissed, type Missed } from './quantity';
 import { valueAt } from './sized';
 import {
   apartAt,
@@ -631,23 +631,16 @@ function listedPoint({ res, voltages, misses, supplied }: TriedPoint): ListedPoi
 /** Two supply currents that are closer than this, as a part of a whole, are the same. */
 const SAME = 1e-6;
 
-/** How far two sides are from each other, as a part of the larger one. */
-function apartBy(a: number, b: number): number {
-  return a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));
-}
-
-/** Compares two designs that both miss something: below zero where `a` is closer to one at which everything holds. What
- *  the circuit itself has to keep counts first, which is a region, a current source or a typed range. A transistor with
- *  almost no V_DS is so wide that it meets each requirement on its gm, but it is no design. So the number of these
- *  limits that are missed comes first, then how much each of them is missed, then the misses of the requirements. */
+/** Compares two designs by what they miss (compareMissed). */
 function closerOf(a: Standing, b: Standing): number {
-  const isLimit = ({ kind }: Miss): boolean => kind !== 'requirement';
-  const limits = ({ misses }: Standing): number => misses.filter(isLimit).length;
-  const further = (isOf: (m: Miss) => boolean): number => {
-    const [ofA, ofB] = [a, b].map(({ misses, apart }) => apart.filter((_, i) => isOf(misses[i])));
-    return compareMisses(ofA, ofB);
+  const missedBy = ({ misses, apart }: Standing): Missed => {
+    const isLimit = (_: number, i: number): boolean => misses[i].kind !== 'requirement';
+    return {
+      limits: apart.filter(isLimit),
+      requirements: apart.filter((by, i) => !isLimit(by, i)),
+    };
   };
-  return limits(a) - limits(b) || further(isLimit) || further((m) => !isLimit(m));
+  return compareMissed(missedBy(a), missedBy(b));
 }
 
 /** The point that is the nearest to one at which everything holds (closerOf). Of two that are equal in this, it is the

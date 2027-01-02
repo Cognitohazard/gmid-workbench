@@ -6,6 +6,7 @@ import { LinearProgram } from '../../linearprogram';
 import type { Ranges } from '../divide';
 import {
   goalAt,
+  isRequirement,
   lackOf,
   marginsAt,
   missOf,
@@ -88,10 +89,9 @@ export const CLOSEST: Held = new Map();
 
 /** A limit as the closest design counts it. The limits of the circuit itself come first, such as the region of a
  *  transistor, and so do the ranges that the designer accepts. Only the targets share what is missing. */
-function asFirst(margin: Margin, { all }: Places): Margin {
-  const { of } = margin;
-  if ('value' in of) return { ...margin, weight: FIRST };
-  return all[of.place].targets.includes(of.aim) ? margin : { ...margin, ...PHYSICAL };
+function asFirst(margin: Margin, places: Places): Margin {
+  if ('value' in margin.of) return { ...margin, weight: FIRST };
+  return isRequirement(margin, places) ? margin : { ...margin, ...PHYSICAL };
 }
 
 /** The small steps between the designs of some places. */
