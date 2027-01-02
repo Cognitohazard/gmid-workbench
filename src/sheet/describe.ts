@@ -5314,17 +5314,6 @@ export function withinErrorClause(f: FailedAt): Line {
 /** The failed items that say why a sample has no design (SampleStop), the cause of the others first. */
 const stopRoots = (s: SampleStop): SampleStop['failed'] => rootsFirst(s.failed);
 
-/** Why a sample of a sweep has no design to measure, as a clause after a place or "because": the
- *  first item that failed. Undefined where the sample names none. */
-function stopClause(s: SampleStop): Line | undefined {
-  const [f] = stopRoots(s);
-  if (!f) return undefined;
-  const missed = missedTarget(f);
-  if (missed) return stepsClause(missed.name, missed.text);
-  const d = unresolvedDevice(f);
-  return d ? UNRESOLVED_TEXT[d.problem](nm(d.name), d)[0] : failedClause(f);
-}
-
 /** The text of each item that a sample without a design rests on, with its fix. */
 export const stopLines = (s: SampleStop): readonly Line[] =>
   distinctLines(stopRoots(s).flatMap((f) => findingLines(stopText(f))));
@@ -5360,7 +5349,8 @@ export function sampleReason(
 /** Why a result has no value at the sample `i`: as a clause, and the rest with the numbers. `on` is what the result
  *  waits on there (SweepCurve.on). Where the verdict of the sample rests on this item, the clause is the one of
  *  sampleReason, so a proof reads as a proof. Otherwise it only says what the item lacks. `isProved` says whether the
- *  result has a proof that the item has no value. A miss within the error of the table is none. */
+ *  result has a proof that no value of the item fits the circuit and the stated regions. A miss within the error of the
+ *  table is none, and neither is a proof about the simplified circuit. */
 export function gapReason(
   s: Pick<SheetSweep, 'failed' | 'stops'>,
   i: number,
@@ -5375,7 +5365,7 @@ export function gapReason(
   const [f] = stopRoots(stop);
   if (!f) return { clause: withheldClause(on), lines: [], isProved: false };
   const clause = shortClause(f);
-  const isProved = isProof(f.cause) && !isWithinTableError(f.cause);
+  const isProved = isProof(f.cause) && !isOfSimplified(f.cause) && !isWithinTableError(f.cause);
   return { clause, lines: linesBeside(clause, stop), isProved };
 }
 
@@ -5403,7 +5393,9 @@ function shortClause(f: FailedAt): Line {
     return isWithinTableError(f.cause)
       ? t`${sourceVoltage(source, f)} by less than the error of the table`
       : sourceClause(source, f);
-  return stopClause({ failed: [isEndEntry(f) ? f : { ...f, end: undefined }] }) ?? [];
+  const d = unresolvedDevice(f);
+  if (d) return UNRESOLVED_TEXT[d.problem](nm(d.name), d)[0];
+  return failedClause(isEndEntry(f) ? f : { ...f, end: undefined });
 }
 
 /** What a proof says, as such a clause. */

@@ -13,6 +13,7 @@ import { noValueOn } from './items';
 import { sheet, table } from './library.fixtures';
 import { readSheet, type FileSheet } from './file';
 import { linesOfFile, oneTransistor } from './file/file.fixtures';
+import { cutTable } from './tables.fixtures';
 import type { LinedSheet } from './lines';
 import { withEnds, type SheetSweep } from './types';
 
@@ -481,6 +482,17 @@ describe('the short reason of a sample', () => {
         null,
         { text: 'no value was found for V(x)', isProved: false },
       ]);
+    });
+
+    it('claims no proof of the full circuit where only the simplified one is proved', () => {
+      const ota = sheet('otas/five-transistor-ota.json');
+      const doc: LinedSheet = { ...ota, simplifications: ['no-channel-length-modulation'] };
+      // The full circuit needs a larger V_DS than this table has.
+      const short = cutTable(table, 'vds', (v) => v < 1.01);
+      const s = sweepSheet(doc, 'CM_dc', short, 2, undefined, { ends: { min: 0.33, max: 0.34 } });
+      const [gap] = reasonsOf(s, 'Av');
+      expect(gap?.text).toMatch(/^with drain effects ignored, /);
+      expect(gap?.isProved).toBe(false);
     });
 
     it('claims no proof where the miss is smaller than the error of the table', () => {

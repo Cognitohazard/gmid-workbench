@@ -1838,8 +1838,9 @@ the last value, and the reason. For example, a five-transistor OTA with a low in
 - On a narrow screen, the reason stands on its own line under the numbers.
 
 One plotted result has no line that shows a miss. So the chart marks its gaps also where the design is missing and a
-line of the margin chart is below 0 (`plottedGaps`). A gap has dots where the tool proves that the value cannot exist,
-and the hatch where nothing is proved. A miss within the error of the table proves nothing. The row gives the reason of
+line of the margin chart is below 0 (`plottedGaps`). A gap has dots where the tool proves that no value fits the circuit
+and the stated regions. Elsewhere it has the hatch. A miss within the error of the table proves nothing, and a proof
+about a simplified circuit does not prove the full one. The row gives the reason of
 the gap (`gapReason` in the core), and not the requirement that fails beside it. For example, an OTA has an input that is
 too low for its tail, and the input also misses its own requirement. With the gain plotted, the row reads
 `non-compliant`, `450 to 563.8 mV`, `tail is out of saturation at every V(tail) that balances the currents of in, inr, ld
