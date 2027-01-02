@@ -99,7 +99,7 @@ function failingAtAll(name: string, readings: Readings, { stops, value }: Steps)
  * with it. What the result says of the two ends is what a feasible range says. The search has no span, and
  * the result only the name, where the value is no number, or is zero with no range to work over. `at` names
  * the value as in feasibleRange. `runs` is what runConditions returned for these arguments. Give it where you have it,
- * because the search then keeps the sizes of that design, and it calculates the design one time less.
+ * because the search then does not calculate the sheet again to get its design.
  */
 export function worksOver(
   at: string,

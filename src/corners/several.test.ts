@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { foldedDemo } from '../lookup/fold.fixtures';
 import { numbersOf } from '../grid';
-import { findLength } from '../find';
+import { findLength, worksOver } from '../find';
 import { columnOf } from '../read';
 import { lineText, textOf, verdictReason, type SheetResult } from '../sheet';
 import { linesOfFile } from '../sheet/file/file.fixtures';
@@ -67,6 +67,29 @@ const vgsOf = ([own]: readonly ConditionRun[], name = 'M1'): number =>
   own.result!.values[`${name}__vgs`];
 const notes = ({ warnings }: SheetResult): string[] =>
   warnings.filter((w) => w.rule === 'sheet-other-value').map((w) => w.message);
+
+describe('how far a drain voltage can go with the sizes of the design', () => {
+  const ranged = (check: ReturnType<typeof limit>, over: object = {}): FileSheet =>
+    file([check], [M(1)], {
+      params: [{ name: 'VD', owner: 'spec', unit: 'V', value: 0.9, ...over }],
+      imposed: { d1: 'VD', g1: 'find' },
+    });
+
+  it.each([
+    ['the slow condition', ranged(limit('M1.vgs', '<=', 0.4))],
+    [
+      'the lowest drain voltage of its operating range',
+      ranged(limit('M1.vgs - M1.vds', '<=', 0.15), { operatingRange: { min: 0.2, max: 1 } }),
+    ],
+  ])('is about the transistor of the sheet where %s decides which one this is', (_, sheet) => {
+    const known = runs(sheet);
+    expect(vgsOf(known)).toBeCloseTo(0.265, 3);
+    const reach = (of?: readonly ConditionRun[]) =>
+      worksOver('VD', linesOfFile(sheet), device, device.keys, deviceOf, TYPICAL, { runs: of });
+    expect(reach().ends!.map(({ by }) => by)).toEqual([undefined, undefined]);
+    expect(reach()).toEqual(reach(known));
+  });
+});
 
 describe('a requirement that the preferred transistor misses only at the slow condition', () => {
   const sheet = file([limit('M1.vgs', '<=', 0.4)]);

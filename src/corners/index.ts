@@ -1356,7 +1356,9 @@ function heldFrom(
       },
       items,
     };
-  return withNominalRange(sizedDesign(prepared.doc, sized.result, { moves }), sized.result);
+  const design = sizedDesign(prepared.doc, sized.result, { moves });
+  // An end of the operating range that is written with the value that moves, such as VDD - 0.45, moves with it.
+  return moves === undefined ? withNominalRange(design, sized.result) : design;
 }
 
 /** What one checked point of a design gives a search (PointProbe). */
@@ -1413,8 +1415,8 @@ const isSameNumber = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 
  *
  * `outside` names a value from outside the circuit, such as a supply or a load, for a search that gives it
  * other numbers. The design then keeps the sizes that it has with the number of the sheet, and each point
- * holds it. The operating range of that value gives no points, because the search moves the value itself. `runs` is what
- * runConditions returned for the sheet, where the caller has it. The sizes are then those of that design.
+ * holds it. The operating range of that value gives no points, because the search moves the value itself. The sizes are
+ * those of the design that runConditions gives for the sheet. `runs` is what it returned, where the caller has it.
  */
 export function pointProbe(
   doc: LinedSheet,
@@ -1437,7 +1439,7 @@ export function pointProbe(
 
   /** The design at one set of values: its run where it is sized, the design held from it, and each
    *  condition's own point, each made once and only where it is asked for. With `kept`, the design is
-   *  that one at every condition. `known` is its run where it is sized. */
+   *  that one at every condition. Without it, `known` is its run where it is sized. */
   const designAt = (
     set: Readonly<Record<string, number>>,
     kept?: () => ReturnType<typeof heldFrom>,
@@ -1452,10 +1454,9 @@ export function pointProbe(
       const id = conditionKeyId(key);
       let out = centres.get(id);
       if (!out) {
-        const design = isSizedAt(key) ? undefined : held();
-        out = !design
-          ? run({ ...here, doc: withoutRange(here.doc) }, key)
-          : 'issue' in design
+        const design = held();
+        out =
+          'issue' in design
             ? refused(here, key, 'checked', [design.issue], design.items)
             : run(here, key, { ...design, doc: withoutRange(design.doc) });
         centres.set(id, out);
@@ -1479,9 +1480,16 @@ export function pointProbe(
     };
     return { at, held, compared };
   };
-  // The sizes are those with the number that the sheet has for the value from outside.
-  const known = opts.runs?.find((r) => sameCondition(r.key, sizedAt));
-  const sheet = outside === undefined ? undefined : designAt({}, undefined, known);
+  // The sizes are those with the number that the sheet has for the value from outside. Where several designs fit, an end
+  // of the range of that value can decide which one the sheet has.
+  const runOfSheet = (): ConditionRun => {
+    const known = opts.runs?.find((r) => sameCondition(r.key, sizedAt));
+    return (
+      known ??
+      runsOf(whole, primaryDevice, asked, deviceOf, sizedAt, { settings: opts.settings })[0]
+    );
+  };
+  const sheet = outside === undefined ? undefined : designAt({}, undefined, runOfSheet());
   const own = prepared.doc.params.find((p) => p.name === outside)?.value ?? NaN;
   const points: readonly PointAt[] = asked.flatMap((key) => [
     { key },
