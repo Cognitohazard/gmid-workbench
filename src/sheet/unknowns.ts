@@ -3,6 +3,7 @@
 // unknown while the values to find lie in ranges, and it writes the terms of the sums that the search adds up (cut.ts).
 // Pure; zero DOM.
 
+import { widthPower } from '../derive';
 import { nodeOfName, parse, type ExprNode } from '../expr';
 import type { DeviceTable } from '../types';
 import type { Circuit } from './circuit';
@@ -22,6 +23,7 @@ import {
   type Reading,
 } from './devicespan';
 import { flatCircuit } from './flat';
+import type { Summand } from './graph';
 import { atomPoly, constPoly, factorsOf, replaced, scale, type Poly } from './linear';
 import { waysOf } from './currentspan';
 import { insteadOf, type Same } from './halves';
@@ -94,6 +96,25 @@ export interface Logs {
   readonly k: number;
   readonly of: ReadonlyMap<string, number>;
 }
+
+/** What gives an unknown, as the sheet and the tables say it. */
+export type GivenBy =
+  /** A quantity that a transistor has at its voltages, with its width. */
+  | { readonly dev: Device; readonly quantity: string }
+  /** The width at which a quantity of a transistor has its known value. */
+  | { readonly dev: Device; readonly widthBy: string }
+  | { readonly said: SaidAt }
+  | { readonly form: Poly }
+  /** The capacitance of a node. */
+  | { readonly capacitance: string };
+
+/** What stands for an unknown: its number, a value to find, a sum or a product of others, or what gives it. */
+export type StandsFor =
+  | { readonly number: number }
+  | { readonly place: number; readonly isLog: boolean }
+  | { readonly sum: Poly }
+  | { readonly product: Logs }
+  | GivenBy;
 
 const logsOf = (id: string, power = 1): Logs => ({ k: 0, of: new Map([[id, power]]) });
 export const numberLogs = (x: number): Logs => ({ k: Math.log(Math.abs(x)), of: new Map() });
@@ -191,6 +212,7 @@ export class Unknowns {
       readonly of: (r: Reading) => Tilted;
       /** The column of a table that gives it for each metre of width. */
       readonly column?: readonly [dev: Device, name: string];
+      readonly by: GivenBy;
     }
   >();
   /** The transistors whose tables are read, by their paths. */
@@ -313,6 +335,24 @@ export class Unknowns {
     return this.given.get(id)?.reads ?? [];
   }
 
+  /** Some unknowns, with what gives each one that only an expression reads (#beside) in its place. */
+  behindRead(ids: Iterable<string>): string[] {
+    const all = new Set([...ids].map((id) => this.ofHalf(id).id));
+    const isBeside = (id: string): boolean => !this.isGiven(id);
+    for (const id of all) {
+      if (!isBeside(id)) continue;
+      const { kind, path, name } = partsOf(id);
+      const said = kind === 'device' ? undefined : this.#saidOf(id);
+      const parts = said ? [said] : kind === 'device' ? [] : this.capacitanceParts(id);
+      const reads =
+        kind === 'device'
+          ? [...this.readsOf(this.device(path).volts), ...(widthPower(name) ? [`d:${path}W`] : [])]
+          : parts.flatMap((part) => Object.values(('said' in part ? part.said : part).binds));
+      for (const x of reads) all.add(this.ofHalf(x).id);
+    }
+    return [...all].filter((id) => !isBeside(id));
+  }
+
   /** The unknowns in some forms. */
   readsOf(forms: readonly Poly[]): string[] {
     return [...new Set(forms.flatMap((f) => [...f.keys()].flatMap(factorsOf)))];
@@ -400,12 +440,16 @@ export class Unknowns {
     return at ?? undefined;
   }
 
-  /** The capacitance of a node, as the calculation adds it up (Summand). */
-  capacitance(id: string, r: Reading): Tilted {
+  /** What the calculation adds up to the capacitance of a node. */
+  capacitanceParts(id: string): readonly Summand[] {
     const { sum: parts } =
       this.circuit.graph.relations.find((x) => x.sum && x.determines === id) ?? {};
-    if (!parts) return stop(`nothing adds up to ${id}`);
-    const of = parts.map(({ said, charge }) =>
+    return parts ?? stop(`nothing adds up to ${id}`);
+  }
+
+  /** The capacitance of a node, as the calculation adds it up (Summand). */
+  capacitance(id: string, r: Reading): Tilted {
+    const of = this.capacitanceParts(id).map(({ said, charge }) =>
       charge
         ? capacitanceOver(charge, (name) => this.read(said.binds[name], r))
         : this.expression(said, r),
@@ -463,7 +507,9 @@ export class Unknowns {
       : kind === 'node'
         ? this.#withFollowers(id, own)
         : own;
-    const at = this.values.push({ low, high, group: 0, isLog }) - 1;
+    const [least, most] = (!range && this.known.opened && this.#inTable(id, true)) || own;
+    const beyond = least < own[0] || most > own[1] ? { beyond: [least, most] as const } : {};
+    const at = this.values.push({ low, high, group: 0, isLog, ...beyond }) - 1;
     this.places.set(id, at);
     return at;
   }
@@ -491,13 +537,13 @@ export class Unknowns {
 
   /** The voltages of a transistor that its table holds. Where a transistor can be outside its table, they go on to what
    *  the sources of the circuit can give. */
-  #inTable(id: string): Range | undefined {
+  #inTable(id: string, hasOutside = !!this.known.proof?.hasOutside): Range | undefined {
     const { kind, path, name } = partsOf(id);
     const table = kind === 'device' ? this.circuit.levels.get(path)?.table : undefined;
     const values = table?.grid.axes.find((a) => a.name === name)?.values;
     if (!values?.length) return undefined;
     const [low, high] = [Math.min(...values), Math.max(...values)];
-    if (!this.known.proof?.hasOutside) return [low, high];
+    if (!hasOutside) return [low, high];
     const [least, most] = this.known.nodeRange(name === 'vgs' && this.#isOnGates(path));
     const [lowest, highest] = this.known.nodeRange(false);
     return [Math.min(low, least - highest), Math.max(high, most - lowest)];
@@ -513,6 +559,29 @@ export class Unknowns {
   /** The logarithm of a value that is looked for by it. */
   #isLog(id: string): boolean {
     return !this.lines.has(id) && this.values[this.placeFor(id)].isLog;
+  }
+
+  /** What stands for an unknown. An unknown that no condition reads follows from a table or from the sheet. */
+  standsFor(id: string): StandsFor {
+    const number = this.known.numberOf(id);
+    if (number !== undefined) return { number };
+    const sum = this.lines.get(id);
+    if (sum) return { sum };
+    const product = this.logs.get(id);
+    if (product) return { product };
+    const given = this.given.get(id);
+    if (given) return given.by;
+    const place = this.places.get(id);
+    if (place !== undefined) return { place, isLog: this.values[place].isLog };
+    const { kind, path, name } = partsOf(id);
+    if (kind === 'device') return { dev: this.device(path), quantity: name };
+    const said = this.#saidOf(id);
+    return said ? { said } : { capacitance: id };
+  }
+
+  /** The expression that gives an unknown. */
+  #saidOf(id: string): Said | undefined {
+    return (this.#expressions ??= expressionsIn(this.#all)).get(id);
   }
 
   /** The value of an unknown as a relation names it. */
@@ -551,7 +620,7 @@ export class Unknowns {
   #beside(id: string, r: Reading): Tilted {
     const { kind, path, name } = partsOf(id);
     if (kind === 'device') return this.spans.quantity(this.device(path), name, r);
-    const by = (this.#expressions ??= expressionsIn(this.#all)).get(id);
+    const by = this.#saidOf(id);
     return by ? this.expression(by, r) : this.capacitance(id, r);
   }
 

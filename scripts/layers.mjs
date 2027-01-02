@@ -22,6 +22,7 @@ export const LAYERS = [
       'src/units',
       'src/expr',
       'src/grid',
+      'src/linearprogram',
       'src/parse',
     ],
   },

@@ -1,10 +1,8 @@
 // Reads the requirements of a calculated sheet through the unknowns of its circuit, for the tests.
 
 import type { Pass } from './calculate';
-import { componentId } from './currents';
 import { partsOf } from './meaning';
-import { openChoices } from './readings';
-import { requirementsOf, type KnownAt, type Requirement, type Side } from './requirements';
+import type { Side } from './requirements';
 import { evalBound } from './scalar';
 
 /** The number of an unknown in a calculation. */
@@ -32,15 +30,3 @@ export function readerOf(pass: Pass): (side: Side) => number | undefined {
     );
   };
 }
-
-const knownIn = (pass: Pass): KnownAt => {
-  const numberOf = numbersOf(pass);
-  return {
-    numberOf,
-    currentOf: (source) => numberOf(componentId(source)),
-    isOff: (path) => !!pass.sized.get(path)?.report.off,
-  };
-};
-
-export const requirementsIn = (pass: Pass): Requirement[] =>
-  requirementsOf(pass.of.circuit, knownIn(pass), (level) => openChoices(pass, level));

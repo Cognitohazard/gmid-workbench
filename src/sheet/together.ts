@@ -370,7 +370,10 @@ export function noneTogether(
       if (all && !all.parts.length) return all.isAll ? false : undefined;
       const [first] = members.keys();
       const regions = members.size === 1 ? regionsIn(circuit) : undefined;
-      if (regions?.size && isSomeLeft(conditions.inRegions(regions), proof) === false) {
+      if (
+        regions?.size &&
+        isSomeLeft(conditions.and(conditions.inRegions(regions)), proof) === false
+      ) {
         const { parts } = all ?? partsLeft(conditions.problem, proof, SOME);
         inRegions = onlyInRegions(conditions, devices, regions, parts, first);
         return false;
@@ -391,7 +394,7 @@ export function noneTogether(
       if ('why' in inside) return undefined;
       const { parts, isAll } = partsLeft(inside.problem, proof, SOME);
       if (!parts.length && isAll) outside = outsideAt(devices, all.parts.map(middleOf));
-      const past = partsLeft(inside.pastFirstStep(), proof, SOME).parts;
+      const past = partsLeft(inside.and(inside.pastFirstStep()), proof, SOME).parts;
       if (!past.length) gap = belowFirstStep(devices, parts);
       else near = past.flatMap((part) => inside.valueAt(first, middleOf(part)) ?? []);
       return parts.length ? true : undefined;
@@ -423,7 +426,7 @@ function onlyInRegions(
   first: string,
 ): InRegions {
   const isEnough = (path: string, region: Region): boolean => {
-    const problem = conditions.inRegions(new Map([[path, region]]));
+    const problem = conditions.and(conditions.inRegions(new Map([[path, region]])));
     const isNoneIn = (values: Problem['values']): boolean =>
       isSomeLeft({ ...problem, values }, IN_REGIONS) === false;
     const within = ({ low, high }: Box) =>

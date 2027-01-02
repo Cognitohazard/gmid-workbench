@@ -548,6 +548,12 @@ export class DeviceSpans {
     return this.#along(dev, [slopes[0], slopes[1]], isSloped ? slopes : undefined, r);
   }
 
+  /** What a column can be at some voltages, with the error of the table and past the ends of it. */
+  limitsInProof(dev: Device, name: string, v: Volts3): Range {
+    const spans = new DeviceSpans(this.values, { hasError: true, hasOutside: true });
+    return spans.#columnWithError(dev, name, v, sloping()).value;
+  }
+
   /** The limits of a column for a proof. */
   #columnWithError(dev: Device, name: string, v: Volts3, out: Float64Array): Tilted {
     const { at } = dev;
@@ -657,12 +663,7 @@ export class DeviceSpans {
    *  that of the other end of its channel. */
   quantity(dev: Device, name: string, r: Reading): Tilted {
     if (dev.either && !SIGNED.has(name))
-      return this.#bothWays(dev, r, (of, isTurned) => {
-        const column = columnRead(name, isTurned);
-        return column === name || this.#hasQuantity(of, column)
-          ? this.quantity(of, column, r)
-          : this.#withoutNumber(r);
-      });
+      return this.#ofEither(dev, name, r, (of, column) => this.quantity(of, column, r));
     if (name === dev.by?.quantity) {
       const { curve, times, beside } = dev.by;
       const at = product(this.column(dev, curve, r), pointSpan(times) as Tilted);
@@ -678,8 +679,25 @@ export class DeviceSpans {
     return product(at, exp(product(size, pointSpan(by) as Tilted)));
   }
 
-  /** A quantity that a transistor has at its voltages with the width of its table. Its current flows as it is drawn. */
+  /** What a quantity of a transistor can be over all of its voltages, where its current can flow both ways. */
+  #ofEither(
+    dev: Device,
+    name: string,
+    r: Reading,
+    read: (of: Device, column: string) => Tilted,
+  ): Tilted {
+    return this.#bothWays(dev, r, (of, isTurned) => {
+      const column = columnRead(name, isTurned);
+      return column === name || this.#hasQuantity(of, column)
+        ? read(of, column)
+        : this.#withoutNumber(r);
+    });
+  }
+
+  /** A quantity that a transistor has at its voltages with the width of its table. */
   atTableWidth(dev: Device, name: string, r: Reading): Tilted {
+    if (dev.either && !SIGNED.has(name))
+      return this.#ofEither(dev, name, r, (of, column) => this.atTableWidth(of, column, r));
     const holds = tableHolds(dev.table.grid, metaScalars(dev.table.meta));
     const scalars = metaScalars(dev.table.meta);
     const known = new Map<string, Tilted>();

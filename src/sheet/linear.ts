@@ -25,7 +25,7 @@ export const factorsOf = (key: string): string[] =>
   key === '' ? [] : key.startsWith('[') ? (JSON.parse(key) as string[]) : [key];
 
 /** The key of a monomial with these factors. */
-const keyOf = (factors: readonly string[]): string => {
+export const keyOf = (factors: readonly string[]): string => {
   const sorted = [...factors].sort();
   return sorted.length <= 1 ? (sorted[0] ?? '') : JSON.stringify(sorted);
 };

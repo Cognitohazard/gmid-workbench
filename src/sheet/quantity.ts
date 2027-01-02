@@ -134,7 +134,11 @@ export const sameMargin = (a: number, b: number): boolean =>
 
 /** Two misses that are closer than this, as a part of a whole, are the same. A search finds a value less exactly than a
  *  margin is calculated from it. */
-const SAME_MISS = 1e-6;
+export const SAME_MISS = 1e-6;
+
+/** How far two sides are from each other, as a part of the larger one. */
+export const apartBy = (a: number, b: number): number =>
+  a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));
 
 /** Compares two designs by how much each one misses its requirements: the largest misses first, then the next ones, so a
  *  miss that is the same at both decides nothing. Below zero where `a` misses by less. */
@@ -146,6 +150,22 @@ export function compareMisses(a: readonly number[], b: readonly number[]): numbe
   }
   return 0;
 }
+
+/** How far a design is from what it misses. The limits are what the circuit itself has to keep: a region, a current source
+ *  or a typed range. The requirements of the sheet are apart from these. */
+export interface Missed {
+  readonly limits: readonly number[];
+  readonly requirements: readonly number[];
+}
+
+/** Compares two designs that both miss something: below zero where `a` is closer to one at which everything holds. The
+ *  limits count first. A transistor with almost no V_DS is so wide that it meets each requirement on its gm, but it is no
+ *  design. So the number of limits that are missed comes first, then how much each of them is missed, then the misses of
+ *  the requirements. */
+export const compareMissed = (a: Missed, b: Missed): number =>
+  a.limits.length - b.limits.length ||
+  compareMisses(a.limits, b.limits) ||
+  compareMisses(a.requirements, b.requirements);
 
 /**
  * A check's relative margin (a fraction of its limit) as a signed percentage, as the mock writes

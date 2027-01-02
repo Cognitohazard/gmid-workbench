@@ -19,6 +19,7 @@
 import { Held } from '../grid';
 import { fineLines, type FineLines } from '../read';
 import type { DeviceTable } from '../types';
+import { Block, piecesOf, type Pieces } from './block';
 import type { Range } from './span';
 import {
   alongDrain,
@@ -30,6 +31,7 @@ import {
   type Signs,
   type Volts,
 } from './currentspan';
+import { shiftsAnywhere } from './tableshift';
 import { diodeFolded } from './transistor';
 
 /** The ranges of V_DS, V_SB and V_GS, each as its two ends: [d0, d1, b0, b1, g0, g1]. */
@@ -46,26 +48,6 @@ const ROW = 32;
 /** The most points of the finer table that a range is read at. A wider one is bounded by the stored points. */
 const MOST = 1500;
 
-/** Part of one axis of the finer table: the points from `from` on that hold a range, and where the range starts in
- *  the first piece and ends in the last one, from 0 to 1. */
-interface Pieces {
-  readonly from: number;
-  readonly count: number;
-  readonly start: number;
-  readonly end: number;
-}
-
-function piecesOf({ values }: Volts, lo: number, hi: number): Pieces {
-  if (values.length === 1) return { from: 0, count: 0, start: 0, end: 0 };
-  const last = values.length - 1;
-  const [a, b] = [lo, hi].map((x) => Math.min(Math.max(x, values[0]), values[last]));
-  const from = below(values, a);
-  let to = from;
-  while (to + 1 < last && values[to + 1] < b) to++;
-  const part = (x: number, i: number): number => (x - values[i]) / (values[i + 1] - values[i]);
-  return { from, count: to - from + 1, start: part(a, from), end: part(b, to) };
-}
-
 /** The places of the stored points around a range, with `by` more of them at each end. */
 function storedAround({ values, stored }: Volts, lo: number, hi: number, by = 0): number[] {
   const places = [...stored.keys()];
@@ -77,47 +59,14 @@ function storedAround({ values, stored }: Volts, lo: number, hi: number, by = 0)
 /** How far gm/ID can rise below the first stored V_DS, as a multiple of what a straight line gives (riseBelowFirst). */
 const MOST_TO_PEAK = 3;
 
+/** Some ranges that end at stored voltages, with a number of their own. */
+export interface Around {
+  readonly key: number;
+  readonly volts: Volts3;
+}
+
 /** Whether a range lies in a table, partly in it, or past an end of it. */
 type Reach = 'inside' | 'partly' | 'outside';
-
-/** A column over the points of three axes, the last one fastest. */
-class Block {
-  data = new Float64Array(0);
-  readonly size = [1, 1, 1];
-
-  shape(a: number, b: number, c: number): this {
-    [this.size[0], this.size[1], this.size[2]] = [a, b, c];
-    if (this.data.length < a * b * c) this.data = new Float64Array(2 * a * b * c);
-    return this;
-  }
-
-  copy(from: Block): this {
-    const [a, b, c] = from.size;
-    this.shape(a, b, c).data.set(from.data.subarray(0, a * b * c));
-    return this;
-  }
-
-  /** Moves the first and the last points along `axis` to the ends of a range. The column runs straight between two
-   *  points. */
-  clip(axis: number, { count, start, end }: Pieces): this {
-    if (count === 0) return this;
-    const { data } = this;
-    const [a, b, c] = this.size;
-    const step = axis === 0 ? b * c : axis === 1 ? c : 1;
-    const last = (this.size[axis] - 1) * step;
-    // The points of the other two axes, for the first point along this one.
-    const [n, by, m] = axis === 0 ? [b, c, c] : axis === 1 ? [a, b * c, c] : [a * b, c, 1];
-    for (let i = 0; i < n; i++)
-      for (let at = i * by; at < i * by + m; at++) {
-        const y = data[at];
-        const z = data[at + last];
-        const before = data[at + last - step];
-        data[at] = y + (data[at + step] - y) * start;
-        data[at + last] = before + (z - before) * end;
-      }
-    return this;
-  }
-}
 
 const [RAW, RAW2, A, B] = [new Block(), new Block(), new Block(), new Block()];
 
@@ -145,6 +94,9 @@ export class LengthTable {
   /** Points of the finer table by the name of the column, in rows of ROW along V_GS. */
   readonly #rows = new Map<string, Map<number, Float64Array>>();
   readonly #trees = new Map<string, Tree | undefined>();
+  /** The sign of a column in the whole table, where that was asked. It is 0 for one that has both. */
+  readonly #signOf = new Map<string, 1 | -1 | 0>();
+  #isShown?: boolean;
   readonly #held = new Held(() => {
     this.#rows.clear();
     this.#trees.clear();
@@ -182,6 +134,19 @@ export class LengthTable {
     const [D, B] = this.axes;
     const has = (name: string): boolean => this.#linesOf('id').axes.some((a) => a.name === name);
     return [...(has('vds') ? [D.inTable(i)] : []), ...(has('vsb') ? [B.inTable(j)] : [])];
+  }
+
+  /** Whether the table has a column, or V_GS itself. */
+  hasColumn(name: string): boolean {
+    return name === 'vgs' || this.#table.grid.quantities.has(name);
+  }
+
+  /** A column from the lowest V_GS to the highest one, at one place of V_DS and V_SB in the finer table. It is not
+   *  kept. */
+  alongGate(name: string, i: number, j: number): Float64Array {
+    const [, , G] = this.axes;
+    const row = this.#linesOf(name).part(this.#places(i, j), 0, G.values.length);
+    return G.inTable(0) === 0 ? row : row.reverse();
   }
 
   #row(name: string, i: number, j: number, r: number): Float64Array {
@@ -253,18 +218,22 @@ export class LengthTable {
           i === 0 &&
           nd > 1 &&
           [over, under].every((q) => this.#stored(q, 0, j, 0) === 0);
-        const rows = lines.logs(this.#places(D.stored[i] + Number(isNext), B.stored[j]));
+        const places = this.#places(D.stored[i] + Number(isNext), B.stored[j]);
+        const rows = lines.logs(places);
+        // A capacitance between two terminals can be below zero.
+        const below = rows.some((row) => row.some(Number.isNaN)) ? lines.logs(places, -1) : [];
         for (let k = 0; k < ng; k++) {
           let [lo, hi] = [Infinity, -Infinity];
-          for (const row of rows) {
-            const y = row[isUp ? k : ng - 1 - k];
+          rows.forEach((row, n) => {
+            const at = isUp ? k : ng - 1 - k;
+            const y = row[at] === row[at] ? Math.exp(row[at]) : -Math.exp(below[n][at]);
             lo = Math.min(lo, y);
             hi = Math.max(hi, y);
-          }
+          });
           // A current at a V_DS of zero has no logarithm.
           const isZero = lo !== lo && this.#stored(name, i, j, k) === 0;
-          low[o + k] = isZero ? 0 : lo === lo ? Math.exp(lo) : -Infinity;
-          high[o + k] = isZero ? 0 : hi === hi ? Math.exp(hi) : Infinity;
+          low[o + k] = isZero ? 0 : lo === lo ? lo : -Infinity;
+          high[o + k] = isZero ? 0 : hi === hi ? hi : Infinity;
         }
       }
     const levels = [this.#halved({ size: [nd, nb, ng], low, high }, 1)];
@@ -394,12 +363,19 @@ export class LengthTable {
     return true;
   }
 
-  /** By how much the logarithm of a column can be off over some ranges, with the straight lines that the engine reads
-   *  between two points of the finer table. Undefined where nothing shows it, as outside the table. */
+  /** The V_DS from which on the table shows its error. */
+  get firstVds(): number {
+    return firstVdsOf(this.#table);
+  }
+
+  /** By how much the logarithm of the size of a column can be off over some ranges, with the straight lines that the
+   *  engine reads between two points of the finer table. Undefined where nothing shows it, as outside the table, or
+   *  where the column can have both signs. */
   errorOver(name: string, v: Volts3): number | undefined {
-    if (this.reach(v) !== 'inside' || !this.isPositive(name, v)) return undefined;
+    if (this.reach(v) !== 'inside' || !this.#signOver(name, v) || !this.#showsError)
+      return undefined;
     const [d0, d1] = this.#isDiode ? [v[4], v[5]] : [v[0], v[1]];
-    if (d0 < firstVdsOf(this.#table)) return undefined;
+    if (d0 < this.firstVds) return undefined;
     const bend = this.#bend(v);
     if (!Number.isFinite(bend)) return undefined;
     const curve = name === 'gm:id' ? 'gm/id' : name;
@@ -409,7 +385,26 @@ export class LengthTable {
 
   /** Whether a column is nowhere below zero over some ranges, so that it has a logarithm there. */
   isPositive(name: string, v: Volts3): boolean {
-    return this.#overWhole(name === 'gm:id' ? 'gm/id' : name, v)[0] >= 0;
+    return this.#signOver(name, v) === 1;
+  }
+
+  /** The sign of a column over some ranges, or 0 where it can have both. */
+  #signOver(name: string, v: Volts3): 1 | -1 | 0 {
+    const column = name === 'gm:id' ? 'gm/id' : name;
+    const signIn = (low: number, high: number): 1 | -1 | 0 => (low >= 0 ? 1 : high < 0 ? -1 : 0);
+    let sign = this.#signOf.get(column);
+    if (sign === undefined) {
+      const top = this.whole.#tree(column)?.levels.at(-1);
+      this.#signOf.set(column, (sign = top ? signIn(top.low[0], top.high[0]) : 0));
+    }
+    if (sign) return sign;
+    const [low, high] = this.#overWhole(column, v);
+    return signIn(low, high);
+  }
+
+  /** Whether the table shows by how much it can be off between its stored points. */
+  get #showsError(): boolean {
+    return (this.#isShown ??= !!shiftsAnywhere(this.#table, this.#L));
   }
 
   /** The largest gm/ID of the table, or infinity where a point of it has no current. */
@@ -518,6 +513,40 @@ export class LengthTable {
       const { values, ends } = this.axes[i >> 1];
       return values.length === 1 ? x : Math.min(Math.max(x, ends.low), ends.high);
     });
+  }
+
+  /** The stored voltages around some ranges. Along V_GS, they are at every `step`th stored point. */
+  storedAround(v: Volts3, step = 1): Around {
+    const volts = new Float64Array(6);
+    let key = 0;
+    this.axes.forEach(({ values, stored }, a) => {
+      const last = stored.length - 1;
+      const by = a === 2 ? step : 1;
+      let [from, to] = [0, last];
+      // The last stored point at or below the range, and the first one at or above it.
+      for (let low = 0, high = last; low <= high;) {
+        const middle = (low + high) >> 1;
+        if (values[stored[middle]] <= v[2 * a]) [from, low] = [middle, middle + 1];
+        else high = middle - 1;
+      }
+      for (let low = 0, high = last; low <= high;) {
+        const middle = (low + high) >> 1;
+        if (values[stored[middle]] >= v[2 * a + 1]) [to, high] = [middle, middle - 1];
+        else low = middle + 1;
+      }
+      [from, to] = [Math.floor(from / by) * by, Math.min(Math.ceil(to / by) * by, last)];
+      [volts[2 * a], volts[2 * a + 1]] = [values[stored[from]], values[stored[to]]];
+      key = (key * (last + 1) + from) * (last + 1) + to;
+    });
+    return { key, volts };
+  }
+
+  /** The nearest voltages at which the table shows its error. */
+  whereKnown(v: Volts3): Volts3 {
+    const out = this.toInside(v);
+    const drain = this.#isDiode ? 4 : 0;
+    for (const i of [drain, drain + 1]) out[i] = Math.max(out[i], this.firstVds);
+    return out;
   }
 
   #inside(name: string, v: Volts3, out: Sloping, isLog: boolean, hasSlopes = true): boolean {

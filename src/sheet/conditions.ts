@@ -39,7 +39,7 @@ import { COORDINATES, partsOf } from './meaning';
 import { axisDirection } from './forms';
 import { VOLTAGE_ROUNDING } from './checks';
 import { firstVdsOf } from './currentspan';
-import { PATH_SEP, splitProvide, type Region } from './types';
+import { PATH_SEP, splitProvide, type CheckOp, type Region } from './types';
 import { nodeId } from './voltages';
 import { relationsIn, type Relation, type Relations, type Said } from './relations';
 import {
@@ -82,12 +82,30 @@ export interface Conditions {
   readonly expressionsAt: (place: Float64Array) => (said: SaidAt) => Tilted | NoConditions;
   /** What some of the asked unknowns depend on. */
   readonly behind: (asked: Iterable<string>) => Behind;
-  /** The problem with sums of unknowns that can't be below zero. One counts where the conditions read its unknowns. */
-  readonly withNotBelow: (forms: readonly Poly[]) => Problem;
-  /** The problem with some transistors in their regions, by their paths. */
-  readonly inRegions: (regions: ReadonlyMap<string, Region>) => Problem;
-  /** The problem with each V_DS at the first stored one of its table or above it. */
-  readonly pastFirstStep: () => Problem;
+  /** What the unknowns follow from, and each condition on them, for a reader that writes them in another form. */
+  readonly written: {
+    readonly unknowns: Unknowns;
+    readonly equations: readonly Equation[];
+  };
+  /** The problem with some more conditions. */
+  readonly and: (more: readonly Sum[]) => Problem;
+  /** That sums of unknowns are not below zero. One counts where the conditions read its unknowns. */
+  readonly notBelow: (forms: readonly Poly[]) => readonly Sum[];
+  /** That some transistors are in their regions, by their paths. */
+  readonly inRegions: (regions: ReadonlyMap<string, Region>) => readonly Sum[];
+  /** That each V_DS is at the first stored one of its table or above it. */
+  readonly pastFirstStep: () => readonly Sum[];
+  /** That expressions of the asked unknowns meet some requirements. One that can't be read over ranges is left out. */
+  readonly meeting: (requirements: readonly Compared[]) => readonly Sum[];
+  /** An expression of the asked unknowns as a term of the problem, or its logarithm. It is read again with `and`. */
+  readonly termOf: (said: SaidAt, isLog: boolean) => Terms;
+}
+
+/** Two expressions, of which one is at least, at most or equal to the other one. */
+export interface Compared {
+  readonly left: SaidAt;
+  readonly op: CheckOp;
+  readonly right: SaidAt;
 }
 
 /** What some unknowns depend on. */
@@ -129,6 +147,9 @@ export const SOME = 8;
 /** Two products that differ by less than this part are the same, and so are two voltages this close [V]. A value that is
  *  already found is this exact. */
 const FOUND_TO = 1e-5;
+
+/** What a requirement can be missed by because of rounding, in volts or as a part of its number. */
+const MET_TO = 1e-9;
 
 /** The quantities of a transistor that are positive while it conducts. */
 const POSITIVE: ReadonlySet<string> = new Set(['id', 'W', 'gm', 'gds', 'gm_id', 'id_w']);
@@ -232,6 +253,7 @@ class Writer {
   /** What nothing gives. The asked values have to be the same whatever it is. */
   #free: ReadonlySet<string> = new Set();
   readonly #sums: Sum[] = [];
+  readonly #equations: Equation[] = [];
 
   constructor(
     readonly circuit: Circuit,
@@ -323,16 +345,15 @@ class Writer {
         )
       : [];
     const problem = (): Problem => ({
-      values: values.map((v) => ({ low: v.low, high: v.high, group: v.isLog ? 1 : 0 })),
+      values: values.map(({ low, high, isLog, beyond }) => ({
+        ...{ low, high, group: isLog ? 1 : 0 },
+        ...(beyond && { beyond }),
+      })),
       terms,
       sums: [...sums, ...groups, ...forward],
       setBy: values.map((_, i) => Number(matching.get(`${i}`) ?? -1)),
       stages,
     });
-    const and = (more: readonly Sum[]): Problem => {
-      const all = problem();
-      return { ...all, sums: [...all.sums, ...more] };
-    };
     return {
       problem: problem(),
       names: [...this.#unknowns.places.keys()],
@@ -355,24 +376,27 @@ class Writer {
       placeOf: (numberOf) => this.#unknowns.placeOf(numberOf),
       expressionsAt: (place) => this.#expressionsAt(place),
       behind: (asked) => this.#behindAll(asked),
-      withNotBelow: (forms) => and(forms.flatMap((form) => this.#notBelow(form))),
+      written: { unknowns: this.#unknowns, equations: this.#equations },
+      and: (more) => {
+        const all = problem();
+        return { ...all, sums: [...all.sums, ...more] };
+      },
+      notBelow: (forms) => forms.flatMap((form) => this.#notBelow(form)),
       inRegions: (regions) =>
-        and(
-          [...regions].flatMap(([path, region]) => {
-            const dev = this.#unknowns.devices.get(path);
-            return dev?.table.grid.quantities.has('vdsat') ? [this.#inRegion(dev, region)] : [];
-          }),
-        ),
+        [...regions].flatMap(([path, region]) => {
+          const dev = this.#unknowns.devices.get(path);
+          return dev?.table.grid.quantities.has('vdsat') ? [this.#inRegion(dev, region)] : [];
+        }),
       pastFirstStep: () =>
-        and(
-          drawn.flatMap(({ volts: [vds], table }) =>
-            this.#notBelow(
-              new Map(vds).set('', (vds.get('') ?? 0) - firstVdsOf(table)),
-              // The error of the table is not known where a range reaches below the point by rounding.
-              -VOLTAGE_ROUNDING,
-            ),
+        drawn.flatMap(({ volts: [vds], table }) =>
+          this.#notBelow(
+            new Map(vds).set('', (vds.get('') ?? 0) - firstVdsOf(table)),
+            // The error of the table is not known where a range reaches below the point by rounding.
+            -VOLTAGE_ROUNDING,
           ),
         ),
+      meeting: (requirements) => requirements.flatMap((one) => this.#meeting(one, whole)),
+      termOf: (said, isLog) => this.#termOf(said, isLog),
     };
   }
 
@@ -449,6 +473,61 @@ class Writer {
       line: () => false,
     }));
     return { term, times: 1 };
+  }
+
+  #read(said: SaidAt, r: Reading): Tilted {
+    const beside = { ...r, isBeside: true };
+    const at = this.#unknowns.expression(said, beside);
+    if (beside.lacksSlope) r.lacksSlope = true;
+    return at;
+  }
+
+  #termOf(said: SaidAt, isLog: boolean): Terms {
+    const reads = Object.values(said.binds);
+    const ids = this.#unknowns.behindRead(reads);
+    const key = `${isLog ? 'ln' : 'own'} ${said.at} ${said.expr} of ${reads.join()}`;
+    const of = (r: Reading): Tilted => (isLog ? ln(this.#read(said, r)) : this.#read(said, r));
+    return [{ term: this.#unknowns.general(key, ids, of), times: 1 }];
+  }
+
+  /** That a requirement is met. What has to be at least a number above zero counts by its logarithm, because most of it
+   *  is products. */
+  #meeting({ left, op, right }: Compared, whole: readonly Float64Array[]): Sum[] {
+    const [large, small] = op === '<=' ? [right, left] : [left, right];
+    const numberIn = (said: SaidAt): number | undefined => {
+      try {
+        const { value } = this.#read(said, this.#unknowns.reading(whole[0], whole[1]));
+        return value[0] === value[1] && value[0] > 0 ? value[0] : undefined;
+      } catch (e) {
+        // Over narrower ranges, it can have a number.
+        if (e instanceof NoSpan || e instanceof NoValue) return undefined;
+        throw e;
+      }
+    };
+    const by = (x: number): Tilted => pointSpan(x);
+    try {
+      const [least, most] = [numberIn(small), numberIn(large)];
+      const over = (r: Reading): Tilted => {
+        if (least !== undefined) return sum(ln(this.#read(large, r)), by(-Math.log(least)));
+        const other = this.#read(small, r);
+        if (most === undefined) return sum(this.#read(large, r), minus(other));
+        // What is not above zero is below the number in any case, and it has no logarithm. The middle of a range takes the
+        // form that the whole range has.
+        const whole = r.around ? this.#read(small, r.around) : other;
+        return whole.value[0] > 0
+          ? sum(by(Math.log(most)), minus(ln(other)))
+          : product(sum(by(most), minus(other)), by(1 / most));
+      };
+      const ids = this.#unknowns.behindRead(
+        [large, small].flatMap(({ binds }) => Object.values(binds)),
+      );
+      const key = `met ${[large, small].map(({ at, expr }) => `${at} ${expr}`).join(' over ')}`;
+      const term = this.#unknowns.general(key, ids, over);
+      return [{ terms: [{ term, times: 1 }, ...(op === '==' ? [] : [this.#above(MET_TO)])] }];
+    } catch (e) {
+      if (e instanceof NotWritten) return [];
+      throw e;
+    }
   }
 
   /** That a transistor is in its region: its V_DS is not below its V_DSAT in saturation, and not above it in triode. */
@@ -532,14 +611,15 @@ class Writer {
   /** That these currents are what the tables give. */
   #addDensities({ logs, of }: Omit<Densities, 'id'>): void {
     const [[dev], ...more] = of;
-    this.#add({
+    const sum = {
       terms: [
         ...this.#unknowns.lnTerms(logs),
         ...of.map(([x, times]) => ({ term: this.#unknowns.table(x), times: -times })),
       ],
       // Close to a V_DS of zero, the current is a straight line and its logarithm is none.
       ...(more.length ? {} : this.#unknowns.plain(dev, logs)),
-    });
+    };
+    this.#add(sum, { densities: of, are: logs });
   }
 
   #unknownIn({ id, reads }: Relation): string[] {
@@ -721,22 +801,22 @@ class Writer {
   }
 
   /** The two sides of a relation that an expression states. */
-  #sidesOf({ said = [], across, gives, form }: Relation, at: Reading): [Tilted, Tilted] {
+  #sidesIn({ said = [], across, gives, form }: Relation): Sides {
     const [a, b] = said;
     const by = (x: string): Poly => scale(this.#unknowns.atom(x), this.#unknowns.signOf(x));
-    const right = this.#unknowns.expression(b ?? a, at);
     // The voltage across a resistor is its current times its resistance.
-    if (across) {
-      const own = this.#unknowns.read(gives![0], at);
-      return [this.#unknowns.poly(replaced(across, by), at), product(own, right)];
-    }
-    if (b) return [this.#unknowns.expression(a, at), right];
-    return [
-      gives
-        ? this.#unknowns.read(gives[0], at)
-        : this.#unknowns.poly(replaced(nodesIn(form!), by), at),
-      right,
-    ];
+    if (across) return [{ form: replaced(across, by) }, { said: a, times: gives![0] }];
+    if (b) return [{ said: a }, { said: b }];
+    return [gives ? { id: gives[0] } : { form: replaced(nodesIn(form!), by) }, { said: a }];
+  }
+
+  #sidesAt(sides: Sides, at: Reading): [Tilted, Tilted] {
+    return sides.map((side) => {
+      if ('id' in side) return this.#unknowns.read(side.id, at);
+      if ('form' in side) return this.#unknowns.poly(side.form, at);
+      const value = this.#unknowns.expression(side.said, at);
+      return side.times === undefined ? value : product(this.#unknowns.read(side.times, at), value);
+    }) as [Tilted, Tilted];
   }
 
   /** Takes out each voltage that follows from others, and each current of a voltage source. What is left are the other
@@ -1018,6 +1098,7 @@ class Writer {
           reads: this.#unknowns.readsOf(dev.volts),
           isLog: true,
           of: (at) => this.#lnWidth(dev, name, at),
+          by: { dev, widthBy: name },
         });
         return;
       }
@@ -1025,12 +1106,15 @@ class Writer {
       const width = this.known.numberOf(W);
       if (line && width !== undefined && (dev.either || line.size > 1)) {
         const write = (): void =>
-          this.#add({
-            terms: [
-              { term: this.#unknowns.density(dev), times: width },
-              ...this.#unknowns.polyTerms(scale(line, -1)),
-            ],
-          });
+          this.#add(
+            {
+              terms: [
+                { term: this.#unknowns.density(dev), times: width },
+                ...this.#unknowns.polyTerms(scale(line, -1)),
+              ],
+            },
+            { dev, quantity: name, is: line },
+          );
         conditions.push({ id: r.id, dev, write });
         return;
       }
@@ -1047,6 +1131,7 @@ class Writer {
           this.#unknowns.given.set(id, {
             reads: [...this.#unknowns.readsOf(dev.volts), W],
             isLog: true,
+            by: { dev, quantity: name },
             of: (r) => sum(this.#unknowns.spans.lnCurrent(dev, r), this.#unknowns.ln(W, r)),
             line: (r) =>
               product(
@@ -1073,7 +1158,10 @@ class Writer {
         beside === undefined &&
         PER_WIDTH_KEYS.has(name) &&
         dev.table.grid.quantities.has(name);
-      const given = { reads, of: read, ...(isColumn ? { column: [dev, name] as const } : {}) };
+      const given = {
+        ...{ reads, of: read, by: { dev, quantity: name } },
+        ...(isColumn ? { column: [dev, name] as const } : {}),
+      };
       if (this.known.numberOf(id) === undefined && !isTaken(id)) {
         this.#unknowns.given.set(id, given);
         return;
@@ -1085,7 +1173,9 @@ class Writer {
         ];
         const v = this.known.numberOf(id);
         const logs = this.#unknowns.logs.get(id) ?? (v ? numberLogs(v) : undefined);
-        this.#add(this.#asProduct(given, logs, Math.sign(v ?? 1), terms) ?? { terms });
+        this.#add(this.#asProduct(given, logs, Math.sign(v ?? 1), terms) ?? { terms }, {
+          ...{ dev, quantity: name, is: this.#unknowns.atom(id) },
+        });
       };
       conditions.push({ id: r.id, write });
     };
@@ -1102,13 +1192,15 @@ class Writer {
             this.#unknowns.given.set(id, {
               reads: others,
               of: (at) => this.#unknowns.capacitance(id, at),
+              by: { capacitance: id },
             });
           else {
             const by = form && !hasOpaque(form) ? add(atomPoly(id), form, -1) : undefined;
+            const [said] = r.said!;
             this.#unknowns.given.set(id, {
               reads: others,
-              of: (at) =>
-                by ? this.#unknowns.poly(by, at) : this.#unknowns.expression(r.said![0], at),
+              of: (at) => (by ? this.#unknowns.poly(by, at) : this.#unknowns.expression(said, at)),
+              by: by ? { form: by } : { said },
             });
           }
           return;
@@ -1160,24 +1252,29 @@ class Writer {
       const known = form.size === 2 && -(form.get('') ?? 0) / form.get(id)!;
       const logs = known ? numberLogs(known) : undefined;
       const given = this.#unknowns.given.get(id);
-      this.#add(this.#asProduct(given, logs, Math.sign(known || 1), terms) ?? { terms });
+      this.#add(this.#asProduct(given, logs, Math.sign(known || 1), terms) ?? { terms }, {
+        sum: form,
+      });
       return;
     }
     const reads = this.#unknownIn(r);
+    const both = this.#sidesIn(r);
     const of = (at: Reading): Tilted => {
-      const [left, right] = this.#sidesOf(r, at);
+      const [left, right] = this.#sidesAt(both, at);
       // The quotient of two positive values is closer to a straight line than their difference. The middle of a range
       // takes the form that the whole range has, because the slopes over the range are those of that form.
-      const sides = at.around ? this.#sidesOf(r, at.around) : [left, right];
+      const sides = at.around ? this.#sidesAt(both, at.around) : [left, right];
       return sides.every(({ value }) => value[0] > 0)
         ? sum(ln(left), minus(ln(right)))
         : sum(left, minus(right));
     };
-    this.#add({ terms: [{ term: this.#unknowns.general(r.id, reads, of), times: 1 }] });
+    const term = this.#unknowns.general(r.id, reads, of);
+    this.#add({ terms: [{ term, times: 1 }] }, { sides: both });
   }
 
   /** Adds a condition. Two unknowns can have the same term, and it is in the sum once then. */
-  #add(sum: Sum): void {
+  #add(sum: Sum, equation: Equation): void {
+    this.#equations.push(equation);
     const once = (of: Terms): Terms => {
       const all = new Map<number, number>();
       for (const { term, times } of of) all.set(term, (all.get(term) ?? 0) + times);
@@ -1189,6 +1286,24 @@ class Writer {
     });
   }
 }
+
+/** One side of a relation: an unknown, a sum of unknowns, or an expression, which can count some times. */
+export type Side =
+  | { readonly id: string }
+  | { readonly form: Poly }
+  | { readonly said: SaidAt; readonly times?: string };
+type Sides = readonly [Side, Side];
+
+/** A condition as the circuit and the sheet say it. */
+export type Equation =
+  /** The currents of some transistors for each metre of width, each to a power, have this product. */
+  | { readonly densities: readonly (readonly [dev: Device, power: number])[]; readonly are: Logs }
+  /** What a table gives for a transistor is also this sum. */
+  | { readonly dev: Device; readonly quantity: string; readonly is: Poly }
+  /** This sum is zero. */
+  | { readonly sum: Poly }
+  /** The two sides are equal. */
+  | { readonly sides: Sides };
 
 /** What writes a relation as a sum. */
 interface Written {

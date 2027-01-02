@@ -7,7 +7,7 @@ import { widthPower } from '../derive';
 import { asStated, type Circuit } from './circuit';
 import { conditionsOf, type Conditions, type NoConditions } from './conditions';
 import { linesOf } from './cut';
-import { VOLTAGES } from './devicespan';
+import { NoValue, VOLTAGES } from './devicespan';
 import type { LinedSheet } from './lines';
 import { partsOf } from './meaning';
 import { relationsIn, type Relations } from './relations';
@@ -39,13 +39,13 @@ export interface OpenSheet extends Pick<Conditions, 'placeOf' | 'valueAt'> {
   readonly expressionsAt: (place: Float64Array) => (said: SaidAt) => Sloped | NoConditions;
 }
 
-/** The equations behind some expressions, with the typed values `opened` open, by their ids and with the ranges that they
- *  can have. Gives the reason where an equation can't be written. */
-export function openSheet(
+/** The conditions behind some expressions, with the typed values `opened` open, by their ids and with the ranges that they
+ *  can have. Gives the reason where a relation can't be written. */
+export function openConditions(
   circuit: Circuit,
   said: readonly SaidAt[],
   opened: ReadonlyMap<string, Range>,
-): OpenSheet | NoConditions {
+): Conditions | NoConditions {
   const { flat, numberOf } = fixedIn(circuit, [...opened.keys()]);
   const range = sourceRange(circuit, flat, numberOf);
   if (!range) return { why: 'a voltage source has no value' };
@@ -53,7 +53,7 @@ export function openSheet(
   const all = relationsIn(asStated(circuit.top.at as LinedSheet));
   const typed = typedRanges(all);
   const isGiven = (id: string): boolean => numberOf(id) !== undefined || opened.has(id);
-  const conditions = conditionsOf(circuit, behind(all, said, isGiven), {
+  const conditions = conditionsIn(circuit, behind(all, said, isGiven), {
     numberOf,
     isOut: () => false,
     opened: new Set(opened.keys()),
@@ -61,9 +61,24 @@ export function openSheet(
     nodeRange: (isGate) => (isGate ? [low - past, high + past] : [low, high]),
   });
   if ('why' in conditions) return conditions;
+  const free = conditions.problem.setBy.indexOf(-1, opened.size);
+  return free >= 0 ? { why: `nothing gives ${conditions.names[free]}` } : conditions;
+}
+
+function conditionsIn(...of: Parameters<typeof conditionsOf>): Conditions | NoConditions {
+  try {
+    return conditionsOf(...of);
+  } catch (e) {
+    if (!(e instanceof NoValue)) throw e;
+    return { why: 'the typed values put a transistor outside its table' };
+  }
+}
+
+/** The equations behind some expressions, with the typed values `opened` open (openConditions). */
+export function openSheet(...of: Parameters<typeof openConditions>): OpenSheet | NoConditions {
+  const conditions = openConditions(...of);
+  if ('why' in conditions) return conditions;
   const { names, problem, placeOf, valueAt } = conditions;
-  const free = problem.setBy.indexOf(-1, opened.size);
-  if (free >= 0) return { why: `nothing gives ${names[free]}` };
   const linesAt = linesOf(problem);
   return {
     ...{ values: names, placeOf, valueAt },

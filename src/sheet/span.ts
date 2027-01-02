@@ -8,6 +8,7 @@
 import { CONSTANTS } from '../constants';
 import { parse, scalarFunction, scalarOperator, type ExprNode } from '../expr';
 import { printExpr } from '../expr/print';
+import { DEVICE_FORMULAS, type Operations } from './deviceformulas';
 
 export type Range = readonly [number, number];
 
@@ -212,38 +213,26 @@ const squared = <T extends Tilted>(a: T): T => {
     (x) => 2 * x,
   );
 };
-const scaled = <T extends Tilted>(a: T, k: number): T => product(a, pointSpan(k) as Tilted as T);
-
-/** The rule of each function of the device formulas (device/). It gives nothing where the function has no value. */
-const DEVICE_RULES: Readonly<
-  Record<string, <T extends Tilted>(args: readonly T[]) => T | undefined>
-> = {
-  pelgrom_vos: ([avt, abeta, W, L, gm_id]) => {
-    const beta = quotient(abeta, gm_id);
-    return beta && root(overArea(scaled(sum(squared(avt), squared(beta)), 2), W, L));
-  },
-  pelgrom_irel: ([avt, abeta, W, L, gm_id]) =>
-    root(overArea(sum(squared(product(gm_id, avt)), squared(abeta)), W, L)),
-  // Only the noise and the corner of a transistor move with its operating point as a rule.
-  noise_rms: ([white, corner, from, to, slope]) => {
-    if (!(corner.value[0] > 0)) return refuse({ kind: 'sign', expr: 'fc', values: corner.value });
-    const [f0, f1, ef] = [from, to, slope].map(({ value }) => value[0]);
-    // The integral of 1/f^ef over the band.
-    const span = Math.log(f1 / f0);
-    const z = (1 - ef) * span;
-    const band = f0 ** (1 - ef) * span * (z === 0 ? 1 : Math.expm1(z) / z);
-    const flicker = through(
-      corner,
-      (x) => band * x ** ef,
-      (x) => band * ef * x ** (ef - 1),
-    );
-    return root(product(white, sum(flicker, pointSpan(f1 - f0) as Tilted as typeof white)));
-  },
-};
-/** A sum of squares over the area of the two transistors of a pair. */
-const overArea = <T extends Tilted>(of: T, W: T, L: T): T => {
-  const by = quotient(of, scaled(product(W, L), 2));
-  return by ?? refuse({ kind: 'sign', expr: 'W*L', values: product(W, L).value });
+/** What the formulas of a device are put together from here. `last` refuses the last argument of a formula. */
+const operationsOf = <T extends Tilted>(last: () => never): Operations<T> => {
+  const refused = (name: string | undefined, { value }: T): never =>
+    name === undefined ? last() : refuse({ kind: 'sign', expr: name, values: value });
+  return {
+    numberOf: (a) => (isPoint(a) ? a.value[0] : undefined),
+    number: (x) => pointSpan(x) as Tilted as T,
+    ...{ sum, product },
+    quotient: (a, b, name) => quotient(a, b) ?? refused(name, b),
+    square: squared,
+    power: (a, by, name) =>
+      a.value[0] > 0
+        ? through(
+            a,
+            (x) => x ** by,
+            (x) => by * x ** (by - 1),
+          )
+        : refused(name, a),
+    root: (a) => root(a) ?? last(),
+  };
 };
 
 const JUMPS: ReadonlySet<string> = new Set([
@@ -436,11 +425,10 @@ export function spanOf<T extends Tilted = Span>(
       }
       const rule = isKnown(RULES, f) && args.length === 1 ? RULES[f] : undefined;
       if (rule) return rule(args[0]) ?? sign(n.arguments[0], args[0]);
-      // The band of a noise and the slope of its flicker part have to be numbers.
-      if (!isKnown(DEVICE_RULES, f) || (f === 'noise_rms' && !args.slice(2).every(isPoint)))
-        return noRule(f, args);
+      if (!isKnown(DEVICE_FORMULAS, f)) return noRule(f, args);
       const last = args.length - 1;
-      return DEVICE_RULES[f](args) ?? sign(n.arguments[last], args[last]);
+      const by = operationsOf<T>(() => sign(n.arguments[last], args[last]));
+      return DEVICE_FORMULAS[f](args, by) ?? noRule(f, args);
     }
   }
 }

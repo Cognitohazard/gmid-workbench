@@ -2,56 +2,20 @@
 // each slope against a small step of an open value.
 
 import { describe, expect, it } from 'vitest';
-import { scaleQuantities } from '../demo';
-import { besideOf } from './beside';
 import type { Pass, Trial } from './calculate';
-import type { Circuit } from './circuit';
 import { countedAs } from './conditions';
-import { solveSheet } from './eval';
 import type { FileSheet } from './file';
 import { amplifier, linesOfFile, reversed } from './file/file.fixtures';
-import { measuresOf } from './goal';
-import { linesHeld } from './held';
 import { loadLibrary, table, wholeFile } from './library.fixtures';
 import type { LinedSheet } from './lines';
 import { openSheet, type OpenSheet, type Sloped } from './opensheet';
-import { readerOf, requirementsIn } from './requirements.fixtures';
+import { finished, heldAt, heldBy, linesFrom, openedIn, saidIn } from './opensheet.fixtures';
+import { readerOf } from './requirements.fixtures';
 import { designPointOf, numbersApart, numbersHeld, sizedDesign } from './sized';
 import type { Range } from './span';
 import { slopesOf } from './step';
 import { rangePoints, withoutRange, withParams, type RangePoint } from './types';
 import type { SaidAt } from './unknowns';
-
-/** The typed values of a sheet that are no lengths and no targets, and that give no node its voltage, each with a wide
- *  range. */
-function openedIn({ top: { at }, tree }: Circuit): ReadonlyMap<string, Range> {
-  const { params, elements = [], levels = {} } = at as LinedSheet;
-  const volts = [
-    ...elements.filter(({ kind }) => kind === 'V').map(({ value }) => String(value)),
-    ...Object.values(levels as Record<string, string>),
-  ].flatMap((expr) => [...tree.reads(expr, '').ids]);
-  const isOpened = ({ name, value, unit, role, open, expr }: LinedSheet['params'][number]) =>
-    ![open, expr].some((x) => x !== undefined) &&
-    role !== 'spec' &&
-    value > 0 &&
-    (unit !== 'm' || name.endsWith('W')) &&
-    !name.endsWith('__L') &&
-    !volts.includes(`p:${name}`);
-  return new Map(
-    params.filter(isOpened).map(({ name, value }) => [`p:${name}`, [value / 1e3, value * 1e3]]),
-  );
-}
-
-/** Everything that a design has to meet and what its goal makes small, as expressions. */
-const saidIn = (pass: Pass, doc: LinedSheet): SaidAt[] => {
-  const { tree } = pass.of.circuit;
-  return [
-    ...requirementsIn(pass)
-      .flatMap(({ left, right }) => [left, right])
-      .map(({ expr, at, binds }) => ({ expr, at, binds: binds ?? tree.reads(expr, at).binds })),
-    ...Object.values(measuresOf(doc)).map((measure) => ({ ...measure, at: '' })),
-  ];
-};
 
 const written = (made: ReturnType<typeof openSheet>): OpenSheet => {
   if ('why' in made) throw new Error(made.why);
@@ -139,14 +103,6 @@ function differences({ pass, doc }: { readonly pass: Pass; readonly doc: LinedSh
   return out;
 }
 
-/** The finished design that a sheet has on a table, with more exact values than a search leaves. */
-function finished(doc: LinedSheet, ...on: Tail<Parameters<typeof solveSheet>>) {
-  const { solution } = solveSheet(doc, ...on);
-  // A sheet without a search has nothing to make more exact.
-  return { doc, pass: besideOf(solution!)?.({}) ?? solution!.report.pass };
-}
-type Tail<T> = T extends [unknown, ...infer R] ? R : never;
-
 describe('a library sheet with its typed values open', () => {
   it.each(loadLibrary())('has the numbers and the slopes of its design: $file', ({ doc }) => {
     expect(differences(finished(doc, table, undefined, {}))).toEqual([]);
@@ -164,32 +120,13 @@ describe('a library sheet with its typed values open', () => {
   });
 });
 
-/** The same circuit where every transistor carries less current and has another gm/ID. */
-const slow = scaleQuantities(table, { id: 0.8, gm: 0.85, gds: 0.8 });
-
-/** The lines that a design has at its own point or at an end of its operating range, with its sizes. */
-function linesFrom(doc: LinedSheet, pass: Pass, end?: RangePoint): LinedSheet {
-  const at = designPointOf(pass);
-  const { doc: held, unrecorded } = sizedDesign(doc, at, { ownNames: true });
-  expect(unrecorded).toEqual([]);
-  return linesHeld(held, at, end)!;
-}
-const heldAt = (...of: Parameters<typeof linesFrom>) =>
-  finished(linesFrom(...of), slow, undefined, { cornerCheck: true });
-
 /** Compares what the choices of a sized design change at another point, through the sizes that follow from them, with the
  *  designs beside it at that point. */
 function differencesAt(doc: LinedSheet, pass: Pass, end?: RangePoint): string[] {
   const { circuit } = pass.of;
   const opened = openedIn(circuit);
   const held = heldAt(doc, pass, end);
-  const saidOf = new Map(
-    [...numbersHeld(held.doc)].flatMap(([id, side]): [string, SaidAt][] => {
-      if ('why' in side) throw new Error(side.why);
-      if (side.expr.endsWith('__L')) return [];
-      return [[id, { ...side, binds: circuit.tree.reads(side.expr, side.at).binds }]];
-    }),
-  );
+  const saidOf = heldBy(pass, held.doc);
   const design = openedAt(pass, [...saidOf.values()], opened);
 
   // The choices that the held lines read themselves, and the numbers that follow from the choices.

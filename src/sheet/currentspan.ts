@@ -585,10 +585,21 @@ class TableErrors {
       ...(hasVds ? [D.inTable(i)] : []),
       ...(hasVsb ? [B.inTable(j)] : []),
     ];
+    // A capacitance between two terminals can be below zero, and the error is a part of its size.
     return errorOf({
       ...{ vds: D, vsb: B, vgs: G, shifts: shiftsAnywhere(table, L) ?? [] },
-      logs: (f, g, by) => upward(G, linesBy(by).logs(places(f, g))),
-      value: (f, g, k, by) => linesBy(by).value(places(f, g), G.inTable(k)),
+      logs: (f, g, by) => {
+        const [above, below] = ([1, -1] as const).map((sign) =>
+          linesBy(by).logs(places(f, g), sign),
+        );
+        return upward(
+          G,
+          above.map((row, n) =>
+            row.some(Number.isNaN) ? row.map((x, k) => (x === x ? x : below[n][k])) : row,
+          ),
+        );
+      },
+      value: (f, g, k, by) => Math.abs(linesBy(by).value(places(f, g), G.inTable(k))),
     });
   }
 }

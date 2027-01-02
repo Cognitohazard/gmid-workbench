@@ -10,6 +10,7 @@
 // ever guessed. Pure; zero DOM.
 
 import { Matrix } from '../smallsignal/matrix';
+import { divide, halvesAt, type Ranges } from './divide';
 import { slopesOf, stepped } from './step';
 
 /** The limits of a term. The smallest is above the largest where the term has no value, and no sum with it is
@@ -26,6 +27,8 @@ export interface OpenValue {
   /** The values of a lower group become narrow first, among those of one stage (Problem.stages). The group decides the
    *  order alone and never what is shown. */
   readonly group: number;
+  /** For a voltage of a transistor that its table limits, what it can be past the table. */
+  readonly beyond?: readonly [low: number, high: number];
 }
 
 /** One part of a sum. */
@@ -64,10 +67,43 @@ export interface Problem {
   readonly stages?: readonly (readonly number[])[];
 }
 
+/** Several problems as one. The values, the terms and the sums of each one stand after those of the one before it. Each
+ *  sum of `between` joins them, with its terms in each problem. */
+export function joined(all: readonly Problem[], between: readonly (readonly Terms[])[]): Problem {
+  const startsOf = (of: 'values' | 'terms' | 'sums'): number[] =>
+    all.map((_, i) => all.slice(0, i).reduce((count, problem) => count + problem[of].length, 0));
+  const [values, terms, sums] = [startsOf('values'), startsOf('terms'), startsOf('sums')];
+  const moved = (own: Terms, i: number): Terms =>
+    own.map(({ term, times }) => ({ term: terms[i] + term, times }));
+  return {
+    values: all.flatMap((of) => of.values),
+    terms: all.flatMap((of, i) => of.terms.map((term) => termFrom(term, values[i]))),
+    sums: [
+      ...all.flatMap((of, i) =>
+        of.sums.map(({ terms: own, other }) => ({
+          terms: moved(own, i),
+          ...(other ? { other: moved(other, i) } : {}),
+        })),
+      ),
+      ...between.map((own) => ({ terms: own.flatMap(moved) })),
+    ],
+    setBy: all.flatMap((of, i) => of.setBy.map((at) => (at < 0 ? at : sums[i] + at))),
+  };
+}
+
+/** A term whose values stand from a place on. */
+function termFrom(term: Term, from: number): Term {
+  if (!from) return term;
+  return {
+    ...term,
+    reads: term.reads.map((i) => from + i),
+    limits: (low, high, out) => term.limits(low.subarray(from), high.subarray(from), out),
+    line: (low, high, out) => term.line(low.subarray(from), high.subarray(from), out),
+  };
+}
+
 /** A range for each value. */
-export interface Box {
-  readonly low: Float64Array;
-  readonly high: Float64Array;
+export interface Box extends Ranges {
   /** It holds exactly one solution. */
   readonly isOne?: true;
 }
@@ -245,6 +281,20 @@ export function isSomeLeft(
   return parts.length ? true : isAll ? false : undefined;
 }
 
+/** The solution in the ranges that the steps along the slopes of the sums lead to from a place near it. Undefined where
+ *  they lead to none, which says nothing of the ranges. */
+export function solutionBeside(problem: Problem, at: Float64Array): Float64Array | undefined {
+  const cutter = new Cutter(problem);
+  const around = cutter.whole();
+  return cutter.stepsFrom(at, { boxes: [around], around, margin: 0 }).solution?.values;
+}
+
+/** Cuts the ranges of all values together, and divides none of them. It gives nothing where no solution is left. */
+export function roomsOf(problem: Problem, narrow: number): (box?: Ranges) => Box | undefined {
+  const cutter = new Cutter({ ...problem, stages: [[...problem.values.keys()]] });
+  return (box = cutter.whole()) => cutter.room(box, narrow);
+}
+
 /** The first narrow parts of the ranges that can't be removed, at most `count`. If there are none, `isAll` says
  *  whether every range was tried. */
 export function partsLeft(
@@ -321,7 +371,7 @@ interface Stage {
 }
 
 /** Some ranges in the middle of a search. */
-interface Staged extends Pick<Box, 'low' | 'high'> {
+interface Staged extends Ranges {
   /** The stages before this one are done. */
   readonly stage: number;
   /** In how many of them the ranges hold exactly one solution. */
@@ -522,7 +572,7 @@ class Cutter {
 
   /** The sums that set the values, where each value has one. Each is in the form that is closer to a straight line in
    *  the ranges. */
-  #straightest({ low, high }: Pick<Box, 'low' | 'high'>): readonly Sum[] | undefined {
+  #straightest({ low, high }: Ranges): readonly Sum[] | undefined {
     const { terms, sums, setBy } = this.#problem;
     if (setBy.includes(-1)) return undefined;
     const setting = setBy.map((s) => sums[s]);
@@ -593,6 +643,17 @@ class Cutter {
     return error === 0 ? 0 : error / Math.max(...sums.map((sum) => largestOf(sum, terms)));
   }
 
+  /** Cuts the ends of the ranges of the first stage until they stop shrinking. */
+  room({ low, high }: Ranges, width: number): Box | undefined {
+    const [stage] = this.#stages;
+    const [lo, hi] = [low.slice(), high.slice()];
+    const isLeft =
+      this.#canHoldIn(stage, lo, hi) &&
+      this.#invert(stage, stage.sums, lo, hi) &&
+      this.#cut(stage, lo, hi, width);
+    return isLeft ? { low: lo, high: hi } : undefined;
+  }
+
   /** Cuts a box until each range in what is left is at most `width` wide, or until it has to stop. The values of one
    *  stage are found before the next stage starts, so its ranges are cut once for each solution before it. */
   search(
@@ -602,46 +663,48 @@ class Cutter {
   ): { readonly left: readonly Box[]; readonly isAll: boolean } {
     const left: Box[] = [];
     const open: Staged[] = [{ low: box.low, high: box.high, stage: 0, ones: 0 }];
-    while (open.length && this.reads < reads && left.length < enough) {
-      const { low, high, stage: at, ones } = open.pop()!;
-      const stage = this.#stages[at];
-      const [lo, hi] = [low.slice(), high.slice()];
-      if (!this.#shrink(stage, lo, hi, width)) continue;
-      const solved = this.#solve(stage, lo, hi, width);
-      if (solved === 'none') continue;
-      // Without the lines of the sums, only the ends of narrow ranges are left to cut.
-      const isNarrow = this.#widest(stage, lo, hi, STRAIGHT) === undefined;
-      const isWithout = solved === 'open' && isNarrow && stage.setBy.size > 0 && !this.#split;
-      if (isWithout && !this.#cut(stage, lo, hi, width)) continue;
-      // Where the values of this stage stay open, a later stage can still show that there is no solution.
-      const isStuck = solved === 'open' && isNarrow;
-      if (isStuck && !this.#stages.slice(at + 1).every((next) => this.#shrink(next, lo, hi, width)))
-        continue;
-      let one: Pick<Box, 'low' | 'high'> | undefined;
-      if (solved === 'one') one = { low: lo, high: hi };
-      else {
-        const widest =
-          this.#mostSpread(stage, lo, hi, width) ??
-          (stage.setBy.size ? this.#widest(stage, lo, hi, STRAIGHT) : undefined) ??
-          this.#widest(stage, lo, hi, width);
-        if (widest !== undefined) {
-          const middle = (lo[widest] + hi[widest]) / 2;
-          const [upper, lower] = [lo.slice(), hi.slice()];
-          upper[widest] = middle;
-          lower[widest] = middle;
-          open.push(
-            { low: upper, high: hi, stage: at, ones },
-            { low: lo, high: lower, stage: at, ones },
-          );
-          continue;
-        }
-        one = this.#oneBeside(stage, lo, hi, width);
-      }
-      const next = { ...(one ?? { low: lo, high: hi }), stage: at + 1, ones: ones + (one ? 1 : 0) };
-      if (next.stage < this.#stages.length) open.push(next);
-      else left.push(this.#ended(next));
-    }
+    divide(open, {
+      take: (all) => all.pop()!,
+      partsOf: (one) => this.#partsOf(one, width, left),
+      isEnough: () => this.reads >= reads || left.length >= enough,
+    });
     return { left, isAll: !open.length };
+  }
+
+  /** Cuts the ranges of one stage. What takes their place is two halves, or the next stage. After the last stage, they go
+   *  to `left`. */
+  #partsOf({ low, high, stage: at, ones }: Staged, width: number, left: Box[]): readonly Staged[] {
+    const stage = this.#stages[at];
+    const [lo, hi] = [low.slice(), high.slice()];
+    if (!this.#shrink(stage, lo, hi, width)) return [];
+    const solved = this.#solve(stage, lo, hi, width);
+    if (solved === 'none') return [];
+    // Without the lines of the sums, only the ends of narrow ranges are left to cut.
+    const isNarrow = this.#widest(stage, lo, hi, STRAIGHT) === undefined;
+    const isWithout = solved === 'open' && isNarrow && stage.setBy.size > 0 && !this.#split;
+    if (isWithout && !this.#cut(stage, lo, hi, width)) return [];
+    // Where the values of this stage stay open, a later stage can still show that there is no solution.
+    const isStuck = solved === 'open' && isNarrow;
+    if (isStuck && !this.#stages.slice(at + 1).every((next) => this.#shrink(next, lo, hi, width)))
+      return [];
+    let one: Ranges | undefined;
+    if (solved === 'one') one = { low: lo, high: hi };
+    else {
+      const widest =
+        this.#mostSpread(stage, lo, hi, width) ??
+        (stage.setBy.size ? this.#widest(stage, lo, hi, STRAIGHT) : undefined) ??
+        this.#widest(stage, lo, hi, width);
+      if (widest !== undefined) {
+        const halves = halvesAt({ low: lo, high: hi }, widest, (lo[widest] + hi[widest]) / 2);
+        // The lower half is the last one, so it comes first.
+        return halves.map((half) => ({ ...half, stage: at, ones })).reverse();
+      }
+      one = this.#oneBeside(stage, lo, hi, width);
+    }
+    const next = { ...(one ?? { low: lo, high: hi }), stage: at + 1, ones: ones + (one ? 1 : 0) };
+    if (next.stage < this.#stages.length) return [next];
+    left.push(this.#ended(next));
+    return [];
   }
 
   /** The ranges after the last stage. The ones of some stages alone are as narrow as rounding lets them be, so they get
@@ -805,12 +868,7 @@ class Cutter {
   }
 
   /** The solution in a narrow range or right beside it, if a slightly wider range is shown to hold exactly one. */
-  #oneBeside(
-    stage: Stage,
-    lo: Float64Array,
-    hi: Float64Array,
-    width: number,
-  ): Pick<Box, 'low' | 'high'> | undefined {
+  #oneBeside(stage: Stage, lo: Float64Array, hi: Float64Array, width: number): Ranges | undefined {
     if (stage.setBy.size < stage.values.length) return undefined;
     const [low, high] = [lo.slice(), hi.slice()];
     for (const x of stage.values) {
