@@ -24,6 +24,7 @@ import {
   outsideIn,
   PATH_SEP,
   childPath,
+  sameStructure,
   solutionIn,
   solvedValuesIn,
   engineSolved,
@@ -32,6 +33,7 @@ import {
   stands,
   splitProvide,
   rangePoints,
+  withParams,
   type SimplificationCost,
   type SimplificationRead,
   type SimplifiedReport,
@@ -498,6 +500,32 @@ export function solveSheet(
     res: { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) },
     solution,
   };
+}
+
+/** The design point of a sheet, and the same solution of it with other numbers for typed values. Several designs can fit
+ *  what a sheet states, and a run takes one of them. `design` is the result of that run, so that a later calculation is
+ *  about the design that the run gave. Without it, the sheet is calculated here. */
+export function solvedBeside(
+  sheet: LinedSheet,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+  settings: Settings | undefined,
+  design?: SheetResult,
+): { readonly own: Taken; readonly with: (typed: Readonly<Record<string, number>>) => Taken } {
+  const doc = withoutRange(sheet);
+  // The ends of the operating range change nothing about what depends on what.
+  sameStructure(doc, sheet);
+  const solved = (
+    typed: Readonly<Record<string, number>>,
+    near?: Readonly<Record<string, number>>,
+  ): Taken =>
+    solveSheet(withParams(doc, typed), table, resolveDevice, {
+      settings,
+      ...(near ? { near } : {}),
+    });
+  const own = solved({}, design && solutionIn(design));
+  const near = solutionIn(design ?? own.res);
+  return { own, with: (typed) => solved(typed, near) };
 }
 
 /**

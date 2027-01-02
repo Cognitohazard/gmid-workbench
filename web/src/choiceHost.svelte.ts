@@ -137,7 +137,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     const to = o.open() || o.needsRows?.() ? question : undefined;
     const at = points;
     if (!to) return withdraw('sens');
-    const { bench, primary, job } = to;
+    const { bench, primary, job, runs } = to;
     const about = answerTo(to);
     evaluator.request<'sens'>(
       {
@@ -148,7 +148,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
         points: at.map(placeOf),
         settings: job.settings,
       },
-      { bench, primary },
+      { bench, primary, runs },
       (rows) => {
         answered('sens');
         changes = about({ rows: rows ?? [], points: at });
@@ -161,7 +161,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     const number = asked;
     const at = points;
     if (!to || !number) return withdraw('reason');
-    const { bench, primary, job } = to;
+    const { bench, primary, job, runs } = to;
     const about = answerTo(to);
     const answer = (is: SheetReason | null): void => {
       reason = about({ to: number, is });
@@ -172,7 +172,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
         ...{ asked: number, settings: job.settings },
         points: at.filter(({ id }) => 'check' in number.of && id === number.of.check).map(placeOf),
       },
-      { bench, primary },
+      { bench, primary, runs },
       (is) => {
         answered('reason');
         answer(is);
@@ -201,11 +201,11 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
   $effect(() => {
     const to = o.open() && propertiesOpen ? question : undefined;
     if (!to) return withdraw('props');
-    const { bench, primary, job } = to;
+    const { bench, primary, job, runs } = to;
     const about = answerTo(to);
     evaluator.request<'props'>(
       { kind: 'props', doc: job.doc, at: job.base ?? job.keys[0], settings: job.settings },
-      { bench, primary },
+      { bench, primary, runs },
       (value) => {
         answered('props');
         view = value ? about(value) : undefined;

@@ -18,9 +18,6 @@ import {
   joinProvide,
   sweepable,
   treeCheckResults,
-  withoutRange,
-  solutionIn,
-  withParams,
 } from './types';
 import type {
   CheckResult,
@@ -40,7 +37,7 @@ import { besideOf } from './beside';
 import type { Pass, Trial } from './calculate';
 import { pointReader, type AtPoints, type CheckAt, type CheckPoint } from './checkpoints';
 import type { Taken } from './chosen';
-import { solveSheet } from './eval';
+import { solvedBeside } from './eval';
 import { readingsOf } from './readings';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import { validateSheet } from './validate';
@@ -77,6 +74,9 @@ export interface SensitivityOptions {
   /** Where to read some requirements too, by their keys in treeCheckResults (`checkPoints`). They are the `pointChecks`
    *  of each choice. Only these points are calculated. */
   points?: ReadonlyMap<string, CheckPoint>;
+  /** What a run of the sheet gave. Every number is then about the design of that run, also where others fit the
+   *  typed values. Absent: the sheet is calculated here. */
+  design?: SheetResult;
   /** The tolerances and caps every calculation runs under (see Settings). */
   settings?: Settings;
 }
@@ -213,25 +213,21 @@ export function openChoices(
     return dead('The sheet does not validate, so there is no design to probe.');
 
   const settings = settingsFrom(opts.settings ?? DEFAULT_SETTINGS);
-  const centre = withoutRange(sheet);
-  const solvedWith = (typed: Trial, near?: Readonly<Record<string, number>>): Taken =>
-    solveSheet(withParams(centre, typed), table, resolveDevice, {
-      settings,
-      ...(near ? { near } : {}),
-    });
-  const solved = solvedWith({});
+  const again = solvedBeside(sheet, table, resolveDevice, settings, opts.design);
+  const { own: solved } = again;
   const base = solved.res;
-  const baseOutside = outsideIn(base);
+  const asked = opts.design ?? base;
+  const baseOutside = outsideIn(asked);
   if (baseOutside.length) {
     return dead(
       `The sheet reads a device beyond its table at its own values, so there is no point to ` +
         `differentiate around. ${baseOutside.map(outsideMessage).join(' ')}`,
     );
   }
-  if (!isComplete(base)) {
+  if (!isComplete(asked)) {
     return dead(
       'The sheet does not evaluate at its own values, so there is no point to differentiate ' +
-        `around. ${incompleteReason(base.items)}`,
+        `around. ${incompleteReason(asked.items)}`,
     );
   }
 
@@ -271,7 +267,7 @@ export function openChoices(
   const readAt = (p: SheetVar, to: number): Read | NoDesign => {
     const typed = { [p.name]: to };
     // A search can have several solutions, and a step must not go from one to another.
-    const run = solvedWith(typed, solutionIn(base));
+    const run = again.with(typed);
     const outside = outsideIn(run.res);
     const place = `${p.name} = ${quantityText(to, p.unit, 4)}`;
     if (outside.length)

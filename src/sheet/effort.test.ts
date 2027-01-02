@@ -95,11 +95,17 @@ vi.mock('./cut', async (original) => {
 
 vi.mock('./eval', async (original) => {
   const real = await original<typeof Eval>();
-  const solveSheet: typeof real.solveSheet = (...a) => {
-    asked.runs++;
-    return real.solveSheet(...a);
-  };
-  return { ...real, solveSheet } satisfies typeof Eval;
+  const counted =
+    <A extends unknown[], R>(run: (...a: A) => R) =>
+    (...a: A): R => {
+      asked.runs++;
+      return run(...a);
+    };
+  const solvedBeside = counted((...a: Parameters<typeof real.solvedBeside>) => {
+    const solved = real.solvedBeside(...a);
+    return { ...solved, with: counted(solved.with) };
+  });
+  return { ...real, solvedBeside } satisfies typeof Eval;
 });
 
 /** A table that nothing has read yet, because a table keeps what was read from it. */

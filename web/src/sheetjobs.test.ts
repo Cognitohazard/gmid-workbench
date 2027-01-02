@@ -23,7 +23,7 @@ import {
   type PointTableErrors,
 } from '@gmid/mostab-core';
 import { generateEkvDevice } from '../../src/demo/ekv';
-import { amplifier, linesOfFile } from '../../src/sheet/file/file.fixtures';
+import { amplifier, linesOfFile, twoFit } from '../../src/sheet/file/file.fixtures';
 import { readSheet } from '../../src/sheet/file/read';
 import {
   jobRunner,
@@ -189,6 +189,25 @@ describe('a sheet file in the tabs', () => {
     expect(compared.sizeDifferences).toEqual([]);
     expect(compared.onlySheet).toEqual([]);
     expect(compared.onlyNetlist).toEqual([]);
+  });
+});
+
+// The typed values of a sheet can fit two designs, and only the requirements tell which one a run takes.
+describe('a job about the design of a run', () => {
+  const [sheet, saturated] = [twoFit(), twoFit('saturated')];
+  const sized = ask<'run'>({ kind: 'run', ...all, doc: saturated });
+  const here = { doc: sheet, at, settings };
+  const asked = { param: 'I1', side: 'more', of: { result: 'A' } } as const;
+  const range = { doc: sheet, keys: [at], base: at, settings };
+  it.each<SheetJob>([
+    { kind: 'sens', ...here, points: [] },
+    { kind: 'reason', ...here, asked, points: [] },
+    { kind: 'props', ...here },
+    { kind: 'worksover', ...range, param: 'VD' },
+  ])('takes it from the run that is given: $kind', (job) => {
+    const [ofRun, ofSheet] = [sized, undefined].map((runs) => ask(job, runs));
+    expect(ofRun).toBeTruthy();
+    expect(ofRun).not.toEqual(ofSheet);
   });
 });
 
