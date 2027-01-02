@@ -64,6 +64,41 @@ export interface Problem {
   readonly stages?: readonly (readonly number[])[];
 }
 
+/** Several problems as one. The values, the terms and the sums of each one stand after those of the one before it. Each
+ *  sum of `between` joins them, with its terms in each problem. */
+export function joined(all: readonly Problem[], between: readonly (readonly Terms[])[]): Problem {
+  const startsOf = (of: 'values' | 'terms' | 'sums'): number[] =>
+    all.map((_, i) => all.slice(0, i).reduce((count, problem) => count + problem[of].length, 0));
+  const [values, terms, sums] = [startsOf('values'), startsOf('terms'), startsOf('sums')];
+  const moved = (own: Terms, i: number): Terms =>
+    own.map(({ term, times }) => ({ term: terms[i] + term, times }));
+  return {
+    values: all.flatMap((of) => of.values),
+    terms: all.flatMap((of, i) => of.terms.map((term) => termFrom(term, values[i]))),
+    sums: [
+      ...all.flatMap((of, i) =>
+        of.sums.map(({ terms: own, other }) => ({
+          terms: moved(own, i),
+          ...(other ? { other: moved(other, i) } : {}),
+        })),
+      ),
+      ...between.map((own) => ({ terms: own.flatMap(moved) })),
+    ],
+    setBy: all.flatMap((of, i) => of.setBy.map((at) => (at < 0 ? at : sums[i] + at))),
+  };
+}
+
+/** A term whose values stand from a place on. */
+function termFrom(term: Term, from: number): Term {
+  if (!from) return term;
+  return {
+    ...term,
+    reads: term.reads.map((i) => from + i),
+    limits: (low, high, out) => term.limits(low.subarray(from), high.subarray(from), out),
+    line: (low, high, out) => term.line(low.subarray(from), high.subarray(from), out),
+  };
+}
+
 /** A range for each value. */
 export interface Box {
   readonly low: Float64Array;
@@ -243,6 +278,15 @@ export function isSomeLeft(
 ): boolean | undefined {
   const { parts, isAll } = partsLeft(problem, { narrow, most }, 1);
   return parts.length ? true : isAll ? false : undefined;
+}
+
+/** Cuts the ranges of all values together, and divides none of them. It gives nothing where no solution is left. */
+export function roomsOf(
+  problem: Problem,
+  narrow: number,
+): (box?: Pick<Box, 'low' | 'high'>) => Box | undefined {
+  const cutter = new Cutter({ ...problem, stages: [[...problem.values.keys()]] });
+  return (box = cutter.whole()) => cutter.room(box, narrow);
 }
 
 /** The first narrow parts of the ranges that can't be removed, at most `count`. If there are none, `isAll` says
@@ -591,6 +635,17 @@ class Cutter {
     const { sums } = this.#problem;
     const error = Math.max(...sums.map((sum) => Math.abs(middleOf(sum, terms))));
     return error === 0 ? 0 : error / Math.max(...sums.map((sum) => largestOf(sum, terms)));
+  }
+
+  /** Cuts the ends of the ranges of the first stage until they stop shrinking. */
+  room({ low, high }: Pick<Box, 'low' | 'high'>, width: number): Box | undefined {
+    const [stage] = this.#stages;
+    const [lo, hi] = [low.slice(), high.slice()];
+    const isLeft =
+      this.#canHoldIn(stage, lo, hi) &&
+      this.#invert(stage, stage.sums, lo, hi) &&
+      this.#cut(stage, lo, hi, width);
+    return isLeft ? { low: lo, high: hi } : undefined;
   }
 
   /** Cuts a box until each range in what is left is at most `width` wide, or until it has to stop. The values of one

@@ -300,7 +300,7 @@ function statedIn(circuit: Circuit): StatedCircuit {
     if ('why' in by || (limitsBy === 'with-error' && !by.devices.every(showsError)))
       return undefined;
     const options = limitsBy === 'with-error' ? PROOF : LEFT;
-    return isSomeLeft(by.withNotBelow([...overSources(new Set(nodes)), ...notBelow]), options);
+    return isSomeLeft(by.and(by.notBelow([...overSources(new Set(nodes)), ...notBelow])), options);
   };
   const isOpenAt: StatedCircuit['isOpenAt'] = (nodes) => {
     if (!range?.open.size) return false;
