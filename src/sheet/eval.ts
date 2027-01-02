@@ -809,7 +809,7 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
       resultOf: (of) => resultOfSolution(run, undefined, of),
       solve: (parts) => solveTree({ ...run, options: { ...run.options, parts } }),
       preferred: (of) => preferredOf(stated, of),
-      leaves: (res) => leavesPoint(circuit, solvedValuesIn(res)),
+      leaves: (res) => leavesPoint(circuit, solutionIn(res)),
       isSameCircuit: sameCircuitIn(stated),
     },
     ({ res }) => res,
