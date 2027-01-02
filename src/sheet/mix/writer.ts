@@ -112,15 +112,14 @@ export class Writer {
     const [ups, downs] = [1, -1].map((way) =>
       all.filter(({ sign }) => sign === way).map((a) => a.times(way)),
     );
-    if (all.every((a) => a.isStraight) || ups.length + downs.length < all.length) {
+    if (!all.length) return;
+    // Quantities of one sign are zero together only where each of them is, for example at the end of a range.
+    const isMixed = ups.length > 0 && downs.length > 0 && ups.length + downs.length === all.length;
+    if (!isMixed || all.every((a) => a.isStraight)) {
       const sum = all.map((a) => a.own()).reduce((a, b) => plusLine(a, b), numberLine(0));
       // A sum of currents is divided by the largest one.
       const size = Math.max(...all.flatMap(({ range }) => range.map(Math.abs)));
       this.lines.equal(timesLine(sum, 1 / size));
-      return;
-    }
-    if (!ups.length || !downs.length) {
-      if (all.length) throw new Empty();
       return;
     }
     const [a, b] = [ups, downs].map((of) => this.#sum(of).ln());

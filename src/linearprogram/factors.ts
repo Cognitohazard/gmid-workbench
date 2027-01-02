@@ -49,10 +49,10 @@ interface Order {
   readonly entries: Int32Array;
 }
 
-/** A column that depends on the others, and a row that is then without a pivot. */
+/** A column that depends on those before it, and the rows that are then without a pivot. */
 export interface Dependent {
   readonly place: number;
-  readonly row: number;
+  readonly rows: readonly number[];
 }
 
 /**
@@ -155,7 +155,10 @@ export class Factors {
             work[lower.at[q]] -= value * lower.number[q];
         }
       }
-      if (!(largest > LEAST_PIVOT)) return { place: places[step], row: stepOf.indexOf(-1) };
+      if (!(largest > LEAST_PIVOT)) {
+        const rows = [...stepOf.keys()].filter((r) => stepOf[r] < 0);
+        return { place: places[step], rows };
+      }
       let pivot = wanted[places[step]];
       if (pivot < 0 || stepOf[pivot] >= 0 || isReached[pivot] !== step) pivot = -1;
       else if (Math.abs(work[pivot]) < WANTED * largest) pivot = -1;

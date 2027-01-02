@@ -5,7 +5,7 @@ import type { Pass } from './calculate';
 import type { Compared, Conditions } from './conditions';
 import { joined, roomsOf, type Box, type Problem } from './cut';
 import type { FileSheet } from './file';
-import { linesOfFile } from './file/file.fixtures';
+import { linesOfFile, numbersFrom } from './file/file.fixtures';
 import { loadLibrary, table } from './library.fixtures';
 import { openConditions } from './opensheet';
 import { finished, heldAt, heldBy, openedIn, saidIn } from './opensheet.fixtures';
@@ -97,6 +97,64 @@ describe('the ranges of a sheet with its typed values open', () => {
     });
     expect(wider).toEqual([]);
   });
+});
+
+/** The places of a term's value, and of 1 less the exponential of its negative. A target has the first form where both of its
+ *  sides are above zero, and else the second one. */
+const inBothForms = ([low, high]: Range): Range[] => [
+  [low, high],
+  [low, high].map((x) => -Math.expm1(-x)) as [number, number],
+];
+
+it.each(loadLibrary())('the lines of each target hold its number: $file', ({ doc }) => {
+  const { pass } = finished(doc, table, undefined, {});
+  const conditions = conditionsOf(pass.of.circuit, saidIn(pass, doc), openedIn(pass.of.circuit));
+  const { names } = conditions;
+  const place = placeIn(conditions, pass);
+  const next = numbersFrom(1);
+  const met = metIn(pass);
+  // Each target counts with either side first.
+  const turned = met.map(({ left, op, right }): Compared => ({
+    ...{ left: right, op: op === '<=' ? '>=' : '<=', right: left },
+  }));
+  const off: string[] = [];
+  for (const one of [...met, ...turned]) {
+    const sums = conditions.meeting([one]);
+    const { values, terms } = conditions.and(sums);
+    for (const [{ term }] of sums.map((sum) => sum.terms)) {
+      const { reads, limits, line } = terms[term];
+      for (const width of [1e-3, 0.02, 0.2, 3]) {
+        const low = Float64Array.from(place, (x, i) => Math.max(values[i].low, x - width * next()));
+        const high = Float64Array.from(place, (x, i) =>
+          Math.min(values[i].high, x + width * next()),
+        );
+        const lines = new Float64Array(2 * reads.length + 2);
+        if (!line(low, high, lines)) continue;
+        for (let k = 0; k < 4; k++) {
+          const at = low.map((x, i) => (k ? x + (high[i] - x) * next() : place[i]));
+          const own = { low: 0, high: 0 };
+          limits(at, at, own);
+          if (!Number.isFinite(own.low) || !Number.isFinite(own.high)) continue;
+          let [least, most] = [lines[0], lines[1]];
+          reads.forEach((v, i) => {
+            const from = at[v] - (low[v] + high[v]) / 2;
+            const ends = [from * lines[2 * i + 2], from * lines[2 * i + 3]];
+            least += Math.min(...ends);
+            most += Math.max(...ends);
+          });
+          const room = 1e-9 * (1 + Math.abs(own.low));
+          const isHeld = inBothForms([own.low, own.high]).some(
+            ([a, b]) => b >= least - room && a <= most + room,
+          );
+          if (!isHeld)
+            off.push(
+              `${one.left.expr} ${one.op} ${one.right.expr} over ${names[reads[0]]}, ${width}`,
+            );
+        }
+      }
+    }
+  }
+  expect(off).toEqual([]);
 });
 
 describe('the ranges that one target leaves', () => {

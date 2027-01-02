@@ -2,6 +2,7 @@
 // and of the change of its slope. They follow from one another by the rules of calculus, rounding included. So the
 // straight lines around the steps are around the expression too, and nothing is taken from samples. Pure; zero DOM.
 
+import { NotWritten } from '../devicespan';
 import { hull, plus, rangeOf, reciprocal, times, type Range } from '../span';
 import type { Hull, Straight } from './curves';
 
@@ -164,6 +165,7 @@ export class Steps {
   #with(b: Steps, of: (p: Step, q: Step) => Step): Steps {
     const from = Math.max(this.places[0], b.places[0]);
     const to = Math.min(this.places.at(-1)!, b.places.at(-1)!);
+    if (!(from < to)) throw new NotWritten('an expression has no number');
     const [p, q] = [this, b].map(({ places, ends, steps }) => {
       const [first, last] = [places.indexOf(from), places.indexOf(to)];
       return {

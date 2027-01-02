@@ -157,16 +157,22 @@ export class Simplex {
   /** Makes the factors anew, and with them the values that the rows give. */
   #refresh(): void {
     const { byColumns, right } = this.#of;
-    for (;;) {
+    for (let repairs = 0; ; repairs++) {
       const dependent = this.#factors.factor(byColumns, this.given);
       if (!dependent) break;
-      // The rest of a row without a pivot takes the place of a value that depends on the others.
-      const { place, row } = dependent;
-      const value = this.given[place];
-      this.#placeOf[value] = -1;
-      const now = this.#values[value];
-      this.isAtHigh[value] = Number(this.#high[value] - now < now - this.#low[value]);
-      this.#give(this.#restOf(row), place);
+      const { place, rows } = dependent;
+      if (repairs < this.given.length) {
+        // The rest of a row without a pivot takes the place of a value that depends on the others.
+        const rest = rows.map((row) => this.#restOf(row)).find((of) => this.#placeOf[of] < 0);
+        if (rest !== undefined) {
+          this.#takeBack(place);
+          this.#give(rest, place);
+          continue;
+        }
+      }
+      // The rests of all rows never depend on one another.
+      for (const at of this.given.keys()) this.#takeBack(at);
+      for (const at of this.given.keys()) this.#give(this.#restOf(at), at);
     }
     const sums = this.#column;
     sums.set(right);
@@ -183,6 +189,14 @@ export class Simplex {
   #restOf(row: number): number {
     const { start, row: values } = this.#of.byRows;
     return values[start[row]];
+  }
+
+  /** Puts the value at a place of the rows at the closer end of its range. */
+  #takeBack(place: number): void {
+    const value = this.given[place];
+    this.#placeOf[value] = -1;
+    const now = this.#values[value];
+    this.isAtHigh[value] = Number(this.#high[value] - now < now - this.#low[value]);
   }
 
   #give(value: number, place: number): void {

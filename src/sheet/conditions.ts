@@ -473,7 +473,10 @@ class Writer {
   }
 
   #read(said: SaidAt, r: Reading): Tilted {
-    return this.#unknowns.expression(said, { ...r, isBeside: true });
+    const beside = { ...r, isBeside: true };
+    const at = this.#unknowns.expression(said, beside);
+    if (beside.lacksSlope) r.lacksSlope = true;
+    return at;
   }
 
   #termOf(said: SaidAt, isLog: boolean): Terms {
@@ -504,8 +507,10 @@ class Writer {
         if (least !== undefined) return sum(ln(this.#read(large, r)), by(-Math.log(least)));
         const other = this.#read(small, r);
         if (most === undefined) return sum(this.#read(large, r), minus(other));
-        // What is not above zero is below the number in any case, and it has no logarithm.
-        return other.value[0] > 0
+        // What is not above zero is below the number in any case, and it has no logarithm. The middle of a range takes the
+        // form that the whole range has.
+        const whole = r.around ? this.#read(small, r.around) : other;
+        return whole.value[0] > 0
           ? sum(by(Math.log(most)), minus(ln(other)))
           : product(sum(by(most), minus(other)), by(1 / most));
       };

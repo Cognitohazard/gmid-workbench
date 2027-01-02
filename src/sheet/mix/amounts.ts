@@ -5,6 +5,7 @@
 import { NotWritten } from '../devicespan';
 import { hasOneSign, plus, times, type Range } from '../span';
 import {
+  isNumber,
   numberLine,
   plusLine,
   timesLine,
@@ -36,6 +37,8 @@ interface Known {
   readonly terms?: readonly Amount[] | undefined;
 }
 
+const isMostlyAbove = ([low, high]: Range): boolean => high >= -low;
+
 export class Amount {
   readonly range: Range;
   readonly known: Known;
@@ -53,7 +56,14 @@ export class Amount {
     if (ln) {
       const size = lines.rangeOf(ln).map(Math.exp) as [number, number];
       const by: Range = [size[0] * (1 - LITTLE), size[1] * (1 + LITTLE)];
-      all = within(all, all[0] >= 0 ? by : [-by[1], -by[0]]);
+      // A product of ranges can reach past zero by its rounding. The longer side has the sign.
+      all = within(all, isMostlyAbove(all) ? by : [-by[1], -by[0]]);
+    }
+    // A line without a value is a number, for example the logarithm of a quantity over itself.
+    if (own && isNumber(own)) all = [own.k, own.k];
+    else if (ln && isNumber(ln)) {
+      const x = (isMostlyAbove(all) ? 1 : -1) * Math.exp(ln.k);
+      all = [x, x];
     }
     this.range = all;
     this.known = known;
@@ -65,7 +75,7 @@ export class Amount {
    *  small for a number. */
   get sign(): 1 | -1 | 0 {
     const [low, high] = this.range;
-    if (this.#ln || hasOneSign(this.range)) return high > 0 ? 1 : -1;
+    if (this.#ln || hasOneSign(this.range)) return isMostlyAbove(this.range) ? 1 : -1;
     if (!this.known.of) return 0;
     // An expression of one line that reaches zero at its end has no logarithm there, and that part stands aside.
     return low >= -EDGE * high ? 1 : high <= -EDGE * low ? -1 : 0;
@@ -163,7 +173,7 @@ export class Amount {
 }
 
 /** What is left of a quantity where two nearly equal numbers cancel, relative to its largest size. */
-const EDGE = 1e-9;
+const EDGE = 1e-12;
 
 /** What the exponential of a logarithm can be off by its rounding. */
 const LITTLE = 1e-12;
@@ -185,7 +195,7 @@ function sizeOf({ range }: Amount): number {
 
 /** The logarithms of a range that isn't below zero. No number above zero has one below the least. */
 const rangeOfLn = ([low, high]: Range): Range => [
-  Math.max(Math.log(low), LEAST_LN),
+  Math.max(Math.log(Math.max(low, 0)), LEAST_LN),
   Math.log(high),
 ];
 const LEAST_LN = Math.log(Number.MIN_VALUE);
@@ -376,15 +386,13 @@ export function productOf(lines: Lines, a: Amount, b: Amount): Amount {
 }
 
 /** One over a quantity that has one sign. */
-export function inverseOf(lines: Lines, a: Amount): Amount {
-  if (!a.sign) throw new NotWritten('a divisor can be zero');
-  return powerOf(lines, a, -1);
-}
+export const inverseOf = (lines: Lines, a: Amount): Amount => powerOf(lines, a, -1);
 
 /** A quantity to a power that is a number. */
 export function powerOf(lines: Lines, a: Amount, n: number): Amount {
   if (n === 1) return a;
   if (n === 0) return numberOf(lines, 1);
+  if (n < 0 && !a.sign) throw new NotWritten('a divisor can be zero');
   if (a.isNumber) return numberOf(lines, a.range[0] ** n);
   if (!a.isLog) return madeOf(lines, lines.functionOf(a.ofLine(), powerBy(n)));
   const { sign } = a;
