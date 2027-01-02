@@ -661,6 +661,39 @@ test('margin chart: two parts whose rows start at the same value both show', asy
   await expect(sp.locator('[data-marked-parts] [data-part]')).toHaveCount(2);
 });
 
+test('margin chart: a plotted result says what is proved in a gap without a mark', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadTwinPair(page);
+  const title = 'OTA with a lowest input';
+  const ota = libraryFile('otas/five-transistor-ota', title, ({ sheet, design }) => {
+    sheet.params!.push({ name: 'CM_least', owner: 'spec', unit: 'V' });
+    sheet.checks!.push({
+      id: 'cm-spec',
+      label: 'lowest input CM',
+      kind: 'critical',
+      lhs: 'CM_dc',
+      op: '>=',
+      rhs: 'CM_least',
+    });
+    design.values!.CM_least = 0.7;
+    design.metadata = { sweeps: { CM_dc: { min: 0.45, max: 1.1 } } };
+  });
+  await loadSheetFile(page, ota);
+  await addSheet(page, title);
+  const sp = page.locator('.grid .panel').last();
+  await sheetTab(sp, 'sweep');
+  await pickSweep(sp, 'CM_dc');
+  // The line of the new requirement is below 0 up to 0.7 V, so the part with the proof has no mark and no row.
+  await expect(sp.locator('.pchart')).toHaveAttribute('data-marks', /^hatch \S+$/);
+  await sp.locator('[data-plot]').selectOption('Av');
+  const caption = sp.locator('[data-sweep-caption]');
+  await expect(caption).toContainText(
+    /The curve has a gap from 450\smV to \S+\smV, because tail is out of saturation at every V\(tail\) that balances the currents of in, inr, ld and ldr\./,
+  );
+});
+
 /** A source follower with an ideal current source at its output, and a diode apart from it that has its own
  *  requirement. An input below the V_GS of M1 leaves the source less than 0 V, so no operating point exists. */
 const follower = (sweeps: object, input: object = {}, more: object[] = []) => ({

@@ -1,19 +1,16 @@
 // The parts of a sweep that its chart marks, the rows under the chart that give their reasons, and why the
-// curve of a result has a gap elsewhere. The core builds each reason from the result (sampleReason, gapGroups),
+// curve of a result has a gap elsewhere. The core builds each reason from the result (sampleReason, gapReason),
 // so it reads as the verdict of a single run does.
 import {
   UNIT_SPACE,
   VERDICT_WORDS,
-  capitalized,
-  gapGroups,
+  gapReason,
   lengthText,
   lineText,
   lowerFirst,
   sampleReason,
-  stopLines,
   type ConditionSweep,
   type Line,
-  type SampleStop,
   type SweepCurve,
 } from '@gmid/mostab-core';
 
@@ -21,10 +18,9 @@ import {
 export interface Sentence {
   readonly text: string;
   readonly clause?: Line;
-  /** The sample the reason is read from: its item's own text opens with "why". */
-  readonly stop?: SampleStop;
-  /** Where that sample is, for a sentence about more than one: "VD = 1.225 V". */
-  readonly at?: string;
+  /** The text that opens with "why": the numbers of one sample. It starts with the place of the sample where
+   *  the sentence is about more than one. */
+  readonly why?: readonly Line[];
 }
 
 /** How the panel names what a sweep holds. */
@@ -33,8 +29,6 @@ export interface SweepNames {
   readonly param: string;
   /** One of its values, with its unit. */
   readonly value: (v: number) => string;
-  /** The condition where the design was sized. */
-  readonly sizedAt: string;
 }
 
 /** A length that the search found and that every sample of a sweep or a map keeps. */
@@ -182,24 +176,6 @@ export const sentenceText = (s: Sentence): string =>
 
 const textLine = (text: string): Line => [{ kind: 'text', text }];
 
-/** The text that opens with a sentence's "why": the one of its item, less the line that repeats the
- *  sentence's reason. A sentence about several samples first names the one that the text describes. */
-export const whyLines = (s: Sentence): readonly Line[] => {
-  const said = s.clause && `${lineText(capitalized(s.clause))}.`;
-  const lines = s.stop ? stopLines(s.stop).filter((l) => lineText(l) !== said) : [];
-  return s.at && lines.length ? [textLine(`This is the reason at ${s.at}.`), ...lines] : lines;
-};
-
-/** The failed items of a sample that a result waits on, among those that the sample's verdict rests
- *  on; undefined where it waits on none of them. */
-function stopOn(stop: SampleStop | null | undefined, on: SweepCurve['on'][number] | undefined) {
-  const failed = stop?.failed.filter(
-    (f) =>
-      !on || (f.kind === on.kind && f.name === on.name && f.path.join('.') === on.path.join('.')),
-  );
-  return failed?.length ? { failed } : undefined;
-}
-
 const listText = (items: readonly string[]): string =>
   items.length > 1
     ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
@@ -220,61 +196,47 @@ export function keptSentence({ name, value }: KeptLength, isCurrent: boolean): s
     : `${stays}. This length is out of date.`;
 }
 
-/** The samples, of `count`, that `gap` gives a reason for or marks as open, as stretches of
- *  one reason each, the stretches of the same reason together. */
-function reasonSpans(
-  count: number,
-  gap: (i: number) => Parameters<typeof gapGroups>[0][number] | undefined,
-): { clause?: Line; unsized: boolean; spans: { i: number; j: number }[] }[] {
-  const out = new Map<
-    string,
-    { clause?: Line; unsized: boolean; spans: { i: number; j: number }[] }
-  >();
-  let last: string | undefined;
-  for (let i = 0; i < count; i++) {
-    const g = gap(i);
-    if (!g) {
-      last = undefined;
-      continue;
-    }
-    const clause = gapGroups([g])[0]?.clause;
-    const unsized = !g.on && !!g.stop?.unsized;
-    const key = `${unsized} ${clause ? lineText(clause) : ''}`;
-    const same = out.get(key);
-    if (same && last === key) same.spans[same.spans.length - 1].j = i;
-    else if (same) same.spans.push({ i, j: i });
-    else out.set(key, { ...(clause ? { clause } : {}), unsized, spans: [{ i, j: i }] });
-    last = key;
-  }
-  return [...out.values()];
-}
-
-/** Where the curve of one result has a gap that no mark covers, and why. */
+/** Where the curve of one result has a gap that no mark covers, and why. Each reason has one sentence. */
 export function gapSentences(
   s: ConditionSweep,
   curve: SweepCurve,
   parts: readonly MarkedPart[],
   n: SweepNames,
 ): Sentence[] {
-  return reasonSpans(s.x.length, (i) =>
-    curve.y[i] === null && !isMarked(parts, i) ? { on: curve.on[i], stop: s.stops[i] } : undefined,
-  ).map(({ clause, unsized, spans }) => {
+  const reasonAt = (i: number) => {
+    const on = curve.on[i];
+    return on ? gapReason(s, i, on) : undefined;
+  };
+  const gaps = new Map<string, { i: number; j: number }[]>();
+  let last: string | undefined;
+  for (const [i, y] of curve.y.entries()) {
+    const clause = reasonAt(i)?.clause;
+    const key = y !== null || isMarked(parts, i) ? undefined : clause ? lineText(clause) : '';
+    if (key !== undefined) {
+      const spans = gaps.get(key) ?? [];
+      if (last === key) spans[spans.length - 1].j = i;
+      else spans.push({ i, j: i });
+      gaps.set(key, spans);
+    }
+    last = key;
+  }
+  return [...gaps.values()].map((spans) => {
     const where = spansText(
       spans.map(({ i, j }) => ({ lo: s.x[i], hi: s.x[j] })),
       n,
     );
-    if (!clause) return { text: `The curve has a gap ${where}, where ${curve.name} has no value.` };
-    const on = curve.on[spans[0].i];
-    const stop = stopOn(s.stops[spans[0].i], on);
-    const oneSample = spans.length === 1 && spans[0].i === spans[0].j;
+    const [{ i, j }] = spans;
+    const why = reasonAt(i);
+    if (!why) return { text: `The curve has a gap ${where}, where ${curve.name} has no value.` };
     // "r gives no number" says that the curve of r has a gap, and not why.
+    const on = curve.on[i];
     const own = on?.kind === 'value' && !on.path.length && on.name === curve.name;
+    const at = textLine(`This is the reason at ${pointText(n.param, n.value(s.x[i]))}.`);
+    const isOneSample = spans.length === 1 && i === j;
     return {
-      text: `The curve has a gap ${where}, ${own ? 'where ' : `because ${unsized ? `at ${n.sizedAt} ` : ''}`}`,
-      clause,
-      ...(stop
-        ? { stop, ...(oneSample ? {} : { at: pointText(n.param, n.value(s.x[spans[0].i])) }) }
-        : {}),
+      text: `The curve has a gap ${where}, ${own ? 'where' : 'because'} `,
+      clause: why.clause,
+      why: why.lines.length && !isOneSample ? [at, ...why.lines] : why.lines,
     };
   });
 }

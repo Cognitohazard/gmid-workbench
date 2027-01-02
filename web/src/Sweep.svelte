@@ -43,7 +43,6 @@
     gapSentences,
     markedParts,
     partRows,
-    whyLines,
     type MarkedPart,
     type Sentence,
   } from './sweepwords';
@@ -348,7 +347,6 @@
   const sweepNames = $derived({
     param: activeLabel,
     value: sweptText,
-    sizedAt: swept ? condText(swept.base) : '',
   });
   const gapNote = $derived(swept && curve ? gapSentences(swept, curve, parts, sweepNames) : []);
   /** Why there is no design to sweep at the chart's condition, as its corner says it. */
@@ -382,7 +380,7 @@
 
 <!-- Sentences of a sweep in a row, each reason followed by its item's own text one click away. -->
 {#snippet sentences(list: readonly Sentence[])}
-  {#each list as s, k (k)}{@const why = whyLines(s)}{k ? ' ' : ''}{s.text}{#if s.clause}<ItemLine
+  {#each list as s, k (k)}{@const why = s.why ?? []}{k ? ' ' : ''}{s.text}{#if s.clause}<ItemLine
         line={s.clause}
         {links}
       />.{/if}{why.length ? ' ' : ''}{#if why.length}<details

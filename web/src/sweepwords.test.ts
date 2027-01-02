@@ -16,7 +16,6 @@ import {
   markedParts,
   partRows,
   sentenceText,
-  whyLines,
   type Sentence,
   type SweepNames,
   keptSentence,
@@ -56,11 +55,10 @@ const sheet = (over: Partial<FileSheet> = {}): LinedSheet =>
 const names: SweepNames = {
   param: 'VD',
   value: (v) => `${Number(v.toPrecision(3))} V`,
-  sizedAt: 'tt',
 };
 /** What "why" opens, with the no-break spaces of a name and its value as ordinary ones. */
 const whyText = (s: Sentence): string[] =>
-  whyLines(s).map((l) => lineText(l).replaceAll('\u00a0', ' '));
+  (s.why ?? []).map((l) => lineText(l).replaceAll('\u00a0', ' '));
 /** 13 samples, 0.1 V apart. */
 const sweep = (doc: LinedSheet, key = tt, base = tt): ConditionSweep =>
   sweepAtCondition(doc, 'VD', device, key, () => undefined, {
@@ -69,7 +67,7 @@ const sweep = (doc: LinedSheet, key = tt, base = tt): ConditionSweep =>
   });
 /** The rows under the chart as text, with ordinary spaces. */
 const rowsText = (s: ConditionSweep, showsMiss: (i: number) => boolean = () => false): string[] =>
-  partRows(s, markedParts(s, showsMiss), names.sizedAt).map((r) =>
+  partRows(s, markedParts(s, showsMiss), 'tt').map((r) =>
     `${r.mark} ${names.value(r.lo)}–${names.value(r.hi)} ${lineText(r.reason)}`.replaceAll(
       '\u00a0',
       ' ',

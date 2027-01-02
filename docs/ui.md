@@ -1837,7 +1837,12 @@ the last value, and the reason. For example, a five-transistor OTA with a low in
   next to a calculated design, and the text starts with that value. There is no marker where nothing more is known.
 - On a narrow screen, the reason stands on its own line under the numbers.
 
-The caption of a named result gives each gap in its curve that no mark covers. The gap has a reason of the same kind.
+The caption of a named result gives each gap in its curve that no mark covers, with one sentence for each reason. The
+core gives the reason (`gapReason`). Where the verdict rests on the value that the result waits on, it is the reason
+that a row would give. For example, an OTA has a proof at a low input, and the input also misses its own requirement. The
+margin chart then shows the miss with a line and has no mark. The caption of the gain reads `because tail is out of
+saturation at every V(tail) that balances the currents of in, inr, ld and ldr`. Where nothing is proved, the caption
+says only that no value was found.
 The text behind its `why` starts with the value that it describes, for example `This is the reason at VD = 1.3 V.`
 
 ### The map
