@@ -34,7 +34,7 @@ export interface SolveOptions {
   /** Where the run starts: the part of its range that the search of a param reads, by the param's path. For a
    *  transistor, it is the gate voltage that it is taken near (gateId). Voltages
    *  that follow from known sizes are found together, and their ranges say which operating point is meant. A run
-   *  that is given one looks for no other solution (chosenSolution). */
+   *  that is given one looks for no other solution (onlyFit). */
   parts?: StartIn;
   /** The document is a sized design (see sizedDesign) asked about at another condition: its
    *  verdict is a sized design's, written as a range end's is (endVerdict). */
@@ -42,7 +42,7 @@ export interface SolveOptions {
   /** Where almost the same sheet has its solved values, keyed as in solvedValuesIn. The params are found beside them
    *  without a search (nearby). Where that does not succeed, a search looks there first (aroundOf), so it
    *  finds the same root and takes a third of the evaluations. No other solution is looked for
-   *  (chosenSolution). */
+   *  (onlyFit). */
   near?: Readonly<Record<string, number>>;
   /** Every operating point of that sheet where it has several, keyed as `near`. A run whose circuit has another
    *  number of them has no answer, because the point of that sheet can be gone (wantedPoint). */

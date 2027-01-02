@@ -70,8 +70,13 @@ const stage = (over: Partial<FileSheet> = {}): FileSheet => ({
 });
 
 const keysOf = (...keys: (typeof tt)[]) => keys;
-const search = (name: string, f: FileSheet, keys = keysOf(tt)): WorksOver =>
-  worksOver(name, readSheet(f).lines!, device, keys, () => device, undefined, tt);
+/** What a caller gets that has no runs of the sheet, and the same for one that has them. */
+const search = (name: string, f: FileSheet, keys = keysOf(tt)): WorksOver => {
+  const asked = [readSheet(f).lines!, device, keys, () => device, tt] as const;
+  const found = worksOver(name, ...asked);
+  expect(worksOver(name, ...asked, { runs: runConditions(...asked) })).toEqual(found);
+  return found;
+};
 const verdictOf = (f: FileSheet, keys: readonly (typeof tt)[]): (string | undefined)[] =>
   runConditions(readSheet(f).lines!, device, keys, () => device, tt).flatMap((run) =>
     run.points.map((p) => p.verdict?.verdict),
