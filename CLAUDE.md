@@ -57,6 +57,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `netlist/` — reads a SPICE netlist as circuits, opens one circuit as a flat list of parts, nodes and sizes, and compares it with the circuit of a sheet. It also reads how a process writes its transistors, from the header of a table or from pasted lines
 - `smallsignal/` — the small-signal circuit of a calculated sheet, and its solution at one frequency
 - `qa/` — checks of data quality, and the sign canonicalization for PMOS
+- `linearprogram/` — finds the best values under many straight limits at once. It knows nothing of circuits
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
 
 `drawing/src/` takes a circuit as a plain list of parts and ports. It gives the places of the parts, the lines of each node, and the dots, ports and names, on one grid. `parts.ts`, `halves.ts` and `matched.ts` hold rules about circuits that the core reads too. They tell which way current passes a transistor and which node is a supply. They also tell which resistors carry no direct current, and which transistors are drawn to match. A change to one of these rules can alter a result of the core.
