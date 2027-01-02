@@ -17,8 +17,8 @@ import {
   type TransistorLine,
 } from './lines';
 import type { Law, RelationData } from './states';
-import { relationsOf, restsOn } from './graph';
-import { type Level } from './meaning';
+import { relationsOf, restsOn, searchedBehind } from './graph';
+import { sheetOf, type Level } from './meaning';
 import { type SheetTree } from './structure';
 import {
   GROUND,
@@ -234,6 +234,17 @@ function seenFrom({ tree }: InRun, path: string, law: Law | undefined): Law | un
  *  meet. Its names are those of the sheet at `path`. */
 export const lawBehind = (run: InRun, path: string, name: string): Law | undefined =>
   seenFrom(run, path, lineBehind(run, path, name));
+
+/** The one target that the searches behind a calculated value meet, as in `Av = 8` for the gm/ID of a transistor whose
+ *  gate voltage is found for this gain. Undefined where they meet none or several. */
+export function targetBehind(run: InRun, path: string, name: string): Law | undefined {
+  const targets = searchedBehind(run.tree.graph, [`p:${path}${name}`]).flatMap((id) => {
+    const from = sheetOf(id);
+    const law = lawAt(run, from, id.slice(from.length));
+    return law?.kind === 'line' ? [law] : [];
+  });
+  return targets.length === 1 ? seenFrom(run, path, targets[0]) : undefined;
+}
 
 function lineBehind(run: InRun, path: string, name: string): Law | undefined {
   const { tree } = run;

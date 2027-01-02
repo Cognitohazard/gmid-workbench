@@ -50,7 +50,6 @@ import { valuesAt, type Pass } from './calculate';
 import {
   openCircuit,
   asStated,
-  typedPoints,
   withPointsRead,
   withBothWays,
   withSearches,
@@ -67,15 +66,18 @@ import { exchangedBefore, exchangedIn, type Exchanged } from './exchanged';
 import { withItems } from './report';
 import { withRequired } from './required';
 import {
-  atValues,
-  chosenSolution,
-  itemPath,
+  fittingDesigns,
   listedIn,
-  standingOf,
+  onlyFit,
+  valuesOf,
   withOtherPoints,
+  withTaken,
+  type Fit,
+  type Fits,
   type Sized,
   type Taken,
 } from './chosen';
+import { bestFit, pointsOf, withMissesOpen } from './fits';
 import { statementsMissed } from './stated';
 import {
   structureGates,
@@ -96,7 +98,14 @@ import {
   valueAt,
 } from './sized';
 import { typedReadWarnings } from './typedreads';
-import { type Law, hasDesign, type Cause, type Item, type Verdict } from './states';
+import {
+  type Law,
+  hasDesign,
+  type Cause,
+  type DesignVerdict,
+  type Item,
+  type Verdict,
+} from './states';
 import { isProof, ofSimplified } from './verdict';
 import { betweenLengthsLines, lineText, outsideMessage, refusedIn } from './describe';
 import { NO_WARN, evalFinite } from './scalar';
@@ -141,7 +150,7 @@ import type { StartIn } from './severalpoints';
 import { leavesPoint } from '../smallsignal/leaves';
 import { paramsOfTree } from './ranges';
 import { flatCircuit, matchesIn } from './flat';
-import { withSwitches, type Calculated } from './switches';
+import { withSwitches } from './switches';
 import { withTurns } from './turnround';
 import { setAt } from './rangeset';
 
@@ -455,13 +464,36 @@ export const evaluateSheet = (
 ): SheetResult => solveSheet(authored, table, resolveDevice, opts).res;
 
 /** The same with the solution of the design point, for a caller that changes the design a little (besideOf). There is
- *  none where the caller gave the result of that point (EvaluateOptions.centre). */
+ *  none where the caller gave the result of that point (EvaluateOptions.centre). Of several designs that fit the sheet,
+ *  this takes the one with the best verdict by its numbers, as for a sheet that is checked nowhere else. */
 export function solveSheet(
   authored: LinedSheet,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   opts: EvaluateOptions,
 ): Taken {
+  const fits = fitsOf(authored, table, resolveDevice, opts);
+  const { runAt, withOthers } = bestFit<Taken>(fits, {
+    places: 1,
+    at: (one) => one.taken(),
+    pointsIn: ({ res }) => pointsOf(authored, res),
+    opened: ({ res, ...of }, cause) => ({
+      ...of,
+      res: withMissesOpen(res, cause, opts.cornerCheck),
+    }),
+  });
+  const { res, ...of } = runAt(0);
+  return { ...of, res: withOthers(res) };
+}
+
+/** The designs that fit a sheet. Each one is calculated at the ends of the operating range only where its result is
+ *  asked for (Fit.taken). */
+export function fitsOf(
+  authored: LinedSheet,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+  opts: EvaluateOptions,
+): Fits {
   // A choice given to the search is evaluated at the value found for it.
   const sheet = withFound(authored);
   // A transistor that names no device and is of the other type than the table of the sheet is bound to
@@ -477,29 +509,37 @@ export function solveSheet(
   // A given result has its warnings already, and a run beside a known design is only read for its numbers.
   const isWhole = !(opts.centre ?? opts.near ?? opts.parts);
   const circuitOf = (doc: LinedSheet): Circuit => openCircuit({ doc, table, resolveDevice });
-  const { doc, centre, solution } = inTypedRanges(polar.doc, opts, (read) =>
-    withSwitches(
-      read,
-      (stated) => {
-        // The wiring of a sheet from a file says what is searched for (withSearches).
-        const doc = withSearches({ doc: stated, table, resolveDevice });
-        if (opts.centre) return { doc, centre: opts.centre };
-        const { res, solution } = evaluateNode(doc, table, resolveDevice, asked, stated);
-        return { doc, centre: res, solution };
-      },
-      isWhole ? circuitOf : undefined,
-    ),
+  const named = (warnings: readonly QAWarning[]): QAWarning[] => inSheetNames(sheet, [...warnings]);
+  const { doc, fits } = withSwitches(
+    withPointsRead(polar.doc),
+    (stated, at) => {
+      // The wiring of a sheet from a file says what is searched for (withSearches).
+      const doc = withSearches({ doc: stated, table, resolveDevice });
+      if (opts.centre) return { doc, fits: onlyFit({ res: opts.centre }) };
+      const near = at ? { near: solutionIn(at) } : {};
+      return {
+        doc,
+        fits: evaluateNode(doc, table, resolveDevice, { ...asked, ...near }, stated),
+      };
+    },
+    isWhole ? circuitOf : undefined,
   );
-  const res = rangePoints(doc).length
-    ? evaluateWithRange(centre, doc, polar.doc, table, resolveDevice, asked)
-    : centre;
-  notes.push(...readerWarnings(doc, res));
-  // A sized design keeps its widths at each condition it is checked at.
-  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
-  return {
-    res: { ...res, warnings: inSheetNames(sheet, [...res.warnings, ...notes]) },
-    solution,
-  };
+  const { all, ...rest } = withTaken(fits, ({ res: centre, ...of }) => {
+    const res = rangePoints(doc).length
+      ? evaluateWithRange(centre, doc, polar.doc, table, resolveDevice, asked)
+      : centre;
+    const said = [...notes, ...readerWarnings(doc, res)];
+    // A sized design keeps its widths at each condition it is checked at.
+    if (asked.cornerCheck !== true) said.push(...partFingerWarnings(doc, res));
+    return { ...of, res: { ...res, warnings: named([...res.warnings, ...said]) } };
+  });
+  const withOthers =
+    (fit: Fit): Fit['withOthers'] =>
+    (res, said) => {
+      const { warnings, ...noted } = fit.withOthers({ ...res, warnings: [] }, said);
+      return { ...noted, warnings: [...res.warnings, ...named(warnings)] };
+    };
+  return { ...rest, all: all.map((fit) => ({ ...fit, withOthers: withOthers(fit) })) };
 }
 
 /** The design point of a sheet, and the same solution of it with other numbers for typed values. Several designs can fit
@@ -528,29 +568,12 @@ export function solvedBeside(
   return { own, with: (typed) => solved(typed, near) };
 }
 
-/**
- * A sheet calculated in the way that keeps the operating points of its transistors in their typed ranges. A
- * transistor whose width and current are known gives its gm/ID, so this is read first. Only where one of these
- * is outside its typed range, all of them are searched for in their ranges. Where this leaves something without a
- * number that has one with the values that were read, those stand. A run beside a known design reads what that
- * design did not search for.
- */
-function inTypedRanges<T extends Calculated>(
-  sheet: LinedSheet,
-  { near }: EvaluateOptions,
-  calculate: (stated: LinedSheet) => T,
-): T {
-  const read = withPointsRead(sheet);
-  const typed = typedPoints(read);
-  if (!typed.length) return calculate(read);
-  const searched = (names: readonly string[]): T => calculate(withPointsRead(sheet, names));
-  if (near) return searched(typed.filter((name) => Object.hasOwn(near, name)));
-  const first = calculate(read);
-  const isMissed = (i: Item): boolean => i.status !== 'ok' && typed.includes(itemPath(i));
-  if (!first.centre.items?.some(isMissed)) return first;
-  const second = searched(typed);
-  const [open, more] = [first, second].map(({ centre }) => standingOf(centre.items ?? []).open);
-  return [...more].every((key) => open.has(key)) ? second : first;
+/** A design point of a sheet that is compared with the error of the tables. */
+export interface ComparedAsked extends Asked {
+  readonly res: SheetResult;
+  readonly settings: Settings;
+  /** The sheet holds the sizes of a design. */
+  readonly isHeld: boolean;
 }
 
 /** How a caller asks evaluateSheet about a document. */
@@ -568,10 +591,13 @@ export interface EvaluateOptions extends SolveOptions {
   /** Ask only this point of the operating range, by its name in rangePoints: a probe that reads one check
    *  living on one point need not run the others. Absent: every point is asked. */
   rangePoint?: string;
-  /** This is one trial of many, such as those of a search for a length (chosenSolution). */
-  trial?: boolean;
+  /** The other operating points of sizes that the engine found are not looked for. */
+  hasOnePoint?: boolean;
   /** The sheet is taken to have one solution, so no other one is looked for (sweepOf). */
   hasOne?: boolean;
+  /** The verdict of a design point of this sheet with the error of the tables (comparedVerdict). Without it, the
+   *  operating points of typed sizes are ranked by their numbers alone. */
+  compared?: (asked: ComparedAsked) => DesignVerdict | undefined;
   /** What this same call returned for the document's own operating point, where the caller has it:
    *  the ends of the range are then asked of that result, and the point is not evaluated again. */
   centre?: SheetResult;
@@ -594,7 +620,7 @@ function evaluateNode(
   resolveDevice: DeviceResolver | undefined,
   opts: EvaluateOptions = {},
   stated: LinedSheet = doc,
-): Taken {
+): Fits {
   const asked: Asked = { doc, table, resolveDevice };
   const run = openRun(asked, opts);
   // A sheet that declares a simplification is solved on its simplified circuit first, and reported
@@ -608,9 +634,9 @@ function evaluateNode(
   const from: Run = start ? { ...run, start } : run;
   const resultOf = (solution: Solution): SheetResult => resultOfSolution(from, simple, solution);
   const canLeaveOut = !opts.cornerCheck;
-  const without = (exchanged: Exchanged): Taken => {
+  const without = (exchanged: Exchanged): Fits => {
     const solution = solveTree({ ...from, gates: gatesOf(run, exchanged) });
-    return { res: resultOf(solution), solution };
+    return onlyFit({ res: resultOf(solution), solution });
   };
   const early = canLeaveOut ? exchangedBefore(run.circuit) : undefined;
   if (early?.size) return without(early);
@@ -620,7 +646,7 @@ function evaluateNode(
   // A run that is told where to search keeps the solution it finds. So does one that holds hardware, except where
   // this has several operating points.
   if (opts.near || opts.parts)
-    return { res: { ...resultOf(first), ...listedIn(first) }, solution: first };
+    return onlyFit({ res: { ...resultOf(first), ...listedIn(first) }, solution: first });
   const solve = (parts: StartIn): Solution => solveTree({ ...from, options: { ...opts, parts } });
   const leaves = (res: SheetResult): boolean => leavesPoint(run.circuit, solutionIn(res));
   const supplied = (res: SheetResult): number | undefined => supplyCurrent(stated, res);
@@ -652,14 +678,23 @@ function evaluateNode(
   };
   const preferred = (of: readonly SheetResult[]): number[] => preferredOf(stated, of);
   const isSameCircuit = sameCircuitIn(stated);
-  const { res, ...taken } = chosenSolution(
+  const { compared, settings = DEFAULT_SETTINGS } = opts;
+  const isHeld = opts.cornerCheck === true;
+  return fittingDesigns(
     {
       ...{ first, resultOf, solve, leaves, supplied, withSizes, preferred, isSameCircuit },
       ...(opts.calculated === true ? { costOf: (of) => costOf(stated, of) } : {}),
     },
-    { isHeld: opts.cornerCheck, isTrial: opts.trial, hasOne: opts.hasOne },
+    {
+      ...{ isHeld, hasOnePoint: opts.hasOnePoint, hasOne: opts.hasOne },
+      ...(compared
+        ? {
+            compared: (res) =>
+              compared({ ...asked, doc: stated, res, settings, isHeld }) ?? 'undetermined',
+          }
+        : {}),
+    },
   );
-  return { res: leaves(res) ? { ...res, leavesPoint: 'not-compared' } : res, ...taken };
 }
 
 /** Whether two designs of a sheet are one circuit with the same sizes. */
@@ -831,17 +866,15 @@ function simplifiedReport(full: Run, stated: LinedSheet): Simplified {
       values: {},
     };
   }
-  const { solution } = atValues(
-    {
-      first: solveTree(run),
-      resultOf: (of) => resultOfSolution(run, undefined, of),
-      solve: (parts) => solveTree({ ...run, options: { ...run.options, parts } }),
-      preferred: (of) => preferredOf(stated, of),
-      leaves: (res) => leavesPoint(circuit, solutionIn(res)),
-      isSameCircuit: sameCircuitIn(stated),
-    },
-    ({ res }) => res,
-  );
+  const { all } = valuesOf({
+    first: solveTree(run),
+    resultOf: (of) => resultOfSolution(run, undefined, of),
+    solve: (parts) => solveTree({ ...run, options: { ...run.options, parts } }),
+    preferred: (of) => preferredOf(stated, of),
+    leaves: (res) => leavesPoint(circuit, solutionIn(res)),
+    isSameCircuit: sameCircuitIn(stated),
+  });
+  const [{ solution }] = all;
   const { pass } = solution.report;
   const reads = readsOf(pass);
   const { res } = solution.report.at('');
@@ -1220,7 +1253,7 @@ function runRangeEnd(
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   settings: Settings,
-  { calculated }: Pick<EvaluateOptions, 'calculated'>,
+  { calculated, compared }: Pick<EvaluateOptions, 'calculated' | 'compared'>,
   isRead: boolean,
 ): RangeEndReport {
   // Copied per report rather than shared: the transformation allocates one list for the whole
@@ -1270,12 +1303,13 @@ function runRangeEnd(
           cornerCheck: true,
           settings,
           ...(calculated ? ({ calculated: 'checks' } as const) : {}),
+          ...(compared ? { compared } : {}),
         };
-        return { doc, centre: evaluateNode(doc, table, resolveDevice, asked).res };
+        return { doc, fits: evaluateNode(doc, table, resolveDevice, asked) };
       },
       (doc) => openCircuit({ doc, table, resolveDevice }),
-    );
-  const { centre: res } = calculate(held.doc, over);
+    ).fits.all[0].taken().res;
+  const res = calculate(held.doc, over);
   const err = whyUnmeasured(res);
   const items =
     isRead && err !== undefined && res.items
@@ -1290,7 +1324,7 @@ function runRangeEnd(
             calculate(
               withBothWays(held.doc, marked),
               value === undefined ? over : { ...over, [ends[0].param]: value },
-            ).centre,
+            ),
         })
       : res.items;
   const outside = outsideIn(res);

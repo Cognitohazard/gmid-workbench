@@ -163,7 +163,7 @@ const NONE_PASSES = 'None of them passes';
 const shownSentence = ({ passing, unknown }: PointsStanding): Line => {
   if (unknown)
     return t`The one that the sheet shows could not be calculated. None of the others passes.`;
-  if (!passing) return t`${NONE_PASSES}. The sheet shows the one that misses the least.`;
+  if (!passing) return t`${NONE_PASSES}. The sheet shows the one that comes closest.`;
   return passing.by === 'region'
     ? t`The sheet shows the one with every transistor in its stated region.`
     : t`The sheet shows the one that passes.`;

@@ -14,7 +14,7 @@ import { withWiring } from './wiring';
 
 /** runSheet, with no miss compared with the table error. */
 export const runTrial: typeof runSheet = (doc, table, resolveDevice, opts) =>
-  runSheet(doc, table, resolveDevice, { ...opts, trial: true });
+  runSheet(doc, table, resolveDevice, { ...opts, trial: true, hasOnePoint: true });
 
 /** Finished runs without the notes at a length between two stored ones, which a trial does not have. */
 export const withoutLengthNotes = (runs: readonly ConditionRun[]): ConditionRun[] =>

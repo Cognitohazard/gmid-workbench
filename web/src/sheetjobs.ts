@@ -85,7 +85,8 @@ interface RunJob<K> {
  *    change a verdict that says so (`withTableErrors`);
  *  - `find`: the length that the sheet leaves open, at the conditions of its run (`searchLength`);
  *  - `sweep`: the 1-D margin chart at one condition — the design sized there at every sample, or,
- *    given a different `base`, sized at `base` and held there (`sweepAtCondition`);
+ *    given a different `base`, sized at `base` and held there (`sweepAtCondition`). Where several designs fit a
+ *    sample, every condition in `decidedAt` decides which of them it is, as in the run;
  *  - `map`: the map of two choices at the conditions of a run (`choiceMap`);
  *  - `place`: one design of that map at the same conditions, through `runConditions`. Its sheet has the
  *    two values typed;
@@ -124,6 +125,8 @@ export type SheetJob =
       ends: SweepEnds | undefined;
       at: ConditionKey;
       base?: ConditionKey;
+      /** The conditions of the run, where it has several. */
+      decidedAt?: ConditionKey[];
       points: number;
       /** Whether each sample is also asked at every point of the operating range. */
       range: 'checked' | 'not-checked';
@@ -187,6 +190,7 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'nearest':
       return job.base ? [...job.keys, job.base] : [...job.keys];
     case 'sweep':
+      return [job.at, ...(job.base ? [job.base] : []), ...(job.decidedAt ?? [])];
     case 'errors':
     case 'errordevice':
       return job.base ? [job.at, job.base] : [job.at];
@@ -294,9 +298,10 @@ export function runJob(
     case 'sweep': {
       const here = at(job.at);
       if (!here) return null;
-      if (job.base && !sameCondition(job.base, job.at))
+      if (job.decidedAt || (job.base && !sameCondition(job.base, job.at)))
         return sweepAtCondition(job.doc, job.param, primary, job.at, deviceOf, {
           base: job.base,
+          decidedAt: job.decidedAt,
           points: job.points,
           settings,
           trial: true,
