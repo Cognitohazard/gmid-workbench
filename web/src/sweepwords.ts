@@ -4,6 +4,7 @@
 import {
   UNIT_SPACE,
   VERDICT_WORDS,
+  capitalized,
   gapReason,
   lengthText,
   lineText,
@@ -63,21 +64,39 @@ export interface MarkedPart extends Span {
 const isMarked = (parts: readonly MarkedPart[], i: number): boolean =>
   parts.some((p) => i >= p.from && i <= p.to);
 
+/** Why one plotted result has no value, at each sample where only a line of the margin chart shows that the design
+ *  fails. Such a sample has a mark and a row only where this result is plotted. */
+export type PlottedGaps = readonly (ReturnType<typeof gapReason> | undefined)[];
+export const plottedGaps = (
+  s: ConditionSweep,
+  showsMiss: (i: number) => boolean,
+  curve: SweepCurve,
+): PlottedGaps =>
+  curve.on.map((on, i) =>
+    on && !s.designed[i] && s.verdicts[i] === 'non-compliant' && showsMiss(i)
+      ? gapReason(s, i, on)
+      : undefined,
+  );
+
 /** The parts of a sweep that its chart marks, in the order of the axis. `showsMiss` says at which samples a line of
- *  the margin chart is below 0. A non-compliant sample there needs no mark.
+ *  the margin chart is below 0. A non-compliant sample there needs no mark, unless it is one of the `gaps`. Such a gap
+ *  has dots where it is proved, and a hatch where it is not.
  *
  *  A hatch goes on to the calculated samples beside it. A proof holds only at its samples, so its mark ends at them,
- *  and dots go on only to a sample that is non-compliant too. A sample without a
- *  design is hatched too where a part of the circuit with its own bias still has a margin. One with a design that lacks
- *  only some margin is not. */
+ *  and dots go on only to a sample that is non-compliant too and has no hatch. A sample without a design is hatched too
+ *  where a part of the circuit with its own bias still has a margin. One with a design that lacks only some margin is
+ *  not. */
 export function markedParts(
   s: Pick<ConditionSweep, 'x' | 'verdicts' | 'checks' | 'outside' | 'designed'>,
   showsMiss: (i: number) => boolean,
+  gaps: PlottedGaps = [],
 ): MarkedPart[] {
   const requirements = s.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
   const markOf = (i: number): PartMark | undefined => {
     const v = s.verdicts[i];
     if (v === 'no-operating-point') return 'cross';
+    const gap = gaps[i];
+    if (gap) return gap.isProved ? 'dots' : 'hatch';
     if (v === 'non-compliant') return showsMiss(i) ? undefined : 'dots';
     if (v === 'compliant') return undefined;
     return !s.designed[i] || requirements.every((c) => c.marginPct[i] == null)
@@ -94,7 +113,7 @@ export function markedParts(
     const reaches = (i: number): boolean =>
       i >= 0 &&
       i <= last &&
-      (mark === 'hatch' || (mark === 'dots' && s.verdicts[i] === 'non-compliant'));
+      (mark === 'hatch' || (mark === 'dots' && s.verdicts[i] === 'non-compliant' && !markOf(i)));
     const isBeyond = s.outside.slice(from, to + 1).some((o) => o.length > 0);
     parts.push({
       from,
@@ -127,15 +146,17 @@ export interface PartRow extends Span {
 }
 
 /** The rows of the marked parts. A row of a hatched part gives the ends of the hatch, and every other row the first
- *  and the last sample with its reason. */
+ *  and the last sample with its reason. `gaps` are those of markedParts, and each gives its own reason. */
 export function partRows(
   s: ConditionSweep,
   parts: readonly MarkedPart[],
   sizedAt: string,
+  gaps: PlottedGaps = [],
 ): PartRow[] {
   const noReason = s.design === 'checked' ? 'The check gives no result.' : 'There is no design.';
   const reasonAt = (i: number): Line => {
-    const { reason } = sampleReason(s, i);
+    const gap = gaps[i];
+    const reason = gap ? [...capitalized(gap.clause), ...textLine('.')] : sampleReason(s, i).reason;
     if (!reason) return textLine(noReason);
     return s.stops[i]?.unsized ? [...textLine(`At ${sizedAt}, `), ...lowerFirst(reason)] : reason;
   };
@@ -162,7 +183,7 @@ export function partRows(
         lo: isHatch && from === p.from ? p.lo : s.x[from],
         hi: isHatch && to === p.to ? p.hi : s.x[to],
         reason,
-        why: sampleReason(s, at).lines,
+        why: (gaps[at] ?? sampleReason(s, at)).lines,
         at: s.x[at],
       });
       from = to;
@@ -196,7 +217,8 @@ export function keptSentence({ name, value }: KeptLength, isCurrent: boolean): s
     : `${stays}. This length is out of date.`;
 }
 
-/** Where the curve of one result has a gap that no mark covers, and why. Each reason has one sentence. */
+/** Where the curve of one result has a gap that no mark covers, and why. The design has its sizes there, and only this
+ *  result or a value that it reads has no number. Each reason has one sentence. */
 export function gapSentences(
   s: ConditionSweep,
   curve: SweepCurve,

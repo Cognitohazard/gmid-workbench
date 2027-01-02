@@ -39,13 +39,7 @@
   import ItemLine, { type ItemLinks } from './ItemLine.svelte';
   import ResultOptions from './ResultOptions.svelte';
   import type { UnderChart } from './ChoiceRange.svelte';
-  import {
-    gapSentences,
-    markedParts,
-    partRows,
-    type MarkedPart,
-    type Sentence,
-  } from './sweepwords';
+  import { gapSentences, markedParts, partRows, plottedGaps, type Sentence } from './sweepwords';
   import type { Snippet } from 'svelte';
   import type { Calculation } from './calculationHost.svelte';
   import type { SweepHost } from './sweepHost.svelte';
@@ -240,19 +234,20 @@
       (swept?.checks ?? []).flatMap((r, i) => (r.kind === kind ? [i] : []));
     return [...(physical.length ? (['limits'] as const) : []), ...of('advisory'), ...of('spec')];
   });
-  /** The parts of the sweep that the chart marks. Only a line that is drawn below 0 shows a miss, so a margin
-   *  without a percentage shows none. They are the same where one result is plotted. */
-  const parts = $derived.by((): MarkedPart[] => {
-    if (!swept) return [];
-    const requirements = swept.checks.filter((c) => c.kind === 'spec');
+  /** Whether the margin chart shows a miss at the sample `k`. Only a line that is drawn below 0 shows one, so a margin
+   *  without a percentage shows none. */
+  const showsMiss = $derived.by(() => {
+    const requirements = (swept?.checks ?? []).filter((c) => c.kind === 'spec');
     const isBelow = (m: number | null): boolean => m != null && m < 0 && hasPercentage(m);
-    return markedParts(
-      swept,
-      (k) => requirements.some((c) => isBelow(c.marginPct[k])) || (limits?.values[k] ?? 0) < 0,
-    );
+    return (k: number): boolean =>
+      requirements.some((c) => isBelow(c.marginPct[k])) || (limits?.values[k] ?? 0) < 0;
   });
+  /** The parts of the sweep that the chart marks. One plotted result has no line that shows a miss, so its gaps there
+   *  are marked too. */
+  const gaps = $derived(swept && curve ? plottedGaps(swept, showsMiss, curve) : []);
+  const parts = $derived(swept ? markedParts(swept, showsMiss, gaps) : []);
   /** The rows under the chart, one for each reason of a marked part. */
-  const rows = $derived(swept ? partRows(swept, parts, condText(swept.base)) : []);
+  const rows = $derived(swept ? partRows(swept, parts, condText(swept.base), gaps) : []);
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
     const common = {

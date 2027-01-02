@@ -5359,12 +5359,13 @@ export function sampleReason(
 
 /** Why a result has no value at the sample `i`: as a clause, and the rest with the numbers. `on` is what the result
  *  waits on there (SweepCurve.on). Where the verdict of the sample rests on this item, the clause is the one of
- *  sampleReason, so a proof reads as a proof. Otherwise it only says what the item lacks. */
+ *  sampleReason, so a proof reads as a proof. Otherwise it only says what the item lacks. `isProved` says whether the
+ *  result has a proof that the item has no value. A miss within the error of the table is none. */
 export function gapReason(
   s: Pick<SheetSweep, 'failed' | 'stops'>,
   i: number,
   on: WithheldOn,
-): { readonly clause: Line; readonly lines: readonly Line[] } {
+): { readonly clause: Line; readonly lines: readonly Line[]; readonly isProved: boolean } {
   // A result is read at the design point, so an item that failed at a range end leaves no gap.
   const stop = {
     failed: stopOfSample(s, i).failed.filter(
@@ -5372,9 +5373,10 @@ export function gapReason(
     ),
   };
   const [f] = stopRoots(stop);
-  if (!f) return { clause: withheldClause(on), lines: [] };
+  if (!f) return { clause: withheldClause(on), lines: [], isProved: false };
   const clause = shortClause(f);
-  return { clause, lines: linesBeside(clause, stop) };
+  const isProved = isProof(f.cause) && !isWithinTableError(f.cause);
+  return { clause, lines: linesBeside(clause, stop), isProved };
 }
 
 /** The failed items that the verdict of the sample `i` rests on. */

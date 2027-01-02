@@ -661,7 +661,7 @@ test('margin chart: two parts whose rows start at the same value both show', asy
   await expect(sp.locator('[data-marked-parts] [data-part]')).toHaveCount(2);
 });
 
-test('margin chart: a plotted result says what is proved in a gap without a mark', async ({
+test('margin chart: a plotted result has a mark and a row for each gap, also where a line of the margins shows the miss', async ({
   page,
 }) => {
   await page.goto('/');
@@ -688,10 +688,20 @@ test('margin chart: a plotted result says what is proved in a gap without a mark
   // The line of the new requirement is below 0 up to 0.7 V, so the part with the proof has no mark and no row.
   await expect(sp.locator('.pchart')).toHaveAttribute('data-marks', /^hatch \S+$/);
   await sp.locator('[data-plot]').selectOption('Av');
-  const caption = sp.locator('[data-sweep-caption]');
-  await expect(caption).toContainText(
-    /The curve has a gap from 450\smV to \S+\smV, because tail is out of saturation at every V\(tail\) that balances the currents of in, inr, ld and ldr\./,
+  // The plotted gain has no line that shows the miss. So the proof has dots, and the values without an answer join
+  // the hatch beside them.
+  await expect(sp.locator('.pchart')).toHaveAttribute(
+    'data-marks',
+    /^dots 450m–(\S+), hatch \1–\S+$/,
   );
+  const rows = sp.locator('[data-marked-parts] [data-part]');
+  await expect(rows.first()).toContainText(/non-compliant\s*450 to \S+\smV/);
+  await expect(rows.first()).toContainText(
+    'tail is out of saturation at every V(tail) that balances the currents of in, inr, ld and ldr.',
+  );
+  await expect(rows.last()).toContainText('not calculated');
+  await expect(rows.last()).toContainText('No value was found for V(tail).');
+  await expect(sp.locator('[data-sweep-caption]')).not.toContainText('gap');
 });
 
 /** A source follower with an ideal current source at its output, and a diode apart from it that has its own

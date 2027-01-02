@@ -1825,7 +1825,7 @@ the key (`ChoiceRange.svelte`). It tells which values pass, so no sentence does.
 
 Under the key, each marked part has a row, in the order of the axis. A row holds the mark, the verdict, the first and
 the last value, and the reason. For example, a five-transistor OTA with a low input reads `no operating point`,
-`450 to 650 mV`, `No V(tail) balances the currents of in, inr, ld and ldr.` A single result has the same rows.
+`450 to 650 mV`, `No V(tail) balances the currents of in, inr, ld and ldr.`
 
 - The numbers have the format of the line `Feasible range`.
 - The reason is one sentence without a number, because it holds at each value of the row. The core builds it from the
@@ -1837,13 +1837,17 @@ the last value, and the reason. For example, a five-transistor OTA with a low in
   next to a calculated design, and the text starts with that value. There is no marker where nothing more is known.
 - On a narrow screen, the reason stands on its own line under the numbers.
 
-The caption of a named result gives each gap in its curve that no mark covers, with one sentence for each reason. The
-core gives the reason (`gapReason`). Where the verdict rests on the value that the result waits on, it is the reason
-that a row would give. For example, an OTA has a proof at a low input, and the input also misses its own requirement. The
-margin chart then shows the miss with a line and has no mark. The caption of the gain reads `because tail is out of
-saturation at every V(tail) that balances the currents of in, inr, ld and ldr`. Where nothing is proved, the caption
-says only that no value was found.
-The text behind its `why` starts with the value that it describes, for example `This is the reason at VD = 1.3 V.`
+One plotted result has no line that shows a miss. So the chart marks its gaps also where the design is missing and a
+line of the margin chart is below 0 (`plottedGaps`). A gap has dots where the tool proves that the value cannot exist,
+and the hatch where nothing is proved. A miss within the error of the table proves nothing. The row gives the reason of
+the gap (`gapReason` in the core), and not the requirement that fails beside it. For example, an OTA has an input that is
+too low for its tail, and the input also misses its own requirement. With the gain plotted, the row reads
+`non-compliant`, `450 to 563.8 mV`, `tail is out of saturation at every V(tail) that balances the currents of in, inr, ld
+and ldr.`
+
+A gap that no mark covers is one where the design has its sizes, and only this result or a value that it reads has no
+number. The caption gives these gaps, with one sentence for each reason. The text behind its `why` starts with the value
+that it describes, for example `This is the reason at VD = 1.3 V.`
 
 ### The map
 

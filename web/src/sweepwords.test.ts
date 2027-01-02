@@ -15,6 +15,7 @@ import {
   gapSentences,
   markedParts,
   partRows,
+  plottedGaps,
   sentenceText,
   type Sentence,
   type SweepNames,
@@ -137,6 +138,43 @@ describe('the marked parts of a sweep', () => {
     expect(marks(made(['compliant', 'undetermined', 'undetermined'], [0.1, 0.1, 0.1]))).toEqual([
       'hatch 1–3 not calculated',
     ]);
+  });
+
+  it('cover the gaps of one plotted result where a line shows the miss: dots for a proof, else a hatch', () => {
+    const s = made(
+      ['non-compliant', 'non-compliant', 'non-compliant', 'compliant'],
+      [-1, -1, -1, 1],
+    );
+    const gap = (text: string, isProved: boolean) => ({
+      clause: [{ kind: 'text', text }] as const,
+      lines: [],
+      isProved,
+    });
+    const gaps = [gap('a proof', true), gap('a proof', true), gap('no value', false)];
+    const isMiss = (i: number): boolean => i < 3;
+    expect(markedParts(s, isMiss)).toEqual([]);
+    const parts = markedParts(s, isMiss, gaps);
+    // The dots stop where the hatch takes over.
+    expect(parts.map((p) => `${p.mark} ${p.lo}–${p.hi}`)).toEqual(['dots 1–2', 'hatch 2–4']);
+    expect(partRows(s, parts, 'tt', gaps).map((r) => lineText(r.reason))).toEqual([
+      'A proof.',
+      'No value.',
+    ]);
+  });
+
+  it('give what a plotted result waits on, and not the requirement that fails beside it', () => {
+    const most = { id: 'most', kind: 'critical', lhs: 'VD', op: '<=', rhs: 1 } as const;
+    const s = sweep(sheet({ checks: [most] }));
+    const isMiss = (i: number): boolean => s.x[i] > 1.0001;
+    const gain = s.values.find((c) => c.name === 'gain')!;
+    const gaps = plottedGaps(s, isMiss, gain);
+    expect(markedParts(s, isMiss)).toEqual([]);
+    const parts = markedParts(s, isMiss, gaps);
+    expect(parts.map((p) => p.label)).toEqual(['beyond the table']);
+    expect(partRows(s, parts, 'tt', gaps).map((r) => lineText(r.reason))).toEqual([
+      'Transistor M1 is outside its table.',
+    ]);
+    expect(gapSentences(s, gain, parts, names)).toEqual([]);
   });
 
   it('are hatched past the end of a table, with the numbers behind "why"', () => {

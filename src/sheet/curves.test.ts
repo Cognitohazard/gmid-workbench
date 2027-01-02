@@ -450,9 +450,14 @@ describe('the short reason of a sample', () => {
 
   describe('of a gap in the curve of a result', () => {
     /** The reason at each sample where `name` has no value, and nothing where it has one. */
-    const gapsOf = (s: SheetSweep, name: string) => {
+    const gapsOf = (s: SheetSweep, name: string) => reasonsOf(s, name).map((r) => r && r.text);
+    const reasonsOf = (s: SheetSweep, name: string) => {
       const curve = s.values.find((c) => c.name === name)!;
-      return curve.on.map((on, i) => on && plain(lineText(gapReason(s, i, on).clause)));
+      return curve.on.map((on, i) => {
+        if (!on) return null;
+        const { clause, isProved } = gapReason(s, i, on);
+        return { text: plain(lineText(clause)), isProved };
+      });
     };
 
     it('is the proof of its row, also where a requirement fails with a number', () => {
@@ -472,7 +477,10 @@ describe('the short reason of a sample', () => {
       // At 1.1 V the bulk of M1 is outside the table.
       const s = sweepSheet(doc, 'VG', dev, 2, undefined, { ends: { min: 0.9, max: 1.1 } });
       expect(told(s)).toEqual(['compliant', 'non-compliant: most fails.']);
-      expect(gapsOf(s, 'gain')).toEqual([null, 'no value was found for V(x)']);
+      expect(reasonsOf(s, 'gain')).toEqual([
+        null,
+        { text: 'no value was found for V(x)', isProved: false },
+      ]);
     });
 
     it('claims no proof where the miss is smaller than the error of the table', () => {
@@ -502,6 +510,7 @@ describe('the short reason of a sample', () => {
         'borderline: no value was found for V(x), but the error of the table allows one',
         'compliant: null',
       ]);
+      expect(reasonsOf(s, 'V(x)').map((r) => r?.isProved)).toEqual([true, false, undefined]);
     });
   });
 });

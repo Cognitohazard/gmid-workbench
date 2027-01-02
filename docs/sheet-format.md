@@ -1338,7 +1338,7 @@ lines.map(lineText); // the numbers of this sample, and the hint
 
 `reason` has no number, so samples next to each other can share it. It names the corner where only a corner fails. A sample that passes has no `reason`.
 
-`gapReason(s, i, on)` says why a curve has no value at the sample `i`, as a clause. `on` is the entry of this sample in the `on` list of the curve.
+`gapReason(s, i, on)` says why a curve has no value at the sample `i`, as a clause. `on` is the entry of this sample in the `on` list of the curve. `isProved` says whether the tool proves that the value cannot exist.
 
 A sweep does not say between which values the design passes. [The feasible range](#the-feasible-range-of-a-choice) gives that.
 
