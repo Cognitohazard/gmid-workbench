@@ -5314,17 +5314,6 @@ export function withinErrorClause(f: FailedAt): Line {
 /** The failed items that say why a sample has no design (SampleStop), the cause of the others first. */
 const stopRoots = (s: SampleStop): SampleStop['failed'] => rootsFirst(s.failed);
 
-/** Why a sample of a sweep has no design to measure, as a clause after a place or "because": the
- *  first item that failed. Undefined where the sample names none. */
-export function stopClause(s: SampleStop): Line | undefined {
-  const [f] = stopRoots(s);
-  if (!f) return undefined;
-  const missed = missedTarget(f);
-  if (missed) return stepsClause(missed.name, missed.text);
-  const d = unresolvedDevice(f);
-  return d ? UNRESOLVED_TEXT[d.problem](nm(d.name), d)[0] : failedClause(f);
-}
-
 /** The text of each item that a sample without a design rests on, with its fix. */
 export const stopLines = (s: SampleStop): readonly Line[] =>
   distinctLines(stopRoots(s).flatMap((f) => findingLines(stopText(f))));
@@ -5340,23 +5329,55 @@ export function sampleReason(
   s: Pick<SheetSweep, 'checks' | 'failed' | 'stops'>,
   i: number,
 ): { readonly reason?: Line; readonly lines: readonly Line[] } {
-  const stop = s.stops[i] ?? { failed: s.failed[i] ?? [] };
+  const stop = stopOfSample(s, i);
   const [f] = stopRoots(stop);
   if (!f) return { lines: [] };
   const clause = shortClause(f);
-  const own = capitalized(t`${clause}.`);
   const corner = s.checks.find((c) => c.rangeEnd !== undefined && c.rangeEnd === f.end)?.endName;
   const isNoPoint = provesNoPoint(f) && !isOfSimplified(f.cause);
   return {
     reason:
       corner === undefined
-        ? own
+        ? capitalized(t`${clause}.`)
         : isNoPoint
           ? t`No operating point at ${corner}.`
           : t`At ${corner}, ${clause}.`,
-    lines: stopLines(stop).filter((l) => lineText(l) !== lineText(own)),
+    lines: linesBeside(clause, stop),
   };
 }
+
+/** Why a result has no value at the sample `i`: as a clause, and the rest with the numbers. `on` is what the result
+ *  waits on there (SweepCurve.on). Where the verdict of the sample rests on this item, the clause is the one of
+ *  sampleReason, so a proof reads as a proof. Otherwise it only says what the item lacks. `isProved` says whether the
+ *  result has a proof that no value of the item fits the circuit and the stated regions. A miss within the error of the
+ *  table is none, and neither is a proof about the simplified circuit. */
+export function gapReason(
+  s: Pick<SheetSweep, 'failed' | 'stops'>,
+  i: number,
+  on: WithheldOn,
+): { readonly clause: Line; readonly lines: readonly Line[]; readonly isProved: boolean } {
+  // A result is read at the design point, so an item that failed at a range end leaves no gap.
+  const stop = {
+    failed: stopOfSample(s, i).failed.filter(
+      (f) => f.end === undefined && f.kind === on.kind && pathOfItem(f) === pathOfItem(on),
+    ),
+  };
+  const [f] = stopRoots(stop);
+  if (!f) return { clause: withheldClause(on), lines: [], isProved: false };
+  const clause = shortClause(f);
+  const isProved = isProof(f.cause) && !isOfSimplified(f.cause) && !isWithinTableError(f.cause);
+  return { clause, lines: linesBeside(clause, stop), isProved };
+}
+
+/** The failed items that the verdict of the sample `i` rests on. */
+const stopOfSample = (s: Pick<SheetSweep, 'failed' | 'stops'>, i: number): SampleStop =>
+  s.stops[i] ?? { failed: s.failed[i] ?? [] };
+
+/** The text of a sample without the line that repeats its short reason. */
+const linesBeside = (clause: Line, stop: SampleStop): readonly Line[] => {
+  const said = lineText(capitalized(t`${clause}.`));
+  return stopLines(stop).filter((l) => lineText(l) !== said);
+};
 
 /** Why a sample fails, as a clause without a number and without its corner. */
 function shortClause(f: FailedAt): Line {
@@ -5372,7 +5393,9 @@ function shortClause(f: FailedAt): Line {
     return isWithinTableError(f.cause)
       ? t`${sourceVoltage(source, f)} by less than the error of the table`
       : sourceClause(source, f);
-  return stopClause({ failed: [isEndEntry(f) ? f : { ...f, end: undefined }] }) ?? [];
+  const d = unresolvedDevice(f);
+  if (d) return UNRESOLVED_TEXT[d.problem](nm(d.name), d)[0];
+  return failedClause(isEndEntry(f) ? f : { ...f, end: undefined });
 }
 
 /** What a proof says, as such a clause. */
@@ -5421,25 +5444,6 @@ const sourceVoltage = ({ name, range }: SourceRead, ref: ItemRef): Line =>
   range
     ? t`${nm(voltageOf(nameIn(range.node, ref)))} misses its range`
     : t`the ${acrossName({ name }, ref)} misses 0 V`;
-
-/** Why samples of a sweep have no value: the different reasons as clauses, each with its number of
- *  samples and the first of them, the most common reason first. A sample is named
- *  by what its result waits on (`on`), else by why it has no design (`stop`). One that gives neither
- *  is not counted. */
-export function gapGroups<
-  G extends { readonly on?: WithheldOn | null; readonly stop?: SampleStop | null },
->(gaps: readonly G[]): { readonly clause: Line; readonly count: number; readonly first: G }[] {
-  const groups = new Map<string, { clause: Line; count: number; first: G }>();
-  for (const g of gaps) {
-    const clause = g.on ? withheldClause(g.on) : g.stop ? stopClause(g.stop) : undefined;
-    if (!clause) continue;
-    const key = `${!g.on && g.stop?.unsized ? 'unsized ' : ''}${lineText(clause)}`;
-    const same = groups.get(key);
-    if (same) same.count++;
-    else groups.set(key, { clause, count: 1, first: g });
-  }
-  return [...groups.values()].sort((a, b) => b.count - a.count);
-}
 
 /** Why a verdict is undetermined: a line for each failed item that it rests on. With `lead: false`
  *  the lines leave out "The verdict is undetermined, because", for a reader that names the verdict

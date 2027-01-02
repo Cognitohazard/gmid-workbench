@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { gapGroups, lineText, outsideMessage, stopClause, stopLines } from './describe';
+import { lineText, outsideMessage, sampleReason, stopLines } from './describe';
 import { whyUnmeasured } from './eval';
 import { runSheet, sheetSensitivities, sweepSheet, withParams } from './index';
 import { sheet, shortTable } from './library.fixtures';
@@ -129,8 +129,9 @@ describe('a sweep across the edge of the table', () => {
   });
 
   it('says at the first sample beyond the table what stops the design', () => {
-    const stop = sw.stops[sw.outside.findIndex((r) => r.length)]!;
-    expect(lineText(stopClause(stop)!)).toBe('transistor M1 is outside its table');
+    const first = sw.outside.findIndex((r) => r.length);
+    const stop = sw.stops[first]!;
+    expect(lineText(sampleReason(sw, first).reason!)).toBe('Transistor M1 is outside its table.');
     // The fix names the drain voltage.
     expect(stopLines(stop).map(lineText)).toContainEqual(
       expect.stringMatching(/^Change VD, or load a table to V_DS = 1\.3\sV\.$/),
@@ -147,9 +148,8 @@ describe('a sweep across the edge of the table', () => {
         run.checks.filter((c) => c.kind !== 'advisory' && c.status === 'fail').map((c) => c.id),
       );
     });
-    expect(gapGroups(sw.stops.map((stop) => ({ stop }))).map((g) => g.count)).toEqual([
-      sw.stops.filter((s) => s).length,
-    ]);
+    const reasons = sw.stops.flatMap((s, i) => (s ? [lineText(sampleReason(sw, i).reason!)] : []));
+    expect(new Set(reasons).size).toBe(1);
   });
 });
 

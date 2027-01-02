@@ -1304,7 +1304,7 @@ export type SheetVerdict = Verdict & VerdictOver<RunPoint>;
 
 /**
  * Why one sample of a sweep has no numbers to measure: the failed items that its verdict rests on
- * (Verdict.failed), where none of them has its numbers. Its text is stopClause's and stopLines' (./describe.ts).
+ * (Verdict.failed), where none of them has its numbers. Its text is sampleReason's and stopLines' (./describe.ts).
  */
 export interface SampleStop {
   readonly failed: Verdict['failed'];
