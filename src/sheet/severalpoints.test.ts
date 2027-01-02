@@ -695,6 +695,18 @@ describe('a circuit with several operating points', () => {
       expect(compared(above(lowAt() + 1e-3, 6e-7, [chosen])).verdict.verdict).toBe('compliant');
     });
 
+    it('is that other one where none passes, although it misses by a larger part', () => {
+      const highest = required('V(b)', '<=', 1.195, 'highest');
+      const res = compared(above(lowAt() + 1e-3, 6e-7, [highest]));
+      expect(res.verdict.verdict).toBe('borderline');
+      expect(res.verdict.failed.map(({ name }) => name)).toEqual(['c1']);
+      expect(res.values['V(b)']).toBeCloseTo(lowAt(), 4);
+      // The point at 1.2 V misses by 0.4 %, which is more than the error of the tables there.
+      const byNumbers = run(above(lowAt() + 1e-3, 6e-7, [highest]));
+      expect(byNumbers.values['V(b)']).toBeCloseTo(1.2, 4);
+      expect(byNumbers.verdict!.verdict).toBe('non-compliant');
+    });
+
     it('says which one, and what settles it', () => {
       const { verdict } = compared(above(lowAt() + 1e-3));
       const [open] = verdict.failed;
@@ -1077,7 +1089,7 @@ describe('the words for several operating points', () => {
   it('say that the shown one misses something too', () => {
     const text = pointsText({ shown: 0, points: [left, right] });
     expect(textIn(text.sentences[1])).toBe(
-      'None of them passes. The sheet shows the one that misses the least.',
+      'None of them passes. The sheet shows the one that comes closest.',
     );
   });
 

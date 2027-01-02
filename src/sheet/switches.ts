@@ -5,7 +5,7 @@ import { nodeVoltageName } from '../expr';
 import { conductancesAt, movedBy } from '../smallsignal/leaves';
 import type { QAWarning } from '../types';
 import { andList, fewNames } from '../units';
-import { standingOf } from './chosen';
+import { standingOf, withTaken, type Fits } from './chosen';
 import { withSwitchStates, type Circuit } from './circuit';
 import { flatCircuit, switchesInDoubt, type FlatCircuit } from './flat';
 import { isConducting, isSwitch, type LinedSheet, type OffSwitch, type SwitchState } from './lines';
@@ -13,11 +13,14 @@ import { quantityText } from './quantity';
 import { treeOf } from './structure';
 import { devicesIn, solutionIn, type SheetResult } from './types';
 
-/** A calculation of a sheet: the sheet with its searches, and its result. */
+/** A calculation of a sheet: the sheet with its searches, and the designs that fit it. */
 export interface Calculated {
   readonly doc: LinedSheet;
-  readonly centre: SheetResult;
+  readonly fits: Fits;
 }
+
+/** The result of the first design. */
+const firstOf = ({ fits }: Calculated): SheetResult => fits.all[0].taken().res;
 
 const flatOf = (sheet: LinedSheet): FlatCircuit => flatCircuit(treeOf(sheet).levels.values());
 
@@ -34,24 +37,28 @@ const offIn = (res: SheetResult): Map<string, OffSwitch> =>
  * without a number, another one looks for the switches that are off, and no switch limits a voltage in it. It is left
  * out where each switch states quantities that it has only with a current (isConducting).
  *
- * With `circuitOf`, the result has a warning where the current of an open switch counts (leakageWarnings).
+ * The switches are marked as the first design that fits has them. Another design with other switches off was not
+ * calculated in this way, so it is left out (Fits.isPart).
+ *
+ * With `circuitOf`, each result has a warning where the current of an open switch counts (leakageWarnings). `calculate`
+ * then takes the design to stay at, where several fit.
  */
 export function withSwitches<T extends Calculated>(
   sheet: LinedSheet,
-  calculate: (sheet: LinedSheet) => T,
+  calculate: (sheet: LinedSheet, at?: SheetResult) => T,
   circuitOf?: (doc: LinedSheet) => Circuit,
 ): T {
   const first = calculate(sheet);
-  let off = offIn(first.centre);
+  let off = offIn(firstOf(first));
   const switches = flatOf(sheet).devices.filter(({ line }) => isSwitch(line));
   const names = switches.map(({ name }) => name);
   const canBeOff = switches.some(({ line }) => !isConducting(line));
-  if (canBeOff && standingOf(first.centre.items ?? []).open.size) {
+  if (canBeOff && standingOf(firstOf(first).items ?? []).open.size) {
     const unknown = new Map(names.map((name) => [name, { switchIs: 'unknown' }] as const));
-    const found = offIn(calculate(withSwitchStates(sheet, unknown)).centre);
+    const found = offIn(firstOf(calculate(withSwitchStates(sheet, unknown))));
     if (found.size) off = found;
   }
-  if (!off.size) return first;
+  if (!off.size) return switches.length ? withSameSwitches(first) : first;
 
   const states = new Map<string, SwitchState>([...off].map(([name, x]) => [name, { off: x }]));
   for (;;) {
@@ -64,22 +71,37 @@ export function withSwitches<T extends Calculated>(
     }
     const res = calculate(marked);
     // The leakage of the others can hold a switch off. Without it, the switch conducts, so it is no open circuit.
-    const conducting = devicesIn(res.centre, ({ sizing }, path) =>
+    const conducting = devicesIn(firstOf(res), ({ sizing }, path) =>
       sizing?.ok && !sizing.off && states.get(path)?.off ? [path] : [],
     );
     for (const name of conducting) states.set(name, { switchIs: 'on' });
     if (conducting.length) continue;
 
+    const same = withSameSwitches(res);
     const open = [...states].filter(([, x]) => x.off?.isOpen).map(([name]) => name);
-    if (!circuitOf || !open.length) return res;
+    if (!circuitOf || !open.length) return same;
     // This current can also flow through a switch that conducts, and turn its current round.
     for (const name of names) if (!states.get(name)?.off) states.set(name, { switchIs: 'unknown' });
     for (const name of open) states.set(name, { switchIs: 'leaks' });
-    const leaking = calculate(withSwitchStates(sheet, states)).centre;
-    const said = leakageWarnings(circuitOf(res.doc), res.centre, leaking);
-    if (!said.length) return res;
-    return { ...res, centre: { ...res.centre, warnings: [...res.centre.warnings, ...said] } };
+    const leaks = withSwitchStates(sheet, states);
+    const fits = withTaken(same.fits, ({ res: own, ...of }) => {
+      const leaking = calculate(leaks, same.fits.all.length > 1 ? own : undefined);
+      const said = leakageWarnings(circuitOf(same.doc), own, firstOf(leaking));
+      return { ...of, res: said.length ? { ...own, warnings: [...own.warnings, ...said] } : own };
+    });
+    return { ...same, fits };
   }
+}
+
+/** A calculation without the designs that have other switches off than the first one. */
+function withSameSwitches<T extends Calculated>(calculated: T): T {
+  const { fits } = calculated;
+  const offOf = (res: SheetResult): string => [...offIn(res).keys()].sort().join();
+  const own = offOf(fits.all[0].own);
+  const all = fits.all.filter((fit) => offOf(fit.own) === own);
+  return all.length === fits.all.length
+    ? calculated
+    : { ...calculated, fits: { ...fits, all, isPart: true } };
 }
 
 /** The least change of a node voltage [V] that leakageWarnings names. */

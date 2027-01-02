@@ -30,7 +30,7 @@ import {
 import { axesOf, typedNumber, type Placed } from './forms';
 import { statesWiring } from './flat';
 import { docExpressions } from './sites';
-import { hasEnd, hasRange } from './relations';
+import { hasRange } from './relations';
 import { type CircuitGraph, reach, restsOn, searchedBehind } from './graph';
 import { SheetTree, treeOf } from './structure';
 import type { NotReadData, UnresolvedDevice } from './states';
@@ -43,7 +43,6 @@ import {
   joinProvide,
   sameStructure,
   sheetScalars,
-  splitProvide,
   structureOrigin,
   type SimplificationName,
   type SheetVar,
@@ -438,27 +437,17 @@ export function openCircuit(asked: Asked): Circuit {
  * states `gm_id: g` with `g` to find. The line is then calculated as one that leaves out its
  * gm/ID, and `g` is the gm/ID that the transistor has. A second line that states `g` follows the first one.
  * A line that states another quantity gives its current in the same way, where the current has no range to search.
- * A value that a requirement reads follows from that requirement, so it stays as it is. So does one of
- * `kept`, by their paths: a value that the run sets, or one that is searched for in its typed range.
+ * A value that a requirement reads follows from that requirement, so it stays as it is. So does the gm/ID of a
+ * transistor that is on no nodes and states only one other quantity, because nothing else places that transistor.
  */
-export const withPointsRead = (doc: LinedSheet, kept: readonly string[] = []): LinedSheet =>
-  withCurrentsRead(pointsRead(doc, kept));
+export const withPointsRead = (doc: LinedSheet): LinedSheet => withCurrentsRead(pointsRead(doc));
 
-function pointsRead(doc: LinedSheet, kept: readonly string[]): LinedSheet {
-  let made = POINTS_READ.get(doc);
-  if (!made) POINTS_READ.set(doc, (made = new Map()));
-  const key = kept.join();
-  const known = made.get(key);
+function pointsRead(doc: LinedSheet): LinedSheet {
+  const known = POINTS_READ.get(doc);
   if (known) return known;
-  const within = (block: string): string[] =>
-    kept.flatMap((path) => {
-      const start = `${block}${PATH_SEP}`;
-      return path.startsWith(start) ? [path.slice(start.length)] : [];
-    });
   const below = mapMembers(doc, (b) =>
-    isLine(b) || !b.doc || b.params ? b : { ...b, doc: pointsRead(b.doc, within(b.name)) },
+    isLine(b) || !b.doc || b.params ? b : { ...b, doc: pointsRead(b.doc) },
   );
-  const stays = new Set(kept);
   const sides = Object.entries(doc.required ?? {}).flat();
   const required = namesBehind(doc, sides);
   const from = new Map<string, { readonly line: string; readonly quantity: string }>();
@@ -469,14 +458,18 @@ function pointsRead(doc: LinedSheet, kept: readonly string[]): LinedSheet {
    *  a range is searched for there instead. */
   const givesScaled = (line: TransistorLine, q: string, p: SheetVar): boolean =>
     !hasRange(p) && beside(line, q).some((other) => other !== 'W' && !widthInvariant(other));
+  /** Whether the nodes of a transistor, or what its line states beside a quantity, place it. */
+  const isPlaced = (line: TransistorLine, q: string): boolean =>
+    line.nodes !== undefined || beside(line, q).length > 1;
   for (const p of doc.params) {
     const { name, open } = p;
-    if (open !== 'find' || required.has(name) || stays.has(name)) continue;
+    if (open !== 'find' || required.has(name)) continue;
     const readers = doc.transistors.flatMap((line) => {
       const quantity = Object.keys(line.states).find(
         (q) =>
           line.states[q]?.expr.trim() === name &&
           q !== 'L' &&
+          isPlaced(line, q) &&
           (widthInvariant(q) || givesScaled(line, q, p)),
       );
       return quantity ? [{ line: line.name, quantity, by: beside(line, quantity).length }] : [];
@@ -503,11 +496,11 @@ function pointsRead(doc: LinedSheet, kept: readonly string[]): LinedSheet {
           return { ...rest, expr: joinProvide(at.line, at.quantity) };
         }),
       };
-  made.set(key, out);
+  POINTS_READ.set(doc, out);
   if (out !== doc) {
     STATED.set(out, asStated(doc));
     const origin = structureOrigin(doc);
-    if (origin !== doc) sameStructure(out, pointsRead(origin, kept));
+    if (origin !== doc) sameStructure(out, pointsRead(origin));
   }
   return out;
 }
@@ -638,17 +631,7 @@ function metByCircuit(doc: LinedSheet, met: MetByCircuit, path = ''): LinedSheet
 const CURRENTS_READ = new WeakMap<LinedSheet, LinedSheet>();
 const BY_CURRENT = new WeakMap<LinedSheet, MetByCircuit>();
 
-/** The operating points of a sheet that withPointsRead reads from their transistors although a range is typed
- *  for them, by their paths. A current is read in any case. */
-export const typedPoints = (doc: LinedSheet, path = ''): string[] => [
-  ...doc.params.flatMap((p) => {
-    const quantity = p.open || !p.expr || !hasEnd(p) ? undefined : splitProvide(p.expr)?.[1];
-    return quantity === undefined || quantity === 'id' ? [] : [`${path}${p.name}`];
-  }),
-  ...doc.blocks.flatMap((b) => (b.doc ? typedPoints(b.doc, `${path}${b.name}${PATH_SEP}`) : [])),
-];
-
-const POINTS_READ = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
+const POINTS_READ = new WeakMap<LinedSheet, LinedSheet>();
 const STATED = new WeakMap<LinedSheet, LinedSheet>();
 
 /** A sheet as its file states it, before withPointsRead and withSearches. */

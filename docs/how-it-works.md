@@ -78,7 +78,7 @@ Known currents alone can also prove that the design has no operating point. For 
 
 A length or a gm/ID is searched over its table. A current, a ratio or a resistance is searched over the range that you give. [Other searches](sheet-format.md#other-searches) gives the rules.
 
-Two values can meet the same target, for example a small and a large width that give the same bandwidth. The tool then calculates the sheet with each of them. Among those that meet every requirement, it takes the one with the smallest supply current times gate area, and a note names the other one. [Several values that meet a target](sheet-format.md#several-values-that-meet-a-target) gives the rules.
+Two values can meet the same target, for example a small and a large width that give the same bandwidth. The tool then calculates the sheet with each of them, at every corner that you check. Among those that pass everywhere, it takes the one with the smallest supply current times gate area. A note names the other one. The sheet fails only if each of them fails. [Several values that meet a target](sheet-format.md#several-values-that-meet-a-target) gives the rules.
 
 ## Values that depend on each other
 
@@ -143,4 +143,4 @@ A transistor usually sits between the stored points of its table, so each number
 
 The error can change a verdict. With an offset limit of 18.6 mV, the calculated 18.7 mV misses by 0.1 mV. The error of the offset is 5.3 mV, so the table cannot tell this miss from a pass. The verdict is then borderline, and the result says what to simulate. A requirement that passes by less than its error still passes, and the app marks it. [Table error](sheet-format.md#table-error) gives the method.
 
-Some tables give one gm/ID at several gate voltages. The tool then calculates the sheet with each of these transistors, and the goal of the sheet decides between them. A row under the transistor shows the other one. Near the largest gm/ID of a table, gm/ID hardly sets the width. The warning there tells how much the width changes for 1 % more gm/ID.
+Some tables give one gm/ID at several gate voltages. The tool then calculates the sheet with each of these transistors, and the goal of the sheet decides between those that pass at every checked point. A row under the transistor shows the other one. Near the largest gm/ID of a table, gm/ID hardly sets the width. The warning there tells how much the width changes for 1 % more gm/ID.

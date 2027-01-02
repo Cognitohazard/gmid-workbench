@@ -1033,8 +1033,12 @@ it.` The balance of the currents at a node reads `With other sizes, 0.7 V meets 
 - The line also names what has no number at the other value. It reads `2.77 µA meets Pq too, but the tool finds
   no V(o) there.` or `5.67 µA meets P1 too, but M1 is outside its table there.` If the circuit can be
   at more than one operating point there, the line ends with `but the circuit has several operating points there.`
+- A value can do at the design point and fail at another point that is checked. The line then names that point in
+  place of `there`, for example `but M1 is not in saturation at ss, −40 °C.` or `at VDD = 1.9 V`. A condition has a
+  comma in a sentence, and not a dot.
 - The tool compares up to 8 other combinations of values. With more, the notes of the sheet say `More than 8 other
-  combinations of the found values meet the targets. 8 of them were compared.`
+  combinations of the found values meet the targets. 8 of them were compared.` The note is left out where the row under
+  the title [counts the designs](#more-designs-than-the-tool-calculates).
 - It never says that there is no further value, because the tool reads only some points of the range.
 - For a value in a block, the line stands in the notes of the sheet and names the value:
   `Narrow the range of I1 to take it.` A copied result names it at the start of its note.
@@ -1309,6 +1313,8 @@ has, and each name leads to its field or its row:
 - A circuit with several operating points, of which the sheet permits more than one, for example
   `at tt: Undetermined | 3 operating points, V(a): 26.9 mV, 576 mV or 1.2 V | choose one with a requirement on: V(a)`.
   [The list of the points](#several-operating-points) opens from the number.
+- More designs that fit than the tool calculates, where each one that it calculated misses something. The row
+  [counts them](#more-designs-than-the-tool-calculates).
 - A search without a result, for example `at tt: Undetermined | no value found for: V(tail)`. The reasons
   open from `why`.
 
@@ -1532,7 +1538,7 @@ the row under the title names the others:
   depend on it.
 - One or two sentences above the list say why the sheet shows this point, for example `The sheet shows the one with
   every transistor in its stated region.` If each point misses something, they are `None of them passes. The
-  sheet shows the one that misses the least.`
+  sheet shows the one that comes closest.`
 - The list has one row for each node whose voltage differs by more than 1 mV, with the largest difference first. The
   column `shown` stands first. A row `supply current` follows where that current differs by more than a factor
   of 10, as it does in a bias circuit that can stay off.
@@ -1603,6 +1609,25 @@ shows the numbers there, because a designer sizes a latch with them. The row say
 
 If the tool could not try every voltage, a note under Details says that another operating point is possible. It stands
 there if the shown point passes, and the calculation does not show that the circuit leaves it.
+
+### More designs than the tool calculates
+
+Each of several transistors can have two or more sizes that fit its typed values. The tool then calculates nine of the
+designs at most ([Several values that meet a target](sheet-format.md#several-values-that-meet-a-target)). If one of them
+passes, the sheet shows it. If each one misses something, the verdict is undetermined, because a design that was not
+calculated can pass. The row under the title counts the designs:
+
+`at tt: Undetermined | designs that fit: more than 9 | calculated: 9, each one misses | choose one with a range for:
+gm/ID of M1`
+
+- The number after `more than` is the number of the calculated designs, because the tool doesn't count the others. With
+  one, the row reads `designs that fit: more than 1 | calculated: 1, and it misses`.
+- The last field names the first transistor that fits more than once, and it leads to the row of this transistor. It
+  names V_GS where the transistors have the same gm/ID. If no such transistor is known, the field is left out.
+- The sheet shows the closest one of the calculated designs. Its requirement row has the miss in red, so the row under
+  the title doesn't repeat the number.
+- A script and the copied results have one text: `More than 9 designs fit the typed values. 9 were calculated, and each
+  one misses.`
 
 ### How far a value from outside can go
 

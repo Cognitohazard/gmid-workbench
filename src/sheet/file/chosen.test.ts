@@ -89,12 +89,12 @@ describe('of two values that meet the same target', () => {
     expect(apart(res.values.I1, HIGHER)).toBeLessThan(1e-6);
   });
 
-  it('stays at the first one where more of the sheet has no number at the other one', () => {
+  it('leaves the sheet undetermined where the one that misses nothing leaves something without a number', () => {
     const y = { name: 'y', expr: 'sqrt(V(out) - 1)', unit: 'V' };
     const file = loaded({ checks: [limit('V(out)', '<=', 1)] });
     const res = run({ ...file, equations: [...(file.equations ?? []), y] });
-    expect(res.verdict?.verdict).toBe('non-compliant');
-    expect(apart(res.values.I1, LOWER)).toBeLessThan(1e-6);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(apart(res.values.I1, HIGHER)).toBeLessThan(1e-6);
   });
 
   it('gives the same value as a run that is one of many, which has no table error', () => {
@@ -197,8 +197,16 @@ describe('the other values of a search', () => {
     expect(at(9).values.x).toBeCloseTo(8.5, 5);
     expect(others(at(9))).not.toContain(more);
     expect(at(10).values.x).toBeCloseTo(8.5, 5);
-    expect(at(10).verdict?.verdict).toBe('non-compliant');
-    expect(others(at(10))).toContain(more);
+    // The tenth value passes, and it was not calculated.
+    expect(at(10).verdict?.verdict).toBe('undetermined');
+    expect(reason(at(10))).toEqual([
+      'More than 9 designs fit the typed values. 9 were calculated, and each one misses.',
+    ]);
+    // The reason has the numbers, so no note repeats them.
+    expect(others(at(10))).not.toContain(more);
+    const passing = run(valued(product(roots(10)), [limit('x', '>=', 8)], 16));
+    expect(passing.values.x).toBeCloseTo(8.5, 5);
+    expect(others(passing)).toContain(more);
   });
 
   it('are named up to three, the nearest to the found one first, with how many are left', () => {
@@ -425,17 +433,27 @@ describe('a sweep over a value that gives the search more solutions', () => {
     expect(passing).toEqual([2.075, 2.15, 2.225].map((v) => expect.closeTo(v, 9) as number));
   });
 
-  it('looks for them only next to a sample that has several', () => {
+  /** The samples of a sweep, and those of them that looked for other solutions. */
+  const askedIn = (file: FileSheet): { x: readonly number[]; asked: readonly number[] } => {
     const asked: number[] = [];
-    const doc = linesOfFile(withLevel(1));
     const sample = (d: LinedSheet, _: unknown, hasOne: boolean): SweepSample => {
       if (!hasOne) asked.push(d.params.find(({ name }) => name === 'level')!.value);
-      return { res: runSheet(d, table), verdict: null, complete: false };
+      const res = runSheet(d, table);
+      return { res, verdict: null, complete: false, isOne: !others(res).length };
     };
-    const { x } = sweepOf(doc, 'level', 41, sample, 'not-checked');
+    const { x } = sweepOf(linesOfFile(file), 'level', 41, sample, 'not-checked');
+    return { x, asked: asked.sort((a, b) => a - b) };
+  };
+
+  it('looks for them only next to a sample that has several', () => {
+    const { x, asked } = askedIn(withLevel(0.5));
     // The samples at the ends of each part, and all of them up to the first of these above 2.
-    const expected = x.filter((level, i) => i % 4 === 0 || level < x[24]);
-    expect(asked.sort((a, b) => a - b)).toEqual(expected);
+    expect(asked).toEqual(x.filter((level, i) => i % 4 === 0 || level < x[24]));
+  });
+
+  it('looks for them at the value of the sheet too', () => {
+    const { x, asked } = askedIn(leveled('x - 1')(2.15));
+    expect(asked).toEqual(x.filter((level, i) => i % 4 === 0 || Math.abs(level - 2.15) < 1e-9));
   });
 });
 
@@ -454,12 +472,25 @@ describe('at an end of the operating range, a value that the tool finds again', 
   });
 
   it('is not chosen by the requirements there', () => {
-    // At the higher supply, 3*r is 4.18 and passes. The design is at r.
-    const res = run(valued('(x - r)*(x - 3*r)', [limit('x', '>=', 1.4)]));
+    // At the higher supply, 3*r is 4.18 and passes. It is 4.38 in the design, which misses, so the design is at r.
+    const checks = [limit('x', '>=', 1.4), { ...limit('x', '<=', 4.2), id: 'highest x' }];
+    const res = run(valued('(x - r)*(x - 3*r)', checks));
     expect(res.values.x).toBeCloseTo(1.4615, 3);
     expect(ends(res)).toEqual([
       [expect.closeTo(1.5417, 3), 'compliant'],
       [expect.closeTo(1.3929, 3), 'non-compliant'],
+    ]);
+  });
+});
+
+describe('a requirement that fails at an end of the operating range', () => {
+  it('leaves out the value that misses it there, and the line says where', () => {
+    // r is 1.46 in the design and 1.39 at the higher supply.
+    const res = run(valued('(x - r)*(x - 3*r)', [limit('x', '>=', 1.4)]));
+    expect(res.verdict?.verdict).toBe('compliant');
+    expect(res.values.x).toBeCloseTo(4.3846, 3);
+    expect(others(res)).toEqual([
+      '1.46 meets (x - r)*(x - 3*r) = 0 too, but x is 1.39 at VDD\u00a0=\u00a01.9\u00a0V, and its limit is 1.4.',
     ]);
   });
 });

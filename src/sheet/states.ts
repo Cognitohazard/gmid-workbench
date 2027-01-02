@@ -9,7 +9,6 @@ import type {
   CalculatedPart,
   CheckKind,
   CheckOp,
-  PointsStanding,
   Region,
   SizingReport,
   SolveRange,
@@ -38,6 +37,7 @@ import type { InputEnd } from './supplies';
 import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
 import type { NoMeanings } from './meaning';
+import type { NotAllDesignsData, SeveralPointsData } from './severalanswers';
 import type { ErrorSource, MarginError, TableError } from './tableshift';
 import type { SyntaxProblem } from '../expr';
 
@@ -602,58 +602,6 @@ export interface NoPointData {
   readonly closest?: ClosestBalance;
 }
 
-/** Node voltages that are not the same at every operating point of a circuit with fixed sizes, where nothing says
- *  which of these points is meant. */
-export interface SeveralPointsData extends PointsStanding {
-  /** The voltages that the circuit can have several values of. */
-  readonly members: readonly Pick<SearchData, 'path' | 'unknown'>[];
-  /** How many operating points the circuit has, or how many were found. */
-  readonly points: number;
-  /** The voltage of the first of `members` [V] at the only point at which everything holds, where the sheet has the
-   *  numbers of another one. */
-  readonly onlyAt?: number;
-  /** The voltages for which not every value could be tried (isUntried). */
-  readonly untried?: readonly Pick<SearchData, 'path' | 'unknown'>[];
-  /** Sizes follow from them, so another value of them is another design (Untried.isOfSizes). */
-  readonly isOfSizes?: true;
-  /** The voltage of a transistor that lies outside its table at a place where another operating point is not ruled
-   *  out, if nothing else keeps the tool from trying every value. */
-  readonly outside?: OutsideTable;
-  /** The sheet still has its numbers, at the only operating point that was found or at the one at which its sizes
-   *  were found. */
-  readonly hasNumbers?: true;
-  /** The sheet has its numbers at the only point at which everything holds. This is another one, which misses that
-   *  by less than the error of the tables. */
-  readonly near?: NearPoint;
-  /** The first of the members is an input. Its voltage was found outside its limit, and one inside is not ruled out. */
-  readonly pastLimit?: PastLimit;
-}
-
-/** The voltage of an input outside its limit [V], with what gives it. */
-export interface PastLimit extends Pick<OutsideRangeData, 'law'> {
-  readonly volts: number;
-  readonly limit: Limits;
-  /** The tables hold no voltage inside, and their error allows this one [V]: what the design then misses, by less than
-   *  the error. */
-  readonly near?: { readonly volts: number } & Pick<
-    FailsData,
-    'text' | 'rhs' | 'margin' | 'tableError'
-  >;
-}
-
-/** Several operating points of which one is a near one. */
-export type WithNearPoint = SeveralPointsData & Required<Pick<SeveralPointsData, 'near'>>;
-
-/** An operating point that the tables cannot tell from one at which everything holds. */
-export interface NearPoint {
-  /** Its place in the list of the operating points. */
-  readonly point: number;
-  /** The voltage of the first of the members there [V]. */
-  readonly at: number;
-  /** What misses there, each with its error. */
-  readonly misses: Verdict['failed'];
-}
-
 /** That a circuit with fixed sizes has no operating point with the error of the tables, or that this error can give
  *  it one. With a `gap`, the error was not compared. */
 export type NoPointDirection =
@@ -906,6 +854,7 @@ export type Cause =
   | { readonly kind: 'none-in-range'; readonly data: NoneInRangeData }
   | { readonly kind: 'no-point'; readonly data: NoPointData }
   | { readonly kind: 'several-points'; readonly data: SeveralPointsData }
+  | { readonly kind: 'not-all-designs'; readonly data: NotAllDesignsData }
   | { readonly kind: 'did-not-settle'; readonly data: DidNotSettleData }
   | { readonly kind: 'limit'; readonly data: LimitData }
   | { readonly kind: 'outside-range'; readonly data: OutsideRangeData }
@@ -928,6 +877,7 @@ export const CAUSES: readonly CauseName[] = [
   'none-in-range',
   'no-point',
   'several-points',
+  'not-all-designs',
   'did-not-settle',
   'limit',
   'outside-range',
@@ -961,6 +911,8 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   // On a value, that the circuit can't give what the sheet requires of it.
   'no-point': ['search', 'value'],
   'several-points': ['search'],
+  // In place of the cause of a miss, where a design that was not calculated can be without it (Status.openBy).
+  'not-all-designs': ['value', 'transistor', 'search', 'requirement'],
   'did-not-settle': ['search'],
   limit: ['search'],
   'outside-range': ['value', 'search'],
@@ -1428,8 +1380,12 @@ export const isToCompare = (i: Item): i is Item & { readonly status: 'ok' } =>
 
 const HARDWARE: ReadonlySet<ItemKind> = new Set(['transistor', 'search', 'sheet']);
 
+const isBesideNear = (c: Cause): boolean => c.kind === 'several-points' && !!c.data.near;
+
 /** Whether a run has a design: every transistor, search and sheet item is ok, at every depth of the
- *  list. A value outside the range of its choice counts as ok (isFoundOutside). Values and requirements do not
+ *  list. A value outside the range of its choice counts as ok (isFoundOutside), and so does a voltage where the design
+ *  is at the only operating point that passes and another one just misses (SeveralPointsData.near). Values and
+ *  requirements do not
  *  enter: a value that gives no number or a requirement that fails leaves the hardware in place, so the range
  *  ends and checked conditions still run on it. Nor does a part that is not supported: where it keeps a transistor
  *  from its size, that transistor is not ok. */
@@ -1438,7 +1394,7 @@ export const hasDesign = (items: readonly Item[]): boolean =>
     (i) =>
       !HARDWARE.has(i.kind) ||
       i.status === 'ok' ||
-      (i.status === 'failed' && isFoundOutside(i.cause)),
+      (i.status === 'failed' && (isFoundOutside(i.cause) || isBesideNear(i.cause))),
   );
 
 /** How far ahead a failed item comes in a verdict: anything the engine cannot read, then the rest, then a

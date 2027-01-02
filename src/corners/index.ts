@@ -115,6 +115,7 @@ import {
   SWEEP_POINTS,
   bindingCheck,
   clampMargin,
+  hasOneSolution,
   headroomOver,
   limitingCheck,
   marginOf,
@@ -126,8 +127,6 @@ import {
   voltsOf,
   withEnds,
   withParams,
-  sameStructure,
-  solutionIn,
   withoutRange,
   validateSheet,
   withCheck,
@@ -159,13 +158,21 @@ import {
   type Item,
   type ItemRef,
   type MissedRequirement,
+  type Cause,
   type SampleStop,
   type UnresolvedDevice,
-  type WithNearPoint,
 } from '../sheet/states';
+import type { WithNearPoint } from '../sheet/severalanswers';
+import type { Fit, Fits } from '../sheet/chosen';
+import { bestFit, pointsOf as sheetPoints, withMissesOpen, type JudgedPoint } from '../sheet/fits';
 import { isOfDesign, verdictOver, type PointChecked } from '../sheet/verdict';
 import { notCalculated, withFindings } from '../sheet/items';
-import { comparedWithTable, errorsOfDesign, type ErrorsOfPoint } from '../sheet/borderline';
+import {
+  comparedVerdict,
+  comparedWithTable,
+  errorsOfDesign,
+  type ErrorsOfPoint,
+} from '../sheet/borderline';
 import {
   sizedDesign,
   withNominalRange,
@@ -175,9 +182,9 @@ import {
 import { holdDesign, type HeldDesign } from '../sheet/held';
 import { unwalkedReport } from '../sheet/wiring';
 import {
-  evaluateSheet,
+  fitsOf,
   loadedFingers,
-  solveSheet,
+  solvedBeside,
   tableWarnings,
   withLengthNotes,
   whyUnmeasured,
@@ -1103,6 +1110,15 @@ export function runConditions(
   return runsOf(prepareRun(doc), primaryDevice, keys, deviceOf, base, opts);
 }
 
+/** How a set of conditions is asked about a design. */
+interface SetOptions extends RunOptions {
+  /** More conditions where the design has to work, whose runs are not returned. They are asked about only where
+   *  several designs fit the sheet. */
+  readonly decidedAt?: readonly ConditionKey[];
+  /** The sheet is taken to have one solution (EvaluateOptions.hasOne). */
+  readonly hasOne?: boolean;
+}
+
 /** runConditions on a sheet already prepared, which a sample of a sweep shares. */
 function runsOf(
   prepared: PreparedRun,
@@ -1110,18 +1126,10 @@ function runsOf(
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,
   base: ConditionKey | undefined,
-  opts: RunOptions,
+  opts: SetOptions,
 ): ConditionRun[] {
   const { settings } = opts;
-  const runs = runSet(
-    prepared,
-    primaryDevice,
-    keys,
-    deviceOf,
-    base,
-    settings,
-    opts.operatingPoint === true,
-  );
+  const runs = runSet(prepared, primaryDevice, keys, deviceOf, base, opts);
   const sized = runs.find((r) => r.design === 'sized')?.result;
   if (opts.trial) return runs;
   const compared = sized
@@ -1171,11 +1179,7 @@ export function withTableErrors(
     const isHeld = run.design === 'checked';
     const result = comparedWithTable(sheet, run.result, isHeld, errorsOf(run));
     if (result === run.result) return run;
-    const points = run.points.map((p, i) => {
-      const verdict = i === 0 ? result.designPoint : result.rangeEnds?.[i - 1]?.verdict;
-      return verdict ? { ...p, verdict } : p;
-    });
-    return { ...run, result, points };
+    return { ...run, result, points: pointsWith(run.points, result) };
   });
 }
 
@@ -1203,35 +1207,62 @@ export const designAt = (
 ): HeldDesign =>
   holdDesign(sheet, sized, ...projectedAt(sheet, primaryDevice, key, deviceOf), settings, options);
 
-/** Calculates a resolved sheet again at the condition that the run `sized` sized it at, beside the values that the run
- *  found, with other numbers for typed values. Without them, it gives the solution of that run, which a result does not
- *  hold. */
-export function solvedAgain(
+/** The design that the run `sized` gave a resolved sheet, calculated again at the condition where the run sized it
+ *  (solvedBeside). It has the solution of that run, which a result does not hold. */
+export const solvedAgain = (
   sheet: LinedSheet,
   sized: SheetResult,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
   settings: Settings | undefined,
-): (typed?: Readonly<Record<string, number>>) => ReturnType<typeof solveSheet> {
-  const [table, resolve] = projectedAt(sheet, primaryDevice, key, deviceOf);
-  const doc = withoutRange(sheet);
-  // The ends of the operating range change nothing about what depends on what.
-  sameStructure(doc, sheet);
-  const near = solutionIn(sized);
-  return (typed = {}) => solveSheet(withParams(doc, typed), table, resolve, { settings, near });
+): ReturnType<typeof solvedBeside> =>
+  solvedBeside(sheet, ...projectedAt(sheet, primaryDevice, key, deviceOf), settings, sized);
+
+/** A run of a design as a place where it is judged (bestFit). `isSized` says that the design is sized at it. */
+function judgedPoints(
+  sheet: LinedSheet,
+  run: ConditionRun,
+  device: CharacterizedDevice,
+  isSized: boolean,
+): readonly JudgedPoint[] {
+  const { key, result, points } = run;
+  // A sentence takes the name: `at ss, −40 °C`.
+  const at = { key, name: conditionTextIn(device, key).replace(CONDITION_SEP, ', ') };
+  return result
+    ? sheetPoints(sheet, result, isSized ? undefined : at)
+    : points.map(({ rangeEnd }) => ({
+        place: { ...at, ...(rangeEnd === undefined ? {} : { rangeEnd }) },
+      }));
 }
 
+/** A run whose misses decide nothing because of `cause` (withMissesOpen). */
+function openedRun(run: ConditionRun, cause: Cause): ConditionRun {
+  if (!run.result) return run;
+  const result = withMissesOpen(run.result, cause, run.design === 'checked');
+  return { ...run, result, points: pointsWith(run.points, result) };
+}
+
+/** The points of a run with the verdicts of its result. */
+const pointsWith = (
+  points: readonly CompliancePoint[],
+  { designPoint, rangeEnds }: SheetResult,
+): CompliancePoint[] =>
+  points.map((p, i) => {
+    const verdict = i === 0 ? designPoint : rangeEnds?.[i - 1]?.verdict;
+    return verdict ? { ...p, verdict } : p;
+  });
+
 /** runConditions on a sheet already prepared — the one place a design is sized at one condition
- *  and held at the others, shared by the condition runs and the held sweep (sweepAtCondition). */
+ *  and held at the others, shared by the condition runs and the held sweep (sweepAtCondition). Where several designs
+ *  fit the sheet, each one is judged at every condition (bestFit). */
 function runSet(
   prepared: PreparedRun,
   primaryDevice: CharacterizedDevice,
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,
   base: ConditionKey | undefined,
-  settings: Settings | undefined,
-  operatingPoint = false,
+  { settings, operatingPoint, hasOnePoint, decidedAt = [], hasOne }: SetOptions,
 ): ConditionRun[] {
   if (keys.length === 0) return [];
   /** A condition that cannot be asked about the sized design: what is wrong with THIS condition
@@ -1256,26 +1287,54 @@ function runSet(
   // The design's own run alone keeps how each value was calculated (see RunOptions.operatingPoint). A checked
   // condition keeps how each check was calculated, because the panel shows a check at the point where it is
   // worst.
-  const sized = runPrepared(
-    prepared,
-    primaryDevice,
-    at,
-    deviceOf,
-    undefined,
-    settings,
-    operatingPoint ? { calculated: true, turns: true } : {},
-  );
-  const asked = keys.some((k) => sameCondition(k, at)) ? keys : [at, ...keys];
-  if (asked.length === 1) return [sized];
-
-  const held = heldFrom(prepared, sized, at);
+  const openedAt = (isOne: boolean | undefined) =>
+    openPrepared(prepared, primaryDevice, at, deviceOf, undefined, settings, {
+      ...{ hasOnePoint, hasOne: isOne },
+      ...(operatingPoint ? { calculated: true, turns: true } : {}),
+    });
+  const asked = keys.some((k) => sameCondition(k, at)) ? [...keys] : [at, ...keys];
+  const sized = openedAt(hasOne);
+  if ('refused' in sized)
+    return asked.map((key) =>
+      sameCondition(key, at)
+        ? sized.refused
+        : declined(key, { kind: 'no-design', reason: 'no-design-at-base', base: at, on: [] }),
+    );
+  const places = [at, ...[...asked, ...decidedAt].filter((key) => !sameCondition(key, at))];
   const checked = operatingPoint ? ({ calculated: 'checks' } as const) : {};
-  return asked.map((key): ConditionRun => {
-    if (sameCondition(key, at)) return sized;
-    if (!('issue' in held))
-      return runPrepared(prepared, primaryDevice, key, deviceOf, held, settings, checked);
-    return declined(key, held.issue, held.items);
-  });
+  const runsOfBest = (of: OpenedRun): ConditionRun[] => {
+    const { runAt, withOthers } = bestFit<ConditionRun>(of.fits, {
+      places: places.length,
+      at: (one, place, run) => {
+        if (!place) return of.runOf(one.taken().res);
+        const held = heldFrom(prepared, run(0), at);
+        const key = places[place];
+        return 'issue' in held
+          ? declined(key, held.issue, held.items)
+          : runPrepared(prepared, primaryDevice, key, deviceOf, held, settings, checked);
+      },
+      compared: (_fit, place, run) => {
+        const { result } = run(0);
+        const runs = [run(place)];
+        return result
+          ? comparedRuns(prepared.doc, runs, result, primaryDevice, deviceOf, settings)[0]
+          : runs[0];
+      },
+      pointsIn: (run) => judgedPoints(prepared.doc, run, primaryDevice, sameCondition(run.key, at)),
+      opened: openedRun,
+    });
+    const own = runAt(0);
+    const noted = own.result ? { ...own, result: withOthers(own.result) } : own;
+    return asked.map((key) =>
+      sameCondition(key, at) ? noted : runAt(places.findIndex((k) => sameCondition(k, key))),
+    );
+  };
+  const runs = runsOfBest(sized);
+  // Another design can pass where the one that was taken alone misses something.
+  const isPassing = ({ points }: ConditionRun): boolean =>
+    points.every(({ verdict }) => verdict?.verdict === 'compliant');
+  if (!sized.fits.isTakenAlone || runs.every(isPassing)) return runs;
+  return runsOfBest(openedAt(false) as OpenedRun);
 }
 
 /** The design that the run at `at` sized, held for the other conditions, and for other numbers of the
@@ -1297,7 +1356,9 @@ function heldFrom(
       },
       items,
     };
-  return withNominalRange(sizedDesign(prepared.doc, sized.result, { moves }), sized.result);
+  const design = sizedDesign(prepared.doc, sized.result, { moves });
+  // An end of the operating range that is written with the value that moves, such as VDD - 0.45, moves with it.
+  return moves === undefined ? withNominalRange(design, sized.result) : design;
 }
 
 /** What one checked point of a design gives a search (PointProbe). */
@@ -1333,6 +1394,13 @@ export interface PointProbe {
   compared(set: Readonly<Record<string, number>>, point: PointAt): ProbedPoint;
 }
 
+/** One design of a pointProbe. */
+interface DesignAsked {
+  readonly at: (point: PointAt) => ConditionRun;
+  readonly held: () => ReturnType<typeof heldFrom>;
+  readonly compared: (point: PointAt) => ConditionRun;
+}
+
 /** How many sets of values a pointProbe keeps the design of. */
 const DESIGNS_KEPT = 4;
 
@@ -1347,7 +1415,8 @@ const isSameNumber = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 
  *
  * `outside` names a value from outside the circuit, such as a supply or a load, for a search that gives it
  * other numbers. The design then keeps the sizes that it has with the number of the sheet, and each point
- * holds it. The operating range of that value gives no points, because the search moves the value itself.
+ * holds it. The operating range of that value gives no points, because the search moves the value itself. The sizes are
+ * those of the design that runConditions gives for the sheet. `runs` is what it returned, where the caller has it.
  */
 export function pointProbe(
   doc: LinedSheet,
@@ -1355,7 +1424,7 @@ export function pointProbe(
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,
   base?: ConditionKey,
-  opts: Pick<RunOptions, 'settings'> = {},
+  opts: Pick<RunOptions, 'settings'> & { readonly runs?: readonly ConditionRun[] } = {},
   outside?: string,
 ): PointProbe {
   const whole = prepareRun(doc);
@@ -1370,13 +1439,14 @@ export function pointProbe(
 
   /** The design at one set of values: its run where it is sized, the design held from it, and each
    *  condition's own point, each made once and only where it is asked for. With `kept`, the design is
-   *  that one at every condition. */
+   *  that one at every condition. Without it, `known` is its run where it is sized. */
   const designAt = (
     set: Readonly<Record<string, number>>,
     kept?: () => ReturnType<typeof heldFrom>,
-  ) => {
+    known?: ConditionRun,
+  ): DesignAsked => {
     const here: PreparedRun = { ...prepared, doc: withParams(prepared.doc, set) };
-    const centres = new Map<string, ConditionRun>();
+    const centres = new Map(known ? [[conditionKeyId(sizedAt), known]] : []);
     let from: ReturnType<typeof heldFrom> | undefined;
     const held = () => (from ??= kept ? kept() : heldFrom(here, centre(sizedAt), sizedAt, outside));
     const isSizedAt = (key: ConditionKey): boolean => !kept && sameCondition(key, sizedAt);
@@ -1384,10 +1454,9 @@ export function pointProbe(
       const id = conditionKeyId(key);
       let out = centres.get(id);
       if (!out) {
-        const design = isSizedAt(key) ? undefined : held();
-        out = !design
-          ? run({ ...here, doc: withoutRange(here.doc) }, key)
-          : 'issue' in design
+        const design = held();
+        out =
+          'issue' in design
             ? refused(here, key, 'checked', [design.issue], design.items)
             : run(here, key, { ...design, doc: withoutRange(design.doc) });
         centres.set(id, out);
@@ -1411,11 +1480,52 @@ export function pointProbe(
     };
     return { at, held, compared };
   };
-  // The sizes are those with the number that the sheet has for the value from outside.
-  const sheet = outside === undefined ? undefined : designAt({});
+  // The sizes are those with the number that the sheet has for the value from outside. Where several designs fit, an end
+  // of the range of that value can decide which one the sheet has.
+  const runOfSheet = (): ConditionRun => {
+    const known = opts.runs?.find((r) => sameCondition(r.key, sizedAt));
+    return (
+      known ??
+      runsOf(whole, primaryDevice, asked, deviceOf, sizedAt, { settings: opts.settings })[0]
+    );
+  };
+  const sheet = outside === undefined ? undefined : designAt({}, undefined, runOfSheet());
   const own = prepared.doc.params.find((p) => p.name === outside)?.value ?? NaN;
+  const points: readonly PointAt[] = asked.flatMap((key) => [
+    { key },
+    ...ends.map((rangeEnd) => ({ key, rangeEnd })),
+  ]);
+  /** The design at one set of values. Where several fit, each one is judged at every checked point (bestFit). */
+  const sizedDesignAt = (set: Readonly<Record<string, number>>): DesignAsked => {
+    const here: PreparedRun = { ...prepared, doc: withParams(prepared.doc, set) };
+    const opened = openPrepared(
+      ...([{ ...here, doc: withoutRange(here.doc) }, primaryDevice, sizedAt, deviceOf] as const),
+      ...([undefined, opts.settings] as const),
+    );
+    if ('refused' in opened) return designAt(set, undefined, opened.refused);
+    const { fits, runOf } = opened;
+    const designs = new Map<Fit, DesignAsked>();
+    const designOf = (fit: Fit): DesignAsked => {
+      const design = designs.get(fit) ?? designAt(set, undefined, runOf(fit.taken().res));
+      designs.set(fit, design);
+      return design;
+    };
+    if (fits.all.length === 1 && !fits.isPart) return designOf(fits.all[0]);
+    const { fit, runAt } = bestFit<ConditionRun>(fits, {
+      places: points.length,
+      at: (one, place) => designOf(one).at(points[place]),
+      compared: (one, place) => designOf(one).compared(points[place]),
+      pointsIn: (run) =>
+        judgedPoints(here.doc, run, primaryDevice, sameCondition(run.key, sizedAt)),
+      opened: openedRun,
+    });
+    const placeOf = ({ key, rangeEnd }: PointAt): number =>
+      points.findIndex((p) => sameCondition(p.key, key) && p.rangeEnd === rangeEnd);
+    const { held, compared } = designOf(fit);
+    return { at: (point) => runAt(placeOf(point)), held, compared };
+  };
   const designOf = (set: Readonly<Record<string, number>>) => {
-    if (!sheet) return designAt(set);
+    if (!sheet) return sizedDesignAt(set);
     if (isSameNumber(set[outside!] ?? own, own)) return sheet;
     return designAt(set, () => {
       const design = sheet.held();
@@ -1424,8 +1534,8 @@ export function pointProbe(
   };
   /** The designs at the last sets of values, the oldest first: a search asks one value about one
    *  point, tries others, and comes back to it for the other points. */
-  const designs = new Map<string, ReturnType<typeof designAt>>();
-  const keptDesign = (set: Readonly<Record<string, number>>): ReturnType<typeof designAt> => {
+  const designs = new Map<string, DesignAsked>();
+  const keptDesign = (set: Readonly<Record<string, number>>): DesignAsked => {
     const id = JSON.stringify(set);
     const design = designs.get(id) ?? designOf(set);
     designs.delete(id);
@@ -1441,7 +1551,7 @@ export function pointProbe(
 
   return {
     doc: prepared.doc,
-    points: asked.flatMap((key) => [{ key }, ...ends.map((rangeEnd) => ({ key, rangeEnd }))]),
+    points,
     tables: (chain) => {
       const path = chain.map(({ name }) => `${name}${PATH_SEP}`).join('');
       const part = on.get(blockPath(path));
@@ -1515,7 +1625,13 @@ export function sweepAtCondition(
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
-  opts: SweepOptions & { readonly base?: ConditionKey; readonly points?: number } = {},
+  opts: SweepOptions & {
+    readonly base?: ConditionKey;
+    readonly points?: number;
+    /** More conditions where each design has to work. A sweep draws one condition, and where several designs fit a
+     *  sample, it has to draw the one that the sheet has over all of them. */
+    readonly decidedAt?: readonly ConditionKey[];
+  } = {},
 ): ConditionSweep {
   const base = opts.base ?? key;
   const param = nameIn(doc, at);
@@ -1526,8 +1642,9 @@ export function sweepAtCondition(
   // Prepared once, at the stand-in value sweepOf validates with; each sample swaps in its own
   // sheet, which differs from it only in the swept value.
   const prepared = prepareRun(sweepable(v) ? withParams(swept, { [param]: v.min }) : swept);
-  const sample = (d: LinedSheet): SweepSample => {
-    const runs = runsOf({ ...prepared, doc: d }, primaryDevice, [key], deviceOf, base, opts);
+  const sample = (d: LinedSheet, _: unknown, hasOne: boolean): SweepSample => {
+    const asked = { ...opts, hasOne };
+    const runs = runsOf({ ...prepared, doc: d }, primaryDevice, [key], deviceOf, base, asked);
     const run = runs.find((r) => sameCondition(r.key, key));
     if (!run) return { verdict: null, complete: false };
     const over = run.result?.verdict;
@@ -1537,6 +1654,7 @@ export function sweepAtCondition(
       ...(run.result ? { res: run.result } : {}),
       verdict: over?.verdict ?? null,
       complete: run.state === 'evaluated',
+      isOne: hasOneSolution(sizedAt?.result),
     };
   };
   const resolve = projectingResolver(deviceOf, key, primaryDevice);
@@ -1599,23 +1717,52 @@ function refused(
   };
 }
 
+/** One condition of a prepared sheet, opened at the tables of its devices: the designs that fit it there, and the run
+ *  that a result of one of them gives. */
+interface OpenedRun {
+  readonly fits: Fits;
+  readonly runOf: (evaluated: SheetResult) => ConditionRun;
+}
+
+/** One condition of a prepared sheet with the sized design `held`, re-biased here. */
+function runPrepared(
+  prepared: PreparedRun,
+  primaryDevice: CharacterizedDevice,
+  key: ConditionKey,
+  deviceOf: DeviceLookup,
+  held: SizedHardware | undefined,
+  settings?: Settings,
+  keep: KeptOptions = {},
+  end?: EndAsked,
+): ConditionRun {
+  const opened = openPrepared(
+    ...([prepared, primaryDevice, key, deviceOf, held, settings, keep, end] as const),
+  );
+  return 'refused' in opened ? opened.refused : opened.runOf(opened.fits.all[0].taken().res);
+}
+
+/** What a caller asks of a run beside its settings. */
+type KeptOptions = Pick<EvaluateOptions, 'calculated' | 'turns' | 'hasOnePoint' | 'hasOne'>;
+
 /** One condition of a prepared sheet: sized here, or — given `held` — the sized design re-biased
  *  here. The two differ in which document the engine sees. */
-function runPrepared(
-  given: PreparedRun,
+function openPrepared(
+  prepared: PreparedRun,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
   held?: SizedHardware,
   settings?: Settings,
-  keep: Pick<EvaluateOptions, 'calculated' | 'turns'> = {},
+  keep: KeptOptions = {},
   end?: EndAsked,
-): ConditionRun {
+): OpenedRun | { readonly refused: ConditionRun } {
   const design = held ? 'checked' : 'sized';
-  const prepared = given;
+  const refusedBy = (issues: readonly ConditionIssue[]) => ({
+    refused: refused(prepared, key, design, issues),
+  });
   // A sheet from a file is calculated with an error of the check too, as runSheet does, so that a design that
   // is not finished has every number that the error does not touch. It gives no sizes to check elsewhere.
-  if (prepared.blockers.length && held) return refused(prepared, key, design, prepared.blockers);
+  if (prepared.blockers.length && held) return refusedBy(prepared.blockers);
   // The devices preflighted are the ones the engine will size on: with the blocks it binds by
   // their declared channel type (boundForRun).
   const toRun = held?.doc ?? prepared.doc;
@@ -1629,12 +1776,10 @@ function runPrepared(
   // and is refused as before.
   const unbound = issues.filter(unresolvable);
   const sizedWithout = !held && unbound.length > 0 && unbound.length === issues.length;
-  if (issues.length && !sizedWithout) return refused(prepared, key, design, issues);
+  if (issues.length && !sizedWithout) return refusedBy(issues);
   // A hold the base run recorded no value for has nothing to be held at (see sizedDesign).
   if (held?.unrecorded.length)
-    return refused(prepared, key, design, [
-      { kind: 'unrecorded-hold', names: held.unrecorded.map(valueRef) },
-    ]);
+    return refusedBy([{ kind: 'unrecorded-hold', names: held.unrecorded.map(valueRef) }]);
 
   // `runSheet`'s two halves, with its validation pass already in hand: the doc is resolved and
   // validated above, so this is exactly what it would return. Only a validation with an error changes a
@@ -1665,55 +1810,57 @@ function runPrepared(
           },
         })
       : projected;
-  const evaluated = evaluateSheet(toRun, primary, resolve, {
-    cornerCheck: held !== undefined,
-    settings,
+  const fits = fitsOf(toRun, primary, resolve, {
+    ...{ cornerCheck: held !== undefined, settings, compared: comparedVerdict },
     ...keep,
     ...end,
   });
   // As runSheet does: what the tables of the transistors give is said once for this run, with the
   // tables this condition binds.
   const bound = tableWarnings(toRun, primary, resolve);
-  const result: SheetResult = prepared.blockers.length
-    ? withCheck(toRun, evaluated, prepared.warnings, bound, held !== undefined)
-    : withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? []);
-  // Whether every number of the run is there (isComplete): what a condition that was not evaluated
-  // means, apart from what the design is.
-  const completed = isComplete(result);
+  const runOf = (evaluated: SheetResult): ConditionRun => {
+    const result: SheetResult = prepared.blockers.length
+      ? withCheck(toRun, evaluated, prepared.warnings, bound, held !== undefined)
+      : withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? []);
+    // Whether every number of the run is there (isComplete): what a condition that was not evaluated
+    // means, apart from what the design is.
+    const completed = isComplete(result);
 
-  const outside = outsideIn(evaluated);
-  const centre: CompliancePoint = {
-    ...(outside.length ? { outside } : {}),
-    ...(result.designPoint ? { verdict: result.designPoint } : {}),
-  };
-  const points: CompliancePoint[] = [
-    centre,
-    ...(result.rangeEnds ?? []).map((e): CompliancePoint => ({
-      rangeEnd: e.name,
-      corner: e.corner,
-      ...(e.outside ? { outside: e.outside } : {}),
-      ...(e.verdict ? { verdict: e.verdict } : {}),
-    })),
-  ];
-  // A run that is complete is evaluated even where a device gave no table: the sheet did not read
-  // it (a sheet with no device of its own, sized through its blocks).
-  if (!completed)
+    const outside = outsideIn(evaluated);
+    const centre: CompliancePoint = {
+      ...(outside.length ? { outside } : {}),
+      ...(result.designPoint ? { verdict: result.designPoint } : {}),
+    };
+    const points: CompliancePoint[] = [
+      centre,
+      ...(result.rangeEnds ?? []).map((e): CompliancePoint => ({
+        rangeEnd: e.name,
+        corner: e.corner,
+        ...(e.outside ? { outside: e.outside } : {}),
+        ...(e.verdict ? { verdict: e.verdict } : {}),
+      })),
+    ];
+    // A run that is complete is evaluated even where a device gave no table: the sheet did not read
+    // it (a sheet with no device of its own, sized through its blocks).
+    if (!completed)
+      return {
+        state: 'not-evaluated',
+        key,
+        design,
+        issues: [...unbound, runtimeIssue(result)],
+        points,
+        result,
+      };
     return {
-      state: 'not-evaluated',
+      state: 'evaluated',
       key,
       design,
-      issues: [...unbound, runtimeIssue(result)],
+      ...(held?.assumedSource.length ? { assumedSource: [...held.assumedSource] } : {}),
       points,
       result,
     };
-  return {
-    state: 'evaluated',
-    key,
-    design,
-    ...(held?.assumedSource.length ? { assumedSource: [...held.assumedSource] } : {}),
-    points,
-    result,
   };
+  return { fits, runOf };
 }
 
 /** Whether one condition of a device can project at all, and why not when it cannot — the ONE

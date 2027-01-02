@@ -35,8 +35,8 @@ import {
   type Item,
   type ItemRef,
   type OutsideRangeData,
-  type PastLimit,
 } from './states';
+import type { PastLimit } from './severalanswers';
 import type { InputEnd } from './supplies';
 import { treeOf } from './structure';
 import {

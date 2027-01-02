@@ -915,5 +915,4 @@ export const hasRange = ({ range }: Ranged): boolean =>
 
 /** Whether the range of a value has an end. For an operating point, the circuit or the table gives the other
  *  one (searchRangeOf). */
-export const hasEnd = ({ range }: Ranged): boolean =>
-  range?.min !== undefined || range?.max !== undefined;
+const hasEnd = ({ range }: Ranged): boolean => range?.min !== undefined || range?.max !== undefined;

@@ -122,6 +122,34 @@ export const oneTransistor = (states: object, over: Partial<FileSheet> = {}): Fi
   ...over,
 });
 
+/** One transistor with a typed r_out. At this V_DS, two transistors have it: one in saturation, and a smaller one in
+ *  triode, which the goal prefers. `saturated` adds a requirement that only the first one meets. */
+export const twoFit = (saturated?: 'saturated'): LinedSheet => {
+  const atLeast = (id: string, lhs: string, rhs: number) =>
+    ({ id, kind: 'critical', lhs, op: '>=', rhs }) as const;
+  return linesOfFile({
+    formatVersion: 3,
+    title: 'one transistor',
+    params: [
+      { name: 'VD', owner: 'spec', value: 0.4, unit: 'V' },
+      { name: 'I1', owner: 'choice', value: 2e-5, unit: 'A' },
+    ],
+    ports: ['d'],
+    imposed: { d: 'VD', g: 'find' },
+    transistors: [
+      {
+        ...{ name: 'M1', type: 'n', d: 'd', g: 'g', s: 'gnd', b: 'gnd', region: 'none' },
+        ...{ L: 1.8e-7, id: 'I1', ro: 3e4 },
+      },
+    ],
+    equations: [{ name: 'A', expr: 'M1.gm*M1.ro' }],
+    checks: [
+      atLeast('output', 'M1.ro', 2e4),
+      ...(saturated ? [atLeast('room', 'M1.vds - M1.vdsat', 0.1)] : []),
+    ],
+  });
+};
+
 /** The lines of a sheet file with numbers, where a design names the table of some transistors, by address. */
 export function linesOnTables(file: FileSheet, tables: Record<string, string>): LinedSheet {
   const { sheet, design } = split(file);

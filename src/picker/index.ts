@@ -1068,7 +1068,7 @@ function repair(
     }
     if (!afford(meter, 1)) return starved();
     doc = withParams(doc, { [move.name]: move.x });
-    res = runSheet(doc, table, resolveDevice, { settings, trial: true });
+    res = runSheet(doc, table, resolveDevice, { settings, trial: true, hasOnePoint: true });
     meter.evals += 1;
     score = scoreResult(res);
     tried.clear();
@@ -1338,7 +1338,7 @@ export function pickTopology(
     params.filter((p) => Number.isFinite(p.value) && p.value !== defaults.get(p.name));
 
   const run = (d: Sheet): SheetResult =>
-    runSheet(d, table, resolveDevice, { settings, trial: true });
+    runSheet(d, table, resolveDevice, { settings, trial: true, hasOnePoint: true });
   const res0 = run(start);
   meter.evals += 1;
 

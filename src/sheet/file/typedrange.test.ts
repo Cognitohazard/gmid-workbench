@@ -164,14 +164,14 @@ describe('the typed range of a quantity of a transistor', () => {
   });
 
   it.each([
-    [{ min: 18 }, /^g 16\s\/\s18, the start of its range\.$/],
-    [{ min: 18, max: 25 }, /^g 16\s\/\s18, the start of its range\.$/],
-    [{ min: 9, max: 12 }, /^g 16\s\/\s12, the end of its range\.$/],
-    [{ min: 50, max: 60 }, /^g 16\s\/\s50, the start of its range\.$/],
-  ])('of a gm/ID goes on across the table where %j holds no solution', (range, text) => {
+    [{ min: 18 }, 16, /^g 16\s\/\s18, the start of its range\.$/],
+    [{ min: 18, max: 25 }, 16, /^g 16\s\/\s18, the start of its range\.$/],
+    [{ min: 9, max: 12 }, 8, /^g 8\s\/\s9, the start of its range\.$/],
+    [{ min: 50, max: 60 }, 16, /^g 16\s\/\s50, the start of its range\.$/],
+  ])('of a gm/ID gives the nearest solution where %j holds none', (range, nearest, text) => {
     const res = twice(range);
     expect(res.verdict?.verdict).toBe('non-compliant');
-    expect(res.values.g).toBeCloseTo(16, 4);
+    expect(res.values.g).toBeCloseTo(nearest, 4);
     expect(reason(res)[0]).toMatch(text);
   });
 
